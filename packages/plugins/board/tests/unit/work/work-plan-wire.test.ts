@@ -10,6 +10,7 @@ const empty = {
   resumed: [],
   refused: [],
   kept: [],
+  closed: [],
 };
 
 describe('GET /v1/board/work/plan', () => {
@@ -32,5 +33,8 @@ describe('GET /v1/board/work/plan', () => {
     const { kept: _kept, ...older } = empty;
     expect(WorkPlanReportSchema.parse(older).kept).toEqual([]);
     expect(WorkPlanReportSchema.safeParse({ ...empty, kept: ['F1'] }).success).toBe(true);
+    // an older daemon says nothing of `closed` either
+    const { closed: _closed, ...before } = empty;
+    expect(WorkPlanReportSchema.parse(before).closed).toEqual([]);
   });
 });

@@ -19,6 +19,7 @@ import {
   type Task,
   type TaskId,
   type WorkConfig,
+  MAX_USD_FIGURE,
   kindOfUntil,
   openNonCardBlocks,
   projectMaxRunning,
@@ -33,6 +34,12 @@ import { parseScheduleInput, type ScheduleInput, type SchedulerState } from './t
 
 /** Whole USD micros (1 USD = 1_000_000): every money figure past the config is an integer, so sums are exact. */
 const toMicros = (usd: number): number => Math.round(usd * 1_000_000);
+
+/** The most micros a figure may be: the contract's one bound (`MAX_USD_FIGURE`), in micros. */
+const MAX_MICROS = toMicros(MAX_USD_FIGURE);
+
+/** Whether a figure of micros is one the scheduler can hold: a whole number, not negative, within the contract's bound. */
+const holdable = (micros: number): boolean => Number.isSafeInteger(micros) && micros >= 0 && micros <= MAX_MICROS;
 
 /** What was spent today, in USD MICROS, on the scopes a limit was set for (others are absent: they are never read). */
 export interface SpentToday {
@@ -54,6 +61,11 @@ export interface PlanFacts {
   readonly asks: ReadonlyMap<string, string>;
   readonly work: WorkConfig;
   readonly spent: SpentToday;
+  /**
+   * Projects whose lane set could not be read, each with the sentence why. A task of such a project is left alone and a
+   * dependency on a task there stays open: one damaged file never stops the planner for the other projects.
+   */
+  readonly unreadable?: ReadonlyMap<string, string>;
 }
 
 /** The tasks the scheduler plans over: the ones that carry a `work` block. A task with none is an unmarked legacy task. */
@@ -94,6 +106,42 @@ export const stateOfTask = (task: WorkTask, running: boolean): SchedulerState =>
 
 const FINISHED: readonly SchedulerState[] = ['done', 'superseded', 'dropped'];
 
+/** Which machine-wide money figure (a limit, today's spend, a task's minimum cost) the scheduler cannot hold, in words; none when all can be. */
+const machineFault = (facts: PlanFacts): string | undefined => {
+  const limit = facts.work.capacity.machine.usdPerDay;
+  const figures: readonly [string, number][] = [
+    ['the machine spend limit', limit === undefined ? 0 : toMicros(limit)],
+    ['what was spent today on the machine', facts.spent.machineMicros ?? 0],
+    ['the minimum cost of a task', toMicros(facts.work.minCostUsd)],
+  ];
+  return figures.find(([, micros]) => !holdable(micros))?.[0];
+};
+
+/**
+ * The projects the scheduler is told to leave alone this tick, each with why: a project whose lanes could not be read, or whose
+ * money figures the scheduler cannot hold (a spend figure the ledger gave that is no whole number of micros, a limit past the
+ * contract's bound). Only projects that have a Work task are named. A machine figure that cannot be held leaves EVERY
+ * project alone, since the machine ceiling is part of each project's decision.
+ * Left alone means: nothing starts there, nothing is stalled, resumed or failed there, and what depends on it waits.
+ */
+export const closedProjects = (tasks: readonly Task[], facts: PlanFacts): ReadonlyMap<string, string> => {
+  const { work } = facts;
+  const machineBad = machineFault(facts);
+  const closed = new Map<string, string>();
+  for (const project of new Set(tasks.filter(isWorkTask).map(task => task.projectId))) {
+    const limit = projectUsdPerDay(work, project);
+    const own: readonly [string, number][] = [
+      ['its spend limit', limit === undefined ? 0 : toMicros(limit)],
+      ['what was spent today in it', facts.spent.byProjectMicros.get(project) ?? 0],
+    ];
+    const bad = machineBad ?? own.find(([, micros]) => !holdable(micros))?.[0];
+    const lanes = facts.unreadable?.get(project);
+    if (lanes !== undefined) closed.set(project, `its lanes could not be read (${lanes})`);
+    else if (bad !== undefined) closed.set(project, `${bad} is not a figure the scheduler can hold`);
+  }
+  return closed;
+};
+
 /** The scheduler's blocks of a task: its dependencies (open unless freed), and the world's open blocks. */
 const blocksOf = (task: WorkTask, facts: PlanFacts): ScheduleInput['cards'][number]['blocks'] => {
   const { index, laneSets } = facts;
@@ -104,7 +152,11 @@ const blocksOf = (task: WorkTask, facts: PlanFacts): ScheduleInput['cards'][numb
       ? dependency.task.id
       : `${dependency.task.machineId ?? ''}:${dependency.task.id}`,
     freedBy: freedEventOf(dependency.until, dependency.freedBy),
-    open: dependencyStatus(dependency, index, laneSets) !== 'freed',
+    // A dependency on a task of a project whose lanes could not be read waits: what its lanes say is unknown.
+    open:
+      dependencyStatus(dependency, index, laneSets) !== 'freed' ||
+      (index.isLocal(dependency.task) &&
+        facts.unreadable?.has(index.get({ id: dependency.task.id })?.projectId ?? '') === true),
   }));
   const ask = facts.asks.get(task.id);
   const world = openNonCardBlocks(task).map(block => ({
@@ -125,6 +177,7 @@ const hasLimit = (work: WorkConfig, project: string): boolean =>
  */
 export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Result<ScheduleInput, string> => {
   const { index, work } = facts;
+  const closed = closedProjects(tasks, facts);
   const workTasks = tasks.filter(isWorkTask);
   // A parent counts only when it is THIS machine's task: the same id on another machine is a different task.
   const parents = new Set(
@@ -156,10 +209,13 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       state,
       leaf,
       ...(topic === null ? {} : { topic: topicKey(topic) }),
-      deadline: task.work.deadline ?? null,
+      // A project left alone judges no deadline: nothing is failed there on a picture that cannot be trusted.
+      deadline: closed.has(task.projectId) ? null : (task.work.deadline ?? null),
       blocks: blocksOf(task, facts),
       createdAt: task.createdAt,
-      ...(hasLimit(work, task.projectId) ? { costMicros: toMicros(work.minCostUsd) } : {}),
+      ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
+        ? { costMicros: toMicros(work.minCostUsd) }
+        : {}),
     };
   });
   const projects = [...new Set(cards.map(card => card.project))].sort();
@@ -168,6 +224,8 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
     projects: Object.fromEntries(
       projects.map(project => {
         const limit = projectUsdPerDay(work, project);
+        // A project left alone has no room (nothing is assigned there) and no figures the scheduler would have to hold.
+        if (closed.has(project)) return [project, { maxRunning: 0 }];
         return [
           project,
           {
@@ -181,7 +239,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
     ),
     machine: {
       maxRunning: work.capacity.machine.maxRunning,
-      ...(work.capacity.machine.usdPerDay === undefined
+      ...(work.capacity.machine.usdPerDay === undefined || machineFault(facts) !== undefined
         ? {}
         : {
             usdPerDayMicros: toMicros(work.capacity.machine.usdPerDay),

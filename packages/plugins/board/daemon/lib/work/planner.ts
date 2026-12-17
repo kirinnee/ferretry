@@ -15,6 +15,7 @@
 import { type Instant, InstantSchema } from '@ferretry/std';
 import {
   type BoardProjectId,
+  type LaneSet,
   type Task,
   type TaskId,
   type WorkConfig,
@@ -25,7 +26,14 @@ import { BoardIndex } from '../board/graph.ts';
 import { BoardError, type BoardDiagnostics, type BoardWrite, type WriteGuard } from '../board/index.ts';
 import { type PlanWrite, failWrite, resumeWrite, stallWrite, standsAsPlanned } from './plan-writes.ts';
 import { plan, type Plan } from './scheduler.ts';
-import { isWorkTask, type PlanFacts, type SpentToday, toScheduleInput, type WorkTask } from './to-scheduler.ts';
+import {
+  closedProjects,
+  isWorkTask,
+  type PlanFacts,
+  type SpentToday,
+  toScheduleInput,
+  type WorkTask,
+} from './to-scheduler.ts';
 
 /** The scopes a spend figure is wanted for: only the ones with a limit set are read. */
 export interface SpendScopes {
@@ -44,10 +52,14 @@ export interface PlannerPorts {
     readonly index: BoardIndex;
     readonly versions: ReadonlyMap<TaskId, number>;
   }>;
+  /** The lane sets of these projects. It may throw for a damaged one: the planner asks ONE project at a time and leaves a project it cannot read alone. */
   readonly laneSets: (projects: readonly BoardProjectId[]) => Promise<PlanFacts['laneSets']>;
   /** Runs `work` while no edit of these projects' lane sets can land (a write's commit checks the lanes it used inside it). */
   readonly holdLanes: <T>(projects: readonly BoardProjectId[], work: () => Promise<T>) => Promise<T>;
-  /** The ferrets that are not stopped: read ONCE per tick, and a read that fails makes capacity unknown for that tick. */
+  /**
+   * The ferrets that are not stopped: read ONCE per tick, and a read that fails makes capacity unknown for that tick. A write
+   * reads it once more just before it commits (the roster is evidence like a lane set: see `guardOf`).
+   */
   readonly live: () => Promise<ReadonlySet<string>>;
   /** Live round roles by task id (from Loops, through the board's hook); empty while nothing runs rounds. */
   readonly roles: () => Promise<ReadonlyMap<string, number>>;
@@ -92,6 +104,8 @@ export interface WorkPlanReport {
   readonly stalled: readonly TaskId[];
   readonly resumed: readonly TaskId[];
   readonly refused: readonly PlanRefusal[];
+  /** Projects this pass left alone (nothing started, stalled, resumed or failed there) and why: one project never stops the others. */
+  readonly closed: readonly { readonly project: string; readonly why: string }[];
 }
 
 const EMPTY: Pick<WorkPlanReport, 'failed' | 'stalled' | 'resumed' | 'refused' | 'kept'> = {
@@ -112,7 +126,27 @@ interface Computed {
   readonly plan: Plan;
   readonly byId: ReadonlyMap<TaskId, WorkTask>;
   readonly unread: Unread;
+  /** The projects left alone this pass, each with why (lanes unreadable, or a money figure the scheduler cannot hold). */
+  readonly closed: ReadonlyMap<string, string>;
 }
+
+/** The lane sets of some projects, read one project at a time: the ones that could be read, and the sentence why for each that could not. */
+interface LaneRead {
+  readonly sets: Map<BoardProjectId, LaneSet>;
+  readonly unreadable: Map<string, string>;
+}
+
+const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
+
+/** What a lane set stands as for the guard: its version, `null` when the project has none, or `unreadable`. */
+const laneStand = (read: LaneRead, project: BoardProjectId): number | string | null =>
+  read.unreadable.has(project) ? 'unreadable' : (read.sets.get(project)?.version ?? null);
+
+const sameRoster = (left: ReadonlySet<string>, right: ReadonlySet<string>): boolean =>
+  left.size === right.size && [...left].every(id => right.has(id));
+
+const closedList = (closed: ReadonlyMap<string, string>): WorkPlanReport['closed'] =>
+  [...closed].map(([project, why]) => ({ project, why }));
 
 /** Whether any scope's spend went unread. */
 const anyUnread = (unread: Unread): boolean => unread.machine || unread.projects.size > 0;
@@ -147,7 +181,15 @@ const NONE: Decision = { kind: 'none' };
 const heldByLiveFerret = (task: Task, live: ReadonlySet<string>): boolean =>
   task.assignee !== null && live.has(task.assignee);
 
-const decisionOf = (task: WorkTask, made: Plan, facts: PlanFacts, unread: Unread): Decision => {
+const decisionOf = (
+  task: WorkTask,
+  made: Plan,
+  facts: PlanFacts,
+  unread: Unread,
+  closed: ReadonlyMap<string, string>,
+): Decision => {
+  // A project left alone: nothing is written there, whatever else is true.
+  if (closed.has(task.projectId)) return NONE;
   if (made.failed.some(each => each.card === task.id)) return { kind: 'fail' };
   const stalled = made.stalled.find(each => each.card === task.id);
   if (stalled !== undefined) return { kind: 'stall', code: stalled.code, why: stalled.why };
@@ -179,15 +221,21 @@ export class WorkPlanner {
     const at = this.ports.now();
     const computed = await this.compute(at);
     return 'problem' in computed
-      ? { at, plan: null, problem: computed.problem, ...EMPTY }
-      : { at, plan: computed.plan, ...(anyUnread(computed.unread) ? { spendUnread: true as const } : {}), ...EMPTY };
+      ? { at, plan: null, problem: computed.problem, closed: [], ...EMPTY }
+      : {
+          at,
+          plan: computed.plan,
+          ...(anyUnread(computed.unread) ? { spendUnread: true as const } : {}),
+          closed: closedList(computed.closed),
+          ...EMPTY,
+        };
   }
 
   /** The plan for the board as it stands now, with its waiting and failing written onto the tasks. */
   async tick(): Promise<WorkPlanReport> {
     const at = this.ports.now();
     const computed = await this.compute(at);
-    if ('problem' in computed) return { at, plan: null, problem: computed.problem, ...EMPTY };
+    if ('problem' in computed) return { at, plan: null, problem: computed.problem, closed: [], ...EMPTY };
     const { plan: made, byId } = computed;
     const refused: PlanRefusal[] = [];
     const failed: TaskId[] = [];
@@ -196,7 +244,7 @@ export class WorkPlanner {
     const kept: TaskId[] = [];
     const decided = (id: TaskId): [WorkTask, Decision] => {
       const task = byId.get(id) as WorkTask;
-      return [task, decisionOf(task, made, computed.facts, computed.unread)];
+      return [task, decisionOf(task, made, computed.facts, computed.unread, computed.closed)];
     };
     const tried = (id: TaskId, make: (task: WorkTask, now: string) => PlanWrite, list: TaskId[]): Promise<void> => {
       const [task, decision] = decided(id);
@@ -222,6 +270,7 @@ export class WorkPlanner {
       stalled,
       resumed,
       refused,
+      closed: closedList(computed.closed),
     };
   }
 
@@ -235,7 +284,7 @@ export class WorkPlanner {
     } catch (error) {
       // The roster, or who holds a slot, could not be read whole: capacity is UNKNOWN for this tick, so nothing is assigned,
       // resumed, stalled or failed on part of it.
-      const why = String(error instanceof Error ? error.message : error);
+      const why = wordsOf(error);
       this.ports.diagnostics.warn(`the planner could not read the roster: ${why}`);
       return { problem: `roster unknown, so nothing was planned: ${why}` };
     }
@@ -250,25 +299,73 @@ export class WorkPlanner {
     // A dependency waits on its TARGET's lane, so the lane set of the project a target is in is needed whatever that project is
     // (a legacy task in a project with no Work included); only spend stays scoped to the Work projects.
     const targets = workTasks.flatMap(task => targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []));
-    const [laneSets, roles, asks] = await Promise.all([
-      this.ports.laneSets([...new Set([...projects, ...targets])]),
+    const [lanes, roles, asks] = await Promise.all([
+      this.readLanes([...new Set([...projects, ...targets])]),
       this.ports.roles(),
       this.ports.asks(),
     ]);
     const spent = await this.spentIn(scopes);
-    const facts: PlanFacts = { index, laneSets, live, roles, asks, work, spent: spent.spent };
+    const facts: PlanFacts = {
+      index,
+      laneSets: lanes.sets,
+      live,
+      roles,
+      asks,
+      work,
+      spent: spent.spent,
+      unreadable: lanes.unreadable,
+    };
     const input = toScheduleInput(tasks, facts);
     if (!input.ok) return { problem: input.error };
     const now = InstantSchema.parse(at);
+    const closed = closedProjects(tasks, facts);
+    // A project the scheduler could not be told about says so, once, naming it; every other project plans on.
+    for (const [project, why] of lanes.unreadable)
+      this.ports.diagnostics.warn(`the planner could not read the lanes of project ${project}: ${why}`);
+    for (const [project, why] of closed)
+      if (!lanes.unreadable.has(project))
+        this.ports.diagnostics.warn(`the planner left project ${project} alone: ${why}`);
+    const byId = new Map(workTasks.map(task => [task.id, task]));
+    const open = (id: TaskId): boolean => !closed.has(byId.get(id)?.projectId ?? '');
+    const made = plan(input.value, now);
     return {
       at: now,
       tasks,
       facts,
       versions,
-      plan: plan(input.value, now),
-      byId: new Map(workTasks.map(task => [task.id, task])),
+      // What the scheduler said about a project left alone is a reading of figures it was not given: none of it is shown or written.
+      plan: {
+        ...made,
+        assign: made.assign.filter(each => open(each.card)),
+        stalled: made.stalled.filter(each => open(each.card)),
+        preempt: made.preempt.filter(each => open(each.pause) && open(each.for)),
+      },
+      byId,
       unread: spent.unread,
+      closed,
     };
+  }
+
+  /**
+   * The lane sets of these projects, ONE project at a time: a damaged lane file leaves THAT project unreadable (said once by
+   * the caller) and never stops the others. A project without a lane set is simply absent, as before.
+   */
+  private async readLanes(projects: readonly BoardProjectId[]): Promise<LaneRead> {
+    const read: LaneRead = { sets: new Map(), unreadable: new Map() };
+    const answers = await Promise.all(
+      projects.map(async project => {
+        try {
+          return { project, sets: await this.ports.laneSets([project]), why: undefined };
+        } catch (error) {
+          return { project, sets: undefined, why: wordsOf(error) };
+        }
+      }),
+    );
+    for (const answer of answers) {
+      if (answer.sets === undefined) read.unreadable.set(answer.project, answer.why);
+      else for (const [project, set] of answer.sets) read.sets.set(project, set);
+    }
+    return read;
   }
 
   /**
@@ -289,9 +386,7 @@ export class WorkPlanner {
       }
       return { spent, unread };
     } catch (error) {
-      this.ports.diagnostics.warn(
-        `the planner could not read today's spend: ${String(error instanceof Error ? error.message : error)}`,
-      );
+      this.ports.diagnostics.warn(`the planner could not read today's spend: ${wordsOf(error)}`);
       // The whole read failed (Usage is off): every scope asked for is unread.
       return { spent: none, unread: { machine: scopes.machine, projects: new Set(scopes.projects) } };
     }
@@ -308,7 +403,9 @@ export class WorkPlanner {
     const tasks = computed.tasks.map(task => (task.id === current.id ? current : task));
     const read = new BoardIndex(tasks, computed.facts.index.machineId);
     const input = toScheduleInput(tasks, { ...computed.facts, index: read });
-    return input.ok ? decisionOf(current, plan(input.value, computed.at), computed.facts, computed.unread) : NONE;
+    return input.ok
+      ? decisionOf(current, plan(input.value, computed.at), computed.facts, computed.unread, computed.closed)
+      : NONE;
   }
 
   /** The projects whose lane sets a task's decision reads: where each task its dependencies point at sits. */
@@ -324,16 +421,27 @@ export class WorkPlanner {
       return version === undefined ? [] : [{ id, version }];
     });
     const projects = this.lanesUsed(computed, task);
-    const used = new Map(projects.map(project => [project, computed.facts.laneSets.get(project)?.version ?? null]));
+    const planned: LaneRead = {
+      sets: new Map(computed.facts.laneSets),
+      unreadable: new Map(computed.facts.unreadable),
+    };
     return {
       rows,
       around: async commit =>
         await this.ports.holdLanes(projects, async () => {
-          const now = await this.ports.laneSets(projects);
-          if (projects.some(project => (now.get(project)?.version ?? null) !== used.get(project)))
+          const now = await this.readLanes(projects);
+          if (projects.some(project => laneStand(now, project) !== laneStand(planned, project)))
             throw new BoardError(
               'version-conflict',
               'a lane set changed after the plan was made (nothing was written)',
+            );
+          // The roster is evidence like a lane set: a fail can rest on a ferret being live (a running task fails whatever it
+          // waits on; a task whose ferret stopped is only waiting). It is read again as the last thing before the commit, and
+          // a roster that is no longer the one planned refuses the write: the next tick plans from the ferrets as they are.
+          if (!sameRoster(await this.ports.live(), computed.facts.live))
+            throw new BoardError(
+              'version-conflict',
+              'a ferret started or stopped after the plan was made (nothing was written)',
             );
           return await commit();
         }),
@@ -391,9 +499,7 @@ export class WorkPlanner {
         refused.push({ task: id, why: 'the board changed under it: it is planned again next tick' });
         return;
       }
-      this.ports.diagnostics.warn(
-        `the planner could not write &${id}: ${String(error instanceof Error ? error.message : error)}`,
-      );
+      this.ports.diagnostics.warn(`the planner could not write &${id}: ${wordsOf(error)}`);
       refused.push({ task: id, why: 'it could not be written' });
     }
   }

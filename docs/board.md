@@ -1585,12 +1585,22 @@ piece). Two things ARE written onto the tasks, both only by this job:
   row had in the plan's snapshot (the open board, the roster and these versions are read between two looks at the board's change counter and used only
   when it did not move; a board that keeps changing is refused, `problem`: roster unknown), carried to the write as versions only, never a body, so
   any number of dependencies of any size fits; (2) the lane set of each dependency target's project, version-checked INSIDE the commit with those
-  projects' lane files held (an owner's lane edit lands wholly before the check or wholly after the commit). **The write is version-checked:** the
+  projects' lane files held (an owner's lane edit lands wholly before the check or wholly after the commit); (3) **the live roster**: a running task
+  fails whatever it waits on, a task whose ferret stopped only waits, so a fail (and any stall or resume, which count slots) rests on WHO IS LIVE.
+  The roster is read again as the last step before the commit, inside the same hold, and a roster that is no longer the one planned (a ferret
+  stopped OR started) refuses the write and replans. **Declared gap:** Ferrets has no lifecycle revision to compare, so a stop that lands in the
+  instant between that last read and the commit statement itself is not seen; it needs a Ferrets-side revision or a lifecycle lock, and the cost
+  is one task failed a tick early whose ferret stopped inside that instant. **The write is version-checked:** the
   same transaction that stores it first checks, row by row, that every row still has the version it was read at, and the lane check runs in the same
   hold; if anything moved, nothing is written (`version-conflict`, reported as "the board changed under it") and the next tick plans from the new
   rows. There is no re-read between the check and the write, so a failure that cannot be taken back is never written from a picture that went stale.
   A task whose own blocks now name other rows than the plan's is not written. A dependency is read in the lanes of ITS OWN project, a project with no
   Work included; only spend is scoped to the Work projects that have a limit.
+  **One project never stops the planner.** Lane sets are read ONE PROJECT AT A TIME. A damaged lane file, or a money figure the scheduler cannot
+  hold (a spend figure from Usage that is no whole number of micro-dollars), leaves THAT project alone for the pass: nothing starts, stalls,
+  resumes or fails there, a dependency on one of its tasks waits, a warning names the project once, and the report lists it (`closed`, with why;
+  `fy board plan` prints it). Every other project plans on. At the commit a lane set that was unreadable at the plan and still is counts as
+  unchanged; one that became readable or unreadable in between refuses the write.
 - **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
   why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
   it fits again, or is blocked or late (a stalled task is never held by anything but a slot). Waiting is not a fault. Only a stall that returns to
@@ -1638,6 +1648,10 @@ work:
       <board project id>: { maxRunning: 4, usdPerDay: 10 }
   minCostUsd: 0.5 # what a task is expected to cost, read only where a limit is set
 ```
+
+**One bound on every money figure.** A spend limit and `minCostUsd` may be at most `MAX_USD_FIGURE` (1,000,000,000 USD; defined once in
+`contract/work-config.ts`, read by the schema and by the conversion to micros): the config refuses a larger figure with a sentence, so a figure the file
+accepts is always one the scheduler can hold, and sums of many figures stay exact.
 
 **Spend is unlimited by default.** `usdPerDay` is optional on the machine and on each project, and absent means no limit: it is never filled
 in with a number, Usage is not asked, and nothing stalls for money. Over a set limit the project's tasks stall with `spend limit: $X of

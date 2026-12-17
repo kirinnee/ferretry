@@ -10,6 +10,7 @@ const report = (over: Partial<WorkPlanReport> = {}): WorkPlanReport => ({
   resumed: [],
   refused: [],
   kept: [],
+  closed: [],
   ...over,
 });
 
@@ -41,6 +42,13 @@ describe('fy board plan', () => {
     expect(planLines(report({ spendUnread: true, kept: ['F7'] }))).toEqual([
       "spend unknown: today's spend could not be read, so the plan has no spend limit applied",
       '&F7 stays stalled: spend unknown',
+      'nothing to start, nothing waiting',
+    ]);
+  });
+
+  test('names a project that was left alone, and why', () => {
+    expect(planLines(report({ closed: [{ project: 'P', why: 'its lanes could not be read (damaged)' }] }))).toEqual([
+      'project P was left alone: its lanes could not be read (damaged)',
       'nothing to start, nothing waiting',
     ]);
   });

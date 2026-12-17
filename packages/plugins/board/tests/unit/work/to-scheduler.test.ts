@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { type Task, type WorkBlock, WorkConfigSchema } from '../../../contract/index.ts';
+import {
+  MAX_USD_FIGURE,
+  type Task,
+  type WorkBlock,
+  type WorkConfig,
+  WorkConfigSchema,
+} from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import {
+  closedProjects,
   isWorkTask,
   type PlanFacts,
   stateOfTask,
@@ -348,5 +355,93 @@ describe('what cannot be scheduled is said', () => {
   test('two tasks with one id are refused, with the reason', () => {
     const result = toScheduleInput([make('F1'), make('F1')], facts([make('F1')]));
     expect(result).toEqual({ ok: false, error: 'duplicate task id F1' });
+  });
+});
+
+describe('a project the scheduler is told to leave alone, and the others plan on', () => {
+  const tooBig = 10_000_000_000;
+  const loose = (capacity: unknown, minCostUsd = 0.5): WorkConfig =>
+    ({
+      capacity: {
+        machine: { maxRunning: 12 },
+        defaultProject: { maxRunning: 6 },
+        projects: {},
+        ...(capacity as object),
+      },
+      minCostUsd,
+    }) as WorkConfig;
+  const pair = [make('F1', { deadline: NOW }), make('F2', { deadline: NOW }, { projectId: OTHER_PROJECT })];
+  const closedOf = (over: Partial<PlanFacts>) => closedProjects(pair, facts(pair, over));
+
+  test('a project limit past the contract bound closes THAT project only, with its deadline unjudged and no room', () => {
+    const work = loose({ projects: { [PROJECT]: { maxRunning: 3, usdPerDay: tooBig } } });
+    expect([...closedOf({ work })]).toEqual([[PROJECT, 'its spend limit is not a figure the scheduler can hold']]);
+    const result = input(pair, { work });
+    expect(result.projects).toEqual({ [PROJECT]: { maxRunning: 0 }, [OTHER_PROJECT]: { maxRunning: 6 } });
+    expect(result.cards.map(card => card.deadline)).toEqual([null, NOW as never]);
+    expect(result.cards.map(card => card.costMicros)).toEqual([undefined, undefined]);
+  });
+
+  test('the largest figure the contract accepts is one the scheduler holds: nothing is closed', () => {
+    const work = WorkConfigSchema.parse({
+      capacity: { machine: { usdPerDay: MAX_USD_FIGURE }, projects: { [PROJECT]: { usdPerDay: MAX_USD_FIGURE } } },
+      minCostUsd: MAX_USD_FIGURE,
+    });
+    expect(closedOf({ work }).size).toBe(0);
+    const result = input(pair, { work });
+    expect(result.projects[PROJECT]?.usdPerDayMicros).toBe(1_000_000_000_000_000);
+    expect(result.machine.usdPerDayMicros).toBe(1_000_000_000_000_000);
+  });
+
+  test('a spend figure from the ledger that is no whole number of micros closes that project: a fraction, a negative, a huge one', () => {
+    for (const bad of [1.5, -1, Number.NaN, 2 ** 60]) {
+      const work = WorkConfigSchema.parse({ capacity: { projects: { [PROJECT]: { usdPerDay: 5 } } } });
+      const spent = { machineMicros: undefined, byProjectMicros: new Map([[PROJECT, bad]]) };
+      expect([...closedOf({ work, spent }).keys()]).toEqual([PROJECT]);
+      expect(closedOf({ work, spent }).get(PROJECT)).toBe(
+        'what was spent today in it is not a figure the scheduler can hold',
+      );
+      expect(input(pair, { work, spent }).projects[OTHER_PROJECT]).toEqual({ maxRunning: 6 });
+    }
+  });
+
+  test('a machine figure that cannot be held leaves EVERY project alone and passes no machine limit', () => {
+    const spent = { machineMicros: 1.5, byProjectMicros: new Map() };
+    const work = WorkConfigSchema.parse({ capacity: { machine: { usdPerDay: 40 } } });
+    expect([...closedOf({ work, spent })]).toEqual([
+      [PROJECT, 'what was spent today on the machine is not a figure the scheduler can hold'],
+      [OTHER_PROJECT, 'what was spent today on the machine is not a figure the scheduler can hold'],
+    ]);
+    expect(input(pair, { work, spent }).machine).toEqual({ maxRunning: 12 });
+    expect([...closedOf({ work: loose({ machine: { maxRunning: 12, usdPerDay: tooBig } }) }).values()]).toEqual([
+      'the machine spend limit is not a figure the scheduler can hold',
+      'the machine spend limit is not a figure the scheduler can hold',
+    ]);
+    expect(closedOf({ work: loose({}, tooBig) }).size).toBe(2);
+  });
+
+  test('a project whose lanes could not be read is left alone, and a dependency on one of its tasks waits', () => {
+    const target = make('F3', { stage: 'done' }, { projectId: OTHER_PROJECT });
+    const waiting = make('F4', {}, { dependsOn: [{ task: { id: 'F3' }, until: 'done-after' }] as never });
+    const tasks = [pair[0]!, target, waiting];
+    const read = (unreadable: ReadonlyMap<string, string> | undefined) =>
+      input(tasks, {
+        laneSets: new Map([[PROJECT, lanes(PROJECT)]]),
+        ...(unreadable === undefined ? {} : { unreadable }),
+      });
+    // readable: the dependency is done, so it is freed
+    expect(
+      read(undefined)
+        .cards.find(card => card.id === 'F4')!
+        .blocks.map(block => block.open),
+    ).toEqual([false]);
+    const damaged = new Map([[OTHER_PROJECT, 'the board lanes are damaged']]);
+    expect(closedProjects(tasks, facts(tasks, { unreadable: damaged })).get(OTHER_PROJECT)).toBe(
+      'its lanes could not be read (the board lanes are damaged)',
+    );
+    const result = read(damaged);
+    expect(result.cards.find(card => card.id === 'F4')!.blocks.map(block => block.open)).toEqual([true]);
+    expect(result.cards.find(card => card.id === 'F3')!.deadline).toBeNull();
+    expect(result.projects[PROJECT]).toEqual({ maxRunning: 6 });
   });
 });

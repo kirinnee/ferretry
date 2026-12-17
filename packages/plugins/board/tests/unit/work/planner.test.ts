@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { type Task, type TaskId, type WorkBlock, type WorkConfig, WorkConfigSchema } from '../../../contract/index.ts';
 import type { SpentToday } from '../../../daemon/lib/work/to-scheduler.ts';
 import { BoardError, BoardIndex } from '../../../daemon/lib/board/index.ts';
-import { type PlannerPorts, WorkPlanner } from '../../../daemon/lib/work/planner.ts';
+import { LaneSetUnavailableError } from '../../../daemon/lib/lanes/errors.ts';
+import { dependencyTargets, type PlannerPorts, WorkPlanner } from '../../../daemon/lib/work/planner.ts';
 import { lanes, MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -63,7 +64,8 @@ const rig = (tasks: readonly Task[], work: unknown = {}, over: Partial<PlannerPo
       set.held.push(projects);
       return await work();
     },
-    live: async () => set.live,
+    // a COPY: the planner's snapshot must not move when the test changes the roster afterwards
+    live: async () => new Set(set.live),
     roles: async () => set.roles,
     asks: async () => new Map(),
     spent: async () => ({ machineMicros: 1_000_000, byProjectMicros: new Map([[PROJECT, 1_000_000]]) }),
@@ -809,7 +811,7 @@ describe('capacity is the live roster: a ferret holds ONE slot however many task
         return { tasks, index: new BoardIndex(tasks, MACHINE), versions: new Map() };
       },
     });
-    await r.planner.tick();
+    await r.planner.preview();
     expect(reads).toBe(1);
     expect(seen).toHaveLength(1);
     expect([...(seen[0] ?? [])]).toEqual([]);
@@ -995,7 +997,7 @@ describe('a stall or a fail is decided again from the CURRENT row, inside its wr
         },
       );
       const report = await r.planner.preview();
-      expect(asked).toEqual([[PROJECT, OTHER_PROJECT]]);
+      expect(asked).toEqual([[PROJECT], [OTHER_PROJECT]]);
       expect(report.plan?.assign).toEqual([{ card: 'F2', to: 'helper' }]);
     });
 
@@ -1112,5 +1114,214 @@ describe('a stall or a fail is decided again from the CURRENT row, inside its wr
     expect(report.plan?.failed).toEqual([{ card: 'F1', why: 'deadline passed' }]);
     expect(report.failed).toEqual([]);
     expect(stageOf(r, 'F1')).toBe('work');
+  });
+});
+
+describe('the roster is evidence: a stopped ferret never causes a fail', () => {
+  const dep = [{ task: { id: 'F1' }, until: 'done-after' }] as never;
+  // F2 is overdue, assigned to live ferret a and waits on open F1: it fails ONLY while a is live (a running task fails whatever it waits on)
+  const overdue = () => [named('F1'), named('F2', { deadline: NOW }, { assignee: 'a', dependsOn: dep })];
+
+  test('a ferret that STOPPED after the plan and before the commit stops the fail: nothing is written, and it is planned again', async () => {
+    const r = rig(overdue());
+    r.set.live.add('a');
+    r.set.beforeWrite = () => r.set.live.delete('a');
+    const report = await r.planner.tick();
+    expect(report.plan?.failed).toEqual([{ card: 'F2', why: 'deadline passed' }]);
+    expect(report.failed).toEqual([]);
+    expect(report.refused).toEqual([{ task: 'F2', why: 'the board changed under it: it is planned again next tick' }]);
+    expect(stageOf(r, 'F2')).toBe('work');
+    // the next tick sees the ferret gone: F2 only waits
+    expect((await r.planner.tick()).plan?.failed).toEqual([]);
+  });
+
+  test('a ferret that STARTED after the plan changes the roster too: the stall or fail it rested on is planned again', async () => {
+    const r = rig(overdue());
+    r.set.live.add('a');
+    r.set.beforeWrite = () => r.set.live.add('b');
+    const report = await r.planner.tick();
+    expect(report.failed).toEqual([]);
+    expect(report.refused).toHaveLength(1);
+    expect(stageOf(r, 'F2')).toBe('work');
+  });
+
+  test('a roster that did not change leaves the fail as planned', async () => {
+    const r = rig(overdue());
+    r.set.live.add('a');
+    expect((await r.planner.tick()).failed).toEqual(['F2']);
+    expect(stageOf(r, 'F2')).toBe('failed');
+  });
+
+  test('a roster that cannot be read at the commit writes nothing, and says so', async () => {
+    let reads = 0;
+    const r = rig(
+      overdue(),
+      {},
+      {
+        live: async () => {
+          reads += 1;
+          if (reads > 1) throw new Error('ferrets is down');
+          return new Set(['a']);
+        },
+      },
+    );
+    const report = await r.planner.tick();
+    expect(report.failed).toEqual([]);
+    expect(report.refused).toEqual([{ task: 'F2', why: 'it could not be written' }]);
+    expect(r.warnings.join(' ')).toContain('ferrets is down');
+    expect(stageOf(r, 'F2')).toBe('work');
+  });
+});
+
+describe('one project the planner cannot trust never stops the others', () => {
+  const damaged = (state: { bad: boolean }): Partial<PlannerPorts> => ({
+    laneSets: async projects => {
+      if (state.bad && projects.includes(OTHER_PROJECT)) throw new LaneSetUnavailableError('boards/q.json: not json');
+      return new Map(
+        [
+          [PROJECT, lanes(PROJECT)],
+          [OTHER_PROJECT, lanes(OTHER_PROJECT)],
+        ].filter(([project]) => projects.includes(project as string)) as never,
+      );
+    },
+  });
+  const inQ = (name: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}) =>
+    named(name, work, { projectId: OTHER_PROJECT, ...over });
+
+  test('a damaged lane file in Q beside a good P: P still fails its overdue task, Q is left alone and said once', async () => {
+    const r = rig(
+      [
+        named('F1', { deadline: NOW }),
+        inQ('F9', { deadline: NOW }),
+        inQ('F7'),
+        inQ('F8', { stage: 'stalled', resumeTo: 'work' }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 1 } } },
+      damaged({ bad: true }),
+    );
+    const report = await r.planner.tick();
+    expect(report.failed).toEqual(['F1']);
+    expect(stageOf(r, 'F1')).toBe('failed');
+    // nothing starts, stalls, resumes or fails in Q
+    expect([stageOf(r, 'F9'), stageOf(r, 'F7'), stageOf(r, 'F8')]).toEqual(['work', 'work', 'stalled']);
+    expect(report.plan?.assign).toEqual([]);
+    expect(report.plan?.stalled).toEqual([]);
+    expect(report.stalled).toEqual([]);
+    expect(report.resumed).toEqual([]);
+    expect(report.closed).toEqual([
+      { project: OTHER_PROJECT, why: 'its lanes could not be read (the board lanes are damaged and cannot be served)' },
+    ]);
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]).toContain(OTHER_PROJECT);
+    expect((await r.planner.preview()).plan?.failed).toEqual([]);
+  });
+
+  test('a plain Work task in the good project is still assigned beside a damaged one', async () => {
+    const r = rig([named('F1'), inQ('F9')], {}, damaged({ bad: true }));
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+  });
+
+  test('a task in P that depends on a task in the damaged project waits, whatever that task is', async () => {
+    const r = rig(
+      [
+        inQ('F3', { stage: 'done' }),
+        named('F4', {}, { dependsOn: [{ task: { id: 'F3' }, until: 'done-after' }] as never }),
+      ],
+      {},
+      damaged({ bad: true }),
+    );
+    expect((await r.planner.preview()).plan?.assign).toEqual([]);
+    const good = rig(
+      [
+        inQ('F3', { stage: 'done' }),
+        named('F4', {}, { dependsOn: [{ task: { id: 'F3' }, until: 'done-after' }] as never }),
+      ],
+      {},
+      damaged({ bad: false }),
+    );
+    expect((await good.planner.preview()).plan?.assign).toEqual([{ card: 'F4', to: 'helper' }]);
+  });
+
+  describe('a legacy dependency target in a damaged project', () => {
+    const dep = [{ task: { id: 'F1' }, until: 'done-after' }] as never;
+    const legacy = () =>
+      ({ ...named('F1'), work: undefined, projectId: OTHER_PROJECT, laneId: 'closed' }) as unknown as Task;
+    const overdue = () => named('F2', { deadline: NOW }, { assignee: 'a', dependsOn: dep });
+
+    test('its block stays open, so a dependent that is only waiting is not failed', async () => {
+      const r = rig([legacy(), named('F2', { deadline: NOW }, { dependsOn: dep })], {}, damaged({ bad: true }));
+      const report = await r.planner.tick();
+      expect(report.plan?.failed).toEqual([]);
+      expect(report.failed).toEqual([]);
+      expect(report.closed.map(each => each.project)).toEqual([]);
+      expect(r.warnings).toHaveLength(1);
+    });
+
+    test('a running dependent still fails (it does not depend on lanes), and the commit accepts a lane set that stayed unreadable', async () => {
+      const r = rig([legacy(), overdue()], {}, damaged({ bad: true }));
+      r.set.live.add('a');
+      expect((await r.planner.tick()).failed).toEqual(['F2']);
+    });
+
+    test('a lane set that BECAME readable, or unreadable, between the plan and the commit stops the write', async () => {
+      for (const [before, after] of [
+        [true, false],
+        [false, true],
+      ] as const) {
+        const state = { bad: before };
+        const r = rig([legacy(), overdue()], {}, damaged(state));
+        r.set.live.add('a');
+        r.set.beforeWrite = () => {
+          state.bad = after;
+        };
+        const report = await r.planner.tick();
+        expect(report.failed).toEqual([]);
+        expect(report.refused).toEqual([
+          { task: 'F2', why: 'the board changed under it: it is planned again next tick' },
+        ]);
+        expect(stageOf(r, 'F2')).toBe('work');
+      }
+    });
+  });
+
+  test('a spend figure the scheduler cannot hold closes that project only: the others still plan and fail', async () => {
+    const r = rig(
+      [named('F1', { deadline: NOW }), inQ('F9', { deadline: NOW }), inQ('F7')],
+      { capacity: { projects: { [OTHER_PROJECT]: { usdPerDay: 5 } } } },
+      { spent: async () => ({ machineMicros: undefined, byProjectMicros: new Map([[OTHER_PROJECT, 1.5]]) }) },
+    );
+    const report = await r.planner.tick();
+    expect(report.failed).toEqual(['F1']);
+    expect(stageOf(r, 'F9')).toBe('work');
+    expect(report.plan?.assign).toEqual([]);
+    expect(report.closed).toEqual([
+      { project: OTHER_PROJECT, why: 'what was spent today in it is not a figure the scheduler can hold' },
+    ]);
+    expect(r.warnings.join(' ')).toContain(`the planner left project ${OTHER_PROJECT} alone`);
+  });
+
+  test('a preemption that touches a project left alone is not shown', async () => {
+    const r = rig(
+      [named('F1', { emergency: true }), inQ('F9', {}, { assignee: 'a' }), named('F2', {}, { assignee: 'b' })],
+      { capacity: { machine: { maxRunning: 2 } } },
+      damaged({ bad: true }),
+    );
+    r.set.live.add('a').add('b');
+    const report = await r.planner.preview();
+    expect(report.plan?.preempt.every(each => each.pause !== 'F9' && each.for !== 'F9')).toBe(true);
+    expect(report.plan?.preempt).toEqual([{ pause: 'F2', for: 'F1' }]);
+  });
+});
+
+describe('the rows a plan is made against', () => {
+  test('the local tasks the Work tasks depend on, each once', () => {
+    const dep = (id: string) => ({ task: { id }, until: 'done-after' }) as never;
+    const tasks = [
+      named('F1'),
+      named('F2', {}, { dependsOn: [dep('F1'), dep('F1')] }),
+      named('F3', {}, { dependsOn: [dep('F1'), dep('F2')] }),
+    ];
+    expect(dependencyTargets(tasks, new BoardIndex(tasks, MACHINE))).toEqual(['F1', 'F2']);
   });
 });

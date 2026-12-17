@@ -18,6 +18,7 @@ export function planLines(report: WorkPlanReport): readonly string[] {
     ...(report.spendUnread === true
       ? ["spend unknown: today's spend could not be read, so the plan has no spend limit applied"]
       : []),
+    ...report.closed.map(each => `project ${each.project} was left alone: ${each.why}`),
     ...report.kept.map(id => `${ref(id)} stays stalled: spend unknown`),
     ...(lines.length === 0 ? ['nothing to start, nothing waiting'] : lines),
   ];

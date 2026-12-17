@@ -756,7 +756,8 @@ describe('the lane sets a decision used are part of its evidence', () => {
 
   /** Real lane-set files for P and Q: the planner reads them through the same files an owner's edit writes. */
   const lanesWorld = async () => {
-    const files = new BoardFiles(new MemoryStateFolder().port([FILE]), FILE);
+    const folder = new MemoryStateFolder();
+    const files = new BoardFiles(folder.port([FILE]), FILE);
     const store = new LaneSetFiles(files);
     for (const project of [PROJECT, OTHER_PROJECT])
       await store.transact(project as BoardProjectId, () => ({ next: lanes(project as BoardProjectId), result: null }));
@@ -782,7 +783,7 @@ describe('the lane sets a decision used are part of its evidence', () => {
           )
         ).filter(([, set]) => set !== null) as never,
       );
-    return { files, edit, over: { service: { laneSetsFor } as never, holdLanes: files.hold.bind(files) } };
+    return { files, folder, edit, over: { service: { laneSetsFor } as never, holdLanes: files.hold.bind(files) } };
   };
 
   const legacyDone = (): Task => ({ ...inQ(named('F1')), work: undefined, laneId: 'closed' }) as Task;
@@ -825,6 +826,42 @@ describe('the lane sets a decision used are part of its evidence', () => {
     should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('failed');
   });
 
+  it('should plan on beside a project whose lane file is DAMAGED: P fails its overdue task, Q is left alone and named once', async () => {
+    const { folder, over } = await lanesWorld();
+    folder.plant(FILE, '{ not json', OTHER_PROJECT);
+    const { planner, rig, warnings } = await world(
+      [named('F1', { deadline: NOW }), inQ(named('F9', { deadline: NOW })), inQ(named('F7'))],
+      {},
+      new Set(),
+      over,
+    );
+
+    const report = await planner.tick();
+
+    should(report.failed).deepEqual(['F1']);
+    should(report.problem).equal(undefined);
+    should((await rig.store.get('F1' as TaskId))?.work?.stage).equal('failed');
+    should((await rig.store.get('F9' as TaskId))?.work?.stage).equal('work');
+    should(report.closed.map(each => each.project)).deepEqual([OTHER_PROJECT]);
+    should(report.plan?.assign).deepEqual([]);
+    should(warnings.filter(line => line.includes(OTHER_PROJECT))).have.length(1);
+    should((await planner.preview()).plan?.failed).deepEqual([]);
+  });
+
+  it('should still fail a running F2 whose LEGACY dependency sits in a damaged project, and leave a merely waiting one', async () => {
+    const { folder, over } = await lanesWorld();
+    folder.plant(FILE, '{ not json', OTHER_PROJECT);
+    const running = named('F2', { deadline: NOW }, { assignee: 'a', dependsOn: dependency });
+    const waiting = named('F3', { deadline: NOW }, { dependsOn: dependency });
+    const { planner, rig } = await world([legacyDone(), running, waiting], {}, new Set(['a']), over);
+
+    const report = await planner.tick();
+
+    should(report.failed).deepEqual(['F2']);
+    should(report.refused).deepEqual([]);
+    should((await rig.store.get('F3' as TaskId))?.work?.stage).equal('work');
+  });
+
   it('should hold the lane edit back until the commit is done: it lands wholly after it', async () => {
     const { edit, files } = await lanesWorld();
     let editing: Promise<unknown> | undefined;
@@ -838,6 +875,73 @@ describe('the lane sets a decision used are part of its evidence', () => {
     await editing;
 
     should(order).deepEqual(['commit', 'edit']);
+  });
+});
+
+describe('a stopped ferret never causes a fail (the roster is evidence)', () => {
+  const dependency = [{ task: { id: 'F1' }, until: 'done-after' }] as never;
+
+  it('should not fail an overdue F2 whose live ferret a is removed after the decision and before the commit', async () => {
+    const live = new Set(['a']);
+    const { rig, needs } = await world(
+      [named('F1'), named('F2', { deadline: NOW }, { assignee: 'a', dependsOn: dependency })],
+      {},
+      live,
+    );
+    // the reviewer's probe: a stops right after the in-write decision and before the commit
+    const store = racing(rig.store, async () => {
+      live.delete('a');
+    });
+
+    const report = await workPlanner({ ...needs, store }).tick();
+
+    should(report.plan?.failed).deepEqual([{ card: 'F2', why: 'deadline passed' }]);
+    should(report.failed).deepEqual([]);
+    should(report.refused).deepEqual([
+      { task: 'F2', why: 'the board changed under it: it is planned again next tick' },
+    ]);
+    should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('work');
+    // a fresh preview agrees: with a gone F2 only waits
+    should((await workPlanner(needs).preview()).plan?.failed).deepEqual([]);
+  });
+
+  it('should still fail it when a stays live', async () => {
+    const { planner, rig } = await world(
+      [named('F1'), named('F2', { deadline: NOW }, { assignee: 'a', dependsOn: dependency })],
+      {},
+      new Set(['a']),
+    );
+
+    should((await planner.tick()).failed).deepEqual(['F2']);
+    should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('failed');
+  });
+});
+
+describe('every limit the config accepts is one the scheduler holds', () => {
+  const FIGURE = 1_000_000_000;
+
+  it('should refuse a usdPerDay of 10000000000 at the config, with a sentence', () => {
+    const parsed = BoardConfigSchema.safeParse({ work: { capacity: { machine: { usdPerDay: 10_000_000_000 } } } });
+
+    should(parsed.success).be.false();
+    should(JSON.stringify(parsed.error?.issues)).containEql('a money figure may be at most 1,000,000,000 USD');
+  });
+
+  it('should still process deadlines with the largest accepted machine, project and minimum-cost figures', async () => {
+    const { planner, rig } = await world(
+      [named('F1', { deadline: NOW })],
+      {
+        capacity: { machine: { usdPerDay: FIGURE }, projects: { [PROJECT]: { usdPerDay: FIGURE } } },
+        minCostUsd: FIGURE,
+      },
+      new Set(),
+    );
+
+    const report = await planner.tick();
+
+    should(report.problem).equal(undefined);
+    should(report.failed).deepEqual(['F1']);
+    should((await rig.store.get('F1' as TaskId))?.work?.stage).equal('failed');
   });
 });
 

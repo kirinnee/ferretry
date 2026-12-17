@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   BoardConfigSchema,
   DEFAULT_WORK_CONFIG,
+  MAX_USD_FIGURE,
   projectMaxRunning,
   projectUsdPerDay,
   type WorkConfig,
@@ -49,6 +50,29 @@ describe('the Work settings', () => {
       { minCostUsd: -1 },
     ])
       expect(WorkConfigSchema.safeParse(work).success).toBe(false);
+  });
+});
+
+describe('the one bound on every money figure', () => {
+  test('a spend limit or a minimum cost past the bound is refused with a sentence, at the config', () => {
+    for (const work of [
+      { capacity: { machine: { usdPerDay: 10_000_000_000 } } },
+      { capacity: { projects: { p: { usdPerDay: MAX_USD_FIGURE + 1 } } } },
+      { minCostUsd: 10_000_000_000 },
+    ]) {
+      const parsed = WorkConfigSchema.safeParse(work);
+      expect(parsed.success).toBe(false);
+      expect(JSON.stringify(parsed.error?.issues)).toContain('a money figure may be at most 1,000,000,000 USD');
+    }
+    expect(
+      BoardConfigSchema.safeParse({ work: { capacity: { machine: { usdPerDay: 10_000_000_000 } } } }).success,
+    ).toBe(false);
+  });
+
+  test('the bound itself is accepted', () => {
+    expect(
+      config({ capacity: { machine: { usdPerDay: MAX_USD_FIGURE } }, minCostUsd: MAX_USD_FIGURE }).minCostUsd,
+    ).toBe(MAX_USD_FIGURE);
   });
 });
 

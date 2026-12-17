@@ -28,8 +28,21 @@ export const DEFAULT_MACHINE_MAX_RUNNING = 12;
 export const DEFAULT_PROJECT_MAX_RUNNING = 6;
 export const DEFAULT_MIN_COST_USD = 0.5;
 
+/**
+ * THE ONE BOUND on every money figure of the settings (USD): the most a spend limit or a task's minimum cost may be. The
+ * scheduler counts whole USD micros as safe integers, so the bound is owned HERE, once, and both the schema below and the
+ * conversion to micros (daemon/lib/work/to-scheduler.ts) read it: a figure the file may hold is a figure the scheduler can
+ * hold, and a larger one is refused with a sentence instead of silently stopping every decision. A billion dollars a day is
+ * 1e15 micros, a tenth of the largest safe integer, so sums of many figures stay exact too.
+ */
+export const MAX_USD_FIGURE = 1_000_000_000;
+
 const MaxRunningSchema = z.number().int().nonnegative();
-const UsdPerDaySchema = z.number().nonnegative().finite();
+const UsdPerDaySchema = z
+  .number()
+  .nonnegative()
+  .finite()
+  .max(MAX_USD_FIGURE, `a money figure may be at most ${MAX_USD_FIGURE.toLocaleString('en-US')} USD`);
 
 export const WorkMachineCapacitySchema = z.strictObject({
   maxRunning: MaxRunningSchema.default(DEFAULT_MACHINE_MAX_RUNNING),
