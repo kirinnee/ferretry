@@ -70,6 +70,8 @@ export default {
         f.late.speaker?.prefetch();
         keywords.prefetch();
       },
+      // Its size is part of the native Install's, its notice goes out with the view, and Remove deletes it.
+      companion: () => f.late.speaker,
       log: {
         info: (message, fields) => engineLog.info(message, fields),
         warn: (message, fields) => engineLog.warn(message, fields),
