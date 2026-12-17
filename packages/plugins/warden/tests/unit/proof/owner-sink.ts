@@ -329,7 +329,15 @@ export interface HasOwnerSink {
 }
 
 /** The test in flight, when it runs inside {@link proofTest}. */
-let inFlight: { asserted: boolean; readonly sinks: Set<OwnerSink>; readonly held: Map<OwnerSink, number> } | undefined;
+let inFlight:
+  | {
+      asserted: boolean;
+      readonly sinks: Set<OwnerSink>;
+      readonly held: Map<OwnerSink, number>;
+      /** How many sinks existed when the last answer held: one built after it was never asserted. */
+      answeredAt?: number;
+    }
+  | undefined;
 
 /**
  * The scenario's last line: `expectOwnerHeard(subject, none())`. Fails, naming everything the owner heard, when it
@@ -338,7 +346,6 @@ let inFlight: { asserted: boolean; readonly sinks: Set<OwnerSink>; readonly held
  * built an OwnerSink the asserted one is not (a second sink hears what this one never sees).
  */
 export const expectOwnerHeard = (subject: HasOwnerSink | OwnerSink, expectation: OwnerExpectation): void => {
-  if (inFlight !== undefined) inFlight.asserted = true;
   const sink = subject instanceof OwnerSink ? subject : subject.sink;
   if (!(subject instanceof OwnerSink)) {
     if (subject.tally.sweeps <= subject.tally.asserted)
@@ -353,7 +360,12 @@ export const expectOwnerHeard = (subject: HasOwnerSink | OwnerSink, expectation:
     );
   sink.assertHeard(expectation);
   if (!(subject instanceof OwnerSink)) subject.tally.asserted = subject.tally.sweeps;
-  inFlight?.held.set(sink, sink.reads);
+  // Only now is the question ASKED: a refusal is not an answer.
+  if (inFlight !== undefined) {
+    inFlight.asserted = true;
+    inFlight.held.set(sink, sink.reads);
+    inFlight.answeredAt = inFlight.sinks.size;
+  }
 };
 
 /**
@@ -361,7 +373,12 @@ export const expectOwnerHeard = (subject: HasOwnerSink | OwnerSink, expectation:
  * left out of a scenario by deleting or commenting out the line. Registered with the scenario's `proofScenario`.
  */
 export const runProofTest = async (name: string, body: () => Promise<void> | void): Promise<void> => {
-  const run = { asserted: false, sinks: new Set<OwnerSink>(), held: new Map<OwnerSink, number>() };
+  const run = {
+    asserted: false,
+    sinks: new Set<OwnerSink>(),
+    held: new Map<OwnerSink, number>(),
+    answeredAt: undefined as number | undefined,
+  };
   inFlight = run;
   try {
     await body();
@@ -370,9 +387,16 @@ export const runProofTest = async (name: string, body: () => Promise<void> | voi
   }
   if (!run.asserted)
     throw new Error(`${name}: the test ended without asserting who the owner heard (expectOwnerHeard)`);
+  // Let every act the body left unawaited land before judging: the harness's fakes answer at once, so one tick drains them.
+  await new Promise(resolve => setTimeout(resolve, 0));
   for (const [sink, held] of run.held)
     if (sink.reads > held)
       throw new Error(
         `${name}: the owner sink was read into after the last assertion held, so the scenario acted after asking who the owner heard (a sweep or a wrapped port ran again): assert again, or end on the question`,
       );
+  const later = [...run.sinks].slice(run.answeredAt ?? run.sinks.size);
+  if (later.length > 0)
+    throw new Error(
+      `${name}: an OwnerSink was built after the last assertion held (a second harness?), and what it heard was never asserted: assert again, or end on the question`,
+    );
 };

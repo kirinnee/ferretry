@@ -9,14 +9,17 @@ import type {
   StuckInputPress,
   StuckInputSend,
   WardenAutoMoveService,
+  WardenConfig,
   WardenFleetSession,
   WardenReviveService,
   WardenStuckInboxPort,
   WardenStuckInputPort,
 } from '../../../daemon/lib/index.ts';
-import type { QueuedMessage } from '../../../daemon/lib/protocol.ts';
+import { DEFAULT_WARDEN_CONFIG, type QueuedMessage } from '../../../daemon/lib/protocol.ts';
+import { credential, facts, runtime, tool } from '../../support/pack.ts';
 import { enabled, harness, no, NOW, session, triageable } from '../sweep-harness.ts';
 import {
+  type AutoMoveBasePorts,
   exactlyOneRequest,
   expectOwnerHeard,
   none,
@@ -222,19 +225,19 @@ describe('a scenario cannot hand the sweep a silent owner port', () => {
     expectOwnerHeard(subject, none());
   });
 
-  scene(
-    'should refuse a test that built a second sink for its own ports and forgot to share it with the harness',
-    () => {
-      // Arrange: the notice list reports to one sink, the harness records into another.
+  it('should refuse a test that built a second sink for its own ports and forgot to share it with the harness', async () => {
+    // Arrange: the notice list reports to one sink, the harness records into another.
+    const body = (): void => {
       const forgotten = new OwnerSink();
       forgotten.machineAgenda();
       const subject = harness({ config: enabled(), fleet: [annabeth()] });
       subject.tally.sweeps = 1;
-
-      // Act and assert
       should(() => expectOwnerHeard(subject, none())).throw(/more than one OwnerSink/);
-    },
-  );
+    };
+
+    // Act and assert: the question is refused by name, and a refused question is no answer, so the test fails.
+    await should(runProofTest('two sinks', body)).be.rejectedWith(/ended without asserting/);
+  });
 });
 
 describe('a scenario cannot ask who the owner heard before the Warden is done', () => {
@@ -329,3 +332,98 @@ function revivePortsOf(): ReviveBasePorts {
     journal: { record: () => {} },
   };
 }
+
+describe('a scenario cannot end with the owner still to be told (round 4)', () => {
+  // A rate-limited ferret whose reset time has passed: the sweep's raise of one pinging request is its LAST step.
+  const escalating = enabled({ layers: { jev: true, llm: false } });
+  const escalatingScene = () =>
+    harness({ config: escalating, fleet: [triageable('s1')], guard: [{ answers: { finished_on_purpose: no(0.42) } }] });
+
+  // The sweep-auto-move.test.ts budget scene: relocate drives the mover, which PROPOSES (a buzzing request).
+  const moving = (): WardenConfig => enabled({ autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true } });
+  const running = (): WardenFleetSession => {
+    const view = session({ id: 's1', status: 'rate_limited', state: { quota: { resetAt: Date.parse('2099-01-01') } } });
+    return {
+      ...view,
+      config: { ...view.config, agent: 'claude-a-wrapper', harness: 'claude' },
+      state: { status: 'running' },
+    };
+  };
+  const mover = (): AutoMoveBasePorts => {
+    let memory: unknown;
+    return {
+      facts: async () =>
+        facts({
+          runtimes: [runtime('claude-a'), runtime('claude-b')],
+          credentials: [credential('claude-a-login'), credential('claude-b-login')],
+          tools: [tool('claude', true)],
+        }),
+      ownerHold: async () => undefined,
+      blockingJobs: async () => [],
+      stopJobs: async () => ({ stopped: [], survivors: [] }),
+      move: async () => undefined,
+      resume: async () => undefined,
+      agentOf: async () => 'claude-a-wrapper',
+      ledger: {
+        read: async () => memory,
+        write: async next => {
+          memory = next;
+        },
+      },
+      emit: async () => undefined,
+      journal: { record: () => undefined },
+    };
+  };
+
+  it('should fail a test whose only question was refused: a refusal is not an answer', async () => {
+    // Arrange: the kit's own forgotten-await shape, minus the question asked again once the sweep is over.
+    const body = async (): Promise<void> => {
+      const subject = escalatingScene();
+      void subject.service.run({ force: false });
+      should(() => expectOwnerHeard(subject, none())).throw(/sweep is still running/);
+    };
+
+    // Act and assert
+    await should(runProofTest('only a refused question', body)).be.rejectedWith(/ended without asserting/);
+  });
+
+  it('should fail a test that left a relocate unawaited before or after its question', async () => {
+    // Arrange
+    const asksWhileMoving = async (): Promise<void> => {
+      const subject = harness({ config: moving(), fleet: [running()], autoMove: mover() });
+      await subject.service.run({ force: false });
+      void subject.service.relocate('s1', 'budget_exceeded');
+      expectOwnerHeard(subject, none());
+    };
+    const endsOnMove = async (): Promise<void> => {
+      const subject = harness({ config: moving(), fleet: [running()], autoMove: mover() });
+      await subject.service.run({ force: false });
+      expectOwnerHeard(subject, none());
+      void subject.service.relocate('s1', 'budget_exceeded');
+    };
+
+    // Act and assert
+    await should(runProofTest('relocate in flight at the question', asksWhileMoving)).be.rejectedWith(
+      /read into after the last assertion/,
+    );
+    await should(runProofTest('relocate as the last act', endsOnMove)).be.rejectedWith(
+      /read into after the last assertion/,
+    );
+  });
+
+  it('should fail a test that built a second harness after its last answer held', async () => {
+    // Arrange: the second harness forgets the `sink:` option, so it records into a sink nobody asked.
+    const body = async (): Promise<void> => {
+      const first = harness({ config: enabled() });
+      await first.service.run({ force: false });
+      expectOwnerHeard(first, none());
+      const later = escalatingScene();
+      await later.service.run({ force: false });
+    };
+
+    // Act and assert
+    await should(runProofTest('a second harness after the answer', body)).be.rejectedWith(
+      /OwnerSink was built after the last assertion held/,
+    );
+  });
+});
