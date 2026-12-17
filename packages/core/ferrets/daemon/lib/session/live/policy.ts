@@ -3,8 +3,7 @@ import type {
   SessionLiveActivity,
   SessionLiveTokensSource,
 } from '../../protocol/session-live.ts';
-import { byRecordedHarness } from '../../../../contract/records.ts';
-import type { TranscriptEvent, TranscriptHarness, TranscriptUsageEvent } from '../peers/transcript.ts';
+import type { TranscriptEvent, TranscriptUsageEvent } from '../peers/transcript.ts';
 
 /**
  * WHAT A WORKING TURN HAS DONE SO FAR, from the two places a harness says it.
@@ -110,12 +109,9 @@ const turnBoundaryMs = (events: readonly TranscriptEvent[], turnStartedMs: numbe
   return turnStartedMs;
 };
 
-/** Everything sent to the model on one call, counted the way Analytics counts input. */
-const grossInput = (harness: TranscriptHarness, usage: TranscriptUsageEvent['usage']): number =>
-  byRecordedHarness(harness, {
-    claude: () => (usage.inputTokens ?? 0) + (usage.cachedInputTokens ?? 0) + (usage.cacheCreationInputTokens ?? 0),
-    codex: () => usage.inputTokens ?? 0,
-  });
+/** Everything sent to the model on one call: the uncached input and the two cache counts added (`TurnUsage`). */
+const grossInput = (usage: TranscriptUsageEvent['usage']): number =>
+  (usage.inputTokens ?? 0) + (usage.cachedInputTokens ?? 0) + (usage.cacheCreationInputTokens ?? 0);
 
 /**
  * The turn's token totals from a transcript tail, or `undefined` when the tail cannot state them.
@@ -145,7 +141,7 @@ export const turnTokensSince = (
     const key = event.messageId ?? `unnamed:${unnamed++}`;
     const previous = calls.get(key);
     const output = event.usage.outputTokens ?? 0;
-    const input = grossInput(event.harness, event.usage);
+    const input = grossInput(event.usage);
     calls.set(key, {
       output: Math.max(previous?.output ?? 0, output),
       input: Math.max(previous?.input ?? 0, input),

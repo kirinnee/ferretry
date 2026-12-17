@@ -151,7 +151,7 @@ const tokenKinds = (row: AnalyticsRawSession): TokenKinds | null => {
   if (inputTokens === null || outputTokens === null || cachedInputTokens === null || cacheWriteInputTokens === null)
     return null;
   return {
-    input: Math.max(0, inputTokens - cachedInputTokens - cacheWriteInputTokens),
+    input: inputTokens,
     output: outputTokens,
     cacheRead: cachedInputTokens,
     cacheWrite: cacheWriteInputTokens,

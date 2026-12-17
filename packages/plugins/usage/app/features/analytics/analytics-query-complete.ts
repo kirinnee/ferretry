@@ -108,7 +108,7 @@ const labelDetail: Partial<Record<(typeof labels)[number], string>> = {
 
 const metricDetail: Record<(typeof metrics)[number], string> = {
   tokens: 'all tokens',
-  tokens_input: 'input tokens, cache included',
+  tokens_input: 'uncached input tokens (cache counted apart)',
   tokens_output: 'output tokens, reasoning included',
   tokens_cache_read: 'cached input read',
   tokens_cache_write: 'cached input written',

@@ -34,6 +34,15 @@ describe('OpenCode V2 session export captures', () => {
     expect(usage.session.reasoningTokens).toBe(180);
   });
 
+  test('a real call states input 148 uncached beside its cache read of 12,992, with the cache apart', async () => {
+    // OpenCode already takes the cache out of its input figure, which is the one meaning (`TurnUsage`): carried as is.
+    const raw = await capture('export-deny');
+    const assistant = raw.messages.find((entry: { type: string }) => entry.type === 'assistant');
+    assistant.tokens = { ...assistant.tokens, input: 148, cache: { read: 12_992, write: 0 } };
+    const usage = exportUsage(decodeExport(raw, 'ses_spike_002'));
+    expect(usage.turns[0]).toMatchObject({ inputTokens: 148, cacheReadTokens: 12_992, cacheWriteTokens: 0 });
+  });
+
   test('wrong session, duplicate IDs and malformed records refuse with value-free errors', async () => {
     const raw = await capture('export-before');
     expect(() => decodeExport(raw, 'ses_other')).toThrow('another session');

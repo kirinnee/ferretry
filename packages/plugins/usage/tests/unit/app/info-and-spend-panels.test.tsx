@@ -120,7 +120,7 @@ describe('usage#0 Info › Usage panel (ferret.side)', () => {
       expect(shown.context).toContain('74%');
       expect(shown.context).toContain('148K of 200K tokens');
       expect(shown.text).not.toContain('20%');
-      expect(shown.tokens).toContain('in 800');
+      expect(shown.tokens).toContain('in 700');
     });
 
     it('usage#0 says unknown for a fact a SUCCESSFUL live read does not state, never the analytics row’s', async () => {

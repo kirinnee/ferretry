@@ -151,7 +151,8 @@ describe('what the model reasoned, spent, and compacted', () => {
     expect(result.events[0]).toMatchObject({
       kind: 'usage',
       usage: {
-        inputTokens: 100,
+        // Codex counts cache INSIDE input_tokens (100 = 55 uncached + 40 read + 5 written): the record carries the 55.
+        inputTokens: 55,
         outputTokens: 20,
         cachedInputTokens: 40,
         cacheCreationInputTokens: 5,
@@ -161,6 +162,24 @@ describe('what the model reasoned, spent, and compacted', () => {
         sessionTotalTokens: 900,
       },
     });
+  });
+
+  test('a real Codex call: input 13,140 with 12,992 cached is 148 uncached beside the cache read', () => {
+    const result = event({
+      type: 'token_count',
+      info: { last_token_usage: { input_tokens: 13_140, cached_input_tokens: 12_992, output_tokens: 30 } },
+    });
+    expect(result.events[0]).toMatchObject({
+      usage: { inputTokens: 148, cachedInputTokens: 12_992, outputTokens: 30, contextTokens: 13_170 },
+    });
+  });
+
+  test('a cache count Codex reports beyond its input leaves no negative input', () => {
+    const result = event({
+      type: 'token_count',
+      info: { last_token_usage: { input_tokens: 5, cached_input_tokens: 9, cache_write_input_tokens: 2 } },
+    });
+    expect(result.events[0]).toMatchObject({ usage: { inputTokens: 0, cachedInputTokens: 9 } });
   });
 
   test('a token count adds the context from what it has, and leaves out the session total it does not have', () => {

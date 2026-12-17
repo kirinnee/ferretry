@@ -25,8 +25,12 @@ import type { AnalyticsUsageRefusal } from './turn-fold.ts';
  * The ferret's PURPOSE (`purpose`, read from its start options) did NOT move the version: it is a nullable column, so
  * an existing index gains it in place and keeps its rows, which read as Unlabelled. A ferret that named no purpose signs
  * exactly as it did before the column, so nothing already stored is read again.
+ *
+ * It is `5` because `inputTokens` changed MEANING, not shape: it is the uncached input only, with the cache counts
+ * beside it (`TurnUsage`), and `tokens` adds every part. A row stored at 4 holds the old figures, and a session whose
+ * cache outweighed its input was dropped outright; the version-driven rebuild folds every session again.
  */
-export const ANALYTICS_INDEX_SCHEMA_VERSION = 4;
+export const ANALYTICS_INDEX_SCHEMA_VERSION = 5;
 
 /**
  * One session as the analytics index holds it.

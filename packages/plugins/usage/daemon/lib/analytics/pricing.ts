@@ -11,10 +11,7 @@ import {
   normalizeAnalyticsModelIdentity,
 } from '../../../contract/index.ts';
 
-export type {
-  AnalyticsPricingRate,
-  AnalyticsPricingRates,
-} from '../../../contract/index.ts';
+export type { AnalyticsPricingRate, AnalyticsPricingRates } from '../../../contract/index.ts';
 
 /**
  * The rate numbers frozen onto a priced session, in the shape the index already stores.
@@ -44,7 +41,7 @@ export interface AnalyticsTokenUsage {
   /** Transcript evidence; never substitute the selected/display model. */
   readonly pricingModel: string | null | undefined;
   readonly createdAt: string | null | undefined;
-  /** Gross input including cache reads and writes. */
+  /** UNCACHED input only; cache reads and writes are the two counts below (one meaning, `TurnUsage`). */
   readonly inputTokens: number | null | undefined;
   readonly cachedInputTokens: number | null | undefined;
   readonly cacheWriteInputTokens: number | null | undefined;
@@ -55,7 +52,7 @@ export interface AnalyticsTokenUsage {
   /**
    * The part of the output a harness named as reasoning, or `null` when it named none.
    *
-   * A SUBSET OF `outputTokens`, exactly as `cachedInputTokens` is a subset of `inputTokens`. Null is
+   * A SUBSET OF `outputTokens` (unlike the cache counts, which are separate from `inputTokens`). Null is
    * not zero here: null means the transcript made no reasoning claim, so the whole output is charged
    * at the output rate, and zero means the harness stated there was none.
    */
@@ -124,7 +121,6 @@ export type AnalyticsPricingUnknownReason =
   | 'pricing_outside_validity_window'
   | 'incomplete_token_counts'
   | 'invalid_token_counts'
-  | 'negative_uncached_input'
   | 'negative_non_reasoning_output'
   | 'incomplete_reasoning_counts'
   | 'missing_anthropic_cache_write_split'
@@ -260,8 +256,6 @@ function tokenCost(
   const cachedRead = usage.cachedInputTokens!;
   const cacheWrite = usage.cacheWriteInputTokens!;
   const output = usage.outputTokens!;
-  const uncached = input - cachedRead - cacheWrite;
-  if (uncached < 0) return { kind: 'unknown', reason: 'negative_uncached_input' };
 
   if (usage.reasoningTokensIncomplete === true) {
     return { kind: 'unknown', reason: 'incomplete_reasoning_counts' };
@@ -282,7 +276,7 @@ function tokenCost(
 
   const rates = rate.rates;
   let numerator =
-    BigInt(uncached) * BigInt(rates.input) +
+    BigInt(input) * BigInt(rates.input) +
     BigInt(cachedRead) * BigInt(rates.cachedInput) +
     BigInt(nonReasoningOutput) * BigInt(rates.output);
 

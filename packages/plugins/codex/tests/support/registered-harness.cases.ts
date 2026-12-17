@@ -255,7 +255,8 @@ export function registeredHarnessCases(): void {
           turn: 1,
           at: '2026-10-20T09:00:00.000Z' as never,
           model: 'model-a',
-          inputTokens: 20,
+          // Codex counts the 7 cached tokens INSIDE its 20; usage is the uncached 13 beside the 7.
+          inputTokens: 13,
           outputTokens: 5,
           cacheReadTokens: 7,
         },
@@ -266,7 +267,7 @@ export function registeredHarnessCases(): void {
       const tail = await harness.transcriptTail?.(spec.ferret, 50);
       if (tail?.kind !== 'read') throw new Error('the tail reads');
       expect(tail.records.map(record => record.kind)).toContain('turn');
-      expect(tail.records.find(record => record.kind === 'usage')).toMatchObject({ inputTokens: 20, outputTokens: 5 });
+      expect(tail.records.find(record => record.kind === 'usage')).toMatchObject({ inputTokens: 13, outputTokens: 5 });
       expect(JSON.stringify(tail)).not.toContain('answer');
       const history = '/fixture-owner/.codex/sessions/2026/10/20/rollout-import.jsonl';
       box.files.set(history, header('import-native', '/another-home'));

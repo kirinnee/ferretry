@@ -25,11 +25,25 @@ describe('foldAnalyticsTurns', () => {
     });
   });
 
-  test('refuses a turn whose cache reads and writes are more than its gross input', () => {
-    expect(refused([turn(1, { cacheReadTokens: 800, cacheWriteTokens: 300 })])).toEqual({
-      kind: 'refused',
-      reason: 'ambiguous_token_accounting',
+  test('accepts a real Claude turn: input 148 uncached beside a cache read of 12,992', () => {
+    const folded = foldAnalyticsTurns([turn(1, { inputTokens: 148, outputTokens: 5, cacheReadTokens: 12_992 })]);
+    expect(folded.usage).toMatchObject({
+      kind: 'usage',
+      usage: { inputTokens: 148, outputTokens: 5, cachedInputTokens: 12_992, cacheWriteInputTokens: 0 },
     });
+  });
+
+  test('accepts cache reads and writes larger than the input, and prices them as separate counts', () => {
+    const folded = foldAnalyticsTurns([turn(1, { inputTokens: 10, cacheReadTokens: 800, cacheWriteTokens: 300 })]);
+    expect(folded.usage).toMatchObject({
+      kind: 'usage',
+      usage: { inputTokens: 10, cachedInputTokens: 800, cacheWriteInputTokens: 300 },
+    });
+  });
+
+  test('refuses a negative cache count', () => {
+    expect(refused([turn(1, { cacheReadTokens: -1 })])).toMatchObject({ reason: 'ambiguous_token_accounting' });
+    expect(refused([turn(1, { cacheWriteTokens: -1 })])).toMatchObject({ reason: 'ambiguous_token_accounting' });
   });
 
   test('refuses a negative or fractional count, and a total that is no longer a safe integer', () => {
