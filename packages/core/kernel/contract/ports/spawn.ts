@@ -90,7 +90,14 @@ export interface SpawnResult {
 }
 
 /** What `run` takes: the options of every spawn, plus the byte cap. `runBytes` keeps its own per-stream caps. */
-export interface SpawnRunOptions extends SpawnOptions, ByteCapOptions {}
+export interface SpawnRunOptions extends SpawnOptions, ByteCapOptions {
+  /**
+   * `run` only: ask for the exit code and nothing else. The child's stdout and stderr are IGNORED at spawn (never piped
+   * into this process), so what it prints (an account name, say) can never be read, buffered or logged here; the result's
+   * `stdout` and `stderr` are empty. The deadline, an abort and the exit code work as they do without it.
+   */
+  readonly discardOutput?: true;
+}
 
 /** `runBytes`: caps on what is kept of each stream (today's Git runner). */
 export interface SpawnBytesOptions extends SpawnOptions {

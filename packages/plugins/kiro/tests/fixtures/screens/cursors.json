@@ -1,0 +1,10 @@
+{
+  "idle": { "x": 2, "y": 19 },
+  "typed": { "x": 15, "y": 19 },
+  "multiline": { "x": 10, "y": 26 },
+  "working-hint": { "x": 2, "y": 23 },
+  "working-steer": { "x": 12, "y": 38 },
+  "finished": { "x": 2, "y": 25 },
+  "finished-rated": { "x": 2, "y": 38 },
+  "approval": { "x": 3, "y": 30 }
+}

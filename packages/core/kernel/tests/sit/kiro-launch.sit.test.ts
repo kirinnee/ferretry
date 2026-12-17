@@ -295,7 +295,10 @@ test('a Kiro runtime made from a login the CLI added starts through the real Fer
 
     // 4. The fake CLI, given exactly what the runner was: signed in by the Vault's key, on the catalog's own `auto`.
     for (const folder of ['home', 'tmp']) await mkdir(join(real, folder), { recursive: true });
-    const virtualHome = (run.command.find(part => part.startsWith('KIRO_HOME=')) ?? '').slice('KIRO_HOME='.length);
+    // KIRO_HOME is `<ferret home>/kiro`, a sibling of HOME (3.8.1 ignores one that contains HOME), so map its parent.
+    const kiroHome = (run.command.find(part => part.startsWith('KIRO_HOME=')) ?? '').slice('KIRO_HOME='.length);
+    const virtualHome = kiroHome.slice(0, kiroHome.lastIndexOf('/'));
+    expect(virtualHome.length).toBeGreaterThan(0);
     const [program, ...args] = run.command.map(part => part.replaceAll(virtualHome, real));
     const env = host.provided(ChildEnvironmentPort).open(run.env);
     if (env === undefined) throw new Error('Vault handle absent or spent');

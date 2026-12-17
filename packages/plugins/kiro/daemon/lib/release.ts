@@ -2,12 +2,12 @@ import { KIRO_RELEASE_HOST } from '../../contract/index.ts';
 
 /**
  * The official Kiro release this plugin installs, pinned. Every value below is the vendor's own
- * `https://prod.download.cli.kiro.dev/stable/latest/manifest.json` entry for 3.8.1 (read 2026-12-02): the URL, the tarball's
+ * `https://prod.download.cli.kiro.dev/stable/latest/manifest.json` entry for 3.11.1 (read 2026-12-17; the linux-x86_64 tarball was also downloaded and its size, SHA-256 and `kirocli/bin/kiro-cli` layout matched): the URL, the tarball's
  * size in bytes and its SHA-256. An install refuses any byte stream whose size or hash differs, before anything is unpacked.
  * It is never the npm `kiro-cli` package (an unrelated placeholder by an individual) and never the vendor's installer script
  * (it edits the person's shell rc files).
  */
-export const KIRO_VERSION = '3.8.1';
+export const KIRO_VERSION = '3.11.1';
 
 export interface KiroRelease {
   readonly target: string;
@@ -22,20 +22,20 @@ export const KIRO_RELEASES: readonly KiroRelease[] = [
   {
     target: 'linux-x86_64',
     url: `${base}/kirocli-x86_64-linux.tar.gz`,
-    bytes: 142_310_261,
-    sha256: '1c7eaf812f8dc2bdb69bc514292a6b2ed6f5b42ccb70d9062fcf8c41df44e2c1',
+    bytes: 141_629_983,
+    sha256: 'b6c8e1099e2b3cff2758d365e2f26c7ca5e97f343cb4bc501745e25b0a00e343',
   },
   {
     target: 'linux-aarch64',
     url: `${base}/kirocli-aarch64-linux.tar.gz`,
-    bytes: 138_449_351,
-    sha256: '5ab151c4733758073b50ff9a5081d4af82cd1d975257c9105fafad463a21d8b3',
+    bytes: 137_701_797,
+    sha256: 'f2f21cfb371bff886fefc6e8368796e1ec3ba02eccf942df750bce612f997cdd',
   },
   {
     target: 'darwin-universal',
     url: `${base}/kirocli-universal-darwin.tar.gz`,
-    bytes: 273_030_973,
-    sha256: '55e0e97484c6557c9fdd230609780f3aeed24d22f7d4a3db3c18fec5c26bf101',
+    bytes: 272_126_436,
+    sha256: '7c361522ea6ae1d4096d224f995bae28c9f77340dae1aa221b5081e55754ed5e',
   },
 ];
 
