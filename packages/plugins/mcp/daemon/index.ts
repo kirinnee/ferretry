@@ -216,6 +216,7 @@ export default implementDaemon(manifest, {
           project => project.path.replace(/\/+$/u, '') === root.replace(/\/+$/u, ''),
         ),
       documents,
+      mcpFormat: harness => ferrets.harnessFacts(harness)?.mcp.format,
       store: new StateMcpCatalogStore(kernel.state),
       items,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),

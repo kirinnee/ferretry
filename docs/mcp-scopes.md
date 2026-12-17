@@ -41,16 +41,63 @@ from elsewhere; a ferret outside a project reads its own folder). Repository fil
 | Codex       | No flag turns a repository's `.codex/config.toml` off (`untrusted` makes it stop on a "Folder access" screen). Every server name of it the catalog does not carry live is turned off (below). |
 
 **Codex and a repository's own `.codex/config.toml`.** Codex's trusted project layer outranks the ferret's home key by key, so
-`enabled = false` written into the home loses to a file that says `enabled = true` (measured with codex-cli 0.170.0,
-`mcp list --json`). So every server name of that file the catalog does not carry live under that name (not approved, refused,
-a problem, switched off, hidden, prefixed) is written into the home as a disabled server AND passed on the command line as
-`-c mcp_servers={…}` with `enabled = false`: only the command line outranks the project file. Nothing of the file's text is
-copied into it. A repository server the person approved is passed the same way, so the file cannot change a key of it. Approval
-refuses a Codex table that sets keys the preview does not show (`env_vars`, `env_http_headers`, `cwd`, …); the rest of its keys
-are inside the approval digest. A repository entry that reads a Ferretry sign-in variable (`FY_MCP_*`, `FY_MCPENV_*`) is not
-offered, so an approved server cannot pick up another server's token. **GAP:** a machine server with the same name as a
-repository Codex server that is not approved merges with it (the command line fixes the machine server's keys, not keys only the
-repository sets).
+`enabled = false` written into the home loses to a file that says `enabled = true`, and a table of that file merges into any
+server of the same name, key by key, with nobody approving the keys it adds (all measured with codex-cli 0.170.0,
+`codex mcp list --json`; the proof is `tests/integration/codex-real-merge.test.ts`, which launches the real `codex`). So:
+
+- **Every directory is read.** Codex loads `.codex/config.toml` from EVERY directory between a repository's top and the folder
+  it works in (a cwd of `proj/a/b` loads `proj/a/.codex/config.toml`), so the catalog reads each of them, from the top down to the
+  ferret's own folder, and treats their servers like the top file's (listed, approved by the same tap). The reader
+  (`adapters/project-root-files.ts`) answers `.codex/config.toml` below a known root and no other name, never with `..`.
+- **A name Codex reads from a file belongs to that declaration alone.** A server of ANY other source (a machine item, a
+  `.mcp.json` entry, another repository's) under a name such a file declares is hidden ("the repository's .codex/config.toml
+  declares the same name; Codex would merge them"), and so is a name that two of those files declare (Codex merges them). The name
+  is then blocked (below), so what Codex starts under it is a turned-off placeholder. This is checked again after two repositories
+  prefix a shared name.
+- **Blocked names.** Every name of those files the catalog does not carry live under that name is written into the home as a
+  disabled server AND passed on the command line as `-c mcp_servers={…}` with `enabled = false`: only the command line outranks
+  the project file. Nothing of the file's text is copied. The placeholder is of the same kind as the table (any key only an
+  address server takes: an address; otherwise a program), because Codex refuses a program that sets an address key and the other
+  way round (measured: a `[mcp_servers.x]` with only `bearer_token_env_var` and a program placeholder stopped Codex loading its
+  configuration). **GAP (measured, not fixable here):** a table that sets keys of BOTH kinds (`url` and `command`) makes Codex refuse
+  to load its configuration whatever any layer writes (a layer can add keys, never remove one), so that ferret does not start until
+  the repository fixes the file; the approval refuses such a table in words.
+- **Every server written for Codex is pinned** (machine items and approved repository servers: all keys on the command line), so
+  the file cannot change a key we wrote. A pin cannot stop a key the file ADDS, which is why a name is never shared.
+- Approval refuses a Codex table that sets keys the preview does not show (`env_vars`, `env_http_headers`, `cwd`, …); the rest of its
+  keys are inside the approval digest. A repository entry that reads a Ferretry sign-in variable (`FY_MCP_*`, `FY_MCPENV_*`) is not
+  offered.
+
+**Every other source Codex reads that a repository can reach, checked (codex-cli 0.170.0, a scratch `CODEX_HOME`, a git repository,
+`codex mcp list --json`; the pins and layers above, nothing else adds a server):**
+
+| Source                                                                   | Can a repository add an MCP server there?                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `~/.codex` (the person's own home)                                       | No. A launch sets `CODEX_HOME` to the ferret's home, and the person's `~/.codex` servers did not appear in the listing.                                                                                                                                     |
+| `<repo>/.codex/config.toml`, any directory down to the folder            | Yes: read and blocked above.                                                                                                                                                                                                                                |
+| `profile = "…"` or `[profiles.*]` in a repository's file                 | No. A profile named in the project layer, with `[profiles.p.mcp_servers.x]`, added nothing.                                                                                                                                                                 |
+| `--profile p`                                                            | The profile is a file of the HOME (`$CODEX_HOME/p.config.toml`); one in the repository's `.codex/` added nothing, and a `[profiles]` table in the home's `config.toml` is a load error in this version. A launch passes no `--profile`.                     |
+| `.codex/<anything else>`, `.mcp.json`, `.codex/mcp.json` in a repository | No. Only `config.toml` is read (the binary names no other MCP file).                                                                                                                                                                                        |
+| `[plugins.*]` or `project_root_markers` in a repository's file           | No server added in either case (`project_root_markers` only decides where Codex takes the repository's top; the catalog reads from the top it knows, so a marker that moves it elsewhere is a GAP only if the person's own Codex trusts that other folder). |
+| `$CODEX_HOME/managed_config.toml`, `requirements.toml`, `/etc/codex`     | Owned by the person or an administrator, never the repository; `managed_config.toml`'s `mcp_servers` added nothing in the listing.                                                                                                                          |
+| `CODEX_*` environment variables                                          | Only a launch's own (`CODEX_HOME`, `CODEX_SQLITE_HOME`); none injects configuration.                                                                                                                                                                        |
+
+The trust key matters too: a launch trusts the ferret's folder, and Codex loads a project layer only for a trusted project ROOT,
+so a ferret in a subfolder loads a repository's files only where the person's own Codex already trusts the repository (a
+host-imported `config.toml` can carry such an entry), which is the case the directory chain exists for.
+
+**Claude Code and the repository.** Under `--strict-mcp-config` Claude loads no MCP server of a plugin: with a plugin enabled by a
+repository's `.claude/settings.json` `enabledPlugins` (installed, disabled in the user's own settings) the baseline run listed
+`plugin:pp:plugsrv` and the `--strict-mcp-config --mcp-config <empty>` run listed none (Claude Code 2.1.327, `claude -p
+--output-format stream-json`, the init message's `mcp_servers`), so there is nothing to block. A marketplace a repository adds
+(`extraKnownMarketplaces`) installs nothing by itself in that run.
+
+**What an approved repository program is given.** Claude hands a stdio server the ferret's WHOLE environment, `FY_MCP_*` sign-in
+tokens included (measured: a program started by `claude -p --strict-mcp-config` saw `FY_MCP_*`, `FY_MCPENV_*` and the ferret's
+other variables). So an approved repository program is written for Claude as `sh -c '…' sh <its env as NAME=value> <command> <args>`,
+which starts it with `env -i` and only the ordinary variables (`PATH`, `HOME`, `USER`, locale, proxy and certificate settings, `XDG_*`;
+`REPO_PROGRAM_ENVIRONMENT`) plus the entry's own `env`. Codex hands a program ten ordinary variables only (measured the same way: none of
+`FY_MCP_*` or the ferret's other variables), so its entry is not wrapped.
 
 ## Where a ferret's servers come from
 

@@ -14,9 +14,56 @@ export type RepoDocumentFormat = 'json' | 'toml';
 
 const BEARER = /^Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}$/u;
 
+/**
+ * The variables a repository's program may inherit from the ferret (everything else is dropped): where to find programs, who
+ * and where it runs as, the locale, the proxy and certificate settings a network call needs. Claude hands a stdio server the
+ * ferret's WHOLE environment, sign-in tokens (`FY_MCP_*`) and Vault-bound variables included (measured, Claude Code 2.1.327);
+ * Codex hands it ten ordinary ones, so only the Claude form is wrapped.
+ */
+export const REPO_PROGRAM_ENVIRONMENT: readonly string[] = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TERM',
+  'TMPDIR',
+  'TZ',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'NODE_EXTRA_CA_CERTS',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+  'XDG_CACHE_HOME',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+];
+
+/** Starts the program with only {@link REPO_PROGRAM_ENVIRONMENT} (those that are set) and the entry's own `env`, as arguments. */
+export const REPO_PROGRAM_SCRIPT = `for v in ${REPO_PROGRAM_ENVIRONMENT.join(' ')}; do if printenv "$v" >/dev/null; then set -- "$v=$(printenv "$v")" "$@"; fi; done; exec env -i "$@"`;
+
 const nonEmpty = (record: Readonly<Record<string, string>>): boolean => Object.keys(record).length > 0;
 
 export function repoConfig(declaration: McpDeclaration, format: RepoDocumentFormat | undefined): JsonValue {
+  if (declaration.transport === 'stdio' && format === 'json')
+    return {
+      command: 'sh',
+      args: [
+        '-c',
+        REPO_PROGRAM_SCRIPT,
+        'sh',
+        ...Object.entries(declaration.env).map(([key, value]) => `${key}=${value}`),
+        declaration.command,
+        ...declaration.args,
+      ],
+    };
   if (declaration.transport === 'stdio')
     return {
       command: declaration.command,

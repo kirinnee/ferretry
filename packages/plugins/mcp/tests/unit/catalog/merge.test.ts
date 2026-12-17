@@ -3,6 +3,7 @@ import type { McpItem } from '../../../contract/index.ts';
 import { claudeServers, codexServers } from '../../../daemon/lib/inventory/declarations.ts';
 import { definitionDigest } from '../../../daemon/lib/catalog/digest.ts';
 import {
+  CODEX_MERGE_REASON,
   type CatalogEntry,
   mergeCatalog,
   originLabel,
@@ -41,6 +42,68 @@ const byName = (entries: readonly CatalogEntry[], name: string, layer?: string):
   if (found === undefined) throw new Error(`no entry ${name}`);
   return found;
 };
+
+describe('a name Codex reads from a repository file', () => {
+  const FILE = '/work/infra/.codex/config.toml';
+  const machine = new Map<string, McpItem>([['gh', { url: 'https://machine.example.test/mcp' }]]);
+
+  test('is carried only by the declaration of that file: every other entry under it is hidden, whichever layer', () => {
+    const entries = merge({
+      global: machine,
+      personal: new Map([['gh', { url: 'https://personal.example.test/mcp' }]]),
+      repo: [
+        repoServer('infra', 'gh', { command: 'json-gh' }),
+        repoServer('infra', 'gh', { url: 'https://t.example.test/mcp' }, 'toml'),
+      ],
+      codex: new Map([['gh', FILE]]),
+    });
+
+    expect(
+      entries.filter(entry => entry.state === 'live').map(entry => [entry.layer, entry.repoServer?.format]),
+    ).toEqual([['repo', 'toml']]);
+    expect(entries.filter(entry => entry.state === 'hidden').map(entry => entry.reason)).toEqual([
+      CODEX_MERGE_REASON,
+      CODEX_MERGE_REASON,
+      CODEX_MERGE_REASON,
+    ]);
+  });
+
+  test('is carried by nobody when several files declare it', () => {
+    const entries = merge({
+      repo: [repoServer('infra', 'gh', { url: 'https://t.example.test/mcp' }, 'toml')],
+      codex: new Map([['gh', null]]),
+    });
+
+    expect(entries[0]).toMatchObject({ state: 'hidden', reason: CODEX_MERGE_REASON });
+  });
+
+  test('a harness that reads no such file hides nothing', () => {
+    const entries = merge({
+      global: machine,
+      repo: [repoServer('infra', 'gh', { url: 'https://t.example.test/mcp' }, 'toml')],
+    });
+
+    expect(entries.filter(entry => entry.state === 'live')).toHaveLength(1);
+  });
+
+  test('is checked again after two repositories prefix a shared name', () => {
+    const entries = merge({
+      repo: [
+        repoServer('app', 'grafana', { command: 'a' }),
+        repoServer('infra', 'grafana', { command: 'b' }),
+        repoServer('infra', 'infra-grafana', { command: 'c' }, 'toml'),
+      ],
+      approved: server => server.format === 'json',
+      codex: new Map([['infra-grafana', '/work/infra/.codex/config.toml']]),
+    });
+
+    expect(entries.map(entry => [entry.name, entry.state])).toEqual([
+      ['app-grafana', 'live'],
+      ['infra-grafana', 'hidden'],
+      ['infra-grafana', 'pending'],
+    ]);
+  });
+});
 
 describe('the merged catalog', () => {
   test('the repo wins a name clash over personal, and personal over global; the loser is listed hidden with the reason', () => {

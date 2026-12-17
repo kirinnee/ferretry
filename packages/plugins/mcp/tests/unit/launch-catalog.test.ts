@@ -7,6 +7,7 @@ import type { LiveCatalog } from '../../daemon/lib/catalog/service.ts';
 import { claudeServers, type McpDeclaration } from '../../daemon/lib/inventory/declarations.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import type { RepoServer } from '../../daemon/lib/catalog/repo-servers.ts';
+import { REPO_PROGRAM_SCRIPT } from '../../daemon/lib/catalog/repo-config.ts';
 
 /**
  * What a launch writes from the merged catalog (REG-W1): the machine items that run, then every repository server that
@@ -85,7 +86,8 @@ describe('the catalog at launch', () => {
     ];
 
     expect(configs(await partsFor('claude-code', live({ repo })))).toEqual({
-      build: { command: 'npx', args: ['build'] },
+      // Claude hands a program the ferret's whole environment, so it is started with only the ordinary variables (and its own `env`).
+      build: { command: 'sh', args: ['-c', REPO_PROGRAM_SCRIPT, 'sh', 'npx', 'build'] },
       grafana: { type: 'http', url: URL_SERVER },
     });
     expect(configs(await partsFor('codex', live({ repo })))).toEqual({
@@ -107,8 +109,8 @@ describe('the catalog at launch', () => {
 
   test('Codex is told to keep the repository’s own servers off: a command and an address, each pinned, and nothing of the file copied', async () => {
     const blocked = [
-      { name: 'local', remote: false },
-      { name: 'remote', remote: true },
+      { name: 'local', remote: false, file: '/work/infra/.codex/config.toml', loaded: true },
+      { name: 'remote', remote: true, file: '/work/infra/.codex/config.toml', loaded: true },
     ];
 
     const parts = await partsFor('codex', live({ items: new Map([['kept', { command: 'machine-kept' }]]), blocked }));
@@ -119,7 +121,7 @@ describe('the catalog at launch', () => {
       remote: { url: 'http://localhost.invalid/', enabled: false },
     });
     // Each is pinned: the harness passes it as a top-layer override, because a file that says `enabled = true` outranks the home.
-    expect(pinned(parts)).toEqual(['local', 'remote']);
+    expect(pinned(parts)).toEqual(['kept', 'local', 'remote']);
     // Claude reads no such file: nothing is written for it.
     expect(configs(await partsFor('claude-code', live({ blocked })))).toEqual({});
   });
@@ -133,6 +135,12 @@ describe('the catalog at launch', () => {
     expect(pinned(await partsFor('codex', live({ repo })))).toEqual(['build', 'grafana']);
     expect(pinned(await partsFor('codex', live({ repo }), { held: [NAMES.access] }))).toEqual(['build', 'grafana']);
     expect(pinned(await partsFor('claude-code', live({ repo })))).toEqual([]);
-    expect(pinned(await partsFor('codex', live({ items: new Map([['aws', { command: 'aws-mcp' }]]) })))).toEqual([]);
+    // Every machine server is pinned for Codex too, all of its keys.
+    expect(pinned(await partsFor('codex', live({ items: new Map([['aws', { command: 'aws-mcp' }]]) })))).toEqual([
+      'aws',
+    ]);
+    expect(pinned(await partsFor('claude-code', live({ items: new Map([['aws', { command: 'aws-mcp' }]]) })))).toEqual(
+      [],
+    );
   });
 });

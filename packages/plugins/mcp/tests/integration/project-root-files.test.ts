@@ -137,10 +137,28 @@ describe('mcpFileOnly: a kernel root narrowed to a repository’s two MCP files'
     const root = mcpFileOnly(kernelRoot(REPO, { '.codex/config.toml': '[mcp_servers.x]' }, calls));
 
     const allowed = root.resolve('.codex/config.toml');
-    const others = ['.codex/other.toml', '.codex', 'sub/.codex/config.toml'].map(name => root.resolve(name));
+    const others = ['.codex/other.toml', '.codex', 'sub/.codex/other.toml', 'sub/.mcp.json'].map(name =>
+      root.resolve(name),
+    );
 
     expect(allowed.ok && (await root.readText(allowed.value))).toBe('[mcp_servers.x]');
     expect(others.every(result => !result.ok)).toBe(true);
+  });
+
+  test('answers a directory’s .codex/config.toml below the top (Codex loads one from every directory down to the ferret’s folder), never with ..', async () => {
+    const calls: string[] = [];
+    const root = mcpFileOnly(kernelRoot(REPO, { 'a/b/.codex/config.toml': '[mcp_servers.deep]' }, calls));
+
+    const nested = root.resolve('a/b/.codex/config.toml');
+    const refused = [
+      '../.codex/config.toml',
+      'a/../.codex/config.toml',
+      './.codex/config.toml',
+      'a/./.codex/config.toml',
+    ].map(name => root.resolve(name));
+
+    expect(nested.ok && (await root.readText(nested.value))).toBe('[mcp_servers.deep]');
+    expect(refused.every(result => !result.ok)).toBe(true);
   });
 
   test('answers .mcp.json, and refuses every other name before the kernel is asked', async () => {
@@ -225,6 +243,10 @@ describe('projectRootMcpFile: which reads go to a known root', () => {
     ].map(path => pick(path, [...known, '/', 'relative']));
 
     // Assert
+    // A Codex file in a directory below a known root is handed the same root (never one with `..`).
+    expect(pick(`${REPO}/a/b/.codex/config.toml`, known)?.base).toBe(REPO);
+    expect(pick(`${REPO}/a/../b/.codex/config.toml`, known)).toBeUndefined();
+    opened.pop();
     expect(hits.map(hit => hit?.base)).toEqual([REPO, '/fy-home-worktrees/repo-feature']);
     expect(misses).toEqual([undefined, undefined, undefined, undefined, undefined]);
     expect(opened).toEqual([REPO, '/fy-home-worktrees/repo-feature']);

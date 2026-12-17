@@ -239,9 +239,12 @@ export class McpLaunchParts implements LaunchPartSource {
           : { ...part, config: signedInConfig(server.url, server.names.variable, format, this.deps.client) },
       ];
     });
-    // Codex also reads a repository's own `.codex/config.toml` over the home's, key by key, so what the person approved is
-    // written as a top-layer override too (`pin`): the repository file cannot change a key of it afterwards.
+    // Codex also reads a repository's own `.codex/config.toml` over the home's, key by key, so every server written for it
+    // (this machine's included) is passed as a top-layer override too (`pin`, all its keys): the repository file cannot change
+    // a key of it. A key it ADDS is stopped by the catalog instead: a repository name never shares a name with another server.
     const pinned = format === 'toml' ? { pin: true as const } : {};
+    if (format === 'toml')
+      for (const [at, part] of parts.entries()) if (part.kind === 'mcp') parts[at] = { ...part, ...pinned };
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;
       const plain = repoConfig(declaration, format);

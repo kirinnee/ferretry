@@ -14,6 +14,10 @@
  * whatever it is called; the first (narrowest layer) is kept and the rest are listed as hidden ("same server as …").
  *
  * An entry that is switched off, or a repository server nobody approved yet, runs nothing and so hides nothing.
+ *
+ * A NAME CODEX READS FROM A REPOSITORY FILE (`codex`) belongs to that one declaration and to nothing else: Codex merges a
+ * repository's `[mcp_servers.<name>]` table into any server of the same name key by key and nobody approves the keys it adds
+ * (measured, codex-cli 0.170.0), so every other entry under that name is hidden and the name stays blocked.
  */
 import { sha256Hex, type McpItem, type McpOrigin } from '../../../contract/index.ts';
 import type { McpDeclaration } from '../inventory/declarations.ts';
@@ -47,11 +51,20 @@ export interface CatalogInput {
   readonly global: ReadonlyMap<string, McpItem>;
   readonly personal: ReadonlyMap<string, McpItem>;
   readonly repo: readonly RepoServer[];
+  /**
+   * Only for a harness that reads a repository's `.codex/config.toml` itself: each name a file Codex loads declares, with the
+   * one file that does (`null`: several do). An entry may carry such a name only if it IS that declaration.
+   */
+  readonly codex?: ReadonlyMap<string, string | null>;
   /** Whether a repository server's definition, as it reads now, is approved. */
   approved(server: RepoServer): boolean;
   /** Whether the row with this switch key is switched off for this ferret (its own switch, else its project's). */
   off(key: string): boolean;
 }
+
+/** Why an entry is hidden under a name a repository's own Codex file declares. */
+export const CODEX_MERGE_REASON =
+  "the repository's .codex/config.toml declares the same name; Codex would merge them, so this one is not started";
 
 export const switchKey = (layer: CatalogLayer, repo: string | undefined, name: string): string =>
   layer === 'repo' ? `repo/${repo ?? ''}/${name}` : `${layer}/${name}`;
@@ -139,6 +152,11 @@ export function mergeCatalog(input: CatalogInput): readonly CatalogEntry[] {
       });
     }
 
+  // Whether the entry may carry its name: it is no name Codex reads from a repository file, or it is that very declaration.
+  const mayCarry = (entry: Working): boolean => {
+    const owner = input.codex?.get(entry.name);
+    return owner === undefined || (owner !== null && entry.repoServer?.file === owner);
+  };
   const liveByName = new Map<string, Working>();
   const liveBySame = new Map<string, Working>();
   const hide = (entry: Working, reason: string): void => {
@@ -154,6 +172,10 @@ export function mergeCatalog(input: CatalogInput): readonly CatalogEntry[] {
     if (entry.repoServer !== undefined && !input.approved(entry.repoServer)) {
       entry.state = 'pending';
       entry.reason = 'waiting for your approval';
+      continue;
+    }
+    if (!mayCarry(entry)) {
+      hide(entry, CODEX_MERGE_REASON);
       continue;
     }
     const twin = liveBySame.get(entry.same);
@@ -184,5 +206,7 @@ export function mergeCatalog(input: CatalogInput): readonly CatalogEntry[] {
     liveByName.set(entry.name, entry);
     liveBySame.set(entry.same, entry);
   }
+  // A name two repositories share is prefixed above; a prefixed name can be one Codex reads from a file too.
+  for (const entry of working) if (entry.state === 'live' && !mayCarry(entry)) hide(entry, CODEX_MERGE_REASON);
   return working;
 }

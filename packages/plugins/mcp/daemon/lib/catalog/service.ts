@@ -22,8 +22,8 @@ import {
   type ResolvedMcpServer,
 } from '../inventory/service.ts';
 import { type CatalogEntry, mergeCatalog } from './merge.ts';
-import { type CatalogProject, catalogRepos } from './repos.ts';
-import { type CodexName, type RepoServer, readRepoServers } from './repo-servers.ts';
+import { type CatalogProject, catalogRepos, codexChain } from './repos.ts';
+import { type CodexDirectory, type CodexName, type RepoServer, readRepoServers } from './repo-servers.ts';
 
 /** Where the person's decisions are kept (`state/mcp/catalog.json`). */
 export interface McpCatalogStore {
@@ -45,6 +45,8 @@ export interface McpCatalogDeps {
   /** The registered project whose folder is `root`, with the repositories it holds, or `undefined`. */
   project(root: string): Promise<CatalogProject | undefined>;
   readonly documents: McpHarnessDocuments;
+  /** The document format a harness takes MCP servers in (`HarnessFacts.mcp.format`); `toml` is Codex's. */
+  mcpFormat(harness: string): 'json' | 'toml' | undefined;
   readonly store: McpCatalogStore;
   /** Every `config/mcp/<name>.yaml` item. */
   items(): ReadonlyMap<string, McpItem>;
@@ -99,6 +101,20 @@ export function machineCandidates(
   return { global, personal };
 }
 
+/**
+ * The names Codex loads from a repository file for this ferret, each with the one file that declares it (`null` when several
+ * files do: Codex merges them key by key, so no one declaration is what it would start).
+ */
+function loadedCodexNames(names: readonly CodexName[]): ReadonlyMap<string, string | null> {
+  const owners = new Map<string, string | null>();
+  for (const declared of names) {
+    if (!declared.loaded) continue;
+    const owner = owners.get(declared.name);
+    owners.set(declared.name, owner === undefined ? declared.file : null);
+  }
+  return owners;
+}
+
 const trustKey = (root: string, name: string): string => `${root.replace(/\/+$/u, '')}\n${name}`;
 
 /** An item as a declaration a check can reach (an item that signs in keeps no header: the Vault presents the token). */
@@ -122,12 +138,26 @@ export class McpCatalog {
     ]);
     const project = await this.deps.project(folder.project);
     const repos = catalogRepos(folder.root, project);
-    const reads = await Promise.all(repos.map(repo => readRepoServers(this.deps.documents, repo)));
+    // Codex loads `.codex/config.toml` from every directory between a repository's top and the ferret's own folder, so those
+    // are read too (an earlier repository claims a directory both reach).
+    const claimed = new Set<string>();
+    const directories = repos.map((repo): readonly CodexDirectory[] => {
+      const chain = codexChain(repo.root, subject.folder);
+      const own = [repo.root.replace(/\/+$/u, ''), ...chain];
+      const found = [...new Set(own)].filter(dir => !claimed.has(dir));
+      for (const dir of found) claimed.add(dir);
+      return found.map(dir => ({ dir, loaded: chain.includes(dir) }));
+    });
+    const reads = await Promise.all(
+      repos.map((repo, at) => readRepoServers(this.deps.documents, repo, directories[at] ?? [])),
+    );
     const candidates = machineCandidates(this.deps.items(), layered, subject);
     const ferretOff = state.ferrets[subject.id] ?? {};
     const projectOff = state.projects[folder.project] ?? {};
+    const codexNames = reads.flatMap(read => read.codexNames);
     const entries = mergeCatalog({
       ...candidates,
+      ...(this.deps.mcpFormat(subject.harness) === 'toml' ? { codex: loadedCodexNames(codexNames) } : {}),
       repo: reads.flatMap(read => read.servers),
       approved: server => state.trust[trustKey(server.repo.root, server.declaration.name)] === server.digest,
       off: key => (ferretOff[key] ?? projectOff[key]) === false,
@@ -136,7 +166,7 @@ export class McpCatalog {
       entries,
       problems: reads.flatMap(read => read.problems),
       folder,
-      codexNames: reads.flatMap(read => read.codexNames),
+      codexNames,
       state,
     };
   }
@@ -148,7 +178,14 @@ export class McpCatalog {
     const repo: LiveRepoServer[] = [];
     const carried = new Set(entries.filter(entry => entry.state === 'live').map(entry => entry.name));
     const blocked = new Map<string, CodexName>();
-    for (const declared of codexNames) if (!carried.has(declared.name)) blocked.set(declared.name, declared);
+    for (const declared of codexNames)
+      if (!carried.has(declared.name)) {
+        const earlier = blocked.get(declared.name);
+        blocked.set(
+          declared.name,
+          earlier === undefined ? declared : { ...declared, remote: declared.remote || earlier.remote },
+        );
+      }
     for (const entry of entries) {
       if (entry.state !== 'live') continue;
       if (entry.item !== undefined) items.set(entry.name, entry.item);

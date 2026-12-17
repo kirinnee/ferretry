@@ -1,5 +1,9 @@
 /**
- * The TWO files MCP may read at the top of a repository (a registered project, a repository of one, or a live managed
+ * The files MCP may read in a repository: at its top, Claude's `.mcp.json` and Codex's `.codex/config.toml`; and Codex's
+ * `.codex/config.toml` of every directory below the top (Codex loads one from each directory between a repository's top and
+ * the folder it works in, so a directory above a ferret's own folder is read too; nothing else is, in any directory).
+ *
+ * THE TWO files MCP may read at the top of a repository (a registered project, a repository of one, or a live managed
  * worktree) that no ferret works in: Claude's `.mcp.json` and Codex's `.codex/config.toml` (lead ruling (B), widened by
  * REG-W1 for the merged catalog's repo layer). Read-only, those two names only, no listing, through the kernel's `imports`
  * root scoped to that folder — never the file system directly.
@@ -9,7 +13,7 @@
  * and a file with a second hard link. `imports` is read-only, so a write could not land even if this let one through.
  *
  * What this adds, before every stat and read:
- * - every name but `.mcp.json` at the root itself is refused before the kernel is asked, and so is every list, write,
+ * - every name but those (`.mcp.json` and `.codex/config.toml` at the root, a directory's `.codex/config.toml` below it, never with `..`) is refused before the kernel is asked, and so is every list, write,
  *   copy, folder-make, pin and remove;
  * - a `.mcp.json` that is a LINK (wherever it points, inside the root included) is refused: the kernel's `lstat` names
  *   the leaf itself. THE WINDOW (named, not closed): that look and the kernel's read are two steps, so a `.mcp.json`
@@ -37,6 +41,12 @@ import type { FerretRoot } from './project-files.ts';
 /** The only names read at a repository's top. */
 const REPO_MCP_FILE_NAMES = ['.mcp.json', '.codex/config.toml'] as const;
 const FILES_SAID = REPO_MCP_FILE_NAMES.join(' and ');
+
+/** A name MCP reads inside a repository: one of the two at the top, or a directory's `.codex/config.toml` below it. */
+const NESTED_CODEX_FILE = /^(?:[^/]+\/)+\.codex\/config\.toml$/u;
+const isRepoMcpFile = (relative: string): boolean =>
+  (REPO_MCP_FILE_NAMES as readonly string[]).includes(relative) ||
+  (NESTED_CODEX_FILE.test(relative) && !relative.split('/').some(part => part === '.' || part === '..'));
 
 /** What a path to one of them ends with. */
 export const REPO_MCP_FILE_SUFFIXES: readonly string[] = REPO_MCP_FILE_NAMES.map(name => `/${name}`);
@@ -100,7 +110,7 @@ export function mcpFileOnly(handle: RootHandle): RootHandle {
     name: handle.name,
     internal: handle.internal,
     resolve: (relative: string): Result<FencedPath, FolderRefusal> => {
-      if (!(REPO_MCP_FILE_NAMES as readonly string[]).includes(relative)) return err('outside');
+      if (!isRepoMcpFile(relative)) return err('outside');
       const resolved = handle.resolve(relative);
       if (resolved.ok) allowed.add(resolved.value);
       return resolved;
@@ -156,7 +166,12 @@ export const projectRootMcpFile =
   (path: string, knownRoots: readonly string[]): FerretRoot | undefined => {
     for (const known of knownRoots) {
       const root = withoutTrailingSlash(known);
-      if (!root.startsWith('/') || root === '/' || !repoMcpFilePaths(root).includes(path)) continue;
+      if (!root.startsWith('/') || root === '/') continue;
+      if (
+        !repoMcpFilePaths(root).includes(path) &&
+        !(path.startsWith(`${root}/`) && isRepoMcpFile(path.slice(root.length + 1)))
+      )
+        continue;
       return { root: mcpFileOnly(open(root, root)), base: root };
     }
     return undefined;

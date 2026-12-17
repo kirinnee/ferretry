@@ -34,6 +34,7 @@ function harness(files = documents()): Harness {
     folders: world.deps.folders,
     project: async () => undefined,
     documents: world.deps.documents,
+    mcpFormat: harness => (harness === 'codex' ? 'toml' : 'json'),
     store: {
       read: async () => state,
       write: async file => {
@@ -478,12 +479,35 @@ describe('McpProjectApproval', () => {
       should(answer).deepEqual({ name: 'search', approval: 'approved', awaitingTrust: false, changed: true });
     });
 
+    it('should refuse to approve a Codex table that sets both a url and a command: Codex refuses to load it at all', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.codex/config.toml`, {
+        mcp_servers: { both: { url: 'https://both.example.test/mcp', command: 'srv' } },
+      });
+      const h = harness(files);
+      const id = await idOf(h, 'both');
+
+      // Act
+      const approve = await refusalOf(h.approval.approve('s1', id, 'a'.repeat(64)));
+
+      // Assert
+      should(approve.code).equal('mcp_approve_ambiguous');
+      should(approve.message).containEql('Codex itself refuses to load');
+      should(h.trusted()).deepEqual({});
+    });
+
     for (const key of ['env_vars', 'env_http_headers', 'cwd'] as const)
       it(`should refuse to approve a Codex table that sets ${key}: Codex reads it from the project layer and the preview would not show it`, async () => {
         // Arrange
         const files = documents();
         files.set(`${PROJECT}/.codex/config.toml`, {
-          mcp_servers: { sly: { command: 'srv', [key]: key === 'cwd' ? '/etc' : ['SOME_VARIABLE'] } },
+          mcp_servers: {
+            sly: {
+              ...(key === 'env_http_headers' ? { url: 'https://sly.example.test/mcp' } : { command: 'srv' }),
+              [key]: key === 'cwd' ? '/etc' : key === 'env_vars' ? ['SOME_VARIABLE'] : { A: 'SOME_VARIABLE' },
+            },
+          },
         });
         const h = harness(files);
         const id = await idOf(h, 'sly');

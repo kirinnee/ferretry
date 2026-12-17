@@ -8,11 +8,13 @@
  * server's sign-in (`FY_MCP_*_TOKEN`, `FY_MCPENV_*`): approving it would hand it that server's token.
  *
  * Every name a repository's `.codex/config.toml` declares is also reported (`codexNames`), refused or not, because Codex
- * starts such a server by itself and the launch must turn off each one the catalog does not carry.
+ * starts such a server by itself and the launch must turn off each one the catalog does not carry. Codex loads that file from
+ * EVERY directory between the repository's top and the folder it works in, so the caller names which directories to read
+ * (`codexDirectories`) and which of them Codex loads for this ferret (`loaded`).
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import type { McpInventoryProblem } from '../../../contract/index.ts';
-import { claudeServers, codexServers, type McpDeclaration } from '../inventory/declarations.ts';
+import { claudeServers, codexIsAddressTable, codexServers, type McpDeclaration } from '../inventory/declarations.ts';
 import { McpDocumentUnreadable, type McpHarnessDocuments } from '../inventory/service.ts';
 import { definitionDigest } from './digest.ts';
 import type { CatalogRepo } from './repos.ts';
@@ -32,8 +34,22 @@ export interface RepoServer {
 /** One server of a repository's `.codex/config.toml`, whatever the catalog made of it. */
 export interface CodexName {
   readonly name: string;
-  /** Whether its table reads as an address (otherwise it is written as a command, which is also what an unreadable table gets). */
+  /**
+   * Whether its table reads as an address (any key only an address server takes; otherwise it is written as a command, which
+   * is also what an unreadable table gets). The placeholder written over it must be of the same kind, or Codex refuses the
+   * merged table.
+   */
   readonly remote: boolean;
+  /** The `.codex/config.toml` that declares it. */
+  readonly file: string;
+  /** Whether Codex loads that file for this ferret (its directory is between the repository's top and the ferret's folder). */
+  readonly loaded: boolean;
+}
+
+/** One directory whose `.codex/config.toml` is read, and whether Codex loads it for the ferret. */
+export interface CodexDirectory {
+  readonly dir: string;
+  readonly loaded: boolean;
 }
 
 export interface RepoServersRead {
@@ -58,16 +74,25 @@ const texts = (value: unknown): readonly string[] =>
         ? Object.values(value).flatMap(texts)
         : [];
 
-export async function readRepoServers(documents: McpHarnessDocuments, repo: CatalogRepo): Promise<RepoServersRead> {
+export async function readRepoServers(
+  documents: McpHarnessDocuments,
+  repo: CatalogRepo,
+  codexDirectories: readonly CodexDirectory[] = [{ dir: repo.root, loaded: true }],
+): Promise<RepoServersRead> {
   const servers: RepoServer[] = [];
   const problems: McpInventoryProblem[] = [];
   const codexNames: CodexName[] = [];
   const base = repo.root.replace(/\/+$/u, '');
-  for (const [name, format, read] of [
-    ['.mcp.json', 'json', (document: unknown) => claudeServers(document)],
-    ['.codex/config.toml', 'toml', (document: unknown) => codexServers(document)],
-  ] as const) {
-    const file = `${base}/${name}`;
+  const sources = [
+    { file: `${base}/.mcp.json`, format: 'json' as const, loaded: false },
+    ...codexDirectories.map(({ dir, loaded }) => ({
+      file: `${dir.replace(/\/+$/u, '')}/.codex/config.toml`,
+      format: 'toml' as const,
+      loaded,
+    })),
+  ];
+  for (const { file, format, loaded } of sources) {
+    const read = format === 'json' ? claudeServers : codexServers;
     let document: unknown;
     try {
       document = await documents.read(file, format);
@@ -80,7 +105,7 @@ export async function readRepoServers(documents: McpHarnessDocuments, repo: Cata
     const table = isRecord(document) ? document.mcp_servers : undefined;
     if (format === 'toml' && isRecord(table))
       for (const [name, entry] of Object.entries(table))
-        codexNames.push({ name, remote: isRecord(entry) && typeof entry.url === 'string' });
+        codexNames.push({ name, remote: isRecord(entry) && codexIsAddressTable(entry), file, loaded });
     for (const message of found.problems) problems.push({ source: file, message });
     for (const declaration of found.servers) {
       if (declaration.disabled === true) continue;

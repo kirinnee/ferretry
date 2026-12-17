@@ -54,3 +54,22 @@ export function catalogRepos(folder: string, project: CatalogProject | undefined
     return [{ name: repoLabel(root), root }];
   });
 }
+
+/**
+ * The directories whose `.codex/config.toml` Codex loads for a ferret working in `folder`: every directory from the repository's
+ * top down to the folder itself (measured with codex-cli 0.170.0: `proj/a/.codex/config.toml` is read for a cwd of
+ * `proj/a/b`). Empty when the folder is not inside the repository, which Codex then never reads for this ferret.
+ */
+export function codexChain(root: string, folder: string): readonly string[] {
+  const top = trimmed(root);
+  const bottom = trimmed(folder);
+  const inside = bottom === top || bottom.startsWith(`${top}/`);
+  if (!inside) return [];
+  const chain = [top];
+  let at = top;
+  for (const part of bottom.slice(top.length).split('/').filter(Boolean)) {
+    at = posix.join(at, part);
+    chain.push(at);
+  }
+  return chain;
+}

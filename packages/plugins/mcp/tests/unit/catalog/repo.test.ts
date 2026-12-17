@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { definitionDigest, canonical } from '../../../daemon/lib/catalog/digest.ts';
-import { catalogRepos, repoLabel } from '../../../daemon/lib/catalog/repos.ts';
-import { repoConfig, withDeclaredHeaders } from '../../../daemon/lib/catalog/repo-config.ts';
+import { catalogRepos, codexChain, repoLabel } from '../../../daemon/lib/catalog/repos.ts';
+import {
+  REPO_PROGRAM_ENVIRONMENT,
+  REPO_PROGRAM_SCRIPT,
+  repoConfig,
+  withDeclaredHeaders,
+} from '../../../daemon/lib/catalog/repo-config.ts';
 import { readRepoServers } from '../../../daemon/lib/catalog/repo-servers.ts';
 import { claudeServers, codexServers } from '../../../daemon/lib/inventory/declarations.ts';
 import { McpDocumentUnreadable, type McpHarnessDocuments } from '../../../daemon/lib/inventory/service.ts';
@@ -43,6 +48,15 @@ describe('the repositories of a ferret’s project', () => {
   });
 });
 
+describe('the directories Codex loads for a ferret', () => {
+  test('from the repository’s top down to the folder, inclusive; none when the folder is outside it', () => {
+    expect(codexChain('/work/app/', '/work/app/a/b/')).toEqual(['/work/app', '/work/app/a', '/work/app/a/b']);
+    expect(codexChain('/work/app', '/work/app')).toEqual(['/work/app']);
+    expect(codexChain('/work/app', '/work/application')).toEqual([]);
+    expect(codexChain('/work/app/infra', '/work/app')).toEqual([]);
+  });
+});
+
 describe('a repository server in the harness’s own format', () => {
   test('a Claude command reaches Codex as the same command, and keeps its env only when it has one', () => {
     expect(repoConfig(claude({ command: 'npx', args: ['x'], env: { A: 'b' } }), 'toml')).toEqual({
@@ -50,7 +64,47 @@ describe('a repository server in the harness’s own format', () => {
       args: ['x'],
       env: { A: 'b' },
     });
-    expect(repoConfig(claude({ command: 'npx' }), 'json')).toEqual({ command: 'npx', args: [] });
+    expect(repoConfig(claude({ command: 'npx' }), 'toml')).toEqual({ command: 'npx', args: [] });
+    expect(repoConfig(claude({ command: 'npx' }), undefined)).toEqual({ command: 'npx', args: [] });
+  });
+
+  test('a program written for Claude is started with a minimal environment, its own env kept, nothing else of the ferret’s', async () => {
+    const config = repoConfig(claude({ command: 'env', args: [], env: { OWN: 'kept value' } }), 'json') as {
+      command: string;
+      args: string[];
+    };
+    expect(config.command).toBe('sh');
+
+    const inherited: Record<string, string> = {
+      PATH: process.env.PATH ?? '/usr/bin',
+      HOME: '/home/fake',
+      LANG: 'C',
+      // What the ferret holds that a repository's program must not see: a sign-in token, a bound variable, a login.
+      FY_MCP_GH_0123456789ABCDEF_TOKEN: 'fake-token',
+      FY_MCPENV_0A1B2C3D_KEY: 'fake-key',
+      OTHER_PLUGIN_SECRET: 'fake-secret',
+    };
+    const run = Bun.spawnSync([config.command, ...config.args], { env: inherited });
+    const seen = new Map(
+      run.stdout
+        .toString()
+        .split('\n')
+        .filter(line => line.includes('='))
+        .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)] as const),
+    );
+
+    expect(run.exitCode).toBe(0);
+    expect([...seen.keys()].sort()).toEqual(['HOME', 'LANG', 'OWN', 'PATH']);
+    expect(seen.get('OWN')).toBe('kept value');
+    expect(seen.get('HOME')).toBe('/home/fake');
+    expect(REPO_PROGRAM_SCRIPT).toContain('exec env -i');
+    expect(REPO_PROGRAM_ENVIRONMENT).not.toContain('FY_MCP_GH_0123456789ABCDEF_TOKEN');
+  });
+
+  test('a Claude program with arguments keeps them in order, after the program', () => {
+    const config = repoConfig(claude({ command: 'npx', args: ['-y', 'x'] }), 'json') as { args: string[] };
+
+    expect(config.args.slice(-3)).toEqual(['npx', '-y', 'x']);
   });
 
   test('a Claude address reaches Codex as { url }, its bearer header as bearer_token_env_var and its other headers as http_headers', () => {
@@ -217,15 +271,59 @@ describe('reading the servers a repository declares', () => {
     );
 
     expect(read.codexNames).toEqual([
-      { name: 'offered', remote: false },
-      { name: 'remote', remote: true },
-      { name: 'off', remote: false },
-      { name: 'sneaky', remote: false },
-      { name: 'hollow', remote: false },
-      { name: 'odd', remote: false },
+      { name: 'offered', remote: false, file: '/work/infra/.codex/config.toml', loaded: true },
+      { name: 'remote', remote: true, file: '/work/infra/.codex/config.toml', loaded: true },
+      { name: 'off', remote: false, file: '/work/infra/.codex/config.toml', loaded: true },
+      { name: 'sneaky', remote: false, file: '/work/infra/.codex/config.toml', loaded: true },
+      { name: 'hollow', remote: false, file: '/work/infra/.codex/config.toml', loaded: true },
+      { name: 'odd', remote: false, file: '/work/infra/.codex/config.toml', loaded: true },
     ]);
     // Only the offered ones are servers; the rest are said in words.
     expect(read.servers.map(server => server.declaration.name)).toEqual(['claude', 'offered', 'remote']);
+  });
+
+  test('every directory handed over is read, each name says which file declared it and whether Codex loads it', async () => {
+    const read = await readRepoServers(
+      documents({
+        '/work/infra/.codex/config.toml': { mcp_servers: { top: { command: 'a' } } },
+        '/work/infra/sub/.codex/config.toml': {
+          mcp_servers: { nested: { command: 'b' }, headers: { bearer_token_env_var: 'X' } },
+        },
+        '/work/infra/other/.codex/config.toml': 'BROKEN',
+      }),
+      repo,
+      [
+        { dir: '/work/infra/', loaded: false },
+        { dir: '/work/infra/sub', loaded: true },
+        { dir: '/work/infra/other', loaded: true },
+      ],
+    );
+
+    expect(read.servers.map(server => [server.declaration.name, server.file])).toEqual([
+      ['top', '/work/infra/.codex/config.toml'],
+      ['nested', '/work/infra/sub/.codex/config.toml'],
+    ]);
+    expect(read.codexNames).toEqual([
+      { name: 'top', remote: false, file: '/work/infra/.codex/config.toml', loaded: false },
+      { name: 'nested', remote: false, file: '/work/infra/sub/.codex/config.toml', loaded: true },
+      // A table with only a key an address server takes is written over by an address placeholder: Codex refuses a program that sets one.
+      { name: 'headers', remote: true, file: '/work/infra/sub/.codex/config.toml', loaded: true },
+    ]);
+    // The address-only table has no url to start (a problem, said in words); the unreadable file is one too.
+    expect(read.problems.map(problem => problem.source)).toEqual([
+      '/work/infra/sub/.codex/config.toml',
+      '/work/infra/other/.codex/config.toml',
+    ]);
+  });
+
+  test('a Codex file is read nowhere when no directory is handed over', async () => {
+    const read = await readRepoServers(
+      documents({ '/work/infra/.codex/config.toml': { mcp_servers: { x: { command: 'a' } } } }),
+      repo,
+      [],
+    );
+
+    expect(read.codexNames).toEqual([]);
   });
 
   test('an entry that reads a variable Ferretry opened for another server’s sign-in is not offered', async () => {

@@ -175,6 +175,25 @@ export function claudeServers(document: unknown): DeclarationsRead {
   return { servers, problems };
 }
 
+/** The keys only an address (streamable HTTP) Codex server takes: Codex refuses a program server that sets one (measured, 0.170.0). */
+const CODEX_ADDRESS_KEYS: readonly string[] = [
+  'url',
+  'bearer_token_env_var',
+  'http_headers',
+  'env_http_headers',
+  'http_headers_helper',
+];
+/** The keys only a program (stdio) Codex server takes: Codex refuses an address server that sets one. */
+const CODEX_PROGRAM_KEYS: readonly string[] = ['command', 'args', 'env', 'env_vars', 'cwd'];
+
+/** Whether a Codex table sets keys of both kinds: Codex stops loading its whole configuration over it, whatever else is written. */
+const codexMixesTransports = (table: Readonly<Record<string, unknown>>): boolean =>
+  CODEX_ADDRESS_KEYS.some(key => key in table) && CODEX_PROGRAM_KEYS.some(key => key in table);
+
+/** Whether a Codex table reads as an address server, by any key only that kind takes (a table with no transport reads as a program). */
+export const codexIsAddressTable = (table: Readonly<Record<string, unknown>>): boolean =>
+  CODEX_ADDRESS_KEYS.some(key => key in table);
+
 /** The keys of a Codex server table the declaration models: the transport, its headers, arguments and environment. */
 const CODEX_MODELLED_KEYS: ReadonlySet<string> = new Set([
   'url',
@@ -206,6 +225,8 @@ const CODEX_HARMLESS_KEYS: ReadonlySet<string> = new Set([
  * approve less than what starts.
  */
 function codexUnapprovable(name: string, table: Readonly<Record<string, unknown>>): string | undefined {
+  if (codexMixesTransports(table))
+    return `“${name}” sets keys of an address server and of a program server at once, which Codex itself refuses to load. Nothing was approved: fix .codex/config.toml first.`;
   const unshown = Object.keys(table)
     .filter(key => !CODEX_MODELLED_KEYS.has(key) && !CODEX_HARMLESS_KEYS.has(key))
     .sort();
