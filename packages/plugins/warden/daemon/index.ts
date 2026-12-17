@@ -2,6 +2,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude, WardenDialogRulesCodex } from '../contract/dialog-rules.ts';
 import manifest from '../manifest.ts';
 import { isLaunchChange } from './lib/launch-change.ts';
+import { wardenSignalTrigger } from './lib/triggers.ts';
 import { wardenFlags } from './lib/protocol.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
@@ -110,6 +111,8 @@ export default implementDaemon(manifest, {
           // `stopped`): the quiet clock starts there.
           if (isLaunchChange(payload)) subsystem.launched(payload.ferret);
         },
+        // A harness's own hook said so (docs/launch-settings.md): sweep now, not at the next minute.
+        'ferret.signal': payload => subsystem.nudgeSweep(wardenSignalTrigger(payload.kind)),
         'turn.ended': () => subsystem.nudgeSweep('turnEnd'),
       },
     };

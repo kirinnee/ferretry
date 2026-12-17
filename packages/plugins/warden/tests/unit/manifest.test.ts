@@ -34,8 +34,8 @@ describe('warden manifest', () => {
       '/v1/warden/verdicts',
     ]);
   });
-  test('it takes ferret.changed and turn.ended, needs ferrets, conversation and asks, may use Usage, Logins, Accounts, Board, Terminals, Browsers, Runtimes, Voice and Gate (the app half reads its grants)', () => {
-    expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual(['ferret.changed', 'turn.ended']);
+  test('it takes ferret.changed, ferret.signal and turn.ended, needs ferrets, conversation and asks, may use Usage, Logins, Accounts, Board, Terminals, Browsers, Runtimes, Voice and Gate (the app half reads its grants)', () => {
+    expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual(['ferret.changed', 'ferret.signal', 'turn.ended']);
     expect(Object.keys(manifest.needs).sort()).toEqual(['asks', 'conversation', 'ferrets']);
     expect(Object.keys(manifest.uses)).toEqual([
       'usage',
