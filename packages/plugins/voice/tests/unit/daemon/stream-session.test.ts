@@ -1675,6 +1675,38 @@ describe('the keyword spotter never worsens what a person says over the reply', 
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'no_words' });
   });
 
+  test('a keyword that began past the turn’s own speech while it is still open cuts nothing: no_words, as with no spotter', async () => {
+    const port = portFake();
+    // The speech detector hears the first 0.8 s of the person and then nothing, though the sound goes on (a short span).
+    let detecting = true;
+    const r = await rig({
+      ...decoding('.'),
+      engine: {
+        ...decoding('.').engine,
+        detectSpeech: async samples => (detecting ? fakeSpans(samples) : []),
+      },
+      reply: voice(),
+      spotter: async () => port,
+    });
+    // A long pause style (1.5 s) keeps the turn open past the margin, so the keyword resolves while it is still 'hearing'.
+    r.start({ ...chatWithVoice, style: 'thinker' });
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    await r.talk(800, { loud: true });
+    detecting = false;
+    // Sound the detector did not call speech, the turn still open (under the pause that ends it): the keyword begins well past the
+    // 0.3 s margin after the last speech.
+    await r.talk(520, { loud: true });
+    port.hit = { keyword: 'STOP', agoS: 0.1 };
+    await r.talk(120, { loud: true });
+    expect(r.snapshot().state).toBe('hearing');
+    expect(r.snapshots().some(snapshot => snapshot.words?.text.includes('Stop') === true)).toBe(false);
+    await r.talk(3_000);
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'no_words' });
+  });
+
   test('a turn that began BEFORE the reply and has no words stays no_words: a later hit is not its', async () => {
     const port = portFake();
     const r = await rig({ ...decoding('.'), reply: voice(), spotter: async () => port });

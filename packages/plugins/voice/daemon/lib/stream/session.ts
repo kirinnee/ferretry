@@ -384,6 +384,7 @@ export class VoiceStream implements SocketHandler {
       turn: () => this.turn,
       began: () => (this.overReply ? this.turnBegan : undefined),
       speakerLocked: () => this.speaker.locked,
+      speechEnd: () => this.samples.unitAt(Math.max(0, this.lastSpeechEnd + LEAD_IN - 1)),
       keyword: (words, onsetUnit) => this.keyword(words, onsetUnit),
     });
   }

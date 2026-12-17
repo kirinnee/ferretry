@@ -80,6 +80,12 @@ export interface KeywordHost {
   /** Whether the speaker lock is locked on the caller: a voice nobody has judged yet is not allowed to cut on its own. */
   readonly speakerLocked: () => boolean;
   /**
+   * While a turn is open ('hearing'): the uplink unit (fractional, as the stream places a sample) of the last sample of the audio that belongs
+   * to it now: its last speech plus the margin the recogniser is given. A keyword that began after it is not the turn's. `undefined` when
+   * nothing places it (then no keyword is the turn's).
+   */
+  readonly speechEnd: () => number | undefined;
+  /**
    * The words of a keyword the spotter heard, whose speech began in uplink unit `onsetUnit`: with a turn open or finishing they are its
    * words now; with none open they are a turn of their own (a bare stop).
    */
@@ -103,7 +109,7 @@ export class ReplyKeywords {
   private quietUntil = 0;
   /** Where the newest turn's audio ended (EXCLUSIVE, an uplink unit, as the session cut it): a keyword that began there or later is not that turn's. */
   private end: { readonly turn: number; readonly unit: number } | undefined;
-  private hit: { readonly turn: number; readonly words: string } | undefined;
+  private hit: { readonly turn: number; readonly words: string; readonly onsetUnit: number } | undefined;
 
   constructor(
     private readonly port: KeywordPort,
@@ -133,7 +139,9 @@ export class ReplyKeywords {
 
   /** The session cut turn `turn`'s audio at `unit` (the unit its last sample was captured in): the turn's own audio ends after it. */
   turnEnded(turn: number, unit: number | undefined): void {
-    this.end = unit === undefined ? undefined : { turn, unit: Math.floor(unit) + 1 };
+    this.end = { turn, unit: unit === undefined ? Number.NEGATIVE_INFINITY : Math.floor(unit) + 1 };
+    // A hit recorded while the turn was open (bounded by its speech then) is dropped when it now lies past the audio the turn ended with.
+    if (this.hit?.turn === turn && this.hit.onsetUnit >= this.end.unit) this.hit = undefined;
   }
 
   /**
@@ -179,9 +187,11 @@ export class ReplyKeywords {
     if (!quiet.loud || echo) return;
     // A turn finishing ('working') takes the keyword too: its final words are read through withKeyword after the decode.
     if (phase === 'hearing' || phase === 'working') {
-      if (!this.inTurn(onsetUnit, unit)) return;
+      // While the speaker lock is locked a spotter-only stop is not published at all: the page cuts on words before the gate has judged
+      // the voice, and base lets only the caller's own recognised words do that.
+      if (host.speakerLocked() || !this.inTurn(onsetUnit, unit)) return;
       this.quietUntil = host.clock.nowMs() + QUIET_MS;
-      this.hit = { turn: host.turn(), words };
+      this.hit = { turn: host.turn(), words, onsetUnit };
       host.keyword(words, onsetUnit);
       return;
     }
@@ -199,8 +209,17 @@ export class ReplyKeywords {
    */
   private inTurn(onsetUnit: number, endUnit: number): boolean {
     const began = this.host.began();
-    const end = this.end?.turn === this.host.turn() ? this.end.unit : Infinity;
-    return began !== undefined && endUnit >= began && onsetUnit >= began - NEAR_LEAD_UNITS && onsetUnit < end;
+    // The turn's end once it ended; while it is open, its speech so far plus the margin the recogniser gets.
+    const open = this.host.speechEnd();
+    const end =
+      this.end?.turn === this.host.turn() ? this.end.unit : open === undefined ? undefined : Math.floor(open) + 1;
+    return (
+      began !== undefined &&
+      end !== undefined &&
+      endUnit >= began &&
+      onsetUnit >= began - NEAR_LEAD_UNITS &&
+      onsetUnit < end
+    );
   }
 
   /** The loudest unit from just before the keyword began to the unit it ended in (never later audio), and whether it is a voice rather than a reply's echo. */

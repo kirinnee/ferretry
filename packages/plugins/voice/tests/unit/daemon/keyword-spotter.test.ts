@@ -62,6 +62,8 @@ async function rig(setup: Setup = {}) {
     turn: 3,
     began: 'began' in setup ? setup.began : -10,
     locked: false,
+    /** The last unit of the audio that belongs to the open turn now (its speech plus the margin); far ahead unless a test says. */
+    speechEnd: 1_000 as number | undefined,
   };
   const host: KeywordHost = {
     clock: { nowMs: () => now },
@@ -74,6 +76,7 @@ async function rig(setup: Setup = {}) {
     turn: () => state.turn,
     began: () => state.began,
     speakerLocked: () => state.locked,
+    speechEnd: () => state.speechEnd,
     keyword: (words, onsetUnit) => void heard.push({ words, onsetUnit }),
   };
   const keywords = await openKeywords(async () => port, host);
@@ -335,12 +338,62 @@ describe('the guards on a hit', () => {
     r.port.next = STOP;
     await r.hear(LOUD);
     expect(r.heard).toHaveLength(0);
-    // …and a turn that is open has its own speaker window, so there the keyword still counts.
-    const open = await rig({ phase: 'hearing' });
-    open.state.locked = true;
-    open.port.next = STOP;
-    await open.hear(LOUD);
-    expect(open.heard.map(item => item.words)).toEqual(['Stop.']);
+    // …and a spotter-only stop in a turn that is open or finishing is not published either while locked (the page cuts on words before
+    // the gate's verdict): the same hit with the lock unlocked is.
+    for (const phase of ['hearing', 'working'] as const) {
+      const open = await rig({ phase });
+      open.state.locked = true;
+      open.port.next = STOP;
+      await open.hear(LOUD);
+      expect(open.heard).toHaveLength(0);
+      expect(open.keywords.withKeyword('.')).toBe('.');
+      // A rejected hit does not start the quiet window: the unlocked next one is heard.
+      open.state.locked = false;
+      open.port.next = STOP;
+      await open.hear(LOUD);
+      expect(open.heard.map(item => item.words)).toEqual(['Stop.']);
+    }
+  });
+
+  test('while a turn is open a keyword must lie inside the audio that belongs to it now: its last speech plus the margin', async () => {
+    // Heard in unit 9 (ends at 10), the keyword began 0.2 s (5 units) before that: unit 5.
+    const run = async (speechEnd: number | undefined) => {
+      const r = await rig({ phase: 'hearing', began: 0 });
+      for (let at = 0; at < 9; at += 1) await r.hear(LOUD);
+      r.state.speechEnd = speechEnd;
+      r.port.next = { keyword: 'STOP', agoS: 0.2 };
+      await r.hear(LOUD);
+      return r;
+    };
+    // The turn's audio reaches into unit 5 (last sample there): the keyword is its.
+    expect((await run(5.9)).heard.map(item => item.words)).toEqual(['Stop.']);
+    // Its audio ended in unit 4: the keyword began after it, so it is not the turn's: no words, no hit kept for the final words.
+    const past = await run(4.9);
+    expect(past.heard).toHaveLength(0);
+    expect(past.keywords.withKeyword('.')).toBe('.');
+    // Nothing places the turn's audio: no keyword is its.
+    expect((await run(undefined)).heard).toHaveLength(0);
+  });
+
+  test('a hit recorded while the turn was open is dropped when the turn ends before it', async () => {
+    const r = await rig({ phase: 'hearing', began: 0 });
+    for (let at = 0; at < 9; at += 1) await r.hear(LOUD);
+    r.port.next = { keyword: 'STOP', agoS: 0.2 };
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(1);
+    expect(r.keywords.withKeyword('.', true)).toBe('Stop.');
+    // The keyword began in unit 5; the turn's audio was cut after unit 4 (exclusive end 5): the hit is not the turn's final words.
+    r.state.phase = 'working';
+    r.keywords.turnEnded(3, 4.5);
+    expect(r.keywords.withKeyword('.', true)).toBe('.');
+    // …and one that lies inside the end it was cut at stays.
+    const inside = await rig({ phase: 'hearing', began: 0 });
+    for (let at = 0; at < 9; at += 1) await inside.hear(LOUD);
+    inside.port.next = { keyword: 'STOP', agoS: 0.2 };
+    await inside.hear(LOUD);
+    inside.state.phase = 'working';
+    inside.keywords.turnEnded(3, 5.5);
+    expect(inside.keywords.withKeyword('.', true)).toBe('Stop.');
   });
 
   test('only a stop-class keyword is a turn of its own: a "no" heard with no turn open is nothing', async () => {
