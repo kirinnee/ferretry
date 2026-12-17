@@ -3,21 +3,7 @@
  * why one is off: `fy plugin on`, `fy daemon status` and the client guard. The daemon picks its plugins at boot, so a
  * file that says "on" and a daemon that says "off" are different facts with different cures (restart, not "turn Work on").
  */
-import { z } from 'zod';
-import { readConfigText } from '@ferretry/std/yaml';
-
-/** `config/plugins.yaml` as the CLI reads it: the kernel's own schema (`PluginsYamlSchema`) is what refuses a bad write. */
-export const PluginsFileSchema = z.looseObject({
-  work: z.enum(['on', 'off']).optional(),
-  plugins: z.record(z.string(), z.enum(['on', 'off'])).default({}),
-});
-
-/** The file's text as the plugin switches read it; `undefined` when it cannot be read as one. */
-export function parsePluginsFile(text: string): z.infer<typeof PluginsFileSchema> | undefined {
-  const read = readConfigText(text);
-  const parsed = read.ok ? PluginsFileSchema.safeParse(read.read.value ?? {}) : undefined;
-  return parsed?.success === true ? parsed.data : undefined;
-}
+import { parsePluginsFile } from '@ferretry/kernel/contract';
 
 /**
  * Why a work plugin the daemon runs off is off, from the file:

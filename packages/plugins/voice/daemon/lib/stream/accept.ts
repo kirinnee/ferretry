@@ -18,6 +18,8 @@ export interface VoiceStreamDeps {
   readonly tail?: StreamParts['tail'];
   /** The machine's speaker embedder (speaker lock), when it has one. */
   readonly speaker?: StreamParts['speaker'];
+  /** The machine's keyword spotter, per stream (`undefined`: the setting is off, or this machine has none). */
+  readonly spotter?: StreamParts['spotter'];
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
   /** Read at each stream, so Conversation loading or unloading later is seen. `undefined` = Conversation is off. */
   readonly send: () => StreamParts['send'];
@@ -130,6 +132,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         reply: deps.reply,
         tail: deps.tail,
         speaker: deps.speaker,
+        spotter: deps.spotter,
         clock: deps.clock,
         downstream,
         streamId,

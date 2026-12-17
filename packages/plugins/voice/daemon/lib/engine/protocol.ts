@@ -66,6 +66,48 @@ export type SpeechRequest =
   | { readonly id: number; readonly kind: 'transcribe'; readonly samples: Float32Array }
   | { readonly id: number; readonly kind: 'detect'; readonly samples: Float32Array };
 
+/**
+ * What the daemon says to a KEYWORD thread: the speech worker program run as a thread of its own, loaded with the keyword spotter
+ * instead of an engine (so the spotting runs beside Parakeet, not behind its decodes). `release` is the speech worker's own.
+ */
+export type KeywordRequest =
+  /** Opens the spotter: the native addon and the model's files by path (each proved against its pin first), and the keyword lines. */
+  | {
+      readonly id: number;
+      readonly kind: 'kws-load';
+      readonly addon: string;
+      readonly paths: KeywordPaths;
+      readonly keywords: string;
+    }
+  /** Hears the next stretch of one stream's audio; answers the keyword it ended on, if any. */
+  | { readonly id: number; readonly kind: 'kws-feed'; readonly key: number; readonly samples: Float32Array }
+  /** A stream's next reply starts from fresh audio, or the stream is over: its handle is let go either way. */
+  | { readonly id: number; readonly kind: 'kws-reset'; readonly key: number }
+  | { readonly id: number; readonly kind: 'release' };
+
+export type KeywordCall = KeywordRequest extends infer R ? (R extends unknown ? Omit<R, 'id'> : never) : never;
+
+type KeywordAnswer =
+  | { readonly kind: 'kws-load'; readonly loadMs: number }
+  /** `keyword` is the label of the line that fired; `agoS` how long before the end of the audio just heard it began. */
+  | { readonly kind: 'kws-feed'; readonly hit?: { readonly keyword: string; readonly agoS: number } }
+  | { readonly kind: 'kws-reset' }
+  | { readonly kind: 'release' };
+
+export type KeywordReply =
+  | ({ readonly id: number; readonly ok: true } & KeywordAnswer)
+  | { readonly id: number; readonly ok: false; readonly sentence: string };
+
+/** Where the native spotter reads the model from. */
+interface KeywordPaths {
+  readonly encoder: string;
+  readonly decoder: string;
+  readonly joiner: string;
+  readonly tokens: string;
+  /** The library insists on a keyword file that exists; the lines it is given per stream are what it spots. */
+  readonly keywords: string;
+}
+
 /** A request before the thread numbers it. */
 export type SpeechCall = SpeechRequest extends infer R ? (R extends unknown ? Omit<R, 'id'> : never) : never;
 
