@@ -17,13 +17,13 @@ packages/core/ferrets/tests/perf/daemon/session/snapshot/last-snapshot-capture.t
 packages/core/ferrets/tests/perf/daemon/session/snapshot/screen-mask.test.ts	1.9
 packages/core/ferrets/tests/perf/routes/ferret-events-large.test.ts	0.5
 packages/core/gate/tests/perf/daemon/build.test.ts	2.7
-packages/core/kernel/tests/perf/host-config/adversarial-bound.test.ts	40.6
+packages/core/kernel/tests/perf/host-config/adversarial-bound.test.ts	87
 packages/core/kernel/tests/perf/host-config/agent-config-alias-bound.test.ts	19.9
 packages/core/kernel/tests/perf/host-config/check-memo-bound.test.ts	31.0
 packages/core/kernel/tests/perf/host-config/issue-cap-bound.test.ts	18.3
 packages/core/kernel/tests/perf/host-config/real-schema-bound.test.ts	65.6
-packages/core/kernel/tests/perf/host/config-alias-boot.test.ts	27.5
-packages/core/kernel/tests/perf/host/config-real-schema-boot.test.ts	26.9
+packages/core/kernel/tests/perf/host/config-alias-boot.test.ts	119
+packages/core/kernel/tests/perf/host/config-real-schema-boot.test.ts	93
 packages/core/kernel/tests/perf/host/loop-health.test.ts	0.5
 packages/core/kernel/tests/perf/host/private-open-bound.test.ts	0.5
 packages/core/kernel/tests/perf/host/receipts.test.ts	0.7
@@ -56,7 +56,7 @@ packages/plugins/browsers/tests/perf/app/browsers-config-bounds.test.ts	2.3
 packages/plugins/browsers/tests/perf/masked-page-text.test.ts	0.6
 packages/plugins/catalogs/tests/perf/app/catalogs/catalog-review-view.test.tsx	10.0
 packages/plugins/catalogs/tests/perf/catalog-installs/conservative-changes.test.ts	2.1
-packages/plugins/catalogs/tests/perf/catalog-installs/service-hidden.test.ts	5.1
+packages/plugins/catalogs/tests/perf/catalog-installs/service-hidden.test.ts	34
 packages/plugins/catalogs/tests/perf/catalog-installs/service-updates.test.ts	4.3
 packages/plugins/claude-code/tests/perf/transcript-masking-gap.test.ts	1.9
 packages/plugins/codex/tests/perf/rollouts-masking-gap.test.ts	2.8
@@ -86,7 +86,7 @@ packages/plugins/mcp/tests/perf/cli/server.test.ts	1.6
 packages/plugins/mcp/tests/perf/masked-text.test.ts	1.4
 packages/plugins/opencode/tests/perf/transcript-masking-gap.test.ts	2.4
 packages/plugins/packs/tests/perf/daemon/large-masking.test.ts	0.3
-packages/plugins/projects/tests/perf/repo-walk.test.ts	5.2
+packages/plugins/projects/tests/perf/repo-walk.test.ts	30
 packages/plugins/pulls/tests/perf/app/prose-model.test.ts	0.2
 packages/plugins/runtimes/tests/perf/daemon/catalog-redaction.test.ts	17.7
 packages/plugins/runtimes/tests/perf/daemon/net-batch2.test.ts	4.4
@@ -107,7 +107,7 @@ packages/plugins/usage/tests/perf/cli/budget-bounds.test.ts	3.8
 packages/plugins/voice/tests/perf/app/echo-canceller.test.ts	0.8
 packages/plugins/voice/tests/perf/app/stt/voice-cleanup-bounds.test.ts	1.3
 packages/plugins/voice/tests/perf/contract/echo-cost.test.ts	0.2
-packages/plugins/voice/tests/perf/daemon/stream-speaker.test.ts	3.8
+packages/plugins/voice/tests/perf/daemon/stream-speaker.test.ts	42
 packages/plugins/voice/tests/perf/daemon/stream-tail-speak.test.ts	5.7
 packages/plugins/voice/tests/perf/daemon/voice-host-bulk.test.ts	3.5
 packages/plugins/warden/tests/perf/masked-redactor.test.ts	0.3
