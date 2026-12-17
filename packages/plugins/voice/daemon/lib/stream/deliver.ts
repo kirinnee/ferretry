@@ -148,10 +148,10 @@ export class Deliverer {
     this.stop.turnOver();
   }
 
-  /** Turn `turn` was a bare stop over the reply (see {@link StopNote.stopped}). */
-  bareStopped(turn: number): void {
+  /** Turn `turn` was a bare stop over the reply (see {@link StopNote.stopped}); `callers`: the lock vouches it is the caller's, so it is owed. */
+  bareStopped(turn: number, callers: boolean): void {
     this.stop.stopped(turn, this.host.out.said.note() !== undefined);
-    this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
+    if (callers) this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
   }
 
   /** The person cut the reply and a note waits: `voiced` is the spoken turn whose words cut it (none for a tap or a mute). */

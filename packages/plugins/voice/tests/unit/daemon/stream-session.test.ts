@@ -1756,6 +1756,21 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(message).not.toContain('(voice)');
   });
 
+  test('a bare "Stop." the page cuts on LATE (3 s after the drop, after the machine sent the stop) makes exactly one stop and wait in total', async () => {
+    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    await talkUntilDropped(r);
+    const stopTurn = r.snapshot().last?.turn;
+    await r.talk(3_000); // the machine's bound has passed: it sent the stop and wait itself
+    expect(r.sent.filter(each => each.message.includes('[interrupted:'))).toHaveLength(1);
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }, stopTurn)); // the page's cut arrives only now, naming that turn
+    await r.talk(10_000);
+    expect(r.sent.filter(each => each.message.includes('[interrupted:'))).toHaveLength(1);
+  });
+
   test('a bare "stop" the page never cut on goes as the stop and wait itself, and tells a later tap-cut nothing about waiting', async () => {
     let said = 'Stop.';
     const r = await rig({

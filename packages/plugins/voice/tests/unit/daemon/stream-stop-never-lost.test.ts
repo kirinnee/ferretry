@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { encodeHushFrame, encodeSpeakFrame } from '../../../contract/index.ts';
 import { STOP_ALONE_MS } from '../../../daemon/lib/stream/stop-alone.ts';
+import { SPEAKER_THRESHOLDS } from '../../../daemon/lib/speaker/thresholds.ts';
+import { stopIsCallers } from '../../../daemon/lib/stream/stop-verdict.ts';
 import { CALLER, OTHER, chat, rig, spoken, turn, FakeEmbedder } from '../../support/daemon/speaker-rig.ts';
 
 /**
@@ -167,5 +169,148 @@ describe('(b) a bare stop over the reply goes to the ferret once, whether or not
     granted = false;
     await revoked.talk(STOP_ALONE_MS + 1_000);
     expect(revoked.sent).toEqual([]);
+  });
+});
+
+/** A voice whose cosine to the caller (the fake print) is `score`. */
+const scoring = (score: number): Float32Array => Float32Array.of(score, Math.sqrt(1 - score * score), 0, 0);
+const asked = (r: Awaited<ReturnType<typeof rig>>) => r.logs.filter(each => each.message === 'voice.stream.bare_stop');
+
+/** Locked on the caller (one owner turn), then the person or another voice says `said` for `ms` in `voice`, over a playing reply or not. */
+const lockedThen = async (voice: Float32Array, said: string, ms: number, overReply: boolean) => {
+  const fake = new FakeEmbedder();
+  let heard = 'please check the build';
+  const r = await rig({ speaker: fake, reply: spoken().reply, words: () => heard });
+  r.start({ ...chat, reply: 'machine', speaker: 'on' });
+  await r.talk(1_500);
+  await turn(r, fake, CALLER);
+  expect(r.sent).toHaveLength(1);
+  await r.talk(16_000);
+  heard = said;
+  fake.voice = voice;
+  if (overReply) {
+    r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LONG }));
+    await r.talk(1_000);
+  }
+  await r.talk(ms, true);
+  await r.talk(3_000);
+  return r;
+};
+const STOPS = '[interrupted: the person stopped you and said nothing else.';
+
+describe("B1/B2: only the caller's bare stop goes to the ferret, over the reply or not", () => {
+  const cases = [400, 600].flatMap(ms =>
+    ['Stop.', 'Wait.'].flatMap(said => [true, false].map(overReply => [ms, said, overReply] as const)),
+  );
+  test.each(cases)(
+    'another voice saying %i ms of %p (over the reply: %p) is sent nowhere',
+    async (ms, said, overReply) => {
+      const r = await lockedThen(OTHER, said, ms, overReply);
+      expect(r.sent).toHaveLength(1);
+      await r.talk(STOP_ALONE_MS + 5_000);
+      expect(r.sent).toHaveLength(1);
+      expect(r.sentIds.filter(id => id.includes(':stop:'))).toEqual([]);
+    },
+  );
+
+  test.each([
+    [0.43, true],
+    [0.4, true],
+    [0.399, false],
+    [0.35, false],
+    [0.32, false],
+  ])('a short "Stop." scoring %f against the print: sent = %p, nothing playing', async (score, sends) => {
+    const r = await lockedThen(scoring(score), 'Stop.', 600, false);
+    expect(r.sent).toHaveLength(sends ? 2 : 1);
+    if (sends) expect(r.sent[1]).toContain('Stop.');
+    expect(asked(r).map(each => each.fields?.sent)).toEqual([sends]);
+  });
+
+  test.each([
+    [0.43, true],
+    [0.4, true],
+    [0.399, false],
+    [0.35, false],
+    [0.32, false],
+  ])(
+    'a "Stop." over the reply scoring %f against the print: the machine sends the stop and wait = %p',
+    async (score, sends) => {
+      const r = await lockedThen(scoring(score), 'Stop.', 600, true);
+      await r.talk(STOP_ALONE_MS + 3_000);
+      expect(r.sent.filter(each => each.includes(STOPS))).toHaveLength(sends ? 1 : 0);
+      expect(r.sent.filter(each => each.includes('Stop.'))).toHaveLength(0);
+      expect(asked(r).map(each => each.fields?.sent)).toEqual([sends]);
+    },
+  );
+
+  test('the bare-stop log line carries numbers and codes, never a word', async () => {
+    const r = await lockedThen(scoring(0.43), 'Stop.', 600, false);
+    const [line] = asked(r);
+    expect(Object.keys(line?.fields ?? {}).sort()).toEqual(['score', 'sent', 'stream', 'turn', 'verdict']);
+    expect(line?.fields).toMatchObject({ stream: 'spk123', score: 0.43, verdict: 'unsure', sent: true });
+    expect(JSON.stringify(line?.fields)).not.toMatch(/stop|wait/iu);
+  });
+
+  test("the caller's own stop over the reply that the page never cuts still goes once, with the lock on", async () => {
+    const r = await lockedThen(CALLER, 'Stop.', 600, true);
+    await r.talk(STOP_ALONE_MS + 3_000);
+    expect(r.sent.filter(each => each.includes(STOPS))).toHaveLength(1);
+  });
+});
+
+describe("B3: a cut that lands while the machine's own stop is in flight is not a second stop and wait", () => {
+  test('a send in flight at the cut: exactly one "[interrupted:" message', async () => {
+    const releases: (() => void)[] = [];
+    const r = await rig({
+      reply: spoken().reply,
+      words: () => 'Stop.',
+      send: () =>
+        new Promise(resolve => {
+          releases.push(() => resolve({ ok: true }));
+        }),
+    });
+    r.start({ ...chat, reply: 'machine', speaker: 'off' });
+    await r.talk(1_500);
+    r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LONG }));
+    await r.talk(1_000);
+    for (let at = 0; at < 6_000 && r.snapshot().last?.outcome !== 'dropped'; at += 40) await r.talk(40, at < 600);
+    const turnNumber = r.snapshot().last?.turn;
+    for (let at = 0; at < STOP_ALONE_MS + 2_000 && r.sentIds.length === 0; at += 40) await r.talk(40);
+    expect(r.sentIds).toEqual([`spk123:stop:${turnNumber}`]);
+    // The send is still in flight when the page's cut, naming the stop's turn, arrives.
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }, turnNumber));
+    await r.talk(1_000);
+    for (const release of releases.splice(0)) release();
+    await r.talk(10_000);
+    for (const release of releases.splice(0)) release();
+    await r.talk(10_000);
+    expect(r.sent.filter(each => each.includes('[interrupted:'))).toHaveLength(1);
+  });
+});
+
+describe('the one rule', () => {
+  test('stopIsCallers: no lock is the caller; other is not; unsure needs bareStopScore exactly', () => {
+    expect(SPEAKER_THRESHOLDS.bareStopScore).toBe(0.4);
+    expect(stopIsCallers(undefined, -1)).toBe(true);
+    expect(stopIsCallers('other', 0.9)).toBe(false);
+    expect(stopIsCallers('unsure', 0.4)).toBe(true);
+    expect(stopIsCallers('unsure', 0.3999)).toBe(false);
+    expect(stopIsCallers('unsure', 0.43)).toBe(true);
+    expect(stopIsCallers('unsure', 0.35)).toBe(false);
+    expect(stopIsCallers('unsure', 0.32)).toBe(false);
+  });
+
+  test("a lock that is not yet locked behaves as the base: a stop over the reply is the caller's and goes once", async () => {
+    const fake = new FakeEmbedder();
+    fake.voice = OTHER;
+    const r = await rig({ speaker: fake, reply: spoken().reply, words: () => 'Stop.' });
+    r.start({ ...chat, reply: 'machine', speaker: 'on' });
+    await r.talk(1_500);
+    r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LONG }));
+    await r.talk(1_000);
+    for (let at = 0; at < 6_000 && r.snapshot().last?.outcome !== 'dropped'; at += 40) await r.talk(40, at < 600);
+    await r.talk(STOP_ALONE_MS + 3_000);
+    expect(r.sent.filter(each => each.includes(STOPS))).toHaveLength(1);
+    expect(asked(r)).toEqual([]);
   });
 });

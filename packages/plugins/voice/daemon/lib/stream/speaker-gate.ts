@@ -19,6 +19,7 @@ import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stret
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
 import { SECOND } from './samples.ts';
+import { bareStopFields, stopIsCallers } from './stop-verdict.ts';
 
 /**
  * THE SPEAKER LOCK OF ONE STREAM (owner order 2026-12-15): what `session.ts` talks to. It owns the lock (the matcher in
@@ -305,17 +306,30 @@ export class SpeakerGate {
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, ask: judgement.asked });
       if (this.speaks) this.say(SPEAKER_ASK_SENTENCE);
     }
-    // A bare stop word the lock is merely UNSURE of is let through (a lost stop lets the ferret's work run on; a false one costs little).
-    // A confident other voice (`other_speaker`) stays dropped, so a TV saying "stop" cannot stop the ferret.
-    if (judgement.code === SPEAKER_DROP_CODES.unsure && isStopWordOnly(words)) {
-      this.parts.log.info('voice.stream.speaker', {
-        stream: this.parts.streamId,
-        turn: this.turn,
-        stop_let_through: true,
-      });
-      return undefined;
+    // A bare stop is never dropped for the lock's doubt alone (a lost stop lets the ferret's work run on), only when it does not
+    // score as the caller (`stopIsCallers`); a confident other voice (`other_speaker`) stays dropped, so a TV saying "stop" cannot stop the ferret.
+    if (isStopWordOnly(words)) {
+      const lets = judgement.code === SPEAKER_DROP_CODES.unsure && stopIsCallers(judgement.verdict, best);
+      this.logStop(judgement.verdict, best, judgement.code === undefined || lets);
+      if (lets) return undefined;
     }
     return judgement.code;
+  }
+
+  /**
+   * Whether a bare stop dropped over the reply is the caller's (the machine then owes the ferret that stop if the page never cuts for
+   * it). Read from the turn's windows without judging it, so `judge` is untouched. No lock running, or one not yet locked: the caller's.
+   */
+  callersStop(): boolean {
+    if (this.mode !== 'active' || this.lock?.state !== 'locked' || this.reading === undefined) return true;
+    const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
+    const callers = stopIsCallers('unsure', best);
+    this.logStop('over_reply', best, callers);
+    return callers;
+  }
+
+  private logStop(verdict: string, best: number, sent: boolean): void {
+    this.parts.log.info('voice.stream.bare_stop', bareStopFields(this.parts.streamId, this.turn, verdict, best, sent));
   }
 
   /** The person's answer to the open question (a stale id changes nothing). */
