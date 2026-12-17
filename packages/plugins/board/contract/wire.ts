@@ -53,6 +53,13 @@ import { CardFactsSchema } from './facts.ts';
 import { WorkBadgeSchema, WorkLaneIdSchema } from './work-lanes.ts';
 import { WorkBlockSchema } from './work-wire.ts';
 import {
+  BlockExtrasShape,
+  BlockKindSchema,
+  BlockWordSchema,
+  MAX_BLOCK_NOTE_LENGTH,
+  NonCardBlocksSchema,
+} from './work-blocks.ts';
+import {
   TASK_KIND_PREFIX,
   type TaskKind,
   CardKindSchema,
@@ -173,7 +180,11 @@ export type DependencyOverride = z.infer<typeof DependencyOverrideSchema>;
 
 export const BoardDependencySchema = z.object({
   task: CardRefSchema,
+  /** The block kind (`build-after`); `shipped` and `released` are the older spelling of `build-after` and `release-after`. */
   until: DependencyUntilSchema,
+  /** The event that frees it, when the kind's default is not meant (`work-blocks.ts`). */
+  freedBy: BlockWordSchema.optional(),
+  ...BlockExtrasShape,
   override: DependencyOverrideSchema.optional(),
 });
 export type BoardDependency = z.infer<typeof BoardDependencySchema>;
@@ -393,8 +404,18 @@ export const CardEventSchema = z.discriminatedUnion('type', [
     override: DependencyOverrideSchema.optional(),
   }),
   z.strictObject({ ...EventBase, type: z.literal('undepended'), task: CardRefSchema, reason }),
-  z.strictObject({ ...EventBase, type: z.literal('blocked'), reason }),
-  z.strictObject({ ...EventBase, type: z.literal('unblocked'), reason: reason.nullable() }),
+  /** `kind` is present when the block is a Work block (`work-blocks.ts`); absent for the old external wait. */
+  z.strictObject({ ...EventBase, type: z.literal('blocked'), reason, kind: BlockKindSchema.optional() }),
+  z.strictObject({
+    ...EventBase,
+    type: z.literal('unblocked'),
+    reason: reason.nullable(),
+    kind: BlockKindSchema.optional(),
+    /** The task a freed block waited on: a freed block leaves the task's lists, and this is where its history stays. */
+    on: CardRefSchema.optional(),
+    /** Set when freeing this wait took the task out of a clash queue on purpose (see `applyEvent`): ship wait, claims clashing at that time. */
+    waives: z.literal(true).optional(),
+  }),
   z.strictObject({ ...EventBase, type: z.literal('field-edited'), field: BoardEditableFieldSchema }),
   z.strictObject({ ...EventBase, type: z.literal('file-claimed'), path: z.string().min(1).max(MAX_BOARD_FILE_LENGTH) }),
   z.strictObject({
@@ -518,6 +539,8 @@ const TaskShape = {
   parent: CardRefSchema.nullable(),
   dependsOn: z.array(BoardDependencySchema).max(MAX_BOARD_DEPENDENCIES),
   blocked: ExternalBlockSchema.nullable(),
+  /** Blocks on the world (named `worldBlocks`: a task view's `blocks` are what waits on IT) beyond the one external wait above (Work wiring E4). Absent on a task stored before it existed. */
+  worldBlocks: NonCardBlocksSchema.optional(),
   dropped: BoardDropSchema.nullable(),
   /** Selects the lane variant. Immutable after create. */
   workflow: WorkflowSchema,
@@ -953,12 +976,46 @@ export const CardActionRequestSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('trigger'), event: ExternalLaneTriggerSchema, reason: reason.optional() }),
   /** Make this the task the calling session's activity is attributed to. */
   z.strictObject({ action: z.literal('focus') }),
-  z.strictObject({ action: z.literal('block'), reason }),
-  z.strictObject({ action: z.literal('unblock'), reason: reason.optional() }),
+  /**
+   * A block. With no `kind` it is the old external wait. With a `kind` and no `on` it is a block on the world (a non-card
+   * block, `reason` its note); with a `kind` and an `on` it is a block on that task, the same as `depend` with `until: kind`.
+   */
+  z
+    .strictObject({
+      action: z.literal('block'),
+      reason,
+      kind: BlockKindSchema.optional(),
+      on: CardRefSchema.optional(),
+      freedBy: BlockWordSchema.optional(),
+      nudgeAt: InstantSchema.optional(),
+    })
+    .refine(
+      value =>
+        value.kind !== undefined ||
+        (value.on === undefined && value.freedBy === undefined && value.nudgeAt === undefined),
+      'a block that names a task, an event or a nudge date names its kind',
+    )
+    // The note of a block is stored under its own limit: a longer reason is refused here, before anything is written.
+    .refine(
+      value => value.kind === undefined || value.reason.length <= MAX_BLOCK_NOTE_LENGTH,
+      `a block's reason is at most ${String(MAX_BLOCK_NOTE_LENGTH)} characters`,
+    ),
+  /** With a `kind`, frees that block (the one on `on` when it names a task); without, the old external wait. */
+  z
+    .strictObject({
+      action: z.literal('unblock'),
+      reason: reason.optional(),
+      kind: BlockKindSchema.optional(),
+      on: CardRefSchema.optional(),
+    })
+    .refine(value => value.on === undefined || value.kind !== undefined, 'an unblock that names a task names its kind'),
   z.strictObject({
     action: z.literal('depend'),
     task: CardRefSchema,
     until: DependencyUntilSchema.default('shipped'),
+    freedBy: BlockWordSchema.optional(),
+    note: BlockExtrasShape.note,
+    nudgeAt: InstantSchema.optional(),
     override: z.strictObject({ reason }).optional(),
   }),
   z.strictObject({ action: z.literal('undepend'), task: CardRefSchema, reason }),

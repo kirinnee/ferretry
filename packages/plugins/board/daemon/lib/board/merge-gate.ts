@@ -28,7 +28,9 @@ import {
   prUrlParts,
   type TaskRef,
   endedUnbuilt,
+  isShipWait,
 } from '../../../contract/index.ts';
+import { ClaimOrder, claimsOf } from './claim-order.ts';
 import { claimsClash } from './clash-queue.ts';
 import { type BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
 import { ShippingUnits } from './shipping-unit.ts';
@@ -44,25 +46,6 @@ const sameRef = (index: BoardIndex, left: TaskRef, right: TaskRef): boolean =>
   left.id === right.id &&
   (index.isLocal(left) ? index.isLocal(right) : !index.isLocal(right) && left.machineId === right.machineId);
 
-/** One claim with the moment it was made: the card's own record of it, else the task's creation (a task born with it). */
-interface Claim {
-  readonly card: Task;
-  readonly path: string;
-  readonly atMs: number;
-}
-
-/** Each held spelling keeps its own moment: claiming `./x.ts` beside `x.ts` later never makes `x.ts` younger. */
-const claimsOf = (task: Task): readonly Claim[] =>
-  task.files.map(path => ({ card: task, path, atMs: Date.parse(factsOf(task).claims[path] ?? task.createdAt) }));
-
-const earliest = (claims: readonly Claim[]): number => Math.min(...claims.map(claim => claim.atMs));
-
-/** A unit's place in the queue: earliest claim of any rider, earliest of its own riders, then its key. */
-type Rank = readonly [number, number, string];
-
-const compareRanks = (left: Rank, right: Rank): number =>
-  left[0] - right[0] || left[1] - right[1] || (left[2] < right[2] ? -1 : left[2] > right[2] ? 1 : 0);
-
 /**
  * Whether the dependency was written by the daemon when a claim landed (its latest `depended` was the daemon's: the card's `claimWaits` fact):
  * the live clash order stands in for it, so the gate never weighs a stale one.
@@ -70,9 +53,24 @@ const compareRanks = (left: Rank, right: Rank): number =>
 const isClaimTimeWait = (task: Task, on: TaskRef, index: BoardIndex): boolean =>
   factsOf(task).claimWaits.some(wait => sameRef(index, wait, on));
 
-/** Whether a task of the unit waived a wait on this task: it removed that dependency on purpose. */
+/**
+ * Whether a task of the unit waived a wait on this task: it removed that dependency on purpose, or the owner overrode a
+ * SHIP wait on it (`isShipWait`). An override frees the one dependency it names ("the task may advance although the blocker is
+ * not done"); only a ship wait is the order the claims queue, so a sign-off on a `legal-review` or a `decision` never waives
+ * a file clash.
+ */
 const waived = (unit: readonly Task[], target: string, index: BoardIndex): boolean =>
-  unit.some(task => factsOf(task).released.some(ref => ref.id === target && index.isLocal(ref)));
+  unit.some(
+    task =>
+      factsOf(task).released.some(ref => ref.id === target && index.isLocal(ref)) ||
+      task.dependsOn.some(
+        dependency =>
+          dependency.task.id === target &&
+          index.isLocal(dependency.task) &&
+          dependency.override !== undefined &&
+          isShipWait(dependency.until),
+      ),
+  );
 
 /**
  * The live clash waits of a unit (see the module doc): one per other unit that clashes with it and claimed first,
@@ -93,20 +91,8 @@ const clashWaits = (
       if (!keys.has(key)) others.set(key, [...(others.get(key) ?? []), task]);
     }
   }
-  // One rank per unit, never per pair, so the order is total (see the module doc).
-  const anyRider = new Map<string, number>();
-  const ownRider = new Map<string, number>();
-  for (const task of live) {
-    if (task.files.length === 0) continue;
-    const first = earliest(claimsOf(task));
-    const rides = units.rides(task);
-    for (const key of rides) {
-      anyRider.set(key, Math.min(anyRider.get(key) ?? Infinity, first));
-      if (rides.size === 1) ownRider.set(key, Math.min(ownRider.get(key) ?? Infinity, first));
-    }
-  }
-  const rankOf = (key: string): Rank => [anyRider.get(key) ?? Infinity, ownRider.get(key) ?? Infinity, key];
-  const myRank = [...keys].map(rankOf).sort(compareRanks)[0] ?? rankOf('');
+  // One rank per unit, never per pair, so the order is total (`ClaimOrder`).
+  const order = new ClaimOrder(live, units);
   const waits: BoardMergeWait[] = [];
   /** The unit's shipping task when that unit can still hold a merge: there, not dropped, and not shipped. */
   const holding = (key: string): Task | undefined => {
@@ -128,8 +114,7 @@ const clashWaits = (
       theirs.some(other => other.card.projectId === claim.card.projectId && claimsClash(claim.path, other.path)),
     );
     if (clash === undefined) continue;
-    const theyWereFirst = compareRanks(rankOf(key), myRank) < 0;
-    if (!theyWereFirst || waived(unit, key, board.index)) continue;
+    if (!order.wentBefore(key, keys) || waived(unit, key, board.index)) continue;
     waits.push({ card: { id: clash.card.id }, on: { id: target.id }, until: 'shipped' });
   }
   return waits;

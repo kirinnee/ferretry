@@ -25,6 +25,7 @@ import {
   laneOf,
   type StaleAfter,
   staleAfterMinutes,
+  waitsOnWorld,
 } from '../../../contract/index.ts';
 import { effectiveAssignee } from './authority.ts';
 import { blockedBy, taskCategory } from './graph.ts';
@@ -297,7 +298,7 @@ const stateOf = (
   // (docs/agenda.md § Task asks). It is idle, never `waiting`: a task does not wait on the owner itself.
   const asks = inputs.asks.get(task.id);
   if (
-    task.blocked !== null ||
+    waitsOnWorld(task) ||
     (asks !== undefined && asks.asking.length > 0) ||
     blockedBy(task, inputs.index, inputs.laneSets).length > 0
   ) {

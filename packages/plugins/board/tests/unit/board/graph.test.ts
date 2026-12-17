@@ -210,9 +210,9 @@ describe('blocked by', () => {
         released: true,
       },
       {
-        name: 'a make task at built with no build recorded',
+        name: 'a make task at built with no milestone (the stage says it was built)',
         block: { stage: 'built' },
-        shipped: false,
+        shipped: true,
         released: false,
       },
       {
@@ -228,7 +228,8 @@ describe('blocked by', () => {
         shipped: true,
         released: true,
       },
-      { name: 'a make task done with no build recorded', block: { stage: 'done' }, shipped: false, released: false },
+      { name: 'a make task done with no milestone', block: { stage: 'done' }, shipped: true, released: false },
+      { name: 'a make task still working', block: { stage: 'work' }, shipped: false, released: false },
       {
         name: 'a make task parked after it was built',
         block: { stage: 'parked', resumeTo: 'built', ...built },

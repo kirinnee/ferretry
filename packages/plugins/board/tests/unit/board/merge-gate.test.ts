@@ -55,7 +55,13 @@ describe('mergeGateOf', () => {
       block: { stage: 'built', milestones: { builtAt: NOW } },
       waits: 0,
     },
-    { name: 'a make task shown as Built that nothing built', block: { stage: 'built' }, waits: 1 },
+    {
+      name: 'a make task at the built stage with no milestone (the stage says it was built)',
+      block: { stage: 'built' },
+      waits: 0,
+    },
+    { name: 'a make task at the done stage with no milestone', block: { stage: 'done' }, waits: 0 },
+    { name: 'a make task still working', block: { stage: 'work' }, waits: 1 },
     { name: 'a find-out that is done', block: { kind: 'find-out', stage: 'done' }, waits: 0 },
     { name: 'a find-out still working', block: { kind: 'find-out', stage: 'work' }, waits: 1 },
   ] as const)('should read the wait on $name from its Work facts', ({ block, waits }) => {
@@ -208,6 +214,39 @@ describe('mergeGateOf', () => {
         laneSets,
         unreadable: [],
       });
+
+    it("should hold nothing for a unit the task's owner overrode the wait on, as for one it took out of its queue", () => {
+      // Arrange — F3 claimed x.ts after F2, and the owner overrode its wait on F2 on purpose
+      const tasks = [
+        claiming('F2', [['x.ts', 1]], linking(prLink(42))),
+        claiming('F3', [['x.ts', 2]], {
+          ...linking(prLink(43)),
+          dependsOn: [{ task: { id: 'F2' }, until: 'shipped', override: { by: 'owner', reason: 'go', at: at(3) } }],
+        }),
+      ];
+
+      // Act / Assert
+      should(gateFor(43, tasks)?.waits).eql([]);
+      should(gateFor(43, [tasks[0] as Task, { ...(tasks[1] as Task), dependsOn: [] }])?.waits).eql([
+        { card: { id: 'F3' }, on: { id: 'F2' }, until: 'shipped' },
+      ]);
+    });
+
+    it('should hold the clash when the owner overrode a NON-ship wait (a sign-off is not a file-clash waiver)', () => {
+      // Arrange — the same clash, the override sits on a legal-review wait
+      const tasks = [
+        claiming('F2', [['x.ts', 1]], linking(prLink(42))),
+        claiming('F3', [['x.ts', 2]], {
+          ...linking(prLink(43)),
+          dependsOn: [
+            { task: { id: 'F2' }, until: 'legal-review', override: { by: 'owner', reason: 'fine', at: at(3) } },
+          ],
+        }),
+      ];
+
+      // Act / Assert
+      should(gateFor(43, tasks)?.waits).eql([{ card: { id: 'F3' }, on: { id: 'F2' }, until: 'shipped' }]);
+    });
 
     it('should queue siblings that claimed before either had a PR, in claim order', () => {
       // Arrange — F2 and F3 sat under PR-free F1 when they claimed x.ts (F2 first); each opened its own PR later.
@@ -373,8 +412,8 @@ describe('mergeGateOf', () => {
       },
     );
 
-    it('should still hold a PR on a Work task that is working or shown as built with no build', () => {
-      for (const stage of ['work', 'built'] as const) {
+    it('should still hold a PR on a Work task that is still working', () => {
+      for (const stage of ['work'] as const) {
         const tasks = [
           claiming('F2', [['x.ts', 1]], { work: workBlock({ stage }), ...linking(prLink(42)) }),
           claiming('F3', [['x.ts', 2]], linking(prLink(43))),
