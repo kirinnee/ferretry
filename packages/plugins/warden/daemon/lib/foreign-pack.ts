@@ -50,6 +50,11 @@ export interface FleetCredentialView {
   /** The sign-in counter: goes up on every sign-in, and when a read finds the login alive after being dead. */
   readonly signInCounter?: number | undefined;
   /**
+   * The owner marked this login "allowed for automatic moves" (`allowAutoMove` in its file) and the file is in effect.
+   * Absent: unmarked. The Warden moves a ferret between two logins by itself only when both carry it.
+   */
+  readonly allowAutoMove?: true | undefined;
+  /**
    * When this sign-in is expected to end (an ISO instant), when Logins knows. A login within 3 days of it is not a place
    * to spread ferrets onto. Declared GAP: a token login's `tokenIssuedAt` is in its login FILE but not on the row `logins.list()` returns, so
    * the Warden cannot derive `tokenIssuedAt + 365 d` without reaching into Logins; today it is always absent (read, not measured).

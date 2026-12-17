@@ -171,6 +171,17 @@ describe('the self-renewing login facts the adapter reads at the boundary', () =
     } as never);
   });
 
+  test('only an explicit true is the owner’s mark: false, absent and anything else read as unmarked', async () => {
+    expect(await read({ allowAutoMove: true })).toEqual({
+      id: 'l1',
+      status: { word: 'ready' },
+      allowAutoMove: true,
+    } as never);
+    for (const unmarked of [{ allowAutoMove: false }, { allowAutoMove: 'true' }, { allowAutoMove: 1 }, {}]) {
+      expect(await read(unmarked)).toEqual({ id: 'l1', status: { word: 'ready' } } as never);
+    }
+  });
+
   test('a malformed one is absent, and the row is never rejected for it', async () => {
     for (const bad of [
       { provider: 'google', ended: 'yes', signInCounter: -1, expectedEndAt: 5 },

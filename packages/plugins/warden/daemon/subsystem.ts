@@ -369,6 +369,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     failed: async (sessionId, detail, quiet) => await autoMoveFailures.note(sessionId, detail, quiet),
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
+    movedByItself: async sessionId => await agenda.withdrawMoveProposals(sessionId),
     facts: async () => await facts.facts(),
     // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
     // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to move.
@@ -446,7 +447,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         context:
           notice.trigger === 'login_ended'
             ? 'A ferret whose login ended waits until that login is signed in again, or until you approve moving it to another login.'
-            : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden never moves it to another login by itself.',
+            : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden moves it by itself only between two logins you marked "Allow automatic moves".',
         howToResolve: 'Nothing to answer. Move the ferret yourself if you want it on another login now.',
       });
     },

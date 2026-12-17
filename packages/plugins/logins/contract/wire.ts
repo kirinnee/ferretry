@@ -16,6 +16,7 @@
 import { type Brand, InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { ModelDiscoverySchema } from './model-discovery.ts';
+import { AllowAutoMoveFileSchema, AllowAutoMoveViewSchema, AutoMoveChangeSchema } from './auto-move.ts';
 import { malformedSecretReference, secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { HarnessKeyOnWireSchema } from './harness-words.ts';
@@ -447,6 +448,7 @@ export const LoginViewSchema = z.strictObject({
   disabled: LoginDisabledSchema.optional(),
   /** Its spend budget, when it has one (`budget:` in its file). */
   budget: LoginBudgetSchema.optional(),
+  allowAutoMove: AllowAutoMoveViewSchema,
   /** Set by Clone on an empty slot: the machine it was copied from, by the name it gave itself. */
   clonedFrom: NonEmptyStringSchema.optional(),
   /** That machine's daemon id as the copying browser reported it, so a surface can name it by its own label. */
@@ -718,6 +720,7 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
     until: InstantSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('login.enable'), id: NonEmptyStringSchema }),
+  AutoMoveChangeSchema,
 ]);
 export type LoginChange = z.infer<typeof LoginChangeSchema>;
 
@@ -1298,6 +1301,7 @@ export const LoginFileSchema = z.strictObject({
   clonedFromKey: z.string().min(1).optional(),
   disabled: LoginDisabledFileSchema.optional(),
   budget: BudgetSchema.optional(),
+  allowAutoMove: AllowAutoMoveFileSchema,
   env: LoginEnvSchema.optional(),
   preset: z.string().min(1).max(64).optional(),
   cloudCredential: CloudCredentialReferenceSchema.optional(),

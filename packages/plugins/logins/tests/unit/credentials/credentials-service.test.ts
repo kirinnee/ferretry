@@ -445,6 +445,45 @@ describe('FleetCredentialsService — listing', () => {
     });
   });
 
+  it('should show the owner’s mark “allowed for automatic moves” only for a login marked true whose file is in effect', async () => {
+    const marked = files({
+      on: { harness: 'claude-code', allowAutoMove: true },
+      off: { harness: 'claude-code', allowAutoMove: false },
+      unset: { harness: 'claude-code' },
+      broken: { harness: 'claude-code', allowAutoMove: true },
+    });
+    const { service } = serviceOf({ fileInEffect: id => id !== 'broken' }, {}, marked);
+
+    const rows = (await service.list()).logins;
+
+    should(Object.fromEntries(rows.map(row => [row.id, row.allowAutoMove]))).deepEqual({
+      broken: undefined,
+      off: undefined,
+      on: true,
+      unset: undefined,
+    });
+  });
+
+  it('should show the mark when nothing says a file is out of effect, and never answer a mark from before it was taken away', async () => {
+    let allowed = true;
+    let inEffect = true;
+    const now = 1_000;
+    const { service } = serviceOf(
+      { listCache: { now: () => now, freshMs: 60_000 }, fileInEffect: () => inEffect },
+      { logins: () => files({ work: { harness: 'claude-code', ...(allowed ? { allowAutoMove: true } : {}) } }) },
+    );
+
+    const before = (await service.list()).logins[0]?.allowAutoMove;
+    // The file breaks (its last good version stays in effect): the catalogue is the same, the mark is not.
+    inEffect = false;
+    const broken = (await service.list()).logins[0]?.allowAutoMove;
+    inEffect = true;
+    allowed = false;
+    const off = (await service.list()).logins[0]?.allowAutoMove;
+
+    should([before, broken, off]).deepEqual([true, undefined, undefined]);
+  });
+
   it('should lay an environment login’s provider quota over its usage', async () => {
     const reading: ProviderQuotaReading = {
       source: 'zai-coding-plan',

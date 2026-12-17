@@ -103,12 +103,19 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 /**
  * A login row with the facts the self-renewing logins add read at the boundary: `provider`, `ended`,
- * `signInCounter`, `expectedEndAt`. Each is kept only when it is well formed; anything else is ABSENT, and absent
+ * `signInCounter`, `expectedEndAt`, `allowAutoMove`. Each is kept only when it is well formed; anything else is ABSENT, and absent
  * fails closed (no `ended`: alive). A row is never rejected for them.
  */
 function withLoginFacts(row: FleetCredentialView): FleetCredentialView {
   const raw = row as unknown as Readonly<Record<string, unknown>>;
-  const { provider: _provider, ended: _ended, signInCounter: _counter, expectedEndAt: _end, ...rest } = row;
+  const {
+    provider: _provider,
+    ended: _ended,
+    signInCounter: _counter,
+    expectedEndAt: _end,
+    allowAutoMove: _allowed,
+    ...rest
+  } = row;
   const ended = raw.ended;
   return {
     ...rest,
@@ -125,5 +132,7 @@ function withLoginFacts(row: FleetCredentialView): FleetCredentialView {
       ? { signInCounter: raw.signInCounter }
       : {}),
     ...(typeof raw.expectedEndAt === 'string' ? { expectedEndAt: raw.expectedEndAt } : {}),
+    // Only an explicit `true` is a mark: anything else (absent, `false`, a string) is unmarked.
+    ...(raw.allowAutoMove === true ? { allowAutoMove: true as const } : {}),
   };
 }
