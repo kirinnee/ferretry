@@ -115,7 +115,7 @@ import { launchMode } from '../session/peers/fleet.ts';
 import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
-import { chooseRunner } from './runner-choice.ts';
+import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
 import { resumeUnderCutOff } from '../session/resume/cut-off.ts';
 import { resumeTurnAuthor } from '../session/resume/policy.ts';
@@ -1226,7 +1226,6 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
               ...(title === undefined ? {} : { title, titleSource: 'owner' as const }),
             });
           }
-          // Which runner this ferret lives on is decided once, here, and the record keeps it (`runnerFor` may read the runtime).
           const runner = await chooseRunner(this.ports.harness(harnessKey), runtimeName);
           const at = this.ports.now();
           const record: FerretRecord = {
@@ -1259,13 +1258,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
           const launched = this.serial.run(id, async () => {
             try {
               await this.write(record, undefined, 'started');
-              if (runner.why !== undefined) {
-                try {
-                  await this.ports.history?.(id, 'session.runner_fallback', { reason: runner.why });
-                } catch {
-                  // The note is best effort: a journal that cannot be written must not fail the start.
-                }
-              }
+              await noteRunnerFallback(runner, (type, data) => this.ports.history?.(id, type, data));
               this.ports.started?.({
                 ferret: id,
                 name,

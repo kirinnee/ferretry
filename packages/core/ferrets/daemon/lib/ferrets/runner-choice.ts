@@ -28,3 +28,19 @@ export async function chooseRunner(harness: Harness | undefined, runtime: string
   }
   return { runner: known.data };
 }
+
+/**
+ * Journals the sentence of a refused answer, when there is one. Best effort: a journal that cannot be written must never
+ * fail the start it describes.
+ */
+export async function noteRunnerFallback(
+  choice: RunnerChoice,
+  note: (type: string, data: { readonly reason: string }) => Promise<void> | undefined,
+): Promise<void> {
+  if (choice.why === undefined) return;
+  try {
+    await note('session.runner_fallback', { reason: choice.why });
+  } catch {
+    // Best effort, as above.
+  }
+}

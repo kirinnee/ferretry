@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { Harness, RunnerKey } from '../../../../contract/index.ts';
-import { chooseRunner } from '../../../../daemon/lib/ferrets/runner-choice.ts';
+import { chooseRunner, noteRunnerFallback } from '../../../../daemon/lib/ferrets/runner-choice.ts';
 
 type Partial_ = { runner?: RunnerKey; runnerFor?: (runtime: string | undefined) => Promise<RunnerKey | undefined> };
 const harness = (parts: Partial_): Harness => ({ key: 'fake', ...parts }) as unknown as Harness;
@@ -67,5 +67,21 @@ describe('chooseRunner', () => {
     const answer = await chooseRunner(subject, 'a');
     expect(answer.runner).toBe('tmux');
     expect(answer.why).toContain('unknown runner');
+  });
+});
+
+describe('noteRunnerFallback', () => {
+  test('journals the sentence when there is one, and nothing when there is not', async () => {
+    const seen: string[] = [];
+    await noteRunnerFallback({ runner: 'tmux', why: 'because' }, async (_type, data) => void seen.push(data.reason));
+    await noteRunnerFallback({ runner: 'acp' }, async (_type, data) => void seen.push(data.reason));
+    expect(seen).toEqual(['because']);
+  });
+
+  test('a journal that throws, or has no journal at all, never fails the start', async () => {
+    await noteRunnerFallback({ runner: 'tmux', why: 'x' }, async () => {
+      throw new Error('disk full');
+    });
+    await noteRunnerFallback({ runner: 'tmux', why: 'x' }, () => undefined);
   });
 });
