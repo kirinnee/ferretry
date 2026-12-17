@@ -336,6 +336,31 @@ And yes to the brief's question 2: it appears in "What devices may do" like ever
 because it **is** one — one row, two switches, the same sentences, the same one-way widen rule
 (`docs/grants.md:304-313`). What it does **not** get is a row per plugin.
 
+### 4.4 Switching a plugin on or off from a screen (built)
+
+**`plugin.configure` is still only the recommendation above.** The built 5.0 grant set is the nine capabilities in
+`packages/core/gate/contract/policy.ts`, and the switch uses `fleet.configure`, exactly as `PUT /v1/config/file` does for
+`plugins.yaml`: the same per-file verdict from Gate, the same unlock (a governed device does nothing until it has unlocked the
+machine with a passkey), the same loosening hold (turning a plugin ON is held for the owner unless the call may loosen), and
+the same `fleet.configured` audit line. A tenth capability would be a Gate change with its own grants screen; it is deferred, not refused.
+
+- **`POST /v1/plugins/switch`** `{ id, to: 'on' | 'off', withDependents?, withNeeds? }` is `fy plugin on|off` behind a screen. Both ask
+  the ONE reading in `@ferretry/kernel/contract` (`plugin-switch.ts`: `planSwitch`, `switchedPluginsText`) and write through the one
+  config writer, so there is no second opinion about what a switch means and no second writer:
+  - a **core** piece is refused (400 `core_plugin`);
+  - turning one **off** names the running plugins that need it first (409 `plugin_needed_by`, with `ids`); `withDependents: true` confirms and they go
+    along; turning one **on** names what it needs that is off (409 `plugin_needs_off`); `withNeeds: true` turns them on too;
+  - Board and Agenda ride one `work` switch, so turning either on says both start (`shown`);
+  - `plugins.yaml` is edited key by key, so a person's comments stay; a file the person broke is refused (422) and left as it is.
+- The answer says **`applied`** (written), **`pending`** (the edit loosens and waits for the owner; `changes` says what; the file in effect is unchanged
+  and `restartNeeded` is false until it is confirmed) or **`unchanged`** (the file already said so), and **`restartNeeded`**: the daemon picks its plugins
+  at boot, so it is true when what the daemon runs now differs from what the file says.
+- **`POST /v1/daemon/restart`** (the Updates plugin, `fleet.configure`, recorded `security.changed`; a ferret cannot; a governed device claims a fresh
+  passkey as for an update) starts the client's own `fy daemon restart`, detached, through the kernel's update host. That verb is what hands the daemon
+  back to whatever supervises it (systemd, launchd) or starts it again, and ferrets keep running through it. **It never restarts the daemon by itself**: when
+  the client cannot be started (no `fy` beside the daemon, as in a source run) the daemon is left running and the answer (409 `daemon_restart_unavailable`)
+  says how to restart by hand. With Updates off the route is not there and the screen says the same.
+
 ---
 
 ## 5. The UI half

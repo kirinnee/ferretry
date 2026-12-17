@@ -94,6 +94,7 @@ const cases: SchemaCase[] = [
   },
   { name: 'config', schema: update.UpdatesConfigSchema, value: { autoInstall: false } },
   { name: 'settings patch', schema: update.DaemonUpdateSettingsPatchSchema, value: { autoInstall: true } },
+  { name: 'restart answer', schema: update.DaemonRestartAnswerSchema, value: { restarting: true } },
 ];
 
 describe('daemon update schemas', () => {
@@ -103,6 +104,7 @@ describe('daemon update schemas', () => {
     assertRejects([
       { name: 'extra key', schema: update.DaemonUpdateSettingsPatchSchema, value: { autoInstall: true, x: 1 } },
       { name: 'bad target', schema: update.DaemonUpdateStartRequestSchema, value: { target: 'latest', when: 'now' } },
+      { name: 'not restarting', schema: update.DaemonRestartAnswerSchema, value: { restarting: false } },
       {
         name: 'empty self plan',
         schema: update.UpdatePlanSchema,
