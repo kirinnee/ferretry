@@ -13,6 +13,7 @@ export * from './refs.ts';
 export * from './steps.ts';
 export * from './track-ask.ts';
 export * from './wire.ts';
+export * from './work-blocks.ts';
 export * from './work-events.ts';
 export * from './work-lanes.ts';
 export * from './work-moves.ts';

@@ -17,7 +17,8 @@ describe('block kinds', () => {
     should(defaultFreedBy('spec-after')).equal('approved');
     should(defaultFreedBy('conflict')).equal('merged');
     should(defaultFreedBy('release-after')).equal('released');
-    should(Object.keys(BUILT_IN_BLOCK_KINDS)).have.length(11);
+    should(defaultFreedBy('done-after')).equal('done');
+    should(Object.keys(BUILT_IN_BLOCK_KINDS)).have.length(12);
   });
 
   it('is an open set: an unknown kind is accepted and has no default event', () => {

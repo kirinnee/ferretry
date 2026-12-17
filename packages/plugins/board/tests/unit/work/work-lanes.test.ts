@@ -10,6 +10,11 @@ import {
   workLaneOfTask,
   IDLE,
   endedUnbuilt,
+  effectiveStage,
+  buildRecorded,
+  specApproved,
+  provenRecorded,
+  workBlockerDone,
 } from '../../../contract/index.ts';
 import { workBlock } from '../../support/work.ts';
 
@@ -119,7 +124,14 @@ describe('workLaneOfOldLane', () => {
 });
 
 describe('workBadges', () => {
-  const base = { stage: null, dropped: false, hasDeadline: false, blocked: false, asksOwner: false } as const;
+  const base = {
+    stage: null,
+    dropped: false,
+    hasDeadline: false,
+    blocked: false,
+    dangling: false,
+    asksOwner: false,
+  } as const;
 
   test('a task with nothing to say wears nothing', () => {
     expect(workBadges(base)).toEqual([]);
@@ -144,5 +156,71 @@ describe('workBadges', () => {
 
   test('a dropped pre-block task wears dropped', () => {
     expect(workBadges({ ...base, dropped: true, blocked: true })).toEqual(['dropped']);
+  });
+});
+
+describe('the dangling badge', () => {
+  const base = {
+    stage: null,
+    dropped: false,
+    hasDeadline: false,
+    blocked: true,
+    dangling: true,
+    asksOwner: false,
+  } as const;
+
+  test('a block that can never be freed wears dangling beside blocked', () => {
+    expect(workBadges(base)).toEqual(['blocked', 'dangling']);
+  });
+
+  test('a finished task wears none of it', () => {
+    expect(workBadges({ ...base, stage: 'done' })).toEqual([]);
+  });
+});
+
+// 3487 round 4: ONE reading of where a task really is, for the approval, the build and the proof.
+describe('the effective stage of a task parked or stalled', () => {
+  test.each([
+    ['parked', 'built', 'built'],
+    ['parked', 'work', 'work'],
+    ['stalled', 'plans', 'plans'],
+    ['stalled', 'work', 'work'],
+    ['parked', 'proven', 'proven'],
+  ] as const)('a %s task that resumes to %s is at %s', (stage, resumeTo, expected) => {
+    expect(effectiveStage(workBlock({ stage, resumeTo }))).toBe(expected);
+  });
+
+  test('a parked task with nowhere to return stays parked, and any other stage is its own', () => {
+    expect(effectiveStage(workBlock({ stage: 'parked' }))).toBe('parked');
+    expect(effectiveStage(workBlock({ stage: 'work', resumeTo: 'built' }))).toBe('work');
+  });
+
+  test.each([
+    ['parked', 'built', true, true],
+    ['parked', 'proven', true, true],
+    ['parked', 'work', false, true],
+    ['parked', 'spec', false, false],
+    ['stalled', 'plans', false, true],
+    ['stalled', 'work', false, true],
+    ['stalled', 'triage', false, false],
+  ] as const)('a %s task that resumes to %s reads built %s and approved %s', (stage, resumeTo, built, approved) => {
+    const work = workBlock({ stage, resumeTo });
+    expect(buildRecorded(work)).toBe(built);
+    expect(specApproved(work)).toBe(approved);
+    expect(workBlockerDone({ work }, 'shipped', false)).toBe(built);
+  });
+
+  test('a recorded proof is the proven stage, a parked task that returns to it, or the milestone', () => {
+    expect(provenRecorded(workBlock({ stage: 'proven' }))).toBe(true);
+    expect(provenRecorded(workBlock({ stage: 'parked', resumeTo: 'proven' }))).toBe(true);
+    expect(provenRecorded(workBlock({ stage: 'parked', resumeTo: 'built' }))).toBe(false);
+    expect(provenRecorded(workBlock({ stage: 'work', milestones: { provenAt: '2026-10-30T09:00:00.000Z' } }))).toBe(
+      true,
+    );
+    expect(provenRecorded(workBlock({ stage: 'built' }))).toBe(false);
+  });
+
+  test('a parked task that ended unbuilt never frees a wait', () => {
+    expect(workBlockerDone({ work: workBlock({ stage: 'failed', resumeTo: 'built' }) }, 'shipped', false)).toBe(false);
   });
 });

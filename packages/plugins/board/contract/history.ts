@@ -72,9 +72,9 @@ export function describeTaskEvent(event: TaskEvent, lane: BoardNamer, names: Boa
     case 'undepended':
       return `no longer depends on ${formatTaskRef(event.task)}: ${event.reason}`;
     case 'blocked':
-      return `blocked: ${event.reason}`;
+      return `blocked${event.kind === undefined ? '' : ` (${event.kind})`}: ${event.reason}`;
     case 'unblocked':
-      return `unblocked${event.reason === null ? '' : `: ${event.reason}`}`;
+      return `unblocked${event.kind === undefined ? '' : ` (${event.kind})`}${event.reason === null ? '' : `: ${event.reason}`}`;
     case 'field-edited':
       return `edited ${event.field}`;
     case 'file-claimed':
