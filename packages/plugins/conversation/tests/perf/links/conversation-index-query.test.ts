@@ -9,7 +9,7 @@ const WORDS = ['login', 'billing', 'refactor', 'invoice', 'deploy', 'cache', 'se
 /** The size of the owner's store (never-block §1.2): the bound a page must hold at. */
 const OWNER_ROWS = 66_000;
 
-/** Calls per kind of read on the owner's store: a page on 66,000 rows is 30-50 ms, so 11, judged by the p90. */
+/** Calls per kind of read on the owner's store: a page on 66,000 rows is 1-5 ms and a search ~20 ms (indexed counts), so 11, judged by the p90. */
 const PAGE_CALLS = P90_CALLS;
 
 /** An index whose table holds `rows` synthetic rows, written by SQL (the updater's own reading is measured elsewhere). */
