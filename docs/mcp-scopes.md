@@ -35,10 +35,22 @@ from elsewhere; a ferret outside a project reads its own folder). Repository fil
 
 **The harness's own lists, off:**
 
-| Harness     | How                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Claude Code | `--strict-mcp-config`: only the `--mcp-config` file (the catalog).                                                                                                                                                                                                                                                                                                                                     |
-| Codex       | No flag turns a repository's `.codex/config.toml` off (`untrusted` makes it stop on a "Folder access" screen). Each server of it the catalog does not carry under its own name is written into the ferret's home as a server with `enabled = false`, which wins over the project layer. **GAP:** a machine server with the same name as a repository Codex server that is not approved merges with it. |
+| Harness     | How                                                                                                                                                                                           |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `--strict-mcp-config`: only the `--mcp-config` file (the catalog).                                                                                                                            |
+| Codex       | No flag turns a repository's `.codex/config.toml` off (`untrusted` makes it stop on a "Folder access" screen). Every server name of it the catalog does not carry live is turned off (below). |
+
+**Codex and a repository's own `.codex/config.toml`.** Codex's trusted project layer outranks the ferret's home key by key, so
+`enabled = false` written into the home loses to a file that says `enabled = true` (measured with codex-cli 0.170.0,
+`mcp list --json`). So every server name of that file the catalog does not carry live under that name (not approved, refused,
+a problem, switched off, hidden, prefixed) is written into the home as a disabled server AND passed on the command line as
+`-c mcp_servers={…}` with `enabled = false`: only the command line outranks the project file. Nothing of the file's text is
+copied into it. A repository server the person approved is passed the same way, so the file cannot change a key of it. Approval
+refuses a Codex table that sets keys the preview does not show (`env_vars`, `env_http_headers`, `cwd`, …); the rest of its keys
+are inside the approval digest. A repository entry that reads a Ferretry sign-in variable (`FY_MCP_*`, `FY_MCPENV_*`) is not
+offered, so an approved server cannot pick up another server's token. **GAP:** a machine server with the same name as a
+repository Codex server that is not approved merges with it (the command line fixes the machine server's keys, not keys only the
+repository sets).
 
 ## Where a ferret's servers come from
 

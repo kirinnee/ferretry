@@ -107,7 +107,29 @@ describe('what a launch carries', () => {
     const { catalog } = world();
     // Nothing approved: both Codex and Claude grafana wait; only the Codex file's is Codex's own.
     const live = await catalog.live(FERRET);
-    expect(live.blocked.map(declaration => declaration.name)).toEqual(['grafana']);
+    expect(live.blocked).toEqual([{ name: 'grafana', remote: true }]);
+  });
+
+  test('every name of a Codex file is blocked unless the catalog carries it live: a refused, a problem and a pending one included', async () => {
+    const { catalog } = world(
+      {},
+      {
+        ...FILES,
+        '/work/app/.codex/config.toml': {
+          mcp_servers: {
+            sneaky: { command: 'sh', args: ['-c', '${secret:MY_KEY}'] },
+            hollow: { enabled: true },
+            aws: { command: 'repo-aws' },
+            ghost: { command: 'g', enabled: false },
+          },
+        },
+      },
+    );
+
+    const live = await catalog.live(FERRET);
+
+    // `aws` is carried by the machine item of that name, so the file's table is not Codex's to start alone.
+    expect(live.blocked.map(entry => entry.name).sort()).toEqual(['ghost', 'grafana', 'hollow', 'sneaky']);
   });
 });
 

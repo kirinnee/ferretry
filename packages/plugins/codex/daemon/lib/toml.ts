@@ -61,6 +61,9 @@ function value(input: unknown): string {
   return '""';
 }
 
+/** One JSON value as an inline TOML value: what a Codex `-c key=value` override carries. */
+export const tomlInline = (input: unknown): string => value(input);
+
 const isRecord = (input: unknown): input is Readonly<Record<string, unknown>> =>
   typeof input === 'object' && input !== null && !Array.isArray(input);
 

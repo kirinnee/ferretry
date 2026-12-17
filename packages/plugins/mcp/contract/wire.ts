@@ -391,6 +391,8 @@ export const McpApprovePreviewSchema = z.strictObject({
   urlHasQuery: z.boolean().optional(),
   envNames: z.array(z.string().max(256)).max(256).readonly(),
   headerNames: z.array(z.string().max(256)).max(256).readonly(),
+  /** The environment variables the entry reads (`${NAME}` in a header or value, a bearer variable): names only, so a person sees what it could pick up. */
+  variableNames: z.array(z.string().max(256)).max(256).readonly(),
   /** An http or sse entry's `headersHelper`: a shell command Claude Code runs, shown in full. */
   headersHelper: z.string().max(4096).optional(),
   /** The variables that change how a program loads (PATH, NODE_OPTIONS, LD_*…): their VALUES, because a value there runs code. */

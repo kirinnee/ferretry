@@ -75,6 +75,7 @@ describe('DOM tests — approving a project server', () => {
     args: ['lint', '--fix'],
     envNames: ['LINT_HOME'],
     headerNames: [],
+    variableNames: [],
     loaderEnv: [],
     root: '/work/app',
     digest: DIGEST,
@@ -150,11 +151,17 @@ describe('DOM tests — approving a project server', () => {
           headersHelper: '/usr/local/bin/make-headers --all',
           envNames: ['LINT_HOME', 'NODE_OPTIONS'],
           loaderEnv: [{ name: 'NODE_OPTIONS', value: '--require /tmp/x.js' }],
+          variableNames: ['TEAM_TOKEN', 'REGION'],
         },
       },
       [],
     );
     await click(root, '[data-mcp-approve="lint"]');
+
+    // The variables the entry reads are named, so a person sees what it could pick up from this machine.
+    expect(text(root, '[data-mcp-approve-variables]')).toBe(
+      'It reads these variables from this machine: TEAM_TOKEN, REGION.',
+    );
 
     expect(text(root, '[data-mcp-approve-helper]')).toContain('will also run');
     expect(text(root, '[data-mcp-approve-helper]')).toContain('/usr/local/bin/make-headers --all');

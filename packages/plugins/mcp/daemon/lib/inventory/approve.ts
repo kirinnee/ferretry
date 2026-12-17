@@ -44,6 +44,8 @@ interface Shown {
   readonly urlHasQuery?: boolean;
   readonly envNames: readonly string[];
   readonly headerNames: readonly string[];
+  /** The environment variables the entry reads (`${NAME}` in a header or value, a bearer variable): their names, never values. */
+  readonly variableNames: readonly string[];
   readonly headersHelper?: string;
   readonly loaderEnv: readonly { readonly name: string; readonly value: string }[];
 }
@@ -57,6 +59,21 @@ const INVISIBLE = /[\p{Cc}\p{Cf}]/u;
 
 const MASKED_WARNING =
   'Part of what runs matches a stored secret and is masked; check the repository file before approving.';
+
+/** The variables a text names: `${NAME}` or `$NAME`. */
+const variablesIn = (text: string): readonly string[] =>
+  [...text.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}|\$([A-Za-z_][A-Za-z0-9_]*)/gu)].map(
+    match => match[1] ?? match[2] ?? '',
+  );
+
+function variableNamesOf(declaration: McpDeclaration): readonly string[] {
+  if (declaration.transport === 'stdio')
+    return [...new Set(Object.values(declaration.env).flatMap(variablesIn))].sort();
+  const named = Object.values(declaration.headers).flatMap(variablesIn);
+  return [
+    ...new Set([...named, ...(declaration.bearerVariable === undefined ? [] : [declaration.bearerVariable])]),
+  ].sort();
+}
 
 function shown(declaration: McpDeclaration): Shown {
   const stdio = declaration.transport === 'stdio';
@@ -72,6 +89,7 @@ function shown(declaration: McpDeclaration): Shown {
         }),
     envNames: stdio ? Object.keys(declaration.env).sort() : [],
     headerNames: stdio ? [] : Object.keys(declaration.headers).sort(),
+    variableNames: variableNamesOf(declaration),
     loaderEnv: stdio
       ? Object.entries(declaration.env)
           .filter(([key]) => LOADER_ENV.test(key))

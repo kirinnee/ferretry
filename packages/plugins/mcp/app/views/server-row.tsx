@@ -335,6 +335,11 @@ function ApproveConfirm({
           </code>
         </div>
       )}
+      {preview.variableNames.length === 0 ? null : (
+        <p className="m-0 break-words text-meta text-muted" data-mcp-approve-variables="">
+          It reads these variables from this machine: {preview.variableNames.join(', ')}.
+        </p>
+      )}
       {names.length === 0 ? null : (
         <p className="m-0 break-words text-meta text-faint" data-mcp-approve-names="">
           It also sets: {names.join(', ')} (values are not shown).

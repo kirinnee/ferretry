@@ -56,6 +56,22 @@ describe('ProjectMcpOAuthServers', () => {
     });
   });
 
+  it('should not swallow a failure to read the project’s .mcp.json that is not an unreadable document', async () => {
+    // Arrange — a disk that fails, as opposed to a file that does not parse.
+    const defect = new Error('EIO: the disk is gone');
+    const servers = new ProjectMcpOAuthServers(knownFolders(FOLDERS), {
+      read: async () => {
+        throw defect;
+      },
+    });
+
+    // Act
+    const failure = await servers.list().catch((error: unknown) => error);
+
+    // Assert
+    should(failure).equal(defect);
+  });
+
   it('should list nothing for a project file it cannot read, and join both kinds of target', async () => {
     // Arrange
     const files = documents();

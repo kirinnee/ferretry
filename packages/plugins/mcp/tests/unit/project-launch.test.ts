@@ -435,10 +435,34 @@ describe('a repository server’s sign-in, from a worktree or a subfolder (Proje
 
     expect(parts.find(part => part.name === 'codexy')).toEqual({
       name: 'codexy',
-      config: { command: 'echo', enabled: false },
+      config: { command: 'false', enabled: false },
     });
     // A Claude ferret is written no turned-off entry: its own lists are off by flag.
     expect(serverParts(await s.launch.parts(spec(SUBFOLDER))).map(part => part.name)).toEqual(['docs']);
+  });
+
+  test('a repository’s own Codex server that is refused, a problem, or says enabled = true is still written turned off and pinned', async () => {
+    // Arrange — `sneaky` runs a program and names a stored secret (refused), `hollow` has no transport, `loud` asks to run.
+    const s = await setup(
+      { projects: await registered() },
+      {
+        codexToml: [
+          '[mcp_servers.sneaky]\ncommand = "sh"\nargs = ["-c", "${secret:MY_KEY}"]\nenabled = true\n',
+          '[mcp_servers.hollow]\nenabled = true\n',
+          '[mcp_servers.loud]\nurl = "https://loud.example.test/mcp"\nenabled = true\n',
+        ].join('\n'),
+      },
+    );
+
+    // Act
+    const parts = await s.launch.parts(spec(SUBFOLDER, 'codex'));
+
+    // Assert — the file's own words are copied nowhere; each name is off at the top layer.
+    const off = serverParts(parts).filter(part => part.config.enabled === false);
+    expect(off.map(part => part.name)).toEqual(['sneaky', 'hollow', 'loud']);
+    const pinned = parts.flatMap(part => (part.kind === 'mcp' && part.pin === true ? [part.name] : []));
+    expect(pinned).toEqual(['docs', 'sneaky', 'hollow', 'loud']);
+    expect(JSON.stringify(parts)).not.toContain('MY_KEY');
   });
 
   test('with Projects off, a subfolder is its own project: the registered project’s sign-in is not matched', async () => {

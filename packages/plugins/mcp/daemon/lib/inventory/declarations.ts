@@ -175,6 +175,45 @@ export function claudeServers(document: unknown): DeclarationsRead {
   return { servers, problems };
 }
 
+/** The keys of a Codex server table the declaration models: the transport, its headers, arguments and environment. */
+const CODEX_MODELLED_KEYS: ReadonlySet<string> = new Set([
+  'url',
+  'http_headers',
+  'bearer_token_env_var',
+  'command',
+  'args',
+  'env',
+  'enabled',
+]);
+
+/**
+ * The other keys Codex reads from a project's table that change nothing a person is asked about: how long it waits and
+ * which of the server's tools it offers. They are inside the approval digest (so a change asks again) and need no preview.
+ */
+const CODEX_HARMLESS_KEYS: ReadonlySet<string> = new Set([
+  'startup_timeout_sec',
+  'startup_timeout_ms',
+  'tool_timeout_sec',
+  'enabled_tools',
+  'disabled_tools',
+  'required',
+  'supports_parallel_tool_calls',
+]);
+
+/**
+ * Why Approve must refuse a Codex table: it sets keys Codex reads from the project layer that the approval preview does not
+ * show (`env_vars` and `env_http_headers` pass this machine's variables, `cwd` moves where it runs), so a person would
+ * approve less than what starts.
+ */
+function codexUnapprovable(name: string, table: Readonly<Record<string, unknown>>): string | undefined {
+  const unshown = Object.keys(table)
+    .filter(key => !CODEX_MODELLED_KEYS.has(key) && !CODEX_HARMLESS_KEYS.has(key))
+    .sort();
+  return unshown.length === 0
+    ? undefined
+    : `“${name}” sets ${unshown.join(', ')}, which Codex reads but this list does not show (they can pass this machine's variables or change where it runs). Nothing was approved: remove ${unshown.length === 1 ? 'it' : 'them'} from .codex/config.toml first.`;
+}
+
 /** Codex's `[mcp_servers.<name>]` tables, in a home's or a project's `config.toml`. */
 export function codexServers(document: unknown): DeclarationsRead {
   const table = isRecord(document) ? document.mcp_servers : undefined;
@@ -188,6 +227,9 @@ export function codexServers(document: unknown): DeclarationsRead {
       continue;
     }
     const disabled = value.enabled === false ? { disabled: true as const } : {};
+    const unapprovable = codexUnapprovable(name, value);
+    // The WHOLE table, keys the declaration does not model included: the approval digest is taken over it.
+    const facts: ClaudeEntryFacts = { raw: value, ...(unapprovable === undefined ? {} : { unapprovable }) };
     if (typeof value.url === 'string') {
       servers.push({
         name,
@@ -196,6 +238,7 @@ export function codexServers(document: unknown): DeclarationsRead {
         headers: stringRecord(value.http_headers),
         ...(typeof value.bearer_token_env_var === 'string' ? { bearerVariable: value.bearer_token_env_var } : {}),
         ...disabled,
+        ...facts,
       });
     } else if (typeof value.command === 'string' && value.command.trim() !== '') {
       servers.push({
@@ -205,6 +248,7 @@ export function codexServers(document: unknown): DeclarationsRead {
         args: strings(value.args),
         env: stringRecord(value.env),
         ...disabled,
+        ...facts,
       });
     } else problems.push(`“${name}” has neither a command nor a url`);
   }

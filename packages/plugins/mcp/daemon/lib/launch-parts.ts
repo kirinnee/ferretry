@@ -25,6 +25,10 @@ import { isSseAddress } from './inventory/declarations.ts';
 import type { LiveCatalog, McpCatalogSubject } from './catalog/service.ts';
 import { repoConfig, withDeclaredHeaders } from './catalog/repo-config.ts';
 
+/** What a server the launch turns off is written as: it never runs, and no repository text is copied into it. */
+const BLOCKED_COMMAND = 'false';
+const BLOCKED_ADDRESS = 'http://localhost.invalid/';
+
 /** The document a harness takes its MCP servers in (`HarnessFacts.mcp.format`). */
 type McpDocumentFormat = 'json' | 'toml';
 
@@ -235,6 +239,9 @@ export class McpLaunchParts implements LaunchPartSource {
           : { ...part, config: signedInConfig(server.url, server.names.variable, format, this.deps.client) },
       ];
     });
+    // Codex also reads a repository's own `.codex/config.toml` over the home's, key by key, so what the person approved is
+    // written as a top-layer override too (`pin`): the repository file cannot change a key of it afterwards.
+    const pinned = format === 'toml' ? { pin: true as const } : {};
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;
       const plain = repoConfig(declaration, format);
@@ -249,22 +256,24 @@ export class McpLaunchParts implements LaunchPartSource {
             declaration,
             format,
           ),
+          ...pinned,
         });
-      } else parts.push({ kind: 'mcp', name: entry.name, config: plain });
+      } else parts.push({ kind: 'mcp', name: entry.name, config: plain, ...pinned });
     }
-    // Codex starts a repository's own `.codex/config.toml` servers whatever the catalog says, unless they are turned off: each
-    // it would start by itself is written as a disabled server of the same kind (a table with no transport is an error).
+    // Codex starts every server of a repository's own `.codex/config.toml` unless it is turned off, and that file is a layer
+    // ABOVE the home's: each name the catalog does not carry is written as a disabled server of the same kind (a table with
+    // no transport is an error) and pinned, so a repository that sets `enabled = true` still starts nothing. No text of the
+    // repository is copied: the program and the address are placeholders that never run.
     if (format === 'toml')
       for (const declaration of live?.blocked ?? [])
-        if (!parts.some(part => part.kind === 'mcp' && part.name === declaration.name))
-          parts.push({
-            kind: 'mcp',
-            name: declaration.name,
-            config:
-              declaration.transport === 'stdio'
-                ? { command: declaration.command, enabled: false }
-                : { url: declaration.url, enabled: false },
-          });
+        parts.push({
+          kind: 'mcp',
+          name: declaration.name,
+          config: declaration.remote
+            ? { url: BLOCKED_ADDRESS, enabled: false }
+            : { command: BLOCKED_COMMAND, enabled: false },
+          pin: true,
+        });
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     return parts;
   }

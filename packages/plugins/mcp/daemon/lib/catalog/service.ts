@@ -23,7 +23,7 @@ import {
 } from '../inventory/service.ts';
 import { type CatalogEntry, mergeCatalog } from './merge.ts';
 import { type CatalogProject, catalogRepos } from './repos.ts';
-import { type RepoServer, readRepoServers } from './repo-servers.ts';
+import { type CodexName, type RepoServer, readRepoServers } from './repo-servers.ts';
 
 /** Where the person's decisions are kept (`state/mcp/catalog.json`). */
 export interface McpCatalogStore {
@@ -67,17 +67,18 @@ export interface LiveCatalog {
   readonly items: ReadonlyMap<string, McpItem>;
   readonly repo: readonly LiveRepoServer[];
   /**
-   * Servers of a repository's `.codex/config.toml` that Codex would start ON ITS OWN under their declared name although the
-   * catalog does not carry them under it (not approved, switched off, hidden, or prefixed): Codex reads that file from the
-   * folder it works in and has no switch to stop it, so the launch writes each as a server turned off.
+   * Every name a repository's `.codex/config.toml` declares that the catalog does not carry live under that name (not
+   * approved, refused, a problem, switched off, hidden, or prefixed): Codex reads that file from the folder it works in and
+   * has no switch to stop it, so the launch writes each as a server turned off, at the top layer.
    */
-  readonly blocked: readonly McpDeclaration[];
+  readonly blocked: readonly CodexName[];
 }
 
 interface Resolved {
   readonly entries: readonly CatalogEntry[];
   readonly problems: readonly McpInventoryProblem[];
   readonly folder: McpInventoryFolder;
+  readonly codexNames: readonly CodexName[];
   readonly state: McpCatalogStateFile;
 }
 
@@ -131,18 +132,24 @@ export class McpCatalog {
       approved: server => state.trust[trustKey(server.repo.root, server.declaration.name)] === server.digest,
       off: key => (ferretOff[key] ?? projectOff[key]) === false,
     });
-    return { entries, problems: reads.flatMap(read => read.problems), folder, state };
+    return {
+      entries,
+      problems: reads.flatMap(read => read.problems),
+      folder,
+      codexNames: reads.flatMap(read => read.codexNames),
+      state,
+    };
   }
 
   /** What a launch carries: the machine items that run and the repository servers that run, each under its final name. */
   async live(subject: McpCatalogSubject): Promise<LiveCatalog> {
-    const { entries } = await this.#resolve(subject);
+    const { entries, codexNames } = await this.#resolve(subject);
     const items = new Map<string, McpItem>();
     const repo: LiveRepoServer[] = [];
-    const blocked: McpDeclaration[] = [];
+    const carried = new Set(entries.filter(entry => entry.state === 'live').map(entry => entry.name));
+    const blocked = new Map<string, CodexName>();
+    for (const declared of codexNames) if (!carried.has(declared.name)) blocked.set(declared.name, declared);
     for (const entry of entries) {
-      if (entry.repoServer?.format === 'toml' && (entry.state !== 'live' || entry.name !== entry.declared))
-        blocked.push(entry.repoServer.declaration);
       if (entry.state !== 'live') continue;
       if (entry.item !== undefined) items.set(entry.name, entry.item);
       else if (entry.repoServer !== undefined) {
@@ -154,7 +161,7 @@ export class McpCatalog {
         repo.push({ name: entry.name, server, ...(subjectName === undefined ? {} : { subject: subjectName }) });
       }
     }
-    return { items, repo, blocked };
+    return { items, repo, blocked: [...blocked.values()] };
   }
 
   /** Every entry as an inventory row, hidden and switched-off ones included (the person sees why they do not run). */

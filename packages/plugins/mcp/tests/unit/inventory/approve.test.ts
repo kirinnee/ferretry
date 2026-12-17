@@ -99,6 +99,7 @@ describe('McpProjectApproval', () => {
         args: ['lint'],
         envNames: ['LINT_HOME'],
         headerNames: [],
+        variableNames: ['HOME'],
         loaderEnv: [],
         root: PROJECT,
         digest: preview.digest,
@@ -475,6 +476,75 @@ describe('McpProjectApproval', () => {
 
       // Assert
       should(answer).deepEqual({ name: 'search', approval: 'approved', awaitingTrust: false, changed: true });
+    });
+
+    for (const key of ['env_vars', 'env_http_headers', 'cwd'] as const)
+      it(`should refuse to approve a Codex table that sets ${key}: Codex reads it from the project layer and the preview would not show it`, async () => {
+        // Arrange
+        const files = documents();
+        files.set(`${PROJECT}/.codex/config.toml`, {
+          mcp_servers: { sly: { command: 'srv', [key]: key === 'cwd' ? '/etc' : ['SOME_VARIABLE'] } },
+        });
+        const h = harness(files);
+        const id = await idOf(h, 'sly');
+
+        // Act
+        const preview = await refusalOf(h.approval.preview('s1', id));
+        const approve = await refusalOf(h.approval.approve('s1', id, 'a'.repeat(64)));
+
+        // Assert
+        should(preview.code).equal('mcp_approve_ambiguous');
+        should(preview.message).containEql(key);
+        should(approve.code).equal('mcp_approve_ambiguous');
+        should(h.trusted()).deepEqual({});
+      });
+
+    it('should ask again when a Codex table gains a key the declaration does not model after it was approved', async () => {
+      // Arrange — a timeout is a key Codex reads, never shown: it is still inside the digest.
+      const files = documents();
+      files.set(`${PROJECT}/.codex/config.toml`, { mcp_servers: { slow: { command: 'srv', startup_timeout_sec: 5 } } });
+      const h = harness(files);
+      const id = await idOf(h, 'slow');
+      const { digest } = await h.approval.preview('s1', id);
+      files.set(`${PROJECT}/.codex/config.toml`, {
+        mcp_servers: { slow: { command: 'srv', startup_timeout_sec: 600 } },
+      });
+
+      // Act
+      const refusal = await refusalOf(h.approval.approve('s1', id, digest));
+
+      // Assert
+      should(refusal.code).equal('mcp_approve_changed');
+      should(h.trusted()).deepEqual({});
+    });
+
+    it('should name the environment variables an entry reads, never their values', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: {
+          web: {
+            type: 'http',
+            url: 'https://w.example.test/mcp',
+            headers: { Authorization: 'Bearer ${WEB_TOKEN}', 'X-A': '$OTHER_ONE' },
+          },
+          cmd: { command: 'srv', env: { A: '${FIRST:-x}', B: 'plain' } },
+        },
+      });
+      files.set(`${PROJECT}/.codex/config.toml`, {
+        mcp_servers: { remote: { url: 'https://r.example.test/mcp', bearer_token_env_var: 'REMOTE_TOKEN' } },
+      });
+      const h = harness(files);
+
+      // Act
+      const web = await h.approval.preview('s1', await idOf(h, 'web'));
+      const cmd = await h.approval.preview('s1', await idOf(h, 'cmd'));
+      const remote = await h.approval.preview('s1', await idOf(h, 'remote'));
+
+      // Assert
+      should(web.variableNames).deepEqual(['OTHER_ONE', 'WEB_TOKEN']);
+      should(cmd.variableNames).deepEqual(['FIRST']);
+      should(remote.variableNames).deepEqual(['REMOTE_TOKEN']);
     });
 
     it('should refuse a server that is not a repository’s own: Ferretry’s tools server', async () => {

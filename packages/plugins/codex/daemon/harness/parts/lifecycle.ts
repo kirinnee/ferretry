@@ -18,6 +18,13 @@ import { codexLaunchSettingsRecord } from '../../lib/launch-settings.ts';
 import { codexCorrelationArguments } from '../../lib/transcript/rollout.ts';
 import type { HarnessPart } from './context.ts';
 
+/** The servers the launch decides completely (`pin`), by name, as the config each is written with. */
+function pinnedMcpServers(parts: LaunchSpec['parts']): Record<string, unknown> {
+  return Object.fromEntries(
+    parts.flatMap(part => (part.kind === 'mcp' && part.pin === true ? [[part.name, part.config] as const] : [])),
+  );
+}
+
 /** The Vault-resolved environment a launch passes on unopened. */
 type ChildEnvironment = RunSpec['env'];
 
@@ -59,6 +66,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
       ...buildCodexLaunchArgv({
         executable,
         settingsFlags: settingsFlags(items),
+        mcpServers: pinnedMcpServers(spec.parts),
         compactPrompt: codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts)),
         harnessFlags: [
           ...codexPermissionArguments(permissionMode),

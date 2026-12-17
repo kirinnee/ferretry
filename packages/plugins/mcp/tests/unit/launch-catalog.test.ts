@@ -4,7 +4,7 @@ import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { SecretName } from '@ferretry/core-vault/contract';
 import { type McpItem, mcpOAuthSecretNames } from '../../contract/index.ts';
 import type { LiveCatalog } from '../../daemon/lib/catalog/service.ts';
-import { claudeServers, codexServers, type McpDeclaration } from '../../daemon/lib/inventory/declarations.ts';
+import { claudeServers, type McpDeclaration } from '../../daemon/lib/inventory/declarations.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import type { RepoServer } from '../../daemon/lib/catalog/repo-servers.ts';
 
@@ -16,11 +16,6 @@ import type { RepoServer } from '../../daemon/lib/catalog/repo-servers.ts';
 
 const claude = (entry: Record<string, unknown>): McpDeclaration => {
   const [declaration] = claudeServers({ mcpServers: { x: entry } }).servers;
-  if (declaration === undefined) throw new Error('not a server');
-  return declaration;
-};
-const codex = (entry: Record<string, unknown>): McpDeclaration => {
-  const [declaration] = codexServers({ mcp_servers: { x: entry } }).servers;
   if (declaration === undefined) throw new Error('not a server');
   return declaration;
 };
@@ -71,6 +66,8 @@ const live = (overrides: Partial<LiveCatalog> = {}): LiveCatalog => ({
   blocked: [],
   ...overrides,
 });
+const pinned = (parts: readonly LaunchPart[]) =>
+  parts.flatMap(part => (part.kind === 'mcp' && part.pin === true ? [part.name] : []));
 const configs = (parts: readonly LaunchPart[]) =>
   Object.fromEntries(parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, part.config]] : [])));
 
@@ -108,29 +105,34 @@ describe('the catalog at launch', () => {
     expect(parts.some(part => part.kind === 'env')).toBe(false);
   });
 
-  test('Codex is told to keep the repository’s own servers off: a command and an address, once, and never over a carried name', async () => {
-    const blocked = [codex({ command: 'echo' }), codex({ url: 'https://other.example.test/mcp' })].map(
-      (declaration, index) => ({
-        ...declaration,
-        name: ['local', 'remote'][index] as string,
-      }),
-    ) as McpDeclaration[];
-    const carried = { ...codex({ command: 'echo' }), name: 'kept' } as McpDeclaration;
+  test('Codex is told to keep the repository’s own servers off: a command and an address, each pinned, and nothing of the file copied', async () => {
+    const blocked = [
+      { name: 'local', remote: false },
+      { name: 'remote', remote: true },
+    ];
 
-    const parts = await partsFor(
-      'codex',
-      live({
-        items: new Map([['kept', { command: 'machine-kept' }]]),
-        blocked: [...blocked, carried],
-      }),
-    );
+    const parts = await partsFor('codex', live({ items: new Map([['kept', { command: 'machine-kept' }]]), blocked }));
 
     expect(configs(parts)).toEqual({
       kept: { command: 'machine-kept' },
-      local: { command: 'echo', enabled: false },
-      remote: { url: 'https://other.example.test/mcp', enabled: false },
+      local: { command: 'false', enabled: false },
+      remote: { url: 'http://localhost.invalid/', enabled: false },
     });
+    // Each is pinned: the harness passes it as a top-layer override, because a file that says `enabled = true` outranks the home.
+    expect(pinned(parts)).toEqual(['local', 'remote']);
     // Claude reads no such file: nothing is written for it.
     expect(configs(await partsFor('claude-code', live({ blocked })))).toEqual({});
+  });
+
+  test('a repository server written for Codex is pinned, so its own file cannot change a key of it; Claude’s is not', async () => {
+    const repo = [
+      { name: 'build', server: server(claude({ command: 'npx', args: ['build'] })) },
+      { name: 'grafana', server: server(claude({ type: 'http', url: URL_SERVER })), subject: 'grafana..0123456789ab' },
+    ];
+
+    expect(pinned(await partsFor('codex', live({ repo })))).toEqual(['build', 'grafana']);
+    expect(pinned(await partsFor('codex', live({ repo }), { held: [NAMES.access] }))).toEqual(['build', 'grafana']);
+    expect(pinned(await partsFor('claude-code', live({ repo })))).toEqual([]);
+    expect(pinned(await partsFor('codex', live({ items: new Map([['aws', { command: 'aws-mcp' }]]) })))).toEqual([]);
   });
 });
