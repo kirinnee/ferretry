@@ -34,6 +34,8 @@ const NOT_SERVED = [
   'screenReader',
   // Reply streaming (docs/reply-streaming.md): served by the pane-draft part once it lands.
   'replyDraft',
+  // Claude Code has one route (a pane), so it never picks a runner per runtime.
+  'runnerFor',
   'adoptConversation',
   'exportConversation',
   'inject',
@@ -94,6 +96,7 @@ describe('the Claude harness parts', () => {
       provedConversation: true,
       resume: true,
       runner: true,
+      runnerFor: true,
       runtime: true,
       runtimeSwitch: true,
       start: true,
