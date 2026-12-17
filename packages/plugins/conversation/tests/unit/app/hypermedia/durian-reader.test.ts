@@ -566,8 +566,8 @@ describe('the latest ask wins: a late answer never draws over a newer reading (E
     expect(sourceOf(reader.snapshot(slot, 'Second', false))).toBe('First');
     reader.want(slot, 'Third', false);
     worker.answer(2);
-    // Second's answer arrived after Third was asked, but Third was asked later than Second, so it only ever comes after it.
-    expect(sourceOf(reader.snapshot(slot, 'Third', false))).toBe('Second');
+    // Second's answer arrived after Third was asked: a slot draws only the text it LAST asked for (r6 #2), so First stays drawn.
+    expect(sourceOf(reader.snapshot(slot, 'Third', false))).toBe('First');
     worker.answer(3);
     expect(sourceOf(reader.snapshot(slot, 'Third', false))).toBe('Third');
     expect(sourceOf(reader.snapshot(slot, 'Fourth', false))).toBe('Third');
@@ -593,7 +593,7 @@ describe('the latest ask wins: a late answer never draws over a newer reading (E
     expect(sourceOf(reader.snapshot(slot, 'Fourth', false))).toBe('Third');
   });
 
-  it('still draws every streaming answer that is newer than the last drawn, even when it arrives after the next ask was queued', async () => {
+  it('draws a streaming answer only while it is still the text the message last asked for: an older one waits for its successor, never drawn over it (r6 #2)', async () => {
     const { reader, up, clock } = rig();
     const slot = reader.slot();
     reader.want(slot, 'a', true);
@@ -601,9 +601,48 @@ describe('the latest ask wins: a late answer never draws over a newer reading (E
     clock.advance(STREAM_INTERVAL_MS);
     reader.want(slot, 'ab', true);
     worker.answer(1);
-    expect(sourceOf(reader.snapshot(slot, 'abc', true))).toBe('a');
+    expect(sourceOf(reader.snapshot(slot, 'abc', true))).toBe('pending');
     worker.answer(2);
     expect(sourceOf(reader.snapshot(slot, 'abc', true))).toBe('ab');
+  });
+});
+
+describe('two slots sharing a parse never draw a reading the slot did not last ask for (E20 round 6, #2)', () => {
+  const sourceOf = (reading: Reading): string => (reading.kind === 'rich' ? reading.source : reading.kind);
+
+  it('does not jump back to First when Third is asked after Second arrived from the other slot’s parse', async () => {
+    const { reader, up } = rig();
+    const a = reader.slot();
+    const b = reader.slot();
+    reader.want(a, 'First', false);
+    const worker = await up();
+    worker.answer(1);
+    expect(sourceOf(reader.snapshot(a, 'First', false))).toBe('First');
+    // B asks for Second and its parse runs; A asks for the same text while it runs (nothing is cached yet).
+    reader.want(b, 'Second', false);
+    reader.want(a, 'Second', false);
+    expect(sourceOf(reader.snapshot(a, 'Second', false))).toBe('First');
+    // B's answer is A's answer too: A draws Second from the cache, and the queue moves A's drawn reading and order with it.
+    worker.answer(2);
+    expect(sourceOf(reader.snapshot(a, 'Second', false))).toBe('Second');
+    // A moves on to Third, whose reply is held: what stays drawn is Second, never First again.
+    reader.want(a, 'Third', false);
+    expect(sourceOf(reader.snapshot(a, 'Third', false))).toBe('Second');
+    expect(a.drawn?.kind === 'rich' ? a.drawn.source : '').toBe('Second');
+    worker.answer(3);
+    expect(sourceOf(reader.snapshot(a, 'Third', false))).toBe('Third');
+  });
+
+  it('refuses a reading of another text, from the cache or the worker', async () => {
+    const { reader, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'one', false);
+    const worker = await up();
+    reader.want(slot, 'two', false);
+    worker.answer(1);
+    expect(slot.drawn).toBeUndefined();
+    worker.answer(2);
+    expect(slot.drawn?.kind === 'rich' ? slot.drawn.source : '').toBe('two');
   });
 });
 

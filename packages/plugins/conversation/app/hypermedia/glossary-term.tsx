@@ -1,4 +1,4 @@
-import { type ProseTerm, WorkProse } from '@ferretry/app';
+import { type ProseTerm, useProseFocusTarget, WorkProse } from '@ferretry/app';
 import type { InlineDef } from 'durian-hypermedia/react/strict';
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -39,8 +39,9 @@ export function placeTip(anchor: DOMRect, frame: DOMRect, tipWidth: number): { l
  * to whatever term lands in that place after a rewrite. Every term node carries the `epoch` of the document it was made for (its
  * text and the glossary), and a tip that was opened under another epoch is closed: any change of the text closes an open tip, and
  * none moves to another term. The word itself is updated in place, so Durian's own element would stay focused, now on a DIFFERENT
- * term, and the next Enter would open it: when the epoch under a focused word (or a focused tip) ends, focus moves to the prose
- * box, which is never a term.
+ * term, and the next Enter would open it: when the epoch under a focused word (or a focused tip) ends, focus moves to the Work
+ * text's box (`WorkProse`, `tabIndex={-1}`, reached through `useProseFocusTarget`), which is never a term. Where the word or tip is
+ * REMOVED instead (the term is gone from the new text), the box's own watch puts focus there after the commit.
  *
  * THE MEANING IS WORK TEXT: it is drawn by `WorkProse` (Markdown, our references, the same proof), with no glossary of its own,
  * so a term inside a tip is plain. A block of prose cannot sit inside the sentence, so the tip is drawn into the prose box the
@@ -86,22 +87,17 @@ export function GlossaryTerm({ text, data }: { readonly text: string; readonly d
     };
   }, [open, epoch]);
 
-  // The text under a focused term was rewritten: its element now holds whatever term landed in this place, so the reader is moved off it.
+  // The text under a focused term was rewritten and this word was kept: its element now holds whatever term landed in this place, so the
+  // reader is moved off it, onto the Work text's own box (a stable ref). A word or tip that was REMOVED is the box's own watch (`WorkProse`).
+  const focusTarget = useProseFocusTarget();
   const seen = useRef(epoch);
   useLayoutEffect(() => {
     if (seen.current === epoch) return;
     seen.current = epoch;
     const active = document.activeElement;
-    const box = word.current?.closest(BOX);
-    if (
-      !(box instanceof HTMLElement) ||
-      active === null ||
-      !(word.current?.contains(active) || tip.current?.contains(active))
-    )
-      return;
-    if (!box.hasAttribute('tabindex')) box.setAttribute('tabindex', '-1');
-    box.focus({ preventScroll: true });
-  }, [epoch]);
+    if (active === null || !(word.current?.contains(active) || tip.current?.contains(active))) return;
+    focusTarget?.current?.focus({ preventScroll: true });
+  }, [epoch, focusTarget]);
 
   // Placed before the first paint of every opening, from the words and the box as they are now.
   useLayoutEffect(() => {

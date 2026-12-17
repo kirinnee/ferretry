@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { createContext, type RefObject, useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   type ReferenceSurface,
   ReferenceSurfaceProvider,
@@ -23,9 +23,13 @@ import { deviceHeights, type RenderedHeights, textKey } from './rendered-height.
  *
  * THE BOX HOLDS ITS HEIGHT WHILE THE TEXT IS READ. The text is read in the Durian worker, as the chat's is (no parser on the
  * page), so a document arrives after the first paint and the plain text drawn meanwhile is another height. The box remembers per
- * device how tall the document was last drawn (`rendered-height.ts`; by its `docKey`, else by its words) and holds that as its minimum height
- * for as long as the text is pending, so a REVISIT shifts nothing; the plain text is drawn in the same box. A document never
+ * device how tall the document was last drawn (`rendered-height.ts`; by its `docKey`, else by its words) and, for as long as the
+ * text is pending, IS that tall (`height: H; overflow: hidden`, never a minimum: a plain text taller than the document can never
+ * push the page), so a REVISIT shifts nothing. It is released to its own height the moment the document draws. A document never
  * drawn on this device has no height to hold: its first view on a cold worker may settle once.
+ *
+ * THE BOX IS WHERE FOCUS GOES WHEN ITS TEXT IS REWRITTEN (`tabIndex={-1}`, offered to a term through `useProseFocusTarget`): a reader
+ * who was on a word or a tip that a rewrite removed is put on this box, never on the page body and never on another term.
  *
  * The box is a block formatting context (`flow-root`): the document's own outer margin stays inside it, so the height it is held at,
  * measured with that margin, is the height the page keeps (a margin that collapsed out of a held box would move what follows).
@@ -33,6 +37,11 @@ import { deviceHeights, type RenderedHeights, textKey } from './rendered-height.
  * The wrapper only fixes the box: it may shrink inside a flex row and breaks a long word, so a phone never scrolls the
  * page sideways.
  */
+const FocusTargetContext = createContext<RefObject<HTMLElement | null> | null>(null);
+
+/** The prose box a reader is put on when the word or tip they were on is gone (a stable ref), or `null` outside a Work text. */
+export const useProseFocusTarget = (): RefObject<HTMLElement | null> | null => useContext(FocusTargetContext);
+
 export function WorkProse({
   text,
   className,
@@ -60,38 +69,90 @@ export function WorkProse({
     () => (daemon === undefined ? undefined : `${daemon}\u0000${docKey ?? textKey(text)}`),
     [daemon, docKey, text],
   );
-  const box = useHeldHeight(memoryKey, heights);
+  const box = useRef<HTMLDivElement | null>(null);
+  useHeldHeight(box, memoryKey, heights);
+  useKeptFocus(box);
   return (
-    <div className="flow-root min-w-0 max-w-full" ref={box}>
-      <ReferenceSurfaceProvider surface={surface}>
-        <ProseView
-          className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()}
-          {...(terms === undefined ? {} : { terms })}
-          text={text}
-        />
-      </ReferenceSurfaceProvider>
+    <div className="flow-root min-w-0 max-w-full" ref={box} tabIndex={-1}>
+      <FocusTargetContext.Provider value={box}>
+        <ReferenceSurfaceProvider surface={surface}>
+          <ProseView
+            className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()}
+            {...(terms === undefined ? {} : { terms })}
+            text={text}
+          />
+        </ReferenceSurfaceProvider>
+      </FocusTargetContext.Provider>
     </div>
   );
 }
 
 /**
- * Holds the box at the height this document was last drawn at while any prose inside it is pending, and remembers the height it is
+ * Keeps the reader's place when the word or tip they were on is removed by a rewrite. React drops a removed node's focus to the page
+ * body without a word to anyone, and the component that owned it is already gone, so the box itself keeps watch: it notes the element
+ * focus is on, and after any change inside it (once the commit is done) puts focus on the box if that element was removed and focus
+ * is on the body. Focus anywhere else is never taken.
+ */
+function useKeptFocus(box: RefObject<HTMLDivElement | null>) {
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null) return undefined;
+    let owner: Element | null = null;
+    const entered = (event: FocusEvent): void => {
+      owner = event.target instanceof Element ? event.target : null;
+    };
+    const left = (event: FocusEvent): void => {
+      if (event.relatedTarget !== null) {
+        owner = null;
+        return;
+      }
+      // Focus went nowhere: a removed node (kept, for the change that follows) or a blur (still on the page: forgotten).
+      queueMicrotask(() => {
+        if (owner?.isConnected) owner = null;
+      });
+    };
+    element.addEventListener('focusin', entered);
+    element.addEventListener('focusout', left);
+    const changes = new MutationObserver(() => {
+      if (owner === null || owner.isConnected) return;
+      owner = null;
+      const active = document.activeElement;
+      if (active === null || active === document.body) element.focus({ preventScroll: true });
+    });
+    changes.observe(element, { childList: true, subtree: true });
+    return () => {
+      element.removeEventListener('focusin', entered);
+      element.removeEventListener('focusout', left);
+      changes.disconnect();
+    };
+  }, [box]);
+}
+
+/**
+ * Sets the box to the height this document was last drawn at (`height`, `overflow: hidden`) while any prose inside it is pending, and remembers the height it is
  * drawn at once nothing is. It acts on the element itself (never through React state), before the first paint of a mount and in
  * the microtask after any change inside it, so no frame ever shows the stand-in at the wrong height. The box is released the moment
  * nothing is pending: a rewritten document is never held to an older height.
  */
-function useHeldHeight(memoryKey: string | undefined, heights: RenderedHeights) {
-  const box = useRef<HTMLDivElement | null>(null);
+function useHeldHeight(box: RefObject<HTMLDivElement | null>, memoryKey: string | undefined, heights: RenderedHeights) {
   useLayoutEffect(() => {
     const element = box.current;
     if (element === null || memoryKey === undefined) return undefined;
+    const release = (): void => {
+      element.style.height = '';
+      element.style.overflow = '';
+    };
     const settle = (): void => {
       if (element.querySelector(`[${PENDING_PROSE_ATTRIBUTE}]`) !== null) {
         const held = heights.get(memoryKey);
-        element.style.minHeight = held === undefined ? '' : `${String(held)}px`;
+        if (held === undefined) release();
+        else {
+          element.style.height = `${String(held)}px`;
+          element.style.overflow = 'hidden';
+        }
         return;
       }
-      element.style.minHeight = '';
+      release();
       heights.remember(memoryKey, element.getBoundingClientRect().height);
     };
     settle();
@@ -108,8 +169,7 @@ function useHeldHeight(memoryKey: string | undefined, heights: RenderedHeights) 
     return () => {
       changes.disconnect();
       resizes?.disconnect();
-      element.style.minHeight = '';
+      release();
     };
-  }, [memoryKey, heights]);
-  return box;
+  }, [box, memoryKey, heights]);
 }

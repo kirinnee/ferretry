@@ -190,47 +190,60 @@ describe('Work text drawn by Durian hypermedia', () => {
       }, 60_000);
     }
 
+  /** A first view (the worker held, then let go), then a REVISIT in the same browsing context with the worker held again. */
+  const revisitScenes = [
+    { label: 'a spec with a table', query: '&scene=task' },
+    // The reviewer's case (r6 #1): the plain stand-in is ~690 px, the document ~120 px; the box is exactly what was remembered.
+    { label: 'a brief whose plain text is far taller than the document', query: '&scene=task&brief=newlines' },
+  ] as const;
   for (const { name } of VIEWPORTS)
-    it(`on a revisit the task does not move while its text is read, and a first view may settle once (${name})`, async () => {
-      // The worker is held: the plain text is the page until the test lets the parse go.
-      const { tab, revisit, close } = await open(name, 'light', '&scene=task', true);
-      try {
-        await tab.waitForSelector('[data-section="depends"]');
-        // FIRST EVER VIEW, cold worker: the plain text is drawn and the document replaces it when it arrives. This may settle once (docs/hypermedia.md).
-        expect(await tab.locator('[data-section="brief"] [data-fy-hm-pending]').count()).toBe(1);
-        await tab.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
-        await tab.waitForSelector('[data-section="brief"] .dh-doc table');
-        await tab.waitForTimeout(500);
-        const remembered = await tab.evaluate(() => window.localStorage.getItem('fy-work-height-v1'));
-        expect(remembered).toContain('task:F3:brief');
-        await tab.close();
+    for (const scene of revisitScenes)
+      it(`on a revisit the task does not move while its text is read, and a first view may settle once: ${scene.label} (${name})`, async () => {
+        // The worker is held: the plain text is the page until the test lets the parse go.
+        const { tab, revisit, close } = await open(name, 'light', scene.query, true);
+        try {
+          await tab.waitForSelector('[data-section="depends"]');
+          // FIRST EVER VIEW, cold worker: the plain text is drawn and the document replaces it when it arrives. This may settle once (docs/hypermedia.md).
+          expect(await tab.locator('[data-section="brief"] [data-fy-hm-pending]').count()).toBe(1);
+          await tab.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
+          await tab.waitForSelector('[data-section="brief"] .dh-doc table');
+          await tab.waitForTimeout(500);
+          const remembered = await tab.evaluate(() => window.localStorage.getItem('fy-work-height-v1'));
+          expect(remembered).toContain('task:F3:brief');
+          await tab.close();
 
-        // REVISIT: the box is held at the height the document had, so the plain text and the document are the same box.
-        const again = await revisit();
-        await again.waitForSelector('[data-section="depends"]');
-        expect(await again.locator('[data-section="brief"] [data-fy-hm-pending]').count()).toBe(1);
-        const held = await again.evaluate(() => {
-          const box = document.querySelector('[data-section="brief"] [style*="min-height"]') as HTMLElement | null;
-          return box?.style.minHeight ?? '';
-        });
-        expect(held).toMatch(/^\d+(\.\d+)?px$/u);
-        await again.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
-        await again.waitForSelector('[data-section="brief"] .dh-doc table');
-        await again.waitForTimeout(1_500);
-        const seen = await again.evaluate(() => ({
-          tops: (window as unknown as { seenTops: number[] }).seenTops,
-          shifts: (window as unknown as { shifts: number[] }).shifts,
-        }));
-        expect(seen.tops.length).toBeGreaterThan(5);
-        // "Depends on" never moved, from the first frame it was on the page to long after the document replaced the stand-in.
-        expect(Math.max(...seen.tops) - Math.min(...seen.tops)).toBeLessThanOrEqual(1);
-        // The browser's own score of what moved: well inside its "good" bar (0.1), and the top above is held to a pixel.
-        expect(seen.shifts.reduce((sum, value) => sum + value, 0)).toBeLessThan(0.01);
-        expect(await fitsWidth(again)).toBe(true);
-      } finally {
-        await close();
-      }
-    }, 90_000);
+          // REVISIT: the box IS the height the document had (never a minimum), so a plain text of any height is clipped to it.
+          const again = await revisit();
+          await again.waitForSelector('[data-section="depends"]');
+          expect(await again.locator('[data-section="brief"] [data-fy-hm-pending]').count()).toBe(1);
+          const held = await again.evaluate(() => {
+            const box = document.querySelector(
+              '[data-section="brief"] [style*="overflow: hidden"]',
+            ) as HTMLElement | null;
+            return { height: box?.style.height ?? '', drawn: box?.getBoundingClientRect().height ?? -1 };
+          });
+          expect(held.height).toMatch(/^\d+(\.\d+)?px$/u);
+          expect(Math.abs(held.drawn - Number.parseFloat(held.height))).toBeLessThanOrEqual(0.5);
+          await again.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
+          await again.waitForSelector('[data-section="brief"] .dh-doc table');
+          await again.waitForTimeout(1_500);
+          const seen = await again.evaluate(() => ({
+            tops: (window as unknown as { seenTops: number[] }).seenTops,
+            shifts: (window as unknown as { shifts: number[] }).shifts,
+            released: document.querySelector('[data-section="brief"] [style*="overflow: hidden"]') === null,
+          }));
+          expect(seen.tops.length).toBeGreaterThan(5);
+          // "Depends on" never moved, from the first frame it was on the page to long after the document replaced the stand-in.
+          expect(Math.max(...seen.tops) - Math.min(...seen.tops)).toBeLessThanOrEqual(1);
+          // The browser's own score of what moved: well inside its "good" bar (0.1), and the top above is held to a pixel.
+          expect(seen.shifts.reduce((sum, value) => sum + value, 0)).toBeLessThan(0.01);
+          // The box is released to its own height once the document draws.
+          expect(seen.released).toBe(true);
+          expect(await fitsWidth(again)).toBe(true);
+        } finally {
+          await close();
+        }
+      }, 90_000);
 
   for (const { name, viewport } of VIEWPORTS)
     it(`opens a glossary tip, closes it and opens it again, always inside the screen and the prose (${name})`, async () => {

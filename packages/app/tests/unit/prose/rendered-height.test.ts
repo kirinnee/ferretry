@@ -31,6 +31,35 @@ describe('RenderedHeights', () => {
     expect(stored(storage)).toEqual({ a: 120.25 });
   });
 
+  test('a height drawn again at the same value is still the most recent: it outlives older ones when the store is full', () => {
+    const heights = new RenderedHeights(memory());
+    for (let index = 0; index < MAX_ENTRIES; index++) heights.remember(`doc${String(index)}`, 100);
+    heights.remember('doc0', 100);
+    heights.remember(`doc${String(MAX_ENTRIES)}`, 100);
+    expect(heights.get('doc0')).toBe(100);
+    expect(heights.get('doc1')).toBeUndefined();
+  });
+
+  test('forgets everything on reset, in memory and in storage, and still works where storage is denied', () => {
+    const storage = memory();
+    const heights = new RenderedHeights(storage);
+    heights.remember('a', 100);
+    heights.reset();
+    expect(heights.get('a')).toBeUndefined();
+    expect(stored(storage)).toEqual({});
+    expect(new RenderedHeights(storage).get('a')).toBeUndefined();
+    const denied = new RenderedHeights({
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('denied');
+      },
+    });
+    denied.remember('b', 50);
+    denied.reset();
+    expect(denied.get('b')).toBeUndefined();
+    expect(new RenderedHeights(undefined).reset()).toBeUndefined();
+  });
+
   test('a new store over the same storage (the next visit) finds what the last one drew', () => {
     const storage = memory();
     new RenderedHeights(storage).remember('a', 300);

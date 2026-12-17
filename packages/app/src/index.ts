@@ -361,7 +361,7 @@ export {
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
-export { WorkProse } from './prose/work-prose.tsx';
+export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
 export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
 export {
   browserHeightStorage,

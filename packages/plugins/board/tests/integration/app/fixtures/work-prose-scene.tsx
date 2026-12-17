@@ -5,6 +5,7 @@
  *
  *   ?theme=<family>-<mode>
  *   ?scene=task|agenda      what to draw
+ *   ?brief=newlines         the task's brief is a line and 25 blank lines before a table: the plain stand-in is far taller than the document
  */
 
 import { ReferenceSurfaceProvider, WorkProse } from '@ferretry/app';
@@ -38,6 +39,9 @@ const SPEC = [
   '```',
 ].join('\n');
 
+/** A plain text much taller than the document it becomes: the stand-in must never push the page past the height remembered. */
+const NEWLINES = `Guide${'\n'.repeat(25)}| Item | Value |\n| --- | --- |\n| A | B |`;
+
 const TAB = [
   'The plan is **one shared cache**.',
   '',
@@ -57,7 +61,7 @@ const tasks = [
   boardTask('F3', {
     title: 'Rich CI cache summary',
     laneId: 'plan',
-    brief: SPEC,
+    brief: params.get('brief') === 'newlines' ? NEWLINES : SPEC,
     terms: [{ term: 'cache', meaning: 'Saved build output that a later run reuses.' }],
   }),
   boardTask('F4'),

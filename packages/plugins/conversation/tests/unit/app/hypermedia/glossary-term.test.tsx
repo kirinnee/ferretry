@@ -4,23 +4,64 @@
  * afterwards. What the review found while marks were made on the DOM — a deleted word coming back, focus lost on a task
  * refresh, a mark in an old copy — is asserted here as the behaviour of React-owned nodes.
  */
-import { describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { implementApp, type Manifest } from '@ferretry/kernel/manifest';
+import { interact, type Mounted, mount, must, settleUntil, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import type { ReactElement } from 'react';
 import { GlossaryTerm, glossaryInline, placeTip, TERM_INLINE_NAME } from '../../../../app/hypermedia/glossary-term.tsx';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
-import { ReferenceSurfaceProvider } from '@ferretry/app';
+import { deviceHeights, provideToShell, ReferenceSurfaceProvider, type SurfaceEntry, WorkProse } from '@ferretry/app';
+
+// The device's one store of heights is shared by every Work text drawn without its own: each test starts from none.
+afterEach(() => deviceHeights.reset());
 
 const FENCE = '`'.repeat(3);
 const TERMS = [{ term: 'cache', meaning: 'saved work' }];
 
+/** Conversation as the shell has it: its Durian view is what `WorkProse` draws a Work text with (the real renderer, the real box). */
+const conversation = (): SurfaceEntry => {
+  const manifest = {
+    id: 'conversation',
+    title: 'conversation',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: ['view'],
+    ui: { screens: [] },
+  } as unknown as Manifest;
+  return {
+    id: 'conversation',
+    title: 'conversation',
+    core: false,
+    contract: 'h-conversation',
+    consumes: [],
+    manifest,
+    app: provideToShell(implementApp(manifest, { build: () => ({}) }), { prose: HypermediaProse }),
+  };
+};
+
+const runtime = {
+  surfaces: [conversation()],
+  standing: () => ({ state: 'allowed' }),
+  subscribe: () => () => undefined,
+  appHook: () => undefined,
+  linkProvision: () => undefined,
+};
+
 const prose = (text: string, terms: readonly { term: string; meaning: string }[] | undefined = TERMS): ReactElement =>
   inShell(
-    <ReferenceSurfaceProvider surface={fixture().surface}>
-      <HypermediaProse className="fy-work-prose" text={text} {...(terms === undefined ? {} : { terms })} />
-    </ReferenceSurfaceProvider>,
+    <ShellContext.Provider value={{ runtime } as never}>
+      <WithViewPlace place={{ daemon: 'd1', machine: 'Durian' } as never}>
+        <ReferenceSurfaceProvider surface={fixture().surface}>
+          <WorkProse text={text} {...(terms === undefined ? {} : { terms })} />
+        </ReferenceSurfaceProvider>
+      </WithViewPlace>
+    </ShellContext.Provider>,
   ) as ReactElement;
+
+/** The Work text's own box: where a reader is put when the word they were on is gone. */
+const proseBox = (root: ParentNode): Element | null => root.querySelector('.flow-root[tabindex="-1"]');
 
 const words = (root: ParentNode): string[] =>
   [...root.querySelectorAll('.fy-term__word')].map(word => word.textContent ?? '');
@@ -47,6 +88,11 @@ const click = (target: Element): Promise<void> =>
   interact(() => target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
 const key = (target: Element, name: string): Promise<void> =>
   interact(() => target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: name })));
+/** The proved reference link inside an open tip, once it has been proved and drawn. */
+const settledLink = async (root: ParentNode): Promise<Element | null> => {
+  await settleUntil(() => tip(root)?.querySelector('a[data-fy-reference]') !== null, 'the link in the tip', interact);
+  return tip(root)?.querySelector('a[data-fy-reference]') ?? null;
+};
 const tip = (root: ParentNode): Element | null => root.querySelector('[data-card-term-tip]');
 
 describe('which words are a term', () => {
@@ -270,7 +316,7 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
     const after = must(m.container.querySelector('.fy-term__word'), 'the term after') as HTMLElement;
     // The very node: React updated it in place, but the text it was focused under is gone, so the reader is on the prose box.
     expect(after).toBe(word);
-    expect(document.activeElement).toBe(m.container.querySelector('.fy-work-prose'));
+    expect(document.activeElement).toBe(proseBox(m.container));
     // Any change of the text closes an open tip.
     expect(tip(m.container)).toBeNull();
     // A term is still one tap away, and Escape leaves the reader on its word again.
@@ -303,7 +349,7 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
     word.focus();
     await redraw(m, 'Please use the cache tomorrow.', root => (root.textContent ?? '').includes('tomorrow'));
     expect(must(m.container.querySelector('.fy-term__word'), 'the term after')).toBe(word);
-    expect(document.activeElement).toBe(m.container.querySelector('.fy-work-prose'));
+    expect(document.activeElement).toBe(proseBox(m.container));
     await m.unmount();
   });
 
@@ -367,8 +413,59 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
     // Durian drew the first term of the new text into the old node: that is now `cache`, and it must not hold focus.
     expect(words(m.container)).toEqual(['cache', 'disk']);
     expect(document.activeElement?.classList.contains('fy-term__word')).toBe(false);
-    expect(document.activeElement).toBe(m.container.querySelector('.fy-work-prose'));
+    expect(document.activeElement).toBe(proseBox(m.container));
     expect(tip(m.container)).toBeNull();
+    await m.unmount();
+  });
+
+  it('puts a reader on the prose box, not the page body, when the focused term is gone from the rewrite (r6 #3: cache → computer)', async () => {
+    const m = await draw('Warm the cache first.');
+    const word = must(m.container.querySelector('.fy-term__word'), 'cache') as HTMLElement;
+    word.focus();
+    await click(word);
+    expect(tip(m.container)).not.toBeNull();
+    expect(document.activeElement).toBe(word);
+    await redraw(m, 'Warm the computer first.', root => (root.textContent ?? '').includes('computer'));
+    expect(words(m.container)).toEqual([]);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(proseBox(m.container));
+    expect(tip(m.container)).toBeNull();
+    await m.unmount();
+  });
+
+  it('puts a reader on the prose box when the proved link they were on, inside the open tip, goes with the rewrite (r6 #3: &F12 in the tip)', async () => {
+    const m = await draw('Warm the cache first.', [{ term: 'cache', meaning: 'See &F12.' }]);
+    await click(must(m.container.querySelector('.fy-term__word'), 'cache'));
+    const link = must(await settledLink(m.container), 'the proved link in the tip') as HTMLElement;
+    link.focus();
+    expect(document.activeElement).toBe(link);
+    await redraw(m, 'Warm the disk first.', root => (root.textContent ?? '').includes('disk'), [
+      { term: 'cache', meaning: 'See &F12.' },
+    ]);
+    expect(tip(m.container)).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(proseBox(m.container));
+    await m.unmount();
+  });
+
+  it('leaves a reader alone who had already left the prose: a rewrite never takes focus from the page body or another control', async () => {
+    const m = await draw('Warm the cache first.');
+    const word = must(m.container.querySelector('.fy-term__word'), 'cache') as HTMLElement;
+    word.focus();
+    word.blur();
+    await redraw(m, 'Warm the computer first.', root => (root.textContent ?? '').includes('computer'));
+    expect(document.activeElement).toBe(document.body);
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    const again = await draw('Warm the cache first.');
+    must(again.container.querySelector('.fy-term__word'), 'cache again').dispatchEvent(
+      new FocusEvent('focusin', { bubbles: true }),
+    );
+    outside.focus();
+    await redraw(again, 'Warm the computer first.', root => (root.textContent ?? '').includes('computer'));
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+    await again.unmount();
     await m.unmount();
   });
 

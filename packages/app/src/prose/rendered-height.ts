@@ -70,7 +70,8 @@ export class RenderedHeights {
     const rounded = Math.round(height * 100) / 100;
     if (!Number.isFinite(rounded) || rounded <= 0 || rounded > MAX_HEIGHT) return;
     const heights = this.#load();
-    if (heights.get(key) === rounded) return;
+    // The same height drawn again changes nothing, unless it is not the most recent: being drawn again IS recency (an equal height must still outlive older ones).
+    if (heights.get(key) === rounded && [...heights.keys()].at(-1) === key) return;
     heights.delete(key);
     heights.set(key, rounded);
     for (const oldest of heights.keys()) {
@@ -81,6 +82,16 @@ export class RenderedHeights {
       this.#storage?.setItem(RENDERED_HEIGHT_KEY, JSON.stringify(Object.fromEntries(heights)));
     } catch {
       // Storage denied or full: this visit still has it from memory, and the next one settles once.
+    }
+  }
+
+  /** Forgets every remembered height, in memory and in storage: a device whose storage was cleared, and a test that must start from none. */
+  reset(): void {
+    this.#heights = new Map();
+    try {
+      this.#storage?.setItem(RENDERED_HEIGHT_KEY, '{}');
+    } catch {
+      // Storage denied: there is nothing in it to forget.
     }
   }
 

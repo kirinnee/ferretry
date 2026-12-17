@@ -132,6 +132,8 @@ export interface Slot {
   drawn: Reading | undefined;
   /** The order of the ask `drawn` answers. An answer to an older ask never replaces it: the latest ask wins, never the latest answer. */
   drawnOrder: number;
+  /** The text this slot LAST asked for: the one text a reading may be drawn into it for (`draw`). */
+  asked: string | undefined;
   /** How many asks this slot has made. */
   asks: number;
   /** When this slot's last ask was sent. */
@@ -208,13 +210,19 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
   const notify = (): void => {
     for (const listener of [...listeners]) listener();
   };
+  /**
+   * THE ONE WAY A READING IS DRAWN INTO A SLOT, from the cache or from the worker alike: only a document read from the text the slot
+   * LAST asked for, and only for an ask newer than the one it already draws. Nothing else may draw into a slot: an answer to a
+   * text the slot has since moved on from is kept for that text (another slot may ask for it), never drawn here over the newer.
+   */
+  const draw = (slot: Slot, order: number, reading: Reading): void => {
+    if (reading.kind !== 'rich' || reading.source !== slot.asked || order <= slot.drawnOrder) return;
+    slot.drawn = reading;
+    slot.drawnOrder = order;
+  };
   const keep = (slot: Slot, order: number, source: string, arriving: boolean, reading: Reading): void => {
     settled[arriving ? 1 : 0].set(source, reading);
-    // The answer to an ask the slot has since passed (a later ask was already drawn from the cache) is kept for its text, never drawn over the newer.
-    if (reading.kind === 'rich' && order > slot.drawnOrder) {
-      slot.drawn = reading;
-      slot.drawnOrder = order;
-    }
+    draw(slot, order, reading);
   };
 
   /** Ends the worker, whatever it was doing. */
@@ -312,7 +320,10 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     let next: Slot | undefined;
     for (next = waiting.shift(); next !== undefined; next = waiting.shift()) {
       const job = next.job;
-      if (job !== undefined && cached(job.source, job.arriving) === undefined) break;
+      const known = job === undefined ? undefined : cached(job.source, job.arriving);
+      if (job !== undefined && known === undefined) break;
+      // An ask another slot's parse has answered meanwhile is drawn from the cache now, as `want` does: the slot's next held draw is this one.
+      if (job !== undefined && known !== undefined) draw(next, job.order, known);
       next.job = undefined;
     }
     if (next === undefined || next.job === undefined) return;
@@ -355,6 +366,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       job: undefined,
       drawn: undefined,
       drawnOrder: 0,
+      asked: undefined,
       asks: 0,
       lastSent: Number.NEGATIVE_INFINITY,
       timer: undefined,
@@ -365,14 +377,12 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     },
     want(slot, source, arriving) {
       const order = ++slot.asks;
+      slot.asked = source;
       const known = cached(source, arriving);
       if (known !== undefined) {
         slot.job = undefined;
         // What the message now shows is this ask's answer: nothing older may be drawn over it.
-        if (known.kind === 'rich') {
-          slot.drawn = known;
-          slot.drawnOrder = order;
-        }
+        draw(slot, order, known);
         return;
       }
       slot.job = { source, arriving, order };
