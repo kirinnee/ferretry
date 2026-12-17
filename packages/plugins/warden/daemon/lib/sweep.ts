@@ -1457,6 +1457,16 @@ export class WardenSweepService {
     return { frozen: events.some(event => event.kind === 'frozen') };
   }
 
+  /**
+   * Lists one act that happened outside the sweep (a command prompt answered, `command-prompt.ts`) under Recent actions
+   * and in the tally. Written like `reflex`'s: the sweep folds in what another writer added while it ran
+   * (`withForeignActions`), so this never drops one and is never dropped.
+   */
+  async noteAct(action: WardenAction): Promise<void> {
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    await this.ports.state.write(this.recordAction(state, action));
+  }
+
   /** The settings in effect, and nothing else — cheap enough to read on every session event. */
   async currentConfig(): Promise<WardenConfig> {
     return parseStoredWardenConfig(await this.ports.config.read()).config;
