@@ -1,5 +1,5 @@
 import type { HarnessRuntimeModels } from '@ferretry/core-ferrets/contract';
-import type { LoginsApi } from '@ferretry/plugin-logins/contract';
+import type { LoginsApi, ModelCatalogSourcesView } from '@ferretry/plugin-logins/contract';
 
 /** Catalog ids and models.dev's native provider ids are separate public identifiers. */
 const PROVIDER_OF_CATALOG: Readonly<Record<string, string>> = {
@@ -13,7 +13,33 @@ const PROVIDER_OF_CATALOG: Readonly<Record<string, string>> = {
 /** Endpoint variants are login facts; their shared curated catalog cannot distinguish the plan. */
 const PROVIDER_OF_PRESET: Readonly<Record<string, string>> = {
   'qwen-coding-plan': 'alibaba-coding-plan',
+  // The GLM Coding Plan key is OpenCode's `zai-coding-plan` provider, not the pay-as-you-go `zai` one.
+  'zai-glm': 'zai-coding-plan',
 };
+
+/** The catalog halves an OpenCode login may list from, most specific first: OpenCode's own, then the ones every install holds. */
+const HALVES = ['opencode', 'claude', 'codex'] as const;
+
+/**
+ * What the HOSTED catalog lists for the login's provider, when no models.dev discovery is held (the default install
+ * has none until the signed document arrives, and it carries only the providers Ferretry has a preset for).
+ */
+function hostedChoices(
+  catalog: ModelCatalogSourcesView['catalogs'][string] | undefined,
+  providerId: string,
+): HarnessRuntimeModels {
+  const half = HALVES.map(key => catalog?.[key]).find(candidate => candidate !== undefined);
+  if (half === undefined) return { choices: [] };
+  const named = (id: string): string => (id.startsWith(`${providerId}/`) ? id : `${providerId}/${id}`);
+  const choices = half.models.map(model => ({
+    id: named(model.id),
+    label: model.label,
+    ...(model.context === undefined ? {} : { context: model.context }),
+    ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
+  }));
+  const preferred = half.models.find(model => model.default === true);
+  return { choices, ...(preferred === undefined ? {} : { default: named(preferred.id) }) };
+}
 
 /** Metadata only: templates retain secret references; no status, credential store, provider call or Vault read. */
 export async function opencodeModels(
@@ -24,14 +50,22 @@ export async function opencodeModels(
   if (logins === undefined) return { choices: [] };
   const [templates, sources] = await Promise.all([logins.environmentTemplates(), logins.modelSources()]);
   const template = templates.find(item => item.id === login);
-  if (template?.kind !== 'templates' || sources.discovery === undefined) return { choices: [] };
+  if (template?.kind !== 'templates') return { choices: [] };
   const catalogId = sources.presets.find(preset => preset.id === template.preset)?.catalog;
+  const presetProvider = template.preset === undefined ? undefined : PROVIDER_OF_PRESET[template.preset];
+  if (sources.discovery === undefined) {
+    const named =
+      presetProvider ?? (catalogId === undefined ? undefined : (PROVIDER_OF_CATALOG[catalogId] ?? catalogId));
+    return named === undefined || catalogId === undefined
+      ? { choices: [] }
+      : hostedChoices(sources.catalogs[catalogId], named);
+  }
   const providers = sources.discovery.providers;
   const matches = Object.entries(providers).filter(([, provider]) =>
     provider.env?.some(name => Object.hasOwn(template.env ?? {}, name)),
   );
   const providerId =
-    (template.preset === undefined ? undefined : PROVIDER_OF_PRESET[template.preset]) ??
+    presetProvider ??
     (catalogId === undefined
       ? matches.length === 1
         ? matches[0]?.[0]

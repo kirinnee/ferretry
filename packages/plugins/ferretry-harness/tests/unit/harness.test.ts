@@ -15,6 +15,8 @@ import {
   emptyChildEnvironment,
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
+import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
+import { ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
 import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
 import type { LoginsApi, ModelListView } from '@ferretry/plugin-logins/contract';
 import { err, ok, type Result } from '@ferretry/std';
@@ -252,6 +254,40 @@ for (const [key, mode, name, permissions] of [
       expect(models?.default).toBe('glm-5.1');
       expect(models?.choices[0]?.variants).toEqual(['low', 'medium', 'high']);
       expect(harness.runtime?.homeEnv).toEqual({ FY_AGENT_HOME: '.' });
+      await f.host.stop();
+    });
+
+    test('a login with no recorded list offers its preset catalog’s models, with the plan default', async () => {
+      const f = await fixture();
+      const fake = f.logins as unknown as ReturnType<typeof fakeLogins>;
+      fake.setTemplates([
+        {
+          id: 'zai',
+          kind: 'templates',
+          harness: HarnessKeySchema.parse(key),
+          preset: 'zai-glm',
+          env: { ZAI_API_KEY: '${secret:ZAI_API_KEY}' },
+        },
+      ]);
+      fake.setModelSources(
+        ModelCatalogSourcesSchema.parse({
+          catalogs: {
+            zai: {
+              id: 'zai',
+              origin: 'built-in',
+              label: 'GLM / Z.ai',
+              docs: 'https://example.test/zai',
+              verified: '2026-12-01',
+              claude: { models: [{ id: 'glm-5.4', label: 'GLM-5.4', tier: 'best', default: true, efforts: [] }] },
+            },
+          },
+          presets: [{ id: 'zai-glm', catalog: 'zai', variables: {} }],
+        }),
+      );
+      const { harness } = await f.open(key);
+      const models = await harness.runtime?.models('zai');
+      expect(models?.choices.map(choice => choice.id)).toEqual(['glm-5.1', 'glm-5.4']);
+      expect(models?.default).toBe('glm-5.1');
       await f.host.stop();
     });
   });

@@ -12,6 +12,7 @@ import {
 import { ferretryHarness, type PlanAnswer } from './harness.ts';
 import { appRoutes } from './routes.ts';
 import { ferretryStartRefusal } from './lib/start.ts';
+import { loginModelIds } from './lib/models.ts';
 
 export default implementDaemon(manifest, {
   build(ctx) {
@@ -54,14 +55,8 @@ export default implementDaemon(manifest, {
         acp: () => ctx.uses.acp.current(),
         plan,
         modelIds: async login => {
-          const lists = await logins()?.modelLists();
           const answered = await plan(login);
-          return {
-            ids: lists?.[login]?.ids ?? [],
-            ...(answered.ok && answered.plan.defaultModel !== undefined
-              ? { defaultModel: answered.plan.defaultModel }
-              : {}),
-          };
+          return await loginModelIds(logins(), login, answered.ok ? answered.plan.defaultModel : undefined);
         },
         fy,
         version,

@@ -106,9 +106,6 @@ test('missing, withheld or unavailable public discovery offers no models and rea
     { id: 'key', kind: 'withheld', harness: HarnessKeySchema.parse('opencode'), variables: ['DEEPSEEK_API_KEY'] },
   ]);
   expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
-  const absent = fixture();
-  delete absent.sources.discovery;
-  expect(await opencodeModels(absent.logins, 'key', now)).toEqual({ choices: [] });
 });
 
 test('Qwen Coding Plan uses its login preset provider rather than the shared Qwen catalog', async () => {
@@ -139,5 +136,110 @@ test('Qwen Coding Plan uses its login preset provider rather than the shared Qwe
   };
   expect(await opencodeModels(f.logins, 'key', now)).toEqual({
     choices: [{ id: 'alibaba-coding-plan/qwen3.7-plus', label: 'Qwen Coding' }],
+  });
+});
+
+/** The default install holds no models.dev discovery until the signed document arrives: the hosted catalog answers. */
+function hostedFixture(options: { halves?: Record<string, unknown>; preset?: string; catalog?: string } = {}) {
+  const logins = fakeLogins();
+  logins.setTemplates([
+    {
+      id: 'zai-key',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('opencode'),
+      preset: options.preset ?? 'zai-glm',
+      env: { ZAI_API_KEY: '${secret:ZAI_API_KEY}' },
+    },
+  ]);
+  const model = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    label: id.toUpperCase(),
+    tier: 'balanced',
+    efforts: [],
+    ...extra,
+  });
+  logins.setModelSources(
+    ModelCatalogSourcesSchema.parse({
+      catalogs: {
+        zai: {
+          id: 'zai',
+          origin: 'built-in',
+          label: 'GLM / Z.ai',
+          docs: 'https://example.test/zai',
+          verified: '2026-12-01',
+          ...(options.halves ?? {
+            claude: {
+              models: [model('glm-5.4', { default: true, context: 1000000, reasoning: true }), model('glm-5.3-flash')],
+            },
+          }),
+        },
+      },
+      presets: [{ id: options.preset ?? 'zai-glm', catalog: options.catalog ?? 'zai', variables: {} }],
+    }),
+  );
+  return logins;
+}
+
+test('with no discovery a z.ai login lists the hosted catalog as OpenCode provider ids', async () => {
+  expect(await opencodeModels(hostedFixture(), 'zai-key', now)).toEqual({
+    choices: [
+      { id: 'zai-coding-plan/glm-5.4', label: 'GLM-5.4', context: 1000000, reasoning: true },
+      { id: 'zai-coding-plan/glm-5.3-flash', label: 'GLM-5.3-FLASH' },
+    ],
+    default: 'zai-coding-plan/glm-5.4',
+  });
+});
+
+test('the hosted fallback prefers the OpenCode half, then Claude, then Codex, and keeps an id that already names its provider', async () => {
+  const half = (id: string) => ({ models: [{ id, label: id, tier: 'best', efforts: [], default: true }] });
+  const both = hostedFixture({ halves: { claude: half('c'), opencode: half('zai-coding-plan/o') } });
+  expect(await opencodeModels(both, 'zai-key', now)).toEqual({
+    choices: [{ id: 'zai-coding-plan/o', label: 'zai-coding-plan/o' }],
+    default: 'zai-coding-plan/o',
+  });
+  const codexOnly = hostedFixture({ halves: { codex: half('x') }, preset: 'other', catalog: 'zai' });
+  expect(await opencodeModels(codexOnly, 'zai-key', now)).toEqual({
+    choices: [{ id: 'zai/x', label: 'x' }],
+    default: 'zai/x',
+  });
+});
+
+test('the hosted fallback offers nothing without a catalog or a half to read', async () => {
+  const f = hostedFixture({ catalog: 'missing' });
+  expect(await opencodeModels(f, 'zai-key', now)).toEqual({ choices: [] });
+  const noHalf = hostedFixture({
+    halves: { gemini: { models: [{ id: 'g', label: 'g', tier: 'best', default: true }] } },
+  });
+  expect(await opencodeModels(noHalf, 'zai-key', now)).toEqual({ choices: [] });
+});
+
+test('a presetless login with no discovery has no provider to name, so it offers nothing', async () => {
+  const f = fixture({ preset: false });
+  delete f.sources.discovery;
+  expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
+});
+
+test('the Z.ai coding-plan preset maps to its own models.dev provider when discovery is present', async () => {
+  const f = fixture();
+  f.logins.setTemplates([
+    {
+      id: 'key',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('opencode'),
+      preset: 'zai-glm',
+      env: { ZAI_API_KEY: '${secret:FIXTURE_KEY}' },
+    },
+  ]);
+  f.sources.presets = [{ id: 'zai-glm', catalog: 'zai', variables: {} }];
+  f.sources.discovery!.providers = {
+    zai: { name: 'Z.AI', env: ['ZHIPU_API_KEY'], models: { payg: { name: 'Pay', tool_call: true } } },
+    'zai-coding-plan': {
+      name: 'Z.AI Coding Plan',
+      env: ['ZHIPU_API_KEY'],
+      models: { 'glm-5.4': { name: 'GLM-5.4', tool_call: true } },
+    },
+  };
+  expect(await opencodeModels(f.logins, 'key', now)).toEqual({
+    choices: [{ id: 'zai-coding-plan/glm-5.4', label: 'GLM-5.4' }],
   });
 });
