@@ -1,0 +1,2 @@
+# Descriptor-parity changes for packages/plugins/updates. One record per line: table<TAB>key<TAB>change<TAB>reason (the rules are in scripts/validate/descriptor-parity.ts).
+route	POST /v1/daemon/restart	added	new in 5.0 (S7a): restarts the daemon from the plugin switch screen by starting the client's own daemon restart detached; fleet.configure, a person only, a fresh passkey from a governed device, security.changed in the audit log; no route of today's to copy
