@@ -1,7 +1,8 @@
-import type { ProseProps } from '@ferretry/app';
+import type { ProseProps, ProseTerm } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
 import { memo, useId, useMemo, useSyncExternalStore } from 'react';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
+import { glossaryInline } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
 import { PENDING_READING_ATTRIBUTE, PlainFallback } from './plain-fallback.tsx';
@@ -13,6 +14,7 @@ import { hypermediaUrlPolicy } from './url-policy.ts';
 import { withIdPrefix } from './with-id-prefix.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
+import { withTerms } from './with-terms.ts';
 
 /**
  * AN ASSISTANT MESSAGE, READ AS DURIAN HYPERMEDIA: Markdown plus fenced parts (` ```terminal `, tabs, charts…), with
@@ -59,8 +61,14 @@ const INLINES: readonly InlineDef[] = [
  * function, because the shell calls it as a view; `copyable` and `demoteHeadings` are Markdown's and a part has its own
  * copy, so they are not read. Headings are the surface's to restyle (`.dh-doc h1…h6`), as the agenda card does.
  */
-export function ProvidedProse({ text, className }: ProseProps) {
-  return <HypermediaProse text={text} {...(className === undefined ? {} : { className })} />;
+export function ProvidedProse({ text, className, terms }: ProseProps) {
+  return (
+    <HypermediaProse
+      text={text}
+      {...(className === undefined ? {} : { className })}
+      {...(terms === undefined ? {} : { terms })}
+    />
+  );
 }
 
 export interface HypermediaProseProps {
@@ -71,12 +79,18 @@ export interface HypermediaProseProps {
    * text's last line is then still open, so a partial body never draws (`settleFences`). Absent or false: a final message.
    */
   readonly arriving?: boolean;
+  /**
+   * The glossary of the task this text belongs to: each use of a term in its prose is drawn as a term the reader can ask about
+   * (`glossary-term.tsx`). Absent: none. Equal terms are the same glossary, so a task refresh never redraws them.
+   */
+  readonly terms?: readonly ProseTerm[];
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
   text,
   className,
   arriving = false,
+  terms,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
@@ -85,13 +99,15 @@ const HypermediaDocument = memo(function HypermediaDocument({
   // ONE ID PER MESSAGE: the document is kept by text, so its ids carry a prefix made of the text; each message on screen puts its
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
-  const rich = useMemo(
-    () =>
-      reading.kind === 'rich'
-        ? { drawable: reading.read.drawable, doc: withIdPrefix(reading.read.doc, reading.prefix, idPrefix) }
-        : null,
-    [reading, idPrefix],
-  );
+  // The glossary is one more host inline over the same document; it is read from the terms' content, never their identity.
+  const glossaryKey = JSON.stringify(terms ?? []);
+  const glossary = useMemo(() => glossaryInline(JSON.parse(glossaryKey) as readonly ProseTerm[]), [glossaryKey]);
+  const inlines = useMemo(() => (glossary === null ? INLINES : [...INLINES, glossary]), [glossary]);
+  const rich = useMemo(() => {
+    if (reading.kind !== 'rich') return null;
+    const doc = withIdPrefix(reading.read.doc, reading.prefix, idPrefix);
+    return { drawable: reading.read.drawable, doc: glossary === null ? doc : withTerms(doc, glossary) };
+  }, [reading, idPrefix, glossary]);
   return (
     <ReferenceProofProvider text={text}>
       <div
@@ -106,7 +122,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
               blocks={HYPERMEDIA_COMPONENT_BLOCKS}
               components={HYPERMEDIA_PARTS}
               doc={rich.doc}
-              inlines={INLINES}
+              inlines={inlines}
               slots={HYPERMEDIA_PART_SLOTS}
               theme={mode}
               urlPolicy={hypermediaUrlPolicy}

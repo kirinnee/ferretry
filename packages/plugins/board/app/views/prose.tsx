@@ -5,7 +5,7 @@
  * only where `TaskReferences` (`task-references.tsx`) proved it.
  */
 
-import { WorkProse } from '@ferretry/app';
+import { type ProseTerm, WorkProse } from '@ferretry/app';
 import type { ReactNode } from 'react';
 
 /** A function that draws a text: what a section takes so a host can draw it another way. */
@@ -13,6 +13,15 @@ export type ProseRenderer = (text: string) => ReactNode;
 
 /** The text, drawn by the one Work prose view. */
 export const taskProse: ProseRenderer = text => <WorkProse className="fy-seg" text={text} />;
+
+/**
+ * The task's text drawn WITH ITS GLOSSARY: each use of one of the task's terms in the prose is a term the reader can ask
+ * about. The terms go to the one Work prose view, which hands them to Durian as a host inline: nothing is marked in the page
+ * afterwards. A task with no terms draws as `taskProse` does.
+ */
+export const termedProse =
+  (terms: readonly ProseTerm[]): ProseRenderer =>
+  text => <WorkProse className="fy-seg" terms={terms} text={text} />;
 
 /** Text in point form: the Work prose view in a box that may shrink and wrap. */
 export function PointForm({

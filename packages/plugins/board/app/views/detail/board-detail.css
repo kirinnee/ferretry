@@ -355,8 +355,8 @@ fieldset.fy-board-detail__chiprow {
 }
 
 /* The card's own reading (premise and context, the ask, How to test, the brief, the terms) keeps the
-   page's rhythm inside the term layer that holds it. */
-.fy-board-detail .fy-terms-layer {
+   page's rhythm inside the box that holds it. */
+.fy-board-detail .fy-board-detail__reading {
   gap: calc(var(--space-unit) * 4);
 }
 

@@ -1,3 +1,4 @@
+import type { ProseTerm } from '@ferretry/app';
 import { type ComponentType, useMemo } from 'react';
 import { splitVoice } from '../../contract/voice-tag.ts';
 import { useReadingMark } from './use-reading-mark.ts';
@@ -7,6 +8,7 @@ interface PieceProps {
   readonly text: string;
   readonly className?: string;
   readonly arriving?: boolean;
+  readonly terms?: readonly ProseTerm[];
 }
 
 /**
@@ -26,6 +28,7 @@ export function VoicePieces({
   text,
   className,
   arriving = false,
+  terms,
   Document,
 }: PieceProps & { readonly Document: ComponentType<PieceProps> }) {
   const pieces = useMemo(
@@ -33,7 +36,7 @@ export function VoicePieces({
     [text, arriving],
   );
   const mark = useReadingMark();
-  const own = className === undefined ? {} : { className };
+  const own = { ...(className === undefined ? {} : { className }), ...(terms === undefined ? {} : { terms }) };
   // A message with no `<voice>` is ONE Document. One that has the tag is drawn from its parsed pieces even when none holds a
   // spoken word yet (an opener alone, an empty block): the tag itself is never drawn, not even for the moment before words arrive.
   if (pieces === null) return <Document arriving={arriving} text={text} {...own} />;

@@ -5,7 +5,7 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
-import { WorkDocument } from '@ferretry/app';
+import { type ProseTerm, WorkDocument } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
@@ -56,10 +56,23 @@ export function Avatar({ name }: { readonly name: string }) {
 }
 
 /** A task text. Given a `docKey` (the brief, the spec) it also says what changed since this device last read it. */
-export function Prose({ text, docKey }: { readonly text: string; readonly docKey?: string }) {
+export function Prose({
+  text,
+  docKey,
+  terms,
+}: {
+  readonly text: string;
+  readonly docKey?: string;
+  /** The task's glossary, for the text as it is now. */
+  readonly terms?: readonly ProseTerm[];
+}) {
   return (
     <div className="fy-board-detail__prose">
-      {docKey === undefined ? taskProse(text) : <WorkDocument className="fy-seg" docKey={docKey} text={text} />}
+      {docKey === undefined ? (
+        taskProse(text)
+      ) : (
+        <WorkDocument className="fy-seg" docKey={docKey} text={text} {...(terms === undefined ? {} : { terms })} />
+      )}
     </div>
   );
 }
@@ -130,16 +143,18 @@ export function AskSection({
   names,
   now,
   onOpenSession,
+  renderProse = taskProse,
 }: {
   readonly task: TaskView;
   readonly names: FerretNames;
   readonly now: number;
   readonly onOpenSession: (sessionId: string) => void;
+  readonly renderProse?: ProseRenderer;
 }) {
   const origin = askOrigin(task, names, ageLabel(task.createdAt, now));
   return (
     <>
-      <blockquote className="fy-board-detail__ask">{taskProse(askWords(task.ask.text))}</blockquote>
+      <blockquote className="fy-board-detail__ask">{renderProse(askWords(task.ask.text))}</blockquote>
       <p className="fy-board-detail__quiet" data-kind="ask-origin">
         from {origin.who}
         {origin.via === null ? null : ` via ${origin.via}`}
@@ -170,7 +185,7 @@ export function AskSection({
                     : 'you'}
                 {clarification.by.kind === 'ferret' ? ` (${names(clarification.by.ferret)})` : ''}:{' '}
               </span>
-              <div className="fy-board-detail__clarified">{taskProse(clarification.text)}</div>
+              <div className="fy-board-detail__clarified">{renderProse(clarification.text)}</div>
             </li>
           ))}
         </ul>

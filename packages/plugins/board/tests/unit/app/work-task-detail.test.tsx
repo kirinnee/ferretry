@@ -1,21 +1,62 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { provideToShell } from '@ferretry/app';
+import { PENDING_PROSE_ATTRIBUTE, provideToShell } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, must, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { implementApp } from '@ferretry/kernel/manifest';
-import type { ReactElement, ReactNode } from 'react';
+import { type ReactElement, type ReactNode, useState } from 'react';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
-import { TermLayer } from '../../../app/views/detail/task-terms.tsx';
-import { taskProse } from '../../../app/views/prose.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush, laneSetFor, laptop } from './board-support.ts';
 
 ensureDom();
 
 /**
  * A TASK'S WORDS ON ITS DETAIL: what "changed since you last read it" compares is the brief as the task wrote it, on the
- * machine it was read from; the glossary is marked on what is drawn and never reaches the renderer's source.
+ * machine it was read from; the glossary reaches the prose view as the task's terms (Durian draws them, `glossary-term.test.tsx`)
+ * and is never a change to the source.
  */
+
+/** While true, every prose view says it is still being made, as Durian's does while its worker reads. */
+const gate = { held: false };
+
+/** A prose view: the source as it was handed, its terms, and a word per use of a term that it owns as a React node, as Durian's are. */
+function StandInProse({
+  text,
+  className,
+  terms,
+}: {
+  text: string;
+  className?: string;
+  terms?: readonly { term: string }[];
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const names = terms?.map(entry => entry.term) ?? [];
+  const pattern = names.length === 0 ? null : new RegExp(`(${names.join('|')})`, 'giu');
+  const parts = pattern === null ? [text] : text.split(pattern);
+  return (
+    <section
+      className={className}
+      data-mark="durian"
+      data-source={text}
+      data-terms={terms === undefined ? 'none' : names.join(',')}
+      {...(gate.held ? { [PENDING_PROSE_ATTRIBUTE]: '' } : {})}
+    >
+      {parts.map((part, at) =>
+        names.includes(part.toLowerCase()) ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place, as Durian's nodes
+          <span key={at}>
+            <button data-fake-term={part} onClick={() => setOpen(part)} type="button">
+              {part}
+            </button>
+            {open === part ? <span data-card-term-tip={part} /> : null}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </section>
+  );
+}
 
 const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElement => {
   const manifest = {
@@ -26,14 +67,7 @@ const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElemen
     core: false,
     kinds: ['view'],
   };
-  const app = provideToShell(implementApp(manifest as never, { build: () => ({}) }), {
-    // Records the source it was handed, as Durian would read it.
-    prose: ({ text, className }) => (
-      <section className={className} data-mark="durian" data-source={text}>
-        {text}
-      </section>
-    ),
-  });
+  const app = provideToShell(implementApp(manifest as never, { build: () => ({}) }), { prose: StandInProse });
   const surfaces = provided
     ? [{ id: 'conversation', title: 'conversation', core: false, contract: 'h', consumes: [], manifest, app }]
     : [];
@@ -47,9 +81,13 @@ const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElemen
 
 let view: Mounted | null = null;
 let restore: () => void = () => undefined;
+/** What the daemon serves for the task now, and the store the open detail reads it through. */
+let served = boardTask('F1');
+let openStore: DaemonBoardStore | null = null;
 afterEach(async () => {
   await view?.unmount();
   view = null;
+  gate.held = false;
   restore();
 });
 
@@ -73,10 +111,12 @@ const freshStorage = (): Map<string, string> => {
 };
 
 const detail = async (task: ReturnType<typeof boardTask>, daemon: string, provided = false): Promise<HTMLElement> => {
+  served = task;
   const store = new DaemonBoardStore(
-    fakePort({ card: async () => ({ card: task, laneSet: laneSetFor() }) }),
+    fakePort({ card: async () => ({ card: served, laneSet: laneSetFor() }) }),
     fakeEnvironment(),
   );
+  openStore = store;
   view = await mount(
     shell(
       <BoardDetail
@@ -126,204 +166,165 @@ describe('the brief on a task detail is remembered per machine', () => {
   });
 });
 
-describe('the glossary never reaches the source', () => {
+describe('the glossary is the task’s terms handed to its texts, never a change to what is drawn or compared', () => {
   const brief = ['Upgrade the cache.', '', '```terminal', '$ echo cache', '```'].join('\n');
-  const terms = [
-    { term: 'terminal', meaning: 'a shell window' },
-    { term: 'cache', meaning: 'saved work' },
-  ];
+  const cache = [{ term: 'cache', meaning: 'saved work' }];
+  const termsOf = (root: ParentNode, where: string): (string | null | undefined)[] =>
+    [...root.querySelectorAll(`${where} section[data-terms]`)].map(item => item.getAttribute('data-terms'));
 
-  it('hands the renderer the brief exactly as written, and marks the words that are drawn', async () => {
+  it('hands the renderer the brief exactly as written', async () => {
     freshStorage();
-    const root = await detail(boardTask('F1', { brief, terms }), 'm1', true);
+    const root = await detail(boardTask('F1', { brief, terms: cache }), 'm1', true);
     const source = root.querySelector('[data-section="brief"] section[data-mark="durian"]');
     expect(source?.getAttribute('data-source')).toBe(brief);
-    expect(source?.getAttribute('data-source')).not.toContain('fy-term');
   });
 
-  it('marks prose and leaves a code block alone, on the shell’s own Markdown', async () => {
+  it('hands the terms to every text of the task, and to none of the chrome around them', async () => {
     freshStorage();
-    const root = await detail(boardTask('F1', { brief, terms }), 'm1', false);
-    const inBrief = root.querySelector('[data-section="brief"]') as HTMLElement;
-    expect([...inBrief.querySelectorAll('a[href^="#fy-term-"]')].map(a => a.textContent)).toEqual(['cache']);
-    expect(inBrief.querySelector('pre')?.textContent).toContain('$ echo cache');
-    expect(inBrief.querySelector('pre a')).toBeNull();
+    const root = await detail(
+      boardTask('F1', {
+        summary: 'About the cache',
+        premise: 'The cache is cold.',
+        context: 'Because the cache moved.',
+        progress: { now: 'Warming the cache', doneSoFar: 'Found the cache', next: 'Test the cache' },
+        howToTest: 'Check the cache.',
+        brief: 'Upgrade the cache.',
+        clarifications: [
+          {
+            at: '2026-08-01T09:30:00.000Z',
+            by: { kind: 'owner', via: 'admin-token' },
+            text: 'Cache only.',
+            source: 'session:x',
+          },
+        ],
+        terms: cache,
+      }),
+      'm1',
+      true,
+    );
+    // Premise, context, progress (3), the ask, a clarification, How to test and the brief: all with the glossary.
+    const sections = [...root.querySelectorAll('section[data-terms]')].map(item => item.getAttribute('data-terms'));
+    expect(sections.filter(value => value === 'cache').length).toBeGreaterThanOrEqual(8);
+    // The summary line is not one of the texts the glossary explains, and the Terms table explains the terms itself.
+    expect(termsOf(root, '[data-section="summary"]')).toEqual(['none']);
+    expect(termsOf(root, '[data-section="terms"]')).toEqual(['none']);
   });
 
-  it('does not call a brief rewritten when only another text of the task moved the first use of a term', async () => {
+  it('shows the shell’s own Markdown no terms, and a code block as it was written', async () => {
+    freshStorage();
+    const root = await detail(boardTask('F1', { brief, terms: cache }), 'm1', false);
+    const inBrief = root.querySelector('[data-section="brief"]') as HTMLElement;
+    expect(inBrief.querySelector('pre')?.textContent).toContain('$ echo cache');
+    expect(inBrief.querySelectorAll('a').length).toBe(0);
+    // Every term is still listed in the Terms table.
+    expect(root.querySelector('[data-section="terms"]')?.textContent).toContain('saved work');
+  });
+
+  it('does not call a brief rewritten when only another text of the task moved', async () => {
     const data = freshStorage();
-    const first = boardTask('F1', {
-      brief: 'Upgrade the cache.',
-      terms: [{ term: 'cache', meaning: 'saved work' }],
-      progress: { now: 'Working', doneSoFar: '', next: '' },
-    });
-    await detail(first, 'm1');
-    const second = boardTask('F1', {
-      brief: 'Upgrade the cache.',
-      terms: [{ term: 'cache', meaning: 'saved work' }],
-      progress: { now: 'Working on the cache', doneSoFar: '', next: '' },
-    });
-    const root = await reopen(second, 'm1');
+    await detail(
+      boardTask('F1', {
+        brief: 'Upgrade the cache.',
+        terms: cache,
+        progress: { now: 'Working', doneSoFar: '', next: '' },
+      }),
+      'm1',
+    );
+    const root = await reopen(
+      boardTask('F1', {
+        brief: 'Upgrade the cache.',
+        terms: cache,
+        progress: { now: 'Working on the cache', doneSoFar: '', next: '' },
+      }),
+      'm1',
+    );
     expect(root.querySelector('[data-section="brief"] [data-work-changed]')).toBeNull();
     // What is remembered is the brief's own words.
     expect(JSON.parse(data.get('fy-work-last-read-v1') ?? '{}')['m1:task:F1:brief'].text).toBe('Upgrade the cache.');
   });
-});
 
-describe('the glossary marks only the task’s own prose', () => {
-  it('does not mark a term in the Terms table when no text of the task uses it', async () => {
+  it('draws the previous version of a rewritten brief with no terms, and the version now with them (review r3 #3)', async () => {
     freshStorage();
-    const root = await detail(
-      boardTask('F1', { brief: 'Nothing about it.', terms: [{ term: 'cache', meaning: 'saved work' }] }),
-      'm1',
-    );
-    expect(root.querySelectorAll('a[href^="#fy-term-"]').length).toBe(0);
-  });
-
-  it('does not let a section heading take the first use from the brief', async () => {
-    freshStorage();
-    const root = await detail(
-      boardTask('F1', {
-        brief: 'Write a test for the parser.',
-        howToTest: 'Run it.',
-        terms: [{ term: 'test', meaning: 'a check' }],
-      }),
-      'm1',
-    );
-    const found = [...root.querySelectorAll('a[href^="#fy-term-"]')].map(
-      a => `${a.closest('[data-section]')?.getAttribute('data-section')}:${a.textContent}`,
-    );
-    expect(found).toEqual(['brief:test']);
-  });
-
-  it('does not mark the changed-since banner or its labels', async () => {
-    freshStorage();
-    const terms = [{ term: 'changed', meaning: 'different' }];
-    await detail(boardTask('F1', { brief: 'Old words.', terms }), 'm1');
-    const root = await reopen(boardTask('F1', { brief: 'New words.', terms }), 'm1');
+    await detail(boardTask('F1', { brief: 'Use the disk.', terms: cache }), 'm1', true);
+    const root = await reopen(boardTask('F1', { brief: 'Use the cache.', terms: cache }), 'm1', true);
     expect(root.querySelector('[data-work-changed]')).not.toBeNull();
-    expect(root.querySelectorAll('a[href^="#fy-term-"]').length).toBe(0);
-  });
-});
-
-describe('TermLayer', () => {
-  const terms = [{ term: 'cache', meaning: 'saved **work**' }];
-  const layer = async (): Promise<HTMLElement> => {
-    view = await mount(
-      shell(
-        <TermLayer renderProse={taskProse} terms={terms}>
-          <div className="fy-work-prose">
-            <p>Warm the cache first.</p>
-          </div>
-          <p>
-            <button type="button">after</button>
-          </p>
-        </TermLayer>,
-        'm1',
-        false,
+    // The banner and its labels hold no term: they are not prose of the task.
+    expect(termsOf(root, '[data-work-changed]')).toEqual([]);
+    await interact(() =>
+      must(root.querySelector('[data-work-changed] button'), 'show').dispatchEvent(
+        new MouseEvent('click', { bubbles: true }),
       ),
     );
-    return view.container;
-  };
-  const press = async (target: Element, init: KeyboardEventInit | null = null): Promise<void> =>
-    await interact(() =>
-      init === null
-        ? target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-        : target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init })),
+    expect(termsOf(root, '[data-rendered-side="new"]')).toEqual(['cache']);
+    expect(termsOf(root, '[data-rendered-side="old"]')).toEqual(['none']);
+    expect(root.querySelector('[data-rendered-side="old"] [data-fake-term]')).toBeNull();
+  });
+});
+
+describe('a term the reader is on survives a task refresh', () => {
+  const cache = [{ term: 'cache', meaning: 'saved work' }];
+
+  it('keeps the very node focused, and its tip open, when the task is re-read with a new title and the same terms in a new array', async () => {
+    freshStorage();
+    const root = await detail(
+      boardTask('F1', { title: 'Old title', brief: 'Warm the cache first.', terms: cache }),
+      'm1',
+      true,
     );
-
-  it('marks the term in what is drawn, and a tap shows what it means under it, once', async () => {
-    const root = await layer();
-    const link = must(root.querySelector('a[href="#fy-term-0"]'), 'the term');
-    expect(link.textContent).toBe('cache');
-    await press(link);
-    expect(root.querySelector('[data-card-term-tip="cache"]')?.textContent).toContain('saved');
-    expect(root.querySelector('[data-card-term-tip="cache"] strong')?.textContent).toBe('cache');
-    // The tip's own words are never marked.
-    expect(root.querySelectorAll('a[href^="#fy-term-"]').length).toBe(1);
-    // The same term again closes it.
-    await press(must(root.querySelector('a[href="#fy-term-0"]'), 'the term'));
-    expect(root.querySelector('[data-card-term-tip]')).toBeNull();
-  });
-
-  it('closes on Escape and on a tap elsewhere, and a key that is not Escape leaves it open', async () => {
-    const root = await layer();
-    await press(must(root.querySelector('a[href="#fy-term-0"]'), 'the term'));
-    await press(root.querySelector('.fy-terms-layer') as Element, { key: 'a' });
-    expect(root.querySelector('[data-card-term-tip]')).not.toBeNull();
-    await press(root.querySelector('.fy-terms-layer') as Element, { key: 'Escape' });
-    expect(root.querySelector('[data-card-term-tip]')).toBeNull();
-    await press(must(root.querySelector('a[href="#fy-term-0"]'), 'the term'));
-    await press(must(root.querySelector('button'), 'elsewhere'));
-    expect(root.querySelector('[data-card-term-tip]')).toBeNull();
-    // Escape with nothing open is not taken.
-    await press(root.querySelector('.fy-terms-layer') as Element, { key: 'Escape' });
-  });
-
-  it('marks again when what is drawn changes, and takes its marks back when it goes', async () => {
-    const root = await layer();
-    const text = must(root.querySelector('p')?.firstChild, 'the paragraph text') as Text;
-    // The renderer rewrites its own node.
+    const word = must(root.querySelector('[data-fake-term]'), 'the term') as HTMLElement;
+    word.focus();
+    await interact(() => word.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(root.querySelector('[data-card-term-tip="cache"]')).not.toBeNull();
+    served = boardTask('F1', {
+      title: 'New title',
+      brief: 'Warm the cache first.',
+      terms: cache.map(entry => ({ ...entry })),
+    });
     await interact(async () => {
-      text.data = 'A different cache sentence.';
-      await Promise.resolve();
+      await openStore?.reconcile(laptop.daemonId, [served.id]);
     });
     await flush();
-    expect(root.querySelector('p')?.textContent).toBe('A different cache sentence.');
-    expect([...root.querySelectorAll('a[href^="#fy-term-"]')].map(a => a.textContent)).toEqual(['cache']);
+    expect(root.textContent).toContain('New title');
+    expect(root.querySelector('[data-fake-term]')).toBe(word);
+    expect(document.activeElement).toBe(word);
+    expect(root.querySelector('[data-card-term-tip="cache"]')).not.toBeNull();
+  });
+
+  it('leaves a focus in another pane alone when this one is refreshed', async () => {
+    freshStorage();
+    const other = document.createElement('button');
+    document.body.append(other);
+    try {
+      const root = await detail(
+        boardTask('F1', { title: 'Old title', brief: 'Warm the cache first.', terms: cache }),
+        'm1',
+        true,
+      );
+      other.focus();
+      served = boardTask('F1', { title: 'New title', brief: 'Warm the cache first, then wait.', terms: cache });
+      await interact(async () => {
+        await openStore?.reconcile(laptop.daemonId, [served.id]);
+      });
+      await flush();
+      expect(root.textContent).toContain('then wait');
+      expect(document.activeElement).toBe(other);
+    } finally {
+      other.remove();
+    }
+  });
+});
+
+describe('the last-read brief is recorded only once it has been shown (review r3 #4)', () => {
+  it('records nothing for a task detail left while its prose was still being made, and the next visit claims no change', async () => {
+    const data = freshStorage();
+    gate.held = true;
+    await detail(boardTask('F1', { brief: 'First words' }), 'm1', true);
+    expect(data.get('fy-work-last-read-v1')).toBeUndefined();
     await view?.unmount();
     view = null;
-  });
-
-  it('keeps keyboard focus on the term it opened: the same link stays in the page, and Escape then closes the tip', async () => {
-    const root = await layer();
-    const link = must(root.querySelector('a[href="#fy-term-0"]'), 'the term') as HTMLElement;
-    link.focus();
-    expect(document.activeElement).toBe(link);
-    await press(link);
-    await flush();
-    expect(root.querySelector('[data-card-term-tip]')).not.toBeNull();
-    expect(link.isConnected).toBe(true);
-    expect(document.activeElement).toBe(link);
-    await press(document.activeElement as Element, { key: 'Escape' });
-    expect(root.querySelector('[data-card-term-tip]')).toBeNull();
-    expect(document.activeElement).toBe(link);
-  });
-
-  it('moves focus to the new link of the same term when a late re-mark replaces the focused one, and lets go when the term is gone', async () => {
-    const root = await layer();
-    const first = must(root.querySelector('a[href="#fy-term-0"]'), 'the term') as HTMLElement;
-    first.focus();
-    const text = must(root.querySelector('.fy-work-prose p')?.firstChild, 'the paragraph text') as Text;
-    await interact(async () => {
-      text.data = 'Another cache sentence.';
-      await Promise.resolve();
-    });
-    await flush();
-    const second = must(root.querySelector('a[href="#fy-term-0"]'), 'the term again') as HTMLElement;
-    expect(second).not.toBe(first);
-    expect(first.isConnected).toBe(false);
-    expect(document.activeElement).toBe(second);
-    // The term leaves the text: nothing to move to, and nothing throws.
-    await interact(async () => {
-      (second.previousSibling as Text).data = 'No jargon here ';
-      second.remove();
-      await Promise.resolve();
-    });
-    await flush();
-    expect(root.querySelector('a[href^="#fy-term-"]')).toBeNull();
-  });
-
-  it('draws plainly with no terms', async () => {
-    view = await mount(
-      shell(
-        <TermLayer renderProse={taskProse} terms={[]}>
-          <p className="fy-work-prose">cache</p>
-        </TermLayer>,
-        'm1',
-        false,
-      ),
-    );
-    expect(view.container.querySelector('a')).toBeNull();
+    gate.held = false;
+    const root = await detail(boardTask('F1', { brief: 'Rewritten words' }), 'm1', true);
+    expect(root.querySelector('[data-work-changed]')).toBeNull();
+    expect(JSON.parse(data.get('fy-work-last-read-v1') ?? '{}')['m1:task:F1:brief'].text).toBe('Rewritten words');
   });
 });

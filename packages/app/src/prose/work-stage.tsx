@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, type ReactNode, useContext, useLayoutEffect, useRef, useState } from 'react';
 
 /**
  * The attribute a prose view carries while it is still being made (Conversation's engine chunk loading, the Durian worker
@@ -6,6 +6,14 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
  * `PENDING_READING_ATTRIBUTE` is this same name (a parity test holds them together).
  */
 export const PENDING_PROSE_ATTRIBUTE = 'data-fy-hm-pending';
+
+/**
+ * Whether what is inside a stage is SEEN by its reader now: false until the stage has decided (before its first paint) and
+ * while it holds the body back, true once the body is visible. Outside any stage everything is shown. A document remembers
+ * what it showed its reader only while this is true, so text that was laid out but never visible is never "read".
+ */
+const StageShown = createContext(true);
+export const useStageShown = (): boolean => useContext(StageShown);
 
 /** The longest the stage holds a page back, so a worker that never answers cannot keep it blank. */
 export const STAGE_PATIENCE_MS = 1_000;
@@ -32,15 +40,20 @@ export function WorkStage({
   readonly patienceMs?: number;
 }) {
   const root = useRef<HTMLDivElement | null>(null);
-  const [held, setHeld] = useState(false);
+  // 'deciding' is the first render only: the layout effect answers before paint, so it is never on screen.
+  const [phase, setPhase] = useState<'deciding' | 'held' | 'shown'>('deciding');
+  const held = phase === 'held';
   useLayoutEffect(() => {
     const element = root.current;
-    if (element === null || element.querySelector(`[${PENDING_PROSE_ATTRIBUTE}]`) === null) return undefined;
-    setHeld(true);
+    if (element === null || element.querySelector(`[${PENDING_PROSE_ATTRIBUTE}]`) === null) {
+      setPhase('shown');
+      return undefined;
+    }
+    setPhase('held');
     const release = (): void => {
       observer.disconnect();
       clearTimeout(timer);
-      setHeld(false);
+      setPhase('shown');
     };
     const observer = new MutationObserver(() => {
       if (element.querySelector(`[${PENDING_PROSE_ATTRIBUTE}]`) === null) release();
@@ -64,7 +77,7 @@ export function WorkStage({
       ref={root}
       style={held ? { visibility: 'hidden' } : undefined}
     >
-      {children}
+      <StageShown.Provider value={phase === 'shown'}>{children}</StageShown.Provider>
     </div>
   );
 }

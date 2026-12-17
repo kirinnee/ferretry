@@ -101,3 +101,56 @@
 ::highlight(fy-voice-read) {
   color: var(--fy-voice-ink);
 }
+
+/* A term of a task's glossary (`glossary-term.tsx`): the words with a dotted underline; a tap shows what they mean right under them. */
+.fy-term {
+  position: relative;
+}
+.fy-term__word {
+  border: 0;
+  border-bottom: var(--border-width) dotted var(--muted);
+  padding: 0;
+  background: none;
+  color: inherit;
+  cursor: help;
+  font: inherit;
+}
+.fy-term__word:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: 2px solid var(--accent);
+}
+.fy-term__tip {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  display: block;
+  width: 240px;
+  max-width: calc(100vw - 32px);
+  border-radius: var(--radius-control);
+  padding: 7px 9px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 0.86em;
+  font-style: normal;
+  font-weight: normal;
+  line-height: 1.45;
+  text-align: left;
+}
+
+/* A word inside a sentence keeps the line: the touch floor (a 44px box on every button, design-system.css) does not apply to a
+   target in a block of text (WCAG 2.5.8), and a box around a word would break the line it sits in. The tip's lead word keeps the
+   tip's own ink (a bold word would otherwise take the document's, which is the tip's background). */
+.fy-hm .fy-term .fy-term__word {
+  display: inline;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+.fy-hm .fy-term .fy-term__tip,
+.fy-hm .fy-term .fy-term__tip strong {
+  color: var(--bg);
+}

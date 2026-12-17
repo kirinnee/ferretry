@@ -4,7 +4,7 @@
  * One flowing page, in the manner of a task page: a header (id, title, the summary line, the lane as plain text,
  * who and where), then the task read top to bottom as an agenda task reads — the status, then premise and context
  * as two tinted blocks, the ask, How to test as a numbered list (its boxes are a reading aid), the brief, the terms
- * (each also a tap tip where the text uses it) — then the plain headed sections and a timeline. Nothing folds.
+ * (each also a tap tip, drawn by the prose view wherever a text uses it) — then the plain headed sections and a timeline. Nothing folds.
  * The owner has NO hand controls here: no lane menu, no Done, no Not good, no Reopen, no dependency form, no
  * comment box, no reparent or drop. The board runs itself and the owner answers where a task asks, in the agenda;
  * a ferret is spoken to in its own chat ("Open chat"). The only buttons are reading aids: Open chat, Copy link,
@@ -34,9 +34,8 @@ import type { FerretNames } from '../../lib/board-present.ts';
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { agendaAskPath, boardPath, ferretPath } from '../../lib/paths.ts';
-import { taskProse } from '../prose.tsx';
+import { taskProse, termedProse } from '../prose.tsx';
 import { TaskReferences } from '../task-references.tsx';
-import { TermLayer } from './task-terms.tsx';
 import { Situation } from './situation.tsx';
 import { BoardIcon } from '../board-icons.tsx';
 import {
@@ -57,7 +56,7 @@ import {
 
 /**
  * The task's own texts as the task wrote them, each `null` when empty. They are the SOURCE the Work renderer draws and the
- * brief is compared by: the glossary's marks are made on what is drawn (`term-marks.ts`), never in these.
+ * brief is compared by: the glossary reaches the renderer as Durian host inlines (`termedProse`), never as a change to these.
  */
 const taskTexts = (task: TaskView) => {
   const read = (text: string): string | null => (written(text) ? text : null);
@@ -223,6 +222,8 @@ function DetailBody({
   );
   const open = (id: string): void => onNavigate(`${boardPath(machine.connection.daemonId)}/${encodeURIComponent(id)}`);
   const marked = useMemo(() => taskTexts(task), [task]);
+  // The task's glossary reaches every text of it as Durian host inlines; nothing is marked on the page afterwards.
+  const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const asks = useTaskAsks(store, machine.connection, task);
   const firstPr = task.links.prs[0] ?? null;
 
@@ -310,32 +311,28 @@ function DetailBody({
         )}
       </header>
 
-      <TermLayer renderProse={taskProse} terms={task.terms}>
-        <Situation
-          context={marked.context}
-          premise={marked.premise}
-          renderProse={taskProse}
-          progress={marked.progress}
-        />
+      <div className="fy-board-detail__reading">
+        <Situation context={marked.context} premise={marked.premise} renderProse={draw} progress={marked.progress} />
 
         <DetailSection id="ask" title="Ask">
           <AskSection
             names={names}
             now={now}
             onOpenSession={sessionId => onNavigate(ferretPath(machine.connection.daemonId, sessionId))}
+            renderProse={draw}
             task={task}
           />
         </DetailSection>
 
         {marked.howToTest === null ? null : (
           <DetailSection id="how-to-test" title="How to test">
-            <HowToTest key={marked.howToTest} renderProse={taskProse} text={marked.howToTest} />
+            <HowToTest key={marked.howToTest} renderProse={draw} text={marked.howToTest} />
           </DetailSection>
         )}
 
         {marked.brief === null ? null : (
           <DetailSection id="brief" title="Brief">
-            <Prose docKey={`task:${task.id}:brief`} text={marked.brief} />
+            <Prose docKey={`task:${task.id}:brief`} terms={task.terms} text={marked.brief} />
           </DetailSection>
         )}
         {task.terms.length === 0 ? null : (
@@ -343,7 +340,7 @@ function DetailBody({
             <TermsTable terms={task.terms} />
           </DetailSection>
         )}
-      </TermLayer>
+      </div>
 
       {children.length === 0 ? null : (
         <DetailSection count={children.length} id="children" title="Sub-tasks">

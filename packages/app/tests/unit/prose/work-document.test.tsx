@@ -7,6 +7,7 @@ import { provideToShell } from '../../../src/connect/provides.ts';
 import { LAST_READ_KEY, LastReadStore, type LastReadStorage } from '../../../src/prose/last-read.ts';
 import { RenderedChange, WorkDocument } from '../../../src/prose/work-document.tsx';
 import { WorkProse } from '../../../src/prose/work-prose.tsx';
+import { PENDING_PROSE_ATTRIBUTE, WorkStage } from '../../../src/prose/work-stage.tsx';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
 import { type ViewPlace, WithViewPlace } from '../../../src/shell/view-place.tsx';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
@@ -262,5 +263,115 @@ describe('RenderedChange', () => {
     view = await mount(inShell([provider()], <RenderedChange after="after" before="before" />));
     const marks = [...root().querySelectorAll('section[data-mark="durian"]')].map(item => item.textContent);
     expect(marks.sort()).toEqual(['after', 'before']);
+  });
+});
+
+/** A prose that says which terms it was handed. */
+const termReader = (): SurfaceEntry => {
+  const manifest = manifestOf('conversation', { ui: { screens: [] } });
+  return entryOf(
+    manifest,
+    provideToShell(implementApp(manifest, { build: () => ({}) }), {
+      prose: ({ text, terms }) => (
+        <section data-terms={terms === undefined ? 'none' : terms.map(entry => entry.term).join(',')}>{text}</section>
+      ),
+    }),
+  );
+};
+
+describe('WorkDocument hands the glossary to the text as it is now, and to nothing older', () => {
+  const terms = [{ term: 'cache', meaning: 'saved work' }];
+
+  test('the text drawn, with or without a machine, gets the terms; with none given it gets none', async () => {
+    view = await mount(
+      inShell([termReader()], <WorkDocument docKey="t" store={storeOver(memory())} terms={terms} text="a cache" />),
+    );
+    expect(root().querySelector('section[data-terms]')?.getAttribute('data-terms')).toBe('cache');
+    await view.render(inShell([termReader()], <WorkDocument docKey="t" store={storeOver(memory())} text="a cache" />));
+    expect(root().querySelector('section[data-terms]')?.getAttribute('data-terms')).toBe('none');
+  });
+
+  test('Show changes: the new version has the terms and the previous version has none', async () => {
+    const storage = memory();
+    storeOver(storage).mark('d1:t', 'Use the disk.');
+    view = await mount(
+      inShell(
+        [termReader()],
+        <WorkDocument docKey="t" store={storeOver(storage)} terms={terms} text="Use the cache." />,
+      ),
+    );
+    await press('Show changes');
+    const side = (name: string) =>
+      root().querySelector(`[data-rendered-side="${name}"] section[data-terms]`)?.getAttribute('data-terms');
+    expect(side('new')).toBe('cache');
+    expect(side('old')).toBe('none');
+  });
+
+  test('a change view drawn without terms draws both versions without them', async () => {
+    view = await mount(inShell([termReader()], <RenderedChange after="after" before="before" />));
+    expect([...root().querySelectorAll('section[data-terms]')].map(item => item.getAttribute('data-terms'))).toEqual([
+      'none',
+      'none',
+    ]);
+  });
+
+  test('a view with no machine draws the text with the terms', async () => {
+    view = await mount(<WorkDocument docKey="t" store={storeOver(memory())} terms={terms} text="a cache" />);
+    expect(root().querySelector('.fy-work-prose')).not.toBeNull();
+  });
+});
+
+describe('the last-read version is recorded only once it has been SHOWN', () => {
+  const PENDING = PENDING_PROSE_ATTRIBUTE;
+  const staged = (text: string, storage: ReturnType<typeof memory>, docKey = 'held'): ReactElement =>
+    inShell(
+      [provider()],
+      <WorkStage>
+        <div {...{ [PENDING]: '' }} data-reading="" />
+        <WorkDocument docKey={docKey} store={storeOver(storage)} text={text} />
+      </WorkStage>,
+    );
+  const release = (): Promise<void> =>
+    interact(async () => {
+      root().querySelector('[data-reading]')?.removeAttribute(PENDING);
+      await new Promise<void>(done => setTimeout(done, 10));
+    });
+
+  test('mounted while hidden and left before it was shown: nothing is recorded, and the next visit has no change to claim', async () => {
+    const storage = memory();
+    view = await mount(staged('first words', storage));
+    expect((root().firstElementChild as HTMLElement).style.visibility).toBe('hidden');
+    expect(storage.data.size).toBe(0);
+    await view.unmount();
+    // The text was rewritten before it was ever shown: the new text is simply the first version.
+    view = await mount(staged('rewritten words', storage));
+    await release();
+    expect(root().querySelector('[data-work-changed]')).toBeNull();
+    expect(storeOver(storage).get('d1:held')).toBe('rewritten words');
+  });
+
+  test('is recorded when the stage releases, and a rewrite before that is the first version', async () => {
+    const storage = memory();
+    view = await mount(staged('one', storage));
+    await view.render(staged('two', storage));
+    expect(root().querySelector('[data-work-changed]')).toBeNull();
+    expect(storage.data.size).toBe(0);
+    await release();
+    expect((root().firstElementChild as HTMLElement).style.visibility).toBe('');
+    expect(storeOver(storage).get('d1:held')).toBe('two');
+    // Shown now: a later rewrite is a change.
+    await view.render(staged('three', storage));
+    expect(root().querySelector('[data-work-changed]')).not.toBeNull();
+    expect(storeOver(storage).get('d1:held')).toBe('two');
+  });
+
+  test('a rewrite of what was read earlier says so once shown, and is not marked read until seen', async () => {
+    const storage = memory();
+    storeOver(storage).mark('d1:held', 'read before');
+    view = await mount(staged('rewritten', storage));
+    expect(storeOver(storage).get('d1:held')).toBe('read before');
+    await release();
+    expect(root().querySelector('[data-work-changed]')).not.toBeNull();
+    expect(storeOver(storage).get('d1:held')).toBe('read before');
   });
 });

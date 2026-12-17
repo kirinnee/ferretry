@@ -425,16 +425,26 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   has passed), so nothing visible moves when Durian replaces the stand-in. A surface wraps its whole body in one.
 - **A task's link is an address.** `&F12` links only where the surface proved the task, and its `href` is the task's own
   address on that machine, so a new tab opens it ([reference-standard.md](reference-standard.md)).
-- **The glossary is marked on what is drawn.** A task's terms are underlined by walking the RENDERED prose text
-  (`term-marks.ts`), never by writing into the source, so a term inside a fence's info line or code reaches Durian as
-  written and nothing a glossary adds counts as a change.
+- **The glossary is a Durian host inline, never a mark on the page.** A task's terms reach `WorkProse` as `terms`
+  and Conversation hands them to the document as ONE more entry of its `inlines` (`glossary-term.tsx`: a pattern over
+  the task's own terms, escaped, whole words, any case, an optional plural, no `g`/`y` flag, and a React component).
+  `with-terms.ts` lays it over the parsed tree the way `withReferences` lays our references: each use of a term in
+  prose text becomes a `ref` node that Durian draws with that component. **Every use is marked**, not the first of
+  each term: a first-use rule needs a registry shared by the task's separate texts, which are read in a worker and
+  answer in no fixed order. A code span, a fence, a link and a heading are not prose text and stay as written; the
+  previous version in "Show changes" gets no terms. React owns every term, so opening a tip, Escape, and focus are the
+  component's own and a re-render or a live rewrite never replaces a term the reader is on. Nothing is ever written into
+  the DOM after Durian drew it, and the source is untouched, so nothing a glossary adds counts as a change. The shell's
+  own Markdown (the stand-in while the view loads, or where Conversation may not draw) shows no terms; the Terms table
+  lists every term either way.
 
 `WorkDocument` adds **what changed since you last read it** to a body that gets rewritten. It is remembered per device
 AND per machine (`fy-work-last-read-v1`, key `<daemon>:<docKey>`, the daemon being the one the view is drawn for;
 a view with no machine remembers nothing, because a key without one would be ambiguous), at most 30 documents of 32 KB;
 a longer text is not remembered and so never claimed as changed. The version first shown is the reader's baseline; a live
 rewrite to different text says so at once, but is stored as read only when the reader has seen it ("Show changes" or
-"Got it"). What is compared is the document's own source, never text a surface added for drawing. "Show changes" draws
+"Got it"). "First shown" means SHOWN: a body held back by `WorkStage` is not yet read (`useStageShown`), so a document
+left before it was ever visible records nothing, and a rewrite before its first showing is simply its first version. What is compared is the document's own source, never text a surface added for drawing. "Show changes" draws
 the old and new text side by side from tablet width, stacked with the new first on a phone. The pinned engine has no
 `durian-markdown/diff`; when it ships, `RenderedChange` is the one function that changes. A test that renders a
 `WorkDocument` passes it a store of its own (`store`), or clears the key, so one test never reads another's memory.

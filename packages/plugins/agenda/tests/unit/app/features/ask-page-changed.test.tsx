@@ -4,7 +4,9 @@
  * is not drawn for one machine remembers nothing, so a test never inherits another test's memory.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, WithViewPlace } from '@ferretry/app/testing';
+import { PENDING_PROSE_ATTRIBUTE, provideToShell } from '@ferretry/app';
+import { ensureDom, type Mounted, ShellContext, WithViewPlace } from '@ferretry/app/testing';
+import { implementApp } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
@@ -40,13 +42,43 @@ const freshStorage = (): Map<string, string> => {
   return data;
 };
 
-const open = async (why: string, daemon: string | null): Promise<HTMLElement> => {
+/** A prose view still being made, as Durian's is while its worker reads: the page holds its body back until it is gone. */
+const pendingShell = (child: ReactNode): ReactNode => {
+  const manifest = {
+    id: 'conversation',
+    title: 'conversation',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: ['view'],
+  };
+  const app = provideToShell(implementApp(manifest as never, { build: () => ({}) }), {
+    prose: ({ text }) => (
+      <section {...{ [PENDING_PROSE_ATTRIBUTE]: '' }} data-reading="">
+        {text}
+      </section>
+    ),
+  });
+  const surfaces = [
+    { id: 'conversation', title: 'conversation', core: false, contract: 'h', consumes: [], manifest, app },
+  ];
+  const runtime = {
+    surfaces,
+    standing: () => ({ state: 'allowed' }),
+    subscribe: () => () => undefined,
+    appHook: () => undefined,
+  };
+  return <ShellContext.Provider value={{ runtime } as never}>{child}</ShellContext.Provider>;
+};
+
+const open = async (why: string, daemon: string | null, held = false): Promise<HTMLElement> => {
   const world = askWorld();
   world.daemon.asks.A1 = full(1, { why, from: 'ferret-1' });
   const table = tableOf(world);
   const page = <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />;
-  const drawn: ReactNode =
+  const placed: ReactNode =
     daemon === null ? page : <WithViewPlace place={{ daemon, machine: 'Box' } as never}>{page}</WithViewPlace>;
+  const drawn = held ? pendingShell(placed) : placed;
   mounted = await mountShell(drawn);
   await spin(20);
   return mounted.container;
@@ -64,6 +96,18 @@ describe('the words of an ask', () => {
     await click(second, '[data-ask-why] [data-work-changed] button');
     expect(second.querySelector('[data-rendered-side="old"]')?.textContent).toContain('The plan is A');
     expect(second.querySelector('[data-rendered-side="new"]')?.textContent).toContain('The plan is B');
+  });
+
+  it('are not remembered as read while the page is held back and left before it is shown (review r3 #4)', async () => {
+    const data = freshStorage();
+    const hidden = await open('The plan is **A**', 'm1', true);
+    expect(hidden.querySelector('[data-work-staged]')).not.toBeNull();
+    expect(data.get(KEY)).toBeUndefined();
+    await mounted?.unmount();
+    // Reopened after a rewrite: the reader never saw A, so B is the first version and nothing changed.
+    const second = await open('The plan is **B**', 'm1');
+    expect(second.querySelector('[data-ask-why] [data-work-changed]')).toBeNull();
+    expect(JSON.parse(data.get(KEY) ?? '{}')['m1:agenda:A1:why'].text).toBe('The plan is **B**');
   });
 
   it('are another machine’s ask when the machine is another one, even with the same id', async () => {

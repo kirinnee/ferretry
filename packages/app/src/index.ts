@@ -360,9 +360,9 @@ export {
   TableViewPreferenceStore,
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
-export { type ProseProps, ProseView } from './prose/prose-view.tsx';
+export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
 export { WorkProse } from './prose/work-prose.tsx';
-export { PENDING_PROSE_ATTRIBUTE, STAGE_PATIENCE_MS, WorkStage } from './prose/work-stage.tsx';
+export { PENDING_PROSE_ATTRIBUTE, STAGE_PATIENCE_MS, useStageShown, WorkStage } from './prose/work-stage.tsx';
 export { RenderedChange, WorkDocument } from './prose/work-document.tsx';
 export {
   browserLastReadStorage,

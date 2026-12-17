@@ -4,7 +4,7 @@ import {
   ReferenceSurfaceProvider,
   useReferenceSurface,
 } from '../references/reference-surface.tsx';
-import { ProseView } from './prose-view.tsx';
+import { type ProseTerm, ProseView } from './prose-view.tsx';
 
 /**
  * THE ONE PROSE RENDERER FOR WORK TEXT: an agenda item's body and tabs, a topic page's tabs, a task's brief, spec,
@@ -21,7 +21,16 @@ import { ProseView } from './prose-view.tsx';
  * The wrapper only fixes the box: it may shrink inside a flex row and breaks a long word, so a phone never scrolls the
  * page sideways.
  */
-export function WorkProse({ text, className }: { readonly text: string; readonly className?: string }) {
+export function WorkProse({
+  text,
+  className,
+  terms,
+}: {
+  readonly text: string;
+  readonly className?: string;
+  /** The task's glossary: each use of a term in this text is a term the reader can ask about (Conversation's view draws it). */
+  readonly terms?: readonly ProseTerm[];
+}) {
   const inherited = useReferenceSurface();
   const surface = useMemo<ReferenceSurface>(() => {
     const { fences: _door, ...rest } = inherited;
@@ -29,7 +38,11 @@ export function WorkProse({ text, className }: { readonly text: string; readonly
   }, [inherited]);
   return (
     <ReferenceSurfaceProvider surface={surface}>
-      <ProseView className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()} text={text} />
+      <ProseView
+        className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()}
+        {...(terms === undefined ? {} : { terms })}
+        text={text}
+      />
     </ReferenceSurfaceProvider>
   );
 }

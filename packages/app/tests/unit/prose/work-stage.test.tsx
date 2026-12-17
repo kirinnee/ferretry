@@ -2,7 +2,12 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { type ReactNode, Suspense, use, useState } from 'react';
 import { provideToShell } from '../../../src/connect/provides.ts';
-import { PENDING_PROSE_ATTRIBUTE, STAGE_PATIENCE_MS, WorkStage } from '../../../src/prose/work-stage.tsx';
+import {
+  PENDING_PROSE_ATTRIBUTE,
+  STAGE_PATIENCE_MS,
+  useStageShown,
+  WorkStage,
+} from '../../../src/prose/work-stage.tsx';
 import { WorkProse } from '../../../src/prose/work-prose.tsx';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
 import { type ViewPlace, WithViewPlace } from '../../../src/shell/view-place.tsx';
@@ -138,5 +143,49 @@ describe('WorkStage', () => {
     await wait(20);
     expect(body.querySelector('section[data-mark="durian"]')?.textContent).toBe('the words');
     expect(body.style.visibility).toBe('');
+  });
+});
+
+describe('useStageShown', () => {
+  function Shown() {
+    return <output>{String(useStageShown())}</output>;
+  }
+  const said = (): string => (view as Mounted).container.querySelector('output')?.textContent ?? '';
+
+  test('is true outside any stage and for a body with nothing pending', async () => {
+    view = await mount(<Shown />);
+    expect(said()).toBe('true');
+    await view.render(
+      <WorkStage>
+        <Reading done />
+        <Shown />
+      </WorkStage>,
+    );
+    expect(said()).toBe('true');
+  });
+
+  test('is false while the body is held back and true once it is shown', async () => {
+    view = await mount(
+      <WorkStage>
+        <Reading />
+        <Shown />
+      </WorkStage>,
+    );
+    expect(said()).toBe('false');
+    await interact(() => ((view as Mounted).container.querySelector('button') as HTMLButtonElement).click());
+    await wait(10);
+    expect(said()).toBe('true');
+  });
+
+  test('is true when the patience runs out', async () => {
+    view = await mount(
+      <WorkStage patienceMs={20}>
+        <Reading />
+        <Shown />
+      </WorkStage>,
+    );
+    expect(said()).toBe('false');
+    await wait(60);
+    expect(said()).toBe('true');
   });
 });

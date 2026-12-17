@@ -106,43 +106,10 @@
   background: var(--ok-bg, var(--accent-soft));
 }
 
-/* A term: a dotted underline; a tap shows what it means just under it. */
-.fy-terms-layer {
-  position: relative;
+/* The task's reading: its texts one under the other (a term is drawn by the Work prose view, `hypermedia.css`). */
+.fy-board-detail__reading {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 14px;
-}
-/* The wrapper the marks are watched on takes no box of its own: the layer's children keep its gap. */
-.fy-terms-body {
-  display: contents;
-}
-:is(.fy-card, .fy-board-detail) a[href^='#fy-term-'] {
-  border-bottom: var(--border-width) dotted var(--muted);
-  color: inherit;
-  cursor: help;
-  text-decoration: none;
-}
-:is(.fy-card, .fy-board-detail) a[href^='#fy-term-']:focus-visible {
-  border-radius: var(--radius-badge);
-  outline: 2px solid var(--accent);
-}
-.fy-term-tip {
-  position: absolute;
-  z-index: 5;
-  width: 240px;
-  max-width: 100%;
-  border-radius: var(--radius-md);
-  padding: 7px 9px;
-  background: var(--fg);
-  color: var(--bg);
-  font-size: var(--text-sm);
-  line-height: 1.45;
-}
-.fy-term-tip :is(p, .md) {
-  display: inline;
-  margin: 0;
-  color: inherit;
-  font-size: inherit;
 }

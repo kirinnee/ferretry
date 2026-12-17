@@ -778,7 +778,7 @@ as an agenda item does, with nothing folded:
    starts at 4 reads 4, 5, 6); a heading or a paragraph set apart between steps is a sub-heading above the steps
    that follow, and text before the first step is the lead. The task draws no answer of its own: a task waiting to
    be tested is answered on its agenda ([Done and Not good](#done-and-not-good));
-5. the **brief**, then the **terms** — and each term is also a dotted tap tip where the task's text first uses it.
+5. the **brief**, then the **terms** — and each term is also a dotted tap tip wherever the task's text uses it (every use; the prose view draws it, see [hypermedia.md](hypermedia.md)).
 
 A good How to test says where to go, what to do and what the owner should see, on which machine and version:
 
