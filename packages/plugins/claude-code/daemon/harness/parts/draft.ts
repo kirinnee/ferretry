@@ -18,7 +18,9 @@ export const draftPart = (core: ClaudeCore): Serves<'replyDraft'> => ({
     const text = parseClaudeReply(pane.screen, pane.columns);
     if (text === undefined) return undefined;
     const turn = await replyTurn(core, ferret);
-    if (draftIsCovered(text, turn?.newest)) return undefined;
-    return { id: `${turn?.turn ?? 'unproved'}:${turn?.landed ?? 0}`, text };
+    // No turn is known (no proved transcript, or its newest window holds no turn start): no id that is distinct per turn and
+    // block can be built and a landed reply cannot be told from a new one, so there is no draft (nothing streams as before).
+    if (turn === undefined || draftIsCovered(text, turn.newest)) return undefined;
+    return { id: `${turn.turn}:${turn.landed}`, text };
   },
 });

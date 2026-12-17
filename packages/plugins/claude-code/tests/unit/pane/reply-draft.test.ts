@@ -80,4 +80,45 @@ describe('the reply Claude Code is painting', () => {
     const composer = `${rule}\n❯ \n${rule}`;
     expect(parseClaudeReply(`❯ go\n\n● one\n\n\n  two\n\n${composer}`, COLUMNS)).toBe('one\n\ntwo');
   });
+
+  it('reads a tool group as work: running, collapsed, and a call whose heading wraps (real 2.1.327 captures)', () => {
+    // A live group (`Searching for 2 patterns, reading 3 files… (ctrl+o to expand)` with its `⎿` row).
+    expect(parseClaudeReply(pane('tool-group-running'), COLUMNS)).toBeUndefined();
+    // A running Bash call whose command wraps over three rows under a `Waiting · 7s` status: only the words before it.
+    expect(parseClaudeReply(pane('bash-waiting-wrapped'), COLUMNS)).toBe('Let me look around first.');
+    // The group collapsed (`Searched for … (ctrl+o to expand)`, no `⎿`), then the reply that follows it: only the reply.
+    const collapsed = parseClaudeReply(pane('tool-group-collapsed'), COLUMNS) as string;
+    expect(collapsed.startsWith('Here is the final answer after the tool work')).toBe(true);
+    expect(collapsed).not.toContain('Searched for');
+  });
+
+  it('does not return a collapsed group that is the last thing drawn (the real capture with the reply rows cut off)', () => {
+    const lines = pane('tool-group-collapsed').split('\n');
+    const reply = lines.findIndex(line => line.startsWith('● Here is the final answer'));
+    const status = lines.findIndex((line, index) => index > reply && /^[^\s●]/u.test(line));
+    const cut = [...lines.slice(0, reply), '', ...lines.slice(status)].join('\n');
+    expect(cut).toContain('Searched for 2 patterns, read 3 files');
+    // The last block is "Let me look around first." with the group as its second paragraph.
+    expect(parseClaudeReply(cut, COLUMNS)).toBe('Let me look around first.');
+  });
+
+  it('reads status and heading rows with no result row as tool rows, and a sentence that looks like one as words', () => {
+    const rule = '─'.repeat(40);
+    const composer = `${rule}\n❯ \n${rule}`;
+    const of = (...block: string[]) =>
+      parseClaudeReply(`❯ go\n\n● Words first.\n\n${block.join('\n')}\n\n${composer}`, COLUMNS);
+    expect(of('  Calling deploy… (ctrl+o to expand)')).toBe('Words first.');
+    expect(of('  Searched for 2 patterns, read 3 files (ctrl+o to expand)')).toBe('Words first.');
+    expect(of('  Bash(cd /some/very/long/path/that/wraps && ls -la /another/long/path/that/goes', '  on and on)')).toBe(
+      'Words first.',
+    );
+    expect(of('  ferretry - agenda_add (MCP)(title: a very long title that', '  wraps)')).toBe('Words first.');
+    expect(of('  Waiting · 4s')).toBe('Words first.');
+    expect(of('  Reading 2 files…')).toBe('Words first.');
+    // Words are kept: a call-like name inside a sentence, a closed one-line mention, a status verb in a sentence.
+    expect(of('  Foo(bar) returns the value of the call', '  (see the docs).')).toBe(
+      'Words first.\n\nFoo(bar) returns the value of the call\n(see the docs).',
+    );
+    expect(of('  Reading the logs showed the cause.')).toBe('Words first.\n\nReading the logs showed the cause.');
+  });
 });

@@ -22,6 +22,13 @@ const BLOCK_MARKER = /^[●⏺](?:\s|$)/u;
 const RESULT_ROW = /^\s*⎿/u;
 /** A tool call's heading before its result row is drawn: `Bash(ls -la)`, `Update(src/a.ts)`, `server - tool (MCP)(x)`. */
 const TOOL_HEADING = /^(?:[A-Z][A-Za-z0-9_]*\(.*\)|.*\(MCP\)\(.*\))$/u;
+/** The first row of a call's heading that wraps over several rows: the name and its opening parenthesis. */
+const TOOL_OPENING = /^(?:[A-Z][A-Za-z0-9_]*\(|.*\(MCP\)\()/u;
+/** The hint on a collapsed or live tool group (`Searched for 2 patterns, read 3 files (ctrl+o to expand)`, `Calling deploy… (ctrl+o to expand)`). */
+const EXPAND_HINT = /\(ctrl\+o to expand\)/u;
+/** A one-row status of work in progress (`Waiting · 4s`, `Reading 2 files…`). */
+const STATUS_ROW =
+  /^(?:Calling|Searching|Searched|Reading|Read|Fetching|Running|Waiting|Listing|Writing|Updating)\b.*(?:…|\.\.\.|·\s*\d+\s?(?:ms|s|m))$/u;
 /** The columns Claude indents a block's rows by (the marker and its space). */
 const BLOCK_INDENT = 2;
 
@@ -52,12 +59,18 @@ function paragraphsOf(rows: readonly string[]): readonly (readonly string[])[] {
   return paragraphs;
 }
 
-/** Whether a paragraph is a tool call's: it holds a result row, or is one line shaped like a call's heading. */
+const count = (text: string, char: string): number => text.split(char).length - 1;
+
+/**
+ * Whether a paragraph is a tool call's, drawn or not yet finished: it holds a result row or an expand hint, is a heading
+ * (one row shaped like a call, or a call whose arguments wrapped so its parenthesis is still open on the first row), or
+ * is a one-row status of work in progress.
+ */
 function isToolParagraph(paragraph: readonly string[]): boolean {
-  return (
-    paragraph.some(row => RESULT_ROW.test(row)) ||
-    (paragraph.length === 1 && TOOL_HEADING.test((paragraph[0] as string).trim()))
-  );
+  if (paragraph.some(row => RESULT_ROW.test(row) || EXPAND_HINT.test(row))) return true;
+  const first = (paragraph[0] as string).trim();
+  if (paragraph.length === 1) return TOOL_HEADING.test(first) || STATUS_ROW.test(first);
+  return TOOL_OPENING.test(first) && count(first, '(') > count(first, ')');
 }
 
 /**

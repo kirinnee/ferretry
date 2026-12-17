@@ -44,16 +44,27 @@ describe('the Codex pane draft', () => {
     });
   });
 
-  test('a rollout that proves no turn names the draft "unproved" and covers nothing', async () => {
-    const { part: draft } = part(pane(SCREEN), undefined);
-    expect(await draft.replyDraft!(FERRET, live)).toEqual({ id: 'unproved:0', text: 'Let me look at the files.' });
+  test('a rollout that proves no turn offers no draft: there is no id that tells one block from the next, nor a landed one', async () => {
+    const { part: draft, asked } = part(pane(SCREEN), undefined);
+    expect(await draft.replyDraft!(FERRET, live)).toBeUndefined();
+    expect(asked).toEqual([FERRET]);
+  });
+
+  test('two blocks of one turn are two drafts, and a new short block that opens the landed one is still drafted', async () => {
+    const turn = { turn: 't0', landed: 1, newest: 'Let me check the file first.' };
+    const short = '› go\n\n• Let me\n\n› Ask Codex to do anything';
+    expect(await part(pane(short), turn).part.replyDraft!(FERRET, live)).toEqual({ id: 't0:1', text: 'Let me' });
+    expect(await part(pane(short), { ...turn, landed: 2 }).part.replyDraft!(FERRET, live)).toEqual({
+      id: 't0:2',
+      text: 'Let me',
+    });
   });
 
   test('a message the rollout’s newest one already opens has landed and is not drafted again', async () => {
     const { part: draft } = part(pane(SCREEN), {
       turn: '2026-12-17T10:00:00.000Z',
       landed: 1,
-      newest: 'Let me look at the files. And then more.',
+      newest: 'Let me look at the files.',
     });
     expect(await draft.replyDraft!(FERRET, live)).toBeUndefined();
   });

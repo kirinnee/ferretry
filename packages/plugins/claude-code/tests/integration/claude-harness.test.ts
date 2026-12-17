@@ -2797,8 +2797,8 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     let shown = pane(screen('● Let me look around first.'));
     const { harness, writeHome } = build({ replyPane: async () => shown });
     await harness.start(spec(), runner({}), { names: [] } as never);
-    // No transcript yet: nothing proves a turn, so nothing covers the draft.
-    expect(await harness.replyDraft(FERRET, live)).toEqual({ id: 'unproved:0', text: 'Let me look around first.' });
+    // No transcript yet: nothing proves a turn, so there is no id for the block and nothing to tell it from a landed one.
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
     await writeHome(TRANSCRIPT, `${user('2026-12-17T10:00:00.000Z')}\n`);
     expect(await harness.replyDraft(FERRET, live)).toEqual({
       id: '2026-12-17T10:00:00.000Z:0',
@@ -2847,11 +2847,12 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     expect(await harness.replyDraft(FERRET, live)).toEqual(first);
     await writeHome(
       TRANSCRIPT,
-      `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:05.000Z', 'fresh words, now landed')}\n`,
+      `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:05.000Z', 'fresh words')}\n`,
     );
     expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
-    // A transcript with no user words names no turn.
+    // A transcript whose newest window holds no user words (a long turn's start is behind the tail) names no turn: no draft,
+    // never a shared id nor the last landed block drafted again.
     await writeHome(TRANSCRIPT, `${assistant('2026-12-17T10:00:05.000Z', 'something else')}\n`);
-    expect(await harness.replyDraft(FERRET, live)).toEqual({ id: 'unproved:0', text: 'fresh words' });
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
   });
 });

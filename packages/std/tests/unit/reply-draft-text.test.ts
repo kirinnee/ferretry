@@ -16,8 +16,9 @@ describe('normalizeForCover and draftIsCovered', () => {
   it('covers a draft whose first 60 characters open the landed message, whatever the marks between them', () => {
     const landed =
       '**Here** is the `first` paragraph of a reply that is quite long, long enough to pass sixty characters.\n\nMore.';
-    expect(draftIsCovered('Here is the first paragraph of a reply that is quite long, long enough', landed)).toBe(true);
-    expect(draftIsCovered('Here is the first', landed)).toBe(true);
+    expect(
+      draftIsCovered('Here is the first paragraph of a reply that is quite long, long enough to pass sixty', landed),
+    ).toBe(true);
     expect(draftIsCovered('Here is the second', landed)).toBe(false);
     expect(
       draftIsCovered(
@@ -25,6 +26,18 @@ describe('normalizeForCover and draftIsCovered', () => {
         'Here is the first',
       ),
     ).toBe(false);
+  });
+
+  it('does not hide a new short block that merely opens the landed one, and covers a short reply that landed whole', () => {
+    const landed = '<voice>Let me check the file first.</voice>';
+    expect(draftIsCovered('<voice>Let me', landed)).toBe(false);
+    expect(
+      draftIsCovered('Here is the first', 'Here is the first paragraph of a reply that is quite long, long enough'),
+    ).toBe(false);
+    // The same short block on the screen and in the transcript: it landed.
+    expect(draftIsCovered('<voice>Let me check the file first.</voice>', landed)).toBe(true);
+    // A short block drafted while the newest landed one is a different message.
+    expect(draftIsCovered('Done.', 'All done.')).toBe(false);
   });
 
   it('only looks at the first sixty normalized characters of the draft', () => {

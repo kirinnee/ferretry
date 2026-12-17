@@ -15,14 +15,21 @@ export function normalizeForCover(text: string): string {
 }
 
 /**
- * Whether the transcript's newest assistant text already holds this draft: the draft's first {@link DRAFT_COVER_CHARS}
- * normalized characters are the front of the transcript text's. A draft with nothing a person could read in it
- * (no letter or digit yet) counts as covered: there is nothing to show.
+ * Whether the transcript's newest assistant text already holds this draft. Two cases, and no other:
+ * the draft's normalized front has the whole {@link DRAFT_COVER_CHARS} characters and they open the transcript text, or the
+ * whole normalized draft IS the whole normalized transcript text (a short reply that landed). A shorter front that merely
+ * opens the landed text is a NEW block that starts the same way (`Let me` against `Let me check the file first.`), not
+ * the landed one. A draft with nothing a person could read in it (no letter or digit yet) counts as covered: there is
+ * nothing to show.
  */
 export function draftIsCovered(draft: string, newestAssistantText: string | undefined): boolean {
-  const front = normalizeForCover(draft).slice(0, DRAFT_COVER_CHARS);
-  if (front === '') return true;
-  return newestAssistantText !== undefined && normalizeForCover(newestAssistantText).startsWith(front);
+  const whole = normalizeForCover(draft);
+  if (whole === '') return true;
+  if (newestAssistantText === undefined) return false;
+  const landed = normalizeForCover(newestAssistantText);
+  return (
+    whole === landed || (whole.length >= DRAFT_COVER_CHARS && landed.startsWith(whole.slice(0, DRAFT_COVER_CHARS)))
+  );
 }
 
 /** A record of a transcript, as far as the reply count needs it. */

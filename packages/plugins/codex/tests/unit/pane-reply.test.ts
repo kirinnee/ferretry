@@ -86,4 +86,55 @@ describe('the reply Codex is painting', () => {
       'words after a bare marker',
     );
   });
+
+  it('reads nothing from an edit cell with its diff rows and the approval overlay under it (real 0.170.0 capture)', () => {
+    const screen = pane('edit-approval');
+    expect(screen).toContain('• Added hello.txt (+2 -0)');
+    expect(screen).toContain('Would you like to make the following edits?');
+    expect(parseCodexReply(screen, COLUMNS)).toBeUndefined();
+    // Even with the choice row gone from the composer, the cell is work and the overlay is not part of it.
+    const noChoice = screen.replace(/^› 1\. Yes.*$/mu, '› Ask Codex to do anything');
+    expect(parseCodexReply(noChoice, COLUMNS)).toBeUndefined();
+  });
+
+  it('reads nothing from an edit cell that is the last cell, and only the reply that follows it', () => {
+    // The real capture while the model is thinking again: the edit cell, then the Working row.
+    expect(parseCodexReply(pane('edit-working'), COLUMNS)).toBeUndefined();
+    // The edit cell with no Working row under it (the frame between the two).
+    const bare = pane('edit-working').replace(/^• Working.*\n/mu, '');
+    expect(bare).not.toContain('Working');
+    expect(parseCodexReply(bare, COLUMNS)).toBeUndefined();
+    // The finished turn: the reply after the edit, and the turn is over.
+    expect(parseCodexReply(pane('edit-then-reply-finished'), COLUMNS)).toBeUndefined();
+    const live = pane('edit-then-reply-finished').replace(/^\s*Worked for.*\n/gmu, '');
+    expect(parseCodexReply(live, COLUMNS)).toStartWith('Here is the final answer after the tool work');
+  });
+
+  it('treats an edit heading, a diff row and a continuation row as work whatever else follows', () => {
+    const composer = '› Ask Codex to do anything';
+    const of = (...cell: string[]) => parseCodexReply(`› go\n\n${cell.join('\n')}\n\n${composer}`, COLUMNS);
+    expect(of('• Edited src/a.ts (+2 -1)', '    1 +x', '    2 -y')).toBeUndefined();
+    expect(of('• Edited src/a.ts (+2 -1)')).toBeUndefined();
+    expect(of('• Updated the file', '    3 +x')).toBeUndefined();
+    expect(of('• Ran cd x', '  │ ls', '  and more words')).toBeUndefined();
+    // A message that opens like a work cell but holds no work row is words.
+    expect(of('• Updated the file and the tests.', '  Second row.')).toBe(
+      'Updated the file and the tests.\nSecond row.',
+    );
+    // The overlay's heading ends the cell, whatever its rows say.
+    expect(of('• Some words', '', '  Would you like to run the following command?', '  $ ls')).toBe('Some words');
+  });
+
+  it('reads the ruled Worked-for row as the turn’s end, and a sentence that starts the same way as words', () => {
+    const composer = '› Ask Codex to do anything';
+    const ruled = `› go\n\n• All done here.\n\n─ Worked for 3s ──────────────────\n\n${composer}`;
+    expect(parseCodexReply(ruled, COLUMNS)).toBeUndefined();
+    expect(parseCodexReply(ruled.replace('3s', '1m 05s'), COLUMNS)).toBeUndefined();
+    expect(
+      parseCodexReply('› go\n\n• All done here.\n\n  Worked for 3s • 01:42\n\n' + composer, COLUMNS),
+    ).toBeUndefined();
+    expect(parseCodexReply('› go\n\n• I\n  Worked for 3 years on this.\n\n' + composer, COLUMNS)).toBe(
+      'I\nWorked for 3 years on this.',
+    );
+  });
 });
