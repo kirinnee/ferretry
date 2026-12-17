@@ -73,6 +73,11 @@ again. The unclosed answer is said once at turn end, as before (`docs/voice/repl
 The machine-side tail speaker (`startTailSpeak`) is still not connected: it needs a tail host that does not exist yet.
 While the chat is open, the phone path above speaks the draft.
 
+## The switch
+
+Settings › Plugins › Live replies turns streaming on or off. Off: no draft frames are sent, and the chat and Voice work as they did
+before. A restart applies it: the page says "Restart to apply" and offers Restart now (`docs/design/plugin-system.md` §4.4).
+
 ## Status
 
 Built: the wire contract and the `Harness.replyDraft` member, and the ACP drafts (`AcpApi.draft`, served by the Ferretry

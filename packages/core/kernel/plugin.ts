@@ -12,7 +12,7 @@ import {
   WORK_PLUGINS,
 } from './contract/index.ts';
 import { MachineNameSchema } from './contract/kernel.ts';
-import { definePlugin, route, settingsTab, socket, tool } from './manifest/index.ts';
+import { appAction, definePlugin, route, settingsTab, socket, tool } from './manifest/index.ts';
 import { AgentConfigCallSchemas, AGENT_CONFIG_TOOLS } from './contract/agent-config.ts';
 
 /**
@@ -250,6 +250,9 @@ export default definePlugin({
         guard: { none: 'public vocabulary' },
       }),
     ],
+    // Settings › Plugins asks the Updates plugin to restart the daemon, so a change a switch wrote takes effect: declared here so the
+    // kernel app half consumes that route by the one rule every client half follows (`contract-consumes`).
+    app: [appAction('plugins.restart', { on: 'daemon', label: 'Restart now', calls: 'POST /v1/daemon/restart' })],
     // The agent's config tools (docs/config-files.md), today's names, schemas and words: live for every ferret. Each is a
     // ferret's alone (the session credential names it), refused unless "Ferretry settings" is on, and a write that
     // loosens waits for the owner: the agent can never confirm its own held edit. Each is recorded as today's route was
@@ -302,6 +305,7 @@ export default definePlugin({
   ui: {
     settings: [
       settingsTab('name', { icon: 'tag', group: 'general', label: 'Name', order: 10 }),
+      settingsTab('plugins', { icon: 'plug-zap', group: 'general', label: 'Plugins', order: 20 }),
       settingsTab('doctor', { icon: 'stethoscope', group: 'health', label: 'Doctor', order: 80 }),
       settingsTab('host-checks', { icon: 'server', group: 'health', label: 'Host checks', order: 81 }),
       settingsTab('files', { icon: 'file-cog', group: 'advanced', label: 'Files', order: 90 }),
