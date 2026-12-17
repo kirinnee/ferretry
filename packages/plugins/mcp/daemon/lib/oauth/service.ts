@@ -156,6 +156,8 @@ export interface McpOAuthServiceDeps {
   readonly internal: McpOAuthInternalSecrets;
   /** Told which hosts discovery named, once each passed the endpoint rule, and when a flow ends (`lib/reach.ts`). */
   readonly reach?: McpDiscoveryRecorder;
+  /** Told after a refresh filed a new access token, so a running wrapper is handed it before a 401 costs it a call. */
+  readonly onRefreshed?: (component: string) => void;
 }
 
 /** What discovery found for one server. */
@@ -985,6 +987,7 @@ export class McpOAuthService {
       });
       return true;
     });
+    if (filed) this.deps.onRefreshed?.(component);
     // Tokens nobody will file are tokens nobody should hold: ask the provider to drop them.
     if (!filed)
       await this.revokeToken(

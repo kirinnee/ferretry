@@ -188,7 +188,10 @@ export default implementDaemon(manifest, {
     const servers = reach.observeServers(
       combinedMcpOAuthServers(new ConfigMcpServers(items), new ProjectMcpOAuthServers(folders, documents)),
     );
+    // Late-bound: the wrappers are built after the service that renews the tokens they hold.
+    let wrappersOf: McpWrappers | undefined;
     const oauth = new McpOAuthService({
+      onRefreshed: component => void wrappersOf?.signInChanged(component).catch(() => undefined),
       servers,
       http: new FetchMcpOAuthHttp(kernel.fetch),
       crypto: webCryptoMcpOAuth,
@@ -227,6 +230,7 @@ export default implementDaemon(manifest, {
         },
       }),
     });
+    wrappersOf = wrappers;
     kernel.lifecycle.onStop(() => wrappers.stopAll());
     const withWrapper = (connection: McpOAuthConnection): McpOAuthConnection => {
       const wrapper = wrappers.status(connection.component);

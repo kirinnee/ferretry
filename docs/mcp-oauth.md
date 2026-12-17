@@ -569,6 +569,7 @@ Paths are under `packages/daemon/tests/` unless they name another package.
 
 - **Keeping the access token out of the agent's environment — GAP.** See the threat model.
 - **A Codex ferret's token past its lifetime — GAP.** No `headersHelper` equivalent ([above](#a-ferret-that-outlives-its-token)).
+- **A local process taking over a wrapper's remembered port — GAP.** During the one-second restart window a process on the same host that grabs the loopback port the wrapper remembered could read the ferret tool-call bodies and the per-ferret credential sent to it, and answer as the server (the upstream token is never exposed to it). It matters on a multi-user host; a single-user machine has no such process.
 - **A project server's hand-registered client SECRET — GAP.** Claude Code keeps it in its own keychain,
   out of `.mcp.json`, where Ferretry cannot read it; a project server's `oauth.clientId` works as a public
   client only. Give the server a Ferretry component with `oauth.clientSecret` instead.

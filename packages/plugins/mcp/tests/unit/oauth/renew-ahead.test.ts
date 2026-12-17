@@ -68,6 +68,32 @@ describe('renewing a sign-in ahead of its expiry', () => {
   });
 });
 
+describe('telling a running wrapper about a new token', () => {
+  async function signedInWatched(expiresIn = 3600) {
+    const told: string[] = [];
+    const w = world({ expiresIn }, undefined, component => told.push(component));
+    const flow = await w.service.start('linear', { redirectUri: PWA_REDIRECT });
+    await w.service.complete(flow.flowId, { callback: await w.provider.approve(flow.authorizeUrl) });
+    return { w, told };
+  }
+
+  test('an early renewal and a launch’s refresh both name the sign-in once the new token is filed', async () => {
+    const { w, told } = await signedInWatched();
+    await w.service.renewAhead(NAMES.access);
+    expect(told).toEqual(['linear']);
+    w.clock.at += 3_600_000;
+    await w.service.refreshForLaunch([NAMES.access]);
+    expect(told).toEqual(['linear', 'linear']);
+  });
+
+  test('a refresh that filed nothing names nobody', async () => {
+    const { w, told } = await signedInWatched();
+    w.provider.refreshError = 'temporarily_unavailable';
+    await w.service.renewAhead(NAMES.access);
+    expect(told).toEqual([]);
+  });
+});
+
 describe('when the access token stops working', () => {
   test('is the expiry the provider gave, in epoch milliseconds', async () => {
     const w = await signedIn(1800);

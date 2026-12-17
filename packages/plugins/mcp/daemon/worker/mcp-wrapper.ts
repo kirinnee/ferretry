@@ -14,7 +14,7 @@
  */
 import { isMainThread } from 'node:worker_threads';
 import { McpWrapperCommandSchema, type McpWrapperEvent } from '../../contract/wrapper.ts';
-import { WrapperProxy } from '../lib/wrapper/proxy.ts';
+import { WRAPPER_MAX_BODY_BYTES, WrapperProxy } from '../lib/wrapper/proxy.ts';
 
 declare const self: {
   onmessage: ((event: { readonly data: unknown }) => void) | null;
@@ -65,6 +65,8 @@ async function run(): Promise<void> {
         hostname: message.host,
         port: message.port,
         idleTimeout: IDLE_SECONDS,
+        // A chunked body is read whole before any size check of ours: the server refuses it past the limit as it arrives.
+        maxRequestBodySize: WRAPPER_MAX_BODY_BYTES,
         fetch: request => own.handle(request),
       });
       emit({ type: 'ready', port: server.port as number });
