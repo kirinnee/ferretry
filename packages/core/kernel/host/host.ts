@@ -120,6 +120,7 @@ import {
   kernelTools,
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
+import { claimedSegmentsOf } from './router.ts';
 import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
@@ -356,6 +357,8 @@ export interface HostOptions {
   readonly enabled?: (id: string) => boolean;
   /** The generated contract hash per package (§9.6): the effective hash, or with `'member'` the member-surface hash. */
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
+  /** The hash of a plugin's client half as this release compiled it (the generated registry), for the plugins port. */
+  readonly clientHash?: (id: string) => string | undefined;
   readonly instructionText?: (plugin: string, path: string) => string | undefined;
   /** The local listener (Unix socket + loopback port); started at step 7. */
   readonly listen?: (host: RunningHost) => Promise<Listening>;
@@ -1165,6 +1168,24 @@ async function bootLocked(
           if (frozen === undefined) throw new TypeError('the post-build snapshot is read after build, not during it');
           return frozen;
         },
+      },
+      plugins: {
+        // The live table AND every route any compiled-in plugin declares, switched off or not: an added plugin must not take
+        // the first segment a built-in plugin owns, because turning that plugin on later would put two owners on one name.
+        claimedSegments: () =>
+          claimedSegmentsOf([...routes, ...manifests.flatMap(entry => entry.actions?.routes ?? [])]),
+        inventory: () =>
+          manifests.map(entry => {
+            const status = records.get(entry.id)?.status;
+            const clientHash = options.clientHash?.(entry.id);
+            return {
+              id: entry.id,
+              version: entry.version,
+              core: entry.core,
+              on: status === 'serving' || status === 'skeleton' || status === 'damaged',
+              ...(clientHash === undefined ? {} : { clientHash }),
+            };
+          }),
       },
       lifecycle,
       contract: {

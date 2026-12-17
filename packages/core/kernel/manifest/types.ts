@@ -514,6 +514,20 @@ export interface Manifest extends ManifestKernelFields {
   readonly kinds: readonly PluginKind[];
   readonly words?: readonly Word[];
 
+  // listing metadata (optional for an in-tree plugin; an ADDED plugin must give `describe`, and `whatChanged` on every version after its first)
+  /** Who wrote it: a name or `name <address>`, shown on the review and in the registry listing. */
+  readonly author?: string;
+  /** One sentence for the listing: what the plugin does. */
+  readonly describe?: string;
+  /** What changed since the last version: read at the owner's yes, above the diff. Required on every version of an added plugin after the first. */
+  readonly whatChanged?: string;
+  /** The owner asked for OS limits (a memory cap, only the declared folders) on the plugin's own process. Default false; P1 records it and enforces nothing. */
+  readonly osLimits?: boolean;
+  /** The daemon half may load or run code at run time that was not in the build (`import(name)`, `eval`, a Worker). Default false; true is shown to the owner in red at the yes. */
+  readonly loadsCodeAtRunTime?: boolean;
+  /** Programs the daemon half may start besides itself (Go, Rust, anything). Declared so the review sheet names them. */
+  readonly programs?: readonly string[];
+
   // dependencies (by token)
   readonly needs?: Readonly<Record<string, PortToken<any>>>;
   readonly uses?: Readonly<Record<string, PortToken<any>>>;
