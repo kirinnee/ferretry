@@ -26,15 +26,16 @@ import {
   trackAssumptions,
   type TrackedAssumption,
   type Task,
-  type TaskId,
   type TriageRecord,
   type TriageRoute,
   type WorkBlock,
   type WorkDiscovery,
   type WorkDiscoveryRecord,
   type WorkKind,
+  type WorkOrigin,
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
+import { type Holds, NO_HOLDS } from './holds.ts';
 
 /** A refusal: the board's own code and the sentence the caller reads, saying what to do instead. */
 export interface WorkRefusal {
@@ -57,6 +58,9 @@ export interface TriageFacts {
   /** The task has live children: triage already made one, or somebody put work under it. */
   readonly hasChildren: boolean;
 }
+
+/** The kind of task each route makes. */
+const ORIGIN_KIND: Readonly<Record<WorkOrigin['kind'], WorkKind>> = { mitigation: 'act', scoping: 'find-out' };
 
 /** The facts a new triage replaces; everything else on the block (priority, deadline, topic, spec) is kept. */
 const withoutTriageFacts = ({ resumeTo: _r, emergency: _e, discovery: _d, proof: _p, ...rest }: WorkBlock) => rest;
@@ -93,11 +97,15 @@ export const triagedWork = (
   // A task made to mitigate an emergency IS the emergency's first step: its own triage keeps the emergency whatever the
   // record says, and routes by clarity alone, so it never makes a mitigation of its own (one child, not a chain).
   const mitigation = task.work?.origin?.kind === 'mitigation';
+  // A task a route made keeps the kind the route gave it, whatever its own record says: a mitigation is an `act`, a scoping
+  // is a `find-out` (the holds on its parent read it as done only by that kind's own finish).
+  const origin = task.work?.origin;
+  const kind = origin === undefined ? record.kind : ORIGIN_KIND[origin.kind];
   const work: WorkBlock = {
     ...(task.work === undefined ? {} : withoutTriageFacts(task.work)),
-    kind: record.kind,
+    kind,
     stage: 'triage',
-    triage: record,
+    triage: { ...record, kind },
     discovery: { outcome: null, assumptions: [...tracked.value] },
     ...(record.emergency || mitigation ? { emergency: true } : {}),
   };
@@ -176,12 +184,19 @@ const trackedDiscovery = (
     const started = trackAssumptions(triage.assumptions);
     return started.ok ? boardOk({ outcome: null, assumptions: [...started.value] }) : refuse(started.error.reason);
   }
-  const have = new Set(work.discovery.assumptions.map(assumption => assumption.text));
+  const have = new Map(work.discovery.assumptions.map(assumption => [assumption.text, assumption]));
   const lost = triage.assumptions.find(assumption => !have.has(assumption.text));
-  return lost === undefined
+  if (lost !== undefined)
+    return refuse(
+      `&${task.id} tracks too few assumptions: triage raised "${lost.text}" and the tracked list does not hold it, so it is not moved; ask the owner to repair the task`,
+    );
+  // The tracked list is the one discovery settles: an entry that says another thing than triage about whether it BLOCKS
+  // would let a blocking unknown be cleared without a settlement.
+  const disagrees = triage.assumptions.find(assumption => have.get(assumption.text)?.blocking !== assumption.blocking);
+  return disagrees === undefined
     ? boardOk(work.discovery)
     : refuse(
-        `&${task.id} tracks too few assumptions: triage raised "${lost.text}" and the tracked list does not hold it, so it is not moved; ask the owner to repair the task`,
+        `&${task.id} tracks "${disagrees.text}" as ${disagrees.blocking ? 'not blocking' : 'blocking'} but triage raised it as ${disagrees.blocking ? 'blocking' : 'not blocking'}, so it is not moved; ask the owner to repair the task`,
       );
 };
 
@@ -200,6 +215,7 @@ export const stagedWork = (
   },
   now: string,
   waiting: readonly Waiting[] = [],
+  holds: Holds = NO_HOLDS,
 ): BoardResult<StageChange, WorkRefusal> => {
   const work = task.work;
   if (work === undefined) return refuse(`&${task.id} has not been triaged: write its triage first (fy task triage)`);
@@ -212,17 +228,22 @@ export const stagedWork = (
   const tracked = trackedDiscovery(task, work, work.triage);
   if (!tracked.ok) return tracked;
   let discovery: WorkDiscovery = tracked.value;
-  const open = new Set(waiting.map(each => each.ref.id));
   if (request.discovery !== undefined) {
     if (!PHASES_WITH_OUTCOME.includes(from))
       return refuse(`discovery is recorded while a task stands in discovery; &${task.id} is at ${from}`);
-    // A discovery that fanned out ends only when the tasks it fanned into are done: until then it is neither clear nor inconclusive.
+    // A discovery that fanned out ends only when the tasks it STORED as fanned into are done (not when an edge says so):
+    // until then it is neither clear nor inconclusive.
     const ends = request.discovery.outcome?.outcome;
-    const fanned = discovery.outcome?.outcome === 'fanned-out' ? discovery.outcome.children : [];
-    const holding = fanned.filter(child => open.has(child));
+    const holding = holds.fanned;
     if ((ends === 'clear' || ends === 'inconclusive') && holding.length > 0)
       return refuse(
-        `&${task.id} fanned out into ${holding.map(child => `&${child}`).join(', ')}, which ${holding.length === 1 ? 'is' : 'are'} not done: record ${ends} when they are`,
+        `&${task.id} fanned out into ${holding.map(each => formatTaskRef(each)).join(', ')}, which ${holding.length === 1 ? 'is' : 'are'} not done: record ${ends} when they are`,
+        'blocked-by',
+      );
+    // A vague task is scoped first: its discovery is not clear while the scoping made for it is open.
+    if (ends === 'clear' && holds.scoping.length > 0)
+      return refuse(
+        `&${task.id} is vague: its discovery is not clear until its scoping ${holds.scoping.map(each => formatTaskRef(each)).join(', ')} is done`,
         'blocked-by',
       );
     const recorded = recordedDiscovery(discovery, request.discovery);
@@ -243,10 +264,15 @@ export const stagedWork = (
   const moved = moveTo(from, request.stage, context);
   if (!moved.ok) return refuse(`${moved.error.reason} (${moved.error.code})`);
   const to = moved.value;
-  const mitigating = waiting.find(each => each.mitigation);
+  const mitigating = holds.mitigation[0];
   if (from === 'triage' && (to === 'discovery' || to === 'spec') && mitigating !== undefined)
     return refuse(
-      `&${task.id} is an emergency: it does not leave triage until its mitigation ${formatTaskRef(mitigating.ref)} is done (mitigate first, then investigate)`,
+      `&${task.id} is an emergency: it does not leave triage until its mitigation ${formatTaskRef(mitigating)} is done (mitigate first, then investigate)`,
+      'blocked-by',
+    );
+  if (to === 'spec' && holds.scoping.length > 0)
+    return refuse(
+      `&${task.id} is vague: it does not reach spec until its scoping ${holds.scoping.map(each => formatTaskRef(each)).join(', ')} is done`,
       'blocked-by',
     );
   if (NEEDS_UNBLOCKED.includes(to) && waiting.length > 0)
@@ -288,8 +314,8 @@ export interface TriageChild {
   readonly title: string;
   readonly emergency: boolean;
   readonly brief: string;
-  /** Stored on the child: why it exists (a mitigation names the task whose emergency it stops). */
-  readonly origin?: { readonly kind: 'mitigation'; readonly of: TaskId };
+  /** Stored on the child: why it exists (the task whose emergency it stops, or whose goal it scopes). */
+  readonly origin: WorkOrigin;
 }
 
 /** The most words a task title holds (the title schema's rule). */
@@ -334,6 +360,7 @@ export const triageChildOf = (task: Pick<Task, 'id' | 'title'>, route: TriageRou
         kind: 'find-out',
         title: childTitle('Scope:', task.title),
         emergency: false,
+        origin: { kind: 'scoping', of: task.id },
         brief: `Parent task: ${task.title}\n\nInquiry: scoping. The goal is unclear: find out with the owner what is in and out, the smallest useful slice and the open choices. The parent task waits for the answer.`,
       };
     case 'spec':

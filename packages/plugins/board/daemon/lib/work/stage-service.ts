@@ -9,6 +9,10 @@
  *
  * - **Authority is the board's `move`**: the owner, the task's owner ferret, a lead above it, or the ferret holding it. A
  *   helper never triages (that is its lead's call); it moves only a task it holds, like any other move.
+ * - **A hold is a recorded fact** (`holds.ts`): what keeps a task at triage or out of spec is read from the children's stored
+ *   origin and the tasks discovery stored as fanned into, never from a dependency edge a person can delete.
+ * - **A replay answers what the stamped write answered**: the response is stored beside the request and returned as it
+ *   was, never read afresh; a twin that commits between the probe and the write is answered by probing again.
  * - **A route's child is stored BY the parent's own write**: the record, the child and the parent's wait on it are one
  *   store transaction after every check has run, so a refusal (or a crash) leaves no child, and a retry of the same
  *   request is answered from the first write's stored answer.
@@ -22,6 +26,7 @@ import {
   type TaskId,
   type TaskResponse,
   TRIAGE_ROUTES,
+  WorkMoveResponseSchema,
   type WorkBlock,
   type WorkMoveResponse,
   type WorkStageRequest,
@@ -31,13 +36,14 @@ import {
 } from '../../../contract/index.ts';
 import type { BoardCaller, BoardStanding } from '../board/authority.ts';
 import { BoardError } from '../board/errors.ts';
-import { BoardIndex, dependencyCycle, taskCategory } from '../board/graph.ts';
+import { dependencyCycle, taskCategory, BoardIndex } from '../board/graph.ts';
 import { helperRefusal, NO_HELPERS } from '../board/helper-limits.ts';
 import type { BoardWrite, WriteOptions, WriteStamp } from '../board/ports.ts';
-import type { BoardServiceDependencies } from '../board/service.ts';
+import { DEPENDENCY_SECTION, type BoardServiceDependencies } from '../board/service.ts';
 import { newTask, requireStanding, withEvent } from '../board/task-actions.ts';
-import { writeStamp } from '../board/working-index.ts';
+import { workingIndex, writeStamp } from '../board/working-index.ts';
 import { waitingOn } from './dependencies.ts';
+import { type Holds, holdsOf } from './holds.ts';
 import { stagedWork, triageChildOf, triagedWork, type TriageChild, type WorkRefusal } from './stage-rules.ts';
 
 /**
@@ -69,8 +75,15 @@ export type WorkPorts = Pick<
 
 const refusal = (failed: WorkRefusal): BoardError => new BoardError(failed.code, failed.message);
 
-/** What a triage stores as the answer a replay gives back: the route and the ids of the tasks it made. */
-const TriageAnswerSchema = z.object({ route: z.enum(TRIAGE_ROUTES), made: z.array(z.string()) });
+/**
+ * What a write stores beside its request: the route and the ids of the tasks a triage made, and the response the caller was
+ * given (a replay returns it as it was). A request stored before the response was kept has only the small part.
+ */
+const StoredAnswerSchema = z.object({
+  route: z.enum(TRIAGE_ROUTES).optional(),
+  made: z.array(z.string()).default([]),
+  response: z.unknown().optional(),
+});
 
 const dependsOn = (task: Task, on: TaskId): boolean => task.dependsOn.some(dependency => dependency.task.id === on);
 
@@ -101,16 +114,19 @@ export class WorkService {
         ? undefined
         : writeStamp(caller, requestId, { id, triage: record }, () => (replayed = true));
     // A request this caller already made is answered from the first write, before anything that could have changed since.
-    const seen = stamp === undefined ? undefined : await this.ports.store.replayed(stamp);
+    const seen = await this.answerOf(stamp);
     if (seen !== undefined) return await this.repeated(id, seen.answer);
-    const task = await this.requireTask(id);
-    await this.requireMayMove(caller, task);
-    if (caller.kind === 'ferret') {
-      const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
-      if (refused !== null) throw new BoardError('forbidden', refused);
-    }
-    // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
-    const planned = triageChildOf(task, (await this.judgedTriage(task, request)).route);
+    const planned = await this.orTwin(stamp, id, async () => {
+      const task = await this.requireTask(id);
+      await this.requireMayMove(caller, task);
+      if (caller.kind === 'ferret') {
+        const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
+        if (refused !== null) throw new BoardError('forbidden', refused);
+      }
+      // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
+      return triageChildOf(task, (await this.judgedTriage(task, request)).route);
+    });
+    if ('twin' in planned) return planned.twin;
     const done = await this.host.write(
       id,
       async (current, reserved) => {
@@ -118,7 +134,7 @@ export class WorkService {
         const decided = triagedWork(held, record, await this.triageFacts(held));
         if (!decided.ok) throw refusal(decided.error);
         const child = triageChildOf(held, decided.value.route);
-        if (child?.purpose !== planned?.purpose)
+        if (child?.purpose !== planned.value?.purpose)
           throw new BoardError(
             'version-conflict',
             'the task changed while you were writing it; read it again and retry (nothing was written)',
@@ -135,7 +151,7 @@ export class WorkService {
           { ...held, work: decided.value.work, laneId: lane },
           {
             type: 'triaged',
-            kind: record.kind,
+            kind: decided.value.work.kind,
             size: record.size,
             risk: record.risk.level,
             route: decided.value.route,
@@ -155,16 +171,16 @@ export class WorkService {
         };
       },
       stamp,
-      { creates: planned === null ? [] : ['feature'] },
+      { creates: planned.value === null ? [] : ['feature'] },
     );
     if (replayed || done === undefined) return await this.repeated(id, (await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, done.task, [done.task.projectId]);
     for (const made of done.born) await this.host.afterWrite({ kind: 'daemon' }, made, [made.projectId]);
-    return {
+    return await this.remembered(stamp, {
       ...(await this.host.view(id)),
       route: done.route,
       made: done.born.map(made => ({ id: made.id })),
-    };
+    });
   }
 
   /** `fy task stage`: moves the task to `request.stage` by part A's table, or records what discovery found. */
@@ -179,52 +195,108 @@ export class WorkService {
       requestId === undefined
         ? undefined
         : writeStamp(caller, requestId, { id, stage: request }, () => (replayed = true));
-    const seen = stamp === undefined ? undefined : await this.ports.store.replayed(stamp);
+    const seen = await this.answerOf(stamp);
     if (seen !== undefined) return await this.repeated(id, seen.answer);
-    const task = await this.requireTask(id);
-    await this.requireMayMove(caller, task);
-    const next = await this.host.write(
-      id,
-      async current => {
-        const held = this.requireCard(current, id);
-        const now = this.ports.clock.now();
-        // What the task waits on is read on the task this write holds, so a dependency added a moment ago still counts.
-        const waiting = await waitingOn(held, this.ports);
-        const fannedInto = await this.fannedInto(held, request);
-        const decided = stagedWork(held, request, now, waiting);
-        if (!decided.ok) throw refusal(decided.error);
-        const { work, from, to, reason } = decided.value;
-        const lane = workLaneOfTask({ work, assignee: held.assignee }) ?? 'new';
-        const actor = await this.ports.actorOf(caller);
-        let written: Task = withEvent(
-          { ...held, work, laneId: lane },
-          { type: 'staged', from, to, reason, lane },
-          { now, actor },
-        );
-        // The task fanned out waits on each of them in this same write: it is not finished while one is not.
-        for (const child of fannedInto) written = this.waitingOn(written, child.id, now, actor);
-        const stored = this.ports.valid(written);
-        return { task: stored, result: stored };
-      },
-      stamp,
-    );
-    if (replayed || next === undefined) return await this.repeated(id, undefined);
+    const checked = await this.orTwin(stamp, id, async () => {
+      await this.requireMayMove(caller, await this.requireTask(id));
+    });
+    if ('twin' in checked) return checked.twin;
+    const write = () =>
+      this.host.write(
+        id,
+        async current => {
+          const held = this.requireCard(current, id);
+          const now = this.ports.clock.now();
+          // What the task waits on is read on the task this write holds, so a dependency added a moment ago still counts.
+          const waiting = await waitingOn(held, this.ports);
+          const fannedInto = await this.fannedInto(held, request);
+          const decided = stagedWork(held, request, now, waiting, await this.holdsOn(held));
+          if (!decided.ok) throw refusal(decided.error);
+          const { work, from, to, reason } = decided.value;
+          const lane = workLaneOfTask({ work, assignee: held.assignee }) ?? 'new';
+          const actor = await this.ports.actorOf(caller);
+          let written: Task = withEvent(
+            { ...held, work, laneId: lane },
+            { type: 'staged', from, to, reason, lane },
+            { now, actor },
+          );
+          // The task fanned out waits on each of them in this same write: it is not finished while one is not.
+          for (const child of fannedInto) written = this.waitingOn(written, child.id, now, actor);
+          const stored = this.ports.valid(written);
+          return { task: stored, result: stored };
+        },
+        stamp,
+      );
+    // A fan-out adds dependency edges: it takes the board's dependency section, as every other writer of an edge does, so
+    // the cycle check and the write are one step.
+    const next =
+      request.discovery?.outcome?.outcome === 'fanned-out'
+        ? await this.ports.serial.run(DEPENDENCY_SECTION, write)
+        : await write();
+    if (replayed || next === undefined) return await this.repeated(id, (await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, next, [next.projectId]);
-    return { ...(await this.host.view(id)), made: [] };
+    return await this.remembered(stamp, { ...(await this.host.view(id)), made: [] });
   }
 
-  /** The task as it stands, with the route and the tasks the FIRST write of this request recorded (a stage request has none). */
+  /**
+   * What the FIRST write of this request answered: the response as it was stored with the request, never a fresh read of a
+   * task a later write may have moved. A request stored without one (written before the response was kept, or whose
+   * response could not be stored) answers the task as it stands with the route and tasks it recorded.
+   */
   private async repeated(id: TaskId, answer: unknown): Promise<WorkMoveResponse> {
-    const answered = TriageAnswerSchema.safeParse(answer);
+    const stored = StoredAnswerSchema.safeParse(answer);
+    const kept = stored.success ? WorkMoveResponseSchema.safeParse(stored.data.response) : undefined;
+    if (kept?.success) return kept.data;
     return {
       ...(await this.host.view(id)),
-      ...(answered.success ? { route: answered.data.route } : {}),
-      made: answered.success ? answered.data.made.map(made => ({ id: made })) : [],
+      ...(stored.success && stored.data.route !== undefined ? { route: stored.data.route } : {}),
+      made: stored.success ? stored.data.made.map(made => ({ id: made })) : [],
     };
   }
 
   private async answerOf(stamp: WriteStamp | undefined) {
     return stamp === undefined ? undefined : await this.ports.store.replayed(stamp);
+  }
+
+  /** Keeps the response beside the request it answers (a later replay returns it), and hands it back. */
+  private async remembered(stamp: WriteStamp | undefined, response: WorkMoveResponse): Promise<WorkMoveResponse> {
+    if (stamp !== undefined) await this.ports.store.remember(stamp, response);
+    return response;
+  }
+
+  /**
+   * Runs the checks made before a write. A refusal there is about the task as it stood a moment ago: when an identical request
+   * has committed since (a twin racing this one), the answer is the twin's, not the refusal.
+   */
+  private async orTwin<V>(
+    stamp: WriteStamp | undefined,
+    id: TaskId,
+    check: () => Promise<V>,
+  ): Promise<{ readonly value: V } | { readonly twin: WorkMoveResponse }> {
+    try {
+      return { value: await check() };
+    } catch (error) {
+      const twin = await this.answerOf(stamp);
+      if (twin === undefined) throw error;
+      return { twin: await this.repeated(id, twin.answer) };
+    }
+  }
+
+  /** The holds on a task, read from what was stored (`holds.ts`): its children's origin and the tasks its discovery fanned into. */
+  private async holdsOn(task: Task): Promise<Holds> {
+    if (task.work === undefined) return holdsOf(task, [], [], [], () => false);
+    const outcome = task.work.discovery?.outcome;
+    const fannedOut = outcome?.outcome === 'fanned-out' ? outcome.children : [];
+    const children = await this.ports.store.childrenOf([task.id]);
+    const fanned = fannedOut.length === 0 ? [] : await this.ports.store.many(fannedOut);
+    // A task with no Work block is finished where the board's ordinary rule says: the lane it sits in is a closed one.
+    const old = [...children, ...fanned].filter(each => each.work === undefined);
+    const laneSets = new Map<BoardProjectId, LaneSet>();
+    for (const project of new Set(old.map(each => each.projectId))) {
+      const laneSet = await this.ports.lanes.laneSet(project);
+      if (laneSet !== null) laneSets.set(project, laneSet);
+    }
+    return holdsOf(task, children, fannedOut, fanned, each => taskCategory(each, laneSets) === 'closed');
   }
 
   /** The parent with a wait on `on` (done before it is), unless it already has one. */
@@ -309,8 +381,8 @@ export class WorkService {
         `${dropped.map(child => `&${child}`).join(', ')} ${dropped.length === 1 ? 'is' : 'are'} dropped and would never finish: fan out into live tasks`,
       );
     const fresh = outcome.children.filter(child => !dependsOn(task, child));
-    const around = await this.ports.store.neighbourhood(task.id);
-    const index = new BoardIndex(around, this.requireMachine());
+    // The whole open board and every task the new edges reach: a cycle through tasks far from this one is found too.
+    const index = await workingIndex(this.ports.store, this.requireMachine(), task.id, fresh);
     for (const child of fresh) {
       const cycle = dependencyCycle(index, task.id, { id: child });
       if (cycle !== null) throw new BoardError('invalid', `waiting on &${child} would close a loop: ${cycle}`);

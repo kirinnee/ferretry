@@ -65,7 +65,13 @@ import type {
   WatcherClock,
   WorkingCopies,
 } from './ports.ts';
-import { parseRepositoryAnswer, pollArguments, type RepositoryAnswer, type RepositoryPoll } from './query.ts';
+import {
+  MAX_PRS_PER_QUERY,
+  parseRepositoryAnswer,
+  pollArguments,
+  type RepositoryAnswer,
+  type RepositoryPoll,
+} from './query.ts';
 import { compareArguments, MAX_COMPARES_PER_PR, releaseCandidates, releasedIn, tagContains } from './releases.ts';
 import { createdPrUrls, TRANSCRIPT_EVENTS_SCANNED } from './transcript.ts';
 import { type ProjectRemote, readProjectRemotes, type UnfiledRefiler } from './unfiled.ts';
@@ -135,6 +141,8 @@ export class GitHubWatcher {
   private readonly due = new Map<string, number>();
   /** PRs (`owner/name#n`, case-folded) already asked about once while their state was unknown. */
   private readonly looked = new Set<string>();
+  /** Per repository, how far round its PRs the polls have gone (see {@link window}): what a poll that cannot ask about all of them resumes from. */
+  private readonly offset = new Map<string, number>();
   /** Release tags already known NOT to contain a merge, keyed `repo#sha`: each pair is compared once. */
   private readonly notIn = new Map<string, Set<string>>();
   /** The keys warned about, so each problem is reported once until it clears. */
@@ -329,12 +337,30 @@ export class GitHubWatcher {
       for (const candidate of candidates.get(task.id)?.branches ?? [])
         entry(candidate.repo).branches.add(candidate.branch);
     }
+    for (const key of this.offset.keys()) if (!polls.has(key)) this.offset.delete(key);
     return new Map(
       [...polls].map(([key, poll]) => [
         key,
-        { repo: poll.repo, numbers: [...poll.numbers], branches: [...poll.branches], releases: poll.releases },
+        {
+          repo: poll.repo,
+          numbers: this.window(key, [...poll.numbers]),
+          branches: [...poll.branches],
+          releases: poll.releases,
+        },
       ]),
     );
+  }
+
+  /**
+   * The PRs one query asks about: all of them while they fit, else the next {@link MAX_PRS_PER_QUERY} in number order from
+   * where the last poll of this repository stopped, round and round — so an open PR or a pending merge behind fifty others is
+   * asked after at most a few polls, never starved by PRs that need asking about less (a released PR of a Work task).
+   */
+  private window(key: string, numbers: readonly number[]): readonly number[] {
+    if (numbers.length <= MAX_PRS_PER_QUERY) return numbers;
+    const sorted = numbers.toSorted((left, right) => left - right);
+    const start = (this.offset.get(key) ?? 0) % sorted.length;
+    return [...sorted, ...sorted].slice(start, start + MAX_PRS_PER_QUERY);
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -395,6 +421,7 @@ export class GitHubWatcher {
         continue;
       }
       this.warned.delete(`repo:${key}`);
+      this.offset.set(key, (this.offset.get(key) ?? 0) + poll.numbers.length);
       answers.set(key, answer);
       const open = [...answer.prs.values(), ...[...answer.branches.values()].flat()].some(
         pr => pr.observation.state === 'open',

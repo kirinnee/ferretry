@@ -100,9 +100,23 @@ describe('fy task triage and fy task stage', () => {
     should((await shown(child)).work).containEql({ kind: 'act', stage: 'triage' });
     should((await shown(id)).dependsOn.map(each => each.task.id)).eql([child]);
 
-    expect((await daemon.fy('owner', ['task', 'stage', id, 'spec'])).code).toBe(0);
-    const blocked = await daemon.fy('owner', ['task', 'stage', id, 'work']);
-    should(blocked.code).equal(1);
-    should(blocked.err).match(/cannot start work while it waits on &F\d+.*\(blocked-by\)/u);
+    // The emergency does not leave triage while its mitigation is open, even though a dependency edge exists.
+    const early = await daemon.fy('owner', ['task', 'stage', id, 'spec']);
+    should(early.code).equal(1);
+    should(early.err).match(/does not leave triage until its mitigation .*\(blocked-by\)/u);
+    should((await shown(id)).work?.stage).equal('triage');
+
+    // Finish the mitigation (an act: triage, spec, work, done), then the parent moves on.
+    expect((await daemon.fy('owner', ['task', 'triage', child, ...FLAGS])).code).toBe(0);
+    for (const stage of ['spec', 'work', 'done']) {
+      const moved = await daemon.fy('owner', ['task', 'stage', child, stage, '--reason', `to ${stage}`]);
+      expect(moved.code, moved.err).toBe(0);
+    }
+    should((await shown(child)).work).containEql({ kind: 'act', stage: 'done' });
+    for (const stage of ['spec', 'work']) {
+      const moved = await daemon.fy('owner', ['task', 'stage', id, stage]);
+      expect(moved.code, moved.err).toBe(0);
+    }
+    should((await shown(id)).work?.stage).equal('work');
   });
 });

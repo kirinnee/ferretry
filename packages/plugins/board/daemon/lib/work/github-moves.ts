@@ -28,10 +28,17 @@ const BUILT_CHECK = 'Built check';
 export const asksMergedGreen = (markdown: string | undefined): boolean =>
   markdown !== undefined && sectionText(markdown, BUILT_CHECK)?.toLowerCase() === MERGED_GREEN;
 
-/** Every PR the task still has (a PR closed without merging is let go) is merged with its checks passing, and there is one. */
+/**
+ * Every PR the task still has (a PR closed without merging is let go) is merged with its checks passing ON ITS HEAD, and there
+ * is one. Green is read only with the head commit it was read for (`checksRevision`): a link that carries none (an older
+ * one, or a rollup of another commit) is not green.
+ */
 const mergedGreen = (task: Task): boolean => {
   const open = task.links.prs.filter(pr => pr.state !== 'closed');
-  return open.length > 0 && open.every(pr => pr.state === 'merged' && pr.checks === 'passing');
+  return (
+    open.length > 0 &&
+    open.every(pr => pr.state === 'merged' && pr.checks === 'passing' && pr.checksRevision !== undefined)
+  );
 };
 
 /**

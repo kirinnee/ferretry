@@ -1,0 +1,58 @@
+/**
+ * WHAT HOLDS A WORK TASK BACK, READ FROM RECORDED FACTS (Work wiring E2). A hold is never a dependency edge: an edge is
+ * something a person can delete (`undepend`) and something the build rule can free (a `make` blocker is "shipped" once it is
+ * built, not once it is done). The three holds a triage or a discovery makes are read from what was STORED when they were
+ * made, so none of them can be released by editing the edges:
+ *
+ * - **mitigation**: a child whose `work.origin` is `mitigation of <this task>`. The task leaves triage only when it is done.
+ * - **scoping**: a child whose `work.origin` is `scoping of <this task>`. The task reaches spec only when it is done.
+ * - **fan-out**: the task ids stored in the discovery's `fanned-out` outcome. Discovery ends (clear or inconclusive) only
+ *   when every one of them is done.
+ *
+ * A child that ended without being done (dropped, failed, superseded) no longer holds anything: its work will never finish,
+ * and the task it held must not wait for ever.
+ */
+import { endedUnbuilt, type Task, type TaskId, type TaskRef } from '../../../contract/index.ts';
+
+/** The tasks still holding a task back, by what holds them. Each list is empty when nothing of that kind is unfinished. */
+export interface Holds {
+  readonly mitigation: readonly TaskRef[];
+  readonly scoping: readonly TaskRef[];
+  readonly fanned: readonly TaskRef[];
+}
+
+export const NO_HOLDS: Holds = { mitigation: [], scoping: [], fanned: [] };
+
+/**
+ * Whether a child no longer holds its parent: it is done, or it ended without being done. A Work child is done at stage
+ * `done` (a `make` child at `built` is NOT done); a child with no Work block is done where the board's ordinary rule says
+ * (`closed`: the caller's answer from the lane it sits in).
+ */
+export const childFinished = (child: Task, closedByLane: boolean): boolean =>
+  child.dropped !== null ||
+  endedUnbuilt(child) ||
+  (child.work === undefined ? closedByLane : child.work.stage === 'done');
+
+/**
+ * The holds on `task`, from its children (those whose recorded origin names it) and from the tasks its discovery fanned out
+ * into. `closed` says, for a child with no Work block, whether its lane is a closed one.
+ */
+export const holdsOf = (
+  task: Pick<Task, 'id'>,
+  children: readonly Task[],
+  fannedOut: readonly TaskId[],
+  fanned: readonly Task[],
+  closed: (child: Task) => boolean,
+): Holds => {
+  const unfinished = (candidates: readonly Task[]): readonly TaskRef[] =>
+    candidates.filter(child => !childFinished(child, closed(child))).map(child => ({ id: child.id }));
+  const made = (purpose: 'mitigation' | 'scoping') =>
+    children.filter(child => child.work?.origin?.kind === purpose && child.work.origin.of === task.id);
+  const known = new Set(fanned.map(child => child.id));
+  return {
+    mitigation: unfinished(made('mitigation')),
+    scoping: unfinished(made('scoping')),
+    // A task the discovery names that cannot be read still holds it: nothing says it finished.
+    fanned: [...unfinished(fanned), ...fannedOut.filter(id => !known.has(id)).map(id => ({ id }))],
+  };
+};

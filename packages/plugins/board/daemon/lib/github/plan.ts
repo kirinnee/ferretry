@@ -69,11 +69,11 @@ export const needsPoll = (pr: PrLink): boolean =>
 
 /**
  * Whether the watcher asks GitHub about this PR of this task: what {@link needsPoll} says, and also every merged PR of a Work
- * task at `work`, whose build waits on the checks turning green even after a release was seen. It is asked until the task
+ * `make` task at `work`, whose build waits on the checks turning green even after a release was seen. It is asked until the task
  * leaves `work`.
  */
 export const needsPollFor = (task: Task, pr: PrLink): boolean =>
-  needsPoll(pr) || (pr.state === 'merged' && task.work?.stage === 'work');
+  needsPoll(pr) || (pr.state === 'merged' && task.work?.kind === 'make' && task.work.stage === 'work');
 
 /** The tasks the watcher may still write: not dropped, and not in a closed lane. */
 export const isWatched = (task: Task, laneSets: LaneSets): boolean =>

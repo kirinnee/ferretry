@@ -470,6 +470,14 @@ export class MemoryBoardStore implements BoardStore {
     return { answer: seen.answer };
   }
 
+  async remember(stamp: WriteStamp, response: unknown): Promise<void> {
+    const key = `${stamp.caller}/${stamp.requestId}`;
+    const seen = this.requests.get(key);
+    if (seen === undefined) return;
+    const answer = typeof seen.answer === 'object' && seen.answer !== null ? seen.answer : {};
+    this.requests.set(key, { ...seen, answer: { ...answer, response } });
+  }
+
   async requested(caller: string, requestId: string): Promise<boolean> {
     return this.requests.has(`${caller}/${requestId}`);
   }

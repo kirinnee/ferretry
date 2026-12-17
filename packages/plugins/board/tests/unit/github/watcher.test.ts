@@ -9,6 +9,7 @@ import {
   type GitHubWatcherPorts,
   ghSignedOutWarning,
   MAX_COMPARES_PER_TICK,
+  MAX_PRS_PER_QUERY,
   POLL_IDLE_MS,
   POLL_OPEN_MS,
   UnfiledRefiler,
@@ -1124,5 +1125,67 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
     should(report.written).not.containEql('F2');
     should(subject.stored().work?.stage).equal('work');
     should(subject.stored('F2').work?.stage).equal('spec');
+  });
+});
+
+describe('GitHubWatcher: more PRs than one query asks about (G9)', () => {
+  const merged = (number: number): PrLink =>
+    link(number, {
+      state: 'merged',
+      checks: 'passing',
+      mergedAt: '2026-10-30T09:00:00Z',
+      mergeSha: SHA,
+      releasedIn: RELEASE,
+      polledAt: NOW,
+      createdAt: '2026-10-30T08:00:00Z',
+    });
+  const asked = (args: readonly string[]): number[] =>
+    [...(field(args, 'query') ?? '').matchAll(/: pullRequest\(number: (\d+)\)/gu)].map(each => Number(each[1]));
+
+  it('should reach an open PR behind fifty released PRs of Work tasks at work within a few polls, and every one of them', async () => {
+    // Arrange: 50 merged and released PRs of make tasks at work (each polled until the task leaves work), then one open PR
+    const cards = [
+      ...Array.from({ length: MAX_PRS_PER_QUERY }, (_, index) =>
+        withLinks([merged(index + 1)], {
+          id: `F${String(index + 100)}`,
+          laneId: 'doing',
+          work: { kind: 'make', stage: 'work', triage: triage() },
+        }),
+      ),
+      withLinks([link(MAX_PRS_PER_QUERY + 1, { state: 'open', polledAt: NOW })], { id: 'F1' }),
+    ];
+    const seen: number[][] = [];
+    const subject = rig({
+      cards,
+      gh: new FakeGh((repo, args) => {
+        seen.push(asked(args));
+        return repoAnswer({ prs: {}, releases: [] })(repo);
+      }),
+    });
+
+    // Act
+    for (let tick = 0; tick < 3; tick++) {
+      subject.clock.ms += POLL_IDLE_MS * 2;
+      await subject.watcher.tick();
+    }
+
+    // Assert: each query is bounded, PR 51 was asked in the first three, and so was every other one
+    should(seen.every(numbers => numbers.length <= MAX_PRS_PER_QUERY)).equal(true);
+    should(seen.flat()).containEql(MAX_PRS_PER_QUERY + 1);
+    should(new Set(seen.flat()).size).equal(MAX_PRS_PER_QUERY + 1);
+  });
+
+  it('should ask a find-out task’s merged and released PR no more: only a make task at work waits on its checks', async () => {
+    // Arrange
+    const subject = rig({
+      cards: [withLinks([merged(7)], { laneId: 'doing', work: { kind: 'find-out', stage: 'work', triage: triage() } })],
+      gh: new FakeGh(repoAnswer({ prs: {}, releases: [] })),
+    });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(report.polled).be.empty();
   });
 });

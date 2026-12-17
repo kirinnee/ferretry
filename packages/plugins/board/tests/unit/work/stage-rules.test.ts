@@ -8,6 +8,7 @@ import {
   type WorkDiscoveryRecord,
 } from '../../../contract/index.ts';
 import type { Waiting } from '../../../daemon/lib/work/dependencies.ts';
+import { type Holds, NO_HOLDS } from '../../../daemon/lib/work/holds.ts';
 import {
   childTitle,
   recordedDiscovery,
@@ -44,9 +45,12 @@ const staged = (
   stage: CardStage,
   extra: { discovery?: WorkDiscoveryRecord; reason?: string } = {},
   waiting: readonly Waiting[] = [],
-) => stagedWork(task, { stage, ...extra }, NOW, waiting);
+  holds: Holds = NO_HOLDS,
+) => stagedWork(task, { stage, ...extra }, NOW, waiting, holds);
 
-const waitingOn = (id: string, mitigation = false): Waiting => ({ ref: { id }, mitigation });
+const waitingOn = (id: string): Waiting => ({ ref: { id } });
+const holding = (holds: Partial<Holds>): Holds => ({ ...NO_HOLDS, ...holds });
+const refs = (...ids: string[]) => ids.map(id => ({ id }));
 
 describe('triagedWork', () => {
   it('should give a task with no work block its first one: kind, stage triage, the record and the tracked list', () => {
@@ -339,11 +343,15 @@ describe('stagedWork: the moves go through part A', () => {
     const stays = staged(task, 'discovery', { discovery: fanned });
     const fannedTask = { ...task, work: stays.ok ? stays.value.work : task.work };
     const refused = staged(fannedTask, 'spec');
-    const heldClear = staged(fannedTask, 'discovery', { discovery: clear }, [waitingOn('F3')]);
-    const heldInconclusive = staged(fannedTask, 'discovery', { discovery: inconclusive }, [
-      waitingOn('F2'),
-      waitingOn('F3'),
-    ]);
+    // The hold is the stored fan-out's own unfinished children, whatever the dependency edges say (an edge deleted, a child built)
+    const heldClear = staged(fannedTask, 'discovery', { discovery: clear }, [], holding({ fanned: refs('F3') }));
+    const heldInconclusive = staged(
+      fannedTask,
+      'discovery',
+      { discovery: inconclusive },
+      [],
+      holding({ fanned: refs('F2', 'F3') }),
+    );
     const unrelated = staged(fannedTask, 'discovery', { discovery: clear }, [waitingOn('F9')]);
     const cleared = staged(fannedTask, 'discovery', { discovery: clear });
 
@@ -384,12 +392,12 @@ describe('stagedWork: the moves go through part A', () => {
     // Arrange
     const clear = triaged(triage({ emergency: true }), 'triage');
     const some = triaged(partly({ emergency: true }), 'triage');
-    const waiting = [waitingOn('F2', true)];
+    const held = holding({ mitigation: refs('F2') });
 
-    // Act
-    const spec = staged(clear, 'spec', {}, waiting);
-    const discovery = staged(some, 'discovery', {}, waiting);
-    const parked = staged(clear, 'parked', {}, waiting);
+    // Act: the hold is the mitigation child's stored origin, so it holds with NO dependency edge at all
+    const spec = staged(clear, 'spec', {}, [], held);
+    const discovery = staged(some, 'discovery', {}, [], held);
+    const parked = staged(clear, 'parked', {}, [], held);
     const done = staged(clear, 'spec', {}, [waitingOn('F2')]);
 
     // Assert
@@ -399,6 +407,78 @@ describe('stagedWork: the moves go through part A', () => {
     should(parked.ok).equal(true);
     should(done.ok).equal(true);
     should(staged(clear, 'spec').ok).equal(true);
+  });
+
+  it('should not let a vague task reach spec, or clear its discovery, while its scoping child is open (G5)', () => {
+    // Arrange: a vague task in discovery with a blocking unknown
+    const task = triaged(
+      triage({
+        clarity: clarity({ doneCheckable: false, noBlockingUnknowns: false }, true),
+        assumptions: [{ text: 'Goal is unknown', blocking: true }],
+        discovery: ['scoping'],
+      }),
+      'discovery',
+    );
+    const clear: WorkDiscoveryRecord = { outcome: { outcome: 'clear' }, settle: ['Goal is unknown'], add: [] };
+    const open = holding({ scoping: refs('F2') });
+
+    // Act
+    const cleared = staged(task, 'discovery', { discovery: clear }, [], open);
+    const spec = staged(task, 'spec', { discovery: clear }, [], open);
+    const after = staged(task, 'spec', { discovery: clear });
+    // the discovery was already recorded clear: the move to spec is still held by the scoping
+    const recordedClear = staged(task, 'discovery', { discovery: clear });
+    const onRecord = { ...task, work: recordedClear.ok ? recordedClear.value.work : task.work } as Task;
+    const stillHeld = staged(onRecord, 'spec', {}, [], open);
+    const released = staged(onRecord, 'spec');
+
+    // Assert
+    should(!cleared.ok && cleared.error.code).equal('blocked-by');
+    should(!cleared.ok && cleared.error.message).containEql('scoping &F2');
+    should(!spec.ok && spec.error.code).equal('blocked-by');
+    should(after.ok).equal(true);
+    should(!stillHeld.ok && stillHeld.error.code).equal('blocked-by');
+    should(!stillHeld.ok && stillHeld.error.message).containEql('reach spec until its scoping &F2');
+    should(released.ok).equal(true);
+  });
+
+  it('should keep the kind a route gave a task through its own triage, whatever the record says (G4)', () => {
+    // Arrange
+    const mitigation = workTask({ kind: 'act', stage: 'triage', origin: { kind: 'mitigation', of: 'F1' } });
+    const scoping = workTask({ kind: 'find-out', stage: 'triage', origin: { kind: 'scoping', of: 'F1' } });
+
+    // Act
+    const act = triagedWork(mitigation, triage({ kind: 'make' }), FREE);
+    const findOut = triagedWork(scoping, triage({ kind: 'make' }), FREE);
+    const own = triagedWork(boardTask(), triage({ kind: 'make' }), FREE);
+
+    // Assert
+    should(act.ok && [act.value.work.kind, act.value.work.triage?.kind]).deepEqual(['act', 'act']);
+    should(findOut.ok && [findOut.value.work.kind, findOut.value.work.triage?.kind]).deepEqual([
+      'find-out',
+      'find-out',
+    ]);
+    should(own.ok && own.value.work.kind).equal('make');
+  });
+
+  it('should refuse a tracked entry that disagrees with triage about whether it blocks, in either direction (G6)', () => {
+    // Arrange
+    const mark = (blocking: boolean, raised: boolean): Task =>
+      triaged(triage({ assumptions: [{ text: 'a', blocking: raised }], discovery: ['investigation'] }), 'discovery', {
+        discovery: { outcome: null, assumptions: [{ text: 'a', blocking, status: 'open' }] },
+      });
+
+    // Act
+    const hidden = staged(mark(false, true), 'parked');
+    const invented = staged(mark(true, false), 'parked');
+    const agreed = staged(mark(true, true), 'parked');
+
+    // Assert
+    should(!hidden.ok && hidden.error.message).containEql(
+      'tracks "a" as not blocking but triage raised it as blocking',
+    );
+    should(!invented.ok && invented.error.message).containEql('tracks "a" as blocking but triage raised it as not');
+    should(agreed.ok).equal(true);
   });
 
   it('should refuse to start the work, or leave it, while a dependency is open, with the one rule for every stage move', () => {

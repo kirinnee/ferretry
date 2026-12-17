@@ -9,7 +9,7 @@ import {
   type RepositoryPoll,
   versionOfTag,
 } from '../../../daemon/lib/github/index.ts';
-import { answer, prNode, prUrl, REPO, SHA } from './support.ts';
+import { answer, HEAD_SHA, prNode, prUrl, REPO, SHA } from './support.ts';
 
 const poll = (overrides: Partial<RepositoryPoll> = {}): RepositoryPoll => ({
   repo: REPO,
@@ -105,6 +105,8 @@ describe('parseRepositoryAnswer', () => {
       state: 'open',
       draft: false,
       checks: 'passing',
+      checksSha: HEAD_SHA,
+      headSha: HEAD_SHA,
       createdAt: '2026-10-30T08:00:00Z',
       mergedAt: null,
       mergeSha: null,
@@ -122,6 +124,25 @@ describe('parseRepositoryAnswer', () => {
     should(parsed?.prs.get(3)?.observation).match({ state: 'closed', draft: true, checks: 'failing' });
     should(parsed?.prs.get(3)?.headRefName).equal('feat/pr-3');
     should(parsed?.releases).be.null();
+  });
+
+  it('should count a green only when the rollup is of the PR head: another commit, no commit, or no head reads as pending (G8)', () => {
+    const other = 'd'.repeat(40);
+    const read = (options: Parameters<typeof prNode>[1]) =>
+      parseRepositoryAnswer(
+        answer({ prs: { 1: prNode(1, { rollup: 'SUCCESS', ...options }) } }),
+        poll({ numbers: [1] }),
+      )?.prs.get(1)?.observation;
+
+    // Assert
+    should(read({})).match({ checks: 'passing', checksSha: HEAD_SHA });
+    should(read({ rollupOid: other })).match({ checks: 'pending', headSha: HEAD_SHA });
+    should(read({ rollupOid: other })?.checksSha).be.undefined();
+    should(read({ rollupOid: null })).match({ checks: 'pending' });
+    should(read({ headOid: null })).match({ checks: 'pending' });
+    should(read({ headOid: null })?.headSha).be.undefined();
+    // a red or pending rollup is read as it is, whatever commit it is of
+    should(read({ rollup: 'FAILURE', rollupOid: other })).match({ checks: 'failing' });
   });
 
   it('should leave unobserved a PR that is missing, malformed, from another repository, or a merge it cannot name', () => {

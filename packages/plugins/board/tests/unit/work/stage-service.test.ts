@@ -1,6 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type Task, type TaskId, type TriageRecord, type WorkStageRequest } from '../../../contract/index.ts';
+import {
+  type Task,
+  type TaskId,
+  type TriageRecord,
+  type WorkBlock,
+  type WorkStageRequest,
+} from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
 import { boardTask, DIRECTORY, FakeLanes, NOW } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
@@ -138,7 +144,7 @@ describe('WorkService.triage', () => {
     const child = stored(world, F2);
     should(answer.route).equal('scoping-with-owner');
     should(child.title).equal('Scope: Make it nicer');
-    should(child.work).deepEqual({ kind: 'find-out', stage: 'triage' });
+    should(child.work).deepEqual({ kind: 'find-out', stage: 'triage', origin: { kind: 'scoping', of: 'F1' } });
     should(child.brief).containEql('Inquiry: scoping');
     should(child.owner).equal('lead');
     should(stored(world, F1).dependsOn.map(each => each.task.id)).deepEqual(['F2']);
@@ -832,5 +838,297 @@ describe('WorkService: a task that changes under a write, and a request that rac
     // Assert
     should(answer.route).equal(undefined);
     should(answer.card.work?.stage).equal('spec');
+  });
+});
+
+describe('WorkService: a hold is a recorded fact, never a dependency edge', () => {
+  const discovering = (): Task =>
+    boardTask({
+      work: {
+        kind: 'make',
+        stage: 'discovery',
+        triage: partly,
+        discovery: { outcome: null, assumptions: [{ text: 'the queue is the cause', blocking: true, status: 'open' }] },
+      },
+    });
+  const fanOut = (children: string[]): WorkStageRequest => ({
+    stage: 'discovery',
+    discovery: { outcome: { outcome: 'fanned-out', children }, settle: [], add: [] },
+  });
+  const clear: WorkStageRequest = {
+    stage: 'discovery',
+    discovery: { outcome: { outcome: 'clear' }, settle: ['the queue is the cause'], add: [] },
+  };
+  const child = (id: string, work: Parameters<typeof workTask>[0], overrides: Partial<Task> = {}): Task =>
+    workTask(work, { id: id as TaskId, parent: { id: F1 }, ...overrides });
+
+  it('should keep a fanned-out discovery open while a make child is only BUILT, and when the edge to it is deleted (G2)', async () => {
+    // Arrange: F2 is built, not done; the fan-out waits on it through the stored children and an edge
+    const world = workWorld([
+      discovering(),
+      child('F2', { kind: 'make', stage: 'built', milestones: { builtAt: NOW } }),
+    ]);
+    await world.work.move(F1, fanOut(['F2']), OWNER);
+
+    // Act: built does not release it
+    const built = await refusal(world.work.move(F1, clear, OWNER));
+    // and neither does deleting the edge
+    world.store.cards.set(F1, { ...stored(world, F1), dependsOn: [] });
+    const undepended = await refusal(world.work.move(F1, clear, OWNER));
+    world.store.cards.set('F2' as TaskId, child('F2', { kind: 'make', stage: 'done', milestones: { builtAt: NOW } }));
+    const done = await world.work.move(F1, clear, OWNER);
+
+    // Assert
+    should(built.code).equal('blocked-by');
+    should(built.message).containEql('&F2');
+    should(undepended.code).equal('blocked-by');
+    should(done.card.work?.discovery?.outcome).deepEqual({ outcome: 'clear' });
+  });
+
+  it('should let a fan-out end once its child ended without being done (dropped)', async () => {
+    // Arrange
+    const world = workWorld([discovering(), child('F2', { kind: 'act', stage: 'triage' })]);
+    await world.work.move(F1, fanOut(['F2']), OWNER);
+    world.store.cards.set('F2' as TaskId, child('F2', { kind: 'act', stage: 'dropped' }));
+
+    // Act
+    const ended = await world.work.move(F1, clear, OWNER);
+
+    // Assert
+    should(ended.card.work?.discovery?.outcome).deepEqual({ outcome: 'clear' });
+  });
+
+  it('should read a fan-out child with no work block as done once its lane is a closed one', async () => {
+    // Arrange: F2 is an old task (no work block) in the closed lane
+    const world = workWorld([discovering(), boardTask({ id: 'F2', parent: { id: F1 } })]);
+    await world.work.move(F1, fanOut(['F2']), OWNER);
+    const open = await refusal(world.work.move(F1, clear, OWNER));
+    world.store.cards.set('F2' as TaskId, boardTask({ id: 'F2', parent: { id: F1 }, laneId: 'closed' }));
+
+    // Act
+    const closed = await world.work.move(F1, clear, OWNER);
+
+    // Assert
+    should(open.code).equal('blocked-by');
+    should(closed.card.work?.discovery?.outcome).deepEqual({ outcome: 'clear' });
+  });
+
+  it('should refuse a fan-out that closes a loop through tasks far from it, and write nothing (G3)', async () => {
+    // Arrange: F3 waits on F4, F4 waits on F1; both are top-level, so F1 -> F2 -> F3 -> F4 -> F1 would be four tasks round
+    const wait = (on: string) => [{ task: { id: on }, until: 'shipped' as const }];
+    const world = workWorld([
+      discovering(),
+      child('F2', { kind: 'make', stage: 'work' }, { dependsOn: wait('F3') }),
+      boardTask({ id: 'F3', dependsOn: wait('F4') }),
+      boardTask({ id: 'F4', dependsOn: wait('F1') }),
+    ]);
+
+    // Act
+    const error = await refusal(world.work.move(F1, fanOut(['F2']), OWNER));
+
+    // Assert
+    should(error.message).containEql('close a loop');
+    should(stored(world, F1).dependsOn).deepEqual([]);
+    should(stored(world, F1).work?.discovery?.outcome).equal(null);
+  });
+
+  it('should take the board dependency section for a fan-out, and only for a fan-out', async () => {
+    // Arrange
+    const world = workWorld([discovering(), child('F2', { kind: 'act', stage: 'triage' })]);
+    const sections: string[] = [];
+    const run = world.ports.serial.run.bind(world.ports.serial);
+    world.ports.serial.run = (async (key: string, work: () => Promise<unknown>) => {
+      sections.push(key);
+      return await run(key, work);
+    }) as typeof world.ports.serial.run;
+
+    // Act
+    await world.work.move(F1, { stage: 'parked' }, OWNER);
+    const plain = [...sections];
+    sections.length = 0;
+    world.store.cards.set(F1, discovering());
+    await world.work.move(F1, fanOut(['F2']), OWNER);
+
+    // Assert
+    should(plain).not.containEql('board:dependencies');
+    should(sections).containEql('board:dependencies');
+  });
+
+  it('should make the mitigation an act whatever its triage says, and hold the parent on it without any edge (G4)', async () => {
+    // Arrange
+    const world = workWorld([boardTask({ title: 'Login is down' })]);
+    await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
+
+    // Act: the child is triaged as a make; the edge is deleted; the child is moved as far as an act goes
+    await world.work.triage(F2, { triage: triage({ kind: 'make' }) }, LEAD);
+    world.store.cards.set(F1, { ...stored(world, F1), dependsOn: [] });
+    const heldOnOrigin = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
+    await world.work.move(F2, { stage: 'spec' }, LEAD);
+    await world.work.move(F2, { stage: 'work' }, LEAD);
+    const asBuilt = await refusal(world.work.move(F2, { stage: 'built' }, LEAD));
+    world.store.cards.set(F2, {
+      ...stored(world, F2),
+      work: { ...(stored(world, F2).work as WorkBlock), stage: 'done' },
+    });
+    const released = await world.work.move(F1, { stage: 'spec' }, LEAD);
+
+    // Assert
+    should(stored(world, F2).work?.kind).equal('act');
+    should(stored(world, F2).work?.triage?.kind).equal('act');
+    should(stored(world, F2).history.find(event => event.type === 'triaged')).containEql({ kind: 'act' });
+    should(heldOnOrigin.code).equal('blocked-by');
+    should(heldOnOrigin.message).containEql('mitigation &F2');
+    should(asBuilt.message).containEql('milestones of a make task, not of act');
+    should(released.card.work?.stage).equal('spec');
+  });
+
+  it('should hold a vague task out of spec until its scoping child is done, edge or no edge (G5)', async () => {
+    // Arrange: the reviewer's case: a vague goal with a blocking assumption; triage makes the scoping child
+    const goal = triage({
+      clarity: clarity({ doneCheckable: false, noBlockingUnknowns: false }, true),
+      assumptions: [{ text: 'Goal is unknown', blocking: true }],
+      discovery: ['scoping'],
+    });
+    const settle: WorkStageRequest = {
+      stage: 'spec',
+      discovery: { outcome: { outcome: 'clear' }, settle: ['Goal is unknown'], add: [] },
+    };
+    const world = workWorld([boardTask({ title: 'Make it nicer' })]);
+    await world.work.triage(F1, { triage: goal }, LEAD);
+    await world.work.move(F1, { stage: 'discovery' }, LEAD);
+    world.store.cards.set(F1, { ...stored(world, F1), dependsOn: [] });
+
+    // Act
+    const cleared = await refusal(world.work.move(F1, settle, LEAD));
+    const recorded = await refusal(
+      world.work.move(F1, { stage: 'discovery', discovery: settle.discovery as never }, LEAD),
+    );
+    world.store.cards.set(F2, {
+      ...stored(world, F2),
+      work: { ...(stored(world, F2).work as WorkBlock), stage: 'done' },
+    });
+    const moved = await world.work.move(F1, settle, LEAD);
+
+    // Assert
+    should(cleared.code).equal('blocked-by');
+    should(cleared.message).containEql('scoping &F2');
+    should(recorded.code).equal('blocked-by');
+    should(moved.card.work?.stage).equal('spec');
+  });
+
+  it('should refuse a move on a tracked entry that disagrees with triage about whether it blocks (G6)', async () => {
+    // Arrange: triage says the unknown blocks, the tracked list says it does not
+    const world = workWorld([
+      boardTask({
+        work: {
+          kind: 'make',
+          stage: 'discovery',
+          triage: partly,
+          discovery: {
+            outcome: null,
+            assumptions: [{ text: 'the queue is the cause', blocking: false, status: 'open' }],
+          },
+        },
+      }),
+    ]);
+
+    // Act
+    const error = await refusal(world.work.move(F1, { stage: 'spec' }, OWNER));
+    const the = stored(world, F1);
+    world.store.cards.set(F1, {
+      ...the,
+      work: {
+        ...(the.work as WorkBlock),
+        triage: { ...partly, assumptions: [{ text: 'the queue is the cause', blocking: false }] },
+        discovery: { outcome: null, assumptions: [{ text: 'the queue is the cause', blocking: true, status: 'open' }] },
+      },
+    });
+    const other = await refusal(world.work.move(F1, { stage: 'parked' }, OWNER));
+
+    // Assert
+    should(error.message).containEql(
+      'tracks "the queue is the cause" as not blocking but triage raised it as blocking',
+    );
+    should(other.message).containEql('as blocking but triage raised it as not blocking');
+  });
+});
+
+describe('WorkService: a replay returns the stored response (G7)', () => {
+  it('should answer a stage replay with the stage it first answered, after a later move', async () => {
+    // Arrange
+    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }]);
+    const first = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
+    await world.work.move(F1, { stage: 'work' }, OWNER);
+
+    // Act
+    const again = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
+
+    // Assert
+    should(first.card.work?.stage).equal('spec');
+    should(again.card.work?.stage).equal('spec');
+    should(stored(world, F1).work?.stage).equal('work');
+  });
+
+  it('should answer a triage replay with the card as it was first answered', async () => {
+    // Arrange
+    const world = workWorld([boardTask({ title: 'Login is down' })]);
+    await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD, 'T');
+    const moved = { ...stored(world, F1), title: 'Changed later' };
+    world.store.cards.set(F1, moved);
+
+    // Act
+    const again = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD, 'T');
+
+    // Assert
+    should(again.card.title).equal('Login is down');
+    should(again.made).deepEqual([{ id: 'F2' }]);
+  });
+
+  it('should answer from the small stored answer when the response was never kept', async () => {
+    // Arrange: the request row holds the route and the made ids only
+    const world = workWorld([boardTask()]);
+    await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD, 'S');
+    world.store.remember = async () => undefined;
+    const real = world.store.replayed.bind(world.store);
+    world.store.replayed = async stamp => {
+      const seen = await real(stamp);
+      return seen === undefined ? undefined : { answer: { ...(seen.answer as object), response: undefined } };
+    };
+
+    // Act
+    const again = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD, 'S');
+
+    // Assert
+    should(again.route).equal('mitigate-first');
+    should(again.made).deepEqual([{ id: 'F2' }]);
+  });
+
+  it('should answer a twin that commits between the replay probe and the checks, not refuse it', async () => {
+    // Arrange: the first probe of the second call sees nothing, as if the twin had not committed yet
+    const world = workWorld([boardTask({ title: 'Login is down' })]);
+    const request = { triage: triage({ emergency: true }) };
+    const first = await world.work.triage(F1, request, LEAD, 'twin');
+    const real = world.store.replayed.bind(world.store);
+    let probes = 0;
+    world.store.replayed = async stamp => (probes++ === 0 ? undefined : await real(stamp));
+
+    // Act: without the second probe this is "work was made under it"
+    const again = await world.work.triage(F1, request, LEAD, 'twin');
+
+    // Assert
+    should(again.route).equal(first.route);
+    should(again.made).deepEqual(first.made);
+    should([...world.store.cards.keys()].toSorted()).deepEqual(['F1', 'F2']);
+  });
+
+  it('should still refuse when no twin answered', async () => {
+    // Arrange
+    const world = workWorld([boardTask()]);
+
+    // Act
+    const error = await refusal(world.work.triage(F1, { triage: triage() }, STRANGER, 'nobody'));
+
+    // Assert
+    should(error.code).equal('forbidden');
   });
 });

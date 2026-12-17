@@ -19,11 +19,9 @@ export interface DependencyPorts {
   readonly machineId: () => string | undefined;
 }
 
-/** One dependency still holding a task back, and whether it is the mitigation this very task's emergency made. */
+/** One dependency still holding a task back. (What a triage or a discovery holds a task for is `holds.ts`, never an edge.) */
 export interface Waiting {
   readonly ref: TaskRef;
-  /** The blocker is a task made to mitigate THIS task's emergency (its stored origin names this task). */
-  readonly mitigation: boolean;
 }
 
 /** The dependencies of `task` that are not done, in the order the task lists them. Empty (and nothing read) without any. */
@@ -41,8 +39,11 @@ export const waitingOn = async (task: Task, ports: DependencyPorts): Promise<rea
   const laneSets: LaneSets = new Map<BoardProjectId, LaneSet>(
     found.flatMap(([project, laneSet]) => (laneSet === null ? [] : [[project, laneSet] as const])),
   );
-  return blockedBy(task, index, laneSets).map(ref => {
-    const origin = index.get(ref)?.work?.origin;
-    return { ref, mitigation: origin?.kind === 'mitigation' && origin.of === task.id };
-  });
+  return blockedBy(task, index, laneSets).map(ref => ({ ref }));
 };
+
+/** {@link waitingOn} bound to its ports, for a writer that is handed only the task it holds (the GitHub move). */
+export const waitingBy =
+  (ports: DependencyPorts) =>
+  async (task: Task): Promise<readonly Waiting[]> =>
+    await waitingOn(task, ports);

@@ -97,7 +97,7 @@ import type {
   FerretNames,
   FerretParents,
 } from './ports.ts';
-import { waitingOn } from '../work/dependencies.ts';
+import { waitingBy } from '../work/dependencies.ts';
 import { githubMoved } from '../work/github-moves.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from './pr-cache.ts';
 import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
@@ -909,8 +909,11 @@ export class BoardService {
       async current => {
         const boardTask = this.requireCard(current, id);
         const context = await this.context(boardTask, caller);
-        const applied = await githubMoved(boardTask, applyPrUpdate(boardTask, update, context), context, held =>
-          waitingOn(held, this.ports),
+        const applied = await githubMoved(
+          boardTask,
+          applyPrUpdate(boardTask, update, context),
+          context,
+          waitingBy(this.ports),
         );
         const task = applied.task === null ? null : requireValidTask(applied.task);
         return { task, result: { ...applied, task } };

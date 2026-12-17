@@ -250,4 +250,65 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
     const stored = await store.get(made.id as never);
     expect(stored?.history.filter(event => event.type === 'triaged').length).toBe(1);
   });
+
+  test('a replay answers the response the first write gave, never the task as a later write left it (G7)', async () => {
+    const { host } = await boot();
+    const made = await makeTask(host);
+    await host.request('POST', `/v1/board/tasks/${made.id}/triage`, { body: { triage: CLEAR }, ...owner });
+    const headers = { ...as('owner'), 'x-fy-request-id': 'to-spec' };
+    const stage = (name: string, withHeaders = owner) =>
+      host.request('POST', `/v1/board/tasks/${made.id}/stage`, { body: { stage: name }, ...withHeaders });
+
+    const first = await stage('spec', { headers });
+    await stage('work');
+    const again = await stage('spec', { headers });
+
+    expect(first.json<Answer>().task.work?.stage).toBe('spec');
+    expect(again.json<Answer>().task.work?.stage).toBe('spec');
+    expect((await host.request('GET', `/v1/board/tasks/${made.id}`, owner)).json<Answer>().task.work?.stage).toBe(
+      'work',
+    );
+  });
+
+  test('a fan-out is held by the children it STORED: built, or an edge deleted, does not release it (G2, G3)', async () => {
+    const { host, store } = await boot();
+    const made = await makeTask(host);
+    const kid = await makeTask(host, { title: 'Add logging', parent: { id: made.id } });
+    const partly = {
+      ...CLEAR,
+      clarity: {
+        ...CLEAR.clarity,
+        answers: { ...CLEAR.clarity.answers, approachKnown: false, noBlockingUnknowns: false },
+      },
+      assumptions: [{ text: 'the queue is the cause', blocking: true }],
+      discovery: ['investigation'],
+    };
+    const post = (id: string, path: string, body: unknown) =>
+      host.request('POST', `/v1/board/tasks/${id}/${path}`, { body: body as never, ...owner });
+    await post(made.id, 'triage', { triage: partly });
+    await post(made.id, 'stage', { stage: 'discovery' });
+    await post(kid.id, 'triage', { triage: { ...CLEAR, kind: 'make' } });
+    await post(made.id, 'stage', {
+      stage: 'discovery',
+      discovery: { outcome: { outcome: 'fanned-out', children: [kid.id] } },
+    });
+    const clear = {
+      stage: 'discovery',
+      discovery: { outcome: { outcome: 'clear' }, settle: ['the queue is the cause'] },
+    };
+
+    // the child is built (not done), and the edge is deleted
+    for (const stage of ['spec', 'work', 'built']) expect((await post(kid.id, 'stage', { stage })).status).toBe(200);
+    const undepend = await host.request('POST', `/v1/board/tasks/${made.id}`, {
+      body: { action: 'undepend', task: { id: kid.id }, reason: 'not needed' } as never,
+      ...owner,
+    });
+    const held = await post(made.id, 'stage', clear);
+    expect(undepend.status).toBe(200);
+    expect(held.status).toBe(409);
+    expect((await store.get(made.id as never))?.work?.discovery?.outcome?.outcome).toBe('fanned-out');
+
+    expect((await post(kid.id, 'stage', { stage: 'done' })).status).toBe(200);
+    expect((await post(made.id, 'stage', clear)).status).toBe(200);
+  });
 });

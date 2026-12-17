@@ -35,6 +35,8 @@ const SPEC = [
   'none',
 ].join('\n');
 
+const HEAD = 'c'.repeat(40);
+
 const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
   url: 'https://github.com/o/r/pull/1',
   number: 1,
@@ -42,6 +44,7 @@ const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
   state: 'merged',
   draft: false,
   checks: 'passing',
+  checksRevision: HEAD,
   mergedAt: NOW,
   mergeSha: 'a'.repeat(40),
   releasedIn: null,
@@ -171,7 +174,7 @@ describe('githubMoved', () => {
 describe('githubMoved: what the task still waits on', () => {
   it('should leave the task at work while the shared dependency rule says it still waits on something, and move it once it does not', async () => {
     // Arrange
-    const waiting: readonly Waiting[] = [{ ref: { id: 'F2' }, mitigation: false }];
+    const waiting: readonly Waiting[] = [{ ref: { id: 'F2' } }];
 
     // Act
     const held = await moved(makeTask(), { task: null }, waiting);
@@ -188,6 +191,8 @@ describe('mayBeBuiltByMerge', () => {
     // Act / Assert
     should(mayBeBuiltByMerge(makeTask())).equal(true);
     should(mayBeBuiltByMerge(makeTask({}, [pr({ checks: 'pending' })]))).equal(false);
+    // green with no head commit it was read for (an older link, or a rollup of another commit) is not green
+    should(mayBeBuiltByMerge(makeTask({}, [pr({ checksRevision: undefined })]))).equal(false);
     should(mayBeBuiltByMerge(makeTask({ stage: 'spec' }))).equal(false);
     should(mayBeBuiltByMerge(makeTask({ kind: 'act' }))).equal(false);
     should(mayBeBuiltByMerge({ ...makeTask(), work: undefined } as Task)).equal(false);
@@ -203,6 +208,7 @@ describe('the watcher write', () => {
         state: 'merged' as const,
         draft: false,
         checks,
+        checksSha: HEAD,
         mergedAt: NOW,
         mergeSha: 'a'.repeat(40),
       },
@@ -227,6 +233,18 @@ describe('the watcher write', () => {
     should(task?.links.prs[0]?.state).equal('merged');
     should(task?.history.filter(event => event.type === 'staged').length).equal(1);
     should(again.task).equal(null);
+  });
+
+  it('should not build on a green that is not the head’s: the rollup of another commit, or none, is not evidence (G8)', async () => {
+    // Arrange: the same merge, green on a commit that is not the head (no `checksSha` is carried), then no PR head at all
+    const world = workWorld([open()]);
+    const notHead = { ...update('pending'), observed: [{ ...update('passing').observed[0]!, checksSha: undefined }] };
+
+    // Act
+    await world.board.recordPullRequests('F1' as TaskId, notHead);
+
+    // Assert
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
   });
 
   it('should leave the stage when the spec asks for more than a green merge, however green it is', async () => {

@@ -250,6 +250,14 @@ export const PrLinkSchema = z
       .string()
       .regex(/^[0-9a-f]{40}$/u)
       .optional(),
+    /**
+     * The commit `checks` was read for: set only when GitHub's rollup was of the PR's HEAD commit. A green that cannot name
+     * the head it belongs to (an older link, a rollup of another commit) is not evidence the head passed.
+     */
+    checksRevision: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/u)
+      .optional(),
   })
   .superRefine((value, context) => {
     const parts = prUrlParts(value.url);
