@@ -114,7 +114,12 @@ const RECORDS: readonly AcpRecord[] = [
 ];
 
 function fakeAcp(
-  options: { send?: AcpSendOutcome; session?: string | undefined; records?: readonly AcpRecord[] } = {},
+  options: {
+    send?: AcpSendOutcome;
+    session?: string | undefined;
+    records?: readonly AcpRecord[];
+    draft?: { block: number; text: string };
+  } = {},
 ) {
   const trusted: string[] = [];
   const environment: string[] = [];
@@ -132,6 +137,8 @@ function fakeAcp(
     async records(_ferret, limit) {
       return (options.records ?? RECORDS).slice(-limit);
     },
+    draft: ferret =>
+      options.draft === undefined ? undefined : { id: `${ferret}:${options.draft.block}`, text: options.draft.text },
   };
   return { api, trusted, environment, sent };
 }
@@ -671,6 +678,17 @@ for (const [key, mode, name, permissions] of [
       expect(harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: true });
       const refused = await fixture({ acp: { send: 'uncertain' } });
       expect(await (await refused.open(key)).harness.inject?.(spec.ferret, 'hello')).toBe('uncertain');
+      await f.host.stop();
+    });
+
+    test('the reply being written is the ACP runner’s draft, and nothing without a runner', async () => {
+      const f = await fixture({ acp: { draft: { block: 7, text: 'Half a rep' } } });
+      const { harness, spec } = await f.open(key);
+      const signal = new AbortController().signal;
+      expect(await harness.replyDraft?.(spec.ferret, signal)).toEqual({ id: 'f1:7', text: 'Half a rep' });
+      expect(await (await (await fixture()).open(key)).harness.replyDraft?.(spec.ferret, signal)).toBeUndefined();
+      const none = await fixture({ noAcp: true });
+      expect(await (await none.open(key)).harness.replyDraft?.(spec.ferret, signal)).toBeUndefined();
       await f.host.stop();
     });
 
