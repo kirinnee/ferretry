@@ -6,11 +6,17 @@
  * that is HELD says the old prompt is still in effect. Running ferrets are told a saved prompt; new ones read it at launch.
  */
 import { SettingGroup } from '@ferretry/app';
-import { Button } from '@ferretry/app/ui';
+import { Button, Textarea } from '@ferretry/app/ui';
 import { RotateCcw, Save } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { WritingDocument } from '../contract/index.ts';
 import { fetchWriting, putWriting, type WritingConnection, writingErrorMessage } from './api.ts';
+
+/** What waits, as one sentence: the daemon's fragments joined, with a full stop unless one is already there. */
+const sentenceOf = (parts: readonly string[]): string => {
+  const joined = parts.join('; ');
+  return /[.!?]$/u.test(joined) ? joined : `${joined}.`;
+};
 
 export function WritingSettings({ connection }: { readonly connection: WritingConnection }) {
   const [document, setDocument] = useState<WritingDocument | null>(null);
@@ -83,10 +89,11 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
             is Durian Markdown.{' '}
             {document?.isDefault === true ? 'This is the built-in prompt.' : 'This is your own prompt.'}
           </p>
-          <textarea
+          <Textarea
             aria-label="Writing prompt"
             rows={16}
-            className="min-h-[280px] w-full rounded-control border border-border bg-surface-2 p-2 font-mono text-meta"
+            // `!` because `.kt-input` sets its own min-height. The size is the shared input size: never under 16px on a phone.
+            className="!min-h-[280px]"
             disabled={document === null || saving}
             value={draft}
             onChange={event => {
@@ -119,9 +126,14 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
               </span>
             )}
           </div>
+          {error !== null && (
+            <p role="alert" className="m-0 text-meta text-err">
+              {error}
+            </p>
+          )}
           {document !== null && document.held.length > 0 && (
             <p role="status" className="m-0 text-meta text-warn">
-              An edit of writing.yaml is held until you confirm it in the Files panel: {document.held.join('; ')}
+              An edit of writing.yaml is held until you confirm it in the Files panel: {sentenceOf(document.held)}
               {held ? ' Your save is that edit, so the old prompt is still in effect.' : ''}
             </p>
           )}
@@ -150,12 +162,7 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
           )}
           {document !== null && document.problems.length > 0 && (
             <p role="alert" className="m-0 text-meta text-err">
-              writing.yaml has a problem, so the last good version is in use: {document.problems.join('; ')}
-            </p>
-          )}
-          {error !== null && (
-            <p role="alert" className="m-0 text-meta text-err">
-              {error}
+              writing.yaml has a problem, so the last good version is in use: {sentenceOf(document.problems)}
             </p>
           )}
         </li>

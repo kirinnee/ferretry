@@ -53,6 +53,8 @@ function daemon(over: Partial<WritingDocument> = {}): { state: Daemon; client: P
   return { state, client };
 }
 
+/** A secret reference, built apart so the linter does not read it as a template placeholder. */
+const SECRET_REF = ['$', '{secret:X}'].join('');
 const textOf = (root: ParentNode): string => (root as HTMLElement).textContent ?? '';
 const button = (root: ParentNode, label: string) =>
   must(
@@ -175,14 +177,14 @@ describe('Settings › Writing', () => {
     const { state, client } = daemon({ text: 'Old words.', isDefault: false });
     const { view, editor } = await open(client);
     await waitFor(() => editor.value === 'Old words.', 'the prompt to load');
-    await type(editor, 'New with ${secret:X}.');
+    await type(editor, `New with ${SECRET_REF}.`);
     state.putAnswer = { text: 'Old words.', held: ['adds a secret reference'], inEffect: false };
     await click(button(view.container, 'Save'));
     await waitFor(() => textOf(view.container).includes('is held until you confirm it'), 'the held notice');
     expect(textOf(view.container)).toContain('old prompt is still in effect');
     expect(textOf(view.container)).toContain('adds a secret reference');
     expect(textOf(view.container)).not.toContain('Saved.');
-    expect(editor.value).toBe('New with ${secret:X}.');
+    expect(editor.value).toBe(`New with ${SECRET_REF}.`);
     await view.unmount();
   });
 
@@ -209,6 +211,50 @@ describe('Settings › Writing', () => {
     await click(button(view.container, 'Save'));
     await waitFor(() => textOf(view.container).includes('Saved.'), 'Saved');
     expect(textOf(view.container)).not.toContain('Your save is that edit');
+    await view.unmount();
+  });
+
+  test('the editor is the shared input (.kt-input), not a hand-styled box', async () => {
+    const { client } = daemon();
+    const { view, editor } = await open(client);
+    await waitFor(() => editor.value !== '', 'the prompt to load');
+    expect(editor.classList.contains('kt-input')).toBe(true);
+    await view.unmount();
+  });
+
+  test('a held edit ends its sentence before the next one starts', async () => {
+    const { state, client } = daemon({ text: 'Old words.', isDefault: false });
+    const { view, editor } = await open(client);
+    await waitFor(() => editor.value === 'Old words.', 'the prompt to load');
+    await type(editor, `New with ${SECRET_REF}.`);
+    state.putAnswer = { text: 'Old words.', held: ['adds a secret reference'], inEffect: false };
+    await click(button(view.container, 'Save'));
+    await waitFor(() => textOf(view.container).includes('Your save is that edit'), 'the held notice');
+    expect(textOf(view.container)).toContain('adds a secret reference. Your save is that edit');
+    await view.unmount();
+  });
+
+  test('a problem sentence from a broken file ends with a full stop', async () => {
+    const { client } = daemon({ problems: ['line 3 is not YAML', 'the key is wrong'] });
+    const { view } = await open(client);
+    await waitFor(() => textOf(view.container).includes('has a problem'), 'the problem');
+    expect(textOf(view.container)).toContain('line 3 is not YAML; the key is wrong.');
+    expect(textOf(view.container)).not.toContain('wrong..');
+    await view.unmount();
+  });
+
+  test('a refusal reads right under the buttons, above the stored text it is about', async () => {
+    const { state, client } = daemon();
+    const { view, editor } = await open(client);
+    await waitFor(() => editor.value !== '', 'the prompt to load');
+    await type(editor, 'Mine.');
+    state.failPut = 'writing.yaml changed while you were editing it';
+    state.document = { ...state.document, text: 'Edited elsewhere.', etag: 'e9' };
+    await click(button(view.container, 'Save'));
+    await waitFor(() => view.container.querySelector('[data-writing-stored]') !== null, 'the stored text');
+    const alert = must(view.container.querySelector('[role="alert"]'), 'the refusal');
+    const stored = must(view.container.querySelector('[data-writing-stored]'), 'stored');
+    expect(alert.compareDocumentPosition(stored) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await view.unmount();
   });
 
