@@ -55,10 +55,11 @@ const gone = (message = 'ferretry was deleted, so this project is gone.') => ref
 
 describe('archive model', () => {
   it('splits the registry into what is in use and what was set aside', () => {
-    const rows = [PROJECT, archivedProject()];
-    expect(rows.map(isArchived)).toEqual([false, true]);
-    expect(inView(rows, 'active')).toEqual([PROJECT]);
-    expect(inView(rows, 'archived').map(row => row.name)).toEqual(['old-site']);
+    const projects = [PROJECT, archivedProject()];
+    const rows = projects.map(project => ({ project }));
+    expect(projects.map(isArchived)).toEqual([false, true]);
+    expect(inView(rows, 'active').map(row => row.project)).toEqual([PROJECT]);
+    expect(inView(rows, 'archived').map(row => row.project.name)).toEqual(['old-site']);
     expect(archivedCount(rows)).toBe(1);
     expect(cleanupLine(1)).toContain('1 worktree has a merged pull request');
     expect(cleanupLine(3)).toContain('3 worktrees have a merged pull request');
