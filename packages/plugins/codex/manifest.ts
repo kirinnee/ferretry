@@ -16,7 +16,7 @@ import {
   CodexUpdateFinished,
 } from './contract/index.ts';
 import { cap } from '@ferretry/core-gate/contract';
-import { FerretsChanged, Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
+import { FerretsChanged, FerretsPort, Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
 import { LoginChanged, LoginsPort } from '@ferretry/plugin-logins/contract';
 import {
   PROFILE_COMPONENTS_KEY,
@@ -50,7 +50,8 @@ export default definePlugin({
   provides: { codex: CodexPort },
   // Which settings components a runtime's profile selects (`RuntimesApi.layers`), read live and late (Runtimes takes this
   // plugin's component sources, so it cannot be a build edge): only those items reach that runtime's home.
-  uses: { runtimes: RuntimesPort, logins: LoginsPort },
+  // Ferrets is used late too (its harness seam hands a pane draft the ferret's pane): Ferrets takes this plugin's harness.
+  uses: { runtimes: RuntimesPort, logins: LoginsPort, ferrets: FerretsPort },
 
   actions: {
     routes: [
