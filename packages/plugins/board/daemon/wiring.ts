@@ -783,7 +783,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     nowMs: () => kernel.clock.nowMs(),
   });
 
-  const taskSearch = new TaskSearch(cardsDb);
+  const taskSearch = new TaskSearch(cardsDb, { clock: kernel.clock, warn: message => diagnostics.warn(message) });
 
   return {
     service,

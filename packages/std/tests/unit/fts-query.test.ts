@@ -2,6 +2,9 @@ import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import {
   foldPlural,
+  EXCERPT_HEAD,
+  EXCERPT_HOLDS,
+  excerptSql,
   ftsMatch,
   holdsTerms,
   MAX_FTS_TERM_LENGTH,
@@ -134,5 +137,55 @@ describe('foldPlural', () => {
     expect(foldPlural('ACCESS')).toBe('ACCESS');
     expect(foldPlural('Ünits')).toBe('Ünits');
     expect(foldPlural('ᲐᲑᲒs')).toBe('ᲐᲑᲒs');
+  });
+});
+
+describe('excerptSql', () => {
+  const read = (rows: ReadonlyMap<number, string>, q: string): string[] => {
+    const db = new Database(':memory:');
+    try {
+      db.run("CREATE VIRTUAL TABLE t USING fts5(a, body, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')");
+      for (const [at, text] of rows) db.run('INSERT INTO t (rowid, a, body) VALUES (?, ?, ?)', [at, 'x', text]);
+      const match = ftsMatch(searchTerms(q)) ?? '';
+      return db
+        .query<{ text: string }, [string, string]>(
+          `SELECT ${excerptSql('t', 'body', 1, 'r.rowid')} AS text FROM t r WHERE t MATCH ? ORDER BY r.rowid`,
+        )
+        .all(match, match)
+        .map(row => row.text);
+    } finally {
+      db.close();
+    }
+  };
+
+  it('should read a short text whole', () => {
+    const short = 'plain text marigold';
+    expect(read(new Map([[1, short]]), 'marigold')).toEqual([short]);
+  });
+
+  it('should read a long text as its head and the excerpt round a word far past it, so the word is still shown', () => {
+    const long = `${'preflight '.repeat(2_000)}marigoldtail ${'cooldown '.repeat(2_000)}`;
+    const [text] = read(new Map([[1, long]]), 'marigoldtail');
+    expect(long.length).toBeGreaterThan(EXCERPT_HOLDS);
+    expect(text).toContain('marigoldtail');
+    expect(text?.startsWith(long.slice(0, EXCERPT_HEAD))).toBe(true);
+    expect(text?.length).toBeLessThan(EXCERPT_HOLDS);
+  });
+
+  it('should read only the head when the match is in another column', () => {
+    const db = new Database(':memory:');
+    try {
+      db.run('CREATE VIRTUAL TABLE t USING fts5(a, body)');
+      db.run('INSERT INTO t (rowid, a, body) VALUES (1, ?, ?)', ['marigold', 'word '.repeat(2_000)]);
+      const row = db
+        .query<{ text: string }, [string, string]>(
+          `SELECT ${excerptSql('t', 'body', 1, '1')} AS text FROM t WHERE t MATCH ?`,
+        )
+        .get('a: marigold', 'a: marigold');
+      expect(row?.text.startsWith('word word')).toBe(true);
+      expect(row?.text.length).toBeLessThan(EXCERPT_HOLDS);
+    } finally {
+      db.close();
+    }
   });
 });

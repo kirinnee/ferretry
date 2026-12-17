@@ -1,3 +1,4 @@
+import { systemClock } from '@ferretry/kernel/host';
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Glob } from 'bun';
@@ -60,7 +61,7 @@ const p99Of = (samples: readonly number[]): number =>
 
 describe('the task search at 5,000 tasks', () => {
   test('answers a word, two words, a prefix and filtered searches at p99 <= 50 ms', async () => {
-    const search = new TaskSearch(rig.db);
+    const search = new TaskSearch(rig.db, { clock: systemClock() });
     const queries = [
       { q: 'word12' },
       { q: 'word12 word33' },

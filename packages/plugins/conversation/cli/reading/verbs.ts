@@ -5,6 +5,7 @@ import {
   type LinkListing,
   type LinkPreview,
   MAX_WORK_SEARCH_OFFSET,
+  WORK_SEARCH_WIRE_VERSION,
   type TranscriptPage,
   type WorkHit,
   type WorkSearchResponse,
@@ -207,6 +208,8 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
       const answer = await client.call<WorkSearchResponse>('GET /v1/search', {
         query: {
           q: query,
+          // The paging metadata (`next`, `partial`, `truncated`) is sent only to a caller that asks for it.
+          v: String(WORK_SEARCH_WIRE_VERSION),
           ...(kind === undefined ? {} : { kind }),
           ...(state === undefined ? {} : { state }),
           ...(flag(invocation, 'open') ? { open: 'true' } : {}),
@@ -227,11 +230,15 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
             ];
       // A search that ran out of its time says so: an empty answer is then "not found yet", never "nothing there".
       const partial =
-        answer.partial === true
+        answer.building === true
           ? [
-              `The search ran out of time before every store answered: this is only what was read. Try again, or narrow it with --kind, --open, --topic or --project.`,
+              `The index is still being built (a one-time job after an upgrade): the tasks are not searched yet. Try again in a moment.`,
             ]
-          : [];
+          : answer.partial === true
+            ? [
+                `The search ran out of time before every store answered: this is only what was read. Try again, or narrow it with --kind, --open, --topic or --project.`,
+              ]
+            : [];
       if (answer.hits.length === 0) {
         const subject =
           kind === 'card' || kind === 'task' ? 'tasks' : kind === 'ask' || kind === 'agenda' ? 'asks' : 'tasks or asks';

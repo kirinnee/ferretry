@@ -42,6 +42,45 @@ describe('the agenda search', () => {
     expect(await idsOf('wallaby')).toEqual([]);
   });
 
+  test('finds a word anywhere in a valid agenda: far into a long tab, in any of its tabs, and far into a long context', async () => {
+    // The reviewer's case: 'preflight' x200 is 2,000 characters, so 'marigoldtail' sits just past where the index once stopped.
+    const [tail, many, deep] = await seed(rig, 3, n => ({
+      title: `Agenda ${n}`,
+      why: 'plain',
+      ...(n === 1 ? { tabs: [{ name: 'Plan', body: `${'preflight '.repeat(200)}marigoldtail` }] } : {}),
+      ...(n === 2
+        ? {
+            tabs: [
+              ...[1, 2, 3, 4, 5].map(at => ({
+                name: `Tab ${at}`,
+                body: `${'filler '.repeat(5_000)}${at === 5 ? 'quillwort' : ''}`,
+              })),
+              { name: 'Last', body: 'sixthtabword' },
+            ],
+          }
+        : {}),
+      ...(n === 3 ? { context: `${'padding '.repeat(2_000)}needlecontext` } : {}),
+    }));
+    expect(await idsOf('preflight')).toEqual([tail as string]);
+    expect(await idsOf('marigoldtail')).toEqual([tail as string]);
+    expect(await idsOf('quillwort')).toEqual([many as string]);
+    expect(await idsOf('sixthtabword')).toEqual([many as string]);
+    expect(await idsOf('needlecontext')).toEqual([deep as string]);
+  });
+
+  test('reads a bounded excerpt of a long tab, the head and the words, never the whole tab, and still shows the word', async () => {
+    const [ref] = await seed(rig, 1, () => ({
+      title: 'Whole tab',
+      why: 'plain',
+      tabs: [{ name: 'Big', body: `${'cooldown '.repeat(10_000)}zephyrtail ${'cooldown '.repeat(10_000)}` }],
+    }));
+    const answer = await searcher().search({ q: 'zephyrtail' });
+    const hit = answer.hits.find(found => found.ask.id === ref);
+    expect(hit?.tabs).toContain('zephyrtail');
+    expect(hit?.tabs.length).toBeLessThan(4_000);
+    expect(answer.partial).toBe(false);
+  });
+
   test('folds a plural the way the final ranking does: "alert staging" finds "Alerts staging"', async () => {
     const [ref] = await seed(rig, 1, () => ({ title: 'Alerts staging', why: 'plain' }));
     expect(await idsOf('alert staging')).toEqual([ref as string]);
@@ -413,12 +452,16 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     const { store, asked } = watched();
     const answer = await searcher(undefined, store, reach).search({ q: 'zibeline', caller: 'sub', limit: 300 });
     expect(ids(answer).sort()).toEqual([...own].sort());
-    const windows = asked.filter(statement => statement.sql.includes('asks_fts MATCH'));
+    const windows = asked.filter(
+      statement => statement.sql.includes('asks_fts MATCH') && !statement.sql.includes('ftabs'),
+    );
     expect(windows.length).toBeGreaterThan(0);
     for (const window of windows)
       expect(window.keys.filter(key => !['id', 'rank', 'notice'].includes(key))).toEqual([]);
     // The text (body, tabs) was read for the asks of `sub` and for no other ask: 810 matched, three are `sub`'s.
-    const reads = asked.filter(statement => statement.sql.includes('ftabs')).flatMap(statement => statement.params);
+    const reads = asked
+      .filter(statement => statement.sql.includes('ftabs'))
+      .flatMap(statement => statement.params.slice(2));
     expect(reads.map(Number).sort((a, b) => a - b)).toEqual(own.map(idNumber).sort((a, b) => a - b));
   });
 
@@ -623,7 +666,7 @@ describe('a search that runs out of time', () => {
     const store = rig.store();
     const small = delegating({
       rows: async plan => {
-        if (plan.params.length > 2 && plan.sql.includes('FROM asks WHERE id IN'))
+        if (plan.params.length > 4 && plan.sql.includes('FROM asks WHERE id IN'))
           throw new AskUnavailableError({ kind: 'too-large', bytes: 9, cap: 1 });
         return await store.rows(plan);
       },

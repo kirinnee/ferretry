@@ -112,7 +112,7 @@ describe('the reading verbs', () => {
       }),
     ).toBe(0);
     expect(calls[0]?.init).toEqual({
-      query: { q: 'backend', topic: 'lead/A12', state: 'closed', limit: '2', offset: '40', cursor: '40.abc' },
+      query: { q: 'backend', v: '2', topic: 'lead/A12', state: 'closed', limit: '2', offset: '40', cursor: '40.abc' },
     });
     expect(out.join('')).toContain('Showing 41-42 of 9; the next page is --cursor 42.abc');
   });
@@ -143,6 +143,21 @@ describe('the reading verbs', () => {
     expect(await run(verbs.search, ['x'], { offset: '251' })).toBe(2);
     expect(err.join('')).toContain('--offset is at most 250');
     expect(await run(verbs.search, ['x'], { kind: 'topic' })).toBe(2);
+  });
+
+  test('search says the index is still being built, not that the search ran out of time', async () => {
+    const { verbs, out } = harness({
+      'GET /v1/search': {
+        hits: [],
+        total: 0,
+        partial: true,
+        building: true,
+        indexed: { cards: 0, asks: 0 },
+      },
+    });
+    expect(await run(verbs.search, ['backend'])).toBe(0);
+    expect(out.join('')).toContain('The index is still being built');
+    expect(out.join('')).not.toContain('ran out of time');
   });
 
   test('search says nothing of paging when everything is shown', async () => {

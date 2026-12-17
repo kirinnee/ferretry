@@ -7,6 +7,7 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, describe, expect, test } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { systemClock } from '@ferretry/kernel/host';
 import { err, ok } from '@ferretry/std';
 import { AskSearch } from '../../../../../core/asks/daemon/find/search.ts';
 import { asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
@@ -49,14 +50,17 @@ const put = (db: Database, task: Task, touched = 0, category: 'active' | 'closed
 const boardSource = (db: Database, latencyMs = 0) =>
   new BoardWorkSource(noBoard, {
     find: async request =>
-      await new TaskSearch({
-        page: async (sql, params) => {
-          if (latencyMs > 0) await new Promise(resolve => setTimeout(resolve, latencyMs));
-          return ok(db.query(sql).all(...((params ?? []) as never[])) as never);
+      await new TaskSearch(
+        {
+          page: async (sql, params) => {
+            if (latencyMs > 0) await new Promise(resolve => setTimeout(resolve, latencyMs));
+            return ok(db.query(sql).all(...((params ?? []) as never[])) as never);
+          },
+          // The index of an empty in-memory file is built as it stands, so the first search never fills it.
+          mutate: async () => err({ kind: 'failed', message: 'nothing to fill' }),
         },
-        // The index of an empty in-memory file is built as it stands, so the first search never fills it.
-        mutate: async () => err({ kind: 'failed', message: 'nothing to fill' }),
-      }).find(request),
+        { clock: systemClock() },
+      ).find(request),
     laneSets: async () => new Map(),
   });
 
@@ -707,3 +711,98 @@ describe('round 5: honest paging, a resolver that cannot tell, and words as type
 });
 
 const reachOf = (mayTouch: (caller: string, target: string) => Promise<boolean>) => ({ ...REACH, mayTouch });
+
+describe('round 6: a partial page names no cursor, a cursor keeps its instant, and long agenda text is found (both real stores)', () => {
+  /** The agenda as one that can be told to be busy: what a worker too busy to read answers. */
+  const flaky = (state: { busy: boolean }): ReturnType<typeof asksPort> => {
+    const real = asksPort();
+    return {
+      ...real,
+      search: async (q: never, o?: never) =>
+        state.busy ? { hits: [], more: true, partial: true } : await real.search(q, o),
+    };
+  };
+  const walkIds = async (service: WorkSearchService, q: string): Promise<string[]> => {
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await service.search(query(q, { limit: 1, ...(cursor === undefined ? {} : { cursor }) }));
+      expect(page).not.toHaveProperty('partial');
+      ids.push(...page.hits.map(hit => hit.id));
+      cursor = page.next;
+    } while (cursor !== undefined && ids.length < 10);
+    return ids;
+  };
+
+  test('a busy agenda makes a page partial with no cursor, and the same request once it is back walks every hit once', async () => {
+    const [ask] = await seed(rig, 1, () => ({ title: 'Cardamom question', why: 'plain' }));
+    const db = boardDb();
+    put(db, boardTask({ id: 'F1', title: 'Cardamom plan' }), 3);
+    put(db, boardTask({ id: 'F2', title: 'Cardamom plan' }), 2);
+    const state = { busy: true };
+    const service = new WorkSearchService({
+      sources: [asksSource(flaky(state)), boardSource(db)],
+      redaction: new FakeRedaction(),
+      now: () => NOW_MS,
+      warn: () => undefined,
+    });
+    const first = await service.search(query('cardamom', { limit: 1 }));
+    expect(first).toMatchObject({ partial: true });
+    expect(first.hits).toHaveLength(1);
+    expect(first).not.toHaveProperty('next');
+    expect(first).not.toHaveProperty('more');
+    state.busy = false;
+    const whole = (await service.search(query('cardamom', { limit: 50 }))).hits.map(hit => hit.id);
+    expect(whole).toContain(ask as string);
+    expect(await walkIds(service, 'cardamom')).toEqual(whole);
+  });
+
+  test('a cursor is judged at the instant its search began: a window edge crossed between pages moves nothing', async () => {
+    const db = boardDb();
+    // F1 was closed half a second inside the 30-day window, F2 a day inside it, and each holds the word.
+    put(db, boardTask({ id: 'F1', title: 'Turmeric plan' }), 0, 'closed');
+    put(db, boardTask({ id: 'F2', title: 'Other', brief: 'turmeric' }), 0, 'closed');
+    db.run('UPDATE tasks SET updated_at = ? WHERE id = ?', [new Date(NOW_MS - 30 * DAY_MS + 500).toISOString(), 'F1']);
+    db.run('UPDATE tasks SET updated_at = ? WHERE id = ?', [new Date(NOW_MS - 29 * DAY_MS).toISOString(), 'F2']);
+    const clock = { ms: NOW_MS };
+    const service = new WorkSearchService({
+      sources: [boardSource(db)],
+      redaction: new FakeRedaction(),
+      now: () => clock.ms,
+      warn: () => undefined,
+    });
+    const fresh = (await service.search(query('turmeric', { limit: 50 }))).hits.map(hit => hit.id);
+    expect(fresh).toEqual(['F1', 'F2']);
+    const first = await service.search(query('turmeric', { limit: 1 }));
+    expect(first.hits.map(hit => hit.id)).toEqual(['F1']);
+    clock.ms += 1_000;
+    const second = await service.search(query('turmeric', { limit: 1, cursor: first.next }));
+    expect(second.hits.map(hit => hit.id)).toEqual(['F2']);
+    // Without the cursor's instant, the next second would have taken F1 out of the window and answered the same page differently.
+    expect((await service.search(query('turmeric', { limit: 50 }))).hits.map(hit => hit.id)).toEqual(['F2']);
+  });
+
+  test('a word far into a valid agenda tab, in any of its tabs, and far into its context is found, shown and ranked', async () => {
+    const [tab, tabs, context] = await seed(rig, 3, n => ({
+      title: `Paprika agenda ${n}`,
+      why: 'plain',
+      ...(n === 1 ? { tabs: [{ name: 'Plan', body: `${'preflight '.repeat(200)}saffronmarigoldtail` }] } : {}),
+      ...(n === 2
+        ? {
+            tabs: [
+              { name: 'One', body: 'filler '.repeat(4_000) },
+              { name: 'Two', body: `${'filler '.repeat(4_000)}paprikatwotab` },
+            ],
+          }
+        : {}),
+      ...(n === 3 ? { context: `${'padding '.repeat(2_000)}paprikacontext` } : {}),
+    }));
+    const service = serviceOf(boardDb());
+    const hit = async (q: string) => (await service.search(query(q))).hits;
+    expect((await hit('saffronmarigoldtail')).map(found => found.id)).toEqual([tab as string]);
+    expect((await hit('paprikatwotab')).map(found => found.id)).toEqual([tabs as string]);
+    expect((await hit('paprikacontext')).map(found => found.id)).toEqual([context as string]);
+    // What it shows of the long text is the line the word is on, not nothing.
+    expect((await hit('saffronmarigoldtail'))[0]?.match.line).toContain('saffronmarigoldtail');
+  });
+});

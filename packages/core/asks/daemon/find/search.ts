@@ -3,6 +3,7 @@ import {
   type Deadline,
   deadlineIn,
   deadlineShare,
+  excerptSql,
   ftsMatch,
   holdsTerms,
   raceDeadline,
@@ -180,10 +181,14 @@ export function searchPlans(
   };
 }
 
-/** The ask rows and the indexed texts of these ids (by primary key and rowid). */
-const candidatesOf = (ids: readonly number[]): Plan => ({
-  sql: `SELECT ${FIND_COLUMNS}, closed_at, (SELECT body FROM asks_fts WHERE rowid = asks.id) AS fbody, (SELECT tabs FROM asks_fts WHERE rowid = asks.id) AS ftabs FROM asks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
-  params: ids,
+/**
+ * The ask rows and the indexed texts of these ids (by primary key and rowid). The index holds a long text whole; a read of it is
+ * bounded: a short text as it is, a long one as its head and the excerpt round the words (`excerptSql`, which asks for the one
+ * `MATCH` expression twice, once for each text).
+ */
+const candidatesOf = (ids: readonly number[], match: string): Plan => ({
+  sql: `SELECT ${FIND_COLUMNS}, closed_at, ${excerptSql('asks_fts', 'body', 2, 'asks.id')} AS fbody, ${excerptSql('asks_fts', 'tabs', 3, 'asks.id')} AS ftabs FROM asks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
+  params: [match, match, ...ids],
 });
 
 /** The distinct boards (ferrets) asks stand on (raised by one, or about one), one keyset page after `after`. */
@@ -252,6 +257,7 @@ export class AskSearch {
         ? { rows: new Map<number, Candidate>(), late: false }
         : await this.#read(
             cut.map(m => m.id),
+            ftsMatch(terms, OWNER_COLUMNS) ?? '',
             deadline,
           );
     late ||= read.late;
@@ -401,6 +407,7 @@ export class AskSearch {
    */
   async #read(
     ids: readonly number[],
+    match: string,
     deadline: Deadline,
   ): Promise<{ readonly rows: ReadonlyMap<number, Candidate>; readonly late: boolean }> {
     const rows = new Map<number, Candidate>();
@@ -412,7 +419,7 @@ export class AskSearch {
         return;
       }
       try {
-        for (const row of await this.deps.store.rows<Candidate>({ ...candidatesOf(chunk), deadlineMs: left }))
+        for (const row of await this.deps.store.rows<Candidate>({ ...candidatesOf(chunk, match), deadlineMs: left }))
           rows.set(row.id, row);
       } catch (error) {
         if (isTooLarge(error) && chunk.length > 1) {

@@ -582,6 +582,75 @@ describe('a source with its own index', () => {
     expect(answer).not.toHaveProperty('next');
   });
 
+  test('a partial page names NO continuation, and asking again once the store answers gives the full ranking', async () => {
+    const cards = [taskWork({ id: 'F1', title: 'Marigold plan' }), taskWork({ id: 'F2', title: 'Marigold plan' })];
+    const tasks = new IndexedSource('cards', 'card', cards);
+    const asks = new IndexedSource('asks', 'ask', [
+      askWork({ id: 'A1', title: 'Marigold question', updatedAtMs: NOW_MS + 1 }),
+    ]);
+    const { service } = build([tasks, asks]);
+    const whole = (await service.search(query('marigold', { limit: 50 }))).hits.map(hit => hit.id);
+    // The asks store is busy for the first page: it is partial, it must not name a cursor into a ranking that lacks the asks.
+    const busy = asks.found;
+    asks.found = { works: [], more: true, partial: true };
+    const first = await service.search(query('marigold', { limit: 1 }));
+    expect(first).toMatchObject({ partial: true });
+    expect(first.hits).toHaveLength(1);
+    expect(first).not.toHaveProperty('next');
+    expect(first).not.toHaveProperty('more');
+    // The store is back: the same request is complete, and a walk of its cursors is disjoint and complete.
+    asks.found = busy;
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await service.search(query('marigold', { limit: 1, ...(cursor === undefined ? {} : { cursor }) }));
+      expect(page).not.toHaveProperty('partial');
+      ids.push(...page.hits.map(hit => hit.id));
+      cursor = page.next;
+    } while (cursor !== undefined);
+    expect(ids).toEqual(whole);
+    expect(ids).toHaveLength(3);
+  });
+
+  test('a store whose index is still being built says so, with no continuation and the other store’s hits kept', async () => {
+    const tasks = new IndexedSource('cards', 'card');
+    tasks.found = { works: [], more: false, partial: true, building: true };
+    const asks = new IndexedSource('asks', 'ask', [askWork({ id: 'A1', title: 'Relay question' })]);
+    const { service } = build([tasks, asks]);
+    const answer = await service.search(query('relay'));
+    expect(answer).toMatchObject({ partial: true, building: true, hits: [{ id: 'A1' }] });
+    expect(answer).not.toHaveProperty('next');
+    const done = await build([new IndexedSource('cards', 'card'), asks]).service.search(query('relay'));
+    expect(done).not.toHaveProperty('building');
+  });
+
+  test('every page of a search is judged at the instant it began: the cursor carries it, so a page never moves because time did', async () => {
+    const day = (days: number): number => NOW_MS - days * DAY_MS;
+    // F1 was closed half a second inside the 30-day window, F2 a day inside it: one second later F1 is outside the window.
+    const tasks = new IndexedSource('cards', 'card', [
+      taskWork({ id: 'F1', title: 'Marigold plan', state: 'closed', updatedAtMs: day(30) + 500 }),
+      taskWork({ id: 'F2', title: 'Other', state: 'closed', fields: { brief: 'Marigold' }, updatedAtMs: day(29) }),
+    ]);
+    const { service, clock } = build([tasks]);
+    const first = await service.search(query('marigold', { limit: 1 }));
+    expect(first.hits.map(hit => hit.id)).toEqual(['F1']);
+    const began = tasks.asked[0]?.closedSince;
+    clock.ms += 1_000;
+    const second = await service.search(query('marigold', { limit: 1, cursor: first.next }));
+    // The window the second page asked its store about is the first page's, not a second later.
+    expect(tasks.asked.at(-1)?.closedSince).toBe(began);
+    expect(second.hits.map(hit => hit.id)).toEqual(['F2']);
+    // A fresh search is a new instant, and its window moves on.
+    await service.search(query('marigold', { limit: 1 }));
+    expect(tasks.asked.at(-1)?.closedSince).not.toBe(began);
+    // A cursor from a clock that is ahead of this one (the clock was set back) is judged at this one's instant, never the future.
+    const behind = await service.search(query('marigold', { limit: 1, cursor: first.next }));
+    clock.ms = NOW_MS - 5_000;
+    await service.search(query('marigold', { limit: 1, cursor: first.next }));
+    expect(tasks.asked.at(-1)?.closedSince).toBe(new Date(NOW_MS - 5_000 - 30 * DAY_MS).toISOString());
+    expect(behind.hits).toHaveLength(1);
+  });
+
   test('says partial, and keeps the other store’s hits, when a store ran out of its time or failed', async () => {
     const tasks = new IndexedSource('cards', 'card');
     tasks.found = { works: [], more: true, partial: true };

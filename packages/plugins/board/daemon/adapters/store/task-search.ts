@@ -11,13 +11,17 @@
  * - **One matcher.** The index decides what matches (the words are handed to it quoted, as the start of a word, see
  *   `@ferretry/std` fts-query); each candidate carries the index's own rank (`relevance`) and the caller only re-orders by it. The
  *   window statement answers ids and ranks only (about 40 JSON bytes a row, 300 rows against the worker's 262,144-byte page cap).
+ * - **The fill is a background job.** An index that was never filled (a file that held tasks before it was added) is filled by a job
+ *   in short batches that yields the worker between them; a search NEVER fills it and never waits for it: until it is whole the
+ *   answer is `partial` and `building`, empty, so the board is as available as it was and a point read waits for one batch.
  * - **A candidate finder, not the answer.** It reads the STORED text of the tasks whose index holds the words. Whether a task
  *   still holds them with secrets masked is the caller's judgement (`WorkSearchService`), so a search is no way to guess a secret.
  */
-import { type Deadline, ftsMatch, raceDeadline, searchTerms } from '@ferretry/std';
+import { type Deadline, excerptSql, ftsMatch, milliseconds, searchTerms } from '@ferretry/std';
+import type { Clock } from '@ferretry/kernel/contract';
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import type { BoardDb } from './lazy-db.ts';
-import { TASK_INDEX_BUILT, TASK_INDEX_REBUILD } from './task-search-schema.ts';
+import { TASK_INDEX_BATCH, TASK_INDEX_BUILT, TASK_INDEX_FROM, taskIndexBatch } from './task-search-schema.ts';
 import { BoardUnavailableError } from '../../lib/board/index.ts';
 
 /** The most candidates one search judges, whatever the page. */
@@ -74,6 +78,8 @@ export interface TaskHits {
   readonly more: boolean;
   /** A read ran out of the search's time, or found the worker busy: `rows` is what was read before. */
   readonly partial: boolean;
+  /** The index is still being filled (it was never built for the tasks already there): `rows` is empty, and a later search answers. */
+  readonly building?: true;
 }
 
 const NONE: TaskHits = { rows: [], more: false, partial: false };
@@ -125,13 +131,19 @@ export const taskSearchPlans = (request: TaskSearchRequest, match: string): { pa
   };
 };
 
-/** The task rows and the indexed texts of these ids (by primary key and rowid): no history, no event windows. */
-const candidatesOf = (ids: readonly string[]): Statement => ({
+const NUMBER = '(SELECT n.id FROM tasks_fts_ids n WHERE n.task_id = tasks.id)';
+
+/**
+ * The task rows and the indexed texts of these ids (by primary key and rowid): no history, no event windows. The index holds a
+ * long text whole; a read of it is bounded: a short text as it is, a long one as its head and the excerpt round the words
+ * (`excerptSql`, which asks for the one `MATCH` expression twice, once for each text).
+ */
+const candidatesOf = (ids: readonly string[], match: string): Statement => ({
   sql: `SELECT id, project, lane, category, dropped, owner, title, summary, updated_at,
-       (SELECT body FROM tasks_fts WHERE rowid = (SELECT n.id FROM tasks_fts_ids n WHERE n.task_id = tasks.id)) AS fbody,
-       (SELECT notes FROM tasks_fts WHERE rowid = (SELECT n.id FROM tasks_fts_ids n WHERE n.task_id = tasks.id)) AS fnotes
+       ${excerptSql('tasks_fts', 'body', 3, NUMBER)} AS fbody,
+       ${excerptSql('tasks_fts', 'notes', 4, NUMBER)} AS fnotes
   FROM tasks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
-  params: ids,
+  params: [match, match, ...ids],
 });
 
 /** One match of the window: the task id and the index's BM25 rank (lower is better). */
@@ -142,20 +154,37 @@ interface Ranked {
 
 type Read<T> = { readonly ok: true; readonly value: readonly T[] } | { readonly ok: false; readonly kind: string };
 
-export class TaskSearch {
-  /** The index is known to hold every task (the marker was read, or this search built it). */
-  #built = false;
-  /** The build in flight: one at a time, shared by every search that finds the index not yet built. */
-  #building: Promise<void> | undefined;
+/** How long after a fill failed a search starts it again (a failing fill is not retried by every search). */
+const RETRY_FILL_MS = 30_000;
 
-  constructor(private readonly db: Pick<BoardDb, 'page' | 'mutate'>) {}
+export interface TaskSearchOptions {
+  /** Said when the fill fails (the job, not a search, is what failed). */
+  readonly warn?: (message: string) => void;
+  /** The kernel's clock: the retry delay of a failed fill, and the turn of the event loop that gives the worker back between batches. */
+  readonly clock: Pick<Clock, 'nowMs' | 'sleep'>;
+}
+
+export class TaskSearch {
+  /** The index is known to hold every task (the marker was read, or the fill finished). */
+  #built = false;
+  /** The fill in flight: one at a time, however many searches find the index not yet built. */
+  #filling: Promise<void> | undefined;
+  /** When a failed fill may be started again. */
+  #retryAt = 0;
+
+  constructor(
+    private readonly db: Pick<BoardDb, 'page' | 'mutate'>,
+    private readonly options: TaskSearchOptions,
+  ) {}
 
   async find(request: TaskSearchRequest): Promise<TaskHits> {
     const match = ftsMatch(searchTerms(request.q));
     if (match === undefined) return NONE;
-    // A file that held tasks before the index was added is filled once, here and never at open (an old row can never stop the
-    // board from opening). Until it is whole the answer is empty and partial; a build that fails is a refusal, said by the caller.
-    if (!(await this.#ready(request.deadline))) return { rows: [], more: false, partial: true };
+    // A file that held tasks before the index was added is filled by a background job, never by a search and never at open (an old
+    // row can never stop the board from opening). Until it is whole the answer is empty, partial and says why.
+    const ready = await this.#ready(request.deadline);
+    if (ready !== 'ready')
+      return { rows: [], more: false, partial: true, ...(ready === 'building' ? { building: true as const } : {}) };
     const plans = taskSearchPlans(request, match);
     const [page, named] = await Promise.all([
       this.#read<Ranked>(plans.page, request.deadline),
@@ -171,7 +200,7 @@ export class TaskSearch {
     for (const row of [...(named.ok ? named.value : []), ...found.slice(0, request.limit)])
       if (!ranked.has(row.id)) ranked.set(row.id, row);
     if (ranked.size === 0) return { rows: [], more, partial: late };
-    const read = await this.#candidates([...ranked.keys()], request.deadline);
+    const read = await this.#candidates([...ranked.keys()], match, request.deadline);
     // The window's own order, the named task first: the same for every page.
     const rows = [...ranked.values()].flatMap(({ id, rank }): TaskHit[] => {
       const candidate = read.rows.get(id);
@@ -182,39 +211,85 @@ export class TaskSearch {
     return { rows, more: more && rows.length > 0, partial: late || read.late };
   }
 
-  /** Whether the index holds every task: read once, built by the first search that finds it missing (which waits only as long as its budget). */
-  async #ready(deadline: Deadline): Promise<boolean> {
-    if (this.#built) return true;
+  /** Waits for the fill in flight, if one is. For an orderly shutdown and for tests. */
+  async settled(): Promise<void> {
+    await this.#filling;
+  }
+
+  /**
+   * Whether the index holds every task: `ready` once the marker says so; otherwise the fill job is started (never waited for) and the
+   * answer is `building`; `late` when even the marker could not be read in time.
+   */
+  async #ready(deadline: Deadline): Promise<'ready' | 'building' | 'late'> {
+    if (this.#built) return 'ready';
     const marker = await this.#read<{ built: number }>(
       { sql: 'SELECT 1 AS built FROM tasks_fts_state WHERE name = ? LIMIT 1', params: [TASK_INDEX_BUILT] },
       deadline,
     );
-    if (!marker.ok) return false;
-    if (marker.value.length === 0) {
-      this.#building ??= this.#build().finally(() => {
-        this.#building = undefined;
-      });
-      if (
-        !(await raceDeadline(
-          this.#building.then(() => true),
-          deadline,
-          false,
-        ))
-      )
-        return false;
+    if (!marker.ok) return 'late';
+    if (marker.value.length > 0) {
+      this.#built = true;
+      return 'ready';
     }
-    this.#built = true;
-    return true;
+    this.#start();
+    return 'building';
   }
 
-  /** The whole index from the tasks, in one transaction: all of it or none. */
-  async #build(): Promise<void> {
-    const key = `task-index:${crypto.randomUUID()}`;
-    const done = await this.db.mutate({
-      request: { caller: SELF_CALLER, requestId: key, digest: requestDigest({ key }), result: 'null' },
-      statements: TASK_INDEX_REBUILD.map(sql => ({ sql })),
-    });
-    if (!done.ok) throw new BoardUnavailableError(`the task search index could not be built: ${done.error.kind}`);
+  /** Starts the fill job unless one runs or one failed a moment ago. A job never rejects: a failure is said and retried later. */
+  #start(): void {
+    const now = this.options.clock.nowMs();
+    if (this.#filling !== undefined || now < this.#retryAt) return;
+    this.#filling = this.#fill()
+      .then(() => {
+        this.#built = true;
+      })
+      .catch((error: unknown) => {
+        this.#retryAt = this.options.clock.nowMs() + RETRY_FILL_MS;
+        this.options.warn?.(
+          `the task search index could not be filled: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      })
+      .finally(() => {
+        this.#filling = undefined;
+      });
+  }
+
+  /**
+   * The index from the tasks, in bounded batches that start where the last stopped (`TASK_INDEX_FROM`): read the next
+   * {@link TASK_INDEX_BATCH} board-order keys, fill them in ONE short transaction, give the worker back, and go on. A read queued
+   * behind the job waits for a batch, never for the board.
+   */
+  async #fill(): Promise<void> {
+    const state = await this.#state<{ name: string; value: string }>(
+      'SELECT name, value FROM tasks_fts_state WHERE name IN (?, ?) LIMIT 2',
+      [TASK_INDEX_BUILT, TASK_INDEX_FROM],
+    );
+    if (state.some(row => row.name === TASK_INDEX_BUILT)) return;
+    let after = state.find(row => row.name === TASK_INDEX_FROM)?.value ?? '';
+    for (;;) {
+      const keys = await this.#state<{ idk: string }>(
+        `SELECT idk FROM tasks WHERE archived_at IS NULL AND idk > ? ORDER BY idk LIMIT ${String(TASK_INDEX_BATCH)}`,
+        [after],
+      );
+      const last = keys.length < TASK_INDEX_BATCH;
+      const through = last ? undefined : keys[keys.length - 1]?.idk;
+      const key = `task-index:${crypto.randomUUID()}`;
+      const done = await this.db.mutate({
+        request: { caller: SELF_CALLER, requestId: key, digest: requestDigest({ key }), result: 'null' },
+        statements: taskIndexBatch(after, through, last),
+      });
+      if (!done.ok) throw new Error(`a batch of the task search index failed: ${done.error.kind}`);
+      if (last || through === undefined) return;
+      after = through;
+      await this.options.clock.sleep(milliseconds(0));
+    }
+  }
+
+  /** A read of the fill's own, with no search deadline (the worker's own applies); a failure ends the job. */
+  async #state<T>(sql: string, params: readonly unknown[]): Promise<readonly T[]> {
+    const result = await this.db.page<T>(sql, params);
+    if (!result.ok) throw new Error(`the task search index could not be read: ${result.error.kind}`);
+    return result.value;
   }
 
   /** One statement, with what is left of the search's time; a late or busy worker is a value, never an error. */
@@ -231,12 +306,13 @@ export class TaskSearch {
   /** The candidates, by id, in parallel chunks that are halved while one comes back too large; a chunk that is late is skipped. */
   async #candidates(
     ids: readonly string[],
+    match: string,
     deadline: Deadline,
   ): Promise<{ readonly rows: ReadonlyMap<string, TaskCandidate>; readonly late: boolean }> {
     const rows = new Map<string, TaskCandidate>();
     let late = false;
     const take = async (chunk: readonly string[]): Promise<void> => {
-      const read = await this.#read<TaskCandidate>(candidatesOf(chunk), deadline);
+      const read = await this.#read<TaskCandidate>(candidatesOf(chunk, match), deadline);
       if (read.ok) {
         for (const row of read.value) rows.set(row.id, row);
       } else if (read.kind === 'too-large' && chunk.length > 1) {

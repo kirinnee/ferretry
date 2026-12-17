@@ -157,7 +157,10 @@ export class WorkSearchService {
    */
   // read-scoped: none — the scope is opened inside: every hit is re-judged in one redaction read, on text scrubbed now
   async search(query: WorkSearchQuery, caller: WorkSearchCaller = {}): Promise<WorkSearchResponse> {
-    const nowMs = this.ports.now();
+    // A page after the first is judged at the instant its search began (the cursor carries it): the window of closed work and how
+    // recent a hit is must not move between pages, or a page repeats or skips what the one before it showed.
+    const now = this.ports.now();
+    const nowMs = query.asOf === undefined ? now : Math.min(query.asOf, now);
     const deadline = deadlineIn(this.ports.budgetMs ?? WORK_SEARCH_BUDGET_MS);
     const reachable = this.sources().filter(
       source => source.holds === undefined || query.kind === undefined || source.holds === query.kind,
@@ -203,14 +206,17 @@ export class WorkSearchService {
       };
     });
     const partial = [...answers, ...older].some(answer => answer.partial) || topic.kind === 'late';
+    const building = [...answers, ...older].some(answer => answer.building === true);
     // `total` counts what the cursor can reach (every candidate of every store, at most MAX_WORK_SEARCH_REACH), so `more` and `next`
     // are the same fact: another page exists, and it can be asked for. A window that was full (or a reach that was cut) says
     // `truncated` instead, and only when something survived the masking, so a redacted word reads like an absent one.
+    // A PARTIAL answer names no continuation: some candidates were not judged, so its ranking is not the one a full answer has, and a
+    // cursor into it would repeat or skip hits. A cursor is only ever issued from a complete page; the caller asks again.
     const total = Math.min(found.total, MAX_WORK_SEARCH_REACH);
     const truncated = (answers.some(answer => answer.more) && found.total > 0) || found.total > total;
     const end = query.offset + query.limit;
-    const more = total > end;
-    const next = more ? workSearchCursor(query, end) : undefined;
+    const more = !partial && total > end;
+    const next = more ? workSearchCursor(query, end, nowMs) : undefined;
     return {
       hits: [...found.hits],
       total,
@@ -219,6 +225,7 @@ export class WorkSearchService {
       ...(more ? { more } : {}),
       ...(truncated ? { truncated } : {}),
       ...(partial ? { partial } : {}),
+      ...(building ? { building } : {}),
       ...(next === undefined ? {} : { next }),
     };
   }

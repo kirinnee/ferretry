@@ -35,16 +35,22 @@ function renderNoMatch(query: string, kind: WorkKind | undefined, partial: boole
 }
 
 /** What an answer that ran out of time says: what it holds is only what was read before. */
-const renderPartial = (partial: boolean | undefined): string[] =>
-  partial === true
+const renderPartial = (partial: boolean | undefined, building: boolean | undefined): string[] => [
+  ...(building === true
+    ? [
+        'The index is still being built (a one-time job after an upgrade): the tasks are not searched yet. Try again in a moment.',
+      ]
+    : []),
+  ...(partial === true && building !== true
     ? [
         'The search ran out of time before every store answered: this is only what was read. Try again, or narrow it with kind or open.',
       ]
-    : [];
+    : []),
+];
 
 export function renderSearch(query: string, kind: WorkKind | undefined, answer: WorkSearchResponse): string {
   const older = renderOlderHidden(answer.olderHidden, 'search_work again with all: true');
-  const partial = renderPartial(answer.partial);
+  const partial = renderPartial(answer.partial, answer.building);
   if (answer.hits.length === 0)
     return [renderNoMatch(query, kind, answer.partial === true), ...partial, ...older].join('\n');
   const lines = answer.hits.map(hit => {

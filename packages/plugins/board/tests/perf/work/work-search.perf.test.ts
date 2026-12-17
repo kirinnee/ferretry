@@ -1,3 +1,4 @@
+import { systemClock } from '@ferretry/kernel/host';
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Glob } from 'bun';
@@ -107,7 +108,7 @@ beforeAll(async () => {
       startedByWarden: async () => false,
     },
   });
-  const taskSearch = new TaskSearch(board.db);
+  const taskSearch = new TaskSearch(board.db, { clock: systemClock() });
   const redaction = new FakeRedaction();
   redaction.values = ['sk-live-0123456789abcdef'];
   service = new WorkSearchService({

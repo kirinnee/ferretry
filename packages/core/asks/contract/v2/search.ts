@@ -40,7 +40,7 @@ export const AskSearchQuerySchema = z.strictObject({
 export type AskSearchQuery = z.input<typeof AskSearchQuerySchema>;
 export type AskSearchParsed = z.output<typeof AskSearchQuerySchema>;
 
-/** One candidate: the ask's summary row and the masked text it was found by (body and tabs are cut short). */
+/** One candidate: the ask's summary row and the masked text it was found by (a long body or tab is its head and the excerpt round the words). */
 export interface AskSearchHit {
   readonly ask: AskRow;
   readonly body: string;

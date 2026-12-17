@@ -21,7 +21,12 @@ export interface BoardSearch {
     readonly topic?: string;
     readonly limit: number;
     readonly deadline: Deadline;
-  }): Promise<{ readonly rows: readonly TaskHit[]; readonly more: boolean; readonly partial: boolean }>;
+  }): Promise<{
+    readonly rows: readonly TaskHit[];
+    readonly more: boolean;
+    readonly partial: boolean;
+    readonly building?: true;
+  }>;
   laneSets(projects: readonly string[]): Promise<LaneSets>;
 }
 
@@ -163,6 +168,7 @@ export class BoardWorkSource implements WorkSource {
               })),
               more: hits.more,
               partial: hits.partial,
+              ...(hits.building === true ? { building: true as const } : {}),
             };
           };
   }

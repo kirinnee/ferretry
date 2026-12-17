@@ -15,6 +15,12 @@ export const MAX_WORK_SEARCH_OFFSET = 250;
  * today). `total` never counts past it, so a page that says there is more always names the next. A cursor offset is below it.
  */
 export const MAX_WORK_SEARCH_REACH = 1_000;
+/**
+ * The version of the answer a caller asks for, as `v=2` in the query. WITHOUT IT the answer is exactly the one every earlier caller
+ * parses (`hits`, `total`, `indexed`, `olderHidden`): those parse strictly and refuse a key they do not know. With it the
+ * answer also names what a pager needs: `more`, `next`, `truncated`, `partial` and `building`.
+ */
+export const WORK_SEARCH_WIRE_VERSION = 2;
 export const MAX_WORK_RELATED_TEXT_LENGTH = 4000;
 export const MAX_WORK_RELATED_HITS = 5;
 
@@ -102,48 +108,61 @@ const digest = (text: string): string => {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 };
 
-/** The cursor of the page that starts at `offset`: opaque to a client, verified by the daemon (`<offset>.<digest of the search>`). */
-export const workSearchCursor = (query: Parameters<typeof signatureOf>[0], offset: number): string =>
-  `${String(offset)}.${digest(signatureOf(query))}`;
+/**
+ * The cursor of the page that starts at `offset`: opaque to a client, verified by the daemon (`<offset>.<asOf>.<digest>`). It carries
+ * the instant (`asOf`, epoch ms) the search began at, and every page of the search is judged AT THAT INSTANT (the window of closed
+ * work, how recent a hit is), so a page does not move because time did: the pages are disjoint and complete while the work is unchanged.
+ */
+export const workSearchCursor = (query: Parameters<typeof signatureOf>[0], offset: number, asOf: number): string =>
+  `${String(offset)}.${String(asOf)}.${digest(`${signatureOf(query)}@${String(asOf)}`)}`;
 
-const CURSOR = /^([0-9]{1,3})\.([0-9a-z]{1,16})$/u;
+const CURSOR = /^([0-9]{1,3})\.([0-9]{1,15})\.([0-9a-z]{1,16})$/u;
 
-export const WorkSearchQuerySchema = z
-  .strictObject({
-    q: z.string().trim().min(1).max(MAX_WORK_SEARCH_QUERY_LENGTH),
-    kind: WorkKindInputSchema.optional(),
-    /** `open: true` is the earlier spelling of `state: open`. */
-    open: z.boolean().optional(),
-    state: WorkStateFilterSchema.optional(),
-    all: z.boolean().optional(),
-    project: z.string().min(1).optional(),
-    /** Only the work of one agenda item: its tasks (and theirs) and the item itself. */
-    topic: WorkTopicSchema.optional(),
-    limit: z.number().int().min(1).max(MAX_WORK_SEARCH_LIMIT).default(DEFAULT_WORK_SEARCH_LIMIT),
-    /** Hits skipped: the next page of the same search starts at `offset + limit`. */
-    offset: z.number().int().min(0).max(MAX_WORK_SEARCH_OFFSET).optional(),
-    /** The continuation an answer named (`next`), in place of an offset: it is only good for the search that made it. */
-    cursor: z.string().min(1).max(1_024).optional(),
-  })
-  .transform((input, context) => {
-    const { open, state: asked, cursor, offset: given, ...rest } = input;
-    const refuse = (message: string, path: string): never => {
-      context.addIssue({ code: 'custom', message, path: [path] });
-      return z.NEVER;
-    };
-    if (open === true && asked !== undefined && asked !== 'open') return refuse('open means state=open', 'open');
-    const state: WorkStateFilter = asked ?? (open === true ? 'open' : 'all');
-    const query = { ...rest, state };
-    if (cursor === undefined) return { ...query, offset: given ?? 0 };
-    if (given !== undefined) return refuse('give an offset or a cursor, not both', 'cursor');
-    const found = CURSOR.exec(cursor);
-    const at = Number(found?.[1]);
-    if (found === null || at >= MAX_WORK_SEARCH_REACH)
-      return refuse('that cursor is not one this daemon made', 'cursor');
-    if (found[2] !== digest(signatureOf(query))) return refuse('that cursor belongs to another search', 'cursor');
-    return { ...query, offset: at };
-  });
-export type WorkSearchQuery = z.infer<typeof WorkSearchQuerySchema>;
+const WorkSearchInputSchema = z.strictObject({
+  q: z.string().trim().min(1).max(MAX_WORK_SEARCH_QUERY_LENGTH),
+  kind: WorkKindInputSchema.optional(),
+  /** `open: true` is the earlier spelling of `state: open`. */
+  open: z.boolean().optional(),
+  state: WorkStateFilterSchema.optional(),
+  all: z.boolean().optional(),
+  project: z.string().min(1).optional(),
+  /** Only the work of one agenda item: its tasks (and theirs) and the item itself. */
+  topic: WorkTopicSchema.optional(),
+  limit: z.number().int().min(1).max(MAX_WORK_SEARCH_LIMIT).default(DEFAULT_WORK_SEARCH_LIMIT),
+  /** The answer asked for: `2` adds the paging metadata, see {@link WORK_SEARCH_WIRE_VERSION}. Absent: the answer every earlier caller parses. */
+  v: z.literal(WORK_SEARCH_WIRE_VERSION).optional(),
+  /** Hits skipped: the next page of the same search starts at `offset + limit`. */
+  offset: z.number().int().min(0).max(MAX_WORK_SEARCH_OFFSET).optional(),
+  /** The continuation an answer named (`next`), in place of an offset: it is only good for the search that made it. */
+  cursor: z.string().min(1).max(1_024).optional(),
+});
+
+/** What a search is asked, resolved: the state spelled one way, the offset a cursor named, and the instant a cursor's search began at. */
+export type WorkSearchQuery = Omit<z.output<typeof WorkSearchInputSchema>, 'open' | 'state' | 'cursor' | 'offset'> & {
+  readonly state: WorkStateFilter;
+  readonly offset: number;
+  /** The instant (epoch ms) a cursor's search began at; absent for a first page, which begins now. */
+  readonly asOf?: number;
+};
+
+export const WorkSearchQuerySchema = WorkSearchInputSchema.transform((input, context): WorkSearchQuery => {
+  const { open, state: asked, cursor, offset: given, ...rest } = input;
+  const refuse = (message: string, path: string): never => {
+    context.addIssue({ code: 'custom', message, path: [path] });
+    return z.NEVER;
+  };
+  if (open === true && asked !== undefined && asked !== 'open') return refuse('open means state=open', 'open');
+  const state: WorkStateFilter = asked ?? (open === true ? 'open' : 'all');
+  const query = { ...rest, state };
+  if (cursor === undefined) return { ...query, offset: given ?? 0 };
+  if (given !== undefined) return refuse('give an offset or a cursor, not both', 'cursor');
+  const found = CURSOR.exec(cursor);
+  const at = Number(found?.[1]);
+  if (found === null || at >= MAX_WORK_SEARCH_REACH) return refuse('that cursor is not one this daemon made', 'cursor');
+  if (found[3] !== digest(`${signatureOf(query)}@${found[2] ?? ''}`))
+    return refuse('that cursor belongs to another search', 'cursor');
+  return { ...query, offset: at, asOf: Number(found[2]) };
+});
 
 const hitBase = {
   id: z.string().min(1),
@@ -178,8 +197,21 @@ export const WorkSearchResponseSchema = z.strictObject({
   partial: z.boolean().optional(),
   /** The page after this one, for the same search (`cursor`): present only while another page exists and may be asked for. */
   next: z.string().min(1).max(1_024).optional(),
+  /** A store's index is still being filled after an upgrade, so it was not searched yet: ask again in a moment. Goes with `partial`. */
+  building: z.boolean().optional(),
 });
 export type WorkSearchResponse = z.infer<typeof WorkSearchResponseSchema>;
+
+/**
+ * The answer as every caller that did not ask for `v=2` parses it: the keys of the first shape and no other, whatever else the search
+ * knows. A strict reader refuses a key it has not heard of, so a daemon that adds one must not send it to a caller that never asked.
+ */
+export const workSearchBaseShape = (answer: WorkSearchResponse): WorkSearchResponse => ({
+  hits: answer.hits,
+  total: answer.total,
+  indexed: answer.indexed,
+  ...(answer.olderHidden === undefined ? {} : { olderHidden: answer.olderHidden }),
+});
 
 export const WorkRelatedRequestSchema = z.strictObject({
   kind: WorkKindSchema,
@@ -267,6 +299,8 @@ export interface WorkSourceAnswer {
   readonly more: boolean;
   /** A read ran out of the search's time or found the store busy: `works` is what was read before, the rest was not judged. */
   readonly partial: boolean;
+  /** The store's index is still being filled (it was never built for the work already there): `works` is empty, and a later search answers. */
+  readonly building?: true;
 }
 
 /** Where some of the work comes from (Board hands over its cards through `search.sources`). */

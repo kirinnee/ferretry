@@ -3,12 +3,13 @@
  * delete), a search finds by words with the open, project and topic filters, and its plan names the index.
  */
 import { afterEach, describe, it } from 'bun:test';
+import { systemClock } from '@ferretry/kernel/host';
 import { deadlineIn, err } from '@ferretry/std';
 import should from 'should';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { TaskSearch } from '../../../daemon/adapters/store/task-search.ts';
-import { TASK_INDEX_REBUILD } from '../../../daemon/adapters/store/task-search-schema.ts';
+import { taskIndexBatch } from '../../../daemon/adapters/store/task-search-schema.ts';
 import { boardTask } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
@@ -26,7 +27,13 @@ const put = async (rig: BoardDbRig, task: Task): Promise<void> => {
   await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
 };
 const find = async (rig: BoardDbRig, q: string, more: Partial<Parameters<TaskSearch['find']>[0]> = {}) =>
-  await new TaskSearch(rig.db).find({ q, state: 'all', limit: 20, deadline: deadlineIn(5_000), ...more });
+  await new TaskSearch(rig.db, { clock: systemClock() }).find({
+    q,
+    state: 'all',
+    limit: 20,
+    deadline: deadlineIn(5_000),
+    ...more,
+  });
 const ids = async (
   rig: BoardDbRig,
   q: string,
@@ -109,20 +116,26 @@ describe('the board task search', () => {
     const rig = await open();
     for (const n of [1, 2, 3, 4, 5]) await put(rig, boardTask({ id: `F${n}`, title: 'shared' }));
     const sizes: number[] = [];
-    const small = new TaskSearch({
-      page: async (sql: string, params?: readonly unknown[], options?: { deadlineMs?: number }) => {
-        if (sql.includes('FROM tasks WHERE id IN')) {
-          sizes.push(params?.length ?? 0);
-          if ((params?.length ?? 0) > 2) return err({ kind: 'too-large', bytes: 9, cap: 1 });
-        }
-        return await rig.db.page(sql, params, options);
-      },
-    } as never);
+    const small = new TaskSearch(
+      {
+        page: async (sql: string, params?: readonly unknown[], options?: { deadlineMs?: number }) => {
+          if (sql.includes('FROM tasks WHERE id IN')) {
+            // the two `MATCH` expressions come first, then the ids
+            sizes.push((params?.length ?? 0) - 2);
+            if ((params?.length ?? 0) - 2 > 2) return err({ kind: 'too-large', bytes: 9, cap: 1 });
+          }
+          return await rig.db.page(sql, params, options);
+        },
+      } as never,
+      { clock: systemClock() },
+    );
     const halved = await small.find({ q: 'shared', state: 'all', limit: 10, deadline: deadlineIn(5_000) });
     should(halved.rows.map(row => row.id).toSorted()).deepEqual(['F1', 'F2', 'F3', 'F4', 'F5']);
     should(halved.partial).be.false();
     should(sizes[0]).equal(5);
-    const broken = new TaskSearch({ page: async () => err({ kind: 'failed', message: 'disk' }) } as never);
+    const broken = new TaskSearch({ page: async () => err({ kind: 'failed', message: 'disk' }) } as never, {
+      clock: systemClock(),
+    });
     await should(broken.find({ q: 'shared', state: 'all', limit: 10, deadline: deadlineIn(5_000) })).be.rejectedWith(
       BoardUnavailableError,
     );
@@ -162,7 +175,7 @@ describe('the board task search', () => {
     should(await ids(rig, 'broken')).deepEqual([]);
   });
 
-  it('should fill an index that was never built, at the first search, over the real worker', async () => {
+  it('should fill an index that was never built, in the background after the first search, over the real worker', async () => {
     const rig = await open();
     await put(rig, boardTask({ id: 'F1', title: 'Cobalt schedule' }));
     await put(rig, boardTask({ id: 'F2', title: 'Other thing' }));
@@ -179,31 +192,39 @@ describe('the board task search', () => {
       ],
     });
     should(reset.ok).be.true();
-    should((await ids(rig, 'cobalt')).toSorted()).deepEqual(['F1', 'F9']);
-    should(await ids(rig, 'bare')).deepEqual(['F9']);
+    const search = new TaskSearch(rig.db, { clock: systemClock() });
+    const request = (q: string) => ({ q, state: 'all' as const, limit: 20, deadline: deadlineIn(5_000) });
+    should(await search.find(request('cobalt'))).deepEqual({ rows: [], more: false, partial: true, building: true });
+    await search.settled();
+    should((await search.find(request('cobalt'))).rows.map(row => row.id).toSorted()).deepEqual(['F1', 'F9']);
+    should((await search.find(request('bare'))).rows.map(row => row.id)).deepEqual(['F9']);
   });
 });
 
-describe('the board task index rebuild', () => {
-  it('should be idempotent and repair a damaged index', async () => {
+describe('the board task index fill', () => {
+  it('should fill one batch the same twice and repair a damaged index', async () => {
     const rig = await open();
     await put(rig, boardTask({ id: 'F1', title: 'Rebuild marmot' }));
     await put(rig, boardTask({ id: 'F2', title: 'Rebuild other' }));
     let n = 0;
-    const run = async (sql: string): Promise<void> => {
+    const run = async (): Promise<void> => {
       n += 1;
       const done = await rig.db.mutate({
         request: { caller: 'test', requestId: `rebuild-${String(n)}`, digest: 'd', result: 'null' },
-        statements: [{ sql }],
+        statements: [...taskIndexBatch('', undefined, true)],
       });
       should(done.ok).be.true();
     };
-    for (const statement of TASK_INDEX_REBUILD) await run(statement);
-    for (const statement of TASK_INDEX_REBUILD) await run(statement);
+    await run();
+    await run();
     should((await ids(rig, 'rebuild')).toSorted()).deepEqual(['F1', 'F2']);
-    await run('DELETE FROM tasks_fts');
+    const wiped = await rig.db.mutate({
+      request: { caller: 'test', requestId: 'wipe', digest: 'd', result: 'null' },
+      statements: [{ sql: 'DELETE FROM tasks_fts' }],
+    });
+    should(wiped.ok).be.true();
     should(await ids(rig, 'rebuild')).deepEqual([]);
-    for (const statement of TASK_INDEX_REBUILD) await run(statement);
+    await run();
     should(await ids(rig, 'marmot')).deepEqual(['F1']);
   });
 });

@@ -4,6 +4,8 @@ import {
   SearchWorkToolInputSchema,
   type WorkSearchQuery,
   WorkRelatedRequestSchema,
+  WORK_SEARCH_WIRE_VERSION,
+  workSearchBaseShape,
   WorkSearchQuerySchema,
   type WorkRelatedRequest,
   type WorkRelatedResponse,
@@ -21,6 +23,7 @@ export interface WorkSearchSubsystem {
 }
 
 const TEXT_FIELDS = ['q', 'kind', 'state', 'project', 'topic', 'cursor'] as const;
+const COUNT_FIELDS = ['limit', 'offset', 'v'] as const;
 
 /** The search, from the URL's query string. A field given empty is a field not given. */
 // read-scoped: none — reads the query string only; it shows no text
@@ -34,7 +37,7 @@ const searchQueryOf = (call: Parameters<RouteHandler>[0]): WorkSearchQuery => {
     const value = queryValue(call.request, flag);
     if (value !== undefined && value !== '') input[flag] = value === 'true' ? true : value === 'false' ? false : value;
   }
-  for (const count of ['limit', 'offset'] as const) {
+  for (const count of COUNT_FIELDS) {
     const value = queryValue(call.request, count);
     if (value !== undefined && value !== '') input[count] = /^[0-9]+$/u.test(value) ? Number(value) : value;
   }
@@ -57,7 +60,12 @@ const searchQueryOf = (call: Parameters<RouteHandler>[0]): WorkSearchQuery => {
  */
 // read-scoped: none — answers what the service already masked; the route shows no text of its own
 export function searchRoute(search: WorkSearchSubsystem): RouteHandler {
-  return async call => jsonResponse(await search.search(searchQueryOf(call), { ferret: ferretOf(call) }));
+  return async call => {
+    const query = searchQueryOf(call);
+    const answer = await search.search(query, { ferret: ferretOf(call) });
+    // A caller that did not ask for the paging metadata (`v=2`) parses the first shape strictly: it gets exactly that.
+    return jsonResponse(query.v === WORK_SEARCH_WIRE_VERSION ? answer : workSearchBaseShape(answer));
+  };
 }
 
 export function relatedRoute(search: WorkSearchSubsystem): RouteHandler {

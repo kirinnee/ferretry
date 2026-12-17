@@ -5,8 +5,10 @@
  * `asks_fts` is a standalone FTS5 table whose rowid IS the ask's id, so a write finds its row by rowid. It holds each ask for
  * TWO AUDIENCES, both written at index time and so both found by the index alone:
  *
- * - the OWNER's text (`ident`, `title`, `body`, `tabs`): the ask whole (its title, why, recommendation, how-to-resolve,
- *   context, and the first eight tabs, each cut short). The owner and a device search these columns.
+ * - the OWNER's text (`ident`, `title`, `body`, `tabs`): the ask WHOLE (its title, why, recommendation, how-to-resolve, context,
+ *   and EVERY tab in full: the contract bounds them, at 200,000 characters of tabs and 64,000 of context, so nothing the owner
+ *   wrote is out of reach of a word search). The owner and a device search these columns. What a search READS of a long one is
+ *   another matter and is bounded where it is read (`excerptSql`), never here.
  * - the FERRET's projection of a Warden ask (`notice`): the three fixed sentences a ferret reads in place of the ask
  *   (`FERRET_NOTICE_SENTENCES`, the very words `projectedRow` serves), plus `ident` (an id is not a secret). A ferret never
  *   searches `title`, `body` or `tabs` of a Warden ask, so what it finds is exactly what a read gives it.
@@ -17,15 +19,9 @@
  *
  * `audience` says which asks a ferret reads as a notice, from the row alone: `1` the Warden raised it (certain), `2` a ferret
  * raised it, which is a notice only when that ferret was started by the Warden (Ferrets says so at search time, never SQLite),
- * `0` neither. `notice` is empty for `0`. `open` and `updated` are unindexed filters. Every column is cut, so one huge ask cannot
- * make the index, or one candidate read, huge. Triggers keep the row current inside the write that changes an ask or a tab.
+ * `0` neither. `notice` is empty for `0`. `open` and `updated` are unindexed filters. Triggers keep the row current inside the write that changes an ask or a tab.
  */
 import { FERRET_NOTICE_SENTENCES } from '../../../contract/ferret-notice.ts';
-
-const BODY_CLIP = 6000;
-const TAB_CLIP = 2000;
-const TABS_CLIP = 8000;
-const TABS = 8;
 
 /** The fixed sentences as one SQL string literal. */
 const NOTICE = `'${Object.values(FERRET_NOTICE_SENTENCES).join(' ').replaceAll("'", "''")}'`;
@@ -33,8 +29,8 @@ const NOTICE = `'${Object.values(FERRET_NOTICE_SENTENCES).join(' ').replaceAll("
 const AUDIENCE = `CASE WHEN a.raiser = 'warden' THEN 1 WHEN a.raised_by = 'agent' AND a.from_ferret IS NOT NULL THEN 2 ELSE 0 END`;
 
 const SELECT_ROW = `SELECT a.id, 'A' || a.id, a.title,
-       substr(a.why || ' ' || coalesce(a.recommendation, '') || ' ' || coalesce(a.how_to_resolve, '') || ' ' || coalesce(a.context, ''), 1, ${BODY_CLIP}),
-       substr(coalesce((SELECT group_concat(tab || ' ' || substr(body, 1, ${TAB_CLIP}), ' ') FROM (SELECT tab, body FROM ask_tabs WHERE ask_id = a.id ORDER BY ord LIMIT ${TABS})), ''), 1, ${TABS_CLIP}),
+       a.why || ' ' || coalesce(a.recommendation, '') || ' ' || coalesce(a.how_to_resolve, '') || ' ' || coalesce(a.context, ''),
+       coalesce((SELECT group_concat(tab || ' ' || body, ' ') FROM (SELECT tab, body FROM ask_tabs WHERE ask_id = a.id ORDER BY ord)), ''),
        CASE WHEN ${AUDIENCE} = 0 THEN '' ELSE ${NOTICE} END,
        CASE WHEN a.state = 'open' THEN 1 ELSE 0 END, coalesce(a.closed_at, a.raised_at), ${AUDIENCE},
        a.from_ferret, CASE WHEN a.about_kind = 'ferret' THEN a.about_ref END,

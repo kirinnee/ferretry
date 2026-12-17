@@ -10,10 +10,10 @@ The contract is `packages/plugins/conversation/contract/wire-search.ts`. The dae
 
 ## Routes
 
-| Route                     | Does                                                                                                                                                                                                |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/search`          | `q`, optional `kind` (`task`/`ask`; `agenda` is the old name of `ask`), `state` (`open`/`closed`/`all`; `open=true` is `state=open`), `all=true`, `project`, `topic`, `limit`, `offset` or `cursor` |
-| `POST /v1/search/related` | `{kind, title, ask?}` → up to 5 matches, each `strong` or `weak`                                                                                                                                    |
+| Route                     | Does                                                                                                                                                                                                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /v1/search`          | `q`, optional `kind` (`task`/`ask`; `agenda` is the old name of `ask`), `state` (`open`/`closed`/`all`; `open=true` is `state=open`), `all=true`, `project`, `topic`, `limit`, `offset` or `cursor`, and `v=2` to ask for the paging metadata (§ Wire shape) |
+| `POST /v1/search/related` | `{kind, title, ask?}` → up to 5 matches, each `strong` or `weak`                                                                                                                                                                                             |
 
 Both have **the board's grants**: `operator` minimum plus the `fleet` capability for a caller off this host
 ([grants.md](grants.md)). A paired device the owner keeps off the fleet gets `403` from both. A shared-catalog
@@ -66,23 +66,37 @@ Old closed work stays in the index; the window is applied when a search is answe
 answer as before. `fy search` and `search_work` print it as a last line, `N older closed items hidden`, with the
 flag to retry with.
 
+## Wire shape (`v=2`)
+
+The answer every earlier caller parses is `hits`, `total`, `indexed` and (when the query sent `all`) `olderHidden`; those callers parse it STRICTLY and refuse
+a key they do not know. So **the paging metadata is sent only when the request opts in with `v=2`**: `more`, `next`, `truncated`, `partial` and `building`. A
+request without it gets exactly the first shape (`workSearchBaseShape`), and a test parses it with the base commit's own schema. The app and `fy search` send
+`v=2`; any other `v` is a 400.
+
 ## Indexed search (5.0, Work wiring E22)
 
 **A search never lists what it searches.** Each store keeps its own SQLite full-text index (FTS5), current inside the
 very write that changes a task, an agenda item or one of its tabs, and a search asks that index for candidates:
 
-| Store                  | Index       | What is indexed                                                                                                                                                                                   |
-| ---------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Board (`board.sqlite`) | `tasks_fts` | id, title, summary, ask **and clarifications** / premise / context / brief / how-to-test / progress, the newest 20 notes. Archived tasks are not indexed.                                         |
-| Asks (`asks.sqlite`)   | `asks_fts`  | id, title, why / recommendation / how-to-resolve / context, and the first 8 tabs (each cut at 2,000 characters), AND, in a column of its own, the notice a ferret reads in place of a Warden ask. |
+| Store                  | Index       | What is indexed                                                                                                                                                         |
+| ---------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Board (`board.sqlite`) | `tasks_fts` | id, title, summary, ask **and clarifications** / premise / context / brief / how-to-test / progress, the newest 20 notes. Archived tasks are not indexed.               |
+| Asks (`asks.sqlite`)   | `asks_fts`  | id, title, why / recommendation / how-to-resolve / context, and **every tab in full**, AND, in a column of its own, the notice a ferret reads in place of a Warden ask. |
 
-Both are **appended schema statements**, so there is no format step. Every column is cut, so one huge item cannot make the index or a candidate read huge.
+Both are **appended schema statements**, so there is no format step. **Nothing is cut in the index**: the contract bounds every field (a tab set is at
+most 200,000 characters, an agenda's context 64,000, a task's brief 64 KiB), so a word anywhere in what a person wrote is found. What a search READS of
+a long text is what is bounded: a candidate's text comes back whole when it is at most 4,000 characters, else as its first 1,000 characters and the
+excerpt FTS5 cuts round the match (`excerptSql`), so the read stays small and the word is still shown, and judged by the secret guard, where it stands.
 The Asks tail fills a file that already holds asks (`ASK_INDEX_REBUILD`, ids are integers). **The Board's tail reads no task**: it creates
-the table and the triggers, so a file whose old tasks are odd or damaged still OPENS. A file that already holds tasks is filled by the
-first search (`TASK_INDEX_REBUILD`, one transaction, marked in `tasks_fts_state`); that fill reads every shape of body as stored (a
+the table and the triggers, so a file whose old tasks are odd or damaged still OPENS. A file that already holds tasks is filled by a
+**background job** (`TaskSearch`, `taskIndexBatch`): 200 tasks per batch, one short transaction each, in the board's order, the worker given
+back between batches, progress and completion marked in `tasks_fts_state`. **No search or read ever runs the fill, and none waits for it**: a point
+read behind the job waits for one batch (measured at 5,000 tasks with 5.8 KB briefs: the slowest of 53 reads taken during the fill was 56-66 ms), and until
+the job finishes a search answers `partial: true` and `building: true` ("the index is still being built") with the other store's hits kept. The first
+search starts the job; a batch that fails stops it, said in the log, and a later search (at least 30 s on) starts it again where it stopped. A task written
+while the job runs is indexed by its trigger and skipped by the job. The fill reads every shape of body as stored (a
 clarification may be a bare string, an object or anything else: a string is indexed as it stands, an object by its `text`, the rest
-is skipped; a body that is not JSON is not indexed). A fill that fails makes search unavailable (an error the answer reports as `partial`)
-and the board still works. Board rows are keyed by the real rowid of `tasks_fts_ids` (`tasks` is WITHOUT ROWID: it has none), one number
+is skipped; a body that is not JSON is not indexed). The board still works throughout. Board rows are keyed by the real rowid of `tasks_fts_ids` (`tasks` is WITHOUT ROWID: it has none), one number
 per task id, so no two ids ever share a row and every trigger deletes exactly the row of its own task.
 
 - **Kinds and state.** `kind` is `task` or `ask` (the older kind names still work). `state` is `open`, `closed`
@@ -115,7 +129,10 @@ per task id, so no two ids ever share a row and every trigger deletes exactly th
   summary above body above notes), then the newest id. The service masks them and ranks them in ONE order (the index's rank read
   against that store's own best, then open and recent, then the key); a page is a slice of that order, so pages are disjoint and
   complete. An answer names the next page as `next`, a cursor only the search that made it accepts (another search's is a
-  400); `offset` (at most 250) is still taken. **Cursors reach every candidate of every store** (300 per store, 600 for two): `total`
+  400); `offset` (at most 250) is still taken. **A cursor carries the instant its search began** (`<offset>.<asOf>.<digest>`), and every page is judged at that
+  instant (the 30-day window of closed work, how recent a hit is), so a page never moves because time did. **A cursor is only ever issued from a complete
+  page**: a partial answer (a store busy, late or still building) has no `next` and `more` is false, because a cursor into a ranking that lacks what was not read
+  would repeat or skip hits; ask the same request again. **Cursors reach every candidate of every store** (300 per store, 600 for two): `total`
   counts exactly what the cursors can reach, and `more` and `next` are the same fact (another page exists and can be asked for), never
   one without the other. When a store's window was full (more matched than 300) the answer says `truncated: true`: the pages end at the
   window, so narrow the query.
@@ -135,7 +152,7 @@ per task id, so no two ids ever share a row and every trigger deletes exactly th
   candidate ids, the id lookup, the candidate rows and texts, the topic's resolution) is handed what is LEFT of it. The two lookups
   that end on lineage reads nobody can bound each get a quarter of what is left, so one that hangs costs that and no more: a board
   not judged in time is not read, a raiser not placed in time is the Warden's, and the answer is `partial`. A read that answers late or finds the worker busy
-  keeps what the earlier reads gave and the answer says `partial`; the CLI and the agent tool print it, and an empty
+  keeps what the earlier reads gave and the answer says `partial` (and, while a store's index is still being filled, `building`); the CLI and the agent tool print it, and an empty
   partial answer reads "not found yet", never "nothing there". A candidate read that comes back too large for the worker's page is
   halved until it fits. A statement already inside SQLite cannot be stopped (the worker's declared gap), so the window, not the clock,
   is what keeps one query small.

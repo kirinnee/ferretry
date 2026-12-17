@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { ApiRequest } from '@ferretry/kernel/contract';
 import { buildSearch } from '../../../daemon/search/index.ts';
-import { taskWork, FakeSource, NOW_MS, query } from '../../support/work.ts';
+import { WorkSearchResponseSchema } from '../../../contract/index.ts';
+import { BaseWorkSearchResponseSchema } from '../../support/base-wire-search.ts';
+import { taskWork, FakeSource, IndexedSource, NOW_MS, query } from '../../support/work.ts';
 
 const page = (rows: unknown[]) => ({
   v: 1,
@@ -308,5 +310,58 @@ describe('the search over an agenda with its own index', () => {
       credential: { tokenClass: 'ferret', ferret: 'sub' },
     } as never);
     expect(JSON.parse(response.body)).toEqual({ matches: [] });
+  });
+});
+
+describe('the paging metadata is sent only to a caller that asks for it (v=2)', () => {
+  const plain = {
+    read: async <T>(fn: (scope: never) => T | Promise<T>) => await fn({ text: (s: string) => s } as never),
+  };
+  const none = { find: async () => page([]) } as never;
+  /** 21 open tasks that all match: a page of 20 has a next one. */
+  const marigold = (): { readonly get: (query: Record<string, string>) => Promise<{ body: string }> } => {
+    const tasks = new IndexedSource(
+      'cards',
+      'card',
+      Array.from({ length: 21 }, (_, n) => taskWork({ id: `F${String(n + 1)}`, title: 'Marigold plan' })),
+    );
+    const search = buildSearch({
+      asks: none,
+      redaction: plain as never,
+      sources: () => [tasks],
+      now: () => NOW_MS,
+      warn: () => undefined,
+    });
+    return { get: async asked => await search.routes['GET /v1/search'](get(asked)) };
+  };
+
+  test('the existing command bar request gets exactly the first shape, which the base parser accepts', async () => {
+    const answer = JSON.parse((await marigold().get({ q: 'marigold', limit: '20', all: 'true' })).body) as unknown;
+    const base = BaseWorkSearchResponseSchema.safeParse(answer);
+    expect(base.success).toBe(true);
+    expect(Object.keys(answer as object).toSorted()).toEqual(['hits', 'indexed', 'olderHidden', 'total']);
+    expect((answer as { hits: unknown[]; total: number }).hits).toHaveLength(20);
+    expect((answer as { total: number }).total).toBe(21);
+  });
+
+  test('a caller that asks for v=2 also gets the next page, which the base parser would refuse', async () => {
+    const answer = JSON.parse((await marigold().get({ q: 'marigold', limit: '20', all: 'true', v: '2' })).body) as {
+      more?: boolean;
+      next?: string;
+    };
+    expect(answer.more).toBe(true);
+    expect(answer.next).toBeDefined();
+    expect(WorkSearchResponseSchema.safeParse(answer).success).toBe(true);
+    expect(BaseWorkSearchResponseSchema.safeParse(answer).success).toBe(false);
+  });
+
+  test('a version that is not 2 is refused, naming the field', async () => {
+    const refusal = await marigold()
+      .get({ q: 'marigold', v: '3' })
+      .then(
+        () => undefined,
+        (error: unknown) => error as { status: number },
+      );
+    expect(refusal?.status).toBe(400);
   });
 });

@@ -65,3 +65,24 @@ export const holdsTerms = (text: string, terms: readonly string[]): boolean => {
     return words.some(word => word.startsWith(folded));
   });
 };
+
+/** An indexed column is read whole up to this many characters; longer text is read as its head and the excerpt the words sit in. */
+export const EXCERPT_HOLDS = 4_000;
+/** The characters of the start of a long text a search reads. */
+export const EXCERPT_HEAD = 1_000;
+/** The words of context FTS5 puts in the excerpt (its own limit is 64). */
+export const EXCERPT_TOKENS = 48;
+
+/**
+ * SQL for the text of one indexed column as a SEARCH reads it, so an index can hold the text WHOLE while a read of its candidates
+ * stays small: the text itself when it is short, else its first {@link EXCERPT_HEAD} characters and the excerpt of
+ * {@link EXCERPT_TOKENS} words round the match (FTS5's own `snippet`), so a word far into a long text is still shown, and judged,
+ * where it stands. The read of a candidate is bounded by this; what the index MATCHES is not clipped by anything.
+ *
+ * `table` is the FTS5 table, `column` and `index` the column's name and position in it, `rowid` an SQL expression for the row. The
+ * expression holds ONE `?`: the `MATCH` expression of the search, the one the index was asked with.
+ */
+export const excerptSql = (table: string, column: string, index: number, rowid: string): string =>
+  `(SELECT CASE WHEN length(f.${column}) <= ${String(EXCERPT_HOLDS)} THEN f.${column}
+      ELSE substr(f.${column}, 1, ${String(EXCERPT_HEAD)}) || ' … ' || coalesce((SELECT snippet(${table}, ${String(index)}, '', '', ' … ', ${String(EXCERPT_TOKENS)}) FROM ${table} WHERE ${table} MATCH ? AND rowid = f.rowid), '') END
+     FROM ${table} f WHERE f.rowid = ${rowid})`;

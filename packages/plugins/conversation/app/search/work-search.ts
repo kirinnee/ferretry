@@ -9,6 +9,7 @@ import {
   type WorkKind,
   type WorkSearchResponse,
   WorkSearchResponseSchema,
+  WORK_SEARCH_WIRE_VERSION,
 } from '../../contract/index.ts';
 
 /** What one search asks. `open` keeps only work still to do; `kind` narrows to cards or asks. */
@@ -28,6 +29,7 @@ export interface WorkSearchPort {
 
 const searchQuery = (request: WorkSearchRequest): Record<string, string> => ({
   q: request.q.trim(),
+  v: String(WORK_SEARCH_WIRE_VERSION),
   ...(request.kind === undefined ? {} : { kind: request.kind }),
   ...(request.open === true ? { open: 'true' } : {}),
   ...(request.all === true ? { all: 'true' } : {}),

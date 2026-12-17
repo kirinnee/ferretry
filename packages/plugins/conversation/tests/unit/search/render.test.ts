@@ -17,6 +17,13 @@ const answer = (hits: WorkHit[], rest: Partial<WorkSearchResponse> = {}): WorkSe
   ({ hits, total: hits.length, indexed: { cards: 0, asks: 0 }, ...rest }) as WorkSearchResponse;
 
 describe('renderSearch', () => {
+  test('says the index is still being built, instead of that the search ran out of time', () => {
+    const building = renderSearch('relay', 'card', answer([], { partial: true, building: true }));
+    expect(building).toContain('No tasks found for “relay” yet.');
+    expect(building).toContain('The index is still being built');
+    expect(building).not.toContain('ran out of time');
+  });
+
   test('says which kind matched nothing, and how many older closed items were left out', () => {
     expect(renderSearch('relay', undefined, answer([]))).toBe('No tasks or asks match “relay”.');
     expect(renderSearch('relay', 'ask', answer([], { partial: true }))).toContain('No asks found for “relay” yet.');

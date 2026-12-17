@@ -103,6 +103,6 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   // filtered columns as trailing keys so the read is covering (as at `tasks_lane_count`). No backfill, nothing written.
   `CREATE INDEX tasks_dropped ON tasks (project, lane, visibility, dropped, archived_at)
      WHERE ${DROPPED_FILTER_SQL}`,
-  // Work wiring E22 (appended): the full-text index of tasks, its backfill and the triggers that keep it current.
+  // Work wiring E22 (appended): the full-text index of tasks and the triggers that keep it current (a file that already holds tasks is filled by a background job, never here).
   ...TASK_SEARCH_SCHEMA,
 ];

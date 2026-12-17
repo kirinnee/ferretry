@@ -116,6 +116,7 @@ export interface FakeIndexAnswer {
   readonly works: readonly RawWork[];
   readonly more: boolean;
   readonly partial: boolean;
+  readonly building?: true;
 }
 
 /**
@@ -149,6 +150,11 @@ export class IndexedSource extends FakeSource {
       const inTitle = holdsTerms(work.identity.title, terms);
       works.push({ work, relevance: inTitle ? 2 : 1, ...(named ? { named: true as const } : {}) });
     }
-    return { works, more: this.found.more, partial: this.found.partial };
+    return {
+      works,
+      more: this.found.more,
+      partial: this.found.partial,
+      ...(this.found.building === true ? { building: true as const } : {}),
+    };
   }
 }

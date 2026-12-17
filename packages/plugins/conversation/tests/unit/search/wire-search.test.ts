@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { WorkSearchQuerySchema, workSearchCursor } from '../../../contract/index.ts';
+import {
+  WorkSearchQuerySchema,
+  WorkSearchResponseSchema,
+  workSearchBaseShape,
+  workSearchCursor,
+} from '../../../contract/index.ts';
+import { BaseWorkSearchResponseSchema } from '../../support/base-wire-search.ts';
 
 const parse = (input: Record<string, unknown>) => WorkSearchQuerySchema.safeParse(input);
 const base = { q: 'relay', state: 'all' as const };
+const AT = Date.parse('2026-10-30T10:00:00.000Z');
 
 describe('the search query', () => {
   test('reads the old spellings: open is state open, task and agenda are the kinds card and ask', () => {
@@ -35,9 +42,9 @@ describe('the search query', () => {
   });
 
   test('accepts the cursor of its own search as the offset, and nothing else', () => {
-    const cursor = workSearchCursor(base, 40);
-    expect(cursor).toMatch(/^40\.[0-9a-z]+$/u);
-    expect(parse({ q: 'relay', cursor })).toMatchObject({ success: true, data: { offset: 40 } });
+    const cursor = workSearchCursor(base, 40, AT);
+    expect(cursor).toMatch(/^40\.[0-9]+\.[0-9a-z]+$/u);
+    expect(parse({ q: 'relay', cursor })).toMatchObject({ success: true, data: { offset: 40, asOf: AT } });
     // Another search's, a forged one, one past the furthest a search can reach and one given beside an offset are all refused.
     expect(parse({ q: 'quartz', cursor }).success).toBe(false);
     expect(parse({ q: 'relay', state: 'open', cursor }).success).toBe(false);
@@ -46,9 +53,11 @@ describe('the search query', () => {
     expect(parse({ q: 'relay', topic: 'lead/A1', cursor }).success).toBe(false);
     expect(parse({ q: 'relay', kind: 'ask', cursor }).success).toBe(false);
     expect(parse({ q: 'relay', cursor: 'nonsense' }).success).toBe(false);
-    expect(parse({ q: 'relay', cursor: `1000.${cursor.split('.')[1] as string}` }).success).toBe(false);
+    expect(parse({ q: 'relay', cursor: `1000.${cursor.split('.').slice(1).join('.')}` }).success).toBe(false);
+    // The instant it carries is part of what is verified: a cursor moved to another instant is not the daemon's.
+    expect(parse({ q: 'relay', cursor: cursor.replace(String(AT), String(AT + 1)) }).success).toBe(false);
     // A cursor reaches every candidate of every store (600 today), past the 250 an `offset` may name.
-    expect(parse({ q: 'relay', cursor: workSearchCursor(base, 580) })).toMatchObject({
+    expect(parse({ q: 'relay', cursor: workSearchCursor(base, 580, AT) })).toMatchObject({
       success: true,
       data: { offset: 580 },
     });
@@ -57,8 +66,56 @@ describe('the search query', () => {
   });
 
   test('names the same page the same way every time, and different pages differently', () => {
-    expect(workSearchCursor(base, 20)).toBe(workSearchCursor({ ...base }, 20));
-    expect(workSearchCursor(base, 20)).not.toBe(workSearchCursor(base, 30));
-    expect(workSearchCursor(base, 20)).not.toBe(workSearchCursor({ ...base, project: 'p' }, 20));
+    expect(workSearchCursor(base, 20, AT)).toBe(workSearchCursor({ ...base }, 20, AT));
+    expect(workSearchCursor(base, 20, AT)).not.toBe(workSearchCursor(base, 30, AT));
+    expect(workSearchCursor(base, 20, AT)).not.toBe(workSearchCursor({ ...base, project: 'p' }, 20, AT));
+    expect(workSearchCursor(base, 20, AT)).not.toBe(workSearchCursor(base, 20, AT + 1));
+  });
+
+  test('a first page has no instant of its own, and v is 2 or nothing', () => {
+    expect(parse({ q: 'x' })).toMatchObject({ success: true });
+    expect(parse({ q: 'x' }).data).not.toHaveProperty('asOf');
+    expect(parse({ q: 'x', v: 2 })).toMatchObject({ success: true, data: { v: 2 } });
+    expect(parse({ q: 'x', v: 1 }).success).toBe(false);
+    expect(parse({ q: 'x', v: 3 }).success).toBe(false);
+  });
+});
+
+describe('the answer a caller that did not ask for v=2 gets', () => {
+  const hit = {
+    kind: 'card',
+    id: 'F1',
+    project: 'p',
+    ferret: null,
+    title: 'Marigold plan',
+    state: 'open',
+    standing: 'Todo',
+    updatedAt: '2026-10-30T10:00:00.000Z',
+    match: { field: 'title', line: 'Marigold plan' },
+    score: 10,
+  };
+  const full = WorkSearchResponseSchema.parse({
+    hits: [hit],
+    total: 21,
+    indexed: { cards: 21, asks: 0 },
+    olderHidden: 2,
+    more: true,
+    truncated: true,
+    partial: true,
+    building: true,
+    next: '1.2.abc',
+  });
+
+  test('is exactly the keys the base parser knows, which refuses the full answer', () => {
+    expect(BaseWorkSearchResponseSchema.safeParse(full).success).toBe(false);
+    const shaped = workSearchBaseShape(full);
+    expect(Object.keys(shaped).toSorted()).toEqual(['hits', 'indexed', 'olderHidden', 'total']);
+    expect(BaseWorkSearchResponseSchema.safeParse(shaped).success).toBe(true);
+    expect(WorkSearchResponseSchema.safeParse(shaped).success).toBe(true);
+  });
+
+  test('leaves olderHidden out when the search said nothing of it', () => {
+    const { olderHidden: _older, ...without } = full;
+    expect(Object.keys(workSearchBaseShape(without)).toSorted()).toEqual(['hits', 'indexed', 'total']);
   });
 });
