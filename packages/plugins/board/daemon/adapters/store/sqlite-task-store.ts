@@ -37,13 +37,12 @@ import {
   type TaskKind,
   TASK_KIND_PREFIX,
 } from '../../../contract/index.ts';
-import { type DbFailure, type DbResult, requestDigest, SELF_CALLER } from '@ferretry/kernel/worker-db';
+import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
 import type { BoardDb } from './lazy-db.ts';
 import {
   type BoardChanges,
   type BoardCreated,
   type BoardDiagnostics,
-  type BoardEffect,
   type BoardEventsPage,
   type BoardScope,
   type BoardSnapshot,
@@ -71,11 +70,13 @@ import {
   linkRows,
   type Locality,
 } from './card-rows.ts';
-import { COLUMN_LIST, INSERT_COUNTER_SQL, INSERT_EVENT_SQL, INSERT_LINK_SQL, INSERT_TASK_SQL } from './board-db-sql.ts';
+import { COLUMN_LIST, INSERT_EVENT_SQL, INSERT_LINK_SQL, INSERT_TASK_SQL } from './board-db-sql.ts';
+import { counterStatement, outboxOf, self, stampOf } from './write-request.ts';
 import { gatherRows } from './gather-rows.ts';
 import { readDropped, readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
+import { type HeldRow, workHeldBy } from './work-held.ts';
 import { WorkTree } from './work-tree.ts';
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
@@ -137,16 +138,6 @@ export const ferretPageSql = (count: number, keyed: boolean, limit: number): str
   const step = keyed ? ' AND id > ?' : '';
   return `${SELECT_CARD} WHERE id IN (SELECT id FROM tasks WHERE owner IN (${list}) AND archived_at IS NULL${step} UNION SELECT id FROM tasks WHERE assignee IN (${list}) AND archived_at IS NULL${step}) ORDER BY id LIMIT ${limit}`;
 };
-
-/**
- * One Work task per named ferret that holds one (its lowest id), archived or closed ones included: the ids from
- * `tasks_work_assignee`, a bounded probe per ferret. `count` ferrets, one mark each.
- */
-export const workHeldSql = (count: number): string =>
-  Array.from(
-    { length: count },
-    () => 'SELECT id FROM (SELECT id FROM tasks WHERE assignee = ? AND stage IS NOT NULL ORDER BY id LIMIT 1)',
-  ).join(' UNION ALL ');
 
 /** A lane's count: the project's range of `tasks_lane` (public, unarchived); dropped cards are not in a lane's number. */
 export const LANE_COUNTS_SQL =
@@ -580,26 +571,13 @@ export class SqliteTaskStore implements BoardStore {
     return await this.idPage(rows, limit, page.tail);
   }
 
-  /**
-   * One Work task for each of these ferrets that is assigned any, whatever became of it: closed, dropped or ARCHIVED. This is
-   * the planner's roster read (who holds a slot), so it is ASSIGNEE-only (never what a ferret merely owns), costs one index
-   * probe per ferret however many cards a ferret has held, and never answers part of the roster: a card that cannot be read
-   * is refused, not skipped.
-   */
+  /** One Work task per live ferret per project it holds Work in, whatever became of it (see `work-held.ts`). */
   async workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]> {
-    const names = [...new Set(ferrets)];
-    const found: Task[] = [];
-    for (let at = 0; at < names.length; at += IN_CHUNK) {
-      const chunk = names.slice(at, at + IN_CHUNK);
-      const ids = this.unwrap(await this.db.read<{ id: string }>(workHeldSql(chunk.length), chunk)).map(row => row.id);
-      const { tasks, unreadable } = await this.joinRows(await this.rowsOf([...new Set(ids)]), OPEN_WINDOW);
-      if (unreadable.length > 0)
-        throw new BoardUnavailableError(
-          `a task a live ferret holds could not be read: ${unreadable.map(each => each.id).join(', ')}`,
-        );
-      found.push(...tasks);
-    }
-    return found;
+    return await workHeldBy(ferrets, {
+      held: async (sql, params) => this.unwrap(await this.db.read<HeldRow>(sql, params)),
+      rowsOf: async ids => await this.rowsOf(ids),
+      join: async rows => await this.joinRows(rows, OPEN_WINDOW),
+    });
   }
 
   private async idPage(
@@ -911,44 +889,11 @@ const parseEvent = (data: string): TaskEvent | undefined => {
   }
 };
 
-/** The request row of a stamped write: its small answer (the card id and the version it reached), never the card. */
-const stampOf = (stamp: WriteStamp, answer: { readonly id: string; readonly version: number }) => ({
-  caller: stamp.caller,
-  requestId: stamp.requestId,
-  digest: stamp.digest,
-  result: JSON.stringify(answer),
-});
-
-/** A request the store makes for itself: its id is deterministic (what it does, to which card, from which version). */
-const self = (key: string) => ({
-  caller: SELF_CALLER,
-  requestId: key,
-  digest: requestDigest({ key }),
-  result: 'null',
-});
-
 const staleError = (): BoardError =>
   new BoardError(
     'version-conflict',
     'the task changed while you were writing it; read it again and retry (nothing was written)',
   );
-
-const outboxOf = (effects: readonly BoardEffect[] | undefined) =>
-  (effects ?? []).map(effect => ({
-    effectId: effect.effectId,
-    kind: effect.kind,
-    payload: JSON.stringify(effect.payload ?? null),
-  }));
-
-/** Takes the counter's next number: the row is created at 2 for the first id, else moved on from the number just read. */
-const counterStatement = (prefix: string, next: number) =>
-  next === 1
-    ? { sql: INSERT_COUNTER_SQL, params: [prefix, 2], expectChanges: 1 }
-    : {
-        sql: 'UPDATE counters SET next = next + 1 WHERE prefix = ? AND next = ?',
-        params: [prefix, next],
-        expectChanges: 1,
-      };
 
 const eventStatement = (id: string) => (event: TaskEvent) => ({
   sql: INSERT_EVENT_SQL,

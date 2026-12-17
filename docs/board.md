@@ -1580,7 +1580,10 @@ piece). Two things ARE written onto the tasks, both only by this job:
 <time>)`. Only the scheduler writes `failed`; the stage route refuses it, so one reader of the clock judges a deadline. The decision and
   the write are ONE step on the task's current row: inside the write the planner maps the CURRENT row with the same mapper and runs the same pure
   plan again for that task, and stores nothing unless the decision is unchanged (a postponed deadline, a block committed after the plan was read, a
-  moved stage, a started ferret or a dropped task each change it; nothing is ever failed from the old picture).
+  moved stage, a started ferret or a dropped task each change it; nothing is ever failed from the old picture). The decision's whole input is
+  re-read there: the task AND every task its dependencies name, so a dependency that reopened (or closed) after the plan stops the fail.
+  Declared gap: the other tasks are read inside the write but not under a database lock on their rows, so a dependency that changes in the
+  few milliseconds between that read and the commit is judged on the next tick, not this one.
 - **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
   why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
   it fits again, or is blocked or late (a stalled task is never held by anything but a slot). Waiting is not a fault. Only a stall that returns to
@@ -1598,9 +1601,11 @@ stored on the top task; its project has a capacity of its own or the default. A 
 counts from the roster of live ferrets, mapped to tasks to learn the project, never from tasks to assignees: a ferret assigned to two tasks
 holds ONE slot, and a ferret whose task was closed, failed, dropped, finished or even ARCHIVED still holds its slot until it stops. The open
 board shows every ferret assigned an open task; a live ferret it does not show stands in by one Work task it is assigned, read by assignee alone
-(`tasks_work_assignee`, one index probe per ferret, archived rows included), so a ferret that owns thousands of finished tasks costs nothing and
-cannot hide another's slot. A roster that cannot be read whole plans nothing (`problem`: who holds a slot could not be read) and writes
-nothing. The stage LABEL is separate: a task with a live assigned ferret reads as running whatever else is true, a spend outage included, so a
+(`tasks_work_assignee`, one task per ferret PER PROJECT it holds Work in, archived and failed rows included), so a ferret that owns thousands of finished
+tasks costs nothing and cannot hide another's slot, and a ferret in two projects fills a slot in each. The roster is read ONCE per tick and every
+capacity read (who holds a slot, who runs) comes from that one snapshot. A roster that cannot be read whole, or a ferret whose projects do not fit one
+bounded read (more than 64), makes capacity unknown for that tick: nothing is assigned, resumed, stalled or failed (`problem`: roster unknown) and
+nothing is written. The stage LABEL is separate: a task with a live assigned ferret reads as running whatever else is true, a spend outage included, so a
 stalled task a ferret was started on returns to `work` in the same tick. A long-lived lead assigned a finished task is a live ferret and holds one
 slot until it stops. A running task is never one an emergency may pause unless it is really running, and a
 deadline is judged only on a task at `work` or one a plan cut off (`failed`), never on a ferret on another stage (a lead writing a spec). A topic shared across projects counts as a new lead in each project (accepted,

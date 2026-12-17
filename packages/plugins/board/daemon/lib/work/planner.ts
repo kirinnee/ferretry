@@ -34,10 +34,16 @@ export interface SpendScopes {
 }
 
 export interface PlannerPorts {
-  /** The open working set of the board: the tasks and the index they sit in. */
-  readonly board: () => Promise<{ readonly tasks: readonly Task[]; readonly index: BoardIndex }>;
+  /**
+   * The open working set of the board and the live ferrets' holdings: the tasks and the index they sit in. It is handed the
+   * ONE roster snapshot of this tick (`live`), so who holds a slot is mapped from the same ferrets the plan counts.
+   */
+  readonly board: (
+    live: ReadonlySet<string>,
+  ) => Promise<{ readonly tasks: readonly Task[]; readonly index: BoardIndex }>;
+  readonly rows: (ids: readonly TaskId[]) => Promise<readonly Task[]>;
   readonly laneSets: (projects: readonly BoardProjectId[]) => Promise<PlanFacts['laneSets']>;
-  /** The ferrets that are not stopped. */
+  /** The ferrets that are not stopped: read ONCE per tick, and a read that fails makes capacity unknown for that tick. */
   readonly live: () => Promise<ReadonlySet<string>>;
   /** Live round roles by task id (from Loops, through the board's hook); empty while nothing runs rounds. */
   readonly roles: () => Promise<ReadonlyMap<string, number>>;
@@ -200,13 +206,17 @@ export class WorkPlanner {
 
   private async compute(at: string): Promise<Computed | { readonly problem: string }> {
     let board: Awaited<ReturnType<PlannerPorts['board']>>;
+    let live: ReadonlySet<string>;
     try {
-      board = await this.ports.board();
+      // ONE roster snapshot feeds every capacity read of this tick: the holdings below and the plan's own count of who runs.
+      live = await this.ports.live();
+      board = await this.ports.board(live);
     } catch (error) {
-      // Who holds a slot could not be read whole: no plan is made, so nothing is assigned, stalled or failed on part of the roster.
+      // The roster, or who holds a slot, could not be read whole: capacity is UNKNOWN for this tick, so nothing is assigned,
+      // resumed, stalled or failed on part of it.
       const why = String(error instanceof Error ? error.message : error);
-      this.ports.diagnostics.warn(`the planner could not read who holds a slot: ${why}`);
-      return { problem: `who holds a slot could not be read, so nothing was planned: ${why}` };
+      this.ports.diagnostics.warn(`the planner could not read the roster: ${why}`);
+      return { problem: `roster unknown, so nothing was planned: ${why}` };
     }
     const { tasks, index } = board;
     const work = this.ports.work();
@@ -216,9 +226,8 @@ export class WorkPlanner {
       machine: work.capacity.machine.usdPerDay !== undefined,
       projects: projects.filter(project => projectUsdPerDay(work, project) !== undefined),
     };
-    const [laneSets, live, roles, asks] = await Promise.all([
+    const [laneSets, roles, asks] = await Promise.all([
       this.ports.laneSets(projects),
-      this.ports.live(),
       this.ports.roles(),
       this.ports.asks(),
     ]);
@@ -264,13 +273,24 @@ export class WorkPlanner {
   }
 
   /**
-   * The decision for one task, made again from `current`: the plan's own input with only that row replaced, the same mapper
-   * and the same pure plan. Any change that matters to this task (an open block, a deadline, a stage, a ferret, a dependency
-   * in its own row) changes what the plan says about it; a task that cannot be mapped is not written.
+   * The decision for one task, made again from `current` and from every row ITS blocks name, read now: the plan's own input
+   * with only those rows replaced, the same mapper and the same pure plan. The decision's whole input is the task and the
+   * tasks its dependencies point at, so a block committed, a deadline moved, a ferret started, a stage changed, or a
+   * dependency that reopened (or closed) between the plan and the write all change what the plan says about it. A task that
+   * cannot be mapped, or a dependency the plan knew and cannot be read now, is not written.
    */
-  private redecide(computed: Computed, current: WorkTask): Decision {
-    const tasks = computed.tasks.map(task => (task.id === current.id ? current : task));
-    const facts: PlanFacts = { ...computed.facts, index: new BoardIndex(tasks, computed.facts.index.machineId) };
+  private async redecide(computed: Computed, current: WorkTask): Promise<Decision> {
+    const { index } = computed.facts;
+    const named = [...new Set(current.dependsOn.filter(each => index.isLocal(each.task)).map(each => each.task.id))];
+    const fresh = new Map((named.length === 0 ? [] : await this.ports.rows(named)).map(task => [task.id, task]));
+    if (named.some(id => index.get({ id }) !== undefined && !fresh.has(id))) return NONE;
+    const tasks = computed.tasks.map(task => (task.id === current.id ? current : (fresh.get(task.id) ?? task)));
+    const known = new Set(tasks.map(task => task.id));
+    const read = new BoardIndex(
+      [...tasks, ...[...fresh.values()].filter(task => !known.has(task.id))],
+      index.machineId,
+    );
+    const facts: PlanFacts = { ...computed.facts, index: read };
     const input = toScheduleInput(tasks, facts);
     return input.ok ? decisionOf(current, plan(input.value, computed.at), facts, computed.unread) : NONE;
   }
@@ -297,7 +317,7 @@ export class WorkPlanner {
         if (current === undefined || !isWorkTask(current) || !standsAsPlanned(planned, current)) {
           return { task: null, result: 'same' };
         }
-        if (!sameDecision(this.redecide(computed, current), decision)) return { task: null, result: 'same' };
+        if (!sameDecision(await this.redecide(computed, current), decision)) return { task: null, result: 'same' };
         const result = make(current, this.ports.now());
         if (result.kind === 'refused') {
           refused.push({ task: id, why: result.why });

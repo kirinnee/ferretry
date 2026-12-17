@@ -40,6 +40,7 @@ const rig = (tasks: readonly Task[], work: unknown = {}, over: Partial<PlannerPo
   };
   const ports: PlannerPorts = {
     board: async () => ({ tasks: [...map.values()], index: new BoardIndex([...map.values()], MACHINE) }),
+    rows: async ids => ids.flatMap(id => map.get(id) ?? []),
     laneSets: async () => new Map([[PROJECT, lanes(PROJECT)]]),
     live: async () => set.live,
     roles: async () => set.roles,
@@ -753,11 +754,47 @@ describe('capacity is the live roster: a ferret holds ONE slot however many task
     });
     const report = await r.planner.tick();
     expect(report.plan).toBeNull();
-    expect(report.problem).toContain('who holds a slot could not be read');
+    expect(report.problem).toContain('roster unknown');
     expect(report.problem).toContain('unavailable');
     expect(r.writes).toEqual([]);
-    expect(r.warnings.join(' ')).toContain('could not read who holds a slot');
+    expect(r.warnings.join(' ')).toContain('could not read the roster');
     expect((await r.planner.preview()).plan).toBeNull();
+  });
+
+  test('the roster is read ONCE per tick, and the board is mapped from that very snapshot', async () => {
+    const seen: ReadonlySet<string>[] = [];
+    let reads = 0;
+    const r = rig([named('F1'), named('F2')], caps(1), {
+      live: async () => {
+        reads += 1;
+        return new Set(reads === 1 ? [] : ['a']);
+      },
+      board: async live => {
+        seen.push(live);
+        const tasks = [named('F1'), named('F2')];
+        return { tasks, index: new BoardIndex(tasks, MACHINE) };
+      },
+    });
+    await r.planner.tick();
+    expect(reads).toBe(1);
+    expect(seen).toHaveLength(1);
+    expect([...(seen[0] ?? [])]).toEqual([]);
+  });
+
+  test('a roster that cannot be read makes capacity unknown: nothing is assigned or resumed, and the reason is said', async () => {
+    const r = rig([named('F1'), named('F2', { stage: 'stalled', resumeTo: 'work' })], caps(1), {
+      live: async () => {
+        throw new Error('ferrets is down');
+      },
+    });
+    for (const report of [await r.planner.tick(), await r.planner.preview()]) {
+      expect(report.plan).toBeNull();
+      expect(report.problem).toContain('roster unknown');
+      expect(report.problem).toContain('ferrets is down');
+      expect(report.resumed).toEqual([]);
+      expect(report.stalled).toEqual([]);
+    }
+    expect(r.writes).toEqual([]);
   });
 
   test('a board that throws something that is not an error is still said', async () => {
@@ -845,6 +882,50 @@ describe('a stall or a fail is decided again from the CURRENT row, inside its wr
     const calls = r.writes.length;
     await r.planner.tick();
     expect(r.writes.length).toBe(calls);
+  });
+
+  describe('the rows its blocks name are read again too', () => {
+    const dep = [{ task: { id: 'F1' }, until: 'done-after' }] as never;
+    const late = () => named('F2', { deadline: NOW }, { dependsOn: dep });
+    const stage = (id: string, stage: 'done' | 'work' | 'dropped') => named(id, { stage });
+
+    test('a dependency that REOPENED after the plan stops the fail: it is blocked again', async () => {
+      const r = stale([stage('F1', 'done'), late()], [stage('F1', 'work'), late()]);
+      const report = await r.planner.tick();
+      expect(report.plan?.failed).toEqual([{ card: 'F2', why: 'deadline passed' }]);
+      expect(report.failed).toEqual([]);
+      expect(stageOf(r, 'F2')).toBe('work');
+      expect(r.changed).toEqual([]);
+    });
+
+    test('a dependency that is still done leaves the fail as planned', async () => {
+      const r = stale([stage('F1', 'done'), late()], [stage('F1', 'done'), late()]);
+      expect((await r.planner.tick()).failed).toEqual(['F2']);
+    });
+
+    test('asks only for the rows its own dependencies name, and only when it writes', async () => {
+      const asked: (readonly string[])[] = [];
+      const r = stale(
+        [stage('F1', 'done'), late(), named('F3', { deadline: NOW })],
+        [stage('F1', 'done'), late(), named('F3', { deadline: NOW })],
+      );
+      const rows = r.tasks;
+      const counting = rig(
+        [...rows.values()],
+        {},
+        { rows: async ids => (asked.push(ids), ids.flatMap(id => rows.get(id) ?? [])) },
+      );
+      await counting.planner.tick();
+      expect(asked).toEqual([['F1']]);
+    });
+
+    test('a dependency the plan knew and cannot be read now is not proof: the fail is not written', async () => {
+      const r = stale([stage('F1', 'done'), late()], [stage('F1', 'done'), late()]);
+      const quiet = rig([stage('F1', 'done'), late()], {}, { rows: async () => [] });
+      expect((await quiet.planner.tick()).failed).toEqual([]);
+      expect(stageOf(quiet, 'F2')).toBe('work');
+      expect(r.writes).toEqual([]);
+    });
   });
 
   test('a task whose current row cannot be mapped is not written', async () => {

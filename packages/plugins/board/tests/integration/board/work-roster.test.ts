@@ -12,9 +12,9 @@ import {
   type TaskId,
   type WorkBlock,
 } from '../../../contract/index.ts';
-import { workHeldSql } from '../../../daemon/adapters/store/sqlite-task-store.ts';
+import { workHeldSql } from '../../../daemon/adapters/store/work-held.ts';
 import { workPlanner, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
-import { lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
+import { lanes, MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
@@ -59,7 +59,13 @@ const world = async (
       events: { publish: () => undefined },
     } as never,
     store: rig.store,
-    service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) } as never,
+    service: {
+      laneSetsFor: async () =>
+        new Map([
+          [PROJECT, lanes(PROJECT)],
+          [OTHER_PROJECT, lanes(OTHER_PROJECT)],
+        ]),
+    } as never,
     obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [...live].map(id => ({ id })) as never },
     machineId: () => MACHINE,
@@ -158,9 +164,9 @@ describe('a ferret keeps its slot until it stops, whatever became of its task', 
     const report = await planner.tick();
 
     should(report.plan).equal(null);
-    should(report.problem).containEql('who holds a slot could not be read');
+    should(report.problem).containEql('roster unknown');
     should(report.stalled).deepEqual([]);
-    should(warnings.join(' ')).containEql('could not read who holds a slot');
+    should(warnings.join(' ')).containEql('could not read the roster');
   });
 });
 
@@ -289,5 +295,184 @@ describe('a stall or a fail is decided again from the current row, inside its wr
     should(report.failed).deepEqual([]);
     const after = await rig.store.get('F1' as TaskId);
     should(after?.work?.stage).equal('work');
+  });
+});
+
+describe('a ferret holds one slot in EACH project it has Work in', () => {
+  const inQ = (task: Task): Task => ({ ...task, projectId: OTHER_PROJECT as never });
+  const perProject = { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 2 } } };
+
+  it('should answer one Work task per ferret per project, archived and failed ones included', async () => {
+    const { rig, archive } = await world(
+      [
+        named('F1', {}, { assignee: 'a' }),
+        inQ(named('F2', { stage: 'failed' }, { assignee: 'a' })),
+        inQ(named('F4', { stage: 'done' }, { assignee: 'a' })),
+      ],
+      {},
+      new Set(),
+    );
+    await archive('F2');
+
+    const held = await rig.store.workHeldBy(['a']);
+
+    should(held.map(task => task.id)).deepEqual(['F1', 'F2']);
+  });
+
+  it('should refuse a ferret that holds Work in more projects than one bounded read answers, never cut it short', async () => {
+    const many = Array.from({ length: 65 }, (_, n) => ({
+      ...named(`F${n + 1}`, {}, { assignee: 'a' }),
+      projectId: `${String(n).padStart(8, '0')}-2222-4222-8222-222222222222` as never,
+    }));
+    const { rig } = await world(many, {}, new Set());
+
+    await rig.store.workHeldBy(['b']).then(none => should(none).deepEqual([]));
+    const refused = await rig.store.workHeldBy(['a']).catch((error: unknown) => error);
+
+    should((refused as { detail?: string }).detail).containEql('more than 64 projects');
+  });
+
+  it('should keep a ferret live in P with an ARCHIVED failed task in Q: Q is full, F3 stalls and nothing is resumed', async () => {
+    const { planner, archive } = await world(
+      [named('F1', {}, { assignee: 'a' }), inQ(named('F2', { stage: 'failed' }, { assignee: 'a' })), inQ(named('F3'))],
+      perProject,
+      new Set(['a']),
+    );
+    await archive('F2');
+
+    const preview = await planner.preview();
+    const tick = await planner.tick();
+
+    should(preview.plan?.assign).deepEqual([]);
+    should(tick.plan?.stalled.map(each => each.card)).deepEqual(['F3']);
+    should(tick.stalled).deepEqual(['F3']);
+    should(tick.resumed).deepEqual([]);
+  });
+
+  it('should keep both projects full when both holdings are archived, and count the ferret once on the machine', async () => {
+    const { planner, archive } = await world(
+      [
+        named('F1', { stage: 'failed' }, { assignee: 'a' }),
+        inQ(named('F2', { stage: 'failed' }, { assignee: 'a' })),
+        inQ(named('F3')),
+        named('F4'),
+      ],
+      perProject,
+      new Set(['a']),
+    );
+    await archive('F1');
+    await archive('F2');
+
+    const preview = await planner.preview();
+
+    should(preview.plan?.assign).deepEqual([]);
+    should(preview.plan?.stalled.map(each => each.card)).deepEqual(['F3', 'F4']);
+  });
+
+  it('should free both projects once the ferret stops', async () => {
+    const live = new Set(['a']);
+    const { planner, archive } = await world(
+      [
+        named('F1', { stage: 'failed' }, { assignee: 'a' }),
+        inQ(named('F2', { stage: 'failed' }, { assignee: 'a' })),
+        inQ(named('F3')),
+      ],
+      perProject,
+      live,
+    );
+    await archive('F1');
+    await archive('F2');
+    live.delete('a');
+
+    should((await planner.preview()).plan?.assign.map(each => each.card)).deepEqual(['F3']);
+  });
+});
+
+describe('ONE roster snapshot feeds every capacity read of a tick', () => {
+  const held = () => [named('F1', { stage: 'failed' }, { assignee: 'a' }), named('F2')];
+
+  it('should read the roster once per tick and plan on it, however the live set changes between reads', async () => {
+    const answers = [new Set(['a']), new Set<string>()];
+    let reads = 0;
+    const { planner, archive, needs } = await world(held(), caps(1), new Set(), {
+      ferrets: {
+        list: async () =>
+          (answers[Math.min(reads++, 1)] as Set<string>)
+            .values()
+            .toArray()
+            .map(id => ({ id })) as never,
+      },
+    });
+    await archive('F1');
+
+    const first = await planner.preview();
+
+    should(reads).equal(1);
+    // a was live in that snapshot: its slot is held and F2 waits (the old two-read plan assigned F2 here)
+    should(first.plan?.assign).deepEqual([]);
+    should(first.plan?.stalled.map(each => each.card)).deepEqual(['F2']);
+
+    const second = await workPlanner(needs).preview();
+    should(reads).equal(2);
+    should(second.plan?.assign.map(each => each.card)).deepEqual(['F2']);
+  });
+
+  it('should plan nothing, and say the roster is unknown, when the roster read fails', async () => {
+    const { planner, rig } = await world(held(), caps(1), new Set(), {
+      ferrets: {
+        list: async () => {
+          throw new Error('ferrets is down');
+        },
+      },
+    });
+
+    const tick = await planner.tick();
+
+    should(tick.plan).equal(null);
+    should(tick.problem).containEql('roster unknown');
+    should(tick).containDeep({ stalled: [], resumed: [], failed: [] });
+    should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('work');
+  });
+});
+
+describe('a fail is decided again from the rows its blocks name, inside its write', () => {
+  const dependency = [{ task: { id: 'F1' }, until: 'done-after' }] as never;
+
+  it('should not fail an overdue task whose dependency was REOPENED after the plan was read', async () => {
+    const { rig, needs } = await world(
+      [named('F1', { stage: 'done' }), named('F2', { deadline: NOW }, { dependsOn: dependency })],
+      {},
+      new Set(),
+    );
+    const store = Object.create(rig.store, {
+      write: {
+        value: async (id: TaskId, decide: Parameters<typeof rig.store.write>[1]) => {
+          await rig.store.write('F1' as TaskId, async current => ({
+            task: { ...current!, work: { ...current!.work!, stage: 'work' } } as Task,
+            result: null,
+          }));
+          return await rig.store.write(id, decide);
+        },
+      },
+    }) as typeof rig.store;
+
+    const report = await workPlanner({ ...needs, store }).tick();
+
+    should(report.plan?.failed).deepEqual([{ card: 'F2', why: 'deadline passed' }]);
+    should(report.failed).deepEqual([]);
+    should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('work');
+    // a fresh preview agrees with what was left
+    should((await workPlanner(needs).preview()).plan?.failed).deepEqual([]);
+  });
+
+  it('should still fail it when the dependency stays done', async () => {
+    const { planner, rig } = await world(
+      [named('F1', { stage: 'done' }), named('F2', { deadline: NOW }, { dependsOn: dependency })],
+      {},
+      new Set(),
+    );
+
+    should((await planner.tick()).failed).deepEqual(['F2']);
+    should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('failed');
   });
 });

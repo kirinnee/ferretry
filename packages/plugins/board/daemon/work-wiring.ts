@@ -34,15 +34,16 @@ export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanner => {
   const { kernel } = needs;
   const diagnostics = { warn: (message: string): void => kernel.log.warn(message) };
   return new WorkPlanner({
-    board: async () => {
+    board: async live => {
       const snapshot = await openWorking(needs.store);
-      // Capacity counts the LIVE ROSTER: a ferret keeps its slot until it stops, whatever became of its task (failed, dropped,
-      // finished, archived). A live ferret the open board does not show stands in by one Work task it is assigned, read by
-      // assignee alone. A read that cannot answer for the whole roster throws, and the planner then plans nothing.
-      const live = new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string));
+      // Capacity counts the LIVE ROSTER (the one snapshot the tick took): a ferret keeps its slot until it stops, whatever
+      // became of its task (failed, dropped, finished, archived), in every project it holds Work in. A live ferret's project
+      // the open board does not show stands in by one Work task it is assigned there, read by assignee alone. A read that
+      // cannot answer for the whole roster throws, and the planner then plans nothing.
       const cards = [...snapshot.cards, ...(await rosterHolds(needs.store, live, snapshot.cards))];
       return { tasks: cards, index: new BoardIndex(cards, needs.machineId() ?? '') };
     },
+    rows: async ids => await needs.store.many(ids),
     laneSets: async projects => await needs.service.laneSetsFor(projects),
     live: async () => new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
     roles: async () => {
