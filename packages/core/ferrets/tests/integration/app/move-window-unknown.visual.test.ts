@@ -1,4 +1,7 @@
 /**
+ * The move page's refusal for a window the daemon cannot read says so ("might be smaller", no numbers) under a title that does
+ * not claim a smaller window, in the same four renders.
+ *
  * The move page's "Context window: unknown" note in a real browser, light and dark, 1280 and 390: a model whose name states no
  * window reads "unknown" in the muted meta style (no guessed 200,000), at WCAG AA (4.5:1), without overflowing the page.
  *
@@ -105,6 +108,47 @@ for (const variant of VARIANTS)
         expect(found.text).toContain('Context window: unknown here');
         expect(found.text).not.toContain('200,000');
         expect(found.ratio).toBeGreaterThanOrEqual(4.5);
+        expect(found.overflow).toBeLessThanOrEqual(0);
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
+for (const variant of VARIANTS)
+  describe(`Move page unknown-window refusal ${variant.name}`, () => {
+    it('says the window cannot be read, with no numbers, and does not overflow the page', async () => {
+      const context = await browser.newContext({
+        viewport: { width: variant.width, height: variant.height },
+        colorScheme: variant.scheme,
+        deviceScaleFactor: variant.phone ? 2 : 1,
+        hasTouch: variant.phone,
+        isMobile: variant.phone,
+      });
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(10_000);
+      try {
+        await tab.goto(
+          `${server?.url.origin ?? ''}/?style=studio&palette=studio&mode=${variant.scheme}&refuse=unknown`,
+        );
+        await tab.waitForSelector('[data-account="codex-auto-atomi"]');
+        await tab.evaluate(async () => await document.fonts.ready);
+        await tab.click('[data-account="codex-auto-atomi"]');
+        await tab.fill('input[list]', 'gpt-5.6-terra');
+        await tab.evaluate(() =>
+          document.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+        );
+        await tab.click('text=Relaunch on selected runtime');
+        await tab.waitForSelector('[role="alert"]');
+        const found = await tab.evaluate(() => ({
+          text: document.body.textContent ?? '',
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        }));
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `refused-${variant.name}.png`), fullPage: true });
+        expect(found.text).toContain('The daemon couldn’t read the new context window');
+        expect(found.text).toContain("The new model's window can't be read, so it might be smaller");
+        expect(found.text).not.toContain('smaller context window');
         expect(found.overflow).toBeLessThanOrEqual(0);
       } finally {
         await context.close();

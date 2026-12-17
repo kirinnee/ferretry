@@ -108,7 +108,11 @@ describe('planLoginMove: which model a ferret lands on', () => {
 
   test('a runtime whose catalogue allows custom ids serves a model it does not list', () => {
     const open = catalog([choice(OPUS, 200_000, { default: true })], true);
-    expect(plan({ requestedModel: 'anything', target: open })).toMatchObject({ kind: 'planned', model: 'anything' });
+    // Its window is unknown, so a move that knows its current window needs the person's say-so (the window tests below).
+    expect(plan({ requestedModel: 'anything', target: open, allowContextDowngrade: true })).toMatchObject({
+      kind: 'planned',
+      model: 'anything',
+    });
   });
 
   test('a runtime that names no models runs on its own default: no model is recorded, and a named one is refused', () => {
@@ -191,6 +195,21 @@ describe('planLoginMove: the window', () => {
     expect(plan({ config: onOpus, target: unstated }).kind).toBe('planned');
   });
 
+  test('a custom id never borrows the default’s window, even a default as large as the current one', () => {
+    const big = catalog([choice(OPUS, 1_000_000, { default: true })], true);
+    const refused = plan({ config: onOpus, target: big, requestedModel: 'my-custom-model' });
+    expect(refused).toMatchObject({
+      kind: 'context_downgrade',
+      reason: expect.stringContaining("the target's window is unknown"),
+    });
+    expect(refused).not.toHaveProperty('downgrade');
+    expect(
+      plan({ config: onOpus, target: big, requestedModel: 'my-custom-model', allowContextDowngrade: true }).kind,
+    ).toBe('planned');
+    // Naming the listed model is still judged by its own listed window.
+    expect(plan({ config: onOpus, target: big, requestedModel: OPUS }).kind).toBe('planned');
+  });
+
   test('a CHANGED model whose target window is unknown, from a known window, is refused until accepted', () => {
     const unstated = catalog([choice(SONNET, undefined, { default: true })]);
     const refused = plan({ config: onOpus, target: unstated });
@@ -198,9 +217,14 @@ describe('planLoginMove: the window', () => {
     expect(refused).toMatchObject({ reason: expect.stringContaining("the target's window is unknown") });
     expect(refused).not.toHaveProperty('downgrade');
     expect(plan({ config: onOpus, target: unstated, allowContextDowngrade: true }).kind).toBe('planned');
-    // A custom id the target lists nowhere is the same: unknown.
+    // A custom id the target lists nowhere is the same: unknown, whatever the default lists.
     const open = catalog([choice(SONNET, 200_000, { default: true })], true);
-    expect(plan({ config: onOpus, target: open, requestedModel: 'my-custom-model' }).kind).toBe('context_downgrade');
+    const custom = plan({ config: onOpus, target: open, requestedModel: 'my-custom-model' });
+    expect(custom).toMatchObject({
+      kind: 'context_downgrade',
+      reason: expect.stringContaining("the target's window is unknown"),
+    });
+    expect(custom).not.toHaveProperty('downgrade');
     // A target that names no model at all runs on its harness's own default and was never checked: still planned.
     expect(plan({ config: onOpus, target: catalog([]) }).kind).toBe('planned');
   });

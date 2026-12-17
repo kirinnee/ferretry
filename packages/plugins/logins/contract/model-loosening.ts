@@ -3,7 +3,14 @@ import type { Loosens } from '@ferretry/kernel/contract';
 import type { ModelCatalogFile } from './wire.ts';
 
 /** The halves of a model catalog file, which is also the harness key whose usable share applies (`usableOf`). */
-const HALVES = ['claude', 'codex', 'gemini', 'copilot', 'kiro', 'opencode'] as const;
+export const HALVES = [
+  'claude',
+  'codex',
+  'gemini',
+  'copilot',
+  'kiro',
+  'opencode',
+] as const satisfies readonly (keyof ModelCatalogFile)[];
 
 /**
  * The owner's own window for a model (`ownContext`) beats everything a reader knows (`windowOf`), so RAISING it lets a

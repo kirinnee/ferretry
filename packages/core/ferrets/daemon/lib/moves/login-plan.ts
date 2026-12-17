@@ -127,7 +127,8 @@ export function planLoginMove(request: LoginPlanRequest): LoginPlan {
         });
 
   const chosen = served(target, model) ?? defaultChoice(target);
-  const targetWindow = chosen?.context;
+  // The window is the NAMED model's own. A custom id the target lists nowhere has none: it never borrows the default's.
+  const targetWindow = model === undefined ? defaultChoice(target)?.context : served(target, model)?.context;
   const window = currentWindow(request);
   if (window !== undefined && !request.allowContextDowngrade) {
     if (targetWindow !== undefined && targetWindow < window)

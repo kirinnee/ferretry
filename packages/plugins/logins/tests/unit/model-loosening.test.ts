@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { modelCatalogLoosens } from '../../contract/index.ts';
+import { HALVES } from '../../contract/model-loosening.ts';
 import { ModelCatalogFileSchema } from '../../contract/wire.ts';
 
 const file = (half: 'claude' | 'codex', model: { context?: number; ownContext?: number; id?: string }) =>
@@ -60,5 +61,17 @@ describe('modelCatalogLoosens: an own window above the list is a loosening', () 
     expect(modelCatalogLoosens(undefined, file('claude', { ownContext: 1000 }))).toEqual([
       'claude model "m"\'s own context window is 1000 tokens, above any window the list states',
     ]);
+  });
+});
+
+describe('HALVES: every half the schema has is judged', () => {
+  test('is exactly the schema’s optional catalog halves, so a seventh half cannot escape the check', () => {
+    const shape = ModelCatalogFileSchema.shape;
+    const half = shape.claude.def.innerType;
+    const inSchema: string[] = Object.keys(shape).filter(key => {
+      const entry = shape[key as keyof typeof shape] as { def?: { innerType?: unknown } };
+      return entry.def?.innerType === half;
+    });
+    expect(inSchema.sort()).toEqual([...HALVES].sort());
   });
 });

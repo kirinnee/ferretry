@@ -134,6 +134,8 @@ export const modelFromDowngradeError = (message: string): string | null => {
   return served === undefined ? null : oneMillionVariant(served);
 };
 
+const UNKNOWN_WINDOW_TITLE = 'The daemon couldn’t read the new context window';
+
 const FAILURE_COPY: Readonly<Record<MoveFailureKind, readonly [title: string, guidance: string]>> = {
   'context-downgrade': [
     'The daemon refused a smaller context window',
@@ -199,13 +201,16 @@ const kindForCode = (code: string | undefined): MoveFailureKind => {
 /** Classifies only typed daemon codes; transport and unexpected errors remain generic. */
 export const moveFailure = (error: MoveCallFailure): MoveFailure => {
   const kind = kindForCode(error.code);
-  const [title, guidance] = FAILURE_COPY[kind];
+  const [fixedTitle, guidance] = FAILURE_COPY[kind];
   const suggestedModel = kind === 'context-downgrade' ? modelFromDowngradeError(error.message) : null;
   const refused = kind === 'preflight-refused' ? MoveRefusedBodySchema.safeParse(error.body) : undefined;
   const inflight = refused?.success === true ? refused.data.inflight : undefined;
   // The daemon's sentence names an API field and a CLI flag, neither of which a person can use here, so a downgrade
   // is said from its numbers in plain words.
-  const shown = kind === 'context-downgrade' ? downgradeSentence(downgradeOf(error), 'Moving') : error.message;
+  const downgrade = kind === 'context-downgrade' ? downgradeOf(error) : null;
+  const shown = kind === 'context-downgrade' ? downgradeSentence(downgrade, 'Moving') : error.message;
+  // Without numbers the daemon could not read the new window, so "a smaller window" would claim more than is known.
+  const title = kind === 'context-downgrade' && downgrade === null ? UNKNOWN_WINDOW_TITLE : fixedTitle;
   return {
     kind,
     message: shown,

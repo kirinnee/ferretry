@@ -165,6 +165,21 @@ describe('a refused downgrade, in plain words', () => {
       'Moving would give this conversation a smaller window — 200,000 tokens instead of 1,000,000 — so part of it would be cut off.',
     );
     expect(failure.suggestedModel).toBe('claude-opus-5-5[1m]');
+    expect(failure.title).toBe('The daemon refused a smaller context window');
+  });
+
+  it('says the window cannot be read, not that it is smaller, when the daemon sent no numbers', () => {
+    const failure = moveFailure(
+      refused(
+        "the target's window is unknown for my-model and this ferret is running in 1000000, so part of this conversation might be cut off.",
+        'context_downgrade_refused',
+      ),
+    );
+    expect(failure.kind).toBe('context-downgrade');
+    expect(failure.title).toBe('The daemon couldn’t read the new context window');
+    expect(failure.message).toBe(
+      "The new model's window can't be read, so it might be smaller; part of this conversation could be cut off.",
+    );
   });
 });
 
