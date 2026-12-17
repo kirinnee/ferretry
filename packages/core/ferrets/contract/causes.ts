@@ -46,20 +46,6 @@ export const CausesAnswerSchema = z.strictObject({ causes: z.array(CauseRecordSc
 /** What the cause says when its asker gave no reason. */
 export const NO_REASON_GIVEN = 'no reason was given';
 
-/**
- * Whether the OWNER'S STOP still holds over this history: the last record the owner wrote is a stop. Records by anyone
- * else never move it, either way: a daemon stop of an already stopped ferret does not undo the owner's, and only the
- * owner's own start or revive lifts it. Only the owner can start such a ferret again.
- */
-export function ownerStopOf(records: readonly CauseRecord[]): CauseRecord | undefined {
-  let held: CauseRecord | undefined;
-  for (const record of records) {
-    if (record.actor.kind !== 'owner') continue;
-    held = record.act === 'stop' ? record : undefined;
-  }
-  return held;
-}
-
 /** The sentence a refused start or revive says: who it was, since when, and who may lift it. */
 export function stickyStopSentence(stop: CauseRecord): string {
   return `you stopped this ferret at ${stop.at}, so nothing else starts it again: only you can start it again`;

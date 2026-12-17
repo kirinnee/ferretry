@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { CAUSE_REASON_MAX, type CauseActor, type CauseRecord, NO_REASON_GIVEN } from '../../../../contract/causes.ts';
+import { CAUSE_REASON_MAX, type CauseActor, NO_REASON_GIVEN } from '../../../../contract/causes.ts';
 import { AGENT_ORIGIN, DAEMON_ORIGIN, PERSON_ORIGIN, type StartRequest } from '../../../../contract/index.ts';
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
+import { memoryCauses } from '../../../support/daemon/memory-cause-store.ts';
 import {
   type BootIdSource,
-  type CauseStore,
   UNKNOWN_BOOT_ID,
   createCauseLedger,
   reviveActorOf,
@@ -13,12 +13,8 @@ import {
 } from '../../../../daemon/lib/ferrets/causes.ts';
 
 function ledger(boot: BootIdSource = { read: async () => 'boot-1' }) {
-  const lines: CauseRecord[] = [];
-  const store: CauseStore = {
-    append: async (_ferret, record) => void lines.push(record),
-    read: async () => lines,
-  };
-  return { lines, store, ledger: createCauseLedger({ store, boot, now: () => T0 }) };
+  const memory = memoryCauses();
+  return { ...memory, memory, ledger: createCauseLedger({ store: memory.store, boot, now: () => T0 }) };
 }
 
 describe('writing a cause', () => {
@@ -70,16 +66,9 @@ describe('writing a cause', () => {
 
   test('should reject, and keep nothing, when the line cannot be appended', async () => {
     // Arrange
-    const failing = createCauseLedger({
-      store: {
-        append: async () => {
-          throw new Error('disk full');
-        },
-        read: async () => [],
-      },
-      boot: { read: async () => 'boot-1' },
-      now: () => T0,
-    });
+    const memory = memoryCauses();
+    memory.failAppend = true;
+    const failing = createCauseLedger({ store: memory.store, boot: { read: async () => 'boot-1' }, now: () => T0 });
 
     // Act / Assert
     await expect(failing.write(ferretId('fern'), 'revive', { kind: 'owner' }, 'x')).rejects.toThrow('disk full');
@@ -89,22 +78,12 @@ describe('writing a cause', () => {
 describe('asking whether a stop holds', () => {
   test('should let the owner through without reading anything', async () => {
     // Arrange
-    const reads: string[] = [];
-    const asked = createCauseLedger({
-      store: {
-        append: async () => {},
-        read: async ferret => {
-          reads.push(ferret);
-          return [];
-        },
-      },
-      boot: { read: async () => 'b' },
-      now: () => T0,
-    });
+    const memory = memoryCauses();
+    memory.failRead = true;
+    const asked = createCauseLedger({ store: memory.store, boot: { read: async () => 'b' }, now: () => T0 });
 
     // Act / Assert
     expect(await asked.refusal(ferretId('fern'), { kind: 'owner' })).toBeUndefined();
-    expect(reads).toEqual([]);
   });
 
   test('should refuse everyone else while the owner stop holds, and let them through when it does not', async () => {
@@ -124,18 +103,45 @@ describe('asking whether a stop holds', () => {
     expect(after).toBeUndefined();
   });
 
+  test('should hold the owner stop in its own document, so no number of other lines can push it out', async () => {
+    // Arrange
+    const f = ledger();
+    await f.ledger.write(ferretId('fern'), 'stop', { kind: 'owner' }, 'enough');
+
+    // Act
+    for (let each = 0; each < 5_000; each += 1)
+      await f.ledger.write(ferretId('fern'), 'stop', { kind: 'ferret', id: ferretId('lead') }, 'x'.repeat(300));
+    f.lines.splice(0, f.lines.length); // the log is cut, as a bounded one is
+
+    // Assert
+    expect(f.memory.held?.actor).toEqual({ kind: 'owner' });
+    expect(await f.ledger.refusal(ferretId('fern'), { kind: 'ferret', id: ferretId('lead') })).toContain(
+      'only you can start it again',
+    );
+  });
+
+  test('should keep the hold before the line, and let it go only after the owner start is on disk', async () => {
+    // Arrange
+    const f = ledger();
+
+    // Act / Assert: a stop whose line cannot be appended still holds
+    f.memory.failAppend = true;
+    await expect(f.ledger.write(ferretId('fern'), 'stop', { kind: 'owner' }, 'enough')).rejects.toThrow('disk full');
+    expect(f.memory.held?.act).toBe('stop');
+    // an owner revive whose line cannot be appended does not lift it
+    await expect(f.ledger.write(ferretId('fern'), 'revive', { kind: 'owner' }, 'back')).rejects.toThrow('disk full');
+    expect(f.memory.held?.act).toBe('stop');
+    // one that is written lifts it
+    f.memory.failAppend = false;
+    await f.ledger.write(ferretId('fern'), 'revive', { kind: 'owner' }, 'back');
+    expect(f.memory.held).toBeUndefined();
+  });
+
   test('should refuse when the history cannot be read: a doubt fails closed', async () => {
     // Arrange
-    const unreadable = createCauseLedger({
-      store: {
-        append: async () => {},
-        read: async () => {
-          throw new Error('torn');
-        },
-      },
-      boot: { read: async () => 'b' },
-      now: () => T0,
-    });
+    const memory = memoryCauses();
+    memory.failRead = true;
+    const unreadable = createCauseLedger({ store: memory.store, boot: { read: async () => 'b' }, now: () => T0 });
 
     // Act
     const refusal = await unreadable.refusal(ferretId('fern'), { kind: 'daemon' });
@@ -177,6 +183,11 @@ describe('who a start or a revive is by', () => {
     ],
     [{ origin: AGENT_ORIGIN, actor: 'peer' as const }, { kind: 'daemon' }],
     [{ origin: DAEMON_ORIGIN, actor: 'daemon' as const }, { kind: 'daemon' }],
+    [
+      { origin: PERSON_ORIGIN, causeActor: { kind: 'plugin', id: 'relocate' } as const },
+      { kind: 'plugin', id: 'relocate' },
+    ],
+    [{ origin: AGENT_ORIGIN, actor: 'warden' as const, causeActor: { kind: 'owner' } as const }, { kind: 'owner' }],
   ])('should read a revive %j as %j, from the admitted origin and never a request value', (options, actor) => {
     // Arrange / Act / Assert
     expect(reviveActorOf(options)).toEqual(actor);
@@ -184,17 +195,11 @@ describe('who a start or a revive is by', () => {
 });
 
 describe('beginning and stopping through the ledger', () => {
-  const failing = () =>
-    createCauseLedger({
-      store: {
-        append: async () => {
-          throw new Error('disk full');
-        },
-        read: async () => [],
-      },
-      boot: { read: async () => 'b' },
-      now: () => T0,
-    });
+  const failing = () => {
+    const memory = memoryCauses();
+    memory.failAppend = true;
+    return createCauseLedger({ store: memory.store, boot: { read: async () => 'b' }, now: () => T0 });
+  };
 
   test('should say a start or revive was not written, in words, and a stop that it was not kept', async () => {
     // Arrange

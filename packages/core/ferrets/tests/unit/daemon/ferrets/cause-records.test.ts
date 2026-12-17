@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import type { CauseActor, CauseRecord } from '../../../../contract/causes.ts';
+import type { CauseActor } from '../../../../contract/causes.ts';
 import { DAEMON_ORIGIN, PERSON_ORIGIN, type FerretId, type LaunchOrigin } from '../../../../contract/index.ts';
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
-import { type CauseStore, createCauseLedger } from '../../../../daemon/lib/ferrets/causes.ts';
+import { createCauseLedger } from '../../../../daemon/lib/ferrets/causes.ts';
 import { ferretsPort } from '../../../../daemon/lib/ferrets/port.ts';
 import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
+import { memoryCauses } from '../../../support/daemon/memory-cause-store.ts';
 import { additivesFixture } from './additives-fixture.ts';
 
 /**
@@ -15,30 +16,9 @@ import { additivesFixture } from './additives-fixture.ts';
 const STUCK = `you stopped this ferret at ${T0}, so nothing else starts it again: only you can start it again`;
 const BOOT = 'boot-1';
 
-interface Held {
-  readonly lines: CauseRecord[];
-  readonly store: CauseStore;
-  failAppend: boolean;
-  failRead: boolean;
-}
-
 function holding(state: 'working' | 'stopped' = 'stopped', options: Parameters<typeof additivesFixture>[0] = {}) {
   const base = additivesFixture({ state, ...options });
-  const held: Held = {
-    lines: [],
-    failAppend: false,
-    failRead: false,
-    store: {
-      append: async (_ferret, record) => {
-        if (held.failAppend) throw new Error('disk full');
-        held.lines.push(record);
-      },
-      read: async () => {
-        if (held.failRead) throw new Error('unreadable');
-        return [...held.lines];
-      },
-    },
-  };
+  const held = memoryCauses();
   base.ports.causes = createCauseLedger({ store: held.store, boot: { read: async () => BOOT }, now: () => T0 });
   const service = new FerretsService(base.registry, base.tokens, base.ports);
   return { ...base, service, held };
@@ -102,6 +82,35 @@ describe('a stop writes its cause before it acts', () => {
     expect(f.held.lines[0]?.actor).toEqual({ kind: 'daemon' });
   });
 
+  test("should write nobody else's stop of an already stopped ferret, so no number of them grows the file", async () => {
+    // Arrange
+    const f = holding('stopped');
+
+    // Act
+    for (let each = 0; each < 50; each += 1)
+      await f.service.stop(f.id, 'now', 'again', { kind: 'stopped' }, { kind: 'ferret', id: ferretId('lead') });
+
+    // Assert
+    expect(f.held.lines).toEqual([]);
+  });
+
+  test('should hold the owner stop before the ferret record is first changed', async () => {
+    // Arrange
+    const f = holding('working');
+    const seen: (string | undefined)[] = [];
+    const save = f.ports.save;
+    f.ports.save = async record => {
+      seen.push(f.held.held?.actor.kind);
+      await save(record);
+    };
+
+    // Act
+    await f.service.stop(f.id, 'now', 'tidying up', { kind: 'stopped' }, { kind: 'owner' });
+
+    // Assert
+    expect(seen[0]).toBe('owner');
+  });
+
   test('should keep a stop of an already stopped ferret as a cause too', async () => {
     // Arrange
     const f = holding('stopped');
@@ -161,6 +170,22 @@ describe('your stop sticks', () => {
     // Assert
     expect(answer.ok).toBe(false);
     if (!answer.ok) expect(answer.error.reason).toContain('could not be read');
+    expect(f.runner.starts).toBe(0);
+  });
+
+  test("should still refuse after any number of a lead's stops of the already stopped ferret", async () => {
+    // Arrange
+    const f = holding('working');
+    await f.service.stop(f.id, 'now', undefined, { kind: 'stopped' }, { kind: 'owner' });
+    for (let each = 0; each < 3_000; each += 1)
+      await f.service.stop(f.id, 'now', 'x'.repeat(300), { kind: 'stopped' }, { kind: 'ferret', id: ferretId('lead') });
+    f.held.lines.splice(0, f.held.lines.length); // however the log is cut, the hold is its own document
+
+    // Act
+    const answer = await f.service.resume(f.id, undefined, asker('ferret'));
+
+    // Assert
+    expect(answer).toEqual({ ok: false, error: { code: 'refused', reason: STUCK } });
     expect(f.runner.starts).toBe(0);
   });
 
@@ -355,6 +380,90 @@ describe('through the port other plugins use', () => {
 
     // Assert
     expect(f.held.lines).toEqual([{ at: T0, act: 'stop', actor, reason: 'sweeping', bootId: BOOT }]);
+  });
+
+  const ownerStopped = async () => {
+    const f = holding('working');
+    await f.service.stop(f.id, 'now', undefined, { kind: 'stopped' }, { kind: 'owner' });
+    return f;
+  };
+
+  test.each(['relocate', 'board', 'logins'])(
+    'should record a resume by the %s plugin as its own, even when it states a person, and so refuse it over the owner stop',
+    async consumer => {
+      // Arrange
+      const f = await ownerStopped();
+
+      // Act
+      const answer = await ferretsPort(f.service, consumer).resume(f.id, undefined, { origin: PERSON_ORIGIN });
+
+      // Assert
+      expect(answer).toEqual({ ok: false, error: { code: 'refused', reason: STUCK } });
+      expect(f.runner.starts).toBe(0);
+      expect(f.held.held?.actor).toEqual({ kind: 'owner' });
+    },
+  );
+
+  test("should record a plugin's revive as the plugin when nothing holds, never as the owner", async () => {
+    // Arrange
+    const f = holding('stopped');
+
+    // Act
+    await ferretsPort(f.service, 'relocate').resume(f.id, undefined, { origin: PERSON_ORIGIN });
+
+    // Assert
+    expect(f.held.lines.map(line => line.actor)).toEqual([{ kind: 'plugin', id: 'relocate' }]);
+  });
+
+  test("should record the Warden's resume as the Warden, whatever origin it states", async () => {
+    // Arrange
+    const f = await ownerStopped();
+
+    // Act
+    const answer = await ferretsPort(f.service, 'warden').resume(f.id, undefined, { origin: PERSON_ORIGIN });
+
+    // Assert
+    expect(answer).toEqual({ ok: false, error: { code: 'refused', reason: STUCK } });
+  });
+
+  test("should take the Mailbox's person send as the owner's revive, which lifts the stop", async () => {
+    // Arrange
+    const f = await ownerStopped();
+
+    // Act
+    const answer = await ferretsPort(f.service, 'mailbox').resume(f.id, undefined, { origin: PERSON_ORIGIN });
+
+    // Assert
+    expect(answer.ok).toBe(true);
+    expect(f.held.lines.at(-1)).toMatchObject({ act: 'revive', actor: { kind: 'owner' } });
+    expect(f.held.held).toBeUndefined();
+  });
+
+  test("should never take the Mailbox's QUEUED delivery as the owner's revive: it is refused over the stop", async () => {
+    // Arrange
+    const f = await ownerStopped();
+
+    // Act
+    const answer = await ferretsPort(f.service, 'mailbox').resume(f.id, 'queued words', {
+      origin: PERSON_ORIGIN,
+      queued: true,
+    });
+
+    // Assert
+    expect(answer).toEqual({ ok: false, error: { code: 'refused', reason: STUCK } });
+    expect(f.runner.starts).toBe(0);
+    expect(f.held.held?.actor).toEqual({ kind: 'owner' });
+  });
+
+  test("should take the Mailbox's agent send as the plugin's own revive", async () => {
+    // Arrange
+    const f = holding('stopped');
+
+    // Act
+    await ferretsPort(f.service, 'mailbox').resume(f.id, undefined, { origin: { kind: 'agent' } });
+
+    // Assert
+    expect(f.held.lines.map(line => line.actor)).toEqual([{ kind: 'plugin', id: 'mailbox' }]);
   });
 
   test("should not let a plugin's stop stick as the owner's: the Warden may still revive it", async () => {

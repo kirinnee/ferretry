@@ -6,7 +6,6 @@ import {
   type CauseActor,
   type CauseRecord,
   NO_REASON_GIVEN,
-  ownerStopOf,
   stickyStopSentence,
 } from '../../../contract/causes.ts';
 import type { FerretId, LaunchOrigin, StartRequest } from '../../../contract/index.ts';
@@ -15,8 +14,14 @@ import type { FerretId, LaunchOrigin, StartRequest } from '../../../contract/ind
 export interface CauseStore {
   /** Adds one line, durably. Rejects when it cannot. */
   append(ferret: FerretId, record: CauseRecord): Promise<void>;
-  /** The ferret's lines in the order they were written (a line that does not check is skipped). Rejects when unreadable. */
+  /** The ferret's latest lines in the order they were written (a line that does not check is skipped). Rejects when unreadable. */
   read(ferret: FerretId): Promise<readonly CauseRecord[]>;
+  /** The owner's stop while it holds, read WHOLE from its own small document; `undefined` when none holds. Rejects when unreadable. */
+  heldStop(ferret: FerretId): Promise<CauseRecord | undefined>;
+  /** Keeps the owner's stop as the one that holds, durably. Rejects when it cannot. */
+  holdStop(ferret: FerretId, record: CauseRecord): Promise<void>;
+  /** Lets go of the owner's stop: the owner started the ferret again. Rejects when it cannot. */
+  liftStop(ferret: FerretId): Promise<void>;
 }
 
 /** The ONE reader of this machine's boot id (Linux `boot_id`, macOS `kern.bootsessionuuid`); `undefined` when the host cannot say. */
@@ -81,7 +86,11 @@ export function createCauseLedger(deps: CauseLedgerDeps): CauseLedger {
         reason: (said === '' ? NO_REASON_GIVEN : said).slice(0, CAUSE_REASON_MAX),
         bootId: (await deps.boot.read().catch(() => undefined)) ?? UNKNOWN_BOOT_ID,
       };
+      // The owner's stop is held BEFORE its line is appended, and lifted only AFTER the owner's own start or revive is on
+      // disk: a stop that is on disk always holds, and no one else's line, however many, moves it.
+      if (actor.kind === 'owner' && act === 'stop') await deps.store.holdStop(ferret, record);
       await deps.store.append(ferret, record);
+      if (actor.kind === 'owner' && act !== 'stop') await deps.store.liftStop(ferret);
       return record;
     },
     begin: async (ferret, act, actor, reason) => {
@@ -103,14 +112,12 @@ export function createCauseLedger(deps: CauseLedgerDeps): CauseLedger {
     recent: async ferret => (await deps.store.read(ferret)).slice(-RECENT_CAUSES),
     refusal: async (ferret, actor) => {
       if (actor.kind === 'owner') return undefined;
-      let records: readonly CauseRecord[];
       try {
-        records = await deps.store.read(ferret);
+        const held = await deps.store.heldStop(ferret);
+        return held === undefined ? undefined : stickyStopSentence(held);
       } catch {
         return `whether you stopped ${ferret} could not be read, so nothing started it again`;
       }
-      const held = ownerStopOf(records);
-      return held === undefined ? undefined : stickyStopSentence(held);
     },
   };
   return ledger;
@@ -133,11 +140,17 @@ export function startActorOf(request: StartRequest): CauseActor {
 }
 
 /**
- * The actor of a relaunch of a stopped ferret. The Warden's own is the Warden's whoever it acts for; a person's is the
- * owner's (a restart the owner asked for included); an agent that names its ferret is that ferret; any other launch is
- * the daemon's own recovery. It is decided here from the admitted origin, never from a caller's say-so.
+ * The actor of a relaunch of a stopped ferret. One a consumer's port forwarded names its actor itself (decided there from
+ * the consumer, never from what the plugin says it acts for). Otherwise, for the daemon's own routes: the Warden's own is
+ * the Warden's whoever it acts for; a person's is the owner's (a restart the owner asked for included); an agent that
+ * names its ferret is that ferret; any other launch is the daemon's own recovery. Decided from the admitted origin.
  */
-export function reviveActorOf(options: { readonly origin: LaunchOrigin; readonly actor?: ResumeActor }): CauseActor {
+export function reviveActorOf(options: {
+  readonly origin: LaunchOrigin;
+  readonly actor?: ResumeActor;
+  readonly causeActor?: CauseActor;
+}): CauseActor {
+  if (options.causeActor !== undefined) return options.causeActor;
   if (options.actor === 'warden') return { kind: 'warden' };
   if (options.origin.kind === 'person') return { kind: 'owner' };
   if (options.origin.kind === 'agent' && options.origin.ferret !== undefined)

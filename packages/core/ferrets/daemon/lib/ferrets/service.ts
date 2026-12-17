@@ -648,8 +648,13 @@ export interface ResumeTarget {
  * route supplies for a cut-off ferret, and what a MOVE sets — replacing a live pane, and the {@link ResumeTarget} the
  * relaunch is on.
  */
-export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor'> {
+export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'queued'> {
   readonly confirmRestore?: () => void;
+  /**
+   * Who the revive's cause names, decided by the consumer's PORT from who the consumer is (never from the origin a plugin
+   * states). Absent: the service decides from the admitted origin, for its own routes.
+   */
+  readonly causeActor?: CauseActor;
   /**
    * Replace a LIVE pane instead of keeping the ferret running as it is: the pane is stopped and the ferret relaunched
    * through the ordinary launch (new token, harness home, environment). A move sets it, and so does the Warden's own
@@ -1347,8 +1352,13 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     await this.ports.ready?.();
     const record = this.registry.get(ferret);
     if (record === undefined) return;
-    // The cause is on disk BEFORE anything is stopped. A stop always happens: with no cause kept the journal says so.
-    if ((await this.ports.causes?.stopped(ferret, by, reason?.trim() || DEFAULT_STOP_REASON)) === false)
+    // The cause is on disk BEFORE anything is stopped. A stop always happens: with no cause kept the journal says so. Only
+    // the owner's stop changes anything for an already stopped ferret, so nobody else's is written for one (it would only
+    // grow the file).
+    if (
+      (record.state !== 'stopped' || by.kind === 'owner') &&
+      (await this.ports.causes?.stopped(ferret, by, reason?.trim() || DEFAULT_STOP_REASON)) === false
+    )
       await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
     this.ports.stopping?.(ferret);

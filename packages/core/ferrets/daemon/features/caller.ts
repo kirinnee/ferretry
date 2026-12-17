@@ -1,4 +1,5 @@
 import { ferretOf } from '@ferretry/core-gate/contract';
+import { callerIsAgent } from '../lib/ferrets/launch-origin.ts';
 import type { CallContext } from '@ferretry/kernel/contract';
 import type { CauseActor } from '../../contract/causes.ts';
 import type { FerretId } from '../../contract/index.ts';
@@ -33,10 +34,13 @@ export function resumeActorOf(call: CallContext): ResumeActor {
 /**
  * Who a stop on this call is BY, for the cause written before it: the Warden's own token is the Warden, a ferret (its
  * own token, or the admin token with a ferret behind it) is that ferret, and anyone else, a person or a device of theirs,
- * is the owner. Decided from Gate's standing, never from a request value: only the owner's stop sticks.
+ * is the owner, and an agent with no ferret behind it (an admin token acting as one) is the daemon's own, never the
+ * owner. Decided from Gate's standing, never from a request value (the same `callerIsAgent` the launch origin reads): only
+ * the owner's stop sticks.
  */
 export function causeActorOf(call: CallContext): CauseActor {
   if (call.credential?.tokenClass === 'warden') return { kind: 'warden' };
   const ferret = callerFerret(call);
-  return ferret === undefined ? { kind: 'owner' } : { kind: 'ferret', id: ferret };
+  if (ferret !== undefined) return { kind: 'ferret', id: ferret };
+  return callerIsAgent(call) ? { kind: 'daemon' } : { kind: 'owner' };
 }

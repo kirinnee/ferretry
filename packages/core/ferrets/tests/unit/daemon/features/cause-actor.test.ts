@@ -26,6 +26,14 @@ describe('who a stop on a call is by', () => {
     expect(causeActorOf(call(standing))).toEqual({ kind: 'ferret', id: ferretId('lead') });
   });
 
+  test('should be the daemon, never the owner, for an admin token acting as an agent with no ferret behind it', () => {
+    // Arrange
+    const standing = { credential: { kind: 'authenticated', tokenClass: 'admin' }, actor: 'agent' };
+
+    // Act / Assert
+    expect(causeActorOf(call(standing))).toEqual({ kind: 'daemon' });
+  });
+
   test.each([
     ['a device', { credential: { kind: 'authenticated', tokenClass: 'device' }, actor: 'device:phone' }],
     ['the admin CLI', { actor: 'admin-cli' }],

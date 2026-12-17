@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { type CauseRecord, CauseRecordSchema, ownerStopOf, stickyStopSentence } from '../../../contract/causes.ts';
-import { ferretId, T0 } from '../../../contract/testing/index.ts';
+import { type CauseRecord, CauseRecordSchema, stickyStopSentence } from '../../../contract/causes.ts';
+import { T0 } from '../../../contract/testing/index.ts';
 
 const line = (act: CauseRecord['act'], actor: CauseRecord['actor'], at = T0): CauseRecord => ({
   at,
@@ -10,39 +10,7 @@ const line = (act: CauseRecord['act'], actor: CauseRecord['actor'], at = T0): Ca
   bootId: 'boot-1',
 });
 
-describe('the owner stop that holds', () => {
-  test('should hold when the owner stopped it last', () => {
-    // Arrange
-    const stop = line('stop', { kind: 'owner' });
-
-    // Act / Assert
-    expect(ownerStopOf([line('start', { kind: 'owner' }), stop])).toBe(stop);
-  });
-
-  test('should be lifted by the owner starting or reviving it again', () => {
-    // Arrange / Act / Assert
-    expect(ownerStopOf([line('stop', { kind: 'owner' }), line('revive', { kind: 'owner' })])).toBeUndefined();
-  });
-
-  test('should not be moved by anyone else, either way', () => {
-    // Arrange
-    const stop = line('stop', { kind: 'owner' });
-    const others = [
-      line('stop', { kind: 'warden' }),
-      line('revive', { kind: 'ferret', id: ferretId('lead') }),
-      line('start', { kind: 'daemon' }),
-    ];
-
-    // Act / Assert
-    expect(ownerStopOf([stop, ...others])).toBe(stop);
-    expect(ownerStopOf([line('start', { kind: 'owner' }), ...others])).toBeUndefined();
-  });
-
-  test('should hold nothing for a ferret with no cause on record', () => {
-    // Arrange / Act / Assert
-    expect(ownerStopOf([])).toBeUndefined();
-  });
-
+describe('the owner stop sentence', () => {
   test('should say who stopped it, since when, and who may start it again', () => {
     // Arrange / Act / Assert
     expect(stickyStopSentence(line('stop', { kind: 'owner' }))).toBe(
