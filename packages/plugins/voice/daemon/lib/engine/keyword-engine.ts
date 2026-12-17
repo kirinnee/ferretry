@@ -283,6 +283,8 @@ class ThreadPort implements KeywordPort {
   private closed = false;
   /** Feeds the thread refused in a row: after {@link MAX_FEED_FAILURES} this stream's spotter is given up. */
   private refused = 0;
+  /** Set when {@link refused} reached the limit: final, whatever a feed already queued answers after it. */
+  private gaveUp = false;
 
   constructor(
     private readonly engine: KeywordEngine,
@@ -292,12 +294,12 @@ class ThreadPort implements KeywordPort {
   ) {}
 
   async feed(samples: Float32Array): Promise<KeywordHit | undefined> {
-    if (this.closed || this.refused >= MAX_FEED_FAILURES || this.waiting >= MAX_BACKLOG) return undefined;
+    if (this.closed || this.gaveUp || this.waiting >= MAX_BACKLOG) return undefined;
     this.waiting += 1;
     const copy = samples.slice();
     try {
       const reply = await this.loaded.thread.call({ kind: 'kws-feed', key: this.key, samples: copy }, [copy.buffer]);
-      if (reply.kind !== 'kws-feed') return undefined;
+      if (reply.kind !== 'kws-feed' || this.gaveUp) return undefined;
       this.refused = 0;
       this.engine.answered();
       this.engine.touch();
@@ -306,7 +308,10 @@ class ThreadPort implements KeywordPort {
       // Said once per failure and never retried forever: a feed the thread keeps refusing ends this stream's spotter.
       this.refused += 1;
       this.log.warn('voice.keywords.feed_failed', { key: this.key, reason: reasonOf(error).slice(0, 200) });
-      if (this.refused >= MAX_FEED_FAILURES) this.log.warn('voice.keywords.feed_given_up', { key: this.key });
+      if (this.refused >= MAX_FEED_FAILURES && !this.gaveUp) {
+        this.gaveUp = true;
+        this.log.warn('voice.keywords.feed_given_up', { key: this.key });
+      }
       return undefined;
     } finally {
       this.waiting -= 1;

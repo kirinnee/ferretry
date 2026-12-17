@@ -88,6 +88,11 @@ export class SpeakerGate {
     private readonly say: (text: string) => void,
   ) {}
 
+  /** The lock runs and is locked on the caller: another voice is then judged by the gate before it may cut or send. */
+  get locked(): boolean {
+    return this.mode === 'active' && this.lock?.state === 'locked';
+  }
+
   /** The start record decides whether the lock runs: chat streams only, and only unless the person turned it off. */
   begin(start: StreamStart): void {
     if (start.purpose !== 'chat') return;

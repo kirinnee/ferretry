@@ -1669,6 +1669,12 @@ describe('the keyword spotter never worsens what a person says over the reply', 
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
   });
 
+  test('punctuation over the reply with a NO heard in it sends nothing, as with no spotter (a keyword is never a message)', async () => {
+    const r = await overReply('.', { keyword: 'NO', agoS: 0.1 });
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'no_words' });
+  });
+
   test('a turn that began BEFORE the reply and has no words stays no_words: a later hit is not its', async () => {
     const port = portFake();
     const r = await rig({ ...decoding('.'), reply: voice(), spotter: async () => port });

@@ -383,6 +383,7 @@ export class VoiceStream implements SocketHandler {
       phase: () => this.phase,
       turn: () => this.turn,
       began: () => (this.overReply ? this.turnBegan : undefined),
+      speakerLocked: () => this.speaker.locked,
       keyword: (words, onsetUnit) => this.keyword(words, onsetUnit),
     });
   }
@@ -512,6 +513,7 @@ export class VoiceStream implements SocketHandler {
     const endedUnit = this.samples.unitAt(Math.max(0, this.lastSpeechEnd - 1));
     const speechEndMs = (endedUnit === undefined ? undefined : this.capture.at(endedUnit)) ?? this.parts.clock.nowMs();
     const turn = this.turn;
+    this.keywords?.turnEnded(turn, this.samples.unitAt(Math.max(0, cut - 1)));
     // What the stream has not heard yet (the audio up to the cut), then the end of the turn.
     const audio = this.samples.slice(this.pushedTo, cut);
     const heardLength = Math.max(this.pushedTo, cut) - this.turnStart;
@@ -534,7 +536,7 @@ export class VoiceStream implements SocketHandler {
     if (this.ended) return;
     // Only the caller's words (another voice in the same turn is cut by its word times); noise written as punctuation is not words.
     const mine = this.speaker.mine(heard).trim();
-    const text = applyGlossary(this.keywords?.withKeyword(mine) ?? mine).slice(0, WORDS_MAX_CHARS);
+    const text = applyGlossary(this.keywords?.withKeyword(mine, true) ?? mine).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // Said over the reply, a backchannel ("mm-hm"), a bare "Stop." (the cut itself) and the reply's own words coming back through
     // the microphone are not messages; the same words said once it is over ("yes" to a question) are sent as always.
@@ -640,14 +642,14 @@ export class VoiceStream implements SocketHandler {
 
   /** The spotter heard a stop word: inside a turn it is that turn's words now; with none open it is a bare stop of its own. */
   private keyword(words: string, onsetUnit: number): void {
-    if (this.phase === 'idle') {
+    const bare = this.phase === 'idle';
+    if (bare) {
       this.turn += 1;
       this.turnBegan = Math.floor(onsetUnit);
       this.overReply = true;
       this.deliverer.bareStopped(this.turn);
       this.settle({ turn: this.turn, outcome: 'dropped', code: 'stop_word' });
     }
-    const bare = this.phase === 'idle';
     this.setWords(bare ? words : (this.keywords?.withKeyword(this.words?.text ?? '') ?? words), bare);
     this.emit(() => undefined);
   }

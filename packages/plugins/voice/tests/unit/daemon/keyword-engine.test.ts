@@ -87,6 +87,8 @@ interface Script {
   /** The next feed answers this hit. */
   hit?: { keyword: string; agoS: number };
   feedError?: Error;
+  /** The next feeds (in the order they are sent) each answer, or are refused, only when their `settle` resolves. */
+  feedPlan?: { settle: Promise<void>; fail: boolean }[];
 }
 
 class ThreadFake implements KeywordThread {
@@ -103,6 +105,11 @@ class ThreadFake implements KeywordThread {
         if (this.script.loadFails) throw new Error('libstdc++.so.6: cannot open shared object file');
         return { id: 1, ok: true as const, kind: 'kws-load' as const, loadMs: 9 };
       case 'kws-feed': {
+        const plan = this.script.feedPlan?.shift();
+        if (plan !== undefined) {
+          await plan.settle;
+          if (plan.fail) throw new Error('native abort');
+        }
         if (this.script.feedError !== undefined) throw this.script.feedError;
         const hit = this.script.hit;
         this.script.hit = undefined;
@@ -284,6 +291,26 @@ describe('with the library and the model', () => {
     expect(test.logged.filter(message => message === 'voice.keywords.feed_failed')).toHaveLength(3);
     expect(test.logged).toContain('voice.keywords.feed_given_up');
     expect(test.threads[0]?.requests.filter(request => request.kind === 'kws-feed')).toHaveLength(3);
+  });
+
+  test('once a port has given up, a feed that was already queued and then succeeds neither resets it nor admits more work', async () => {
+    const gates = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
+    const [first, second, third, last] = gates;
+    const script: Script = {
+      feedPlan: gates.map((gate, at) => ({ settle: gate.promise, fail: at < 3 })),
+    };
+    const test = rig({ model: true, script });
+    const port = await test.engine.open();
+    // Four feeds are on the thread before any has settled: three will be refused, the fourth answers last.
+    const feeds = [1, 2, 3, 4].map(() => port?.feed(SECOND));
+    for (const gate of [first, second, third, last]) {
+      gate?.resolve();
+      await Bun.sleep(0);
+    }
+    await Promise.all(feeds);
+    expect(test.logged).toContain('voice.keywords.feed_given_up');
+    await port?.feed(SECOND);
+    expect(test.threads[0]?.requests.filter(request => request.kind === 'kws-feed')).toHaveLength(4);
   });
 
   test('an answered feed clears the count: refusals are given up only when they come in a row', async () => {

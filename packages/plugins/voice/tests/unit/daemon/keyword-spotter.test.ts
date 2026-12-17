@@ -61,6 +61,7 @@ async function rig(setup: Setup = {}) {
     ended: false,
     turn: 3,
     began: 'began' in setup ? setup.began : -10,
+    locked: false,
   };
   const host: KeywordHost = {
     clock: { nowMs: () => now },
@@ -72,6 +73,7 @@ async function rig(setup: Setup = {}) {
     phase: () => state.phase,
     turn: () => state.turn,
     began: () => state.began,
+    speakerLocked: () => state.locked,
     keyword: (words, onsetUnit) => void heard.push({ words, onsetUnit }),
   };
   const keywords = await openKeywords(async () => port, host);
@@ -259,16 +261,94 @@ describe('the guards on a hit', () => {
     await none.hear(LOUD);
     expect(none.heard).toHaveLength(0);
     expect(none.keywords.withKeyword('.')).toBe('.');
-    // The turn finished at unit 2 (the spotter saw it working then); a keyword that began later is the next one's.
+    // The turn's audio was cut after unit 2 (the session says so, EXCLUSIVE after it); a keyword that began later is the next one's.
     const late = await rig({ phase: 'hearing' });
     await late.hear(LOUD);
     await late.hear(LOUD);
     late.state.phase = 'working';
+    late.keywords.turnEnded(3, 2);
     await late.hear(LOUD);
     for (let at = 0; at < 6; at += 1) await late.hear(LOUD);
     late.port.next = { keyword: 'STOP', agoS: 0.1 };
     await late.hear(LOUD);
     expect(late.heard).toHaveLength(0);
+  });
+
+  test('the end of the turn is EXCLUSIVE: a hit whose keyword began in the last unit is the turn’s, one that began in the next is not', async () => {
+    // Units 0-9 are heard; the turn's audio was cut after unit 4, so unit 5 is the first one that is not its.
+    const run = async (agoS: number, units: number) => {
+      const r = await rig({ phase: 'hearing', began: 0 });
+      for (let at = 0; at < units; at += 1) await r.hear(LOUD);
+      r.state.phase = 'working';
+      r.keywords.turnEnded(3, 4.6);
+      r.port.next = { keyword: 'STOP', agoS };
+      await r.hear(LOUD);
+      return r.heard;
+    };
+    // The hit lands in unit 9 (ends at 10): 5 units (0.2 s) before that is unit 5; 6 units is unit 4.
+    expect(await run(0.2, 9)).toHaveLength(0);
+    expect(await run(0.24, 9)).toHaveLength(1);
+  });
+
+  test('a delayed hit from before a turn is not its: the keyword must overlap the turn’s own audio, not only sit two units before it', async () => {
+    const r = await rig({ phase: 'idle', began: 3 });
+    await r.hear(LOUD);
+    // Unit 1 is fed; its answer comes after the turn that began in unit 3 opened.
+    let release: (hit: KeywordHit) => void = () => undefined;
+    r.port.feed = async samples => {
+      r.port.fed.push(samples);
+      return await new Promise<KeywordHit | undefined>(resolve => (release = resolve));
+    };
+    await r.hear(LOUD);
+    r.port.feed = async samples => (r.port.fed.push(samples), undefined);
+    r.state.phase = 'hearing';
+    await r.hear(LOUD);
+    await r.hear(LOUD);
+    release({ keyword: 'STOP', agoS: 0.04 });
+    await Bun.sleep(0);
+    expect(r.heard).toHaveLength(0);
+    expect(r.keywords.withKeyword('.')).toBe('.');
+  });
+
+  test('a hit that answers after its turn settled is dropped, not turned into a bare stop', async () => {
+    const r = await rig({ phase: 'hearing', began: 0 });
+    for (let at = 0; at < 10; at += 1) await r.hear(LOUD);
+    // The turn's audio ended after unit 9; the session settled it, and only then does the spotter answer for unit 5.
+    r.keywords.turnEnded(3, 9);
+    r.state.phase = 'idle';
+    r.port.next = { keyword: 'STOP', agoS: 0.3 };
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
+    // The same word said after that audio is a new stop.
+    const after = await rig({ phase: 'idle' });
+    after.keywords.turnEnded(3, 9);
+    for (let at = 0; at < 12; at += 1) await after.hear(LOUD);
+    after.port.next = { keyword: 'STOP', agoS: 0.1 };
+    await after.hear(LOUD);
+    expect(after.heard.map(item => item.words)).toEqual(['Stop.']);
+  });
+
+  test('with the speaker lock locked, a keyword with no turn open cuts nothing on its own (the gate has not judged that voice)', async () => {
+    const r = await rig({ phase: 'idle' });
+    r.state.locked = true;
+    await r.hear(LOUD);
+    r.port.next = STOP;
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
+    // …and a turn that is open has its own speaker window, so there the keyword still counts.
+    const open = await rig({ phase: 'hearing' });
+    open.state.locked = true;
+    open.port.next = STOP;
+    await open.hear(LOUD);
+    expect(open.heard.map(item => item.words)).toEqual(['Stop.']);
+  });
+
+  test('only a stop-class keyword is a turn of its own: a "no" heard with no turn open is nothing', async () => {
+    const r = await rig({ phase: 'idle' });
+    await r.hear(LOUD);
+    r.port.next = { keyword: 'NO', agoS: 0.1 };
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
   });
 
   test('"hold on" is the reply’s only when it said both words', async () => {
@@ -301,7 +381,17 @@ describe('the final words of a turn the spotter heard a keyword in', () => {
     port.next = STOP;
     await hear(LOUD);
     for (const nothing of ['', '.', 'S.', 'Mm-hm.']) expect(keywords.withKeyword(nothing)).toBe('Stop.');
+    for (const nothing of ['', '.', 'S.', 'Mm-hm.']) expect(keywords.withKeyword(nothing, true)).toBe('Stop.');
     expect(keywords.withKeyword('Stop it please.')).toBe('Stop it please.');
+  });
+
+  test('a keyword is never a message: the FINAL words take a stop-class keyword only, never a "no" the recogniser did not write', async () => {
+    const { port, hear, keywords } = await rig({ phase: 'hearing' });
+    port.next = { keyword: 'NO', agoS: 0.1 };
+    await hear(LOUD);
+    // The words the page cuts on may show it; what is SENT never does.
+    expect(keywords.withKeyword('.')).toBe('No.');
+    for (const nothing of ['', '.', 'S.', 'Mm-hm.']) expect(keywords.withKeyword(nothing, true)).toBe(nothing);
   });
 
   test('a person’s sentence is never replaced: "I know, just use the other file." with a NO heard in it stays', async () => {
