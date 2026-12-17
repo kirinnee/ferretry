@@ -11,6 +11,8 @@ function first(options: unknown): string | undefined {
 /**
  * What a ferret's recorded permission request says of a shell prompt, as the command prompt reads it.
  *
+ * PROVENANCE: this reader is `pane` and nothing here is ever approved; a Yes needs a `transcript` source (the next slice).
+ *
  * GAP(warden): the design reads the command from the ferret's own TRANSCRIPT (the `tool_use` of the call), not the screen.
  * Neither the masked transcript entries nor Ferrets' prompt carry a tool call's input, and the raw bytes are Conversation's
  * alone (a consumer-check test pins it), so this slice reads Ferrets' RECORDED permission request instead (`what`: the
@@ -30,6 +32,8 @@ export async function recordedCommandPrompt(
   const cut = typeof what === 'string' && (what.length >= COMMAND_SHOWN_LIMIT || what.endsWith('…'));
   return {
     id,
+    // The pane is a screen reading: it can be forged by the text it shows, so it can never be approved (see judgeCommand).
+    provenance: 'pane',
     tool,
     question,
     ...(typeof what === 'string' && !cut ? { command: what } : {}),

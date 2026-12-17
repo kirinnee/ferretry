@@ -8,9 +8,12 @@
  *
  * ═══ WHAT IT DOES (one prompt = one episode) ═══
  *
- * The command comes from a {@link CommandPromptPorts.read} (the ferret's own record, not the screen). The fixed rules
+ * The command comes from a {@link CommandPromptPorts.read} (the ferret's recorded prompt, with a provenance). The fixed rules
  * (`command-judge.ts`, over the closed `run-allowlist.ts`; refuse is the default) judge it; nothing else is read. Then, for an AUTO ferret:
  *
+ *   TRUSTED   → only a command whose provenance is `transcript` (Claude's own tool call) can be SAFE. Today the only source is
+ *               the pane's recorded request (`pane`), so NOTHING is approved yet: an allowlisted command is declined with the
+ *               gentle `untrusted` hint. The transcript source is the next slice and only has to supply the provenance.
  *   SAFE      → read the record and the live frame again; the SAME prompt must still be up with exactly one cursor row,
  *               on `1. Yes`, which Ferrets recorded too; press Enter, guarded in the write path itself (the port re-reads and presses only if the frame still passes).
  *   NOT SAFE  → Esc (guarded the same way) and ONE hint to the ferret: a delete is told to use Ferretry's safe delete, a
@@ -38,7 +41,14 @@
  * rules have no opinion (`other`). Pure but for its ports.
  */
 import { FAMILY_OF_KEY, type FormKey } from '@ferretry/core-ferrets/contract';
-import { type CommandJudgement, judgeCommand, type RefusalKind, refusalNudge } from './command-judge.ts';
+import {
+  type CommandJudgement,
+  type CommandProvenance,
+  judgeCommand,
+  type RefusalKind,
+  refusalNudge,
+  requireTrusted,
+} from './command-judge.ts';
 import type { ClearFrame } from './dialog-clear.ts';
 import type { WatchedDialog } from './dialog-watch.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
@@ -54,6 +64,11 @@ const SETTLE_MS = 300;
 export interface CommandPromptRead {
   /** The id Ferrets recorded: it must be the dialog the look saw. */
   readonly id: string;
+  /**
+   * Where the command came from. Only `transcript` (the exact input of Claude's own tool call) can ever be approved; a
+   * command read off the pane is `pane` and is refused, however plain it looks.
+   */
+  readonly provenance: CommandProvenance;
   readonly tool: string;
   /** The command as the ferret's record gives it; `undefined` when nothing could be read. */
   readonly command?: string | undefined;
@@ -126,6 +141,11 @@ function fnv(text: string): string {
 export const episodeOf = (read: CommandPromptRead): string =>
   fnv(`${read.tool}\u0000${read.command ?? ''}\u0000${withoutCountdown(read.question)}`);
 
+/** The full-width rule Claude draws above a dialog, and how far above its question a dialog's header may sit. */
+const RULE = /^[─━]{20,}$/u;
+const TITLE = /^bash command$/iu;
+const HEADER_REACH_LINES = 60;
+
 const lines = (frame: string): readonly string[] =>
   frame
     .replaceAll('\r\n', '\n')
@@ -165,6 +185,18 @@ export function commandLines(between: readonly string[]): readonly string[] {
 }
 
 /** Whitespace folded to single spaces: two commands that differ only in a space are different commands. */
+/**
+ * A Bash dialog's header, read for a Yes: above the question, within reach, exactly ONE rule line and exactly ONE `bash command`
+ * title, the rule first. A command can print its own rule and title (`rm x` / rule / `Bash command` / `ls`) to fake the header
+ * of a dialog that is only its last line; two of either means the dialog cannot be told from its command, so nothing is pressed.
+ */
+function hasOneHeader(shown: readonly string[], questionAt: number): boolean {
+  const above = shown.slice(Math.max(0, questionAt - HEADER_REACH_LINES), questionAt);
+  const rules = above.flatMap((line, index) => (RULE.test(line) ? [index] : []));
+  const titles = above.flatMap((line, index) => (TITLE.test(line) ? [index] : []));
+  return rules.length === 1 && titles.length === 1 && (rules[0] as number) < (titles[0] as number);
+}
+
 const collapse = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim();
 /** Whitespace removed: only for a prompt that is being DECLINED, whose lines may have wrapped mid-word. */
 const squash = (text: string): string => text.replaceAll(/\s+/gu, '');
@@ -199,6 +231,7 @@ function locate(frame: ClearFrame, read: CommandPromptRead) {
 export function showsPrompt(frame: ClearFrame, read: CommandPromptRead, approve = false): boolean {
   const at = locate(frame, read);
   if (at === undefined) return false;
+  if (approve && !hasOneHeader(at.shown, at.questionAt)) return false;
   if (read.command === undefined) return true;
   const body = commandLines(at.shown.slice(at.titleAt + 1, at.questionAt));
   if (approve && body.length !== 1) return false;
@@ -266,7 +299,10 @@ export class WardenCommandPrompts {
     if (read.id !== watched.dialog.id) return mine;
     const episode = episodeOf(read);
     const frame = await this.ports.frame(sessionId);
-    if (frame === undefined || !showsPrompt(frame, read)) return mine;
+    if (frame === undefined) return mine;
+    // A Bash record the frame does not show (a title or rule in the command, a changed pane) is never parked on in silence:
+    // the notice path says so, as it does for any prompt Warden leaves alone.
+    if (!showsPrompt(frame, read)) return { ...mine, tell: true };
 
     if (kept?.[0] === episode && kept[1] === 'failed') {
       // Our key did not take, and the prompt is still up: told to the owner (one notice for the episode), pressed no more.
@@ -278,9 +314,10 @@ export class WardenCommandPrompts {
   }
 
   private async judge(sessionId: string, read: CommandPromptRead, task: string | undefined): Promise<CommandJudgement> {
-    const ruled = judgeCommand(read.command, read.detail);
+    const ruled = judgeCommand(read.command, read.detail, read.provenance);
     if (ruled.safe || ruled.kind !== 'other' || read.command === undefined) return ruled;
-    return (await this.ports.later?.({ sessionId, command: read.command, task })) ?? ruled;
+    const later = await this.ports.later?.({ sessionId, command: read.command, task });
+    return later === undefined ? ruled : requireTrusted(later, read.provenance);
   }
 
   /** Press for the verdict, and say so. The prompt is forgotten once it is gone; kept as `failed` while it stays. */

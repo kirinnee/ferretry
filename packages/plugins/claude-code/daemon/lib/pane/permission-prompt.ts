@@ -71,6 +71,9 @@ const BASH_KNOWN_TIPS: ReadonlySet<string> = new Set([
 ]);
 const BASH_APPROVAL_NOTICE = 'This command requires approval';
 
+/** The title line of a Bash dialog (any case): one in the dialog's header, a second one is a command forging a header. */
+const BASH_TITLE = /^bash command$/iu;
+
 /**
  * A Bash dialog's rows (non-empty, gutters removed, title first, question last) with its chrome removed by position: one known
  * Tip right under the title, and one approval notice and one dash fence at the very end of the command. A line that merely
@@ -284,6 +287,14 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
         rule = index;
         break;
       }
+    }
+    // A SECOND `Bash command` title in reach means the command may be forging its own header (rule + title + a harmless line).
+    // Then the dialog is read top-down from the FIRST rule, so the record keeps every line of the command and shows it.
+    const reach = Math.max(0, questionAt - HEADER_REACH_LINES);
+    const titles = lines.slice(reach, questionAt).filter(line => BASH_TITLE.test(bare(line))).length;
+    if (titles > 1) {
+      const first = lines.slice(reach, questionAt).findIndex(line => RULE.test(bare(line)));
+      if (first >= 0) rule = reach + first;
     }
     // No rule in reach — a narrow or partly scrolled frame: the dialog is the block of rows that runs
     // unbroken up to the question.

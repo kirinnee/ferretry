@@ -11,6 +11,11 @@
  * leaves room for command text in a second line, or a command nobody could read is a refusal, never a Yes. The Moves
  * classifier is NOT consulted: it answers "can I interrupt this", not "can I let it start".
  *
+ * PROVENANCE. A Yes is only ever pressed on a command that came from a TRUSTED source: the exact input of the transcript's
+ * `tool_use` ({@link CommandProvenance} `transcript`). A command read off the pane can be forged by the very text it shows
+ * (a fake header inside a multi-line command), so even one that passes the allowlist is refused with the gentle
+ * `untrusted` hint, which blames nobody and tells the ferret nothing of the command.
+ *
  * The kind of a refusal only picks the hint the ferret is told; it never decides safety.
  *
  * ═══ PROOF LIMIT ═══
@@ -24,7 +29,16 @@
 import { isAllowedRun } from './run-allowlist.ts';
 
 /** Why a command is not safe: the closed set the nudge is chosen by. */
-export type RefusalKind = 'unreadable' | 'described' | 'delete' | 'script' | 'network' | 'install' | 'write' | 'other';
+export type RefusalKind =
+  | 'untrusted'
+  | 'unreadable'
+  | 'described'
+  | 'delete'
+  | 'script'
+  | 'network'
+  | 'install'
+  | 'write'
+  | 'other';
 
 export type CommandJudgement =
   | { readonly safe: true }
@@ -32,6 +46,7 @@ export type CommandJudgement =
 
 /** What the ferret is told after each refusal: fixed words, one way that is safer. Never the command, never pane text. */
 export const REFUSAL_HINTS: Readonly<Record<RefusalKind, string>> = {
+  untrusted: "Warden can't approve this one yet. Ask again later, or use a plain read command.",
   unreadable: 'Send it again in plain commands.',
   described:
     'Send the same command again with no description (the description is optional), on one short line, so the prompt is one line and can be approved.',
@@ -77,6 +92,9 @@ function refusalKindOf(text: string): RefusalKind {
   return 'other';
 }
 
+/** Where a command came from: the pane's own words (a screen reading, never proof) or the ferret's transcript tool call (Claude's own record). */
+export type CommandProvenance = 'pane' | 'transcript';
+
 const refused = (kind: RefusalKind): CommandJudgement => ({ safe: false, kind, hint: REFUSAL_HINTS[kind] });
 
 /**
@@ -84,12 +102,23 @@ const refused = (kind: RefusalKind): CommandJudgement => ({ safe: false, kind, h
  * `detail` is the line the record kept under it, when there was one. A second line could itself be command text (a command
  * that wrapped, or two commands), so a prompt with one is never approved. The ferret's task is not read by the fixed rules.
  */
-export function judgeCommand(command: string | undefined, detail?: string): CommandJudgement {
+export function judgeCommand(
+  command: string | undefined,
+  detail: string | undefined,
+  provenance: CommandProvenance,
+): CommandJudgement {
   const text = command?.trim() ?? '';
   // A command that fills the shown limit (or ends in the clip mark) was cut: what is left proves nothing.
   if (text === '' || text.length >= COMMAND_SHOWN_LIMIT || text.endsWith('…')) return refused('unreadable');
+  const allowed = isAllowedRun(text);
+  // Only the transcript's own record may be approved; a pane command that passes the allowlist is refused without blame.
+  if (allowed && provenance !== 'transcript') return refused('untrusted');
   // A second line could be command text, so it is never approved; the hint follows the command itself: one that passes the
   // allowlist is told to resend it with no description, any other gets the hint of its own kind.
-  if (detail !== undefined) return refused(isAllowedRun(text) ? 'described' : refusalKindOf(text));
-  return isAllowedRun(text) ? { safe: true } : refused(refusalKindOf(text));
+  if (detail !== undefined) return refused(allowed ? 'described' : refusalKindOf(text));
+  return allowed ? { safe: true } : refused(refusalKindOf(text));
 }
+
+/** A verdict from any decider, held to the same rule: no Yes without a transcript command. */
+export const requireTrusted = (judgement: CommandJudgement, provenance: CommandProvenance): CommandJudgement =>
+  judgement.safe && provenance !== 'transcript' ? refused('untrusted') : judgement;

@@ -1,21 +1,32 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { COMMAND_SHOWN_LIMIT, judgeCommand, REFUSAL_HINTS, refusalNudge } from '../../daemon/lib/index.ts';
+import {
+  COMMAND_SHOWN_LIMIT,
+  type CommandProvenance,
+  judgeCommand,
+  REFUSAL_HINTS,
+  refusalNudge,
+  requireTrusted,
+} from '../../daemon/lib/index.ts';
 
 /**
  * The fixed rules over the kinds of command Claude asked about in 14 days. Safe is the RUN allowlist and nothing else
  * (`run-allowlist.test.ts` holds the long table); the kind of a refusal only picks the hint the ferret is told.
  */
 
-const kindOf = (command: string | undefined, detail?: string) => {
-  const judged = judgeCommand(command, detail);
+const kindOf = (
+  command: string | undefined,
+  detail?: string | undefined,
+  provenance: CommandProvenance = 'transcript',
+) => {
+  const judged = judgeCommand(command, detail, provenance);
   return judged.safe ? 'safe' : judged.kind;
 };
 
 describe('judgeCommand: safe', () => {
   for (const command of ['ls', 'git status', 'git diff --stat', 'rg foo src', 'cat README.md'])
     it(`presses Yes on ${command}`, () => {
-      should(judgeCommand(command)).eql({ safe: true });
+      should(judgeCommand(command, undefined, 'transcript')).eql({ safe: true });
     });
 });
 
@@ -61,10 +72,10 @@ describe('judgeCommand: refused, by kind', () => {
     });
 
   it('tells a delete about the safe delete and a script to split it', () => {
-    const rm = judgeCommand('rm -rf build');
+    const rm = judgeCommand('rm -rf build', undefined, 'transcript');
     should(rm.safe ? undefined : rm.hint).match(/safe delete/u);
     should(rm.safe ? undefined : rm.hint).match(/only inside your own folders/u);
-    const script = judgeCommand('bash ./x.sh');
+    const script = judgeCommand('bash ./x.sh', undefined, 'transcript');
     should(script.safe ? undefined : script.hint).match(/Split it into plain commands/u);
     should(refusalNudge('unreadable')).match(/Send it again in plain commands/u);
   });
@@ -84,13 +95,51 @@ describe('judgeCommand: the shape of the prompt', () => {
   });
 
   it('picks the hint of the command itself, and tells a described plain command to be sent again without one', () => {
-    const plain = judgeCommand('ls', 'rm -rf ~');
+    const plain = judgeCommand('ls', 'rm -rf ~', 'transcript');
     should(plain.safe ? undefined : plain.hint).match(/Send the same command again with no description/u);
     should(plain.safe ? undefined : plain.hint).match(/optional/u);
-    const rm = judgeCommand('rm -rf build', 'Remove it');
+    const rm = judgeCommand('rm -rf build', 'Remove it', 'transcript');
     should(rm.safe ? undefined : rm.hint).match(/safe delete/u);
     should(kindOf('bash ./x.sh', 'Run it')).equal('script');
     should(kindOf('curl x', 'Fetch it')).equal('network');
     should(kindOf('shutdown now', 'Stop it')).equal('other');
+  });
+});
+
+describe('judgeCommand: provenance', () => {
+  const TRUE_POSITIVES = ['ls', 'git status', 'git diff --stat', 'rg foo src', 'cat README.md'];
+
+  it('refuses every command the allowlist passes when it was read off the pane, with the gentle hint', () => {
+    for (const command of TRUE_POSITIVES) {
+      should(judgeCommand(command, undefined, 'pane')).eql({
+        safe: false,
+        kind: 'untrusted',
+        hint: REFUSAL_HINTS.untrusted,
+      });
+      should(kindOf(command, 'Look at it', 'pane')).equal('untrusted');
+    }
+  });
+
+  it('keeps the hint of its own kind for a pane command the allowlist does not pass', () => {
+    should(kindOf('rm -rf build', undefined, 'pane')).equal('delete');
+    should(kindOf('bash ./x.sh', 'Run it', 'pane')).equal('script');
+    should(kindOf(undefined, undefined, 'pane')).equal('unreadable');
+  });
+
+  it('blames nobody and says nothing of the command', () => {
+    should(REFUSAL_HINTS.untrusted).match(/can't approve this one yet/u);
+    should(REFUSAL_HINTS.untrusted).match(/plain read command/u);
+    should(refusalNudge('untrusted')).match(/did not run/u);
+  });
+
+  it('holds a verdict from any other decider to the same rule', () => {
+    should(requireTrusted({ safe: true }, 'transcript')).eql({ safe: true });
+    should(requireTrusted({ safe: true }, 'pane')).eql({
+      safe: false,
+      kind: 'untrusted',
+      hint: REFUSAL_HINTS.untrusted,
+    });
+    const no = judgeCommand('rm x', undefined, 'pane');
+    should(requireTrusted(no, 'pane')).equal(no);
   });
 });

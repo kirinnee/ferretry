@@ -277,12 +277,20 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   unknown, is **not safe**. A prompt whose body is more than ONE line (Ferrets records the last line as a description, which could
   itself be command text) is never approved, and neither is one with no record of the cursor on row 1 as a plain allow. A decision
   API and then the smart model plug in through `CommandPromptPorts.later`, asked only where the rules refuse as "other".
+- **Provenance: Yes only on a transcript command.** The command carries where it came from (`pane` or `transcript`). A Yes is pressed
+  only for `transcript`: the exact input of Claude's own `tool_use`. A command read off the pane can forge itself, so even one that
+  passes the allowlist is declined with a fixed, blame-free hint ("Warden can't approve this one yet. Ask again later, or use a plain read
+  command."), whoever decided (the rules or a later decider). Today the only source is the pane, so **nothing is approved yet**; the
+  transcript source is the next slice and only has to supply the provenance. Every guard below still runs on a transcript command.
 - **Safe**: the live frame must still be the SAME prompt (its title, question and the whole command, whitespace folded not removed),
-  and the body must be exactly ONE line (a record can lag the pane, so a two-line prompt never matches a one-line record), and among the option rows AFTER the question there must be exactly one cursor row, on the exact row `1. Yes` (never "Yes, and
+  and the frame above the question must hold exactly ONE rule line and exactly ONE `Bash command` title, the rule first (a command can print
+  its own rule and title to fake the header of a dialog that is only its last line; the parsers in Ferrets and the runner read such a
+  dialog top-down from the first rule, so the record keeps every line), and the body must be exactly ONE line (a record can lag the pane, so a two-line prompt never matches a one-line record), and among the option rows AFTER the question there must be exactly one cursor row, on the exact row `1. Yes` (never "Yes, and
   don't ask again"), with Ferrets' recorded `selected === 1` and option 1 an allow; the record is read again right before the key
   and must be the same prompt; then Enter, guarded in the write path by a fresh read of the pane.
 - **Not safe**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script or a prompt with
   a second line is told by the kind of its command: a delete the safe delete, a script to split it, and a command that would pass the allowlist to send the same command again with no description, since the description is optional; a command nobody could read: send it again in plain commands).
+- **A Bash record the pane does not show** (a changed pane, a title or rule inside the command) is handed to the notice path, never parked in silence.
 - **One prompt, one episode**: the episode ignores Claude's countdown text. Prompts raise no owner ask; keys that did not take
   are handed back to the notice path once.
 - **Never in a ferret the owner drives** (this slice): nothing is pressed, declined or typed; the existing notice path keeps it.
