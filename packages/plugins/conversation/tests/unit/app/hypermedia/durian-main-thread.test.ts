@@ -223,7 +223,7 @@ describe('the Durian parser and the main thread', () => {
 
   it('is asked for by the page through one hook, which one component uses: every surface that draws a message (the chat, the agenda and its cards) goes through it', () => {
     // The one component that reads text, and the idle warm-up that only starts the worker (`durian-warmup-host.ts`): it reads nothing and imports no parser.
-    expect(importersOf(`${HYPERMEDIA}/use-durian-reading.ts`)).toEqual([
+    expect(importersOf(`${HYPERMEDIA}/use-durian-reading.ts`).sort()).toEqual([
       `${HYPERMEDIA}/durian-warmup-host.ts`,
       `${HYPERMEDIA}/hypermedia-prose.tsx`,
     ]);
