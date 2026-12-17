@@ -39,11 +39,20 @@ function world(options: { oneOff?: 'fails' | 'absent' } = {}) {
     },
   }) as AsksApiV2;
   let rows: readonly LoginNoticeRow[] = [];
+  /** What every read after the first says (the login moved on while a pass ran); `'down'` is a read that fails. */
+  let later: readonly LoginNoticeRow[] | 'down' | undefined;
+  let reads = 0;
   let kept: NoticesState = EMPTY;
   const warnings: string[] = [];
   const notices = new LoginNotices({
     asks: () => asks,
-    reader: { rows: async () => rows },
+    reader: {
+      rows: async () => {
+        reads += 1;
+        if (reads > 1 && later === 'down') throw new Error('the logins are unreadable');
+        return reads > 1 && later !== undefined && later !== 'down' ? later : rows;
+      },
+    },
     memory: {
       read: async () => kept,
       write: async next => {
@@ -60,6 +69,10 @@ function world(options: { oneOff?: 'fails' | 'absent' } = {}) {
     notices,
     warnings,
     set: (next: readonly LoginNoticeRow[]) => (rows = next),
+    afterFirstRead: (next: readonly LoginNoticeRow[] | 'down') => {
+      later = next;
+      reads = 0;
+    },
     open: async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0],
   };
 }
@@ -146,6 +159,26 @@ describe('the "needs signing in again" request is a one-off request', () => {
     expect(await w.open(oneOffKey(endedEntry('claude-4', 5)))).toBeDefined();
     expect(await w.open(oneOffKey(endedEntry('gone-login', 1)))).toBeDefined();
     expect(await w.open(oneOffKey('logins.login-ended:not-an-entry'))).toBeDefined();
+  });
+
+  it('closes a stale request only when the login still says so when the close comes, and keeps it on a read that fails', async () => {
+    const w = world();
+    w.set([dead(3)]);
+    await w.notices.reconcile();
+    const key = endedEntry('claude-4', 3);
+    // the pass read the login at sign-in 4 (so sign-in 3's request looks stale) but by the close the login says 3 is its ended one again
+    w.set([dead(4)]);
+    w.afterFirstRead([dead(3)]);
+    await w.notices.reconcile();
+    expect(await w.open(oneOffKey(key))).toBeDefined();
+    // a read that fails at the close is "not known": the request stays
+    w.afterFirstRead('down');
+    await w.notices.reconcile();
+    expect(await w.open(oneOffKey(key))).toBeDefined();
+    // and when the login still says sign-in 4 at the close, the request of 3 closes
+    w.afterFirstRead([dead(4)]);
+    await w.notices.reconcile();
+    expect(await w.open(oneOffKey(key))).toBeUndefined();
   });
 
   it('says once that the sweep failed, and skips it when the pass was aborted', async () => {

@@ -7,14 +7,15 @@ import {
   type RaiseParsed,
 } from '../../contract/v2/index.ts';
 import { MAX_AGENDA_TABS, MAX_AGENDA_TABS_LENGTH } from '../../contract/snapshot/agenda.ts';
-import { TAB_CHUNK_CHARS } from '../find/plans.ts';
+import { decodeTabParts, TAB_CHUNK_BYTES } from '../find/plans.ts';
 import type { AsksStorePort } from './store/ports.ts';
 import { type Plan, planAskRow, planTabHeads, planTabPart } from './store/queries.ts';
 import { type AskDb, idText } from './store/rows.ts';
 
 /** The most tabs and characters a stored ask holds (what a raise and a patch accept): one read has a part for each. */
 const READ_TABS = MAX_AGENDA_TABS;
-const PARTS_PER_TAB = Math.ceil(MAX_AGENDA_TABS_LENGTH / TAB_CHUNK_CHARS);
+/** A body is read as BYTES (four a character at most): see `planTabPart`. */
+const PARTS_PER_TAB = Math.ceil((MAX_AGENDA_TABS_LENGTH * 4) / TAB_CHUNK_BYTES);
 
 /**
  * The ask as the one document a person edits (`show --yaml`): the store's own words, nothing derived. The row and every tab come from
@@ -34,7 +35,7 @@ export async function readDocument(
     planTabHeads(id, READ_TABS + 1),
     ...Array.from({ length: READ_TABS }, (_, at) =>
       Array.from({ length: PARTS_PER_TAB }, (_, part) =>
-        planTabPart(id, at, part * TAB_CHUNK_CHARS + 1, TAB_CHUNK_CHARS),
+        planTabPart(id, at, part * TAB_CHUNK_BYTES + 1, TAB_CHUNK_BYTES),
       ),
     ).flat(),
     ...extra,
@@ -46,14 +47,11 @@ export async function readDocument(
   ];
   const row = rows[0];
   if (row === undefined) return undefined;
-  if (heads.length > READ_TABS || heads.some(head => head.len > PARTS_PER_TAB * TAB_CHUNK_CHARS))
+  if (heads.length > READ_TABS || heads.some(head => head.len > PARTS_PER_TAB * TAB_CHUNK_BYTES))
     throw new AskRefusedError(`${idText(id)} holds more tabs than one read carries`, 'invalid');
   const tabs = heads.map((head, at) => ({
     name: head.tab,
-    body: parts
-      .slice(at * PARTS_PER_TAB, (at + 1) * PARTS_PER_TAB)
-      .map(part => part[0]?.part ?? '')
-      .join(''),
+    body: decodeTabParts(parts.slice(at * PARTS_PER_TAB, (at + 1) * PARTS_PER_TAB).map(part => part[0]?.part ?? '')),
   }));
   const etag = etagOf(idText(row.id), row.version);
   const document: AskDocument = {

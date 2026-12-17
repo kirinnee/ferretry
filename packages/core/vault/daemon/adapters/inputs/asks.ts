@@ -5,10 +5,9 @@ import {
   type RaiseInput,
   RaiseKeySchema,
   RequestIdSchema,
-  SweepLine,
-  closeRequest,
+  RequestLine,
   oneOffKey,
-  openRequests,
+  sweepRequests,
 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { InputAgendaPort, InputAgentNotifier, InputCard, InputCardResult } from '../../lib/inputs/ports.ts';
@@ -78,15 +77,16 @@ export async function openInputCard(asks: Pick<AsksApiV2, 'find'>, requestId: st
  * and the "Part of" link to the closest open agenda (an Agenda feature).
  */
 export class InputAsksAdapter implements InputAgendaPort {
-  /** Drawn when the adapter is built, before it raises anything: what a restart sweep may close is only what existed then. */
-  readonly #line: SweepLine;
+  /**
+   * One queue per card key: a card's raise, its close and a restart's sweep of it run one at a time, and the sweep closes only a card
+   * whose request Vault does not hold (pending now, or raised by this process and not yet closed), asked when the card's turn comes.
+   */
+  readonly #line = new RequestLine({ holdsRaises: true });
 
   constructor(
     private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find' | 'oneOff'>,
     private readonly records: InputPromptSource,
-  ) {
-    this.#line = new SweepLine(asks);
-  }
+  ) {}
 
   async raise(sessionId: string, card: InputCard): Promise<InputCardResult> {
     const generation = card.generation ?? 0;
@@ -104,11 +104,14 @@ export class InputAsksAdapter implements InputAgendaPort {
         urgency: card.blocking ? BLOCKING_URGENCY : 1,
         raisedBy: 'daemon',
       };
-      const ask = await this.asks.raise(input, {
-        requestId: RequestIdSchema.parse(`vault.raise:${raiseKey.slice(INPUT_KEY_PREFIX.length)}`),
-        raiseKey,
+      const ask = await this.#line.raise(raiseKey, async () => {
+        const raised = await this.asks.raise(input, {
+          requestId: RequestIdSchema.parse(`vault.raise:${raiseKey.slice(INPUT_KEY_PREFIX.length)}`),
+          raiseKey,
+        });
+        await this.#oneOff(raiseKey, input);
+        return raised;
       });
-      await this.#oneOff(raiseKey, input);
       return { ok: true, id: ask as string as AgendaId };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : 'Asks kept no item for this request' };
@@ -137,24 +140,36 @@ export class InputAsksAdapter implements InputAgendaPort {
     const ask = askOf(id);
     if (ask === undefined) return;
     const raiseKey = (await this.asks.show(ask).catch(() => undefined))?.raiseKey;
-    await this.asks.close(ask, { reason: 'withdrawn' }, { requestId: `vault.close:${ask}` }).catch(() => undefined);
-    // The request's own agenda ends with it (its topic is then pruned like any other).
-    if (this.asks.oneOff !== undefined && raiseKey !== undefined) await this.#closeOneOff(ask, raiseKey);
+    const end = async (): Promise<void> => {
+      await this.asks.close(ask, { reason: 'withdrawn' }, { requestId: `vault.close:${ask}` }).catch(() => undefined);
+      // The request's own agenda ends with it (its topic is then pruned like any other).
+      if (this.asks.oneOff !== undefined && raiseKey !== undefined) await this.#closeOneOff(ask, raiseKey);
+    };
+    // The close runs in the card's own queue, so it never overtakes the raise that made the card.
+    if (raiseKey === undefined) await end();
+    else await this.#line.end(raiseKey, end);
   }
 
   /**
    * Every request still open under `vault.input:` (its card, or the agenda made for it, whichever is left) whose Vault request is not
    * pending (`pending` says by the request's id) is closed: one that expired or ended while the daemon was down, or whose close a
-   * crash stopped between its two halves. A request raised since this adapter was built is never one of them. Run after the
-   * inputs restore, so every request that is still pending is held again.
+   * crash stopped between its two halves. Each is decided in its own card's queue when its turn comes, so a request raised while the
+   * sweep runs (held by Vault, or raised by this process and not closed) is never one of them. Run after the inputs restore.
    */
   async sweep(pending: (requestId: string) => Promise<boolean>): Promise<void> {
     try {
-      for (const open of await openRequests(this.asks, INPUT_KEY_PREFIX, ['input'], await this.#line.cutoff())) {
-        const request = requestOfInputKey(open.key);
-        if (request === undefined || !(await pending(request)))
-          await closeRequest(this.asks, open.key, { reason: 'withdrawn' }, `vault.sweep:${open.id}`);
-      }
+      await sweepRequests(
+        this.asks,
+        this.#line,
+        INPUT_KEY_PREFIX,
+        ['input'],
+        async open => {
+          const request = requestOfInputKey(open.key);
+          return request !== undefined && (await pending(request));
+        },
+        { reason: 'withdrawn' },
+        open => `vault.sweep:${open.id}`,
+      );
     } catch {
       // A sweep that cannot read Asks leaves the requests for the next restart; the owner's cards are never put at risk by it.
     }

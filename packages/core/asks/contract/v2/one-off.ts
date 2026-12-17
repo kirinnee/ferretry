@@ -1,5 +1,5 @@
 import type { AsksApiV2 } from './api.ts';
-import { ASK_STATES, type AskKind, type CloseInput } from './input.ts';
+import type { AskKind, CloseInput } from './input.ts';
 import type { AskId } from './ids.ts';
 import { oneOffKey, oneOffProducerKey } from './topics.ts';
 
@@ -14,35 +14,108 @@ export interface OpenRequest {
   readonly ferret: string;
 }
 
-/**
- * The highest ask number there is NOW, over every state: the line a restart sweep draws before it lists anything. An ask numbered above
- * it was raised after the line was drawn (ask numbers only grow), so it belongs to work this process is doing now, never to one that
- * ended while the daemon was down, and the sweep leaves it alone. `0` when there is none. A clock that stepped back can only make the
- * line LOWER than the newest ask, which leaves a request open until the next sweep and never closes a live one.
- */
-export async function askCutoff(asks: Pick<AsksApiV2, 'find'>): Promise<number> {
-  let highest = 0;
-  for (const state of ASK_STATES) {
-    const [row] = (await asks.find({ state: [state], sort: '-at', limit: 1 })).rows;
-    if (row !== undefined) highest = Math.max(highest, Number(row.id.slice(1)));
-  }
-  return highest;
+interface KeyState {
+  /** The last step queued for this key: the next one waits for it. */
+  tail: Promise<void>;
+  /** Steps queued or running. */
+  steps: number;
+  /** Counts the raises of this key: a sweep queued before a raise sees the number moved and does nothing. */
+  raises: number;
+  /** This process raised the request and nothing has ended it yet (only kept by a line that holds raises). */
+  held: boolean;
 }
 
 /**
- * A producer's line, drawn when it is built (before it can raise anything) and used by every sweep it runs: the requests it raised
- * itself since are never swept. A line that could not be drawn then is drawn when the sweep asks, which is later but still before the
- * sweep lists anything.
+ * ONE QUEUE PER REQUEST KEY, the rule every producer of a one-off request follows so a restart sweep never closes a live request.
+ *
+ * A raise of a key, every close of it and the restart sweep's close of it run in the SAME queue, one at a time and in the order they were
+ * asked. A sweep asks the producer whether the key is LIVE when its turn comes (the producer's own authoritative set: the request held in
+ * memory, or its durable pending row) and closes it only when it is not; a raise of the key while a sweep is queued for it CANCELS that
+ * sweep. There is no number to compare and no listing to order against a raise: whatever the sweep listed, it decides at close time, on the
+ * producer's word. A line that `holdsRaises` also keeps a request this process raised live until this process ends it, which covers the
+ * span between its card being raised and the producer holding it.
  */
-export class SweepLine {
-  readonly #drawn: Promise<number | undefined>;
+export class RequestLine {
+  readonly #keys = new Map<string, KeyState>();
 
-  constructor(private readonly asks: Pick<AsksApiV2, 'find'>) {
-    this.#drawn = askCutoff(asks).catch(() => undefined);
+  constructor(private readonly options: { readonly holdsRaises?: boolean } = {}) {}
+
+  #state(key: string): KeyState {
+    const found = this.#keys.get(key);
+    if (found !== undefined) return found;
+    const made: KeyState = { tail: Promise.resolve(), steps: 0, raises: 0, held: false };
+    this.#keys.set(key, made);
+    return made;
   }
 
-  async cutoff(): Promise<number> {
-    return (await this.#drawn) ?? (await askCutoff(this.asks));
+  /** Forgets a key nothing queued and nothing holds. */
+  #tidy(key: string, state: KeyState): void {
+    if (state.steps === 0 && !state.held && this.#keys.get(key) === state) this.#keys.delete(key);
+  }
+
+  /** Runs `step` after every earlier step of `key`. A failing step fails its own caller only, never the queue. */
+  #enqueue<T>(key: string, state: KeyState, step: () => Promise<T>): Promise<T> {
+    state.steps += 1;
+    const run = state.tail.then(step);
+    state.tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    void state.tail.then(() => {
+      state.steps -= 1;
+      this.#tidy(key, state);
+    });
+    return run;
+  }
+
+  /** Lets go of a request this process held, unless it was raised again since `mark`. */
+  #release(key: string, state: KeyState, mark: number): void {
+    if (state.raises === mark) state.held = false;
+    this.#tidy(key, state);
+  }
+
+  /**
+   * Runs the raise of `key` in its queue and cancels a sweep queued for the key. `kept` says whether the raise left a request: one that
+   * did not is not held.
+   */
+  async raise<T>(key: string, step: () => Promise<T>, kept: (result: T) => boolean = () => true): Promise<T> {
+    const state = this.#state(key);
+    state.raises += 1;
+    if (this.options.holdsRaises === true) state.held = true;
+    const mark = state.raises;
+    try {
+      const result = await this.#enqueue(key, state, step);
+      if (!kept(result)) this.#release(key, state, mark);
+      return result;
+    } catch (error) {
+      this.#release(key, state, mark);
+      throw error;
+    }
+  }
+
+  /** Ends `key`'s request in its queue, unconditionally: its producer's own end of it (answered, expired, withdrawn). */
+  async end<T>(key: string, step: () => Promise<T>): Promise<T> {
+    const state = this.#state(key);
+    const mark = state.raises;
+    try {
+      return await this.#enqueue(key, state, step);
+    } finally {
+      this.#release(key, state, mark);
+    }
+  }
+
+  /**
+   * A restart sweep's close of `key`, in its queue. It does nothing when a raise of the key came after it was asked, when this line holds
+   * the key's request, or when the producer says the key is live (`live`, asked when its turn comes). Resolves whether `step` ran.
+   */
+  async sweep(key: string, live: () => Promise<boolean> | boolean, step: () => Promise<void>): Promise<boolean> {
+    const state = this.#state(key);
+    const asked = state.raises;
+    return await this.#enqueue(key, state, async () => {
+      if (state.raises !== asked || state.held || (await live())) return false;
+      await step();
+      return true;
+    });
   }
 }
 
@@ -52,18 +125,15 @@ const MAX_PAGES = 25;
 /**
  * Every request a producer still has open under its keys that start with `prefix`: the asks themselves (of `kinds`) AND the one-off
  * agendas made for them, found by key and never through each other, so a request whose notice was dismissed, or whose agenda was
- * closed, is still found by the half that is left. One entry per producer key (the ask wins over its agenda). The producer closes the
- * ones whose thing has ended. With a `cutoff` (see {@link askCutoff}) only a request that existed BEFORE it is returned: one with a
- * half raised after it is a request somebody is making now.
+ * closed, is still found by the half that is left. One entry per producer key (the ask wins over its agenda). A list says what was open
+ * when it was read, nothing more: the producer decides each key at close time (see {@link RequestLine.sweep}).
  */
 export async function openRequests(
   asks: Pick<AsksApiV2, 'find' | 'show'>,
   prefix: string,
   kinds: readonly AskKind[],
-  cutoff?: number,
 ): Promise<readonly OpenRequest[]> {
   const found = new Map<string, OpenRequest>();
-  const after = new Set<string>();
   const walk = async (keyPrefix: string, type?: readonly AskKind[]): Promise<void> => {
     let cursor: string | undefined;
     for (let pages = 0; pages < MAX_PAGES; pages += 1) {
@@ -77,8 +147,6 @@ export async function openRequests(
       for (const row of page.rows) {
         const full = await asks.show(row.id);
         const key = oneOffProducerKey(full?.raiseKey) ?? full?.raiseKey;
-        if (full !== undefined && key !== undefined && cutoff !== undefined && Number(full.id.slice(1)) > cutoff)
-          after.add(key);
         if (full !== undefined && key !== undefined && !found.has(key))
           found.set(key, { id: full.id, key, ferret: full.from ?? '' });
       }
@@ -88,7 +156,7 @@ export async function openRequests(
   };
   await walk(prefix, kinds);
   await walk(oneOffKey(prefix));
-  return [...found.values()].filter(request => !after.has(request.key));
+  return [...found.values()];
 }
 
 /**
@@ -105,4 +173,25 @@ export async function closeRequest(asks: OneOffAsks, key: string, close: CloseIn
     if (row !== undefined)
       await asks.close(row.id, close, { requestId: `${requestId}:${name}` }).catch(() => undefined);
   }
+}
+
+/**
+ * A restart sweep for one producer: every request open under `prefix` whose key is not live when its turn comes is closed, each in its
+ * key's own queue (see {@link RequestLine}). `live` is the producer's own word on a key, asked at close time and not before.
+ */
+export async function sweepRequests(
+  asks: Pick<AsksApiV2, 'find' | 'show' | 'close'>,
+  line: RequestLine,
+  prefix: string,
+  kinds: readonly AskKind[],
+  live: (request: OpenRequest) => Promise<boolean> | boolean,
+  close: CloseInput,
+  requestId: (request: OpenRequest) => string,
+): Promise<void> {
+  for (const request of await openRequests(asks, prefix, kinds))
+    await line.sweep(
+      request.key,
+      async () => await live(request),
+      async () => await closeRequest(asks, request.key, close, requestId(request)),
+    );
 }

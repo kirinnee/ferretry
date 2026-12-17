@@ -277,6 +277,64 @@ describe('InputAsksAdapter.sweep: a restart closes the requests that ended while
   });
 });
 
+describe('InputAsksAdapter.sweep: a card raised while the restart sweep lists is never closed', () => {
+  it('holds whichever way the listing falls, and the card is closed once its request ends', async () => {
+    for (const holdAfterRead of [true, false]) {
+      const store = new StubAsksV2Store();
+      const asks = withOneOff(store.view('vault'));
+      const first = new InputAsksAdapter(asks, { promptOf: async () => undefined });
+      await first.raise('f1', card('gone'));
+      let release = (): void => undefined;
+      const hold = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let held = false;
+      const slow = {
+        ...asks,
+        raise: asks.raise.bind(asks),
+        show: asks.show.bind(asks),
+        close: asks.close.bind(asks),
+        oneOff: asks.oneOff as NonNullable<AsksApiV2['oneOff']>,
+        find: async (query: Parameters<AsksApiV2['find']>[0]) => {
+          if (query.keyPrefix === undefined || held) return await asks.find(query);
+          held = true;
+          if (!holdAfterRead) await hold;
+          const page = await asks.find(query);
+          if (holdAfterRead) await hold;
+          return page;
+        },
+      };
+      const restarted = new InputAsksAdapter(slow, { promptOf: async () => undefined });
+      // Vault has not yet recorded the new request as pending (its journal write is still going): the sweep sees nothing pending
+      const sweeping = restarted.sweep(async () => false);
+      const live = await restarted.raise('f2', card('live'));
+      release();
+      await sweeping;
+      expect(live).toMatchObject({ ok: true });
+      const open = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows.length;
+      expect([
+        await open('vault.input:live'),
+        await open('oneoff:vault.input:live'),
+        await open('vault.input:gone'),
+        await open('oneoff:vault.input:gone'),
+      ]).toEqual([1, 1, 0, 0]);
+      // the request ends: the card closes with it, and the key is no longer held
+      await restarted.close('f2', (live as { id: AgendaId }).id, 'Ended');
+      expect([await open('vault.input:live'), await open('oneoff:vault.input:live')]).toEqual([0, 0]);
+    }
+  });
+
+  it('closes a card whose request is not pending even when this process raised an earlier generation of it, never one it still holds', async () => {
+    const store = new StubAsksV2Store();
+    const asks = withOneOff(store.view('vault'));
+    const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });
+    const raised = await adapter.raise('f1', card('request1'));
+    await adapter.close('f1', (raised as { id: AgendaId }).id, 'Ended');
+    await adapter.sweep(async () => false);
+    expect((await asks.find({ state: ['open'], limit: 10 })).rows).toEqual([]);
+  });
+});
+
 describe('InputAgentNotifierAdapter', () => {
   const SESSION_ID = 'mvv6b4qw-49d0158d';
   const HOST: InputCaller = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' };

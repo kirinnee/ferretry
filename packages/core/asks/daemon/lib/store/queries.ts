@@ -90,14 +90,21 @@ export const planCloseNotes = (ids: readonly number[]): Plan => ({
   params: [...ids, ids.length],
 });
 
-/** The tabs of one ask, in order, WITHOUT their bodies (name and length in characters): a body is read in parts, see {@link planTabPart}. */
+/**
+ * The tabs of one ask, in order, WITHOUT their bodies (name and length in BYTES): a body is read in parts, see {@link planTabPart}.
+ * The length is of the stored bytes, never of the text: a text function stops at a NUL character a stored body may hold.
+ */
 export const planTabHeads = (id: number, limit: number): Plan => ({
-  sql: 'SELECT tab, ord, length(body) AS len FROM ask_tabs WHERE ask_id = ? ORDER BY ord LIMIT ?',
+  sql: 'SELECT tab, ord, length(CAST(body AS BLOB)) AS len FROM ask_tabs WHERE ask_id = ? ORDER BY ord LIMIT ?',
   params: [id, limit],
 });
 
-/** `size` characters from the 1-based character `from` of the body of the tab at position `at` (0 is the first) of one ask. */
+/**
+ * `size` BYTES from the 1-based byte `from` of the body of the tab at position `at` (0 is the first) of one ask, as hex (two characters
+ * a byte, so the JSON of a part is its own size doubled and a NUL in the body travels as `00`). Parts are joined as bytes and decoded
+ * once (see `decodeTabParts`), so a part may end inside a character.
+ */
 export const planTabPart = (id: number, at: number, from: number, size: number): Plan => ({
-  sql: 'SELECT substr(body, ?, ?) AS part FROM ask_tabs WHERE ask_id = ? ORDER BY ord LIMIT 1 OFFSET ?',
+  sql: 'SELECT hex(substr(CAST(body AS BLOB), ?, ?)) AS part FROM ask_tabs WHERE ask_id = ? ORDER BY ord LIMIT 1 OFFSET ?',
   params: [from, size, id, at],
 });

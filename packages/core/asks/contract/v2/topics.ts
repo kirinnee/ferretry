@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AgendaFormFieldSchema, MAX_AGENDA_FIELDS, type AgendaFormField } from '../snapshot/agenda.ts';
 import { sha256Hex } from '../snapshot/sha256.ts';
 import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
+import { NO_NUL_MESSAGE, noNul } from './text.ts';
 import {
   type AnswerInput,
   AnswerInputSchema,
@@ -30,7 +31,8 @@ const oneLine = (max: number) =>
     .trim()
     .min(1)
     .max(max)
-    .regex(/^[^\r\n]*$/u, 'one line');
+    .regex(/^[^\r\n]*$/u, 'one line')
+    .refine(noNul, NO_NUL_MESSAGE);
 
 const SLUG = /^[a-z][a-z0-9-]{0,39}$/u;
 
@@ -54,7 +56,7 @@ export const TopicTabSchema = z.strictObject({
   id: z.string().regex(SLUG, 'a tab id is lowercase letters, digits and - (up to 40)'),
   title: oneLine(80),
   type: oneLine(40),
-  body: z.string().max(MAX_TAB_BODY),
+  body: z.string().max(MAX_TAB_BODY).refine(noNul, NO_NUL_MESSAGE),
 });
 export type TopicTab = z.infer<typeof TopicTabSchema>;
 
@@ -62,8 +64,8 @@ export type TopicTab = z.infer<typeof TopicTabSchema>;
 export const TopicBodySchema = z
   .strictObject({
     title: oneLine(MAX_TITLE),
-    premise: z.string().trim().min(1).max(MAX_WHY),
-    context: z.string().max(MAX_CONTEXT).default(''),
+    premise: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
+    context: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).default(''),
     tabs: z.array(TopicTabSchema).max(MAX_TOPIC_TABS),
   })
   .superRefine((topic, context) => {
@@ -118,7 +120,7 @@ export const AgendaActionSchema = z.discriminatedUnion('type', [
       type: z.literal('choice'),
       options: z.array(ChoiceOptionSchema).min(2).max(MAX_OPTIONS),
       recommended: z.string().regex(SLUG),
-      why: z.string().trim().min(1).max(MAX_WHY),
+      why: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
     })
     .superRefine((action, context) => {
       const ids = action.options.map(option => option.id);
@@ -147,7 +149,7 @@ export type AgendaAction = z.infer<typeof AgendaActionSchema>;
 /** One round of the thread, as a writer states it: its own action and what happens after the reply. */
 export const AgendaRoundWriteSchema = z.strictObject({
   action: AgendaActionSchema,
-  after: z.string().trim().min(1).max(MAX_WHY),
+  after: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
 });
 export type AgendaRoundWrite = z.infer<typeof AgendaRoundWriteSchema>;
 
@@ -182,9 +184,9 @@ export type AgendaLinks = z.infer<typeof AgendaLinksSchema>;
 export const AgendaBodySchema = z.strictObject({
   title: oneLine(MAX_TITLE),
   topic: AskIdSchema,
-  premise: z.string().trim().min(1).max(MAX_WHY),
-  context: z.string().max(MAX_CONTEXT).default(''),
-  whereWeAre: z.string().trim().min(1).max(MAX_CONTEXT),
+  premise: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
+  context: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).default(''),
+  whereWeAre: z.string().trim().min(1).max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE),
   rounds: z.array(AgendaRoundWriteSchema).min(1).max(MAX_AGENDA_ROUNDS),
   links: AgendaLinksSchema.default({ tasks: [], artifacts: [] }),
 });
@@ -213,14 +215,17 @@ export const AgendaReplyInputSchema = z.strictObject({
     z.strictObject({
       type: z.literal('choice'),
       choice: z.string().regex(SLUG),
-      text: z.string().trim().min(1).max(MAX_WHY).optional(),
+      text: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE).optional(),
     }),
     z.strictObject({
       type: z.literal('form'),
       /** One string a field; a pick-many field lists the options it picked, one string each (never a joined string). */
       values: z.record(
         z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u),
-        z.union([z.string().max(MAX_WHY), z.array(z.string().max(MAX_OPTION)).max(MAX_OPTIONS)]),
+        z.union([
+          z.string().max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
+          z.array(z.string().max(MAX_OPTION).refine(noNul, NO_NUL_MESSAGE)).max(MAX_OPTIONS),
+        ]),
       ),
     }),
   ]),
@@ -248,10 +253,10 @@ export const OneOffSchema = z.strictObject({
    */
   key: RaiseKeySchema.max(MAX_ONE_OFF_KEY),
   title: oneLine(MAX_TITLE),
-  premise: z.string().trim().min(1).max(MAX_WHY),
-  context: z.string().max(MAX_CONTEXT).default(''),
+  premise: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
+  context: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).default(''),
   /** What happens after the owner has seen it. */
-  after: z.string().trim().min(1).max(MAX_WHY),
+  after: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
   urgency: z.number().int().min(0).max(3).default(1),
 });
 export type OneOff = z.infer<typeof OneOffSchema>;

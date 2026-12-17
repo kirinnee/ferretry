@@ -9,7 +9,7 @@ import { replyProblem } from '../../../../contract/v2/index.ts';
 import { readDocument } from '../../../../daemon/lib/document.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
-import { TAB_CHUNK_CHARS } from '../../../../daemon/find/plans.ts';
+import { TAB_CHUNK_BYTES } from '../../../../daemon/find/plans.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
@@ -277,7 +277,9 @@ describe('an old item is read in one transaction (r4 #4)', () => {
   });
 
   test('a big tab (more than one part) and several tabs come back whole, in order, with the row, from one read', async () => {
-    const big = 'é'.repeat(TAB_CHUNK_CHARS + 10);
+    // more bytes than one chunk, and the chunk ends INSIDE a three-byte character: the parts are joined as bytes, then decoded
+    const big = `a${'世'.repeat(180_000)}`;
+    expect(Buffer.byteLength(big)).toBeGreaterThan(TAB_CHUNK_BYTES);
     const old = await raiseOld('legacy-big', [
       { name: 'First', body: big },
       { name: 'Second', body: 'two' },
@@ -314,7 +316,7 @@ describe('an old item is read in one transaction (r4 #4)', () => {
       statements: [
         {
           sql: 'UPDATE ask_tabs SET body = ? WHERE ask_id = ?',
-          params: ['z'.repeat(TAB_CHUNK_CHARS * 2 + 1), Number(huge.slice(1))],
+          params: ['z'.repeat(TAB_CHUNK_BYTES * 2 + 1), Number(huge.slice(1))],
         },
       ],
     });

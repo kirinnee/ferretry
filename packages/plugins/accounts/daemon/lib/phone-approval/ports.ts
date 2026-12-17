@@ -39,8 +39,8 @@ export interface PhoneApprovalAsksPort {
   raise(ferret: string, card: PhoneApprovalCard): Promise<{ ok: true; id: string } | { ok: false; message: string }>;
   /** Resolve the card as the daemon's own act; never throws for a card that is already gone. */
   close(ferret: string, id: string, reason: PhoneApprovalClose): Promise<void>;
-  /** The open cards of every ferret that present an approval: a restart closes them, since no approval outlives one. */
-  open(): Promise<readonly { readonly ferret: string; readonly id: string }[]>;
+  /** Closes the open cards that present an approval `held` (by approval id) says nothing holds: no approval outlives a restart. */
+  sweep(held: (approvalId: string) => boolean): Promise<void>;
 }
 
 /** The phone's buzz for a card: one at the raise and one per new number, under the tag `pa-<id>`. Total. */

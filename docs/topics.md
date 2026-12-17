@@ -74,6 +74,14 @@ applied again by a queued act: that act is refused 409 and the landing commits f
   round with the reply stamped on it, and `closedAs` says `answered` (a real reply) or `dismissed` (a dismissal or a withdrawal, which
   carries no reply). An archived agenda takes no further round (`closed`): write a new agenda on the topic.
 
+## Text is lossless
+
+No stored text may hold U+0000: the contract refuses it with a sentence (400, naming the field) in every text of an ask, a topic and an
+agenda (title, premise, context, tab title, type and body, options, the reply). A body is read as BYTES (`hex(substr(CAST(body AS BLOB), …))`
+in chunks of at most 523,776 bytes, joined and decoded once), never by a SQL text function, which stops at a NUL; so an item written before
+the rule reads back byte for byte on every path. A whole write of such an item is refused with the same sentence until the NUL is taken
+out, and the stored bytes stay as they were.
+
 ## Size
 
 What is stored must be readable again: the worker refuses an answer larger than 1 MiB for a point read and 256 KiB for a page. A topic
@@ -138,13 +146,10 @@ with `oneoff:`), so a retry after a crash finds the topic a stopped create left 
 the request differently (never a second topic, never a refusal), and makes the agenda on it. The `key` is the PRODUCER's durable key for its thing (at most 185 characters). The agenda
 carries the raise key `oneoff:<key>` (`oneOffKey`), which spells the key out; its request ids are made from a hash of the key, so a key with
 a slash, or a long one, fits every limit. The producer closes the agenda when its thing ends, and **finds its own again by the start of the key**
-(`find({keyPrefix})`, per raiser, like `key`): `openRequests(asks, prefix, kinds, cutoff?)` lists the requests still open, whether their ask or
+(`find({keyPrefix})`, per raiser, like `key`): `openRequests(asks, prefix, kinds)` lists the requests still open, whether their ask or
 only their agenda is left, and `closeRequest(asks, key, close, requestId)` ends the ask and the agenda by their keys, each only when open.
 So a restart reconciles by KEY, never through the notice: a notice the owner dismissed, or an agenda closed first, leaves a half that is
-still found and closed (either interrupted close order finishes on the next call). A restart sweep closes only requests that EXISTED BEFORE
-it began: a producer draws a **line** when it is built (`SweepLine`, the highest ask number on the machine, over every state), before it can
-raise anything, and `openRequests` leaves out every request with a half numbered above it. A request raised while the restart is still
-listing is the live one and is never closed. The request itself stays with its owner (a Vault input
+still found and closed (either interrupted close order finishes on the next call). A restart sweep never decides from a list: every producer runs the raise, the end and the sweep of a request key in ONE queue per key (`RequestLine`), a sweep asks the producer whether the key is live when its turn comes (the producer's own word: the request held in memory, or its durable pending row; a line that `holdsRaises` also keeps a request this process raised until this process ends it, which covers the span between the request being raised and the producer holding it) and closes it only if it is not, and a raise of a key while a sweep of it is queued cancels that sweep. There is no cutoff number and no ordering of a listing against a raise. The request itself stays with its owner (a Vault input
 is typed on its own form; a phone approval ends on the phone); the agenda is only the owner's "this is waiting" on the topic list.
 
 Every producer of a one-off request, its key and how it ends:
@@ -152,8 +157,8 @@ Every producer of a one-off request, its key and how it ends:
 | Producer                        | Key                                    | Closed by                                                               | After a restart                                                                                                                             |
 | ------------------------------- | -------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | Vault input request             | `vault.input:<request>:<n>`            | the input adapter's `close` (the request ending)                        | the inputs restore, after its replay, closes every one no pending request waits on (expired or ended while down, or a half left by a crash) |
-| Accounts phone approval         | `accounts.phone-approval:<id>`         | `PhoneApprovalAsksAdapter.close` (answered, expired, withdrawn)         | `accounts.phone-approvals-restore` closes every one still open (no approval outlives a restart)                                             |
-| Accounts sign-in plan           | `accounts.task-plan:<id>`              | `TaskPlanAsksAdapter.close` (answered, revoked, expired, session ended) | `accounts.task-plans-restore` closes every one still open (plans live in memory)                                                            |
+| Accounts phone approval         | `accounts.phone-approval:<id>`         | `PhoneApprovalAsksAdapter.close` (answered, expired, withdrawn)         | `accounts.phone-approvals-restore` closes every one no approval holds (none outlives a restart)                                             |
+| Accounts sign-in plan           | `accounts.task-plan:<id>`              | `TaskPlanAsksAdapter.close` (answered, revoked, expired, session ended) | `accounts.task-plans-restore` closes every one no plan holds (plans live in memory)                                                         |
 | Logins "needs signing in again" | `logins.login-ended:<login>:<sign-in>` | the notice pass, when that sign-in is no longer the login's ended one   | every pass sweeps the open requests by `logins.login-ended:`; a login not read keeps its request                                            |
 
 Not one-off requests, so plain asks (no topic): Accounts rule suggestions, recipe proposals, identity re-link questions and the 2FA seed

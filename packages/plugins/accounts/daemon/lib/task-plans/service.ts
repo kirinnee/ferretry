@@ -93,8 +93,8 @@ export interface TaskPlanCard {
 export interface TaskPlanAgendaPort {
   raise(sessionId: string, card: TaskPlanCard): Promise<{ ok: true; id: string } | { ok: false; message: string }>;
   close(sessionId: string, id: string, note: string): Promise<void>;
-  /** The plan requests still open, whoever raised them: after a restart no plan is held, so each of these has ended. */
-  open?(): Promise<readonly { readonly ferret: string; readonly id: string }[]>;
+  /** Closes every plan request still open that `held` (by plan id) says no plan holds: plans live in memory, so after a restart each has ended. */
+  sweep?(held: (planId: string) => boolean): Promise<void>;
 }
 
 /** What a plan's request is closed with when the daemon restarted under it. */
@@ -610,11 +610,17 @@ export class TaskPlanService {
       if (plan.sessionId === sessionId && OPEN_STATES.has(plan.state)) await this.#end(plan, 'ended', 'session-ended');
   }
 
-  /** At start: plans live in memory, so a request still presenting one belongs to a plan that is gone and is closed. Total. */
+  /**
+   * At start: plans live in memory, so a request still presenting one belongs to a plan that is gone and is closed. Whether a plan is
+   * held is asked when its request's turn comes, never from a list drawn earlier, so a plan proposed while this runs is never closed. Total.
+   */
   async restore(): Promise<void> {
-    const open = (await this.ports.agenda.open?.().catch(() => undefined)) ?? [];
-    for (const card of open)
-      await this.ports.agenda.close(card.ferret, card.id, TASK_PLAN_RESTART_NOTE).catch(() => undefined);
+    await this.ports.agenda
+      .sweep?.(planId => {
+        const plan = this.#plans.get(planId);
+        return plan !== undefined && OPEN_STATES.has(plan.state);
+      })
+      .catch(() => undefined);
   }
 
   /** Sessions with a plan held, so the daemon's sweep can ask whether each has ended. */

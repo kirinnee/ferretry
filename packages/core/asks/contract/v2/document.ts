@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { NO_NUL_MESSAGE, noNul } from './text.ts';
 import {
   AskKindSchema,
   AskOptionSchema,
@@ -62,11 +63,12 @@ export const AskDocumentSchema = z
       .trim()
       .min(1)
       .max(MAX_TITLE)
-      .regex(/^[^\r\n]*$/u, 'one line'),
-    why: z.string().trim().min(1).max(MAX_WHY),
-    recommendation: z.string().trim().min(1).max(MAX_WHY).optional(),
-    howToResolve: z.string().trim().min(1).max(MAX_WHY).optional(),
-    context: z.string().max(MAX_CONTEXT).optional(),
+      .regex(/^[^\r\n]*$/u, 'one line')
+      .refine(noNul, NO_NUL_MESSAGE),
+    why: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
+    recommendation: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE).optional(),
+    howToResolve: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE).optional(),
+    context: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).optional(),
     options: z.array(AskOptionSchema).min(2).max(MAX_OPTIONS).optional(),
     fields: z.array(AgendaFormFieldSchema).min(1).max(MAX_AGENDA_FIELDS).optional(),
     tabs: z.array(RaiseTabSchema).max(MAX_AGENDA_TABS),

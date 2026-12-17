@@ -325,6 +325,24 @@ describe('I205 approvals live in RAM, and a restart closes every card', () => {
     should(restarted.service.list(OWNER)).eql([]);
   });
 
+  it('I205 should leave the card of an approval this process holds when the restart sweep reaches it', async () => {
+    const w = await phoneWorld();
+    const view = await w.raiseBrowser();
+    w.state.openCards = [
+      { ferret: FERRET, id: 'ask-1', approval: view.id },
+      { ferret: OTHER_FERRET, id: 'ask-9' },
+    ];
+
+    await w.service.restore();
+
+    should(w.closed).eql([{ ferret: OTHER_FERRET, id: 'ask-9', reason: 'source-gone' }]);
+    // once the approval ends it is no longer held, so a later sweep closes its card too
+    await w.service.refuse(OWNER, FERRET, view.id);
+    w.closed.length = 0;
+    await w.service.restore();
+    should(w.closed.map(each => each.id)).eql(['ask-1', 'ask-9']);
+  });
+
   it('I205 should close the cards it can when listing them fails, and never throw at start', async () => {
     const w = await phoneWorld();
     const broken = new PhoneApprovalService({
@@ -334,7 +352,7 @@ describe('I205 approvals live in RAM, and a restart closes every card', () => {
         close: async () => {
           throw new Error('gone');
         },
-        open: async () => [{ ferret: FERRET, id: 'ask-1' }],
+        sweep: async () => undefined,
       },
     });
 
@@ -344,7 +362,7 @@ describe('I205 approvals live in RAM, and a restart closes every card', () => {
       asks: {
         raise: async () => ({ ok: false, message: 'x' }),
         close: async () => undefined,
-        open: async () => {
+        sweep: async () => {
           throw new Error('asks is down');
         },
       },

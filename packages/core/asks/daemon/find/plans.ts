@@ -17,6 +17,12 @@ import { ROW_COLUMNS } from '../lib/store/rows.ts';
  * values only. A read therefore never serves the stored summary; it masks this head and summarises the result.
  */
 const WHY_HEAD = 2_048;
+
+/**
+ * The first `WHY_HEAD` characters of a text column, byte-exact: cut as BYTES (four a character at most, so a `why` the contract accepts is
+ * whole) and read back as text, because a SQL text function stops at a NUL character a stored text may hold.
+ */
+const headOf = (expression: string): string => `CAST(substr(CAST(${expression} AS BLOB), 1, ${WHY_HEAD * 4}) AS TEXT)`;
 // The head is the WHOLE `why` only while the input cap fits in it: raising `MAX_WHY` past it must not compile.
 const WHY_HEAD_HOLDS_WHY: true = (WHY_HEAD >= MAX_WHY) as true;
 void WHY_HEAD_HOLDS_WHY;
@@ -45,7 +51,7 @@ export const MESSAGES_PER_READ = rowsWithinCap(MESSAGE_ROW_WORST_BYTES);
 export const VERSIONS_PER_READ = rowsWithinCap(VERSION_ROW_WORST_BYTES);
 
 /** The list columns plus the head of `why` that a masked summary is built from. */
-const FIND_COLUMNS = `${ROW_COLUMNS}, substr(why, 1, ${WHY_HEAD}) AS why_head`;
+const FIND_COLUMNS = `${ROW_COLUMNS}, ${headOf('why')} AS why_head`;
 
 /** Where a walk stands inside one state's range: the last row served. */
 export interface Keyset {
@@ -209,20 +215,27 @@ export function planDelta(ids: readonly number[], query: AskFindParsed, caller: 
 /** Whether an ask exists, by its primary key: a child page of nothing is a 404, not an empty page. */
 export const planAskExists = (id: number): Plan => ({ sql: 'SELECT id FROM asks WHERE id = ? LIMIT 1', params: [id] });
 
-/** The first tab at or after `ord`, WITHOUT its body: its name and its length in characters (a body is read in chunks, see {@link planTabChunk}). */
+/** The first tab at or after `ord`, WITHOUT its body: its name and its length in BYTES (a body is read in chunks, see {@link planTabChunk}). */
 export const planTabFrom = (id: number, ord: number): Plan => ({
-  sql: 'SELECT tab, ord, length(body) AS len FROM ask_tabs WHERE ask_id = ? AND ord >= ? ORDER BY ord LIMIT 1',
+  sql: 'SELECT tab, ord, length(CAST(body AS BLOB)) AS len FROM ask_tabs WHERE ask_id = ? AND ord >= ? ORDER BY ord LIMIT 1',
   params: [id, ord],
 });
 
-/** The most characters of a tab body one statement reads: six JSON bytes each (`\u0001`) stay inside the worker's point cap, whatever the text. */
-export const TAB_CHUNK_CHARS = Math.floor((DB_LIMITS.pointCapBytes - 1_024) / JSON_BYTES_PER_UNIT);
+/** The most BYTES of a tab body one statement reads: each travels as two hex characters, so a chunk stays inside the worker's point cap, whatever the text. */
+export const TAB_CHUNK_BYTES = Math.floor((DB_LIMITS.pointCapBytes - 1_024) / 2);
 
-/** `size` characters of one tab's body from the 1-based character `from` (SQLite counts characters, never splitting a surrogate pair). */
+/**
+ * `size` bytes of one tab's body from the 1-based byte `from`, as hex. Read as bytes and decoded after the chunks are joined: no SQL text
+ * function is used on a stored body, because one stops at a NUL character and a chunk may end inside a multi-byte character.
+ */
 export const planTabChunk = (id: number, ord: number, from: number, size: number): Plan => ({
-  sql: 'SELECT substr(body, ?, ?) AS part FROM ask_tabs WHERE ask_id = ? AND ord = ?',
+  sql: 'SELECT hex(substr(CAST(body AS BLOB), ?, ?)) AS part FROM ask_tabs WHERE ask_id = ? AND ord = ?',
   params: [from, size, id, ord],
 });
+
+/** A tab body's chunks (hex, as {@link planTabChunk} reads them) joined as bytes and decoded ONCE, so a chunk may end inside a character. */
+export const decodeTabParts = (parts: readonly string[]): string =>
+  Buffer.concat(parts.map(part => Buffer.from(part, 'hex'))).toString('utf8');
 
 /** Messages after `afterSeq` by the primary key `(ask_id, seq)`: a range, never an OFFSET. */
 export const planMessages = (id: number, afterSeq: number, limit: number): Plan => ({
@@ -232,6 +245,6 @@ export const planMessages = (id: number, afterSeq: number, limit: number): Plan 
 
 /** Versions after `afterV` by the primary key `(ask_id, v)`. */
 export const planVersions = (id: number, afterV: number, limit: number): Plan => ({
-  sql: `SELECT v, at, substr(coalesce(json_extract(content_json, '$.why'), ''), 1, ${WHY_HEAD}) AS why_head FROM ask_versions WHERE ask_id = ? AND v > ? ORDER BY v LIMIT ?`,
+  sql: `SELECT v, at, ${headOf("coalesce(json_extract(content_json, '$.why'), '')")} AS why_head FROM ask_versions WHERE ask_id = ? AND v > ? ORDER BY v LIMIT ?`,
   params: [id, afterV, limit],
 });

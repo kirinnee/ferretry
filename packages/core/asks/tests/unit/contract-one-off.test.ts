@@ -2,8 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   AskFindQuerySchema,
   type OneOffAsks,
-  SweepLine,
-  askCutoff,
+  RequestLine,
   closeRequest,
   decodeCursor,
   encodeCursor,
@@ -11,6 +10,7 @@ import {
   oneOffProducerKey,
   openRequests,
   queryHash,
+  sweepRequests,
 } from '../../contract/v2/index.ts';
 
 test('the key of a one-off request spells the producer’s key out, and reads back from it', () => {
@@ -87,71 +87,162 @@ test('ending a request closes whichever halves are open by their keys, and never
   expect(closed).toHaveLength(2);
 });
 
-test('the line is the highest ask number in any state, and a request with a half raised after it is not listed', async () => {
-  const highest: Record<string, string | undefined> = {
-    open: 'A7',
-    answered: 'A12',
-    dismissed: undefined,
-    archived: 'A3',
-  };
-  const asks = {
-    find: async (query: { state?: readonly string[]; keyPrefix?: string }) =>
-      query.keyPrefix === undefined
-        ? ({
-            rows:
-              highest[(query.state as string[])[0] as string] === undefined
-                ? []
-                : [{ id: highest[(query.state as string[])[0] as string] }],
-          } as never)
-        : ({
-            rows: query.keyPrefix.startsWith('oneoff:') ? [{ id: 'A14' }] : [{ id: 'A5' }, { id: 'A6' }, { id: 'A13' }],
-            next: null,
-          } as never),
-    show: async (id: string) => ({ id, raiseKey: id === 'A14' ? 'oneoff:p.k:1' : `p.k:${id}`, from: 'f' }) as never,
-  };
-  expect(await askCutoff(asks as never)).toBe(12);
-  // A5 and A6 existed at the line, A13 was raised after it; the agenda A14 is a request of its own key
-  expect((await openRequests(asks as never, 'p.k:', ['notice'], 12)).map(found => found.id as string)).toEqual([
-    'A5',
-    'A6',
-  ]);
-  // with no line, everything found is listed (the old behaviour)
-  expect((await openRequests(asks as never, 'p.k:', ['notice'])).map(found => found.id as string)).toEqual([
-    'A5',
-    'A6',
-    'A13',
-    'A14',
-  ]);
-  // a nothing-yet machine has the line at 0
-  expect(await askCutoff({ find: async () => ({ rows: [] }) } as never)).toBe(0);
+/** A step the test releases by hand, so two queued steps can be seen to wait for each other. */
+const gate = () => {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>(resolve => (open = resolve));
+  return { opened, open };
+};
+
+test('a raise, an end and a sweep of one key run one at a time, in the order they were asked', async () => {
+  const line = new RequestLine();
+  const order: string[] = [];
+  const hold = gate();
+  const raising = line.raise('k', async () => {
+    order.push('raise:start');
+    await hold.opened;
+    order.push('raise:end');
+    return 'made';
+  });
+  const ending = line.end('k', async () => void order.push('end'));
+  const sweeping = line.sweep(
+    'k',
+    () => {
+      order.push('live?');
+      return false;
+    },
+    async () => void order.push('sweep-close'),
+  );
+  await Promise.resolve();
+  expect(order).toEqual(['raise:start']);
+  hold.open();
+  expect(await raising).toBe('made');
+  await ending;
+  // the sweep was asked after the raise ran: this line holds that raise's request until it is ended, and the end came first
+  expect(await sweeping).toBe(true);
+  expect(order).toEqual(['raise:start', 'raise:end', 'end', 'live?', 'sweep-close']);
 });
 
-test('a producer draws its line once, when it is built, and draws it again at the sweep if it could not then', async () => {
-  let at = 3;
-  let fail = true;
-  const find = async (query: { state: readonly string[] }) => {
-    if (fail) throw new Error('not ready');
-    return { rows: query.state[0] === 'open' ? [{ id: `A${at}` }] : [] } as never;
-  };
-  const line = new SweepLine({ find } as never);
-  at = 9;
-  fail = false;
-  // the first draw failed: the line is drawn when asked
-  expect(await line.cutoff()).toBe(9);
-  const built = new SweepLine({ find } as never);
-  at = 20;
-  // drawn at build, not at the sweep: what was raised since is above it
-  expect(await built.cutoff()).toBe(9);
+test('a raise of a key while its sweep is queued cancels the sweep; a key is live when its producer says so at close time', async () => {
+  const line = new RequestLine();
+  const hold = gate();
+  const closes: string[] = [];
+  // a long step ahead of the sweep, so the sweep is queued, not running, when the raise comes
+  const ahead = line.end('k', async () => await hold.opened);
+  const sweeping = line.sweep(
+    'k',
+    () => false,
+    async () => void closes.push('sweep'),
+  );
+  const raising = line.raise('k', async () => 'raised');
+  hold.open();
+  await ahead;
+  expect(await raising).toBe('raised');
+  expect(await sweeping).toBe(false);
+  expect(closes).toEqual([]);
+
+  // asked when its turn comes: the producer's own set, read then
+  let held = false;
+  const late = new RequestLine();
+  const blocker = gate();
+  const first = late.end('j', async () => await blocker.opened);
+  const second = late.sweep(
+    'j',
+    () => held,
+    async () => void closes.push('late'),
+  );
+  held = true;
+  blocker.open();
+  await first;
+  expect(await second).toBe(false);
+  held = false;
+  expect(
+    await late.sweep(
+      'j',
+      async () => held,
+      async () => void closes.push('late'),
+    ),
+  ).toBe(true);
+  expect(closes).toEqual(['late']);
 });
 
-test('a key half raised after the line keeps the whole request out of the sweep', async () => {
+test('a line that holds raises keeps a raised request live until it is ended, and lets go of one that was never made', async () => {
+  const line = new RequestLine({ holdsRaises: true });
+  const closes: string[] = [];
+  const sweep = async (key: string) =>
+    await line.sweep(
+      key,
+      () => false,
+      async () => void closes.push(key),
+    );
+  await line.raise('made', async () => 'ok');
+  await line.raise(
+    'refused',
+    async () => 'no',
+    result => result === 'ok',
+  );
+  await line.raise('threw', async () => Promise.reject(new Error('down'))).catch(() => undefined);
+  expect([await sweep('made'), await sweep('refused'), await sweep('threw'), await sweep('never')]).toEqual([
+    false,
+    true,
+    true,
+    true,
+  ]);
+  await line.end('made', async () => undefined);
+  expect(await sweep('made')).toBe(true);
+  expect(closes).toEqual(['refused', 'threw', 'never', 'made']);
+  // an end that came BEFORE a later raise does not let that raise go
+  const again = new RequestLine({ holdsRaises: true });
+  const hold = gate();
+  const ended = again.end('k', async () => await hold.opened);
+  const raised = again.raise('k', async () => 'ok');
+  hold.open();
+  await Promise.all([ended, raised]);
+  expect(
+    await again.sweep(
+      'k',
+      () => false,
+      async () => void closes.push('again'),
+    ),
+  ).toBe(false);
+});
+
+test('a failing step fails its own caller only; the next step of the key still runs', async () => {
+  const line = new RequestLine();
+  await expect(line.end('k', async () => Promise.reject(new Error('boom')))).rejects.toThrow('boom');
+  expect(await line.end('k', async () => 'after')).toBe('after');
+  await expect(
+    line.sweep(
+      'k',
+      () => false,
+      async () => Promise.reject(new Error('close failed')),
+    ),
+  ).rejects.toThrow('close failed');
+  expect(await line.end('k', async () => 'still')).toBe('still');
+});
+
+test('a restart sweep lists the open requests and closes each in its key queue, only when the producer says it is not live', async () => {
+  const closed: string[] = [];
   const asks = {
-    find: async (query: { keyPrefix: string }) =>
-      ({ rows: query.keyPrefix.startsWith('oneoff:') ? [{ id: 'A30' }] : [{ id: 'A4' }], next: null }) as never,
-    show: async (id: string) => ({ id, raiseKey: id === 'A30' ? 'oneoff:p.k:1' : 'p.k:1' }) as never,
+    find: async (query: { keyPrefix?: string; key?: string }) => {
+      if (query.key !== undefined)
+        return { rows: query.key.startsWith('oneoff:') ? [] : [{ id: 'A1' }], next: null } as never;
+      return { rows: query.keyPrefix === 'p.k:' ? [{ id: 'A1' }, { id: 'A2' }] : [], next: null } as never;
+    },
+    show: async (id: string) => ({ id, raiseKey: `p.k:${id}` }) as never,
+    close: async (id: string) => void closed.push(id),
   };
-  expect(await openRequests(asks as never, 'p.k:', ['notice'], 10)).toEqual([]);
-  expect(await openRequests(asks as never, 'p.k:', ['notice'], 40)).toHaveLength(1);
+  const line = new RequestLine();
+  await sweepRequests(
+    asks as never,
+    line,
+    'p.k:',
+    ['notice'],
+    request => request.key === 'p.k:A2',
+    { reason: 'withdrawn' },
+    request => `sweep:${request.id}`,
+  );
+  expect(closed).toEqual(['A1']);
 });
 
 test('a cursor of one key-prefix walk is refused by another walk', () => {

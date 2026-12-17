@@ -18,10 +18,10 @@ import {
   type AsksApiV2,
   type CloseReason,
   RaiseKeySchema,
-  SweepLine,
+  RequestLine,
   closeRequest,
   oneOffProducerKey,
-  openRequests,
+  sweepRequests,
 } from '@ferretry/core-asks/contract/v2';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { LoginRecipeProposalIdSchema, PhoneApprovalIdSchema, SignInIdSchema } from '../../../contract/routes/index.ts';
@@ -50,12 +50,13 @@ const raiseRequestId = (key: string): string =>
 
 /** The raise and close every adapter below shares. */
 export class SignInApprovalAsks {
-  /** Drawn when this is built, before it raises anything: a restart sweep closes only what existed then, never a request made since. */
-  readonly #line: SweepLine;
+  /**
+   * One queue per one-off request key: its raise, its end and a restart's sweep of it run one at a time, and the sweep closes only a key
+   * no plan or approval holds (and this process has not raised and left open), asked when its turn comes.
+   */
+  readonly #line = new RequestLine({ holdsRaises: true });
 
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {
-    this.#line = new SweepLine(asks);
-  }
+  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {}
 
   /**
    * Raises the ask. A ONE-OFF request (a sign-in: its approval, its plan) also gets its own small topic and agenda, made once per
@@ -63,18 +64,25 @@ export class SignInApprovalAsks {
    * make the topic never fails it. `after` is what the agenda says happens next.
    */
   async raise(ferret: string, raise: Raise, oneOff?: { readonly after: string }): Promise<Raised> {
-    const raised = await this.#raise(ferret, raise);
-    if (raised.ok && oneOff !== undefined)
-      await this.asks
-        .oneOff?.({
-          key: raise.key,
-          title: raise.subject,
-          premise: raise.why ?? raise.subject,
-          context: raise.context,
-          after: oneOff.after,
-        })
-        .catch(() => undefined);
-    return raised;
+    if (oneOff === undefined) return await this.#raise(ferret, raise);
+    return await this.#line.raise(
+      raise.key,
+      async () => {
+        const raised = await this.#raise(ferret, raise);
+        if (raised.ok)
+          await this.asks
+            .oneOff?.({
+              key: raise.key,
+              title: raise.subject,
+              premise: raise.why ?? raise.subject,
+              context: raise.context,
+              after: oneOff.after,
+            })
+            .catch(() => undefined);
+        return raised;
+      },
+      raised => raised.ok,
+    );
   }
 
   /**
@@ -84,24 +92,35 @@ export class SignInApprovalAsks {
   async closeRequest(id: string, reason: CloseReason, note: string): Promise<void> {
     const parsed = AskIdSchema.safeParse(id);
     const raiseKey = parsed.success ? (await this.asks.show(parsed.data).catch(() => undefined))?.raiseKey : undefined;
-    await this.close(id, reason, note);
     const key = oneOffProducerKey(raiseKey) ?? raiseKey;
-    if (parsed.success && key !== undefined)
+    if (!parsed.success || key === undefined) return await this.close(id, reason, note);
+    // The end runs in the request's own queue, so it never overtakes the raise that made the request.
+    await this.#line.end(key, async () => {
+      await this.close(id, reason, note);
       await closeRequest(this.asks, key, { reason, note }, `accounts.close:${parsed.data}:${reason}`);
+    });
   }
 
   /**
-   * The requests of one kind this plugin still has open, found by the start of their keys (an ask or its agenda, one entry each): the
-   * ones that existed before this was built. A request raised since is a live one, and is not listed.
+   * A restart's close of the requests of one kind this plugin still has open, found by the start of their keys (an ask or its agenda,
+   * one entry each). Each is closed in its own key's queue and only when `live` (what the producer holds, by the id in the key after
+   * `prefix`) says it is not live when its turn comes: a request raised or proposed since the listing is never closed.
    */
-  async openRequests(
+  async sweep(
     prefix: string,
-    kinds: Parameters<typeof openRequests>[2],
-  ): Promise<readonly { readonly ferret: string; readonly id: string }[]> {
-    return (await openRequests(this.asks, prefix, kinds, await this.#line.cutoff())).map(({ ferret, id }) => ({
-      ferret,
-      id,
-    }));
+    kinds: Parameters<typeof sweepRequests>[3],
+    live: (id: string) => Promise<boolean> | boolean,
+    close: { readonly reason: CloseReason; readonly note: string },
+  ): Promise<void> {
+    await sweepRequests(
+      this.asks,
+      this.#line,
+      prefix,
+      kinds,
+      async request => await live(request.key.slice(prefix.length)),
+      close,
+      request => `accounts.sweep:${request.id}`,
+    );
   }
 
   async #raise(ferret: string, raise: Raise): Promise<Raised> {
@@ -181,9 +200,12 @@ export class TaskPlanAsksAdapter implements TaskPlanAgendaPort {
     );
   }
 
-  /** The plans' requests still open: plans live in memory, so after a restart every one of them has ended. */
-  async open(): Promise<readonly { readonly ferret: string; readonly id: string }[]> {
-    return await this.asks.openRequests(TASK_PLAN_KEY_PREFIX, ['permission']);
+  /** Closes the plans' requests still open that no plan holds (plans live in memory, so after a restart every one has ended). */
+  async sweep(held: (planId: string) => boolean): Promise<void> {
+    await this.asks.sweep(TASK_PLAN_KEY_PREFIX, ['permission'], held, {
+      reason: 'source-gone',
+      note: TASK_PLAN_RESTART_NOTE,
+    });
   }
 }
 
@@ -285,11 +307,11 @@ export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
   }
 
   /**
-   * The approvals still presented: no approval outlives a restart, so each is closed at start. They are found by the key of the
-   * approval (`accounts.phone-approval:`) on the notice AND on its one-off agenda, so one whose notice the owner dismissed, or whose
-   * agenda closed first, is still found by the half that is left.
+   * Closes the approvals still presented that no approval holds: none outlives a restart. They are found by the key of the approval
+   * (`accounts.phone-approval:`) on the notice AND on its one-off agenda, so one whose notice the owner dismissed, or whose agenda
+   * closed first, is still found by the half that is left.
    */
-  async open(): Promise<readonly { readonly ferret: string; readonly id: string }[]> {
-    return await this.base.openRequests(PHONE_APPROVAL_KEY_PREFIX, ['notice']);
+  async sweep(held: (approvalId: string) => boolean): Promise<void> {
+    await this.base.sweep(PHONE_APPROVAL_KEY_PREFIX, ['notice'], held, PHONE_CLOSE['source-gone']);
   }
 }

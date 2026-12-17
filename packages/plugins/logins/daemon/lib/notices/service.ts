@@ -5,6 +5,7 @@ import {
   type AskRow,
   type AskState,
   RaiseKeySchema,
+  RequestLine,
   closeRequest,
   openRequests,
 } from '@ferretry/core-asks/contract/v2';
@@ -112,6 +113,8 @@ export class LoginNotices {
   readonly #lastWaiting = new Map<string, number>();
   /** Keys a failure was already warned about: one line per key, not one per pass. Cleared for a key when it works. */
   readonly #warned = new Set<string>();
+  /** One queue per "ended" request key: its raise, its close and a sweep of it run one at a time (a sweep asks the login's own state when its turn comes). */
+  readonly #line = new RequestLine();
 
   constructor(private readonly deps: LoginNoticesDeps) {}
 
@@ -158,7 +161,9 @@ export class LoginNotices {
       const row = this.#staleOwner(key, byId);
       if (row === undefined) continue;
       try {
-        if (await this.#close(asks, key, row)) closed += 1;
+        const ended = key.startsWith(ENDED_PREFIX);
+        if (await (ended ? this.#line.end(key, () => this.#close(asks, key, row)) : this.#close(asks, key, row)))
+          closed += 1;
       } catch (error) {
         this.#warnOnce(`${row.id}:close:${key}`, 'a login notice could not be closed', row.id, error);
       }
@@ -181,16 +186,32 @@ export class LoginNotices {
         const entry = parseEntry(open.key, ENDED_PREFIX);
         const row = entry === undefined ? undefined : byId.get(entry.loginId);
         if (entry === undefined || row === undefined || row.ended?.signIn === entry.number) continue;
-        await closeRequest(
-          asks,
+        // Decided again in the key's own queue, on the login's state read THEN: a sign-in that ended since this pass read is live.
+        await this.#line.sweep(
           open.key,
-          { reason: 'withdrawn' },
-          `logins.close:${createHash('sha256').update(open.key).digest('hex').slice(0, 24)}`,
+          async () => await this.#stillEnded(entry),
+          async () =>
+            await closeRequest(
+              asks,
+              open.key,
+              { reason: 'withdrawn' },
+              `logins.close:${createHash('sha256').update(open.key).digest('hex').slice(0, 24)}`,
+            ),
         );
       }
     } catch (error) {
       this.#warnOnce('one-offs', 'the login requests could not be swept', 'notices', error);
     }
+  }
+
+  /**
+   * Whether this sign-in is the login's ended one now (read when asked). A login not read, or a read that fails, says yes: absence is not
+   * a restore, and a request is never closed on a guess.
+   */
+  async #stillEnded(entry: { readonly loginId: string; readonly number: number }): Promise<boolean> {
+    const rows = await this.deps.reader.rows().catch(() => undefined);
+    const row = rows?.find(each => each.id === entry.loginId);
+    return row === undefined || row.ended?.signIn === entry.number;
   }
 
   /** The keys of the items this login was told about, from what Logins remembers saying (never from a walk of the agenda). */
@@ -249,24 +270,26 @@ export class LoginNotices {
       return false;
     }
     if (row.waiting !== undefined) this.#lastWaiting.set(key, row.waiting);
-    await this.#standing(
-      asks,
-      key,
-      latest,
-      { subject: endedSubject(row), why: endedWhy(reason) },
-      BLOCKING_URGENCY,
-      ENDED_HOW_TO_RESOLVE,
-    );
-    // The request is also its own small topic (once per key): a failure to make it never fails the notice, and the next pass tries again.
-    await asks
-      .oneOff?.({
+    await this.#line.raise(key, async () => {
+      await this.#standing(
+        asks,
         key,
-        title: oneLine(endedSubject(row)) || 'Login',
-        premise: endedWhy(reason).trim().slice(0, MAX_WHY) || 'Login',
-        after: 'Nothing happens until you sign this login in again; Ferretry closes this when it works again.',
-        urgency: BLOCKING_URGENCY,
-      })
-      .catch(() => undefined);
+        latest,
+        { subject: endedSubject(row), why: endedWhy(reason) },
+        BLOCKING_URGENCY,
+        ENDED_HOW_TO_RESOLVE,
+      );
+      // The request is also its own small topic (once per key): a failure to make it never fails the notice, and the next pass tries again.
+      await asks
+        .oneOff?.({
+          key,
+          title: oneLine(endedSubject(row)) || 'Login',
+          premise: endedWhy(reason).trim().slice(0, MAX_WHY) || 'Login',
+          after: 'Nothing happens until you sign this login in again; Ferretry closes this when it works again.',
+          urgency: BLOCKING_URGENCY,
+        })
+        .catch(() => undefined);
+    });
     this.#warned.delete(`${row.id}:pass`);
     memory.raised[row.id] = Math.max(memory.raised[row.id] ?? signIn, signIn);
     return !isOpen;
