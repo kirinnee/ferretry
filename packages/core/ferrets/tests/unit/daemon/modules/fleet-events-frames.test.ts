@@ -12,7 +12,7 @@ import { FerretHistoryFiles } from '../../../../contract/state.ts';
 import { fleetEventsAccept, HistoryEventSource } from '../../../../daemon/modules/fleet-events.ts';
 import { FyEventStreamFrameSchema } from '../../../../daemon/lib/protocol/session.ts';
 import { createSessionDirectory } from '../../../../daemon/lib/session/directory/session-directory.ts';
-import { FLEET_EVENT_BACKLOG_LIMIT } from '../../../../daemon/lib/session/events/service.ts';
+import { CATCHUP_MAX_EVENTS, FLEET_EVENT_BACKLOG_LIMIT } from '../../../../daemon/lib/session/events/service.ts';
 import { createSessionEvent, encodeSessionEvent } from '../../../../daemon/lib/storage/journal.ts';
 import { parseSessionId, type SessionId } from '../../../../daemon/lib/session-id.ts';
 import { sessionView } from '../../../support/daemon/session-view.ts';
@@ -36,6 +36,7 @@ function world(ferrets: readonly string[] = ['wren', 'oak']) {
   const source = new HistoryEventSource(port, () => ferrets);
   const spied = {
     replay: source.replay.bind(source),
+    lastSequence: source.lastSequence.bind(source),
     fleetBacklog: (limit: number, signal: AbortSignal) => (asked.push(limit), source.fleetBacklog(limit, signal)),
     subscribe: source.subscribe.bind(source),
   };
@@ -123,6 +124,33 @@ describe('R518 a session view carries journalSequence, and a reader opens events
   });
 });
 
+describe('a reader too far behind is reset, not replayed', () => {
+  test('a gap past the catch-up bound is one reset at the journal’s real last sequence, then the idle proof', async () => {
+    const { append, source } = world();
+    await append('wren', CATCHUP_MAX_EVENTS + 40);
+
+    const behind = await open(source, [
+      ['sessionId', 'wren'],
+      ['after', '3'],
+    ]);
+    expect(behind.feed.frames).toEqual([
+      { kind: 'reset', reset: { sessionId: 'wren', after: CATCHUP_MAX_EVENTS + 40 } },
+      {
+        kind: 'idle',
+        idleSeconds: 30,
+        scope: { kind: 'session', sessionId: 'wren', after: CATCHUP_MAX_EVENTS + 40 },
+      },
+    ]);
+
+    const near = await open(source, [
+      ['sessionId', 'wren'],
+      ['after', String(40 + 5)],
+    ]);
+    expect(near.feed.kinds().filter(kind => kind === 'event')).toHaveLength(CATCHUP_MAX_EVENTS - 5);
+    expect(near.feed.kinds()).not.toContain('reset');
+  });
+});
+
 describe('R520 the idle frame marks the edge between replay and live', () => {
   test('R520 one idle frame follows the replay, an append racing the replay lands before it, later appends after it', async () => {
     const { append, source } = world();
@@ -137,6 +165,7 @@ describe('R520 the idle frame marks the edge between replay and live', () => {
         return page;
       },
       fleetBacklog: source.fleetBacklog.bind(source),
+      lastSequence: source.lastSequence.bind(source),
       subscribe: source.subscribe.bind(source),
     };
     const accept = fleetEventsAccept(slow, noTimers, () => true);

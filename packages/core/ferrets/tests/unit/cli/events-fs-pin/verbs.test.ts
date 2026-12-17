@@ -132,6 +132,13 @@ describe('fy events — one ferret’s journal, read through the stream socket',
     expect(JSON.parse(world.out[0] as string).sessionId).toBe('wren');
   });
 
+  test('a reset is refused by name: one read never silently returns less history than was asked for', async () => {
+    const world = run({ frames: [{ kind: 'reset', reset: { sessionId: 'wren', after: 900 } }, opening] });
+    expect(await world.verb('events <id>', ['wren'], { after: '7' })).toBe(1);
+    expect(world.err.at(-1)).toContain('wren has more history after #7 than one read returns');
+    expect(world.out).toEqual([]);
+  });
+
   test('V-0258 a ferret with no events prints nothing and exits 0', async () => {
     const world = run({ frames: [opening] });
     expect(await world.verb('events <id>', ['wren'])).toBe(0);

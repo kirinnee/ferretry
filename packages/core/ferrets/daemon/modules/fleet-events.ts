@@ -82,6 +82,13 @@ export class HistoryEventSource implements FleetEventSource {
     return page;
   }
 
+  /** The newest sequence in one ferret's journal, read from the end of the file (no ferret, or an empty journal, is `0`). */
+  async lastSequence(sessionId: string, signal: AbortSignal): Promise<number> {
+    signal.throwIfAborted();
+    const tail = await this.state.tail(FerretHistoryFiles, { maxBytes: BACKLOG_TAIL_MAX_BYTES, name: sessionId });
+    return tail.records.at(-1)?.sequence ?? 0;
+  }
+
   /** Every reader's backlog: shared while a pass is still queued, so N sockets opening together read the fleet once. */
   async fleetBacklog(limit: number, signal: AbortSignal): Promise<FleetEventBacklog> {
     return await this.#shared.backlog(limit, signal);

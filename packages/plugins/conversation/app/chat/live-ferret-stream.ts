@@ -1,18 +1,20 @@
 /**
  * THE CHAT'S LIVE EVENT STREAM for the ferret on screen: `GET /v1/events` (Ferrets' journal socket) opened for ONE
  * ferret with the two optional feeds the chat asks for, `live=1` (the working turn's readout and any compaction) and
- * `transcript=1` ("the transcript just changed").
+ * `transcript=1` ("the transcript just changed"), and it also answers a `reset` ("you were too far behind to be replayed").
  *
  *   - a `live` frame is parsed with Ferrets' own `FerretLiveActivitySchema` and published to the page's hub, which keeps
  *     only the latest sample (a readout is the present);
  *   - a `transcript` frame carries no content: it nudges the chat's refresh, which re-reads through the ordinary reads;
+ *   - a `reset` frame for this ferret is the same nudge as a transcript one: the daemon skipped a gap instead of replaying it,
+ *     so the chat re-reads through the ordinary reads. It replays and repeats no action;
  *   - every other frame (the journal's own events and idle proofs) is not the chat's and is ignored. A frame that does
  *     not parse is dropped: the reads are the truth, the stream is only a hurry-up.
  *
- * NO JOURNAL REPLAY, AND NO JOURNAL READ. A bare `GET /v1/events?sessionId=` replays the ferret's whole journal (a page of
- * 1 000 events at a time) before it goes live, and the chat reads none of those events: it wants only the `live` and
- * `transcript` frames, which the daemon sends after the replay and which do not depend on the cursor. So the chat opens
- * with `from=now`: the daemon starts at the end of the journal without reading it, sends no replayed `event` frame, and the
+ * NO JOURNAL REPLAY, AND NO JOURNAL READ. A bare `GET /v1/events?sessionId=` replays the ferret's journal after the cursor
+ * (a short gap, else one `reset` frame) before it goes live, and the chat reads none of those events: it wants only the
+ * `live` and `transcript` frames, which the daemon sends after the replay and which do not depend on the cursor. So the
+ * chat opens with `from=now`: the daemon starts at the end of the journal without reading it, sends no replayed `event` frame, and the
  * open costs the same however long the ferret's journal has grown. (An earlier `after=` the largest safe integer sent no
  * frames either, but the daemon still scanned every journal line to find that nothing came after it.) Events appended
  * after the open are still sent; the chat ignores them like any other `event` frame.
@@ -39,10 +41,11 @@ const REFUSAL_CLOSE_CODES: ReadonlySet<number> = new Set([1008, 4403]);
 type LiveFrame =
   | { readonly kind: 'live'; readonly live: FerretLiveActivity }
   | { readonly kind: 'transcript' }
+  | { readonly kind: 'reset' }
   | { readonly kind: 'ignored' };
 
 /** Reads one frame for `ferretId`. Total: a frame that is not valid JSON, not this ferret's or not a shape we know is ignored. */
-const readLiveFrame = (data: string | Uint8Array, ferretId: string): LiveFrame => {
+export const readLiveFrame = (data: string | Uint8Array, ferretId: string): LiveFrame => {
   if (typeof data !== 'string') return { kind: 'ignored' };
   let frame: unknown;
   try {
@@ -55,6 +58,10 @@ const readLiveFrame = (data: string | Uint8Array, ferretId: string): LiveFrame =
   if (kind === 'transcript') {
     const moved = (frame as { readonly transcript?: { readonly sessionId?: unknown } }).transcript;
     return moved?.sessionId === ferretId ? { kind: 'transcript' } : { kind: 'ignored' };
+  }
+  if (kind === 'reset') {
+    const skipped = (frame as { readonly reset?: { readonly sessionId?: unknown } }).reset;
+    return skipped?.sessionId === ferretId ? { kind: 'reset' } : { kind: 'ignored' };
   }
   if (kind === 'live') {
     const parsed = FerretLiveActivitySchema.safeParse((frame as { readonly live?: unknown }).live);
@@ -96,7 +103,7 @@ export function useLiveFerretStream(
             if (stopped) return;
             const frame = readLiveFrame(data, ferretId);
             if (frame.kind === 'live') hub.publish(frame.live);
-            else if (frame.kind === 'transcript') latest.current();
+            else if (frame.kind === 'transcript' || frame.kind === 'reset') latest.current();
           },
           onClose: (_reason, code) => {
             if (ended) return;

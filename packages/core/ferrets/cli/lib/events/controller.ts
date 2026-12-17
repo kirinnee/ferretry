@@ -46,6 +46,11 @@ export class EventsController {
           leave.abort();
           return;
         }
+        if (frame.kind === 'reset')
+          throw new SessionCommandError(
+            `${ferretId} has more history after #${previous} than one read returns; follow it with the stream command or read from a later --after`,
+            1,
+          );
         if (frame.kind !== 'event') return;
         const event = frame.event;
         if (event.sessionId !== ferretId)
