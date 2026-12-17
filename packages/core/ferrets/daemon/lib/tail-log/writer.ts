@@ -33,7 +33,12 @@ export interface BatchLimits {
 }
 export const BATCH_LIMITS: BatchLimits = { events: 64, bytes: 1024 * 1024, delayMs: 100 };
 
-/** Tries a write that timed out or found the worker busy gets again, with the SAME request id (the receipt makes a repeat safe). */
+/**
+ * Tries a write that timed out or found the worker busy gets again, with the SAME request id (the receipt makes a repeat
+ * safe). A `conflict` (the same records, by id, sent again with another offset or size) is NOT retried: the same mutation
+ * can never succeed, so every entry of that batch is answered the failure and nothing is written. The caller re-reads from
+ * `resume()` and cuts a new batch; its record ids that are already stored are then answered `duplicate`.
+ */
 const RETRIES = 2;
 const RETRY_WAIT_MS = 50;
 
@@ -86,7 +91,9 @@ const sizeOf = (text: string): number => Buffer.byteLength(text, 'utf8');
 /** A new head row for a ferret seen for the first time; the epoch counts from 1 and the first record is version 1. */
 const OPEN_VIEW =
   "INSERT OR IGNORE INTO tail_view (ferret, epoch, v, registers, cursors, bytes) VALUES (?, 1, 0, '{}', '{}', 0)";
-const NEW_EPOCH = 'UPDATE tail_view SET epoch = epoch + 1, v = 0 WHERE ferret = ?';
+// Only for a record that is NEW: a duplicate (same record id) must not open a spurious epoch.
+const NEW_EPOCH = `UPDATE tail_view SET epoch = epoch + 1, v = 0 WHERE ferret = ?
+  AND NOT EXISTS (SELECT 1 FROM tail_log WHERE ferret = ? AND record_id = ?)`;
 // The version is chosen HERE, from the head, so a duplicate (ignored by the unique `record_id`) never leaves a hole.
 const INSERT_RECORD = `INSERT INTO tail_log (ferret, epoch, v, record_id, kind, body, size, at, src_offset)
   SELECT ferret, epoch, v + 1, ?, ?, ?, ?, ?, ? FROM tail_view WHERE ferret = ?
@@ -113,7 +120,7 @@ export function batchOf(entries: readonly TailEntry[]): {
     }
   for (const entry of entries) {
     const { ferret } = entry;
-    if (entry.newEpoch === true) statements.push({ sql: NEW_EPOCH, params: [ferret] });
+    if (entry.newEpoch === true) statements.push({ sql: NEW_EPOCH, params: [ferret, ferret, entry.recordId] });
     const size = sizeOf(entry.body);
     inserts.push(statements.length);
     statements.push({

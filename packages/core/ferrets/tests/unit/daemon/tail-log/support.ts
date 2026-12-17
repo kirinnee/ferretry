@@ -9,7 +9,10 @@ import {
 } from '@ferretry/kernel/worker-db';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { FerretId } from '../../../../contract/index.ts';
-import { LINEAGE_SCHEMA } from '../../../../daemon/lib/registry/lineage-schema.ts';
+import type { SqliteHandle } from '@ferretry/kernel/contract';
+import { OpFailure } from '../../../../../kernel/worker-db/protocol.ts';
+import { mutate as mutateKernel } from '../../../../../kernel/worker-db/ops.ts';
+import { TAIL_LOG_SCHEMA } from '../../../../daemon/lib/tail-log/schema.ts';
 import type { TailEntry } from '../../../../daemon/lib/tail-log/writer.ts';
 
 export const ferret = (name: string): FerretId => name as FerretId;
@@ -39,10 +42,10 @@ export interface Double extends Pick<WorkerDb, 'page' | 'read' | 'mutate'> {
   readonly asked: string[];
 }
 
-/** The worker-db surface the Tail log uses, over a real sqlite built from the real schema (a thread-free double). Same transaction, replay and guard rules as the worker's `mutate`. */
+/** The worker-db surface the Tail log uses, over a real sqlite built from the real schema (a thread-free double). Driven by the kernel's own `mutate` (worker-db/ops.ts). */
 export function sqliteDouble(): Double {
   const raw = new Database(':memory:');
-  for (const statement of [...STANDARD_SCHEMA, ...LINEAGE_SCHEMA]) raw.run(statement);
+  for (const statement of [...STANDARD_SCHEMA, ...TAIL_LOG_SCHEMA]) raw.run(statement);
   const posted: Mutation[] = [];
   const fail: DbFailure[] = [];
   const asked: string[] = [];
@@ -66,39 +69,29 @@ export function sqliteDouble(): Double {
       if (failure !== undefined) return { ok: false, error: failure };
       const kill = double.killAfter;
       double.killAfter = undefined;
+      // The kernel's own `mutate`, unchanged: the receipt, the digest check and the guards are the worker's. A kill throws
+      // once `kill` statements of the batch have run, so the transaction rolls back like a crashed worker's.
+      let ran = 0;
+      const guard = (): void => {
+        if (kill !== undefined && ran++ >= kill) throw new Error('killed');
+      };
+      const handle: SqliteHandle = {
+        query: <Row>(sql: string, params: readonly unknown[] = []) => {
+          if (!sql.includes('FROM requests')) guard();
+          return raw.query(sql).all(...(params as never[])) as Row[];
+        },
+        run: (sql, params = []) => {
+          guard();
+          return { changes: raw.run(sql, params as never[]).changes };
+        },
+        transaction: fn => raw.transaction(fn)(),
+        close: () => raw.close(),
+      };
       try {
-        return {
-          ok: true,
-          value: raw.transaction((): MutationAnswer => {
-            const { request } = mutation;
-            const seen = raw
-              .query('SELECT digest, result, version FROM requests WHERE caller = ? AND request_id = ?')
-              .get(request.caller, request.requestId) as { digest: string; result: string; version: number } | null;
-            if (seen !== null) return { replayed: true, result: seen.result, version: seen.version, statements: [] };
-            const statements = mutation.statements.map((statement, index) => {
-              if (kill !== undefined && index >= kill) throw new Error('killed');
-              const query = raw.query(statement.sql);
-              const params = (statement.params ?? []) as never[];
-              if (statement.returning === true) {
-                const rows = query.all(...params);
-                return { changes: rows.length, rows };
-              }
-              const changes = query.run(...params).changes;
-              if (statement.expectChanges !== undefined && changes !== statement.expectChanges)
-                throw new Error('stale');
-              return { changes };
-            });
-            if (kill !== undefined) throw new Error('killed');
-            raw
-              .query('INSERT INTO requests (caller, request_id, digest, result, version, at) VALUES (?, ?, ?, ?, 0, 0)')
-              .run(request.caller, request.requestId, request.digest, request.result);
-            return { replayed: false, result: request.result, version: 0, statements };
-          })(),
-        };
+        return { ok: true, value: mutateKernel(handle, 0, mutation) };
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (message === 'killed') return { ok: false, error: { kind: 'timeout' } };
-        if (message === 'stale') return { ok: false, error: { kind: 'stale', statement: 0, expected: 0, changes: 0 } };
+        if (error instanceof OpFailure) return { ok: false, error: error.failure };
+        if (error instanceof Error && error.message === 'killed') return { ok: false, error: { kind: 'timeout' } };
         throw error;
       }
     },

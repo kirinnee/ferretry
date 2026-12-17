@@ -1,9 +1,12 @@
 /**
- * The Tail log's tables (FT-6): ONE table of records and ONE small table of heads, in the Ferrets worker database.
- * APPENDED to `LINEAGE_SCHEMA` (kernel/worker-db: append-only, never edit or reorder a statement); a file that already
- * exists builds them after open, one statement per transaction (CORE-78), so a big file never holds the daemon's open.
+ * The Tail log's tables (FT-6): ONE table of records and ONE small table of heads. They belong to the Tail host's OWN
+ * state file (FT-7a/7b declares it and serves it with `serveWorkerDb(TAIL_LOG_SCHEMA)`), NEVER to the daemon's lineage
+ * file: worker-db schemas are append-only (a statement taken out of a list is a `damaged` file) and the Tail host is a
+ * separate process, possibly on another machine, with no lineage file to share. The list is therefore standalone; tests
+ * build a database from `[...STANDARD_SCHEMA, ...TAIL_LOG_SCHEMA]`.
  *
- * - `tail_log`: one row per record. `g` is the global order the sweep and "newest row" use; `(ferret, epoch, v)` is the
+ * - `tail_log`: one row per record. `g` orders rows WITHIN one ferret (the sweep and "newest row" use it). It has no
+ *   AUTOINCREMENT, so a purge of the highest rows frees their `g`: it is never a global cursor. `(ferret, epoch, v)` is the
  *   version a reader asks by (`v` is `TailVersion.seq`), and the unique index over it IS the read path. `record_id` is
  *   unique per ferret, so a record that arrives twice is stored once. `body` is the record's UTF-8 JSON text (a blob
  *   column, read back with `CAST(body AS TEXT)`: the worker answers JSON, and a blob would travel as a list of numbers).

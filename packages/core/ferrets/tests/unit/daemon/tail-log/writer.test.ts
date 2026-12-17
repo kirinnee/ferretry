@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { SELF_CALLER } from '@ferretry/kernel/worker-db';
+import { createTailLogReader } from '../../../../daemon/lib/tail-log/reader.ts';
 import { BATCH_LIMITS, batchOf, createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
 import { MAX_BODY_BYTES } from '../../../../daemon/lib/tail-log/schema.ts';
 import { clock, entry, ferret, logRows, sqliteDouble, until } from './support.ts';
@@ -88,6 +90,22 @@ describe('the tail log writer batches records into one transaction', () => {
     expect(logRows(db).map(row => `${row.epoch}:${row.v}`)).toEqual(['1:1', '2:1']);
   });
 
+  test('a duplicate record that asks for a new epoch opens none, and the next record lands in the epoch it was in', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+    await Promise.all([writer.append(entry({ n: 1 })), writer.append(entry({ n: 2, newEpoch: true }))]);
+    // r2 again, batched with a new record (a failed batch re-cut: another request id, so r2 is only ignored).
+    const [again, next] = await Promise.all([
+      writer.append(entry({ n: 2, newEpoch: true })),
+      writer.append(entry({ n: 3 })),
+    ]);
+    expect(again.ok && again.value).toEqual({ outcome: 'duplicate', head: { epoch: 2, seq: 2 } });
+    expect(next.ok && next.value).toEqual({ outcome: 'appended', head: { epoch: 2, seq: 2 } });
+    expect(logRows(db).map(row => `${row.epoch}:${row.v}`)).toEqual(['1:1', '2:1', '2:2']);
+    const page = await createTailLogReader(db).page(ferret('oak'), 2, 1);
+    expect(page.ok && page.value.gapBefore).toBe(false);
+    expect(page.ok && page.value.rows.map(row => row.recordId)).toEqual(['r3']);
+  });
+
   test('the newest view of a batch wins, and an entry with none leaves the view as it was', async () => {
     const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
     await Promise.all([
@@ -154,6 +172,27 @@ describe('a batch is written whole or not at all', () => {
     const result = await writer.append(entry());
     expect(result.ok).toBe(false);
     expect(db.posted).toHaveLength(1);
+  });
+
+  test('the same records sent again with other offsets or sizes are a conflict: the whole batch fails, with no retry and nothing stored twice', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+    await Promise.all([writer.append(entry({ n: 1 })), writer.append(entry({ n: 2 }))]);
+    // Same ids, so the same request id; another source offset, so another digest. The kernel's own `mutate` refuses it.
+    const results = await Promise.all([
+      writer.append(entry({ n: 1, sourceOffset: 7 })),
+      writer.append(entry({ n: 2 })),
+    ]);
+    const failure = {
+      ok: false as const,
+      error: { kind: 'conflict' as const, caller: SELF_CALLER, requestId: expect.any(String) as unknown as string },
+    };
+    expect(results).toEqual([failure, failure]);
+    expect(db.posted).toHaveLength(2);
+    expect(logRows(db)).toHaveLength(2);
+    expect(db.raw.query('SELECT src_offset FROM tail_log ORDER BY v').all()).toEqual([
+      { src_offset: 100 },
+      { src_offset: 200 },
+    ]);
   });
 });
 

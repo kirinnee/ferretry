@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { LINEAGE_SCHEMA } from '../../../../daemon/lib/registry/lineage-schema.ts';
 import { createTailLogReader } from '../../../../daemon/lib/tail-log/reader.ts';
-import { PAGE_RECORDS, TAIL_LOG_SCHEMA } from '../../../../daemon/lib/tail-log/schema.ts';
+import { PAGE_RECORDS } from '../../../../daemon/lib/tail-log/schema.ts';
 import { createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
 import { clock, entry, ferret, sqliteDouble } from './support.ts';
 
@@ -13,17 +12,6 @@ async function seeded(count: number, over: Parameters<typeof entry>[0] = {}) {
   await Promise.all(writes);
   return { db, reader: createTailLogReader(db) };
 }
-
-describe('the tail log is appended to the Ferrets store schema', () => {
-  test('its tables are the END of the list, so a file made before them builds only these', () => {
-    expect(LINEAGE_SCHEMA.slice(-TAIL_LOG_SCHEMA.length)).toEqual([...TAIL_LOG_SCHEMA]);
-    expect(LINEAGE_SCHEMA.slice(0, 3).map(sql => sql.split('(')[0]?.trim())).toEqual([
-      'CREATE TABLE lineage',
-      'CREATE INDEX lineage_due ON lineage',
-      'CREATE TABLE archive_info',
-    ]);
-  });
-});
 
 describe('the tail log reader', () => {
   test('a page is by (ferret, epoch, v > n) and nothing else: the unique index answers it, in order, with no sort', async () => {
