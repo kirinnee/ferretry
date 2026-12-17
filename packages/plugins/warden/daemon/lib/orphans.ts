@@ -12,11 +12,13 @@
  *
  * Nothing is investigated: the fault is categorical, and its remedy is somebody picking the task up. So:
  *
- * 1. the task's OWNER ferret, when it is alive and is not the finished ferret itself, gets a queued
- *    message through the ordinary send path: resume the ferret, hand the task on, or drop it;
- * 2. otherwise the owner (the person) is told by the ONE machine item that lists every such task
- *    (`orphan-item.ts`, v4's single list): a task joins it when no live owner ferret can be told, and leaves it
- *    when a ferret is on the task again. Never one ask per task: a board holds 20 unresolved items.
+ * 1. the task's LEAD gets a queued message through the ordinary send path: resume the ferret, hand the task on, or
+ *    drop it. The lead is the task's OWNER ferret when it is alive and is not the finished ferret itself; when the
+ *    owner ferret is gone too, its own lead (`lead.ts`), and that lead's lead when that one is gone as well;
+ * 2. otherwise nobody above the task can be told (its line ends at the person), so the owner reads it on the ONE
+ *    machine item that lists every such task (`orphan-item.ts`, v4's single list), SILENTLY: the design says only
+ *    owner-only things buzz the phone. A task joins it when no live lead can be told, and leaves it when a ferret is on
+ *    the task again. Never one ask per task: a board holds 20 unresolved items.
  *
  * Once per EPISODE: one task left by one ferret. The Warden remembers whom it told
  * ({@link OrphanMemory}); a task still orphaned is not told again, except that a message to an owner
@@ -29,6 +31,7 @@ import { type TaskId, type TaskView, formatTaskRef, type LaneSet } from '@ferret
 import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_PUSH_BODY_LENGTH, clipAtWord } from './protocol.ts';
 import { inWardenLineage, type WardenAnomaly } from './detect.ts';
+import { leadOf } from './lead.ts';
 import { wardenTeammateToken } from './prompt.ts';
 import { instantMs } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
@@ -220,18 +223,23 @@ function orphanTaskLine(view: TaskView, board: WardenBoardRead): string {
   return flatten(`${ref} ${clipAtWord(flatten(view.title), room)}${tail}`);
 }
 
-/** The queued message to the task's owner ferret. */
+/**
+ * The queued message to the task's lead: its owner ferret, or — when that one is gone — the lead above it, who is told
+ * whose task it is.
+ */
 function orphanOwnerMessage(
   view: TaskView,
   board: WardenBoardRead,
   fleet: ReadonlyMap<string, WardenSessionView>,
   cli: string,
+  to: string,
 ): string {
   const assignee = effectiveAssignee(view);
+  const owns = to === view.owner;
   return (
-    `Your task ${formatTaskRef(view)} "${flatten(view.title)}" has no ferret working on it. It is waiting in ${laneName(board, view)}, ` +
+    `${owns ? 'Your task' : `The task ${ferretRef(view.owner, fleet)} owned`} ${formatTaskRef(view)} "${flatten(view.title)}" has no ferret working on it. It is waiting in ${laneName(board, view)}, ` +
     `but its ferret ${ferretRef(assignee, fleet)} ${endedWords(assignee, fleet)}, so nothing will happen to it. ` +
-    `You own the task, so pick it up: ${remedies(view, assignee, cli)}`
+    `${owns ? 'You own the task' : 'You lead its owner'}, so pick it up: ${remedies(view, assignee, cli)}`
   );
 }
 
@@ -295,7 +303,8 @@ export function planOrphanEscalations(input: OrphanPlanInput): OrphanPlan {
       continue;
     }
     const ownerAlive = view.owner !== assignee && alive(view.owner);
-    if (sameEpisode && ownerAlive) {
+    // Told a lead that is still alive: the episode stands, nobody is told twice.
+    if (sameEpisode && told.via === 'owner' && alive(told.to)) {
       memory[view.id] = told;
       continue;
     }
@@ -307,12 +316,14 @@ export function planOrphanEscalations(input: OrphanPlanInput): OrphanPlan {
     // An INTERACTIVE owner is the owner's own chat: a notice typed into it lands in the middle of their
     // conversation (or sits unsent in its composer, ahead of what they type). It goes on the list instead.
     const ownerChat = ownerAlive && fleet.get(view.owner)?.config.mode === 'interactive';
-    if (ownerAlive && !ownerChat) {
+    // The owner ferret when it is alive; else its lead, or that lead's lead (`leadOf` skips the finished).
+    const lead = ownerAlive ? (ownerChat ? undefined : view.owner) : leadOf(view.owner, fleet);
+    if (lead !== undefined) {
       tell.push({
         taskId: view.id,
         assignee,
-        sessionId: view.owner,
-        message: orphanOwnerMessage(view, input.board, fleet, input.clientName),
+        sessionId: lead,
+        message: orphanOwnerMessage(view, input.board, fleet, input.clientName, lead),
         fallback: task,
       });
       continue;

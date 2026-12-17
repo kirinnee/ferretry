@@ -181,6 +181,7 @@ import {
 } from './jev-checks.ts';
 import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgements, treeResponse } from './jev-tree.ts';
 import { leftoverBrowserCandidates } from './leftovers.ts';
+import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
 import type { ReflexEvent } from './liveness-monitor.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
@@ -1313,7 +1314,7 @@ export class WardenSweepService {
     // A task whose ferret was just started again has a ferret on it.
     const orphaned = orphans.filter(anomaly => !reviveRun.revived.has(anomaly.sessionId));
 
-    state = await this.handleInbox({ inbox, state, config, at, force: options.force });
+    state = await this.handleInbox({ inbox, state, fleet, config, at, force: options.force });
     // A stuck inbox is investigated only where nothing else about the ferret will be: its own anomaly (a frozen
     // process, say) has the remedies a stuck queue's investigation does not, and must never be displaced by it —
     // not even while Jev holds it for a first look. An own anomaly left alone (blessed) or waiting its backoff rung
@@ -1378,7 +1379,7 @@ export class WardenSweepService {
       at,
       force: options.force,
     });
-    const final = await this.handleStuck({ stuck, state: overdueTold, config, at, force: options.force });
+    const final = await this.handleStuck({ stuck, state: overdueTold, fleet, config, at, force: options.force });
     await this.ports.state.write(final);
 
     // LAST, and deliberately so. Everything above — detection, the report
@@ -2761,6 +2762,7 @@ export class WardenSweepService {
     }
     const memory: Record<string, OrphanTold> = { ...plan.memory };
     const listed: OrphanedTask[] = [...plan.list];
+    let state = input.state;
     for (const tell of plan.tell) {
       const typed = await this.ports.remedies.nudge(tell.sessionId, tell.message).then(
         () => true,
@@ -2772,6 +2774,16 @@ export class WardenSweepService {
           taskId: tell.taskId,
           via: 'owner',
           sessionId: tell.sessionId,
+        });
+        // Told to the card's lead, never the owner's phone: Activity says so, once per episode.
+        state = this.recordAction(state, {
+          at: input.at,
+          sessionId: tell.assignee,
+          action: 'nudge',
+          outcome: 'done',
+          by: 'warden',
+          anomalyKind: 'orphaned_card',
+          detail: `Told its lead ${tell.sessionId}, not the owner: task ${tell.taskId} has nobody working on it.`,
         });
         continue;
       }
@@ -2787,7 +2799,7 @@ export class WardenSweepService {
         memory[task.id] = orphanListed(task.assignee, input.at);
         this.ports.journal.record('fleet.warden_orphan_told', { taskId: task.id, via: 'list' });
       }
-    const { orphans: _previous, ...rest } = input.state;
+    const { orphans: _previous, ...rest } = state;
     return Object.keys(memory).length === 0 ? rest : { ...rest, orphans: memory };
   }
 
@@ -2874,6 +2886,7 @@ export class WardenSweepService {
   private async handleStuck(input: {
     readonly stuck: readonly (WardenAnomaly & { readonly sendId: string })[];
     readonly state: WardenRuntimeState;
+    readonly fleet: readonly WardenFleetSession[];
     readonly config: WardenConfig;
     readonly at: string;
     readonly force: boolean;
@@ -2884,8 +2897,10 @@ export class WardenSweepService {
       stuck: input.stuck,
       memory: input.state.stuckInput ?? {},
       enabled: input.force || input.config.enabled,
+      leadGone: leadGoneFrom(input.fleet),
     });
     const memory: Record<string, StuckInputTold> = { ...input.state.stuckInput };
+    let state = input.state;
     for (const sessionId of plan.recovered) {
       const cleared = await port.remove(sessionId).then(
         () => true,
@@ -2908,17 +2923,36 @@ export class WardenSweepService {
       await port
         .markStalled(sessionId, `a message (send ${sendId}) sits unsent in its input box`)
         .catch(() => undefined);
-      const posted = await port
-        .add({ sessionId, title: anomaly.teammate ?? sessionId, line, since: anomaly.since ?? input.at })
-        .then(
-          () => true,
-          () => false,
-        );
+      // The lead hears, and Activity says so; the owner's list holds it only when there is no lead to tell.
+      const heard = await this.tellLead({
+        state,
+        fleet: input.fleet,
+        sessionId,
+        anomalyKind: 'input_stuck',
+        at: input.at,
+        message: leadNoticeMessage(anomaly.teammate ?? sessionId, sessionId, line),
+        detail: 'A message typed into its box was never sent; Enter did not submit it.',
+      });
+      state = heard.state;
+      const posted =
+        heard.told ||
+        (await port
+          .add({ sessionId, title: anomaly.teammate ?? sessionId, line, since: anomaly.since ?? input.at })
+          .then(
+            () => true,
+            () => false,
+          ));
       if (!posted) {
         this.ports.journal.record('fleet.warden_input_notice_failed', { sessionId, sendId });
         return;
       }
-      memory[sessionId] = { ...memory[sessionId], sendId, noticedAt: input.at };
+      const { lead: _before, ...kept } = memory[sessionId] ?? { sendId };
+      memory[sessionId] = {
+        ...kept,
+        sendId,
+        noticedAt: input.at,
+        ...(heard.lead === undefined ? {} : { lead: heard.lead }),
+      };
       this.ports.journal.record('fleet.warden_input_noticed', {
         sessionId,
         sendId,
@@ -2942,7 +2976,7 @@ export class WardenSweepService {
       // else is escalated now.
       if (press !== 'submitted' && press !== 'absent') await notice(step.sessionId, step.sendId, press);
     }
-    const { stuckInput: _previous, ...rest } = input.state;
+    const { stuckInput: _previous, ...rest } = state;
     return Object.keys(memory).length === 0 ? rest : { ...rest, stuckInput: memory };
   }
 
@@ -3034,6 +3068,7 @@ export class WardenSweepService {
   private async handleInbox(input: {
     readonly inbox: InboxRead;
     readonly state: WardenRuntimeState;
+    readonly fleet: readonly WardenFleetSession[];
     readonly config: WardenConfig;
     readonly at: string;
     readonly force: boolean;
@@ -3045,8 +3080,10 @@ export class WardenSweepService {
       memory: input.state.stuckInbox ?? {},
       enabled: input.force || input.config.enabled,
       unread: input.inbox.unread,
+      leadGone: leadGoneFrom(input.fleet),
     });
     const memory: Record<string, InboxStuckTold> = { ...input.state.stuckInbox };
+    let state = input.state;
     for (const sessionId of plan.recovered) {
       const cleared = await port.remove(sessionId).then(
         () => true,
@@ -3076,17 +3113,31 @@ export class WardenSweepService {
         });
         continue;
       }
-      const posted = await port
-        .add({
-          sessionId: step.sessionId,
-          title: flag.teammate ?? step.sessionId,
-          line: inboxStuckNoticeLine(flag),
-          since: flag.since ?? input.at,
-        })
-        .then(
-          () => true,
-          () => false,
-        );
+      // The lead hears, and Activity says so; the owner's list holds it only when there is no lead to tell.
+      const line = inboxStuckNoticeLine(flag);
+      const heard = await this.tellLead({
+        state,
+        fleet: input.fleet,
+        sessionId: step.sessionId,
+        anomalyKind: 'inbox_stuck',
+        at: input.at,
+        message: leadNoticeMessage(flag.teammate ?? step.sessionId, step.sessionId, line),
+        detail: 'Its messages wait in the queue long past due; the safe re-check did not move them.',
+      });
+      state = heard.state;
+      const posted =
+        heard.told ||
+        (await port
+          .add({
+            sessionId: step.sessionId,
+            title: flag.teammate ?? step.sessionId,
+            line,
+            since: flag.since ?? input.at,
+          })
+          .then(
+            () => true,
+            () => false,
+          ));
       if (!posted) {
         this.ports.journal.record('fleet.warden_inbox_notice_failed', {
           sessionId: step.sessionId,
@@ -3095,7 +3146,14 @@ export class WardenSweepService {
         continue;
       }
       const told = memory[step.sessionId];
-      if (told !== undefined) memory[step.sessionId] = { ...told, noticedAt: input.at };
+      if (told !== undefined) {
+        const { lead: _before, ...kept } = told;
+        memory[step.sessionId] = {
+          ...kept,
+          noticedAt: input.at,
+          ...(heard.lead === undefined ? {} : { lead: heard.lead }),
+        };
+      }
       this.ports.journal.record('fleet.warden_inbox_noticed', {
         sessionId: step.sessionId,
         messageId: step.messageId,
@@ -3103,8 +3161,56 @@ export class WardenSweepService {
         waiting: flag.waiting,
       });
     }
-    const { stuckInbox: _previous, ...rest } = input.state;
+    const { stuckInbox: _previous, ...rest } = state;
     return Object.keys(memory).length === 0 ? rest : { ...rest, stuckInbox: memory };
+  }
+
+  /**
+   * Tell the ferret's lead instead of the owner (`lead.ts`): one message through the ordinary send path, and one
+   * entry in Activity naming who was told. `told` is false when there is no lead to tell (the owner is the lead, so
+   * the caller lists it quietly) or the message could not be typed (the same fallback; journalled, never retried here).
+   */
+  private async tellLead(input: {
+    readonly state: WardenRuntimeState;
+    readonly fleet: readonly WardenFleetSession[];
+    readonly sessionId: string;
+    readonly anomalyKind: 'input_stuck' | 'inbox_stuck';
+    readonly at: string;
+    readonly message: string;
+    readonly detail: string;
+  }): Promise<{ readonly state: WardenRuntimeState; readonly told: boolean; readonly lead?: string }> {
+    const lead = leadOf(input.sessionId, new Map(input.fleet.map(session => [session.config.id, session])));
+    if (lead === undefined) return { state: input.state, told: false };
+    const typed = await this.ports.remedies.nudge(lead, input.message).then(
+      () => true,
+      () => false,
+    );
+    if (!typed) {
+      this.ports.journal.record('fleet.warden_lead_unreached', {
+        sessionId: input.sessionId,
+        lead,
+        anomalyKind: input.anomalyKind,
+      });
+      return { state: input.state, told: false };
+    }
+    this.ports.journal.record('fleet.warden_lead_told', {
+      sessionId: input.sessionId,
+      lead,
+      anomalyKind: input.anomalyKind,
+    });
+    return {
+      state: this.recordAction(input.state, {
+        at: input.at,
+        sessionId: input.sessionId,
+        action: 'nudge',
+        outcome: 'done',
+        by: 'warden',
+        anomalyKind: input.anomalyKind,
+        detail: `Told its lead ${lead}, not the owner. ${input.detail}`,
+      }),
+      told: true,
+      lead,
+    };
   }
 
   /**
@@ -3539,7 +3645,8 @@ export class WardenSweepService {
       if (write !== 'rejected' && notified[request.subjectKey] === undefined) {
         notified[request.subjectKey] = sweep.at;
         // Counted once per episode, when the owner is first told — the day's "Asked you".
-        const actor = wardenAskActor(request.reason);
+        // A notification that did not buzz asked nothing new of the owner: the same ferret was already told.
+        const actor = request.ping === true ? wardenAskActor(request.reason) : undefined;
         if (actor !== undefined) state = recordWardenAsk(state, sweep.at, actor);
       }
       if (write === 'rejected') {

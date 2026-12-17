@@ -17,6 +17,7 @@ export * from './ferret-view.ts';
 export * from './focus-task.ts';
 export * from './jev-checks.ts';
 export * from './jev-tree.ts';
+export * from './lead.ts';
 export * from './leftovers.ts';
 export * from './liveness.ts';
 export * from './liveness-monitor.ts';
