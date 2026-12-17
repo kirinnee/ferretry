@@ -119,6 +119,51 @@ describe('a typed unblock of a wait a file claim wrote', () => {
   });
 });
 
+describe('a typed unblock of a wait a person swapped from a claim wait (round 3)', () => {
+  it('should record the same released fact undepend records: the row, the gate and undepend all agree', async () => {
+    // Arrange: the claim wait F3 → F2 (shipped), then a person swaps it to released (the allowed older swap)
+    const { service, seed, rig } = await open();
+    await seed(boardTask({ id: 'F2' }));
+    await seed(boardTask({ id: 'F3' }));
+    await service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
+    await service.act('F3', act({ action: 'link', pr: 'https://github.com/o/r/pull/42' }), owner);
+    await service.act('F3', act({ action: 'file', path: 'x.ts' }), owner);
+    await service.act('F3', act({ action: 'depend', task: { id: 'F2' }, until: 'released' }), owner);
+    const gate = async () =>
+      (await service.mergeGate('https://github.com/o/r/pull/42')).waits.map(wait => [wait.card.id, wait.on.id]);
+    should(await gate()).containEql(['F3', 'F2']);
+
+    // Act
+    await service.act('F3', act({ action: 'unblock', kind: 'release-after', on: { id: 'F2' } }), owner);
+
+    // Assert: the row is gone, the board says nothing waits, and the gate agrees (the waiver is recorded)
+    should((await rig.store.get('F3' as TaskId))?.dependsOn).eql([]);
+    should((await service.card('F3' as TaskId)).card.blockedBy).eql([]);
+    should(await gate()).eql([]);
+    should((await rig.store.get('F3' as TaskId))?.facts?.released).eql([{ id: 'F2' }]);
+    // and undepend still has nothing to take out, as after any waiver
+    should(await code(service.act('F3', act({ action: 'undepend', task: { id: 'F2' }, reason: 'x' }), owner))).equal(
+      'invalid',
+    );
+  });
+
+  it('should waive a typed wait the person wrote on a card that also claims the file, the same way', async () => {
+    // Arrange: F3 waits on F2 by a person's build-after (no claim wait), and both claim x.ts with F3's PR linked
+    const { service, seed, rig } = await open();
+    await seed(boardTask({ id: 'F2' }));
+    await seed(boardTask({ id: 'F3' }));
+    await service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
+    await service.act('F3', act({ action: 'link', pr: 'https://github.com/o/r/pull/42' }), owner);
+    await service.act('F3', act({ action: 'file', path: 'x.ts' }), owner);
+    await service.act('F3', act({ action: 'depend', task: { id: 'F2' }, until: 'released' }), owner);
+    await service.act('F3', act({ action: 'unblock', kind: 'release-after', on: { id: 'F2' } }), owner);
+
+    // Assert
+    should((await rig.store.get('F3' as TaskId))?.dependsOn).eql([]);
+    should((await service.mergeGate('https://github.com/o/r/pull/42')).waits).eql([]);
+  });
+});
+
 describe('proven-after through the service', () => {
   it('should hold on a build that finished with no recorded proof and free on one with a proof', async () => {
     // Arrange

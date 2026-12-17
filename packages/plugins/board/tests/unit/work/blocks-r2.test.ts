@@ -151,7 +151,7 @@ describe('a block whose target can no longer produce its event (3487 round 2, 6)
     ['find-out', 'proven-after', { kind: 'find-out', stage: 'done' }],
     ['find-out', 'build-after', { kind: 'find-out', stage: 'done' }],
     ['make done with no proof', 'proven-after', { stage: 'done', milestones: { builtAt: NOW } }],
-    ['make done never built', 'build-after', { stage: 'done' }],
+    ['make done never proven by stage', 'proven-after', { stage: 'done' }],
   ] as const)('%s + %s holds the waiter and is reported dangling', (_name, until, work) => {
     expect(view(until, workTask(work, { id: 'F2' }))).toEqual({ held: 1, dangling: 1 });
   });

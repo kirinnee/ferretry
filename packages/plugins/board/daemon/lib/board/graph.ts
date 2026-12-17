@@ -18,6 +18,8 @@ import {
   type DependencyUntil,
   type TaskRef,
   workBlockerDone,
+  buildRecorded,
+  specApproved,
   endedUnbuilt,
   isCardBlockEvent,
   isStoredUntil,
@@ -117,7 +119,7 @@ const hasMergedPr = (task: Task): boolean => task.links.prs.some(pr => pr.state 
  * answer for every reader (the dependency walk, the clash queue, the merge gate, the sweep's nudge):
  *
  * - a Work task answers from its Work facts, one event at a time and never one for another: `built` is a recorded build of a
- *   make task, `proven` a recorded proof, `released` a LINKED release, `done` its done stage (a completed act or find-out is
+ *   make task (its `builtAt` milestone, or a stage past it: built, proven, done), `proven` a recorded proof, `released` a LINKED release, `done` its done stage (a completed act or find-out is
  *   done, not built); its display lane never decides, and a task that ended unbuilt never frees anything;
  * - any other task answers from the category of the lane it sits in, as before (it has no spec: it counts as approved once it
  *   has left the backlog);
@@ -135,14 +137,14 @@ export const targetEvents = (
   if (work !== undefined) {
     const finished = !endedUnbuilt(blocker);
     const make = work.kind === 'make';
-    const built = make && finished && work.milestones?.builtAt !== undefined;
+    const built = make && finished && buildRecorded(work);
     return {
-      approved: work.spec?.approved !== undefined,
+      approved: specApproved(work),
       built,
       // Proven is a RECORDED proof only (the proven stage or the provenAt milestone): finishing, built or not, proves nothing.
       proven: finished && (work.stage === 'proven' || work.milestones?.provenAt !== undefined),
       done: finished && work.stage === 'done',
-      released: finished && released && (!make || work.milestones?.builtAt !== undefined),
+      released: finished && released && (!make || built),
       merged,
     };
   }

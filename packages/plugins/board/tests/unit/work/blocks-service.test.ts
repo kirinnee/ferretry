@@ -30,11 +30,39 @@ describe('what happened to a task others wait for', () => {
     expect(targetEvents(workTask({ stage: 'spec', spec }), sets, false).approved).toBe(true);
     expect(targetEvents(workTask({ stage: 'spec' }), sets, false).approved).toBe(false);
     expect(targetEvents(workTask({ stage: 'built', milestones: { builtAt: NOW } }), sets, false).built).toBe(true);
-    expect(targetEvents(workTask({ stage: 'built' }), sets, false).built).toBe(false);
+    expect(targetEvents(workTask({ stage: 'work' }), sets, false).built).toBe(false);
     expect(targetEvents(workTask({ stage: 'proven' }), sets, false).proven).toBe(true);
     expect(targetEvents(workTask({ stage: 'built', milestones: { builtAt: NOW } }), sets, false).proven).toBe(false);
     expect(targetEvents(workTask({ stage: 'done' }), sets, false).done).toBe(true);
     expect(targetEvents(workTask({ stage: 'work' }), sets, false).done).toBe(false);
+  });
+
+  // 3487 round 3: a make task's build is read from its stage as well as its milestone, so the two never disagree.
+  test.each([
+    ['built', { stage: 'built' }, { approved: true, built: true, proven: false, done: false }],
+    ['proven', { stage: 'proven' }, { approved: true, built: true, proven: true, done: false }],
+    ['done', { stage: 'done' }, { approved: true, built: true, proven: false, done: true }],
+    ['work', { stage: 'work' }, { approved: true, built: false, proven: false, done: false }],
+    ['spec', { stage: 'spec' }, { approved: false, built: false, proven: false, done: false }],
+    ['done, built by milestone', { stage: 'done', milestones: { builtAt: NOW } }, { built: true, done: true }],
+    ['parked after a build', { stage: 'parked', milestones: { builtAt: NOW } }, { built: true, done: false }],
+    ['failed, never built', { stage: 'failed' }, { approved: false, built: false, proven: false, done: false }],
+    ['failed after a build', { stage: 'failed', milestones: { builtAt: NOW } }, { built: false, done: false }],
+    ['an act at done', { kind: 'act', stage: 'done' }, { built: false, proven: false, done: true }],
+    ['a find-out at built', { kind: 'find-out', stage: 'built' }, { built: false, proven: false, done: false }],
+  ] as const)('a make task at %s with no other record reads %j', (_name, work, expected) => {
+    expect(targetEvents(workTask(work as never), sets, false)).toMatchObject(expected);
+  });
+
+  test.each([
+    ['built', { stage: 'built' }],
+    ['proven', { stage: 'proven' }],
+    ['done', { stage: 'done' }],
+  ] as const)('released follows a build read from the %s stage, and needs a linked release', (_name, work) => {
+    const task = workTask(work as never);
+    expect(targetEvents(task, sets, false).released).toBe(false);
+    expect(targetEvents(task, sets, true).released).toBe(true);
+    expect(targetEvents(workTask({ stage: 'work' }), sets, true).released).toBe(false);
   });
 
   test('released needs a recorded build AND a release; nothing else about the lane says so', () => {
@@ -73,8 +101,10 @@ describe('dependencies read as block kinds', () => {
 
   test('build-after is the same as shipped, spec-after waits for approval, done-after for done', () => {
     const built = workTask({ stage: 'built', milestones: { builtAt: NOW } }, { id: 'F2' });
+    const inSpec = workTask({ stage: 'spec' }, { id: 'F2' });
     expect(blockedBy(waiter(dep('F2', 'build-after')), index(built), sets)).toEqual([]);
-    expect(blockedBy(waiter(dep('F2', 'spec-after')), index(built), sets)).toEqual([{ id: 'F2' }]);
+    expect(blockedBy(waiter(dep('F2', 'spec-after')), index(inSpec), sets)).toEqual([{ id: 'F2' }]);
+    expect(blockedBy(waiter(dep('F2', 'spec-after')), index(built), sets)).toEqual([]);
     expect(blockedBy(waiter(dep('F2', 'done-after')), index(built), sets)).toEqual([{ id: 'F2' }]);
     expect(blockedBy(waiter(dep('F2', 'done-after')), index(workTask({ stage: 'done' }, { id: 'F2' })), sets)).toEqual(
       [],
@@ -117,6 +147,35 @@ describe('a dangling block', () => {
   test('a block on a finished task is not dangling', () => {
     const task = waiter(dep('F2', 'done-after'));
     expect(danglingBy(task, index(workTask({ stage: 'done' }, { id: 'F2' })), sets)).toEqual([]);
+  });
+
+  // 3487 round 3: a make task at built, proven or done with no milestone frees what waits for its build, and a wait on it
+  // is never dangling (the task is not "done without ever being built").
+  test.each([
+    ['built', 'build-after'],
+    ['proven', 'build-after'],
+    ['done', 'build-after'],
+    ['built', 'shipped'],
+    ['proven', 'shipped'],
+    ['done', 'shipped'],
+    ['proven', 'proven-after'],
+    ['work', 'spec-after'],
+    ['done', 'spec-after'],
+  ])('a make task at stage %s with no milestone frees a %s wait and it is not dangling', (stage, until) => {
+    const blocker = workTask({ stage } as never, { id: 'F2' });
+    const task = waiter(dep('F2', until));
+    expect(blockedBy(task, index(blocker), sets)).toEqual([]);
+    expect(danglingBy(task, index(blocker), sets)).toEqual([]);
+  });
+
+  test('a released wait on a make task at done waits for a linked release, then is freed, and is never dangling', () => {
+    const blocker = workTask({ stage: 'done' }, { id: 'F2' });
+    for (const until of ['released', 'release-after']) {
+      const task = waiter(dep('F2', until));
+      expect(blockedBy(task, index(blocker), sets)).toEqual([{ id: 'F2' }]);
+      const shipped = workTask({ stage: 'done' }, { id: 'F2', links: { ...blocker.links, prs: [releasedPr()] } });
+      expect(blockedBy(task, index(shipped), sets)).toEqual([]);
+    }
   });
 
   test('the view wears the badge', () => {
@@ -281,6 +340,10 @@ describe('the actions', () => {
     expect(() => run(boardTask({ id: 'F1' }), { action: 'depend', task: { id: 'F2' } }, [f2Waits])).toThrow('cycle');
   });
 });
+
+function releasedPr(): Task['links']['prs'][number] {
+  return { ...mergedPr(), releasedIn: { version: '1.0.0', tag: 'v1.0.0', at: NOW } };
+}
 
 function mergedPr(): Task['links']['prs'][number] {
   return {

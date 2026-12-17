@@ -222,8 +222,9 @@ describe('planClashes and a Work task', () => {
     should(waits(other({ stage: 'parked', resumeTo: 'built', milestones: BUILT }, 'F3'))).eql([]);
   });
 
-  it('should queue behind a make task shown as Built that nothing built', () => {
-    should(waits(other({ stage: 'built' }, 'F2'))).eql(['F2']);
+  it('should not queue behind a make task at the built stage (the stage says it was built), and queue behind one still working', () => {
+    should(waits(other({ stage: 'built' }, 'F2'))).eql([]);
+    should(waits(other({ stage: 'work' }, 'F3'))).eql(['F3']);
   });
 
   it.each(['failed', 'dropped', 'superseded'] as const)(

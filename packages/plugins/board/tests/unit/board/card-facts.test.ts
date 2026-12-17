@@ -192,6 +192,36 @@ describe('a card’s facts', () => {
     should(factsFromHistory([created, undepended, { ...undepended, seq: 6 }]).released).eql([{ id: 'F2' }]);
   });
 
+  it('should treat a typed unblock of a wait on a task as a wait taken out on purpose, and one on the world as nothing', () => {
+    const depended: TaskEvent = {
+      seq: 2,
+      at: T2,
+      actor: daemon,
+      type: 'depended',
+      task: { id: 'F2' },
+      until: 'shipped',
+    };
+    const unblocked = (extra: Partial<Extract<TaskEvent, { type: 'unblocked' }>>): TaskEvent => ({
+      seq: 5,
+      at: T3,
+      actor: lead,
+      type: 'unblocked',
+      kind: 'release-after',
+      reason: null,
+      ...extra,
+    });
+
+    const freed = factsFromHistory([created, depended, unblocked({ on: { id: 'F2' } })]);
+    should(freed.released).eql([{ id: 'F2' }]);
+    should(freed.claimWaits).eql([]);
+    should(factsFromHistory([created, unblocked({ on: { id: 'F2' } }), unblocked({ on: { id: 'F2' } })]).released).eql([
+      { id: 'F2' },
+    ]);
+    const world = factsFromHistory([created, depended, unblocked({})]);
+    should(world.released).eql([]);
+    should(world.claimWaits).eql([{ id: 'F2' }]);
+  });
+
   it('should leave the facts alone for an event that sets none', () => {
     const note: TaskEvent = { seq: 2, at: T2, actor: lead, type: 'note', text: 'hi' };
     const facts = factsFromHistory([created]);

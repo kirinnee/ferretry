@@ -100,6 +100,23 @@ export const workLaneOf = (stage: CardStage, facts: LaneFacts): WorkLaneId => {
 /** The stages that end a task WITHOUT it having shipped: whatever waits on it is never freed by it. */
 export const UNBUILT_ENDS: ReadonlySet<CardStage> = new Set<CardStage>(['failed', 'dropped', 'superseded']);
 
+/** The stages a make task only reaches once it was built: a make task at one of them is built, whatever its milestones say. */
+const BUILT_STAGES: ReadonlySet<CardStage> = new Set<CardStage>(['built', 'proven', 'done']);
+
+/** The stages a task only reaches once its spec was approved (by the owner, or by the lead for a child): approved, whatever the spec record says. */
+const APPROVED_STAGES: ReadonlySet<CardStage> = new Set<CardStage>(['plans', 'work', 'built', 'proven', 'done']);
+
+/** Whether a task's spec is approved: the approval on its spec, or a stage it only reaches after one. */
+export const specApproved = (work: WorkBlock): boolean =>
+  work.spec?.approved !== undefined || APPROVED_STAGES.has(work.stage);
+
+/**
+ * Whether a make task's build is recorded: its `builtAt` milestone, or a stage it only reaches after a build (built, proven,
+ * done). ONE reading for every event built from it (`shipped`, `released`), so the stage and the milestone never disagree.
+ */
+export const buildRecorded = (work: WorkBlock): boolean =>
+  work.milestones?.builtAt !== undefined || BUILT_STAGES.has(work.stage);
+
 /** Whether a task ended without shipping: a Work task whose stage is failed, dropped or superseded. */
 export const endedUnbuilt = (task: { readonly work?: WorkBlock | undefined }): boolean =>
   task.work !== undefined && UNBUILT_ENDS.has(task.work.stage);
@@ -108,7 +125,7 @@ export const endedUnbuilt = (task: { readonly work?: WorkBlock | undefined }): b
  * Whether a Work task no longer holds back what waits on it, decided from its WORK FACTS and never from its display lane
  * (the lane is a view: Built and Proving are shown for a built task whether or not anything shipped).
  *
- * - **make**: `shipped` = a build was recorded (`milestones.builtAt`) and the task did not end unbuilt (failed, dropped or
+ * - **make**: `shipped` = a build was recorded (`milestones.builtAt`, or a stage past it: built, proven, done) and the task did not end unbuilt (failed, dropped or
  *   superseded: it will never ship). A task parked after it was built stays shipped. `released` = shipped AND a linked
  *   release is recorded (`released`, the caller's answer from the task's PRs): nothing about the lane says a release happened.
  * - **find-out, act, watch**: nothing is built or released; both are satisfied exactly when the stage is `done`.
@@ -124,7 +141,7 @@ export const workBlockerDone = (
   const work = task.work;
   if (work === undefined) return undefined;
   if (work.kind !== 'make') return work.stage === 'done';
-  const shipped = work.milestones?.builtAt !== undefined && !endedUnbuilt(task);
+  const shipped = buildRecorded(work) && !endedUnbuilt(task);
   return until === 'shipped' ? shipped : shipped && released;
 };
 

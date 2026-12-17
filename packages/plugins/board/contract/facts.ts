@@ -10,7 +10,7 @@
  * | `sentBackAt`       | reopened, a backward move not made by the daemon | the card body                        |
  * | `unfiledOnPurpose` | refiled to Unfiled by a person or a ferret       | the card body                        |
  * | `claims`           | file-claimed (cleared by file-released)          | `card_links` `file` rows, `state_at` |
- * | `released`         | undepended (a wait taken out on purpose)         | `card_links` `undepended` rows       |
+ * | `released`         | undepended, unblocked on a task (taken out on purpose) | `card_links` `undepended` rows       |
  * | `claimWaits`       | depended by the daemon with no override          | `card_links` `depends` rows, `state` |
  *
  * Pure: no clock, no database. A leaf beside the schemas, so the store, the actions and the test builders share one fold.
@@ -104,6 +104,17 @@ export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
         released: withRef(facts.released, event.task),
         claimWaits: without(facts.claimWaits, event.task),
       };
+    case 'unblocked':
+      // A typed unblock that frees a wait ON A TASK is a wait taken out on purpose, exactly as `undepend` is: the merge gate
+      // derives its clash waits from live claims and waives only what this fact names, so the two must agree. One on the world
+      // (no `on`) changes nothing here.
+      return event.on === undefined
+        ? facts
+        : {
+            ...facts,
+            released: withRef(facts.released, event.on),
+            claimWaits: without(facts.claimWaits, event.on),
+          };
     default:
       return facts;
   }

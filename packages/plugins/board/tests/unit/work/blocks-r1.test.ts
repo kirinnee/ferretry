@@ -149,7 +149,10 @@ describe('a freed block is read from its real event', () => {
     expect(held('proven-after', built)).toBe(1);
     expect(held('release-after', built)).toBe(1);
     expect(targetEvents(built, sets, true).released).toBe(true);
-    expect(targetEvents(workTask({ stage: 'done' }, { id: 'F2' }), sets, true).released).toBe(false);
+    // a make task at done IS built (its stage says so), so a linked release frees it; with no release, nothing does
+    expect(targetEvents(workTask({ stage: 'done' }, { id: 'F2' }), sets, true).released).toBe(true);
+    expect(targetEvents(workTask({ stage: 'done' }, { id: 'F2' }), sets, false).released).toBe(false);
+    expect(targetEvents(workTask({ stage: 'work' }, { id: 'F2' }), sets, true).released).toBe(false);
     expect(targetEvents(workTask({ stage: 'proven', milestones: { builtAt: NOW } }), sets, false).proven).toBe(true);
   });
 });

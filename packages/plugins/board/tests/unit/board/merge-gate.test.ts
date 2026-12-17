@@ -55,7 +55,13 @@ describe('mergeGateOf', () => {
       block: { stage: 'built', milestones: { builtAt: NOW } },
       waits: 0,
     },
-    { name: 'a make task shown as Built that nothing built', block: { stage: 'built' }, waits: 1 },
+    {
+      name: 'a make task at the built stage with no milestone (the stage says it was built)',
+      block: { stage: 'built' },
+      waits: 0,
+    },
+    { name: 'a make task at the done stage with no milestone', block: { stage: 'done' }, waits: 0 },
+    { name: 'a make task still working', block: { stage: 'work' }, waits: 1 },
     { name: 'a find-out that is done', block: { kind: 'find-out', stage: 'done' }, waits: 0 },
     { name: 'a find-out still working', block: { kind: 'find-out', stage: 'work' }, waits: 1 },
   ] as const)('should read the wait on $name from its Work facts', ({ block, waits }) => {
@@ -373,8 +379,8 @@ describe('mergeGateOf', () => {
       },
     );
 
-    it('should still hold a PR on a Work task that is working or shown as built with no build', () => {
-      for (const stage of ['work', 'built'] as const) {
+    it('should still hold a PR on a Work task that is still working', () => {
+      for (const stage of ['work'] as const) {
         const tasks = [
           claiming('F2', [['x.ts', 1]], { work: workBlock({ stage }), ...linking(prLink(42)) }),
           claiming('F3', [['x.ts', 2]], linking(prLink(43))),
