@@ -27,6 +27,7 @@ import {
   type RunnerHeldAt,
   type RunnerLook,
   type RunnerPaneObservation,
+  type RunnerReplyPane,
   type RunnerRequestAnswer,
   type RunnerRequestOutcome,
   type TranscriptReader,
@@ -403,6 +404,15 @@ export async function openHarness(
         return await written(async () => await paste(handle, text, ferret));
       },
     } satisfies HarnessForm,
+    replyPane: async (): Promise<Result<RunnerReplyPane, HarnessRefusal>> => {
+      const found = pane();
+      if (!found.ok) return found;
+      const { handle, runner } = found.value;
+      const capture = runner.replyPane?.bind(runner);
+      if (capture === undefined) return err({ refused: 'plugin_unavailable' });
+      const seen = await capture(handle, ferret).catch(() => undefined);
+      return seen === undefined ? err({ refused: 'no_pane' }) : ok(seen);
+    },
     // Bound to the ferret this seam was opened for: there is no target to name, so it cannot read another ferret's.
     transcript: {
       read: async (after, limit) => await reader().read(ferret, after, limit),

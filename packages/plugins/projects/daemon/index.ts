@@ -25,7 +25,7 @@ import type { ScanDeps } from './features/repos/scan.ts';
 import type { ProjectFolders } from './lib/ports.ts';
 import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
-import { listRoute, registerRoute, renameRoute } from './lib/routes.ts';
+import { folderRoute, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
 
@@ -61,6 +61,11 @@ export const implementProjects = (
         },
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
+        // A moved project: the held index points at the old folder, and the folder a suggestion names is registered (or not) now.
+        moved: id => {
+          files.refresh.registered(id);
+          kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
+        },
       });
       // A project's settings file moved (an edit, a removal): a copy of it follows. A file that goes with its project says so once, by `projects.removed`.
       kernel.config.watch(PROJECT_SETTINGS_CONFIG, () => {
@@ -96,6 +101,7 @@ export const implementProjects = (
           }),
           'GET /v1/projects/jobs/:id': jobRoute(jobs),
           'PATCH /v1/projects/:id': renameRoute(registry),
+          'GET /v1/projects/:id/folder': folderRoute(registry, machine),
           'GET /v1/projects/:id/removal': removalPreviewRoute(removal),
           'DELETE /v1/projects/:id': removeRoute(removal, {
             record: () => {
