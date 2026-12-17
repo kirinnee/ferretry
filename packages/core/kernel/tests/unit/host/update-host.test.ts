@@ -308,3 +308,49 @@ describe('XX kernel.updateHost launch -> report round trip', () => {
     }
   });
 });
+
+describe('XX kernel.updateHost: the restart launch', () => {
+  test("starts the client's own `daemon restart` beside the daemon, detached, in the plugin's log, with the home pinned", async () => {
+    const root = await mkdtemp(`${tmpdir()}/update-restart-`);
+    roots.push(root);
+    const launched: { argv: readonly string[]; logFile: string; environment: Record<string, string | undefined> }[] =
+      [];
+    const port = updateHostFor({
+      home: root,
+      binary: 'fy',
+      release: '5.0.0',
+      process: facts,
+      environment: { PATH: '/bin' },
+      spawn: (argv, options) => launched.push({ argv, ...options }),
+    })('updates', files);
+    expect(await port.launchRestart()).toEqual({ kind: 'started' });
+    expect(launched).toEqual([
+      {
+        argv: ['/home/owner/.nix-profile/bin/fy', 'daemon', 'restart'],
+        logFile: `${state.pluginStateRoot(root, 'updates')}/update.log`,
+        environment: { PATH: '/bin', FY_HOME: root },
+      },
+    ]);
+  });
+
+  test('a spawn that fails, an error that is not an Error, or a plugin without the permission launches nothing and says so', async () => {
+    const root = await mkdtemp(`${tmpdir()}/update-restart-`);
+    roots.push(root);
+    const make = (spawn: () => void) =>
+      updateHostFor({ home: root, binary: 'fy', release: '5.0.0', process: facts, spawn })('updates', files);
+    expect(
+      await make(() => {
+        throw new Error('ENOENT: no fy');
+      }).launchRestart(),
+    ).toEqual({ kind: 'failed', reason: 'ENOENT: no fy' });
+    expect(
+      await make(() => {
+        throw 'plain';
+      }).launchRestart(),
+    ).toEqual({ kind: 'failed', reason: 'plain' });
+    expect(await undeclaredUpdateHost('other', '5.0.0').launchRestart()).toEqual({
+      kind: 'failed',
+      reason: 'other did not declare permissions.updateHost.',
+    });
+  });
+});

@@ -19,6 +19,19 @@ Enter and repainted about every 0.55 s; Codex painted at 0.32 s and repainted ab
 the reply only at ~15 s. Running either harness in a structured streaming mode was rejected: it gives up the interactive
 pane, approvals and the queue.
 
+A pane draft is a masked capture of the ferret's pane (`Runner.replyPane`: the screen and at most 400 lines of scrollback,
+held 150 ms so any number of readers cost one capture), read by the harness's own pure parser: the last assistant block after
+the last user prompt, never a tool call, with the TUI's hard wraps re-joined where it had to wrap. Anything that is not the
+assistant's words is skipped: Claude's tool headings (also wrapped ones and a collapsed or live group's
+`(ctrl+o to expand)` row) and status rows; Codex's work cells (a `└` or `│` row, a diff row, an `(+N -M)` edit heading),
+an approval overlay (`Would you like to …`, or a choice open in the composer) and the `Worked for` row that ends a turn,
+indented or ruled. It is offered only while the turn runs. It is `covered`, and so not offered, once the transcript's newest
+assistant text opens with the draft's first 60 letters and digits (a draft shorter than 60 is covered only when it equals
+that whole text, so a new short block that merely starts like the landed one is still drafted). Its id is the turn's start
+plus how many assistant messages the transcript already holds, so the next block is a new draft. When the turn is not
+known (no proved transcript, or its start is outside the tail read) there is no id and no way to tell a landed block from a
+new one, so **no draft is offered** and the reply lands as it did before.
+
 A pane draft is the TUI's rendering, not the model's markdown: hard wraps are re-joined and formatting marks may be gone.
 It is only ever shown until the real message replaces it.
 
@@ -85,7 +98,7 @@ reads it, so a reader that joins mid-draft never needs a `from: 0` of its own.
 
 The draft is drawn as the last assistant message until the transcript holds a message that **covers** it: an assistant
 message after the turn's last user message whose text, reduced to lowercase letters and digits, starts with the draft's
-first 60 such characters. The draft goes in the same render the real message appears, so there is no duplicate, no
+first 60 such characters (a draft with fewer than 60 is covered only by a message that reduces to exactly the same text). The draft goes in the same render the real message appears, so there is no duplicate, no
 flicker and nothing lost. A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
 next user message appears.
 
@@ -100,6 +113,8 @@ While the chat is open, the phone path above speaks the draft.
 
 ## Status
 
-Built: the wire contract and the `Harness.replyDraft` member, and the ACP drafts (`AcpApi.draft`, served by the Ferretry
-harness and dsh; Antigravity and Kiro only for a ferret created with `acp: true`). In flight under &F10067: the daemon's `draft` frames, the
-Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
+Built: the wire contract and the `Harness.replyDraft` member, the ACP drafts (`AcpApi.draft`, served by the Ferretry
+harness and dsh; Antigravity and Kiro only for a ferret created with `acp: true`), and the pane drafts for Claude Code and
+Codex (the runner's `replyPane` capture, one pure parser per harness, `replyDraft` in both harnesses). In flight under
+&F10067: the daemon's `draft` frames, the Copilot source, the chat's draft row and Voice's `speechId`. Each piece corrects
+this line when it lands.
