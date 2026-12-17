@@ -29,7 +29,8 @@
     "react-dom": "^19.0.0",
     "lucide-react": "^0.468.0",
     "@ferretry/app": "workspace:*",
-    "@ferretry/plugin-conversation": "workspace:*"
+    "@ferretry/plugin-conversation": "workspace:*",
+    "@ferretry/plugin-usage": "workspace:*"
   },
   "sideEffects": false,
   "devDependencies": {

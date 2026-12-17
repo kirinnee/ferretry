@@ -1,0 +1,83 @@
+/**
+ * The planner's ports, made from what the board world and the kernel hold (Work wiring E5). One place knows which store call,
+ * which ferrets call and which Usage call answers each question the planner asks, so the planner itself imports none of them.
+ */
+import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { KernelPorts } from '@ferretry/kernel/contract';
+import { ProjectIdSchema, type ProjectsApi } from '@ferretry/plugin-projects/contract';
+import type { UsageApi } from '@ferretry/plugin-usage/contract';
+import { BoardChanged, type BoardConfig, DEFAULT_WORK_CONFIG, type RoundRolesSource } from '../contract/index.ts';
+import { UsageSpend } from './adapters/usage-spend.ts';
+import type { BoardService, BoardStore, TaskObligations } from './lib/board/index.ts';
+import { openWorking } from './lib/board/working-index.ts';
+import { BoardIndex } from './lib/board/graph.ts';
+import { WorkPlanner } from './lib/work/planner.ts';
+
+export interface WorkPlannerNeeds {
+  readonly kernel: KernelPorts;
+  readonly store: BoardStore;
+  readonly service: Pick<BoardService, 'laneSetsFor'>;
+  readonly obligations: Pick<TaskObligations, 'openAll'>;
+  readonly ferrets: Pick<FerretsApi, 'list'>;
+  readonly machineId: () => string | undefined;
+  readonly config: () => BoardConfig | undefined;
+  readonly usage: () => Pick<UsageApi, 'insights'> | undefined;
+  readonly projects: () => Pick<ProjectsApi, 'find'> | undefined;
+  /** Who says how many ferrets each task's rounds run (the round runner, once it exists), asked afresh each time. */
+  readonly roundRoles: () => readonly RoundRolesSource[];
+  /** The IANA zone the owner's spend day is read in. */
+  readonly zone: string;
+}
+
+export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanner => {
+  const { kernel } = needs;
+  const diagnostics = { warn: (message: string): void => kernel.log.warn(message) };
+  return new WorkPlanner({
+    board: async () => {
+      const snapshot = await openWorking(needs.store);
+      return { tasks: snapshot.cards, index: new BoardIndex(snapshot.cards, needs.machineId() ?? '') };
+    },
+    laneSets: async projects => await needs.service.laneSetsFor(projects),
+    live: async () => new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
+    roles: async () => {
+      const roles = new Map<string, number>();
+      for (const source of needs.roundRoles()) {
+        try {
+          for (const [task, count] of await source.liveRoles()) roles.set(task, (roles.get(task) ?? 0) + count);
+        } catch (error) {
+          diagnostics.warn(`a round-roles source failed: ${String(error instanceof Error ? error.message : error)}`);
+        }
+      }
+      return roles;
+    },
+    asks: async () => {
+      const open = await needs.obligations.openAll();
+      return new Map(
+        [...open].flatMap(([task, entries]) => {
+          const first = entries[0];
+          return first === undefined ? [] : [[task, `${first.ferret}/${first.ask}`] as const];
+        }),
+      );
+    },
+    spent: async scopes => {
+      const usage = needs.usage();
+      if (usage === undefined) throw new Error('Usage is off, so what was spent today is unknown');
+      return await new UsageSpend({
+        usage,
+        folderOf: async project => {
+          const id = ProjectIdSchema.safeParse(project);
+          return id.success ? (await needs.projects()?.find(id.data))?.path : undefined;
+        },
+        nowMs: () => kernel.clock.nowMs(),
+        zone: needs.zone,
+      }).spent(scopes);
+    },
+    work: () => needs.config()?.work ?? DEFAULT_WORK_CONFIG,
+    write: async (id, decide) => await needs.store.write(id, decide),
+    now: () => kernel.clock.now() as string,
+    changed: tasks => {
+      for (const task of tasks) kernel.events.publish(BoardChanged, { projectId: task.projectId, taskIds: [task.id] });
+    },
+    diagnostics,
+  });
+};

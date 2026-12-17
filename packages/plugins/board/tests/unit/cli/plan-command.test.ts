@@ -1,0 +1,77 @@
+import { describe, expect, test } from 'bun:test';
+import { boardPlan, planLines } from '../../../cli/lib/plan-command.ts';
+import type { WorkPlanReport } from '../../../contract/index.ts';
+
+const report = (over: Partial<WorkPlanReport> = {}): WorkPlanReport => ({
+  at: '2026-12-17T10:00:00.000Z',
+  plan: { assign: [], stalled: [], failed: [], preempt: [] },
+  failed: [],
+  stalled: [],
+  resumed: [],
+  refused: [],
+  ...over,
+});
+
+describe('fy board plan', () => {
+  test('says there is nothing to do when the plan is empty', () => {
+    expect(planLines(report())).toEqual(['nothing to start, nothing waiting']);
+  });
+
+  test('names what would start, what would pause, what waits and what failed, as references', () => {
+    const lines = planLines(
+      report({
+        plan: {
+          assign: [{ card: 'F1', to: 'helper' }],
+          preempt: [{ pause: 'F2', for: 'F3' }],
+          stalled: [{ card: 'F4', code: 'spend', why: 'spend limit: $5.50 of $5.00 today' }],
+          failed: [{ card: 'F5', why: 'deadline passed' }],
+        },
+      }),
+    );
+    expect(lines).toEqual([
+      'would start &F1 with a helper',
+      'would pause &F2 for &F3',
+      '&F4 waits: spend limit: $5.50 of $5.00 today',
+      '&F5 failed: deadline passed',
+    ]);
+  });
+
+  test('says when today’s spend could not be read', () => {
+    expect(planLines(report({ spendUnread: true }))).toEqual([
+      "today's spend could not be read: the plan has no spend limit applied",
+      'nothing to start, nothing waiting',
+    ]);
+  });
+
+  test('says why there is no plan', () => {
+    expect(planLines(report({ plan: null, problem: 'duplicate task id F1' }))).toEqual([
+      'no plan: duplicate task id F1',
+    ]);
+    expect(planLines(report({ plan: null }))).toEqual(['no plan: the board could not be read']);
+  });
+
+  test('reads the route, parses it, and prints the lines or the JSON', async () => {
+    const calls: string[] = [];
+    const client = {
+      call: async (route: string) => {
+        calls.push(route);
+        return report({ plan: { assign: [{ card: 'F1', to: 'lead' }], stalled: [], failed: [], preempt: [] } });
+      },
+    };
+    const out: string[] = [];
+    const output = { success: (m: string) => out.push(m), diagnostic: (m: string) => out.push(`! ${m}`) };
+    await boardPlan(client as never, output, { json: false });
+    expect(out).toEqual(['would start &F1 with a lead']);
+    out.length = 0;
+    await boardPlan(client as never, output, { json: true });
+    expect(JSON.parse(out[0] ?? '')).toMatchObject({ plan: { assign: [{ card: 'F1', to: 'lead' }] } });
+    expect(calls).toEqual(['GET /v1/board/work/plan', 'GET /v1/board/work/plan']);
+  });
+
+  test('refuses an answer that is not a plan', async () => {
+    const client = { call: async () => ({ plan: 'nope' }) };
+    await expect(
+      boardPlan(client as never, { success: () => undefined, diagnostic: () => undefined }, { json: false }),
+    ).rejects.toThrow();
+  });
+});

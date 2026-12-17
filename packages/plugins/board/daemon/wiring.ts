@@ -140,11 +140,14 @@ export interface BoardWiringNeeds {
   readonly product: string;
   readonly version: string;
   readonly defs: BoardDefs;
+  /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
+  readonly onChanged?: () => void;
 }
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
   readonly service: BoardService;
+  readonly store: import('./lib/board/index.ts').BoardStore;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -331,6 +334,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
         kernel.events.publish(BoardChanged, event);
+        needs.onChanged?.();
       },
     },
     clock,
@@ -784,6 +788,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   return {
     service,
+    store,
     find,
     counts,
     workSource: new BoardWorkSource(service),

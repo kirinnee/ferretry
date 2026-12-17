@@ -10,13 +10,16 @@
  * - LEAF cards go to helpers, parents stay with the lead. A ferret never picks its own card; the plan does.
  * - CAPACITY counts FERRETS per TREE (the card's topic, else the top of its tree), per project and for the machine,
  *   plus an optional USD per day. usage(tree) = max(L, H + W): L is 1 when the tree's lead runs (working or
- *   waiting), H the helpers running in the tree, W is 1 when the lead is WORKING. A lead is WAITING only when every
+ *   waiting), H the FERRETS the tree's helpers run (a helper task in a round counts its builder or fixer and its reviewers: `RunningEntry.ferrets`, at least 1), W is 1 when the lead is WORKING. A lead is WAITING only when every
  *   parent it holds has a descendant IN FLIGHT (a running helper, or ready or stalled with no open block); a
  *   failed, parked, new, spec, blocked, built or proving child is held by nobody, so it is not waited on. A waiting
  *   lead lends its one slot to the FIRST helper of its own tree, never across trees (otherwise a tree would starve
  *   its own helpers: under cap 1 the lead would hold the only slot and its leaf could never run). Starting a new
  *   lead (its tree has none running) always needs one free slot; a helper needs one only if it raises its tree's
  *   usage. Totals are the sum over trees. A project with no capacity entry has none: its cards stall, never run.
+ * - SPEND is optional. A scope (a project, the machine) with no `usdPerDay` has no limit and never stalls a card for
+ *   money. Over a set limit the card STALLS with "spend limit: $X of $Y today"; when both scopes are over, the TIGHTER
+ *   limit (the lower `usdPerDay`) is the one named.
  * - OVER CAPACITY is STALLED, not failed: waiting is not a fault. Only a passed DEADLINE fails a card, while it
  *   is ready, stalled or running; a card blocked on something else is the blocker's problem, not a failure.
  * - A failed running card still holds its slot in this plan: it is a ferret that has not stopped yet. The next
@@ -35,8 +38,11 @@ export interface Assignment {
   readonly card: CardId;
   readonly to: 'helper' | 'lead';
 }
+/** Why a card waits, as a code a caller can switch on (the sentence in `why` is for people, never matched). */
+type StalledCode = 'capacity' | 'spend' | 'no-capacity';
 export interface Stalled {
   readonly card: CardId;
+  readonly code: StalledCode;
   readonly why: string;
 }
 export interface Failed {
@@ -62,6 +68,8 @@ const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 interface Held {
   readonly card: SchedulerCard;
   readonly as: 'helper' | 'lead';
+  /** The ferrets this card holds: a helper's `RunningEntry.ferrets`; 1 for a lead and for a card this plan assigns. */
+  readonly ferrets: number;
 }
 
 /** What a plan reads about the card tree, built once. */
@@ -149,7 +157,7 @@ function usageIn(scope: string | null, held: readonly Held[], paused: ReadonlySe
     const key = treeKeyOf(entry.card, at.tree);
     const found = trees.get(key) ?? { leads: [], helpers: 0 };
     if (entry.as === 'lead') found.leads.push(entry.card);
-    else found.helpers += 1;
+    else found.helpers += entry.ferrets;
     trees.set(key, found);
   }
   let total = 0;
@@ -185,14 +193,14 @@ interface Situation extends UsageContext {
  * Why `card` cannot start under `now`, or `null` when it fits. The first reason that applies. A card takes a new
  * slot only when its ferret is not already counted (a lead already running the topic needs none).
  */
-function whyNotFit(card: SchedulerCard, as: Held['as'], at: Situation): string | null {
+function whyNotFit(card: SchedulerCard, as: Held['as'], at: Situation): Unfit | null {
   const { input } = at;
   const project: Capacity | undefined = Object.hasOwn(input.projects, card.project)
     ? input.projects[card.project]
     : undefined;
-  if (project === undefined) return `no capacity is set for project ${card.project}`;
+  if (project === undefined) return { code: 'no-capacity', why: `no capacity is set for project ${card.project}` };
   const key = treeKeyOf(card, at.tree);
-  const held = [...at.held, { card, as }];
+  const held = [...at.held, { card, as, ferrets: 1 }];
   // A card needs a slot only if it RAISES its tree's usage; a new lead (its tree has no lead running) always needs
   // one free slot. A scope that may run nothing (max 0) stalls everything.
   for (const [scope, max, label] of [
@@ -204,24 +212,45 @@ function whyNotFit(card: SchedulerCard, as: Held['as'], at: Situation): string |
     const startsLead = as === 'lead' && !before.leadTrees.has(key);
     const needsSlot = startsLead || after.total > before.total;
     const wanted = Math.max(after.total, before.total + (startsLead ? 1 : 0));
-    if (max === 0 || (needsSlot && wanted > max)) return `${label} is at capacity (${before.total} of ${max} running)`;
+    if (max === 0 || (needsSlot && wanted > max))
+      return { code: 'capacity', why: `${label} is at capacity (${before.total} of ${max} running)` };
   }
+  return overSpend(card, project, input.machine, at.reserved);
+}
+
+/** What a card cannot start for: the code a caller switches on and the sentence a person reads. */
+interface Unfit {
+  readonly code: StalledCode;
+  readonly why: string;
+}
+
+const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
+
+/**
+ * The spend limit `card` would pass, or `null`. A scope with no `usdPerDay` has no limit (never a default number). Of the
+ * scopes that would be passed, the tighter (lower) limit is named. The sentence is "spend limit: $X of $Y today", X being
+ * what the day would hold once this card's cost is in.
+ */
+function overSpend(card: SchedulerCard, project: Capacity, machine: Capacity, reserved: Reserved): Unfit | null {
   const cost = card.costUsd ?? 0;
-  for (const [scope, capacity, label] of [
-    [card.project, project, 'project'],
-    [null, input.machine, 'machine'],
-  ] as const) {
-    if (capacity.usdPerDay === undefined) continue;
-    const spent = (capacity.spentUsdToday ?? 0) + (at.reserved.get(scope) ?? 0);
-    if (spent + cost > capacity.usdPerDay) {
-      return `${label} daily budget would be passed ($${spent + cost} of $${capacity.usdPerDay})`;
-    }
-  }
-  return null;
+  const passed = [
+    { scope: card.project, capacity: project },
+    { scope: null, capacity: machine },
+  ]
+    .flatMap(({ scope, capacity }) => {
+      if (capacity.usdPerDay === undefined) return [];
+      const would = (capacity.spentUsdToday ?? 0) + (reserved.get(scope) ?? 0) + cost;
+      return would > capacity.usdPerDay ? [{ would, limit: capacity.usdPerDay }] : [];
+    })
+    .sort((a, b) => a.limit - b.limit);
+  const tightest = passed[0];
+  return tightest === undefined
+    ? null
+    : { code: 'spend', why: `spend limit: ${dollars(tightest.would)} of ${dollars(tightest.limit)} today` };
 }
 
 /** Whether the only thing missing is a free slot, i.e. pausing a running card would let `card` start. */
-const isSlotShortage = (why: string): boolean => why.includes('at capacity');
+const isSlotShortage = (unfit: Unfit): boolean => unfit.code === 'capacity';
 
 /**
  * The running card an emergency may pause, or `null`. It must not itself be an emergency, must not be above the
@@ -281,7 +310,9 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   // total over its declared type, so a hand-built input degrades to "that ferret is unknown" and never throws.
   const held: Held[] = input.running.flatMap(entry => {
     const card = index.get(entry.card);
-    return card === undefined ? [] : [{ card, as: entry.as }];
+    return card === undefined
+      ? []
+      : [{ card, as: entry.as, ferrets: entry.as === 'helper' ? (entry.ferrets ?? 1) : 1 }];
   });
   const reserved = new Map<string | null, number>();
 
@@ -292,23 +323,23 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   for (const card of candidates) {
     const as: Held['as'] = card.leaf ? 'helper' : 'lead';
     const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds });
-    let why = whyNotFit(card, as, at());
-    if (why !== null && isSlotShortage(why) && priorityOf(card) === 'emergency') {
+    let unfit = whyNotFit(card, as, at());
+    if (unfit !== null && isSlotShortage(unfit) && priorityOf(card) === 'emergency') {
       const victim = victimFor(card, as, at());
       if (victim !== null) {
         // `victimFor` chose it by trial: with it paused, `whyNotFit` already returned null on this very state, so
         // there is no "pausing did not help" case to undo.
         paused.add(victim.id);
         preempt.push({ pause: victim.id, for: card.id });
-        why = null;
+        unfit = null;
       }
     }
-    if (why === null) {
-      held.push({ card, as });
+    if (unfit === null) {
+      held.push({ card, as, ferrets: 1 });
       for (const scope of [card.project, null]) reserved.set(scope, (reserved.get(scope) ?? 0) + (card.costUsd ?? 0));
       assign.push({ card: card.id, to: as });
     } else {
-      stalled.push({ card: card.id, why });
+      stalled.push({ card: card.id, code: unfit.code, why: unfit.why });
     }
   }
 

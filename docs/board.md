@@ -1569,6 +1569,56 @@ its Work facts, any other from the category of its lane). A task with an open bl
   as `fy task depend <id> <task> --until <k>`; without it, a block on the world), `fy task unblock <id> --kind <k> [--on <task>]`.
   One open block of a kind per task on the world. With no `--kind` the old external wait is untouched.
 
+## The scheduler: who would run, who waits (Work wiring E5)
+
+The board looks at its Work tasks every 30 seconds, and at once on any board write or ferret start or stop, and asks the
+scheduler who could run. **This build starts nothing.** The plan is written down and shown (`fy board plan`,
+`GET /v1/board/work/plan`), so it can be watched on a real board before a ferret is ever started from it (that is the next Work
+piece). Two things ARE written onto the tasks, both only by this job:
+
+- **`failed`** when a deadline has passed, on a task that is ready, stalled or running. A note says `failed: deadline passed (it was due
+<time>)`. Only the scheduler writes `failed`; the stage route refuses it, so one reader of the clock judges a deadline.
+- **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
+  why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
+  it fits again, or is blocked or late (a stalled task is never held by anything but a slot). Waiting is not a fault.
+
+Both are idempotent: a second tick over the same board writes nothing, and a reason is a note written when the wait began, not on every
+tick. A task with no triage record has no moves to read, so it is not written (the report names it). A task with no `work` block (an
+unmarked legacy task) is not in the plan.
+
+**What a task is to the scheduler** (`daemon/lib/work/to-scheduler.ts`, one pure mapping): its state is derived from its stage and is
+never `blocked` (the blocks themselves decide, so a stored flag cannot drift); an emergency flag on a finished task counts for nothing;
+a decision block waits on its ask (`ask:<ferret>/<id>`), so one question that gates several tasks is one decision; its topic is the one
+stored on the top task; its project has a capacity of its own or the default.
+
+**Capacity counts every ferret.** `usage(tree) = max(L, H + W)`: L is 1 when the tree's lead runs, H the **ferrets** its helpers run, W is 1 when
+the lead is working. A running task carries a weight `ferrets` (an integer of at least 1, 1 when absent): a make task in a round weighs
+its builder or fixer and its reviewers, read from a source the round runner will hand the planner (Board never imports Loops; until the runner exists
+every task weighs 1). A lead is one ferret whatever it holds. Loops' own `concurrentRuns` stays an extra ceiling.
+
+```yaml
+# config/board.yaml
+work:
+  capacity:
+    machine: { maxRunning: 12 } # usdPerDay: optional
+    defaultProject: { maxRunning: 6 } # every project without an entry holds this
+    projects:
+      <board project id>: { maxRunning: 4, usdPerDay: 10 }
+  minCostUsd: 0.5 # what a task is expected to cost, read only where a limit is set
+```
+
+**Spend is unlimited by default.** `usdPerDay` is optional on the machine and on each project, and absent means no limit: it is never filled
+in with a number, Usage is not asked, and nothing stalls for money. Over a set limit the project's tasks stall with `spend limit: $X of
+$Y today` (X is what the day would hold once the task's cost is in); when the machine's and the project's are both passed, the lower
+limit is the one named. "Today" is the calendar day in the machine's own zone, as Usage reads it; a project's spend is the cost of the
+sessions that ran in its folder (or below it), the machine's is every session's, and the cost is Usage's `cost_usd` (the equivalent API
+cost, not a bill). A task's expected cost is `minCostUsd` while no per-task estimate exists. When Usage cannot say what was spent, the
+plan is made without that figure and says so (`spendUnread`); dispatch must refuse to start on it.
+
+**Who may loosen it** (docs/config-files.md): setting or lowering a limit, or lowering a cap, is a tightening and applies at once.
+Raising a cap, raising or removing a spend limit, or lowering `minCostUsd` is a loosening and is held until the owner confirms it; the tighter value
+stays in force meanwhile.
+
 ## Dependencies
 
 A task waits on another with `dependsOn`, stored on the dependent. `blocks` is the inverse and is derived, never
@@ -1769,6 +1819,7 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy task skip "<why>"`                            | record that this work needs no task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task block` / `unblock`                       | mark or clear a block; `--kind`, `--on`, `--freed-by`, `--nudge` (Work block kinds)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task depend` / `undepend`                     | add or remove a dependency; `--until <kind>`, `--freed-by`, `--override <why>` (owner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `fy board plan`                                   | what the scheduler would start, pause or leave waiting now; reads only, `--json` ([The scheduler](#the-scheduler-who-would-run-who-waits-work-wiring-e5))                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `fy task merge-gate <pr-url>`                     | whether a PR may merge as far as the queue goes: exit 0 free, 1 a task it ships waits on another, 2 cannot tell ([Clashing claims](#clashing-claims-queue-the-later-task))                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task drop --reason`                           | drop a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fy task reopen <id> --to <lane> --ask "<words>"` | reopen a finished task with the owner's new ask                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |

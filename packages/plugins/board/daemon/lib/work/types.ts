@@ -94,13 +94,19 @@ export type Capacity = z.infer<typeof CapacitySchema>;
 const RunningEntrySchema = z.object({
   card: CardIdSchema,
   as: z.enum(['helper', 'lead']),
+  /**
+   * How many ferrets work this card right now: an integer of at least 1, 1 when absent. A make card in a round runs
+   * its builder or fixer and its reviewers at once, and every one of them is a ferret that counts toward capacity. A
+   * lead is one ferret whatever it holds, so the weight is read for a helper only.
+   */
+  ferrets: z.number().int().min(1).optional(),
 });
 export type RunningEntry = z.infer<typeof RunningEntrySchema>;
 
 const ScheduleInputSchema = z
   .object({
     cards: z.array(SchedulerCardSchema),
-    /** Capacity per project id. A project with no entry has no capacity: its cards stall, never run. */
+    /** Capacity per project id. A project with no entry has no capacity: its cards stall, never run (the mapper gives every project the default). */
     projects: z.record(z.string(), CapacitySchema),
     machine: CapacitySchema,
     running: z.array(RunningEntrySchema),
