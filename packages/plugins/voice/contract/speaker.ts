@@ -93,7 +93,7 @@ export const SPEAKER_RELEARN_SENTENCE = 'Got it. Say a sentence so I can learn y
  * The person's answer:
  *  - `me`: it was me. The voiceprint is thrown away and learned again from the person's NEXT turns (lock `learning`): the
  *    dropped turns are never learned from, since a TV that talked first is what made the wrong voiceprint. While it learns again
- *    only a window clearly louder than the room, and not the voice thrown away, is learned and sent ({@link SPEAKER_RELEARN_SENTENCE});
+ *    only a window clearly louder than the room (6 dB over it whatever it sounds like, 3 dB over it when it does not sound like the voice thrown away) is learned and sent ({@link SPEAKER_RELEARN_SENTENCE});
  *  - `admit`: let them in. That voice is a second accepted speaker for the rest of this call, except while the lock is learning (a no-op);
  *  - `ignore`: ignore them. Their turns stay dropped, and the machine does not ask again in this call.
  */
