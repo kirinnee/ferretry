@@ -50,7 +50,7 @@ describe('the words of a move proposal', () => {
     // Assert
     should(words.title).equal('Move Planner to claude-b-wrapper?');
     should(words.why).containEql('claude-a-wrapper hit its usage limit');
-    should(words.why).containEql('does not move a ferret to another login by itself');
+    should(words.why).containEql('moves a ferret to another login by itself only between two logins you marked');
     should(words.howToResolve).containEql('Reject to leave it on claude-a-wrapper');
     should(words.howToResolve).containEql('fy ferret move f1');
   });
