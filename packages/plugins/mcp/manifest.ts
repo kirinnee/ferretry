@@ -167,6 +167,16 @@ export default definePlugin({
         audit: audit(MCP_AUDIT.signOut),
         guard: { none: 'whether it was removed and revoked, no token' },
       }),
+      route('POST /v1/mcp/auth/:component/refresh', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.refresh),
+        naturallyIdempotent:
+          'renews one sign-in; a repeat renews again, and a renewal already running is joined, not repeated',
+        guard: { none: 'the connection facts and why a renewal failed, in fixed words; no token' },
+      }),
       route('POST /v1/mcp/auth/flows/:flowId', {
         minimum: 'operator',
         caller: 'person',
@@ -356,6 +366,14 @@ export default definePlugin({
       panel(COMPONENT_MCP_SLOT, { id: 'component-status', order: 10 }),
     ],
     settings: [
+      // Where every remote server stands, with Refresh and Sign in (tool rows join in a later wave).
+      settingsTab('sign-ins', {
+        icon: 'key-round',
+        group: 'tools',
+        label: 'Sign-ins',
+        order: 51,
+        keywords: ['sign in', 'sign-ins', 'signin', 'login', 'oauth', 'refresh', 'renew', 'token', 'expires', 'mcp'],
+      }),
       settingsTab('mcp', {
         icon: 'plug-zap',
         group: 'tools',

@@ -581,6 +581,11 @@ export default implementDaemon(manifest, {
             signInChanged(component);
             return out;
           },
+          refresh: async component => {
+            const done = await oauth.refreshNow(component);
+            signInChanged(component);
+            return done;
+          },
         }),
         ...tokenRoutes(tokens),
         ...sessionRoutes({

@@ -40,6 +40,9 @@ export default implementApp(manifest, {
       },
       settings: {
         mcp: lazyComponent<SettingsProps>(async () => (await surfacesOf()).settings.mcp as AppComponent<SettingsProps>),
+        'sign-ins': lazyComponent<SettingsProps>(
+          async () => (await surfacesOf()).settings['sign-ins'] as AppComponent<SettingsProps>,
+        ),
       },
     };
   },

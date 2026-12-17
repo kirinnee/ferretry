@@ -129,6 +129,8 @@ export const MCP_AUDIT = {
   signInFinish: 'fleet.configured:mcp-sign-in-finish',
   signInCancel: 'fleet.configured:mcp-sign-in-cancel',
   signOut: 'fleet.configured:mcp-sign-out',
+  /** "Refresh" on the Sign-ins list: a renewal now, no browser. The server's name only. */
+  refresh: 'fleet.configured:mcp-refresh',
   /** `scope: 'project'`: the repo's `.mcp.json`. The session and the server's NAME, never its command, address or environment (G179). */
   addProject: 'fleet.configured:mcp-add-project',
   /** `scope: 'login'`: a component appended to the runtime's profile. */

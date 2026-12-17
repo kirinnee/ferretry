@@ -37,6 +37,15 @@ describe('renewing a sign-in ahead of its expiry', () => {
     expect(w.provider.tokenRequests).toHaveLength(2);
   });
 
+  test('a wrapper’s early renewal that joins a launch’s refresh which found nothing due still renews, through the same map', async () => {
+    const w = await signedIn();
+    // The launch's refresh is in flight and decides the hour-old-token is not due (`skipped`); the wrapper's ask joins it,
+    // then renews itself rather than being answered by that skip, and the two never run side by side.
+    await Promise.all([w.service.refreshForLaunch([NAMES.access]), w.service.renewAhead(NAMES.access)]);
+    expect(w.provider.tokenRequests).toHaveLength(2);
+    expect(w.provider.tokenRequests[1]?.get('grant_type')).toBe('refresh_token');
+  });
+
   test('a name no sign-in filed starts nothing', async () => {
     const w = await signedIn();
     await w.service.renewAhead('SOMETHING_ELSE' as SecretName);

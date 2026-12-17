@@ -56,6 +56,20 @@ here is narrower than "the agent never sees the token" — **an agent CAN read t
 5. Every runtime that uses the component is launched with the access token in an environment variable
    that the harness turns into an `Authorization: Bearer` header.
 
+**Settings › Sign-ins** lists every sign-in on the machine in one place: its name, where it is declared
+(`global`, `personal`, or `repo: <name>`, a badge), where it stands (a status badge and one line after it:
+`Signed in` · renews in 41 min, `Needs sign-in`, `Signed in` · expires 2:10 AM on the person's own clock,
+`Renew failed` · refused), and two buttons. **Refresh** renews it now with
+no browser (`POST /v1/mcp/auth/:component/refresh`; off, with the reason beside it, for a sign-in that has no refresh
+token or needs a new sign-in first). **Sign in** opens the sign-in sheet on the device that was tapped. The answer to a press says what
+happened (`outcome`: `renewed`, `failed`, or `skipped` when the sign-in ended meanwhile), so the list never says
+"Renewed just now." for a renewal that did not run: a press that joins a launch's refresh which found nothing due
+renews on its own. A renewal that
+fails is an answer, not an error: the connection carries `lastRenewError` in a few fixed words (`refused`, `no answer`,
+`provider error`, never the provider's text), kept until a renewal works, and a ferret's own MCP panel shows the same
+words in yellow with the one Sign in button, whether the token has run out or not. A row is generic over what signs in (`kind: 'mcp' | 'tool'`); only MCP
+servers are listed today.
+
 **Sign out** asks the provider to revoke the refresh token when it advertises a revocation endpoint,
 then deletes every token, client secret and record the sign-in left.
 
@@ -518,6 +532,7 @@ stopped and counts as one of the three. A wrapper leaves by itself when its stdi
 | `POST /v1/fleet/mcp-auth/flows/:flowId`   | `fleet` / configure                   | `fleet.configured` `mcp-sign-in-finish`, + name               |
 | `DELETE /v1/fleet/mcp-auth/flows/:flowId` | `fleet` / configure                   | `fleet.configured` `mcp-sign-in-cancel`                       |
 | `DELETE /v1/fleet/mcp-auth/:component`    | `fleet` / configure                   | `fleet.configured` `mcp-sign-out`, subject = name             |
+| `POST /v1/mcp/auth/:component/refresh`    | `fleet` / configure                   | `fleet.configured` `mcp-refresh`, subject = name              |
 | `POST /v1/ferrets/:ferretId/mcp/token`    | `secrets` / use, and only that ferret | `secrets.used` `mcp-token`, subject = ferret, + variable NAME |
 
 (The route above answers only for the sign-in variables a launch still binds: **a wrapped server binds none**, so it

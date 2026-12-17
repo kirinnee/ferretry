@@ -34,10 +34,14 @@ import {
   type McpOAuthConnection,
   type McpOAuthFlow,
   type McpOAuthFlowCancelled,
+  type McpOAuthOrigin,
+  type McpOAuthRefreshed,
+  type McpOAuthRefreshOutcome,
   type McpOAuthSignedOut,
   type McpOAuthStartRequest,
   mcpOAuthRedirectPath,
   mcpOAuthSecretNames,
+  parseMcpProjectSubject,
   sha256Hex,
 } from '../../../contract/index.ts';
 import { type SecretName, type SecretSummary, secretReference } from '@ferretry/core-vault/contract';
@@ -118,7 +122,8 @@ export type McpOAuthRefusalCode =
   | 'mcp_auth_registration'
   | 'mcp_auth_unknown_flow'
   | 'mcp_auth_callback'
-  | 'mcp_auth_exchange';
+  | 'mcp_auth_exchange'
+  | 'mcp_auth_cannot_refresh';
 
 export class McpOAuthRefusal extends Error {
   constructor(
@@ -168,6 +173,13 @@ interface Discovered {
 }
 
 const FORM = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' } as const;
+
+/** A component's sign-in belongs to the machine. */
+const GLOBAL: McpOAuthOrigin = { kind: 'global' };
+
+/** Why a renewal failed, in fixed words (never the provider's own text): "Renew failed: refused". */
+const renewReason = (error: string): string =>
+  error === 'invalid_grant' ? 'refused' : error === 'unreachable' ? 'no answer' : 'provider error';
 
 const iso = (milliseconds: number): string => new Date(milliseconds).toISOString();
 
@@ -226,7 +238,7 @@ class Unanswered extends Error {
 export class McpOAuthService {
   private readonly flows = new Map<string, McpOAuthPendingFlow>();
   /** One refresh per component in flight, so concurrent launches spend a refresh token once. */
-  private readonly refreshing = new Map<string, Promise<void>>();
+  private readonly refreshing = new Map<string, Promise<McpOAuthRefreshOutcome>>();
   /** Every change to the state document and the stores is serialised: all are read-modify-write. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -243,7 +255,7 @@ export class McpOAuthService {
       this.deps.internal.list(),
     ]);
     const held = new Set([...stored, ...internal].map(summary => summary.name));
-    const urls = new Map(servers.map(server => [server.component, server.url]));
+    const byComponent = new Map(servers.map(server => [server.component, server]));
     const components = new Set([
       ...servers
         .filter(server => server.url !== undefined && server.auth === 'oauth' && server.optional !== true)
@@ -252,7 +264,9 @@ export class McpOAuthService {
     ]);
     return [...components]
       .sort((left, right) => left.localeCompare(right))
-      .map(component => this.connectionOf(component, document.connections[component], held, urls.get(component)));
+      .map(component =>
+        this.connectionOf(component, document.connections[component], held, byComponent.get(component)),
+      );
   }
 
   /**
@@ -264,9 +278,11 @@ export class McpOAuthService {
     component: string,
     record: McpOAuthRecord | undefined,
     held: ReadonlySet<string>,
-    currentUrl: string | undefined,
+    server: McpOAuthServer | undefined,
   ): McpOAuthConnection {
-    const url = currentUrl ?? record?.serverUrl;
+    const url = server?.url ?? record?.serverUrl;
+    const origin = server?.origin ?? (parseMcpProjectSubject(component) === null ? GLOBAL : { kind: 'repo' as const });
+    const renewError = record?.lastRenewError === undefined ? {} : { lastRenewError: record.lastRenewError };
     const names = url === undefined ? undefined : mcpOAuthSecretNames(component, url);
     const secrets = names === undefined || !held.has(names.access) ? [] : [names.access];
     const moved = record !== undefined && url !== record.serverUrl;
@@ -276,6 +292,8 @@ export class McpOAuthService {
         state: 'needs-sign-in',
         ...(record === undefined ? {} : { issuer: hostOf(record.issuer) }),
         renewable: false,
+        origin,
+        ...renewError,
         secrets,
       };
     const renewable = record.renewable && held.has(names.refresh);
@@ -287,6 +305,8 @@ export class McpOAuthService {
       signedInAt: record.signedInAt,
       ...(record.expiresAt === undefined ? {} : { expiresAt: record.expiresAt }),
       renewable,
+      origin,
+      ...renewError,
       ...(record.scope === undefined ? {} : { scope: record.scope }),
       secrets,
     };
@@ -780,9 +800,15 @@ export class McpOAuthService {
     const held = new Set(
       [...(await this.deps.secrets.list()), ...(await this.deps.internal.list())].map(summary => summary.name),
     );
+    // The server's own entry says where it is declared; the flow's address is the one this sign-in was made for.
+    const listed = (await this.deps.servers.list()).find(server => server.component === flow.component);
     return {
       component: flow.component,
-      connection: this.connectionOf(flow.component, record, held, flow.serverUrl),
+      connection: this.connectionOf(flow.component, record, held, {
+        component: flow.component,
+        ...listed,
+        url: flow.serverUrl,
+      }),
     };
   }
 
@@ -928,27 +954,35 @@ export class McpOAuthService {
   }
 
   /** Single flight per component: concurrent launches share one refresh and spend the token once. */
-  private async refreshOnce(component: string, force = false): Promise<void> {
+  private async refreshOnce(component: string, force = false): Promise<McpOAuthRefreshOutcome> {
     const running = this.refreshing.get(component);
-    if (running !== undefined) return await running;
+    if (running !== undefined) {
+      const joined = await running;
+      // A press of Refresh must not be answered by a launch's refresh that decided it was not due.
+      if (!force || joined !== 'skipped') return joined;
+      // Re-enter through the map: another press may have started its own refresh meanwhile, and this one joins it.
+      return await this.refreshOnce(component, force);
+    }
     const work = this.refresh(component, force)
-      .catch(() => undefined)
+      .catch((): McpOAuthRefreshOutcome => 'failed')
       .finally(() => this.refreshing.delete(component));
     this.refreshing.set(component, work);
     return await work;
   }
 
-  private async refresh(component: string, force: boolean): Promise<void> {
+  private async refresh(component: string, force: boolean): Promise<McpOAuthRefreshOutcome> {
     // Re-read: an earlier launch may have refreshed it between the survey and now.
     const record = (await this.deps.state.read()).connections[component];
-    if (record === undefined) return;
+    if (record === undefined) return 'skipped';
     const names = mcpOAuthSecretNames(component, record.serverUrl);
     const missing = !(await this.deps.secrets.list()).some(summary => summary.name === names.access);
-    if (force ? !record.renewable || record.needsSignIn === true : !this.due(record, missing)) return;
+    // "Refresh" on the Sign-ins list renews now, due or not; a sign-in that cannot renew never gets here.
+    if (!(force ? record.renewable && record.needsSignIn !== true : this.due(record, missing))) return 'skipped';
     // Defence in depth: the endpoint on disk is re-checked before a refresh token is sent to it.
-    if (!endpointAllowed(record.tokenEndpoint, record.serverUrl)) return await this.markNeedsSignIn(component);
+    if (!endpointAllowed(record.tokenEndpoint, record.serverUrl))
+      return await this.failedRenewal(component, 'endpoint changed', true);
     const refreshToken = await this.deps.internal.value(names.refresh);
-    if (refreshToken === undefined) return await this.markNeedsSignIn(component);
+    if (refreshToken === undefined) return await this.failedRenewal(component, 'no refresh token', true);
     const form = new URLSearchParams({
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
@@ -956,10 +990,8 @@ export class McpOAuthService {
       resource: record.resource,
     });
     const answer = await this.tokenRequest(component, record, record.tokenEndpoint, form);
-    if (answer.kind === 'error') {
-      if (answer.error === 'invalid_grant') await this.markNeedsSignIn(component);
-      return;
-    }
+    if (answer.kind === 'error')
+      return await this.failedRenewal(component, renewReason(answer.error), answer.error === 'invalid_grant');
     const now = this.deps.clock.now();
     const filed = await this.exclusive(async () => {
       // The answer arrived up to a request timeout after the record was read. A sign-out — or a new
@@ -973,7 +1005,7 @@ export class McpOAuthService {
       await this.deps.secrets.put(names.access, answer.accessToken);
       // RFC 6749 §6: a provider may rotate the refresh token; one that does not keeps the old one valid.
       if (answer.refreshToken !== undefined) await this.deps.internal.put(names.refresh, answer.refreshToken);
-      const { expiresAt: _previous, ...rest } = current;
+      const { expiresAt: _previous, lastRenewError: _failed, ...rest } = current;
       await this.deps.state.write({
         ...document,
         connections: {
@@ -996,18 +1028,60 @@ export class McpOAuthService {
         answer.refreshToken ?? answer.accessToken,
         answer.refreshToken === undefined ? 'access_token' : 'refresh_token',
       );
+    return filed ? 'renewed' : 'skipped';
   }
 
-  private async markNeedsSignIn(component: string): Promise<void> {
+  private async failedRenewal(component: string, reason: string, needsSignIn: boolean): Promise<'failed'> {
+    await this.noteRenewFailure(component, reason, needsSignIn);
+    return 'failed';
+  }
+
+  /** Keep why a renewal failed beside the sign-in; one the provider rejected can only be replaced by a new sign-in. */
+  private async noteRenewFailure(component: string, reason: string, needsSignIn: boolean): Promise<void> {
     await this.exclusive(async () => {
       const document = await this.deps.state.read();
       const current = document.connections[component];
       if (current === undefined) return;
       await this.deps.state.write({
         ...document,
-        connections: { ...document.connections, [component]: { ...current, renewable: false, needsSignIn: true } },
+        connections: {
+          ...document.connections,
+          [component]: {
+            ...current,
+            lastRenewError: reason,
+            ...(needsSignIn ? { renewable: false, needsSignIn: true } : {}),
+          },
+        },
       });
     });
+  }
+
+  /**
+   * "Refresh" on the Sign-ins list: renew one sign-in now, with no browser, and answer where it stands. A renewal that
+   * FAILS is an answer (the connection says why in `lastRenewError`, and `outcome` says what happened: renewed, failed,
+   * or skipped when the sign-in ended meanwhile); a sign-in that cannot renew at all is a refusal.
+   */
+  async refreshNow(component: string): Promise<McpOAuthRefreshed> {
+    const before = await this.connectionNamed(component);
+    if (!before.renewable)
+      throw new McpOAuthRefusal(
+        'mcp_auth_cannot_refresh',
+        before.state === 'needs-sign-in'
+          ? `“${component}” has to be signed in again first: there is nothing to renew.`
+          : `“${component}” gave no way to renew its sign-in, so only signing in again helps.`,
+      );
+    const outcome = await this.refreshOnce(component, true);
+    return { component, outcome, connection: await this.connectionNamed(component) };
+  }
+
+  private async connectionNamed(component: string): Promise<McpOAuthConnection> {
+    const found = (await this.connections()).find(entry => entry.component === component);
+    if (found === undefined)
+      throw new McpOAuthRefusal(
+        'mcp_auth_unknown_component',
+        (await this.deps.servers.missing?.(component)) ?? `There is no MCP server named “${component}” here.`,
+      );
+    return found;
   }
 
   // ── Sign out ───────────────────────────────────────────────────────────────────────────────────
