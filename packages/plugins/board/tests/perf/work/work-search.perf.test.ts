@@ -36,6 +36,8 @@ const WARMUP = 30;
 const WORDS = Array.from({ length: 400 }, (_, n) => `word${n}`);
 const KINDS = ['B', 'F', 'I', 'C'] as const;
 const NOW_MS = Date.parse('2030-01-01T00:00:00.000Z');
+/** A ferret id as the daemon's schema allows one to be long: a 36-character UUID, so the bench models the widest ordinary id. */
+const ferretId = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 let home = '';
 let board: BoardDbRig;
@@ -76,7 +78,7 @@ beforeAll(async () => {
     const pick = (offset: number): string => WORDS[(n * 7 + offset * 13) % WORDS.length] as string;
     // The NORMAL case: agenda items are raised by ferrets, so every ask stands on SOME ferret's board (200 ferrets, ten asks each) and
     // the machine-ask pruning of a ferret's search removes nothing. Only what the caller may read can be left out.
-    const ferret = `f${n % 200}`;
+    const ferret = ferretId(n % 200);
     await asks
       .service()
       .view(ferret)
@@ -100,7 +102,8 @@ beforeAll(async () => {
     clock: { now: () => '2030-01-01T00:00:00.000Z' },
     redaction: vaultLikeRedaction(['sk-live-0123456789abcdef']),
     reach: {
-      mayTouch: async (caller: string, target: string) => caller === target,
+      // A ferret reads its own board; `lead` is the lead of all 200 (the widest reach, the one that used to read the whole agenda).
+      mayTouch: async (caller: string, target: string) => caller === target || caller === 'lead',
       startedByWarden: async () => false,
     },
   });
@@ -150,10 +153,11 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
     ];
     // A ferret asking: only the asks on its own board read, so most matches of a common word are judged on their boards and left out.
     const asFerret = [
-      { query: ask('numb'), ferret: 'f4' },
-      { query: ask('why'), ferret: 'f4' },
-      { query: ask('numb', { kind: 'ask' }), ferret: 'f4' },
-      { query: ask('word12 word33'), ferret: 'f8' },
+      { query: ask('numb'), ferret: ferretId(4) },
+      { query: ask('why'), ferret: ferretId(4) },
+      { query: ask('numb', { kind: 'ask' }), ferret: ferretId(4) },
+      { query: ask('word12 word33'), ferret: ferretId(8) },
+      { query: ask('numb', { kind: 'ask' }), ferret: 'lead' },
     ];
     const mix = [...queries.map(query => ({ query, ferret: undefined as string | undefined })), ...asFerret];
     const samples: number[] = [];
@@ -173,7 +177,8 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
     // judges the other 1,990 on their board columns, never reading their text).
     for (const [label, ferret] of [
       ['owner', undefined],
-      ['ferret', 'f4'],
+      ['ferret', ferretId(4)],
+      ['lead of all 200 boards', 'lead'],
       ['stranger', 'nobody'],
     ] as const) {
       const samples: number[] = [];
@@ -184,7 +189,10 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
           ferret === undefined ? {} : { ferret },
         );
         if (n >= WARMUP) samples.push(performance.now() - started);
-        if (n === 0) expect(answer.hits.length).toBe(ferret === 'f4' ? 10 : ferret === undefined ? 20 : 0);
+        if (n === 0)
+          expect(answer.hits.length).toBe(
+            ferret === ferretId(4) ? 10 : ferret === undefined || ferret === 'lead' ? 20 : 0,
+          );
       }
       const p99 = p99Of(samples);
       console.log(`GATE ${label} agenda search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)})`);

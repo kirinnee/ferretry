@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import { deadlineIn } from '@ferretry/std';
 import type { LaneSet } from '../../../contract/index.ts';
-import type { TaskCandidate } from '../../../daemon/adapters/store/task-search.ts';
+import type { TaskHit } from '../../../daemon/adapters/store/task-search.ts';
 import { type BoardSearch, BoardWorkSource, candidateWork } from '../../../daemon/adapters/work-source.ts';
 import { boardTask } from '../../support/board.ts';
 
 const noBoard = { snapshot: async () => ({ cards: [], laneSets: new Map() }) };
 
-const row = (over: Partial<TaskCandidate> = {}): TaskCandidate => ({
+const row = (over: Partial<TaskHit> = {}): TaskHit => ({
+  relevance: 3,
   id: 'F1',
   project: 'p1',
   lane: 'doing',
@@ -23,7 +24,7 @@ const row = (over: Partial<TaskCandidate> = {}): TaskCandidate => ({
 });
 
 const searching = (
-  rows: readonly TaskCandidate[],
+  rows: readonly TaskHit[],
   hits = { rows, more: false, partial: false },
   laneSets: BoardSearch['laneSets'] = async () => new Map(),
 ) => {
@@ -54,7 +55,8 @@ describe('Board as an indexed work source', () => {
   it('should answer the candidates of a search, best first, from the rows the index read: nothing is hydrated', async () => {
     const { source, calls } = searching([row({ id: 'F1' }), row({ id: 'F2', title: 'two' })]);
     const answer = await source.search?.(ask);
-    expect(answer?.works.map(work => work.key)).toEqual(['card:F1', 'card:F2']);
+    expect(answer?.works.map(ranked => ranked.work.key)).toEqual(['card:F1', 'card:F2']);
+    expect(answer?.works.map(ranked => ranked.relevance)).toEqual([3, 3]);
     expect(answer).toMatchObject({ more: false, partial: false });
     expect(calls).toEqual(['find one', 'laneSets p1']);
   });
@@ -85,11 +87,17 @@ describe('Board as an indexed work source', () => {
   it('should still answer the tasks when the lane names are not read in time: they stand under their lane id', async () => {
     const { source } = searching([row()], undefined, () => new Promise(() => undefined));
     const answer = await source.search?.({ ...ask, deadline: deadlineIn(5) });
-    expect(answer?.works.map(work => work.identity.standing)).toEqual(['doing']);
+    expect(answer?.works.map(ranked => ranked.work.identity.standing)).toEqual(['doing']);
   });
 });
 
 describe('a task the index found, as work', () => {
+  it('should carry an exact id as named', async () => {
+    const { source } = searching([row({ named: true }), row({ id: 'F2' })]);
+    const answer = await source.search?.(ask);
+    expect(answer?.works.map(ranked => ranked.named)).toEqual([true, undefined]);
+  });
+
   const lanes = { lanes: [{ id: 'doing', name: 'In progress', category: 'active' }] } as unknown as LaneSet;
 
   it('should read its standing from its lane and its state from the stored row', () => {

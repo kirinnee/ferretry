@@ -218,7 +218,7 @@ export interface RawWork {
   readonly fields: readonly (readonly [z.infer<typeof WorkFieldSchema>, string | null | undefined])[];
 }
 
-/** What an INDEXED source is asked: the candidates for one search, best first. The words are the source's to find, never to judge. */
+/** What an INDEXED source is asked: the candidates for one search, best first. The words are the source's index's to match, never the service's to judge. */
 export interface WorkSourceSearch {
   readonly q: string;
   readonly state: WorkStateFilter;
@@ -239,9 +239,22 @@ export interface WorkSourceSearch {
   readonly deadline: Deadline;
 }
 
-/** An indexed source's candidates: the pieces of work whose stored text holds the words (the service judges them on masked text). */
+/** A piece of work an index found, with how the index ranked it. */
+export interface RankedWork {
+  readonly work: RawWork;
+  /** The index's own rank, higher is better, never below 0. Comparable within one source's answer only: the service ranks each answer against its own best. */
+  readonly relevance: number;
+  /** An exact id named it: it ranks above any text. */
+  readonly named?: true;
+}
+
+/**
+ * An indexed source's candidates: the pieces of work its index matched, best first. The index is the ONE matcher: the service
+ * ranks these (relevance, open, recent) and never re-matches their words; it only takes away a candidate whose text the vault changed
+ * and that no longer holds the words, so a search cannot ask the vault a secret.
+ */
 export interface WorkSourceAnswer {
-  readonly works: readonly RawWork[];
+  readonly works: readonly RankedWork[];
   /** More match than `works` holds: the window was full. */
   readonly more: boolean;
   /** A read ran out of the search's time or found the store busy: `works` is what was read before, the rest was not judged. */

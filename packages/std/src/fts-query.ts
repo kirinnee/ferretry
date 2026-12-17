@@ -1,10 +1,17 @@
 /**
- * The words of a search, as an FTS5 `MATCH` expression and as the check a caller makes on text it has masked.
+ * The words of a search, as an FTS5 `MATCH` expression, and the guard a caller makes on text the vault changed.
  *
- * A store's full-text index finds CANDIDATES in the stored (raw) text; the caller then reads those candidates' text with
- * secrets masked and keeps only the ones whose MASKED text still holds every word ({@link holdsTerms}). The two halves use
- * one word rule (letters and digits, accents folded, lower case), so a candidate the index returned is judged by the same
- * words that found it, and a search is no way to ask a secret one character at a time.
+ * ONE MATCHER: a store's full-text index decides what matches. This module hands the index the user's words and nothing more:
+ * each word is a run of letters, digits and marks, lower-cased, with a plural `s` taken off, quoted, as the START of a word
+ * (`"alert"*`). It does NOT fold accents, recompose scripts or split words by its own rules: SQLite's tokenizer reads the quoted
+ * run exactly as it read the stored text (`unicode61 remove_diacritics 2`), so what the index holds and what the query asks
+ * can never disagree about a word (a Hangul syllable, a decomposed accent, a CJK run). The plural fold is the one rule this
+ * side adds, and it only ever widens a match through the index's own prefix rule ("alerts" asks `"alert"*`, which finds
+ * "alert" and "alerts").
+ *
+ * {@link holdsTerms} is NOT a second matcher: it is the secret guard. A hit is found on the STORED text; when the vault then
+ * changes that text (masks a secret) the hit must not tell that a secret held the word, so it is kept only while the MASKED text
+ * still holds every word. It runs on text the vault changed and nowhere else; it can only remove a hit, never add one.
  */
 
 /** The most words one search uses; the rest are ignored. */
@@ -12,41 +19,47 @@ export const MAX_FTS_TERMS = 12;
 /** The longest word kept, in characters. */
 export const MAX_FTS_TERM_LENGTH = 64;
 
-const WORD = /[\p{L}\p{N}]+/gu;
+/** A word: letters, digits and the marks that belong to them. Everything else separates words. */
+const WORD = /[\p{L}\p{N}\p{M}]+/gu;
 const MARKS = /\p{M}/gu;
 
-const fold = (text: string): string => text.normalize('NFD').replace(MARKS, '').toLowerCase();
-
-const wordsOf = (text: string): string[] => fold(text).match(WORD) ?? [];
+/** A word as the guard compares it: accents off, scripts recomposed, lower case. */
+const guardFold = (text: string): string => text.normalize('NFD').replace(MARKS, '').normalize('NFC').toLowerCase();
 
 /**
- * One word as both the index's query and the final ranking read it: a plural `s` is taken off ("alerts" is "alert"), but not
- * `ss` ("access") and not a short word ("gas"). A single rule so a candidate the index finds is ranked by the words that found it.
- * `word` is already folded (lower case, accents off).
+ * One word as the index's query reads it: a plural `s` is taken off ("alerts" is "alert"), but not `ss` ("access") and not a
+ * short word ("gas"). `word` is lower case.
  */
 export const foldPlural = (word: string): string =>
   word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word;
 
-/** The words of a search: letters and digits, folded, at most {@link MAX_FTS_TERMS} of at most {@link MAX_FTS_TERM_LENGTH}. */
+/** The words of a search: at most {@link MAX_FTS_TERMS}, each at most {@link MAX_FTS_TERM_LENGTH} characters, plural folded. */
 export const searchTerms = (text: string): readonly string[] =>
-  wordsOf(text)
+  (text.toLowerCase().match(WORD) ?? [])
     .map(word => foldPlural(word.slice(0, MAX_FTS_TERM_LENGTH)))
     .slice(0, MAX_FTS_TERMS);
 
 /**
- * The `MATCH` expression for these words: every word must be there, each as the start of a word (a plural folded off the
- * query finds the plural in the text: "alert" holds "alerts"), so a half-typed word already finds. Every word is quoted (it
- * holds letters and digits only), so no word can be read as an FTS operator. `undefined` for no words: such a search finds
- * nothing and never reaches the index.
+ * The `MATCH` expression for these words: every word must be there, each as the start of a word, so a half-typed word already
+ * finds. Every word is quoted (it holds letters, digits and marks only), so no word can be read as an FTS operator.
+ * `columns` limits the match to those columns (`{title body}: (...)`). `undefined` for no words: such a search finds nothing and
+ * never reaches the index.
  */
-export const ftsMatch = (terms: readonly string[]): string | undefined =>
-  terms.length === 0 ? undefined : terms.map(term => `"${term}"*`).join(' ');
+export const ftsMatch = (terms: readonly string[], columns?: readonly string[]): string | undefined => {
+  if (terms.length === 0) return undefined;
+  const words = terms.map(term => `"${term}"*`).join(' ');
+  return columns === undefined ? words : `{${columns.join(' ')}}: (${words})`;
+};
 
 /**
- * Whether every word is the start of some word of `text`: the index's own rule, judged on the text the reader may read.
+ * Whether every word is the start of some word of `text`: the secret guard, judged on the text the reader may read (see the
+ * module comment). `false` for no words.
  */
 export const holdsTerms = (text: string, terms: readonly string[]): boolean => {
   if (terms.length === 0) return false;
-  const words = wordsOf(text);
-  return terms.every(term => words.some(word => word.startsWith(term)));
+  const words = (guardFold(text).match(WORD) ?? []).map(word => guardFold(word));
+  return terms.every(term => {
+    const folded = guardFold(term);
+    return words.some(word => word.startsWith(folded));
+  });
 };

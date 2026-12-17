@@ -34,12 +34,6 @@ const normalizeToken = (word: string): string => {
   return foldPlural(plain);
 };
 
-const ASCII = /^\p{ASCII}*$/u;
-
-/** A text as the tokens read it: lower case, accents off (the common ASCII text needs only its case folded). */
-export const foldedText = (text: string): string =>
-  ASCII.test(text) ? text.toLowerCase() : text.normalize('NFKD').replace(MARKS, '').toLowerCase();
-
 /** Every token of a text, in order, repeats kept. */
 export const tokensOf = (text: string): readonly string[] => {
   // `match` hands back the words themselves, with none of `matchAll`'s per-word match objects: this runs over every candidate.

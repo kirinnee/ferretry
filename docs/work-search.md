@@ -71,34 +71,42 @@ flag to retry with.
 **A search never lists what it searches.** Each store keeps its own SQLite full-text index (FTS5), current inside the
 very write that changes a task, an agenda item or one of its tabs, and a search asks that index for candidates:
 
-| Store                  | Index       | What is indexed                                                                                                                                           |
-| ---------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Board (`board.sqlite`) | `tasks_fts` | id, title, summary, ask **and clarifications** / premise / context / brief / how-to-test / progress, the newest 20 notes. Archived tasks are not indexed. |
-| Asks (`asks.sqlite`)   | `asks_fts`  | id, title, why / recommendation / how-to-resolve / context, and the first 8 tabs (each cut at 2,000 characters).                                          |
+| Store                  | Index       | What is indexed                                                                                                                                                                                   |
+| ---------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Board (`board.sqlite`) | `tasks_fts` | id, title, summary, ask **and clarifications** / premise / context / brief / how-to-test / progress, the newest 20 notes. Archived tasks are not indexed.                                         |
+| Asks (`asks.sqlite`)   | `asks_fts`  | id, title, why / recommendation / how-to-resolve / context, and the first 8 tabs (each cut at 2,000 characters), AND, in a column of its own, the notice a ferret reads in place of a Warden ask. |
 
-Both are **appended schema statements** (the backfill of a file that already holds rows is one statement of the appended
-tail), so there is no format step. Every column is cut, so one huge item cannot make the index or a candidate read huge.
+Both are **appended schema statements** (the backfill of a file that already holds rows is the appended tail's idempotent rebuild,
+`ASK_INDEX_REBUILD` / `TASK_INDEX_REBUILD`: delete every index row, insert them again), so there is no format step. Every column is cut, so one huge item cannot make the index or a candidate read huge.
 
 - **Kinds and state.** `kind` is `task` or `ask` (the older kind names still work). `state` is `open`, `closed`
   (closed, dropped, addressed) or `all`; `open=true` is the older spelling of `state=open`. `project`, `topic`, `all` (the 30-day
   window) and the paging below are the other filters. The `topic` kind (an agenda item as an object with its tabs) and the
   `agenda` kind arrive with the topic page (E7a, then E22b): today a topic is only a FILTER.
   `fy search <words> [--kind] [--state] [--topic] [--open] [--cursor]`.
-- **Who may read it comes first.** The Asks half applies the caller before it matches, counts, ranks or quotes anything
-  (the rule of the per-ferret board reads, [grants.md](grants.md)): the owner and a device read every ask whole; a FERRET reads
-  an ask only when it stands on a board that ferret may read (raised by, or about, itself or a ferret under it), a Warden
-  notice it may know of reads as the three fixed sentences (so the Warden's own words find nothing), and every other
-  Warden ask, and every ask on no ferret's board, is not there at all. Both entry points (`GET /v1/search` and the
-  `search_work` tool) pass the calling ferret; the related check offers a ferret only the asks it reads whole.
-  **Visibility is applied before the window is cut**, so asks a ferret may not read never crowd out the ones it may: an ask on
-  no ferret's board is left out in SQL, and the rest are taken in windows of ids and board columns only (rank order, 2,500 at
-  least, so the agenda's bound is one window), judged on those columns (one answer per board) BEFORE any text is read, and the
-  text is read for the readable ids alone, one window after the next until the page holds `limit` asks the ferret may read or the matches end. `more` then means "more it may read", and
-  an answer cut by the deadline is `partial`. The board's tasks have no per-caller rule today (every governed caller reads the
-  board), so that half has nothing to window.
+- **One matcher: the index.** The full-text index decides what matches; nothing re-matches text. The query hands the index each
+  word as the START of a word (`"alert"*`, a plural `s` folded off the query), **and SQLite's own tokenizer reads that word exactly as
+  it read the stored text** (`unicode61 remove_diacritics 2`): no accent folding, script recomposing or word splitting happens on
+  the query side, so the two cannot disagree (a Hangul syllable, a decomposed accent). Every word is a prefix, the first as well as the
+  last: `art relay` finds "artifact relay". The service only RANKS what the index returned (BM25, then open and recent, then the
+  newest id) and builds snippets for the final page. The one thing it judges is the secret guard, below.
+- **Who may read it is asked of the index.** The Asks half indexes each ask for two audiences, at write time. The owner and a device
+  search the ask whole (`ident title body tabs`). A FERRET searches the audience it reads (the rule of the per-ferret board reads,
+  [grants.md](grants.md)): only asks on a board it may touch (raised by, or about, itself or a ferret under it: `mayTouch` over the
+  distinct boards asks stand on, handed to SQLite as a list), and for a Warden ask only the `notice` column, the three fixed
+  sentences a ferret reads in its place, plus the id. The Warden's own words find nothing; "flag" finds the notice. A Warden ask is
+  `raiser = 'warden'` (known from the row) or raised by a ferret the Warden started (asked of Ferrets at search time, per raiser, one
+  answer per search); a raiser that cannot be placed counts as the Warden's. Every other Warden ask, and every ask on no ferret's board,
+  is not matched at all, so **no text is read, counted or masked for an ask the caller may not read**. Both entry points (`GET
+/v1/search` and the `search_work` tool) pass the calling ferret; the related check offers a ferret only the asks it reads whole. The
+  board's tasks have no per-caller rule today (every governed caller reads the board), so that half has nothing to filter.
+- **Small windows.** The window statement answers `id`, `rank` and `notice` only (about 80 JSON bytes a row, so 301 rows are about
+  25,000 of the worker's 262,144-byte page cap), and the lookups that precede it list ids at most 200 a page (200 x (6 x 128 + 40) =
+  163,200 bytes even for 128-character ids). Text is read only for the window's rows (the query's limit and one more, in chunks halved
+  while one comes back too large), and for the same number of rows whoever asks: owner, ferret, a lead of every board.
 - **One ranking, paged.** Each store answers the SAME window of candidates (300) for every page: the best by BM25 (title above
-  summary above body above notes), then the newest id. The service masks them, scores them by the rules under § Matching, and
-  ranks them in ONE order (score, then the newest, then the key); a page is a slice of that order, so pages are disjoint and
+  summary above body above notes), then the newest id. The service masks them and ranks them in ONE order (the index's rank read
+  against that store's own best, then open and recent, then the key); a page is a slice of that order, so pages are disjoint and
   complete. An answer names the next page as `next`, a cursor only the search that made it accepts (another search's is a
   400); `offset` (at most 250) is still taken. The window holds 300 per store, so the last reachable page ends there.
 - **Counted from what the reader may read.** `total`, `more` and `next` come from the authorized, masked matches, never from the
@@ -112,17 +120,18 @@ tail), so there is no format step. Every column is cut, so one huge item cannot 
 - **A topic is the board's own key.** `lead/A12` (`<ferret>/<ask id>`) is kept whole to the stores: the board seeks it with an equality on
   `tasks_topic` and walks the tree under it; Asks matches the item itself on that ferret's board. A bare `A12` / `^A12` is resolved
   against the asks store AS THE CALLER MAY READ IT; an item nobody visible names finds nothing.
-- **Bounded, under ONE deadline.** A search has one 400 ms budget; every read of every store (the candidate ids, the id lookup, the
-  candidate rows and texts, the topic's resolution) is handed what is LEFT of it. A read that answers late or finds the worker busy
+- **Bounded, under ONE deadline.** A search has one 400 ms budget; every read of every store (the lineage and Warden lookups, the
+  candidate ids, the id lookup, the candidate rows and texts, the topic's resolution) is handed what is LEFT of it. The two lookups
+  that end on lineage reads nobody can bound each get a quarter of what is left, so one that hangs costs that and no more: a board
+  not judged in time is not read, a raiser not placed in time is the Warden's, and the answer is `partial`. A read that answers late or finds the worker busy
   keeps what the earlier reads gave and the answer says `partial` (and `more`); the CLI and the agent tool print it, and an empty
   partial answer reads "not found yet", never "nothing there". A candidate read that comes back too large for the worker's page is
   halved until it fits. A statement already inside SQLite cannot be stopped (the worker's declared gap), so the window, not the clock,
   is what keeps one query small.
-- **Same words.** The index's query and the final ranking read words one way: lower case, accents off, a plural `s` folded off
-  (`foldPlural`), every word matched as the start of a word. "alert staging" finds "Alerts staging".
-- **Masked.** The index holds the STORED text. A candidate's text is read, masked by the vault, and kept only while its masked
-  text still holds every word, so a hit never says that a secret appears in an item; the service masks it once more and scores
-  it where it stands (no inverted index is built over a search's candidates).
+- **Masked.** The index holds the STORED text. A candidate's text is read and masked by the vault; text the vault left as stored
+  is what the index matched, and text it CHANGED must still hold every word (`holdsTerms`, the secret guard: it only ever removes
+  a hit), so a hit never says that a secret appears in an item; the service masks it once more and ranks it where it stands (no
+  inverted index is built over a search's candidates). "alert staging" finds "Alerts staging".
 - **Plan.** Every statement names the FTS table (`MATCH`); the tests fail on a scan of `tasks` or `asks`. At 5,000 tasks and 2,000 agenda
   items the p99 of the WHOLE query (both stores, rows read, masked, scored, ranked; a mix that includes an exact id, a topic and a
   deep page) is under 50 ms (`board/tests/perf/work/work-search.perf.test.ts`, with a bench per store beside it).

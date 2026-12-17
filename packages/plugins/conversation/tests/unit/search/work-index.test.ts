@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { WorkIndex } from '../../../daemon/search/lib/work-index.ts';
+import type { WorkDocument } from '../../../daemon/search/lib/documents.ts';
+import { type DirectHit, ID_SCORE, WorkIndex } from '../../../daemon/search/lib/work-index.ts';
 import { askWork, taskWork, DAY_MS, doc, NOW_MS, query } from '../../support/work.ts';
 
 const indexOf = (...works: Parameters<typeof doc>[0][]) => {
@@ -136,107 +137,39 @@ describe('the line a hit shows', () => {
   });
 });
 
-describe('documents a store found for this very search (scored directly, never indexed)', () => {
-  /** The same corpus both ways: put in the index and searched, and handed over as `direct`: the answers must be the same. */
-  const WORDS = [
-    'alert',
-    'alerts',
-    'Staging',
-    'café',
-    'cafe',
-    'Gas',
-    'access',
-    'accesses',
-    'relay',
-    'relays',
-    'carrier',
-    'ID42',
-    'f7',
-    'plan',
-    'plans',
-    'zèbre',
-    'naïve',
-    'Ünder',
-    'two',
-  ];
-  let seed = 7;
-  const next = (n: number): number => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed % n;
-  };
-  const text = (count: number): string =>
-    Array.from({ length: count }, () => WORDS[next(WORDS.length)] as string).join(next(2) === 0 ? ' ' : ', ');
-  const corpus = Array.from({ length: 80 }, (_, n) =>
-    taskWork({
-      id: `F${n + 1}`,
-      title: text(1 + next(3)),
-      state: n % 5 === 0 ? 'closed' : 'open',
-      updatedAtMs: NOW_MS - next(60) * 86_400_000,
-      fields: { summary: text(next(4)), body: text(next(8)), note: text(next(5)), ask: text(next(3)) },
-    }),
-  );
-  const documents = corpus.map(work => doc(work));
-  const queries = [
-    'alert',
-    'alerts',
-    'alert staging',
-    'staging alert',
-    'cafe',
-    'café',
-    'caf',
-    'gas',
-    'access',
-    'acces',
-    'relay carr',
-    'plan relay',
-    'id42',
-    'F7',
-    '&f7',
-    'ünder',
-    'zebre',
-    'naive plan',
-    'two two',
-    'a',
-    'f',
-    'alert, staging',
-    '--',
-    'nothing here',
-  ];
+describe('documents a store’s index matched for this very search (ranked directly, never matched again, never indexed)', () => {
+  const hit = (document: WorkDocument, score: number, named = false): DirectHit => ({ document, score, named });
 
-  test('score, order and match line are those of the index, for words, prefixes, accents, plurals, phrases and ids', () => {
-    const index = new WorkIndex();
-    for (const document of documents) index.put(document);
-    let matched = 0;
-    for (const q of queries)
-      for (const rest of [{}, { all: true }, { state: 'open' }, { all: true, offset: 50 }]) {
-        const asked = query(q, { limit: 50, ...rest });
-        const indexed = index.search(asked, NOW_MS);
-        const direct = new WorkIndex().search(asked, NOW_MS, documents);
-        expect(direct).toEqual(indexed);
-        matched += indexed.total;
-      }
-    // Not vacuous: the corpus answers most of these queries.
-    expect(matched).toBeGreaterThan(300);
+  test('are not matched again here: the store’s index decided, so a document whose text this index would not match stays', () => {
+    const matched = doc(taskWork({ id: 'F1', title: 'Hangul 배포 only' }));
+    const found = new WorkIndex().search(query('quite different words'), NOW_MS, [hit(matched, 10)]);
+    expect(found.hits.map(row => row.id)).toEqual(['F1']);
+    expect(found.total).toBe(1);
   });
 
-  test('is ranked together with what the index holds, in one order', () => {
+  test('are ranked by the score the store’s rank earned, then open and recent, in one order with what the index holds', () => {
     const index = new WorkIndex();
     index.put(doc(taskWork({ id: 'F1', title: 'Relay in the index' })));
-    const hits = index.search(query('relay'), NOW_MS, [doc(askWork({ id: 'A1', title: 'Relay found directly' }))]).hits;
-    expect(hits.map(hit => hit.id).sort()).toEqual(['A1', 'F1']);
+    const better = doc(askWork({ id: 'A1', title: 'Relay found directly' }));
+    const worse = doc(askWork({ id: 'A2', title: 'Relay found directly too' }));
+    const hits = index.search(query('relay'), NOW_MS, [hit(worse, 1), hit(better, 100)]).hits;
+    expect(hits.map(row => row.id)[0]).toBe('A1');
+    expect(hits.map(row => row.id).sort()).toEqual(['A1', 'A2', 'F1']);
   });
 
-  test('an id puts its document first, and is found though no word of it matches', () => {
-    const only = [
-      doc(taskWork({ id: 'F9', title: 'Something else' })),
-      doc(taskWork({ id: 'F10', title: 'Relay F9 mentioned' })),
-    ];
-    const hits = new WorkIndex().search(query('F9'), NOW_MS, only).hits;
-    expect(hits.map(hit => hit.id)).toEqual(['F9', 'F10']);
+  test('an id puts its document first, whatever words it holds', () => {
+    const named = doc(taskWork({ id: 'F9', title: 'Something else' }));
+    const other = doc(taskWork({ id: 'F10', title: 'Relay F9 mentioned' }));
+    const hits = new WorkIndex().search(query('F9'), NOW_MS, [hit(other, 50), hit(named, ID_SCORE, true)]).hits;
+    expect(hits.map(row => row.id)).toEqual(['F9', 'F10']);
     expect(hits[0]?.match.field).toBe('id');
   });
 
-  test('a query with no words finds only the id it names', () => {
-    expect(new WorkIndex().search(query('&'), NOW_MS, documents).total).toBe(0);
+  test('the window and the filters still apply to a store’s answer', () => {
+    const old = doc(taskWork({ id: 'F2', title: 'Relay old', state: 'closed', updatedAtMs: NOW_MS - 90 * DAY_MS }));
+    const asked = new WorkIndex().search(query('relay'), NOW_MS, [hit(old, 5)]);
+    expect(asked.total).toBe(0);
+    expect(asked.olderHidden).toBe(1);
+    expect(new WorkIndex().search(query('relay', { all: true }), NOW_MS, [hit(old, 5)]).total).toBe(1);
   });
 });

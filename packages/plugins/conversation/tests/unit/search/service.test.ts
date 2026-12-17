@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { RawWork } from '../../../daemon/search/lib/documents.ts';
 import { WorkSearchService, WORK_SEARCH_SWEEP_MS } from '../../../daemon/search/lib/service.ts';
 import {
   askWork,
@@ -429,6 +430,45 @@ describe('a source with its own index', () => {
     expect(other.hits[0]?.match.line).toBe('the password is [redacted]');
   });
 
+  test('never matches the words again: what a store’s index returned is ranked, and a store’s rank is read against that store’s own best', async () => {
+    const tasks = new IndexedSource('cards', 'card', [
+      taskWork({ id: 'F1', title: 'Relay in the title' }),
+      taskWork({ id: 'F2', title: 'Other', fields: { summary: 'relay in the summary' } }),
+    ]);
+    const asks = new IndexedSource('asks', 'ask', [askWork({ id: 'A1', title: 'Relay question' })]);
+    const { service } = build([tasks, asks]);
+    const answer = await service.search(query('relay'));
+    // Each store's best answer scores alike (its own best), whichever store's BM25 is larger; then the newer id breaks the tie.
+    expect(answer.hits.map(hit => hit.id).sort()).toEqual(['A1', 'F1', 'F2']);
+    expect(answer.hits.find(hit => hit.id === 'F2')?.score).toBeLessThan(
+      answer.hits.find(hit => hit.id === 'F1')?.score ?? 0,
+    );
+    expect(answer.hits.find(hit => hit.id === 'A1')?.score).toBe(answer.hits.find(hit => hit.id === 'F1')?.score);
+  });
+
+  test('an answer whose ranks are all zero still ranks: every candidate reads as its store’s best', async () => {
+    const tasks = new IndexedSource('cards', 'card', [taskWork({ id: 'F1', title: 'Relay' })]);
+    tasks.search = async request => {
+      tasks.asked.push(request);
+      return { works: [{ work: taskWork({ id: 'F1', title: 'Relay' }), relevance: 0 }], more: false, partial: false };
+    };
+    const { service } = build([tasks]);
+    expect((await service.search(query('relay'))).hits.map(hit => hit.id)).toEqual(['F1']);
+  });
+
+  test('an id the index named is kept first, with no word of the query in it, and is not judged by the secret guard', async () => {
+    const redaction = new FakeRedaction();
+    redaction.values = ['hunter2'];
+    const tasks = new IndexedSource('cards', 'card', [
+      taskWork({ id: 'F9', title: 'Hunter2 notes', fields: { summary: 'hunter2' } }),
+      taskWork({ id: 'F10', title: 'Mentions F9 in passing' }),
+    ]);
+    const { service } = build([tasks], { redaction });
+    const answer = await service.search(query('F9'));
+    expect(answer.hits.map(hit => hit.id)).toEqual(['F9', 'F10']);
+    expect(answer.hits[0]?.match.field).toBe('id');
+  });
+
   /** The reviewer's probe: three cards titled Relay, raised Oct 1, 10 and 29, ranked the same way on every page. */
   const threeCards = () => {
     const works = [
@@ -538,9 +578,18 @@ describe('a source with its own index', () => {
     // The window answers the recent open card; the same request flagged `olderOnly` answers the older ones.
     tasks.search = async request => {
       tasks.asked.push(request);
-      return request.olderOnly === true
-        ? { works: [old('F8', 'Relay old'), old('F9', 'Relay secret hunter2', 'hunter2')], more: false, partial: false }
-        : { works: [taskWork({ id: 'F1', title: 'Relay fresh' })], more: false, partial: false };
+      // The index answers what the words match: the secret is in F9 only.
+      const rank = (works: readonly RawWork[]) => ({
+        works: works.map(work => ({ work, relevance: 1 })),
+        more: false,
+        partial: false,
+      });
+      if (request.olderOnly !== true) return rank([taskWork({ id: 'F1', title: 'Relay fresh' })]);
+      return rank(
+        request.q === 'hunter2'
+          ? [old('F9', 'Relay secret hunter2', 'hunter2')]
+          : [old('F8', 'Relay old'), old('F9', 'Relay secret hunter2', 'hunter2')],
+      );
     };
     const { service } = build([tasks], { redaction });
     const answer = await service.search(query('relay', { all: false }));

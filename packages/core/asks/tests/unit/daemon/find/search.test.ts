@@ -17,15 +17,9 @@ const rig = await asksRig();
 afterAll(async () => await rig.dispose());
 
 const NOW = '2030-01-01T00:00:00.000Z';
-const searcher = (
-  secrets: readonly string[] = [SECRET],
-  store = rig.store(),
-  reach?: never,
-  ferretWindow = 500,
-): AskSearch =>
+const searcher = (secrets: readonly string[] = [SECRET], store = rig.store(), reach?: never): AskSearch =>
   new AskSearch({
     store,
-    ferretWindow,
     clock: { now: () => NOW },
     redaction: vaultLikeRedaction(secrets),
     ...(reach === undefined ? {} : { reach }),
@@ -52,6 +46,17 @@ describe('the agenda search', () => {
     const [ref] = await seed(rig, 1, () => ({ title: 'Alerts staging', why: 'plain' }));
     expect(await idsOf('alert staging')).toEqual([ref as string]);
     expect(await idsOf('alerts staging')).toEqual([ref as string]);
+  });
+
+  test('the index is the one matcher: a word in Hangul, and a first word that is the start of a longer one, find what the index holds', async () => {
+    const [korean] = await seed(rig, 1, () => ({ title: '배포', why: 'plain' }));
+    expect(await idsOf('배포')).toEqual([korean as string]);
+    // One longer title that starts `art relay` and 305 short ones whose first word only STARTS with `art`: all are matches, none is lost.
+    await seed(rig, 1, () => ({ title: 'art relay one', why: 'plain' }));
+    await seed(rig, 305, () => ({ title: 'artifact artifact artifact relay', why: 'plain' }));
+    const answer = await searcher().search({ q: 'art relay', limit: 300 });
+    expect(answer.hits).toHaveLength(300);
+    expect(answer.more).toBe(true);
   });
 
   test('follows an update of an ask, a change of one of its tabs, and its deletion', async () => {
@@ -187,7 +192,12 @@ describe('the agenda search', () => {
       { caller: 'sub' },
       { caller: 'sub', named: 'A3', closedSince: NOW },
     ]) {
-      const plans = searchPlans(AskSearchQuerySchema.parse({ q: 'x', ...query }), '"x"*');
+      const caller = 'caller' in query;
+      const plans = searchPlans(
+        AskSearchQuerySchema.parse({ q: 'x', ...query }),
+        ['x'],
+        caller ? { boards: ['sub'], wardens: ['warden-one'] } : undefined,
+      );
       for (const plan of [plans.page, ...(plans.named === undefined ? [] : [plans.named])]) {
         const rows = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${plan.sql}`, plan.params);
         const text = rows.ok ? rows.value.map(row => row.detail).join('\n') : '';
@@ -198,7 +208,7 @@ describe('the agenda search', () => {
   });
 });
 
-describe('who may read an ask before anything is matched', () => {
+describe('who may read an ask: the index is asked for the caller’s audience', () => {
   const reach = {
     // The ferret itself, or its lead: the rule of `mayTouch` in the agenda context.
     mayTouch: async (caller: string, target: string) => caller === target || (caller === 'lead' && target === 'sub'),
@@ -239,22 +249,38 @@ describe('who may read an ask before anything is matched', () => {
     expect(hits.find(hit => hit.ask.id === flag)?.body).toContain('987.654');
   });
 
-  test('the ferret itself reads its own ask, and the Warden flag about it as three sentences: the Warden’s own words find nothing', async () => {
+  test('the ferret itself reads its own ask, and the Warden flag about it by the words it is shown: the Warden’s own words find nothing', async () => {
     expect((await as('sub')).map(hit => hit.ask.id as string)).toEqual([plain]);
-    const flagged = await as('sub', 'warden');
-    expect(flagged.map(hit => hit.ask.id as string)).toEqual([flag]);
+    // The notice is found by what a ferret reads of it: its fixed words and its id, and by nothing else.
+    for (const word of ['warden', 'flag', 'work', 'owner decides'])
+      expect((await as('sub', word)).map(hit => hit.ask.id as string)).toEqual([flag]);
+    expect((await as('sub', flag)).map(hit => hit.ask.id as string)).toEqual([flag]);
+    const flagged = await as('sub', 'flag');
     expect(flagged[0]?.ask.title).toBe('The Warden has a flag on your work.');
     expect(JSON.stringify(flagged)).not.toMatch(/987\.654|FIXTURE|Warden flag for sub|narwhal/u);
     expect(await as('sub', 'FIXTURE')).toEqual([]);
     expect(await as('sub', 'investigator')).toEqual([]);
+    expect(await as('sub', 'unusual')).toEqual([]);
   });
 
   test('its lead reads the same; a stranger reads neither, and nothing says there was something to read', async () => {
     expect((await as('lead')).map(hit => hit.ask.id as string)).toEqual([plain]);
-    expect((await as('lead', 'warden')).map(hit => hit.ask.id as string)).toEqual([flag]);
+    expect((await as('lead', 'flag')).map(hit => hit.ask.id as string)).toEqual([flag]);
     const stranger = await searcher(undefined, rig.store(), reach).search({ q: 'narwhal', caller: 'other' });
     const absent = await searcher(undefined, rig.store(), reach).search({ q: 'zzzzabsent', caller: 'other' });
     expect(stranger).toEqual(absent);
+    expect(await as('other', 'flag')).toEqual([]);
+  });
+
+  test('a Warden lookup that cannot answer counts the raiser as the Warden’s: its own words find nothing', async () => {
+    const broken = {
+      mayTouch: async (caller: string, target: string) => caller === target,
+      startedByWarden: async () => {
+        throw new Error('down');
+      },
+    } as never;
+    const answer = await searcher(undefined, rig.store(), broken).search({ q: 'narwhal', caller: 'sub' });
+    expect(answer.hits).toEqual([]);
   });
 
   test('a ferret with no reach to judge by reads nothing', async () => {
@@ -271,6 +297,29 @@ describe('who may read an ask before anything is matched', () => {
     } as never;
     const answer = await searcher(undefined, rig.store(), broken).search({ q: 'narwhal', caller: 'sub' });
     expect(answer.hits).toEqual([]);
+  });
+
+  test('an ask a ferret the Warden started raised is a notice to its lead: found by the notice words, never by its own', async () => {
+    const lineage = {
+      mayTouch: async (caller: string, target: string) =>
+        caller === target || (caller === 'lead' && (target === 'inv' || target === 'peer')),
+      startedByWarden: async (ferret: string) => ferret === 'inv',
+    } as never;
+    const [invAsk, peerAsk] = await seed(rig, 2, n => ({
+      title: n === 1 ? 'osprey from the investigator' : 'osprey from a peer',
+      raisedBy: 'agent',
+      from: n === 1 ? 'inv' : 'peer',
+    }));
+    const lead = (q: string) =>
+      searcher(undefined, rig.store(), lineage)
+        .search({ q, caller: 'lead' })
+        .then(answer => answer.hits.map(hit => hit.ask.id as string));
+    expect(await lead('osprey')).toEqual([peerAsk as string]);
+    expect(await lead('investigator')).toEqual([]);
+    expect(await lead('flag')).toEqual([invAsk as string]);
+    const shown = (await searcher(undefined, rig.store(), lineage).search({ q: 'flag', caller: 'lead' })).hits[0];
+    expect(shown?.ask.title).toBe('The Warden has a flag on your work.');
+    expect(shown?.body).not.toContain('osprey');
   });
 });
 
@@ -290,7 +339,7 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     answer.hits.map(hit => hit.ask.id as string);
   const own: string[] = [];
 
-  test('is arranged: 305 machine asks and 505 asks of other ferrets (20 open each at most; more than a window of 500) that rank first, three asks of `sub` that rank last', async () => {
+  test('is arranged: 305 machine asks and 505 asks of other ferrets (20 open each at most) that rank first, three asks of `sub` that rank last', async () => {
     await seed(rig, 305, () => ({ title: 'zibeline zibeline zibeline' }));
     await seed(rig, 505, n => ({
       title: 'zibeline zibeline zibeline',
@@ -308,7 +357,7 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     expect(own).toHaveLength(3);
   });
 
-  test('finds its own asks past a full window of asks it may not read, at the limit the service sends', async () => {
+  test('finds its own asks past every ask it may not read, at the limit the service sends', async () => {
     const answer = await as('sub', { limit: 300 });
     expect(ids(answer).sort()).toEqual([...own].sort());
     expect(answer).toMatchObject({ more: false, partial: false });
@@ -318,7 +367,7 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     expect(owner.more).toBe(true);
   });
 
-  test('a small page walks the windows until it holds the asks the ferret reads, and says more only when there is more', async () => {
+  test('a small page holds the asks the ferret reads, and says more only when there is more', async () => {
     const two = await as('sub', { limit: 2 });
     expect(two.hits).toHaveLength(2);
     expect(two).toMatchObject({ more: true, partial: false });
@@ -328,10 +377,11 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     expect(await as('stranger', { limit: 2 })).toEqual(await searcher().search({ q: 'zzzzabsent' }));
   });
 
-  test('an ask the query names is read first and once, whichever window holds it', async () => {
+  test('an ask the query names is read first and once, whichever way the index ranks it', async () => {
     const last = own[2] as string;
     const answer = await as('sub', { limit: 5, named: last });
     expect(ids(answer)[0]).toBe(last);
+    expect(answer.hits[0]?.named).toBe(true);
     expect(ids(answer).sort()).toEqual([...own].sort());
   });
 
@@ -359,15 +409,14 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     return { store: proxy, asked };
   };
 
-  test('judges on the id and board columns of a window and reads the TEXT of the readable asks only', async () => {
+  test('the window answers ids and ranks only, and the TEXT is read for the window’s asks and no others', async () => {
     const { store, asked } = watched();
     const answer = await searcher(undefined, store, reach).search({ q: 'zibeline', caller: 'sub', limit: 300 });
     expect(ids(answer).sort()).toEqual([...own].sort());
-    // A window names an ask by its id and its boards, and by no word of it.
-    const windows = asked.filter(statement => statement.sql.includes('OFFSET'));
-    expect(windows.length).toBeGreaterThan(1);
+    const windows = asked.filter(statement => statement.sql.includes('asks_fts MATCH'));
+    expect(windows.length).toBeGreaterThan(0);
     for (const window of windows)
-      expect(window.keys.filter(key => !['id', 'from_ferret', 'about_kind', 'about_ref'].includes(key))).toEqual([]);
+      expect(window.keys.filter(key => !['id', 'rank', 'notice'].includes(key))).toEqual([]);
     // The text (body, tabs) was read for the asks of `sub` and for no other ask: 810 matched, three are `sub`'s.
     const reads = asked.filter(statement => statement.sql.includes('ftabs')).flatMap(statement => statement.params);
     expect(reads.map(Number).sort((a, b) => a - b)).toEqual(own.map(idNumber).sort((a, b) => a - b));
@@ -388,16 +437,17 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
       limit: 300,
     });
     expect(answer.hits).toHaveLength(3);
-    // 51 crowd ferrets (ten asks each) and `sub`: 810 matches, 52 answers.
-    expect(touched).toHaveLength(52);
-    expect(new Set(touched).size).toBe(52);
+    expect(new Set(touched).size).toBe(touched.length);
+    expect(touched).toContain('sub');
+    expect(touched.length).toBeGreaterThanOrEqual(52);
+    expect(touched.length).toBeLessThan(80);
     // The owner is judged by no reach at all.
     touched.length = 0;
     await searcher(undefined, rig.store(), counting).search({ q: 'zibeline', limit: 300 });
     expect(touched).toEqual([]);
   });
 
-  test('a topic on another ferret’s board drops the ask before its text is read, and the topic’s own board finds it', async () => {
+  test('a topic on another ferret’s board reads no text, and the topic’s own board finds it', async () => {
     const number = idNumber(own[0] as string);
     const { store, asked } = watched();
     const elsewhere = await searcher(undefined, store, reach).search({
@@ -412,21 +462,113 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     expect(ids(own0)).toEqual([own[0] as string]);
   });
 
-  test('keeps what the earlier windows gave when a later window is late, and says partial and more', async () => {
-    const store = rig.store();
-    let pages = 0;
-    const flaky = new Proxy(store, {
+  test('lineage lookups take the one deadline: a late board is left out and the rest is kept, partial', async () => {
+    const slow = {
+      mayTouch: async (caller: string, target: string) => {
+        if (target.startsWith('crowd')) return await new Promise<boolean>(() => undefined);
+        return caller === target;
+      },
+      startedByWarden: async () => false,
+    } as never;
+    const answer = await searcher(undefined, rig.store(), slow).search(
+      { q: 'zibeline', caller: 'sub', limit: 300 },
+      { deadline: deadlineIn(150) },
+    );
+    expect(ids(answer).sort()).toEqual([...own].sort());
+    expect(answer).toMatchObject({ partial: true, more: true });
+  });
+
+  const failing = (match: string, error: Error): never =>
+    new Proxy(rig.store(), {
       get: (target, key, receiver) =>
         key === 'rows'
-          ? async (plan: { sql: string; params: readonly unknown[]; deadlineMs?: number }) => {
-              if (plan.sql.includes('OFFSET')) pages += 1;
-              if (pages > 1) throw new AskUnavailableError({ kind: 'timeout' });
+          ? async (plan: { sql: string }) => {
+              if (plan.sql.includes(match)) throw error;
               return await target.rows(plan as never);
             }
           : Reflect.get(target, key, receiver),
     }) as never;
-    const answer = await searcher(undefined, flaky, reach).search({ q: 'zibeline', caller: 'sub', limit: 2 });
-    expect(answer).toMatchObject({ hits: [], more: true, partial: true });
+
+  test('a board listing that finds the worker late is partial, one that fails fails the search', async () => {
+    const late = await searcher(
+      undefined,
+      failing('UNION SELECT about_ref', new AskUnavailableError({ kind: 'timeout' })),
+      reach,
+    ).search({
+      q: 'zibeline',
+      caller: 'sub',
+    });
+    expect(late).toEqual({ hits: [], more: true, partial: true });
+    await expect(
+      searcher(undefined, failing('UNION SELECT about_ref', new Error('disk')), reach).search({
+        q: 'zibeline',
+        caller: 'sub',
+      }),
+    ).rejects.toThrow('disk');
+  });
+
+  test('a raiser listing that finds the worker late makes every ferret’s ask a notice, never plain: the notice words find, the ask’s own do not', async () => {
+    const store = failing("raised_by = 'agent' AND raiser", new AskUnavailableError({ kind: 'busy' }));
+    const own1 = await searcher(undefined, store, reach).search({ q: 'zibeline', caller: 'sub', limit: 300 });
+    expect(own1).toMatchObject({ hits: [], partial: true, more: true });
+    const notices = await searcher(undefined, store, reach).search({ q: 'flag', caller: 'sub', limit: 300 });
+    expect(ids(notices)).toEqual(expect.arrayContaining([...own]));
+    expect(notices.hits.every(hit => hit.ask.title === 'The Warden has a flag on your work.')).toBe(true);
+  });
+
+  test('the Warden lookup takes the one deadline too: a raiser it could not place in time is the Warden’s', async () => {
+    const slow = {
+      mayTouch: async (caller: string, target: string) => caller === target,
+      startedByWarden: async () => await new Promise<boolean>(() => undefined),
+    } as never;
+    const answer = await searcher(undefined, rig.store(), slow).search(
+      { q: 'zibeline', caller: 'sub', limit: 300 },
+      { deadline: deadlineIn(150) },
+    );
+    // `sub`'s own asks were raised by a ferret nobody placed: they read as notices, so its own words find none.
+    expect(answer).toMatchObject({ hits: [], partial: true });
+  });
+});
+
+describe('a ferret with schema-long ids at the 2,000-ask bound', () => {
+  // 200 ferrets of 36 characters (a UUID), ten asks each, each ask about its own ferret: the shape that made a window of board columns too large.
+  const boards = Array.from(
+    { length: 200 },
+    (_, n) => `0000000${String(n).padStart(3, '0')}-aaaa-4bbb-8ccc-${String(n).padStart(12, '0')}`,
+  );
+  const reach = {
+    mayTouch: async (caller: string, target: string) => caller === target,
+    startedByWarden: async () => false,
+  } as never;
+
+  test('is arranged: 2,000 asks', async () => {
+    const statements = boards.flatMap((board, b) =>
+      Array.from({ length: 10 }, (_, n) => ({
+        sql: `INSERT INTO asks (kind, title, why, about_kind, about_ref, from_ferret, raised_by, raiser, raised_at, summary, wording)
+              VALUES ('yesno', ?, 'plain', 'ferret', ?, ?, 'agent', ?, '2029-12-31T00:00:00.000Z', 's', 'w')`,
+        params: [`numbat ${b} ${n}`, board, board, board],
+      })),
+    );
+    for (let at = 0; at < statements.length; at += 250) await write(rig, statements.slice(at, at + 250));
+    // The asks were written under ids of their own: the counter the service allocates from moves past them.
+    await write(rig, [{ sql: "UPDATE counters SET value = (SELECT max(id) FROM asks) WHERE name = 'ask-id'" }]);
+  });
+
+  test('finds its ten asks, not partial, and a window of all of them stays far under the worker page cap', async () => {
+    const answer = await searcher(undefined, rig.store(), reach).search({
+      q: 'numb',
+      caller: boards[4] as string,
+      limit: 300,
+    });
+    expect(answer.hits).toHaveLength(10);
+    expect(answer).toMatchObject({ partial: false, more: false });
+    const owner = await searcher().search({ q: 'numb', limit: 300 });
+    expect(owner.hits).toHaveLength(300);
+    const plans = searchPlans(AskSearchQuerySchema.parse({ q: 'numb', limit: 300 }), ['numb']);
+    const rows = await rig.store().rows<Record<string, unknown>>({ ...plans.page, deadlineMs: 5_000 });
+    expect(rows).toHaveLength(301);
+    // 301 rows of {id, rank, notice}: well under the 262,144-byte page cap, with the arithmetic in `search.ts`.
+    expect(JSON.stringify(rows).length).toBeLessThan(40_000);
   });
 });
 
@@ -517,7 +659,7 @@ describe('a search that runs out of time', () => {
         return await store.rows(plan);
       },
     });
-    expect(await searcher(undefined, tooBig).search({ q: 'pika' })).toEqual({ hits: [], more: false, partial: true });
+    expect(await searcher(undefined, tooBig).search({ q: 'pika' })).toEqual({ hits: [], more: true, partial: true });
   });
 
   test('reads nothing once the shared deadline is spent', async () => {

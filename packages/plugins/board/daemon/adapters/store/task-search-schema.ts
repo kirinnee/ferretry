@@ -48,12 +48,21 @@ const DELETE_ROW = (id: string): string => `DELETE FROM tasks_fts WHERE rowid = 
 /** The rowid of a task id, computed here: the number `rowidSql` makes, so a read finds the row without reading `tasks`. */
 export const rowidOf = (id: string): number => Number(id.slice(1)) * 4 + 'BFIC'.indexOf(id[0] ?? '');
 
+/**
+ * The whole index again, from `tasks`, `card_events`: idempotent (run twice, the index is the same), so it is both the backfill of a
+ * file that already holds tasks and the repair of an index a person suspects.
+ */
+export const TASK_INDEX_REBUILD: readonly string[] = [
+  'DELETE FROM tasks_fts',
+  `INSERT INTO tasks_fts (${FTS_COLUMNS}) ${SELECT_ROW} WHERE r.archived_at IS NULL AND ${INDEXABLE}`,
+];
+
 export const TASK_SEARCH_SCHEMA: readonly string[] = [
   `CREATE VIRTUAL TABLE tasks_fts USING fts5(
      ident, title, summary, body, notes, task_id UNINDEXED, project UNINDEXED, topic UNINDEXED, open UNINDEXED, updated UNINDEXED,
      tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')`,
   // A file that already holds tasks: filled once, here, in the tail.
-  `INSERT INTO tasks_fts (${FTS_COLUMNS}) ${SELECT_ROW} WHERE r.archived_at IS NULL AND ${INDEXABLE}`,
+  ...TASK_INDEX_REBUILD,
   `CREATE TRIGGER tasks_fts_in AFTER INSERT ON tasks BEGIN ${INSERT_ROW('r.id = new.id')}; END`,
   `CREATE TRIGGER tasks_fts_up AFTER UPDATE OF title, summary, body, topic, dropped, category, archived_at, project, updated_at ON tasks
      BEGIN ${DELETE_ROW('old.id')}; ${INSERT_ROW('r.id = new.id')}; END`,

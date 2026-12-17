@@ -1,11 +1,11 @@
 /**
  * Searching the agenda (Work wiring E22): the CANDIDATES of a word search, from the store's full-text index.
  *
- * The index finds asks whose stored text holds the words, in a bounded read. What the answer carries is the text AFTER the
- * caller's visibility and projection were applied (a ferret reads a Warden notice as three fixed sentences, or not at all) and
- * the vault masked it, and an ask whose masked text no longer holds the words is dropped, so a search is no way to ask the
- * vault a secret one character at a time. An ask is searched by its title, its why, recommendation, how-to-resolve and
- * context, and its tabs.
+ * The index decides what matches, and it is asked for the CALLER'S audience: a ferret searches the text a ferret reads (a Warden
+ * notice is its three fixed sentences, an ask on a board it may not read is not there at all), the owner and a device the ask
+ * whole. What the answer carries is the text AFTER the vault masked it, and an ask whose masked text no longer holds the words is
+ * dropped, so a search is no way to ask the vault a secret one character at a time. An ask is searched by its title, its why,
+ * recommendation, how-to-resolve and context, and its tabs.
  */
 import { z } from 'zod';
 import type { AskRow } from './find.ts';
@@ -47,6 +47,10 @@ export interface AskSearchHit {
   readonly tabs: string;
   /** When the ask was last touched: when it closed, else when it was raised. The one instant the window and the answer both use. */
   readonly updatedAt: string;
+  /** How well the index ranks it: higher is better (BM25 of the words, title above body above tabs). Not comparable with another store's. */
+  readonly relevance: number;
+  /** The ask is the one an exact id named: it ranks above any text. */
+  readonly named?: true;
 }
 
 export interface AskSearchAnswer {

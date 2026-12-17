@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import {
   foldPlural,
@@ -9,8 +10,13 @@ import {
 } from '../../src/fts-query.ts';
 
 describe('searchTerms', () => {
-  it('should read letters and digits, fold case and accents, and drop the rest', () => {
-    expect(searchTerms('  &F303 Café-au-lait, 42! ')).toEqual(['f303', 'cafe', 'au', 'lait', '42']);
+  it('should read letters, digits and marks, lower case, and drop the rest: the index folds accents, not this', () => {
+    expect(searchTerms('  &F303 Café-au-lait, 42! ')).toEqual(['f303', 'café', 'au', 'lait', '42']);
+  });
+
+  it('should leave a Hangul syllable and a decomposed accent whole, as the index holds them', () => {
+    expect(searchTerms('배포')).toEqual(['배포']);
+    expect(searchTerms('cafe\u0301')).toEqual(['cafe\u0301']);
   });
 
   it('should fold a plural s off, as the final ranking does', () => {
@@ -33,8 +39,51 @@ describe('ftsMatch', () => {
     expect(ftsMatch(['fast', 'fil'])).toBe('"fast"* "fil"*');
   });
 
+  it('should limit the words to columns when asked', () => {
+    expect(ftsMatch(['art', 'relay'], ['title', 'body'])).toBe('{title body}: ("art"* "relay"*)');
+  });
+
   it('should answer nothing for no words, so the index is never reached', () => {
     expect(ftsMatch([])).toBeUndefined();
+  });
+});
+
+describe('the index and the query agree on every word (one matcher)', () => {
+  const texts = [
+    '배포 완료',
+    'Café au lait',
+    'cafe\u0301 decomposed',
+    'Alerts staging',
+    'हिन्दी भाषा',
+    '漢字検索 テスト',
+    'artifact artifact relay',
+  ];
+  const find = (q: string): number[] => {
+    const db = new Database(':memory:');
+    try {
+      db.run("CREATE VIRTUAL TABLE t USING fts5(a, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')");
+      for (const [at, text] of texts.entries()) db.run('INSERT INTO t (rowid, a) VALUES (?, ?)', [at + 1, text]);
+      return db
+        .query<{ rowid: number }, [string]>('SELECT rowid FROM t WHERE t MATCH ?')
+        .all(ftsMatch(searchTerms(q)) ?? '')
+        .map(row => row.rowid);
+    } finally {
+      db.close();
+    }
+  };
+
+  it('should find the text the index holds, for every script the tokenizer reads', () => {
+    expect(find('배포')).toEqual([1]);
+    expect(find('cafe')).toEqual([2, 3]);
+    expect(find('café')).toEqual([2, 3]);
+    expect(find('alerts stag')).toEqual([4]);
+    expect(find('alert')).toEqual([4]);
+    expect(find('हिन्दी')).toEqual([5]);
+    expect(find('漢字')).toEqual([6]);
+  });
+
+  it('should treat every word as the start of a word, the first as well as the last', () => {
+    expect(find('art relay')).toEqual([7]);
   });
 });
 
@@ -50,6 +99,13 @@ describe('holdsTerms', () => {
 
   it('should judge accents folded, like the index', () => {
     expect(holdsTerms('Crème brûlée', ['creme', 'brul'])).toBe(true);
+    expect(holdsTerms('Crème brûlée', ['crème', 'brûl'])).toBe(true);
+  });
+
+  it('should judge a Hangul syllable whole', () => {
+    expect(holdsTerms('배포 완료', ['배포'])).toBe(true);
+    expect(holdsTerms('배포 완료', ['배'])).toBe(true);
+    expect(holdsTerms('배포 완료', ['완료x'])).toBe(false);
   });
 });
 

@@ -18,7 +18,7 @@
  *
  * The first search waits for the first full build; {@link warm} starts it at boot so it rarely has to.
  */
-import { type Deadline, deadlineIn, raceDeadline } from '@ferretry/std';
+import { type Deadline, deadlineIn, holdsTerms, raceDeadline, searchTerms } from '@ferretry/std';
 import {
   MAX_WORK_RELATED_HITS,
   MAX_WORK_SEARCH_OFFSET,
@@ -27,13 +27,14 @@ import {
   type WorkRelatedResponse,
   type WorkSearchQuery,
   type WorkSearchResponse,
+  type RankedWork,
   type WorkSource,
   type WorkSourceAnswer,
   type WorkSourceSearch,
   WORK_SEARCH_CLOSED_WINDOW_DAYS,
 } from '../../../contract/index.ts';
 import { type RawWork, type ScrubText, type WorkDocument, scrubbedWorkDocument } from './documents.ts';
-import { type UnaskedRarity, WorkIndex } from './work-index.ts';
+import { type DirectHit, ID_SCORE, type UnaskedRarity, WorkIndex } from './work-index.ts';
 
 /** The candidates one indexed source is asked for in one search: the same window for every page, so a page never changes what is ranked. */
 const MAX_CANDIDATES = 300;
@@ -181,9 +182,11 @@ export class WorkSearchService {
     const { found, hidden } = await this.ports.redaction.batch(async scrub => {
       const now = new WorkIndex();
       for (const document of (await this.rescrubbed(keys, scrub)).values()) now.put(document);
-      // What a store found for THIS search is scored where it stands: it is never put into an index.
-      const direct = await masked(answers, scrub);
-      const before = await masked(older, scrub);
+      // What a store's index matched for THIS search is ranked where it stands (its relevance, then open and recent): it is never
+      // matched again and never put into an index.
+      const terms = searchTerms(query.q);
+      const direct = await masked(answers, scrub, terms);
+      const before = await masked(older, scrub, terms);
       return {
         found: now.search(query, nowMs, direct),
         // The older matches are counted as they stand now (masked, and under the query's own filters), never by the window.
@@ -470,11 +473,51 @@ export class WorkSearchService {
   }
 }
 
-/** Every candidate the stores found, masked with the values known now. */
-const masked = async (answers: readonly WorkSourceAnswer[], scrub: ScrubText): Promise<WorkDocument[]> => {
-  const documents: WorkDocument[] = [];
-  for (const { works } of answers) for (const work of works) documents.push(await scrubbedWorkDocument(work, scrub));
-  return documents;
+/** What an answer's best match scores once its relevance is read against its own best: a store's BM25 is comparable only within the store. */
+const SCORE_SCALE = 10;
+
+/**
+ * Every candidate the stores' indexes matched, masked with the values known now, each with the score its rank earned.
+ *
+ * The index is the one matcher: a candidate stays whether or not this function can read the words in it. The ONE judgement made
+ * here is the secret guard: a candidate whose text the vault CHANGED (it held a secret value) must still hold every word once
+ * masked, so a hit never tells that a secret appears in a piece of work. Text the vault left alone is never judged.
+ */
+const masked = async (
+  answers: readonly WorkSourceAnswer[],
+  scrub: ScrubText,
+  terms: readonly string[],
+): Promise<DirectHit[]> => {
+  const hits: DirectHit[] = [];
+  for (const { works } of answers) {
+    const kept: Array<{ readonly ranked: RankedWork; readonly document: WorkDocument }> = [];
+    for (const ranked of works) {
+      const document = await scrubbedWorkDocument(ranked.work, scrub);
+      if (ranked.named !== true && changed(ranked.work, document) && !holdsTerms(textOf(document), terms)) continue;
+      kept.push({ ranked, document });
+    }
+    // Read against the best that SURVIVED, so a candidate the guard took away moves no other score: it reads like an absent one.
+    const best = Math.max(0, ...kept.map(({ ranked }) => ranked.relevance));
+    for (const { ranked, document } of kept)
+      hits.push({
+        document,
+        named: ranked.named === true,
+        score: ranked.named === true ? ID_SCORE : SCORE_SCALE * (best > 0 ? ranked.relevance / best : 1),
+      });
+  }
+  return hits;
 };
+
+/** Whether masking changed the title or any field of a piece of work. */
+const changed = (raw: RawWork, document: WorkDocument): boolean =>
+  raw.identity.title !== document.identity.title ||
+  raw.fields.some(([field, text]) => {
+    const trimmed = text?.trim() ?? '';
+    return trimmed.length > 0 && document.fields.find(candidate => candidate.field === field)?.text !== trimmed;
+  });
+
+/** The words of a document the guard reads: its id, its title and every field. */
+const textOf = (document: WorkDocument): string =>
+  [document.identity.id, document.identity.title, ...document.fields.map(field => field.text)].join(' ');
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));

@@ -2,7 +2,7 @@ import { type Deadline, instantFromEpochMs, raceDeadline } from '@ferretry/std';
 import type { RawWork, WorkSource, WorkSourceAnswer, WorkSourceSearch } from '@ferretry/plugin-conversation/contract';
 import type { Task, LaneSet } from '../../contract/index.ts';
 import type { LaneSets } from '../lib/board/index.ts';
-import type { TaskCandidate } from './store/task-search.ts';
+import type { TaskCandidate, TaskHit } from './store/task-search.ts';
 
 /** What Board reads of itself to hand its tasks over: every task as stored, with the lanes of each board. */
 export interface BoardTasks {
@@ -21,7 +21,7 @@ export interface BoardSearch {
     readonly topic?: string;
     readonly limit: number;
     readonly deadline: Deadline;
-  }): Promise<{ readonly rows: readonly TaskCandidate[]; readonly more: boolean; readonly partial: boolean }>;
+  }): Promise<{ readonly rows: readonly TaskHit[]; readonly more: boolean; readonly partial: boolean }>;
   laneSets(projects: readonly string[]): Promise<LaneSets>;
 }
 
@@ -156,7 +156,11 @@ export class BoardWorkSource implements WorkSource {
               new Map() as LaneSets,
             );
             return {
-              works: hits.rows.map(row => candidateWork(row, laneSets.get(row.project as never))),
+              works: hits.rows.map(row => ({
+                work: candidateWork(row, laneSets.get(row.project as never)),
+                relevance: row.relevance,
+                ...(row.named === true ? { named: true as const } : {}),
+              })),
               more: hits.more,
               partial: hits.partial,
             };

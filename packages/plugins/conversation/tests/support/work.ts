@@ -1,8 +1,9 @@
-import type { Instant } from '@ferretry/std';
+import { holdsTerms, type Instant, searchTerms } from '@ferretry/std';
 import {
   WorkSearchQuerySchema,
   type WorkKind,
   type WorkSearchQuery,
+  type RankedWork,
   type WorkSourceAnswer,
   type WorkSourceSearch,
 } from '../../contract/index.ts';
@@ -106,13 +107,26 @@ export class FakeRedaction implements WorkRedaction {
   }
 }
 
+/** What a fake index holds of a piece of work: its id, title and every field, as STORED (nothing masked). */
+const storedText = (work: RawWork): string =>
+  [work.identity.id, work.identity.title, ...work.fields.map(([, text]) => text ?? '')].join(' ');
+
+/** The pieces of work a fake index holds, and whether it is partial or has more: the test's to set. */
+export interface FakeIndexAnswer {
+  readonly works: readonly RawWork[];
+  readonly more: boolean;
+  readonly partial: boolean;
+}
+
 /**
- * A source with its own index: a search asks it for candidates and never lists it. `found` is what its index answers (the
- * test's to set); `asked` records every request, so a test can say what the service sent.
+ * A source with its own index: a search asks it for candidates and never lists it. `found` is what its index holds (the
+ * test's to set); the fake index MATCHES like a real one does: on the stored text, whole query, a word as the start of a word,
+ * with the title above the rest, and the id it is asked for first. `asked` records every request, so a test can say what the
+ * service sent.
  */
 export class IndexedSource extends FakeSource {
   readonly asked: WorkSourceSearch[] = [];
-  found: WorkSourceAnswer;
+  found: FakeIndexAnswer;
   searchFails = false;
 
   constructor(
@@ -127,6 +141,14 @@ export class IndexedSource extends FakeSource {
   async search(request: WorkSourceSearch): Promise<WorkSourceAnswer> {
     this.asked.push(request);
     if (this.searchFails) throw new Error('the index is unreadable');
-    return this.found;
+    const terms = searchTerms(request.q);
+    const works: RankedWork[] = [];
+    for (const work of this.found.works) {
+      const named = request.named !== undefined && work.identity.id === request.named;
+      if (!named && !holdsTerms(storedText(work), terms)) continue;
+      const inTitle = holdsTerms(work.identity.title, terms);
+      works.push({ work, relevance: inTitle ? 2 : 1, ...(named ? { named: true as const } : {}) });
+    }
+    return { works, more: this.found.more, partial: this.found.partial };
   }
 }

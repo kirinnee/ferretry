@@ -8,6 +8,9 @@
  * - **Bounded.** Every read carries ONE deadline the whole search shares. A read that answers late or finds the worker busy keeps
  *   what the earlier reads gave and says `partial`, never an error and never a wait. A statement already inside SQLite cannot be
  *   stopped (the worker's declared gap), which is why the window, not the clock, is what keeps one query small.
+ * - **One matcher.** The index decides what matches (the words are handed to it quoted, as the start of a word, see
+ *   `@ferretry/std` fts-query); each candidate carries the index's own rank (`relevance`) and the caller only re-orders by it. The
+ *   window statement answers ids and ranks only (about 40 JSON bytes a row, 300 rows against the worker's 262,144-byte page cap).
  * - **A candidate finder, not the answer.** It reads the STORED text of the tasks whose index holds the words. Whether a task
  *   still holds them with secrets masked is the caller's judgement (`WorkSearchService`), so a search is no way to guess a secret.
  */
@@ -55,9 +58,17 @@ export interface TaskCandidate {
   readonly fnotes: string;
 }
 
+/** A candidate with how the index ranked it. */
+export interface TaskHit extends TaskCandidate {
+  /** The index's own rank, higher is better (BM25 of the words, title above summary above body above notes). 0 for a task an exact id named. */
+  readonly relevance: number;
+  /** The task is the one an exact id named: it ranks above any text. */
+  readonly named?: true;
+}
+
 export interface TaskHits {
   /** The best matches first. */
-  readonly rows: readonly TaskCandidate[];
+  readonly rows: readonly TaskHit[];
   /** More tasks match than the window holds. */
   readonly more: boolean;
   /** A read ran out of the search's time, or found the worker busy: `rows` is what was read before. */
@@ -98,7 +109,7 @@ export const taskSearchPlans = (request: TaskSearchRequest, match: string): { pa
   const from = (conditions: readonly string[]): string => `FROM tasks_fts WHERE ${conditions.join(' AND ')}`;
   return {
     page: {
-      sql: `${cte}SELECT task_id AS id ${from([...where, ...window])} ORDER BY bm25(tasks_fts, 20, 10, 6, 3, 1.5, 0, 0, 0, 0, 0), rowid DESC LIMIT ?`,
+      sql: `${cte}SELECT task_id AS id, bm25(tasks_fts, 20, 10, 6, 3, 1.5, 0, 0, 0, 0, 0) AS rank ${from([...where, ...window])} ORDER BY rank, rowid DESC LIMIT ?`,
       params: [...lead, ...params, request.limit + 1],
     },
     ...(request.named === undefined
@@ -106,7 +117,7 @@ export const taskSearchPlans = (request: TaskSearchRequest, match: string): { pa
       : {
           // The window never applies to an id: it names one task, whatever its age.
           named: {
-            sql: `${cte}SELECT task_id AS id ${from([...where, 'rowid = ?'])} LIMIT 1`,
+            sql: `${cte}SELECT task_id AS id, 0 AS rank ${from([...where, 'rowid = ?'])} LIMIT 1`,
             params: [...fixed, rowidOf(request.named)],
           },
         }),
@@ -122,6 +133,12 @@ const candidatesOf = (ids: readonly string[]): Statement => ({
   params: ids,
 });
 
+/** One match of the window: the task id and the index's BM25 rank (lower is better). */
+interface Ranked {
+  readonly id: string;
+  readonly rank: number;
+}
+
 type Read<T> = { readonly ok: true; readonly value: readonly T[] } | { readonly ok: false; readonly kind: string };
 
 export class TaskSearch {
@@ -132,19 +149,27 @@ export class TaskSearch {
     if (match === undefined) return NONE;
     const plans = taskSearchPlans(request, match);
     const [page, named] = await Promise.all([
-      this.#read<{ id: string }>(plans.page, request.deadline),
+      this.#read<Ranked>(plans.page, request.deadline),
       plans.named === undefined
-        ? Promise.resolve<Read<{ id: string }>>({ ok: true, value: [] })
-        : this.#read<{ id: string }>(plans.named, request.deadline),
+        ? Promise.resolve<Read<Ranked>>({ ok: true, value: [] })
+        : this.#read<Ranked>(plans.named, request.deadline),
     ]);
     const late = !page.ok || !named.ok;
     const found = page.ok ? page.value : [];
     const more = found.length > request.limit;
-    const ids = [...new Set([...(named.ok ? named.value : []), ...found.slice(0, request.limit)].map(row => row.id))];
-    if (ids.length === 0) return { rows: [], more, partial: late };
-    const read = await this.#candidates(ids, request.deadline);
+    const namedIds = new Set((named.ok ? named.value : []).map(row => row.id));
+    const ranked = new Map<string, Ranked>();
+    for (const row of [...(named.ok ? named.value : []), ...found.slice(0, request.limit)])
+      if (!ranked.has(row.id)) ranked.set(row.id, row);
+    if (ranked.size === 0) return { rows: [], more, partial: late };
+    const read = await this.#candidates([...ranked.keys()], request.deadline);
     // The window's own order, the named task first: the same for every page.
-    const rows = ids.flatMap(id => read.rows.get(id) ?? []);
+    const rows = [...ranked.values()].flatMap(({ id, rank }): TaskHit[] => {
+      const candidate = read.rows.get(id);
+      return candidate === undefined
+        ? []
+        : [{ ...candidate, relevance: Math.max(0, -rank), ...(namedIds.has(id) ? { named: true as const } : {}) }];
+    });
     return { rows, more: more && rows.length > 0, partial: late || read.late };
   }
 

@@ -481,3 +481,97 @@ describe('a ferret finds its own ask when hundreds it may not read rank above it
     expect(stranger.more).toBeUndefined();
   });
 });
+
+describe('round 4: one matcher, the caller’s audience in the index, and one deadline (both real stores)', () => {
+  const reachWith = (over: Partial<typeof REACH>) => ({ ...REACH, ...over });
+  const serviceWithReach = (db: Database, reach: unknown, budgetMs?: number) => {
+    const view = rig.service().view('plugin-a');
+    const search = new AskSearch({
+      store: rig.store(),
+      clock: { now: () => iso(0) },
+      redaction: vaultLikeRedaction([SECRET]),
+      reach: reach as never,
+    });
+    const port = { ...view, search: (q: never, o?: never) => search.search(q, o) } as never;
+    return new WorkSearchService({
+      sources: [asksSource(port), boardSource(db)],
+      redaction: new FakeRedaction(),
+      now: () => NOW_MS,
+      warn: () => undefined,
+      ...(budgetMs === undefined ? {} : { budgetMs }),
+    });
+  };
+
+  test('a Hangul title is found by its own words in both stores (the index and the query read one syllable the same way)', async () => {
+    const [ref] = await seed(rig, 1, () => ({ title: '배포 계획 r4hangul', why: 'plain' }));
+    const db = boardDb();
+    put(db, boardTask({ id: 'F700', title: '배포 계획 r4hangul' }));
+    const answer = await serviceOf(db).search(query('배포'));
+    expect(answer.hits.map(hit => hit.id).sort()).toEqual(['F700', ref as string].sort());
+  });
+
+  test('a first word that only STARTS some words loses nothing: `art relay` finds the long title among 305 lookalikes, in each store', async () => {
+    await seed(rig, 1, () => ({ title: 'art relay long ask title', why: 'plain' }));
+    await seed(rig, 305, () => ({ title: 'artifact artifact artifact relay', why: 'plain' }));
+    const db = boardDb();
+    put(db, boardTask({ id: 'F701', title: 'art relay long task title' }));
+    for (let n = 0; n < 305; n += 1)
+      put(db, boardTask({ id: `F${String(800 + n)}`, title: 'artifact artifact artifact relay' }));
+    const service = serviceOf(db);
+    for (const kind of ['ask', 'card'] as const) {
+      const answer = await service.search(query('art relay', { kind, limit: 50 }));
+      expect(answer.hits.length).toBe(50);
+      expect(answer.total).toBeGreaterThan(50);
+    }
+  });
+
+  test('a Warden notice is found by the words a ferret is shown, and by no word of the original', async () => {
+    const flag = await rig
+      .service()
+      .view('warden')
+      .raise(
+        {
+          kind: 'notice',
+          title: 'Unusual activity r4notice',
+          why: 'FIXTURE the investigator saw r4notice',
+          howToResolve: 'FIXTURE remedy',
+          about: { kind: 'ferret', ref: 'sub' },
+          raisedBy: 'daemon',
+        },
+        { requestId: 'real-r4-flag' },
+      );
+    const service = serviceOf(boardDb());
+    const find = async (q: string, ferret?: string) =>
+      (await service.search(query(q), ferret === undefined ? {} : { ferret })).hits.map(hit => hit.id);
+    expect(await find('flag', 'sub')).toContain(flag);
+    expect(await find(flag, 'sub')).toEqual([flag]);
+    expect(await find('r4notice', 'sub')).toEqual([]);
+    expect(await find('unusual', 'sub')).toEqual([]);
+    expect(await find('r4notice')).toContain(flag);
+    expect(await find('flag', 'other')).not.toContain(flag);
+  });
+
+  test('a lineage lookup that takes 750 ms holds neither store past the budget: the board’s hit arrives with partial and more', async () => {
+    await seed(rig, 1, () => ({ title: 'r4deadlineprobe ask', raisedBy: 'agent', from: 'sub' }));
+    const db = boardDb();
+    put(db, boardTask({ id: 'F702', title: 'r4deadlineprobe task' }));
+    const slow = reachWith({
+      mayTouch: async () => await new Promise(resolve => setTimeout(() => resolve(true), 750)),
+    });
+    const answer = await serviceWithReach(db, slow, 150).search(query('r4deadlineprobe'), { ferret: 'sub' });
+    expect(answer.hits.map(hit => hit.id)).toEqual(['F702']);
+    expect(answer).toMatchObject({ partial: true, more: true });
+  });
+
+  test('a Warden-origin lookup that takes 750 ms is bounded too: its asks read as notices, and the answer says partial', async () => {
+    await seed(rig, 1, () => ({ title: 'r4originprobe ask', raisedBy: 'agent', from: 'sub' }));
+    const db = boardDb();
+    put(db, boardTask({ id: 'F703', title: 'r4originprobe task' }));
+    const slow = reachWith({
+      startedByWarden: async () => await new Promise(resolve => setTimeout(() => resolve(false), 750)),
+    });
+    const answer = await serviceWithReach(db, slow, 150).search(query('r4originprobe'), { ferret: 'sub' });
+    expect(answer.hits.map(hit => hit.id)).toEqual(['F703']);
+    expect(answer).toMatchObject({ partial: true });
+  });
+});

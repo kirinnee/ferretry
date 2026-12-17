@@ -91,8 +91,8 @@ export function asksSource(asks: AsksSourcePort): WorkSource {
               { deadline: request.deadline },
             );
             return {
-              works: answer.hits.map(hit =>
-                asWork(
+              works: answer.hits.map(hit => ({
+                work: asWork(
                   hit.ask,
                   [
                     ['body', hit.body],
@@ -101,7 +101,9 @@ export function asksSource(asks: AsksSourcePort): WorkSource {
                   // The one instant the window and the answer both use (when the ask closed, else when it was raised).
                   hit.updatedAt,
                 ),
-              ),
+                relevance: hit.relevance,
+                ...(hit.named === true ? { named: true as const } : {}),
+              })),
               more: answer.more,
               partial: answer.partial,
             };

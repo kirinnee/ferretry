@@ -32,3 +32,16 @@ export const raceDeadline = async <T>(work: Promise<T>, deadline: Deadline, late
     clearTimeout(timer);
   }
 };
+
+/**
+ * A `fraction` (0 to 1) of what is left of `parent`, from now: a step that may hang (a lookup nobody can bound) is given a share of
+ * the one budget, so it can never spend the rest. It never outlives `parent`. `clock` is a seam for tests.
+ */
+export const deadlineShare = (
+  parent: Deadline,
+  fraction: number,
+  clock: () => number = () => performance.now(),
+): Deadline => {
+  const end = clock() + parent.remainingMs() * fraction;
+  return { remainingMs: () => Math.min(parent.remainingMs(), Math.max(0, Math.ceil(end - clock()))) };
+};

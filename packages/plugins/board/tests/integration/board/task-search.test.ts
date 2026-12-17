@@ -8,6 +8,7 @@ import should from 'should';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { TaskSearch } from '../../../daemon/adapters/store/task-search.ts';
+import { TASK_INDEX_REBUILD } from '../../../daemon/adapters/store/task-search-schema.ts';
 import { boardTask } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
@@ -157,5 +158,29 @@ describe('the board task search', () => {
       ],
     });
     should(await ids(rig, 'shared')).deepEqual(['F1']);
+  });
+});
+
+describe('the board task index rebuild', () => {
+  it('should be idempotent and repair a damaged index', async () => {
+    const rig = await open();
+    await put(rig, boardTask({ id: 'F1', title: 'Rebuild marmot' }));
+    await put(rig, boardTask({ id: 'F2', title: 'Rebuild other' }));
+    let n = 0;
+    const run = async (sql: string): Promise<void> => {
+      n += 1;
+      const done = await rig.db.mutate({
+        request: { caller: 'test', requestId: `rebuild-${String(n)}`, digest: 'd', result: 'null' },
+        statements: [{ sql }],
+      });
+      should(done.ok).be.true();
+    };
+    for (const statement of TASK_INDEX_REBUILD) await run(statement);
+    for (const statement of TASK_INDEX_REBUILD) await run(statement);
+    should((await ids(rig, 'rebuild')).toSorted()).deepEqual(['F1', 'F2']);
+    await run('DELETE FROM tasks_fts');
+    should(await ids(rig, 'rebuild')).deepEqual([]);
+    for (const statement of TASK_INDEX_REBUILD) await run(statement);
+    should(await ids(rig, 'marmot')).deepEqual(['F1']);
   });
 });

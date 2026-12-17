@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { ASKS_SCHEMA } from '../../../../daemon/lib/store/schema.ts';
+import { ASK_INDEX_REBUILD } from '../../../../daemon/lib/store/search-schema.ts';
 
 test('the schema list builds on an empty file, in order, and seeds the two counters at zero', () => {
   const db = new Database(':memory:');
@@ -42,6 +43,43 @@ test('the full-text index is an appended tail: a file that already holds asks an
       .query<{ id: number }, [string]>('SELECT rowid AS id FROM asks_fts WHERE asks_fts MATCH ?')
       .all('"okapi"');
     expect(found).toEqual([{ id: 7 }]);
+  } finally {
+    db.close();
+  }
+});
+
+test('the index rebuild is idempotent, repairs a damaged index, and writes both audiences of each ask', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const statement of ASKS_SCHEMA) db.run(statement);
+    const insert = (id: number, raiser: string, raisedBy: string, from: string | null, about: string | null): void => {
+      db.run(
+        `INSERT INTO asks (id, kind, title, why, about_kind, about_ref, from_ferret, raised_by, raiser, raised_at, summary, wording)
+         VALUES (?, 'yesno', ?, 'why', ?, ?, ?, ?, ?, '2030-01-01T00:00:00.000Z', 's', 'w')`,
+        [id, `Ask ${id}`, about === null ? 'machine' : 'ferret', about, from, raisedBy, raiser],
+      );
+    };
+    insert(1, 'plugin-a', 'daemon', null, null);
+    insert(2, 'warden', 'daemon', null, 'sub');
+    insert(3, 'inv', 'agent', 'inv', null);
+    const rows = (): unknown[] =>
+      db
+        .query(
+          "SELECT rowid, ident, notice <> '' AS notice, audience, board, about, target FROM asks_fts ORDER BY rowid",
+        )
+        .all();
+    const before = rows();
+    expect(before).toEqual([
+      { rowid: 1, ident: 'A1', notice: 0, audience: 0, board: null, about: null, target: null },
+      { rowid: 2, ident: 'A2', notice: 1, audience: 1, board: null, about: 'sub', target: 'sub' },
+      { rowid: 3, ident: 'A3', notice: 1, audience: 2, board: 'inv', about: null, target: 'inv' },
+    ]);
+    for (const statement of ASK_INDEX_REBUILD) db.run(statement);
+    for (const statement of ASK_INDEX_REBUILD) db.run(statement);
+    expect(rows()).toEqual(before);
+    db.run('DELETE FROM asks_fts WHERE rowid = 2');
+    for (const statement of ASK_INDEX_REBUILD) db.run(statement);
+    expect(rows()).toEqual(before);
   } finally {
     db.close();
   }

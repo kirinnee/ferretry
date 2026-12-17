@@ -80,7 +80,11 @@ describe('the agenda search at 2,000 agendas', () => {
       { topic: 'lead/A5' },
       { caller: 'sub' },
     ]) {
-      const plans = searchPlans(AskSearchQuerySchema.parse({ q: 'word1', ...query }), '"word1"*');
+      const plans = searchPlans(
+        AskSearchQuerySchema.parse({ q: 'word1', ...query }),
+        ['word1'],
+        'caller' in query ? { boards: ['sub'], wardens: ['w'] } : undefined,
+      );
       for (const plan of [plans.page, ...(plans.named === undefined ? [] : [plans.named])]) {
         const answered = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${plan.sql}`, plan.params);
         const text = answered.ok ? answered.value.map(row => row.detail).join('\n') : '';

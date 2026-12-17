@@ -1,5 +1,13 @@
 import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
-import { type Deadline, deadlineIn, ftsMatch, holdsTerms, searchTerms } from '@ferretry/std';
+import {
+  type Deadline,
+  deadlineIn,
+  deadlineShare,
+  ftsMatch,
+  holdsTerms,
+  raceDeadline,
+  searchTerms,
+} from '@ferretry/std';
 import { FERRET_NOTICE_SENTENCES } from '../../contract/ferret-notice.ts';
 import {
   type AskSearchAnswer,
@@ -8,102 +16,166 @@ import {
   AskSearchQuerySchema,
   type AskSearchQuery,
 } from '../../contract/v2/index.ts';
-import { coverOf, type FerretReach, onBoard } from '../lib/routes/visibility.ts';
+import type { FerretReach } from '../lib/routes/visibility.ts';
 import { AskUnavailableError, type AsksStorePort } from '../lib/store/ports.ts';
 import type { Plan } from '../lib/store/queries.ts';
-import { type AskDb, toRow } from '../lib/store/rows.ts';
+import { toRow } from '../lib/store/rows.ts';
 import { FIND_COLUMNS } from './plans.ts';
 import { type FoundDb, maskRow } from './reader.ts';
 
 /** How long one search may take, from its first read to its last, before it answers what it has and says so. */
 const ASK_SEARCH_BUDGET_MS = 400;
-/** An ask stands on a ferret's board when it was raised by a ferret or is about one (the two boards `#readable` judges). */
-const ON_A_BOARD =
-  "EXISTS (SELECT 1 FROM asks WHERE asks.id = asks_fts.rowid AND (from_ferret IS NOT NULL OR (about_kind = 'ferret' AND about_ref IS NOT NULL)))";
-/**
- * The matches one window takes at least when a FERRET asks. A window holds ids and board columns only (no text), so a wide one is
- * cheap (about 2,000 small rows), and every window re-ranks all the matches: the agenda's bound (2,000 items) is read in ONE window,
- * where a narrow one walked them in several and cost four times as much (measured, E22 fix 3).
- */
-const FERRET_WINDOW = 2500;
 /** The candidates one read takes at first: a read that comes back too large is halved until it fits the worker's page. */
 const READ_AT_FIRST = 50;
+/**
+ * The ids one listing statement returns. A listed id is at most 128 characters, six JSON bytes each at worst: 200 rows are at most
+ * 200 x (6 x 128 + 40) = 163,200 bytes against the worker's 262,144-byte page cap, so a listing never comes back too large.
+ */
+const LIST_PAGE = 200;
+/**
+ * The share of what is left of the search's budget that each of the two lookups (the boards a caller may touch, the raisers the
+ * Warden started) may spend. They end on lineage reads nobody can bound, so a lookup that hangs costs its share and no more: the
+ * window and the text reads keep the rest, and the answer is partial.
+ */
+const LOOKUP_SHARE = 0.25;
+
+/** The columns of `asks_fts`, in order, for `bm25`'s weights: ident, title, body, tabs, notice, then the unindexed ones. */
+const OWNER_WEIGHTS = '20, 10, 3, 2, 0, 0, 0, 0, 0, 0, 0';
+const NOTICE_WEIGHTS = '20, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0';
+const OWNER_COLUMNS = ['ident', 'title', 'body', 'tabs'] as const;
+const NOTICE_COLUMNS = ['ident', 'notice'] as const;
+const ON_BOARDS_OF = (list: string): string =>
+  `(board IN (SELECT value FROM json_each(${list})) OR about IN (SELECT value FROM json_each(${list})))`;
+
+/** A notice is read on the board of the ferret it is about; one that names none is on the board it stands on (the rule of `coverOf`). */
+const NOTICE_TARGET = 'target IN (SELECT value FROM json_each(?))';
 
 export interface AskSearchDeps {
   readonly store: Pick<AsksStorePort, 'version' | 'rows'>;
   readonly clock: { now(): string };
   /** The vault's read-scoped redaction: every text leaves this search masked. */
   readonly redaction: Pick<Redaction, 'read'>;
-  /** Who is in whose lineage and who the Warden started: what a FERRET caller's visibility is judged by. Absent: a ferret sees nothing. */
+  /** Who is in whose lineage and who the Warden started: what a FERRET caller's audience is made of. Absent: a ferret sees nothing. */
   readonly reach?: FerretReach;
   /** The budget of a search that is not handed a deadline of its own. */
   readonly budgetMs?: number;
-  /** The matches one window takes for a ferret caller, at least (tests narrow it to walk windows without seeding thousands of asks). */
-  readonly ferretWindow?: number;
 }
 
 const NONE: AskSearchAnswer = { hits: [], more: false, partial: false };
-const LATE: AskSearchAnswer = { hits: [], more: true, partial: true };
 
-/** One match of a window: the ask's id and the boards it stands on (raised by a ferret, or about one). No text is read to get it. */
+/** One match of a window: the ask's id, how the index ranked it (BM25, lower is better) and whether it matched as a notice. No text is read to get it. */
 interface Match {
   readonly id: number;
-  readonly from_ferret: string | null;
-  readonly about_kind: AskDb['about_kind'];
-  readonly about_ref: string | null;
+  readonly rank: number;
+  readonly notice: 0 | 1;
 }
 
 /** A candidate as read: the list columns, when it closed, and the INDEXED text it was found by. */
 type Candidate = FoundDb & { readonly closed_at: string | null; readonly fbody: string; readonly ftabs: string };
 
+/** What a ferret caller's audience is made of: the boards it may read, and the ferrets whose asks it reads as notices. */
+export interface Audience {
+  readonly boards: readonly string[];
+  /** Ferrets the Warden started (or that could not be placed): what they raised is a notice to this caller. `all`: they could not be listed in time, so every ferret's ask counts as one. */
+  readonly wardens: readonly string[] | 'all';
+}
+
 /**
- * The statements of a search: one WINDOW of the matches in rank order (`size` rows from `offset`), and the one ask a query names
- * by id. Each answers `id` and the board columns (`from_ferret`, `about_kind`, `about_ref`) of the window's rows ONLY: who may read an
- * ask is judged on those, and the text is read afterwards for the readable ids alone. The order is total (rank, then the newest id), so the windows of one search are disjoint and read the matches in turn.
- * Every statement names `asks_fts`'s `MATCH`.
+ * The statements of a search: the WINDOW of the matches in rank order (`size` rows), and the one ask a query names by id. Each
+ * answers `id`, `rank` and `notice` ONLY: no text and no board columns, so a row is at most a few dozen JSON bytes (a window of
+ * 301 is about 25,000 bytes against the worker's 262,144-byte page cap). The order is total (rank, then the newest id), so every
+ * page of one search is cut from the same window. Every statement names `asks_fts`'s `MATCH`.
+ *
+ * WHO MAY READ IS IN THE STATEMENT. The owner and a device (no `audience`) match the ask whole. A FERRET matches only what a ferret
+ * reads: asks on the boards it may read (`audience.boards`), and for a Warden ask the fixed notice and the id: a Warden ask (the
+ * Warden raised it, or a ferret in `audience.wardens` did) is matched through the `notice` column only, any other ask through its
+ * own text only. So an ask the caller may not read, or the words of a Warden ask it may not know, are never matched at all.
  */
 // read-scoped: none — builds SQL text from the query's words; it reads no row and shows no text
 export function searchPlans(
   query: AskSearchParsed,
-  match: string,
-  window: { readonly offset: number; readonly size: number } = { offset: 0, size: query.limit + 1 },
+  terms: readonly string[],
+  audience?: Audience,
+  size: number = query.limit + 1,
 ): { page: Plan; named?: Plan } {
-  const where = ['asks_fts MATCH ?'];
-  const params: unknown[] = [match];
-  if (query.state === 'open') where.push('open = 1');
-  else if (query.state === 'closed') where.push('open = 0');
-  // An ask on no ferret's board is read by no ferret: it is left out in SQL, so the machine's own asks never fill a ferret's window.
-  if (query.caller !== undefined) where.push(ON_A_BOARD);
-  const topicNumber = query.topic === undefined ? undefined : Number(query.topic.slice(query.topic.indexOf('/') + 2));
-  if (topicNumber !== undefined) {
-    where.push('rowid = ?');
-    params.push(topicNumber);
-  }
-  const fixed = [...params];
+  const conditions = (more: readonly string[], extra: readonly unknown[]): { where: string; params: unknown[] } => {
+    const where: string[] = [...more];
+    const params: unknown[] = [...extra];
+    if (query.state === 'open') where.push('open = 1');
+    else if (query.state === 'closed') where.push('open = 0');
+    if (query.topic !== undefined) {
+      const board = query.topic.slice(0, query.topic.indexOf('/'));
+      where.push('rowid = ?', '(board = ? OR about = ?)');
+      params.push(Number(query.topic.slice(query.topic.indexOf('/') + 2)), board, board);
+    }
+    if (audience !== undefined) {
+      where.push(ON_BOARDS_OF('?'));
+      params.push(JSON.stringify(audience.boards), JSON.stringify(audience.boards));
+    }
+    return { where: where.join(' AND '), params };
+  };
+  const branch = (
+    columns: readonly string[],
+    weights: string,
+    notice: 0 | 1,
+    audienceWhere: string | undefined,
+    audienceParams: readonly unknown[],
+    tail: readonly string[],
+    tailParams: readonly unknown[],
+  ): { sql: string; params: unknown[] } => {
+    const { where, params } = conditions(
+      ['asks_fts MATCH ?', ...(audienceWhere === undefined ? [] : [audienceWhere]), ...tail],
+      [ftsMatch(terms, columns), ...audienceParams, ...tailParams],
+    );
+    return {
+      sql: `SELECT rowid AS id, bm25(asks_fts, ${weights}) AS rank, ${String(notice)} AS notice FROM asks_fts WHERE ${where}`,
+      params,
+    };
+  };
+  const statement = (tail: readonly string[], tailParams: readonly unknown[], last: readonly unknown[]): Plan => {
+    if (audience === undefined) {
+      const only = branch(OWNER_COLUMNS, OWNER_WEIGHTS, 0, undefined, [], tail, tailParams);
+      return { sql: `${only.sql} ORDER BY rank, rowid DESC LIMIT ?`, params: [...only.params, ...last] };
+    }
+    const everyone = audience.wardens === 'all';
+    const wardens: readonly unknown[] = everyone ? [] : [JSON.stringify(audience.wardens)];
+    const fromWarden = everyone ? '1' : 'board IN (SELECT value FROM json_each(?))';
+    const plain = branch(
+      OWNER_COLUMNS,
+      OWNER_WEIGHTS,
+      0,
+      `(audience = 0 OR (audience = 2 AND NOT ${fromWarden}))`,
+      wardens,
+      tail,
+      tailParams,
+    );
+    const notice = branch(
+      NOTICE_COLUMNS,
+      NOTICE_WEIGHTS,
+      1,
+      `(audience = 1 OR (audience = 2 AND ${fromWarden})) AND ${NOTICE_TARGET}`,
+      [...wardens, JSON.stringify(audience.boards)],
+      tail,
+      tailParams,
+    );
+    return {
+      sql: `SELECT id, rank, notice FROM (${plain.sql} UNION ALL ${notice.sql}) ORDER BY rank, id DESC LIMIT ?`,
+      params: [...plain.params, ...notice.params, ...last],
+    };
+  };
   const closed: string[] = [];
+  const closedParams: unknown[] = [];
   if (query.closedSince !== undefined) {
     closed.push(query.olderOnly ? '(open = 0 AND updated < ?)' : '(open = 1 OR updated >= ?)');
-    params.push(query.closedSince);
+    closedParams.push(query.closedSince);
   }
-  const from = (conditions: readonly string[]): string => `FROM asks_fts WHERE ${conditions.join(' AND ')}`;
-  // The board columns are looked up (by primary key) for the window's rows only, after the page is cut, then put back in rank order.
-  const boards = (inner: string): string =>
-    `SELECT id, ${['from_ferret', 'about_kind', 'about_ref'].map(c => `(SELECT ${c} FROM asks WHERE asks.id = w.id) AS ${c}`).join(', ')} FROM (${inner}) AS w ORDER BY rank, id DESC`;
   return {
-    page: {
-      sql: boards(
-        `SELECT rowid AS id, bm25(asks_fts, 20, 10, 3, 2, 0, 0) AS rank ${from([...where, ...closed])} ORDER BY rank, rowid DESC LIMIT ? OFFSET ?`,
-      ),
-      params: [...params, window.size, window.offset],
-    },
+    page: statement(closed, closedParams, [size]),
     ...(query.named === undefined
       ? {}
       : {
           // The window never applies to an id: it names one ask, whatever its age.
-          named: {
-            sql: boards(`SELECT rowid AS id, 0 AS rank ${from([...where, 'rowid = ?'])} LIMIT 1`),
-            params: [...fixed, Number(query.named.slice(1))],
-          },
+          named: statement(['rowid = ?'], [Number(query.named.slice(1))], [1]),
         }),
   };
 }
@@ -114,24 +186,39 @@ const candidatesOf = (ids: readonly number[]): Plan => ({
   params: ids,
 });
 
+/** The distinct boards (ferrets) asks stand on (raised by one, or about one), one keyset page after `after`. */
+const boardsAfter = (after: string): Plan => ({
+  sql: `SELECT value FROM (SELECT from_ferret AS value FROM asks WHERE from_ferret > ? UNION SELECT about_ref FROM asks WHERE about_kind = 'ferret' AND about_ref > ?) ORDER BY value LIMIT ${LIST_PAGE}`,
+  params: [after, after],
+});
+
+/** The ferrets that raised an ask a ferret reads as a notice IF the Warden started them, among asks on these boards, one keyset page after `after`. */
+const raisersAfter = (boards: readonly string[], after: string): Plan => ({
+  sql: `SELECT DISTINCT from_ferret AS value FROM asks WHERE raised_by = 'agent' AND raiser <> 'warden' AND from_ferret > ? AND (from_ferret IN (SELECT value FROM json_each(?)) OR (about_kind = 'ferret' AND about_ref IN (SELECT value FROM json_each(?)))) ORDER BY from_ferret LIMIT ${LIST_PAGE}`,
+  params: [after, JSON.stringify(boards), JSON.stringify(boards)],
+});
+
 const isLate = (error: unknown): boolean =>
   error instanceof AskUnavailableError && (error.failure.kind === 'timeout' || error.failure.kind === 'busy');
 const isTooLarge = (error: unknown): boolean =>
   error instanceof AskUnavailableError && error.failure.kind === 'too-large';
 
 /**
- * Searching the agenda (Work wiring E22): the CANDIDATES of a word search, from `asks_fts`, in a bounded read.
+ * Searching the agenda (Work wiring E22): ONE matcher, the full-text index `asks_fts`. The service ranks what the index returned
+ * and judges nothing about words.
  *
- * - **Who may read it comes first.** The index finds asks whose STORED text holds the words; before anything is matched, counted or
- *   shown, each candidate is read through the caller's visibility and projection (the rule of the per-ferret board reads): a FERRET
- *   caller finds only asks on a board it may read, a Warden notice it may know of reads as the three fixed sentences and nothing else,
- *   and every other Warden ask is not there. The owner and a device (no `caller`) read every ask whole. This is judged BEFORE the
- *   page is cut: asks on no ferret's board are left out in SQL, and the windows of the rest are read and judged in turn until the
- *   page is full or the matches end, so asks a ferret may not read never crowd out the ones it may.
- * - Each candidate's text is then masked by the vault inside one read-scoped redaction, and kept only while its MASKED text still
- *   holds every word, so a search is no way to ask a secret one character at a time (the rule of every read of this store).
- * - Bounded: a candidate window, and ONE deadline every read shares. A read that is late or finds the worker busy keeps what the
- *   earlier reads gave and answers `partial`, never an error. Anything else the store says is the store's own `unavailable`.
+ * - **The index decides, for the caller's audience.** The statement asks the index for the caller's own audience (see
+ *   {@link searchPlans}), so a ferret finds exactly what a ferret reads: the asks on boards it may read (`mayTouch`, judged on
+ *   the distinct boards asks stand on and handed to SQLite as a list), a Warden notice by its fixed sentences, and no other
+ *   Warden ask at all. Nothing is read, counted or masked for an ask the caller may not read.
+ * - **Small windows.** The window answers ids and ranks (about 25,000 bytes for 301 rows against a 262,144-byte page cap);
+ *   text is read only for the window's rows (at most the query's limit and one more), in chunks halved while one comes back too large.
+ * - **Masked.** Each candidate's text is masked by the vault inside one read-scoped redaction. Text the vault left as stored is
+ *   what the index matched; text it CHANGED must still hold every word ({@link holdsTerms}, the secret guard, which only removes),
+ *   so a search is no way to ask a secret one character at a time (the rule of every read of this store).
+ * - **One deadline.** The boards, the Warden lookups and every read take what is left of it. A lookup that is late keeps what
+ *   completed: boards not judged in time are not read (the safe side) and a raiser not placed in time counts as the Warden's;
+ *   the answer is `partial`, never an error. Anything else the store says is the store's own `unavailable`.
  */
 export class AskSearch {
   constructor(private readonly deps: AskSearchDeps) {}
@@ -140,83 +227,79 @@ export class AskSearch {
   async search(input: AskSearchQuery, options: { readonly deadline?: Deadline } = {}): Promise<AskSearchAnswer> {
     const query = AskSearchQuerySchema.parse(input);
     const terms = searchTerms(query.q);
-    const match = ftsMatch(terms);
-    if (match === undefined) return NONE;
+    if (ftsMatch(terms) === undefined) return NONE;
     const deadline = options.deadline ?? deadlineIn(this.deps.budgetMs ?? ASK_SEARCH_BUDGET_MS);
-    const size =
-      query.caller === undefined ? query.limit + 1 : Math.max(query.limit + 1, this.deps.ferretWindow ?? FERRET_WINDOW);
-    const plans = searchPlans(query, match, { offset: 0, size });
-    const [first, named] = await Promise.all([
+    let late = false;
+    let audience: Audience | undefined;
+    if (query.caller !== undefined) {
+      const reached = await this.#audience(query.caller, query, deadline);
+      late = reached.late;
+      if (reached.audience.boards.length === 0) return late ? { hits: [], more: true, partial: true } : NONE;
+      audience = reached.audience;
+    }
+    const plans = searchPlans(query, terms, audience);
+    const [window, named] = await Promise.all([
       this.#ids(plans.page, deadline),
       plans.named === undefined ? Promise.resolve({ matches: [], late: false }) : this.#ids(plans.named, deadline),
     ]);
-    if (first.matches.length === 0 && named.matches.length === 0) return first.late || named.late ? LATE : NONE;
-    // Who may read an ask is judged BEFORE the page is cut AND BEFORE any text is read: a window of ids and boards is judged
-    // (one answer per board), the text is read for the readable ids alone, and the next window follows, until the page holds
-    // `limit` asks the caller may read (and one more, to know there is more) or the matches are all read. A ferret whose own ask
-    // ranks below hundreds it may not read still finds it, and the text of those hundreds is never read.
-    const cache = new Map<string, Promise<boolean>>();
-    const judged = new Set<number>();
-    const kept: AskSearchHit[] = [];
-    let late = first.late || named.late;
-    let window = first;
-    let pending = named.matches;
-    let offset = 0;
-    for (;;) {
-      // The readable ids of this window, each with the board that makes it readable (none for the owner).
-      const fresh = new Map<number, string | undefined>();
-      for (const match of [...pending, ...window.matches]) {
-        if (judged.has(match.id)) continue;
-        judged.add(match.id);
-        const readable = await this.#readable(query, match, cache);
-        if (readable !== undefined) fresh.set(match.id, readable.board);
-      }
-      if (fresh.size > 0) {
-        const read = await this.#read([...fresh.keys()], deadline);
-        late ||= read.late;
-        kept.push(...(await this.#judged(fresh, read.rows, query.caller, terms)));
-      }
-      if (window.late || late || window.matches.length < size || kept.length > query.limit) break;
-      pending = [];
-      offset += size;
-      window = await this.#ids(searchPlans(query, match, { offset, size }).page, deadline);
-      late ||= window.late;
-    }
-    // The matches were read to their end only when the last window came back short (a window that was late did not).
-    const exhausted = !window.late && window.matches.length < size;
-    return { hits: kept.slice(0, query.limit), more: kept.length > query.limit || !exhausted, partial: late };
+    late ||= window.late || named.late;
+    const namedIds = new Set(named.matches.map(match => match.id));
+    // The named ask first, then the window in its own order; an ask the window also holds is there once.
+    const ordered = [...named.matches, ...window.matches.filter(match => !namedIds.has(match.id))];
+    const cut = ordered.slice(0, query.limit + 1);
+    const read =
+      cut.length === 0
+        ? { rows: new Map<number, Candidate>(), late: false }
+        : await this.#read(
+            cut.map(m => m.id),
+            deadline,
+          );
+    late ||= read.late;
+    const kept = await this.#judged(cut, read.rows, namedIds, terms);
+    // `more` says the window held asks beyond the page, or that a read ran out of time before they were all read.
+    return {
+      hits: kept.slice(0, query.limit),
+      more: kept.length > query.limit || (window.matches.length > query.limit && kept.length > 0) || late,
+      partial: late,
+    };
   }
 
-  /** The candidates, in the order of `ids`, that the caller may read and whose MASKED text still holds every word. */
+  /** The candidates, in the order of `matches`, whose MASKED text still holds the words wherever the vault changed it. */
   async #judged(
-    boards: ReadonlyMap<number, string | undefined>,
+    matches: readonly Match[],
     rows: ReadonlyMap<number, Candidate>,
-    caller: string | undefined,
+    namedIds: ReadonlySet<number>,
     terms: readonly string[],
   ): Promise<AskSearchHit[]> {
     const now = this.deps.clock.now();
     return await this.#masked(async scope => {
       const kept: AskSearchHit[] = [];
-      for (const [id, board] of boards) {
-        const row = rows.get(id);
+      for (const match of matches) {
+        const row = rows.get(match.id);
         if (row === undefined) continue;
-        const cover = board === undefined ? 'plain' : await coverOf(this.deps.reach, caller, board, row);
-        if (cover === 'omit') continue;
-        const shown = cover === 'project' ? projected(row) : row;
+        const shown = match.notice === 1 ? projected(row) : row;
         const masked = maskRow(shown, scope);
         const body = scope.text(shown.fbody);
         const tabs = scope.text(shown.ftabs);
-        // The words are judged on what the reader may read, never on the stored text that found the ask. Text the vault left
-        // exactly as stored is what the index matched, so only text the mask changed (or a projection replaced) is judged again.
-        const unchanged = cover === 'plain' && masked.title === row.title && body === row.fbody && tabs === row.ftabs;
-        if (!unchanged && !holdsTerms(`A${id} ${masked.title} ${body} ${tabs}`, terms)) continue;
-        kept.push({ ask: toRow(masked, now), body, tabs, updatedAt: row.closed_at ?? row.raised_at });
+        // Text the vault left exactly as stored is what the index matched, and a notice is fixed public words: only text the
+        // vault changed is judged again, and only to take a hit away.
+        const unchanged =
+          match.notice === 1 || (masked.title === row.title && body === row.fbody && tabs === row.ftabs);
+        if (!unchanged && !holdsTerms(`A${match.id} ${masked.title} ${body} ${tabs}`, terms)) continue;
+        kept.push({
+          ask: toRow(masked, now),
+          body,
+          tabs,
+          updatedAt: row.closed_at ?? row.raised_at,
+          relevance: Math.max(0, -match.rank),
+          ...(namedIds.has(match.id) ? { named: true as const } : {}),
+        });
       }
       return kept;
     });
   }
 
-  /** The matches a statement names (ids and boards, no text), in its order; one that is late or finds the worker busy names none and says so. */
+  /** The matches a statement names (ids and ranks, no text), in its order; one that is late or finds the worker busy names none and says so. */
   async #ids(plan: Plan, deadline: Deadline): Promise<{ readonly matches: readonly Match[]; readonly late: boolean }> {
     const left = deadline.remainingMs();
     if (left <= 0) return { matches: [], late: true };
@@ -228,34 +311,88 @@ export class AskSearch {
     }
   }
 
-  /**
-   * Whether this match is worth reading the text of, and the board that makes it readable: it is on the topic's board when the query
-   * names a topic, and a FERRET caller may read a board it stands on (the owner and a device read any: no board). Judged on the
-   * columns of the window alone, so an ask a ferret may not read never leaves SQLite with its words. A board is judged once per
-   * search (`cache`); the Warden's projection of a notice is judged on the row, after.
-   */
-  async #readable(
-    query: AskSearchParsed,
-    match: Match,
-    cache: Map<string, Promise<boolean>>,
-  ): Promise<{ readonly board: string | undefined } | undefined> {
-    if (query.topic !== undefined && !onBoard(match, query.topic.slice(0, query.topic.indexOf('/')))) return undefined;
-    if (query.caller === undefined) return { board: undefined };
-    for (const board of boardsOf(match)) if (await this.#mayRead(query.caller, board, cache)) return { board };
-    return undefined;
+  /** Every value a keyset listing names, page after page, until it is short or the deadline is spent. */
+  async #listed(
+    plan: (after: string) => Plan,
+    deadline: Deadline,
+  ): Promise<{ readonly values: readonly string[]; readonly late: boolean }> {
+    const values: string[] = [];
+    let after = '';
+    for (;;) {
+      const left = deadline.remainingMs();
+      if (left <= 0) return { values, late: true };
+      let page: readonly { readonly value: string }[];
+      try {
+        page = await this.deps.store.rows<{ value: string }>({ ...plan(after), deadlineMs: left });
+      } catch (error) {
+        if (isLate(error)) return { values, late: true };
+        throw error;
+      }
+      values.push(...page.map(row => row.value));
+      if (page.length < LIST_PAGE) return { values, late: false };
+      after = page[page.length - 1]?.value ?? after;
+    }
   }
 
-  /** Whether `caller` may read `board`'s agenda: `mayTouch`, asked once per caller and board in one search; a reach that fails is no. */
-  async #mayRead(caller: string, board: string, cache: Map<string, Promise<boolean>>): Promise<boolean> {
+  /**
+   * What `caller` reads: the boards it may touch, and the ferrets whose asks it would read as notices. `mayTouch` stays the
+   * authority (the lineage cannot be listed), so it is asked once per distinct board that asks stand on, all together, under the
+   * ONE deadline; boards judged before it ran out are kept, the rest are left out. Likewise the Warden lookups: a raiser not placed
+   * in time counts as the Warden's, the safe side.
+   */
+  async #audience(
+    caller: string,
+    query: AskSearchParsed,
+    deadline: Deadline,
+  ): Promise<{ readonly audience: Audience; readonly late: boolean }> {
     const reach = this.deps.reach;
-    if (reach === undefined) return false;
-    const key = `${caller}\n${board}`;
-    let readable = cache.get(key);
-    if (readable === undefined) {
-      readable = reach.mayTouch(caller, board).catch(() => false);
-      cache.set(key, readable);
+    if (reach === undefined) return { audience: { boards: [], wardens: [] }, late: false };
+    let late = false;
+    // The boards: which exist, and which of them the caller may touch.
+    const boardsBy = deadlineShare(deadline, LOOKUP_SHARE);
+    let candidates: readonly string[];
+    if (query.topic !== undefined) candidates = [query.topic.slice(0, query.topic.indexOf('/'))];
+    else {
+      const listed = await this.#listed(boardsAfter, boardsBy);
+      late ||= listed.late;
+      candidates = listed.values;
     }
-    return await readable;
+    const readable: string[] = [];
+    const judged = Promise.all(
+      candidates.map(async board => {
+        if (await reach.mayTouch(caller, board).catch(() => false)) readable.push(board);
+      }),
+    );
+    const judgedLate = await raceDeadline(
+      judged.then(() => false),
+      boardsBy,
+      true,
+    );
+    late ||= judgedLate;
+    const boards = [...readable].sort();
+    if (boards.length === 0) return { audience: { boards, wardens: [] }, late };
+    // The raisers on those boards, and which of them the Warden started.
+    const raisersBy = deadlineShare(deadline, LOOKUP_SHARE);
+    const raisers = await this.#listed(after => raisersAfter(boards, after), raisersBy);
+    if (raisers.late) return { audience: { boards, wardens: 'all' }, late: true };
+    const started = new Set<string>();
+    const placed = new Set<string>();
+    const asked = Promise.all(
+      raisers.values.map(async raiser => {
+        const warden = await reach.startedByWarden(raiser).catch(() => true);
+        placed.add(raiser);
+        if (warden) started.add(raiser);
+      }),
+    );
+    const askedLate = await raceDeadline(
+      asked.then(() => false),
+      raisersBy,
+      true,
+    );
+    late ||= askedLate;
+    // A raiser the Warden lookup did not place in time is the Warden's: its asks are notices to this caller, never plain.
+    const wardens = raisers.values.filter(raiser => started.has(raiser) || !placed.has(raiser));
+    return { audience: { boards, wardens }, late };
   }
 
   /**
@@ -311,12 +448,6 @@ export class AskSearch {
     return inner.value;
   }
 }
-
-/** The boards an ask stands on: the ferret that raised it, and the ferret it is about. */
-const boardsOf = (row: Pick<Match, 'from_ferret' | 'about_kind' | 'about_ref'>): string[] =>
-  [row.from_ferret, row.about_kind === 'ferret' ? row.about_ref : null].filter(
-    (board): board is string => board !== null,
-  );
 
 /** A Warden ask as a ferret in the target's lineage reads it: three fixed sentences, none of the ask's own words. */
 const projected = (row: Candidate): Candidate => ({
