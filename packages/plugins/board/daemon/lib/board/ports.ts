@@ -213,8 +213,19 @@ export interface BoardStore {
    * create (the same stamp) answers the first one's id and makes no second card and burns no second id.
    */
   create<T>(kind: TaskKind, make: (id: TaskId) => Promise<BoardWrite<T>>, stamp?: WriteStamp): Promise<BoardCreated<T>>;
-  /** One task's read-decide-write, inside that task's serial section. `current` is undefined for a new id. */
-  write<T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>, stamp?: WriteStamp): Promise<T>;
+  /**
+   * One task's read-decide-write, inside that task's serial section. `current` is undefined for a new id.
+   *
+   * `watch` names OTHER rows the decision reads. They are read with the task in ONE snapshot (`watched` is the ones that
+   * could be read, in no order), and the write commits only if every one of them still has the version it was read at: a
+   * row that moved makes the write `version-conflict` and nothing is written. There is no re-read between the check and the write.
+   */
+  write<T>(
+    id: TaskId,
+    decide: (current: Task | undefined, watched: readonly Task[]) => Promise<BoardWrite<T>>,
+    stamp?: WriteStamp,
+    watch?: readonly TaskId[],
+  ): Promise<T>;
   /** Leases up to `limit` effects that are due. */
   claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]>;
   /** The effect was delivered: forget it. */

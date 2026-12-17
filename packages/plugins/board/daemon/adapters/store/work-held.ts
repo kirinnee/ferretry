@@ -6,52 +6,66 @@
  * One task per ferret would show only one of them and let the other project assign past its cap. The read is
  * ASSIGNEE-only (never what a ferret merely owns), goes through `tasks_work_assignee`, and never answers part of the roster:
  * a ferret whose projects do not fit one bounded read, or a task that cannot be read, is refused, not skipped.
+ *
+ * WHY one statement: the representative of a (ferret, project) pair and ITS ROW come back from the SAME statement, so they are
+ * one snapshot. Picking the id in one statement and reading the row in the next let a reassignment commit between the two and
+ * the live ferret disappear from the roster, and a roster that loses a ferret plans past its cap.
  */
 import type { Task } from '../../../contract/index.ts';
 import { BoardUnavailableError } from '../../lib/board/index.ts';
+import { COLUMN_LIST } from './board-db-sql.ts';
 
 /** Ferrets one statement names (one probe each). */
 const HELD_CHUNK = 25;
 /** Projects one ferret may hold Work in for the read to be whole; a ferret over it is refused, never cut short. */
 const HELD_PROJECTS = 64;
 
-/** One representative Work task of a ferret in a project (its lowest id), by assignee and id. */
-export interface HeldRow {
-  readonly assignee: string;
-  readonly id: string;
-}
-
 /**
- * One Work task per named ferret per project it holds Work in: the ids from `tasks_work_assignee`, grouped by project, a
- * bounded probe per ferret (one more row than {@link HELD_PROJECTS}, so a ferret over the bound is seen). `count` ferrets,
- * one mark each.
+ * The representative Work row of each named ferret in each project it holds Work in (its lowest id): the ids from
+ * `tasks_work_assignee`, grouped by project, a bounded probe per ferret (one more row than {@link HELD_PROJECTS}, so a ferret
+ * over the bound is seen), and the rows by primary key in the same statement. `count` ferrets, one mark each.
  */
 export const workHeldSql = (count: number): string =>
-  Array.from(
+  `SELECT ${COLUMN_LIST}, version FROM tasks WHERE id IN (${Array.from(
     { length: count },
     () =>
-      `SELECT assignee, id FROM (SELECT assignee, min(id) AS id FROM tasks WHERE assignee = ? AND stage IS NOT NULL GROUP BY project LIMIT ${HELD_PROJECTS + 1})`,
-  ).join(' UNION ALL ');
+      `SELECT id FROM (SELECT min(id) AS id FROM tasks WHERE assignee = ? AND stage IS NOT NULL GROUP BY project LIMIT ${HELD_PROJECTS + 1})`,
+  ).join(' UNION ALL ')})`;
 
-/** What the read needs of the store: the statement, the rows by id, and the join of those rows into tasks. */
-export interface WorkHeldPort<Row> {
-  readonly held: (sql: string, params: readonly string[]) => Promise<readonly HeldRow[]>;
-  readonly rowsOf: (ids: readonly string[]) => Promise<readonly Row[]>;
+/** What the read needs of the store: one statement's rows for these ferrets, and the join of those rows into tasks. */
+export interface WorkHeldPort<Row extends { readonly assignee: string | null }> {
+  /** `'too-large'` when the statement's answer would not fit one read: the ferrets are then asked in two halves. */
+  readonly rows: (sql: string, params: readonly string[]) => Promise<readonly Row[] | 'too-large'>;
   readonly join: (
     rows: readonly Row[],
   ) => Promise<{ readonly tasks: readonly Task[]; readonly unreadable: readonly { readonly id: string }[] }>;
 }
 
-export async function workHeldBy<Row>(ferrets: readonly string[], port: WorkHeldPort<Row>): Promise<readonly Task[]> {
+/** The rows of these ferrets: ONE statement per ferret group, halved by ferret (never by project) when it is too large. */
+async function rowsOf<Row extends { readonly assignee: string | null }>(
+  chunk: readonly string[],
+  port: WorkHeldPort<Row>,
+): Promise<readonly Row[]> {
+  const rows = await port.rows(workHeldSql(chunk.length), chunk);
+  if (rows !== 'too-large') return rows;
+  if (chunk.length === 1) throw new BoardUnavailableError(`what ferret ${chunk[0]} holds is too large to read`);
+  const half = Math.ceil(chunk.length / 2);
+  return [...(await rowsOf(chunk.slice(0, half), port)), ...(await rowsOf(chunk.slice(half), port))];
+}
+
+export async function workHeldBy<Row extends { readonly assignee: string | null }>(
+  ferrets: readonly string[],
+  port: WorkHeldPort<Row>,
+): Promise<readonly Task[]> {
   const names = [...new Set(ferrets)];
   const found: Task[] = [];
   for (let at = 0; at < names.length; at += HELD_CHUNK) {
     const chunk = names.slice(at, at + HELD_CHUNK);
-    const held = await port.held(workHeldSql(chunk.length), chunk);
+    const rows = await rowsOf(chunk, port);
     for (const name of chunk)
-      if (held.filter(row => row.assignee === name).length > HELD_PROJECTS)
+      if (rows.filter(row => row.assignee === name).length > HELD_PROJECTS)
         throw new BoardUnavailableError(`ferret ${name} holds Work in more than ${HELD_PROJECTS} projects`);
-    const { tasks, unreadable } = await port.join(await port.rowsOf([...new Set(held.map(row => row.id))]));
+    const { tasks, unreadable } = await port.join(rows);
     if (unreadable.length > 0)
       throw new BoardUnavailableError(
         `a task a live ferret holds could not be read: ${unreadable.map(each => each.id).join(', ')}`,

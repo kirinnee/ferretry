@@ -552,14 +552,18 @@ export class MemoryBoardStore implements BoardStore {
 
   async write<T>(
     id: TaskId,
-    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    decide: (current: Task | undefined, watched: readonly Task[]) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
+    watch: readonly TaskId[] = [],
   ): Promise<T> {
     if (stamp !== undefined && (await this.answered(stamp)) !== undefined) {
       stamp.onReplay?.();
       return undefined as T;
     }
-    const decision = await decide(this.cards.get(id));
+    const decision = await decide(
+      this.cards.get(id),
+      watch.flatMap(each => this.cards.get(each) ?? []),
+    );
     if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
     if (decision.task !== null) {
       this.cards.set(id, decision.task);

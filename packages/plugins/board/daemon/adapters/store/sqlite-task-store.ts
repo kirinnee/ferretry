@@ -37,7 +37,7 @@ import {
   type TaskKind,
   TASK_KIND_PREFIX,
 } from '../../../contract/index.ts';
-import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
+import type { DbResult } from '@ferretry/kernel/worker-db';
 import type { BoardDb } from './lazy-db.ts';
 import {
   type BoardChanges,
@@ -76,8 +76,12 @@ import { gatherRows } from './gather-rows.ts';
 import { readDropped, readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
-import { type HeldRow, workHeldBy } from './work-held.ts';
+import { workHeldBy } from './work-held.ts';
+import { refusalOf, staleError } from './refusals.ts';
+import { guardStatements, watchedParams, watchedSql } from './watched-rows.ts';
 import { WorkTree } from './work-tree.ts';
+
+export { refusalOf };
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
 class CardQuarantinedError extends BoardUnavailableError {}
@@ -390,8 +394,9 @@ export class SqliteTaskStore implements BoardStore {
 
   async write<T>(
     id: TaskId,
-    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    decide: (current: Task | undefined, watched: readonly Task[]) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
+    watch: readonly TaskId[] = [],
   ): Promise<T> {
     return await this.options.serial.run(`board:card:${id}`, async () => {
       if (stamp !== undefined) {
@@ -401,8 +406,11 @@ export class SqliteTaskStore implements BoardStore {
           return undefined as T;
         }
       }
-      const loaded = await this.load(id, DEFAULT_TAIL);
-      const decision = await decide(loaded?.task);
+      const { loaded, watched } = await this.loadWatching(id, watch);
+      const decision = await decide(
+        loaded?.task,
+        watched.map(each => each.task),
+      );
       if (decision.task === null) return decision.result;
       if (decision.task.id !== id)
         throw new BoardUnavailableError(`a write to ${id} tried to store ${decision.task.id}`);
@@ -432,6 +440,8 @@ export class SqliteTaskStore implements BoardStore {
       const sent = await this.db.mutate({
         request,
         statements: [
+          // The rows the decision read are still as they were read, or nothing below is stored.
+          ...guardStatements(watched.map(each => ({ id: each.task.id, version: each.version }))),
           ...own,
           ...tree.statements,
           ...added.map(eventStatement(id)),
@@ -574,8 +584,10 @@ export class SqliteTaskStore implements BoardStore {
   /** One Work task per live ferret per project it holds Work in, whatever became of it (see `work-held.ts`). */
   async workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]> {
     return await workHeldBy(ferrets, {
-      held: async (sql, params) => this.unwrap(await this.db.read<HeldRow>(sql, params)),
-      rowsOf: async ids => await this.rowsOf(ids),
+      rows: async (sql, params) => {
+        const read = await this.db.read<StoredCard>(sql, params);
+        return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+      },
       join: async rows => await this.joinRows(rows, OPEN_WINDOW),
     });
   }
@@ -746,16 +758,43 @@ export class SqliteTaskStore implements BoardStore {
         [id],
       ),
     )[0];
-    if (row === undefined) return undefined;
+    return row === undefined ? undefined : await this.loadedOf(row, tail);
+  }
+
+  private async loadedOf(row: StoredCard & SpecText, tail: number): Promise<Loaded> {
     const joined = await this.joinRows([row], { structural: OPEN_WINDOW.structural, tail });
     // A point read carries the spec's text (a page never does); a summary and text that are not one spec quarantine the task.
     const read = joined.tasks[0];
     const task = read === undefined ? undefined : withSpecText(read, row);
     if (task === undefined)
       throw new CardQuarantinedError(
-        `task ${id} is quarantined (${joined.unreadable[0]?.reason ?? 'its spec text does not match its summary'}); refusing to overwrite the damaged task`,
+        `task ${row.id} is quarantined (${joined.unreadable[0]?.reason ?? 'its spec text does not match its summary'}); refusing to overwrite the damaged task`,
       );
     return { task, version: row.version, closedAt: row.closed_at };
+  }
+
+  /**
+   * The task (as {@link load} reads it) and the rows it WATCHES, from ONE statement: they are one snapshot, each with the
+   * version it had. A watched row that cannot be read whole is left out and the decision sees it missing.
+   */
+  private async loadWatching(
+    id: TaskId,
+    watch: readonly TaskId[],
+  ): Promise<{ readonly loaded: Loaded | undefined; readonly watched: readonly Loaded[] }> {
+    const named = [...new Set(watch)].filter(each => each !== id);
+    if (named.length === 0) return { loaded: await this.load(id, DEFAULT_TAIL), watched: [] };
+    const rows = this.unwrap(
+      await this.db.read<StoredCard & SpecText>(watchedSql(named.length + 1), watchedParams(id, named)),
+    );
+    const own = rows.find(row => row.id === id);
+    const others = rows.filter(row => row.id !== id);
+    const { tasks } = await this.joinRows(others, OPEN_WINDOW);
+    const watched = tasks.map(task => ({
+      task,
+      version: others.find(row => row.id === task.id)?.version ?? 0,
+      closedAt: null,
+    }));
+    return { loaded: own === undefined ? undefined : await this.loadedOf(own, DEFAULT_TAIL), watched };
   }
 
   /** A page of rows (the statement ends in `LIMIT`; the page size is appended); a read that answers `too-large` is halved, and the size finally used comes back: only a page shorter than THAT is the last. */
@@ -889,12 +928,6 @@ const parseEvent = (data: string): TaskEvent | undefined => {
   }
 };
 
-const staleError = (): BoardError =>
-  new BoardError(
-    'version-conflict',
-    'the task changed while you were writing it; read it again and retry (nothing was written)',
-  );
-
 const eventStatement = (id: string) => (event: TaskEvent) => ({
   sql: INSERT_EVENT_SQL,
   params: eventParams(id, event),
@@ -908,30 +941,3 @@ const linkStatements = (id: string, rows: readonly LinkRow[]) => [
     params: row,
   })),
 ];
-
-export function refusalOf(failure: DbFailure): Error {
-  switch (failure.kind) {
-    case 'stale':
-      return staleError();
-    case 'conflict':
-      return new BoardError('invalid', `request ${failure.requestId} was already used for another request`);
-    case 'caller-full':
-      return new BoardUnavailableError(`${failure.caller} already holds as many request ids as one caller may`);
-    case 'busy':
-      return new BoardUnavailableError('the board database is busy');
-    case 'timeout':
-      return new BoardUnavailableError('the board database did not answer in time');
-    case 'too-large':
-      return new BoardUnavailableError(`a board read or write was ${failure.bytes} bytes, over the ${failure.cap} cap`);
-    case 'damaged':
-      return new BoardUnavailableError(failure.damage.sentence);
-    case 'lease-lost':
-      return new BoardUnavailableError(`the lease on effect ${failure.effectId} is no longer held`);
-    case 'upgrading':
-      return new BoardUnavailableError(
-        `the board's saved data is being upgraded${failure.percent === undefined ? '' : ` (${failure.percent}%)`}`,
-      );
-    case 'failed':
-      return new BoardUnavailableError(failure.message);
-  }
-}

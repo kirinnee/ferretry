@@ -22,7 +22,7 @@ import {
   projectUsdPerDay,
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../board/graph.ts';
-import type { BoardDiagnostics, BoardWrite } from '../board/index.ts';
+import { BoardError, type BoardDiagnostics, type BoardWrite } from '../board/index.ts';
 import { type PlanWrite, failWrite, resumeWrite, stallWrite, standsAsPlanned } from './plan-writes.ts';
 import { plan, type Plan } from './scheduler.ts';
 import { isWorkTask, type PlanFacts, type SpentToday, toScheduleInput, type WorkTask } from './to-scheduler.ts';
@@ -41,7 +41,6 @@ export interface PlannerPorts {
   readonly board: (
     live: ReadonlySet<string>,
   ) => Promise<{ readonly tasks: readonly Task[]; readonly index: BoardIndex }>;
-  readonly rows: (ids: readonly TaskId[]) => Promise<readonly Task[]>;
   readonly laneSets: (projects: readonly BoardProjectId[]) => Promise<PlanFacts['laneSets']>;
   /** The ferrets that are not stopped: read ONCE per tick, and a read that fails makes capacity unknown for that tick. */
   readonly live: () => Promise<ReadonlySet<string>>;
@@ -51,10 +50,15 @@ export interface PlannerPorts {
   readonly asks: () => Promise<ReadonlyMap<string, string>>;
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
   readonly work: () => WorkConfig;
-  /** One task's read-decide-write, inside that task's serial section (`BoardStore.write`). */
+  /**
+   * One task's read-decide-write, inside that task's serial section (`BoardStore.write`). `watch` names the rows the decision
+   * reads besides the task: they come back with it from ONE snapshot, and the write commits only while every one of them still
+   * has the version it was read at (a row that moved is a `version-conflict` and nothing is written).
+   */
   readonly write: (
     id: TaskId,
-    decide: (current: Task | undefined) => Promise<BoardWrite<PlanWrite['kind']>>,
+    decide: (current: Task | undefined, watched: readonly Task[]) => Promise<BoardWrite<PlanWrite['kind']>>,
+    watch: readonly TaskId[],
   ) => Promise<unknown>;
   /** The instant now, as the injected clock says it. */
   readonly now: () => string;
@@ -148,6 +152,11 @@ const decisionOf = (task: WorkTask, made: Plan, facts: PlanFacts, unread: Unread
   return { kind: 'resume' };
 };
 
+/** The local tasks a task's dependencies point at: every row its decision reads besides its own. */
+const targetsOf = (task: Task, index: BoardIndex): readonly TaskId[] => [
+  ...new Set(task.dependsOn.filter(each => index.isLocal(each.task)).map(each => each.task.id)),
+];
+
 const sameDecision = (left: Decision, right: Decision): boolean => JSON.stringify(left) === JSON.stringify(right);
 
 export class WorkPlanner {
@@ -226,8 +235,11 @@ export class WorkPlanner {
       machine: work.capacity.machine.usdPerDay !== undefined,
       projects: projects.filter(project => projectUsdPerDay(work, project) !== undefined),
     };
+    // A dependency waits on its TARGET's lane, so the lane set of the project a target is in is needed whatever that project is
+    // (a legacy task in a project with no Work included); only spend stays scoped to the Work projects.
+    const targets = workTasks.flatMap(task => targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []));
     const [laneSets, roles, asks] = await Promise.all([
-      this.ports.laneSets(projects),
+      this.ports.laneSets([...new Set([...projects, ...targets])]),
       this.ports.roles(),
       this.ports.asks(),
     ]);
@@ -273,26 +285,45 @@ export class WorkPlanner {
   }
 
   /**
-   * The decision for one task, made again from `current` and from every row ITS blocks name, read now: the plan's own input
-   * with only those rows replaced, the same mapper and the same pure plan. The decision's whole input is the task and the
-   * tasks its dependencies point at, so a block committed, a deadline moved, a ferret started, a stage changed, or a
+   * The decision for one task, made again from `current` and the rows its blocks name, as ONE snapshot (`watched`): the plan's
+   * own input with only those rows replaced, the same mapper and the same pure plan. The decision's whole input is the task
+   * and the tasks its dependencies point at, so a block committed, a deadline moved, a ferret started, a stage changed, or a
    * dependency that reopened (or closed) between the plan and the write all change what the plan says about it. A task that
-   * cannot be mapped, or a dependency the plan knew and cannot be read now, is not written.
+   * names a dependency the snapshot did not carry (its blocks changed), or one the plan knew and cannot be read now, is not
+   * written. The store commits the result only while every row of the snapshot has the version it was read at.
    */
-  private async redecide(computed: Computed, current: WorkTask): Promise<Decision> {
+  private async redecide(
+    computed: Computed,
+    current: WorkTask,
+    watched: readonly Task[],
+    wanted: ReadonlySet<TaskId>,
+  ): Promise<Decision> {
     const { index } = computed.facts;
-    const named = [...new Set(current.dependsOn.filter(each => index.isLocal(each.task)).map(each => each.task.id))];
-    const fresh = new Map((named.length === 0 ? [] : await this.ports.rows(named)).map(task => [task.id, task]));
-    if (named.some(id => index.get({ id }) !== undefined && !fresh.has(id))) return NONE;
+    const named = targetsOf(current, index);
+    const fresh = new Map(watched.map(task => [task.id, task]));
+    if (named.some(id => !wanted.has(id) || (index.get({ id }) !== undefined && !fresh.has(id)))) return NONE;
     const tasks = computed.tasks.map(task => (task.id === current.id ? current : (fresh.get(task.id) ?? task)));
     const known = new Set(tasks.map(task => task.id));
     const read = new BoardIndex(
       [...tasks, ...[...fresh.values()].filter(task => !known.has(task.id))],
       index.machineId,
     );
-    const facts: PlanFacts = { ...computed.facts, index: read };
+    // A dependency that moved to another project reads in THAT project's lanes.
+    const absent = [...new Set(watched.map(task => task.projectId))].filter(
+      project => !computed.facts.laneSets.has(project),
+    );
+    const laneSets =
+      absent.length === 0 ? computed.facts.laneSets : await this.moreLanes(computed.facts.laneSets, absent);
+    const facts: PlanFacts = { ...computed.facts, index: read, laneSets };
     const input = toScheduleInput(tasks, facts);
     return input.ok ? decisionOf(current, plan(input.value, computed.at), facts, computed.unread) : NONE;
+  }
+
+  private async moreLanes(
+    known: PlanFacts['laneSets'],
+    projects: readonly BoardProjectId[],
+  ): Promise<PlanFacts['laneSets']> {
+    return new Map([...known, ...(await this.ports.laneSets(projects))]);
   }
 
   /**
@@ -313,26 +344,39 @@ export class WorkPlanner {
     try {
       if (make(planned, this.ports.now()).kind === 'same') return;
       const changed: Task[] = [];
-      await this.ports.write(id, async current => {
-        if (current === undefined || !isWorkTask(current) || !standsAsPlanned(planned, current)) {
-          return { task: null, result: 'same' };
-        }
-        if (!sameDecision(await this.redecide(computed, current), decision)) return { task: null, result: 'same' };
-        const result = make(current, this.ports.now());
-        if (result.kind === 'refused') {
-          refused.push({ task: id, why: result.why });
-          return { task: null, result: 'refused' };
-        }
-        if (result.kind === 'same') return { task: null, result: 'same' };
-        const task = CardSchema.parse(result.task) as Task;
-        changed.push(task);
-        return { task, result: 'write' };
-      });
+      const watch = targetsOf(planned, computed.facts.index);
+      const wanted = new Set(watch);
+      await this.ports.write(
+        id,
+        async (current, watched) => {
+          if (current === undefined || !isWorkTask(current) || !standsAsPlanned(planned, current)) {
+            return { task: null, result: 'same' };
+          }
+          if (!sameDecision(await this.redecide(computed, current, watched, wanted), decision)) {
+            return { task: null, result: 'same' };
+          }
+          const result = make(current, this.ports.now());
+          if (result.kind === 'refused') {
+            refused.push({ task: id, why: result.why });
+            return { task: null, result: 'refused' };
+          }
+          if (result.kind === 'same') return { task: null, result: 'same' };
+          const task = CardSchema.parse(result.task) as Task;
+          changed.push(task);
+          return { task, result: 'write' };
+        },
+        watch,
+      );
       for (const task of changed) {
         wrote.push(id);
         this.ports.changed([task]);
       }
     } catch (error) {
+      // A row the decision read moved before it committed: nothing was written, and the next tick plans from the new rows.
+      if (error instanceof BoardError && error.code === 'version-conflict') {
+        refused.push({ task: id, why: 'the board changed under it: it is planned again next tick' });
+        return;
+      }
       this.ports.diagnostics.warn(
         `the planner could not write &${id}: ${String(error instanceof Error ? error.message : error)}`,
       );

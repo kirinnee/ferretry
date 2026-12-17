@@ -43,7 +43,6 @@ export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanner => {
       const cards = [...snapshot.cards, ...(await rosterHolds(needs.store, live, snapshot.cards))];
       return { tasks: cards, index: new BoardIndex(cards, needs.machineId() ?? '') };
     },
-    rows: async ids => await needs.store.many(ids),
     laneSets: async projects => await needs.service.laneSetsFor(projects),
     live: async () => new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
     roles: async () => {
@@ -80,7 +79,7 @@ export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanner => {
       }).spent(scopes);
     },
     work: () => needs.config()?.work ?? DEFAULT_WORK_CONFIG,
-    write: async (id, decide) => await needs.store.write(id, decide),
+    write: async (id, decide, watch) => await needs.store.write(id, decide, undefined, watch),
     now: () => kernel.clock.now() as string,
     changed: tasks => {
       for (const task of tasks) kernel.events.publish(BoardChanged, { projectId: task.projectId, taskIds: [task.id] });
