@@ -310,6 +310,38 @@ describe('DependsLine', () => {
   });
 });
 
+describe('LinksSection of a card across several repos', () => {
+  const across = (repo: string, number: number, extra: Parameters<typeof pr>[1] = {}) => ({
+    ...pr(number, extra),
+    repo,
+    url: `https://github.com/${repo}/pull/${String(number)}`,
+  });
+  const task = () =>
+    boardTask('F1', {
+      links: links({
+        prs: [across('acme/argon', 4), across('acme/zinc', 3, { state: 'closed' }), across('acme/argon', 2)],
+      }),
+    });
+
+  it('lists the PRs in the project repo order, with how many merged above them', async () => {
+    const root = await show(<LinksSection repoOrder={['acme/zinc', 'acme/argon']} runningOn={[]} task={task()} />);
+    const rows = [...root.querySelectorAll('li')].map(item => item.textContent?.replace(/\s+/gu, ' ').trim());
+    expect(rows).toEqual([
+      '0 of 2 merged · merge top to bottom',
+      'acme/zinc#3 · Closed',
+      'acme/argon#2 · Open',
+      'acme/argon#4 · Open',
+    ]);
+  });
+
+  it('tells repos apart by name when no order is known, and says nothing extra for one repo', async () => {
+    const root = await show(<LinksSection runningOn={[]} task={task()} />);
+    expect(root.querySelector('[data-kind="pr-set"]')).not.toBeNull();
+    const one = await show(<LinksSection runningOn={[]} task={boardTask('F1', { links: links({ prs: [pr(1)] }) })} />);
+    expect(one.querySelector('[data-kind="pr-set"]')).toBeNull();
+  });
+});
+
 describe('S-0138 LinksSection', () => {
   it('says nothing is linked when there is nothing', async () => {
     const root = await show(<LinksSection runningOn={[]} task={boardTask('F1')} />);

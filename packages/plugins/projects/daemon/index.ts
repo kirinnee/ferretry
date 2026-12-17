@@ -20,6 +20,7 @@ import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
 import { reposRoutes } from './features/repos/index.ts';
+import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
 import type { ScanDeps } from './features/repos/scan.ts';
 import type { ProjectFolders } from './lib/ports.ts';
@@ -112,6 +113,9 @@ export const implementProjects = (
           }),
           ...foldersRoutes(kernel, machine),
           ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
+          'PUT /v1/projects/:id/repo-order': repoOrderRoute(registry, (id, repos) =>
+            kernel.config.write(PROJECT_SETTINGS_CONFIG, id, { patch: { repos } }),
+          ),
           ...suggested.routes,
           ...files.routes,
         },

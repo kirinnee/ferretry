@@ -29,9 +29,63 @@ const waitsOn = (id: string) => ({ dependsOn: [{ task: { id: id as Task['id'] },
 const gate = (tasks: readonly Task[], unreadable: readonly string[] = []) =>
   mergeGateOf(PR, { index: new BoardIndex(tasks, MACHINE), laneSets, unreadable });
 
+describe('mergeGateOf across repos', () => {
+  const ZINC = 'https://github.com/AtomiCloud/zinc/pull/42';
+  const ARGON = 'https://github.com/AtomiCloud/argon/pull/7';
+  const orders = new Map([[PROJECT as string, ['atomicloud/zinc', 'atomicloud/argon']]]);
+  const zinc = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(42, 'AtomiCloud/zinc'), ...extra });
+  const argon = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(7, 'AtomiCloud/argon'), ...extra });
+  const across = (url: string, tasks: readonly Task[], repoOrders: ReadonlyMap<string, readonly string[]> = orders) =>
+    mergeGateOf(url, { index: new BoardIndex(tasks, MACHINE), laneSets, unreadable: [], repoOrders });
+  const card = (...prs: PrLink[]) => [boardTask({ id: 'F20', ...linking(...prs) })];
+
+  it('should make a later repo PR wait on the earlier repo PR while that one is open, naming it', () => {
+    const answer = across(ARGON, card(zinc(), argon()));
+    should(answer?.repoWaits).eql([{ card: { id: 'F20' }, pr: ARGON, first: ZINC }]);
+    should(answer?.waits).eql([]);
+  });
+
+  it('should leave the earlier repo PR free to merge first', () => {
+    should(across(ZINC, card(zinc(), argon()))?.repoWaits).eql([]);
+  });
+
+  it('should wait on an earlier PR nobody has read yet, since its state is unknown', () => {
+    const unread = zinc({ state: 'unknown', polledAt: null });
+    should(across(ARGON, card(unread, argon()))?.repoWaits.length).equal(1);
+  });
+
+  it('should not wait on an earlier PR that merged or was closed', () => {
+    const merged = zinc({ state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) });
+    should(across(ARGON, card(merged, argon()))?.repoWaits).eql([]);
+    should(across(ARGON, card(zinc({ state: 'closed' }), argon()))?.repoWaits).eql([]);
+  });
+
+  it('should never wait on a PR of the same repo, and not at all when the card has one PR', () => {
+    should(across(ARGON, card(argon(), prLink(8, 'AtomiCloud/argon')))?.repoWaits).eql([]);
+    should(across(ARGON, card(argon()))?.repoWaits).eql([]);
+  });
+
+  it('should tell repos the order does not name apart by name, so the answer is total', () => {
+    const none = new Map<string, readonly string[]>();
+    // argon < zinc by name, so zinc waits on argon and argon waits on nothing.
+    should(across(ZINC, card(zinc(), argon()), none)?.repoWaits.length).equal(1);
+    should(across(ARGON, card(zinc(), argon()), none)?.repoWaits).eql([]);
+    // A gate asked with no orders at all reads the same way.
+    should(
+      mergeGateOf(ZINC, { index: new BoardIndex(card(zinc(), argon()), MACHINE), laneSets, unreadable: [] })?.repoWaits
+        .length,
+    ).equal(1);
+  });
+
+  it('should leave a dropped card out of it', () => {
+    const dropped = [boardTask({ id: 'F20', dropped: { reason: 'gone', at: NOW }, ...linking(zinc(), argon()) })];
+    should(across(ARGON, dropped)?.repoWaits).eql([]);
+  });
+});
+
 describe('mergeGateOf', () => {
   it('should be free when no card links the PR', () => {
-    should(gate([boardTask()])).eql({ pr: PR, unit: [], waits: [], unreadable: [] });
+    should(gate([boardTask()])).eql({ pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [] });
   });
 
   it('should name the wait of a card linking the PR on a card not done yet', () => {

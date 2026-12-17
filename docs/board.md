@@ -1570,8 +1570,11 @@ for that feature to be built before merging."_ (&I38; the design is
   above it). Units change after a claim lands (a task opens its PR, a helper finishes), so the gate does not trust
   the daemon's claim-time depends-on: it derives the **clash order live** — of two units whose claims clash, the one
   that claimed first merges first, by one rank per unit (the earliest claim of any task riding it, then of the tasks
-  riding only it, then its key), so no set of PRs ever waits in a circle — and adds the dependencies a person made. Exit 0 when the unit waits on nothing; 1 (printing `&F20 waits on &F18 (until
-shipped)`) when it does; 2 when it cannot tell — the daemon is down or predates the gate, a task on the machine is
+  riding only it, then its key), so no set of PRs ever waits in a circle — and adds the dependencies a person made. **One task across several repos** also waits in the project's repo order (the
+  `repos.order` of its settings file, else the order the repos were found in): a PR of a later repo waits while an earlier
+  repo's PR of the same task is open or not yet read (a merged or closed one holds nothing), and the answer's `repoWaits`
+  names it. Exit 0 when the unit waits on nothing; 1 (printing `&F20 waits on &F18 (until
+shipped)`, or `merge AtomiCloud/zinc#12 first`) when it does; 2 when it cannot tell — the daemon is down or predates the gate, a task on the machine is
   unreadable (it might link the PR), or the URL is not a PR. The merger treats 2 as "do not merge". A task inside the
   unit, or one linking the same PR, never holds it; nor does a unit that shipped or was dropped.
 - **To jump the queue**, the task's lead removes the wait on purpose: `fy task undepend <id> <other> --reason
