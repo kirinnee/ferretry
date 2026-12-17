@@ -8,7 +8,15 @@
  * new set. It is never silent: restarting, applied, refused and waiting for the owner are each said in words.
  * A passkey, when the machine asks for one, is raised by the shell around the call.
  */
-import { Button, SettingGroup, SettingRow, SettingSwitch, useCompiledPlugins, useViewPlace } from '@ferretry/app';
+import {
+  Button,
+  isCarrierOutage,
+  SettingGroup,
+  SettingRow,
+  SettingSwitch,
+  useCompiledPlugins,
+  useViewPlace,
+} from '@ferretry/app';
 import { ActionRow, Loading } from '@ferretry/app/ui';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { KernelClient } from '../lib/client.ts';
@@ -17,17 +25,19 @@ import { type CompiledPlugin, neededByWords, type PluginRow, buildRows, runningO
 import { sessionFor } from './lib/session.ts';
 import {
   bannerOf,
+  confirmAnswer,
+  confirmBody,
   confirmedBody,
   confirmQuestion,
   type Direction,
-  HELD_SENTENCE,
+  HELD_HEAD,
+  HELD_REST,
   needsConfirmOf,
   type NeedsConfirm,
   restartRefusal,
   restartWords,
   type SwitchState,
   targetOf,
-  titleList,
   wayWords,
 } from './lib/switch.ts';
 import { type PluginSwitchAnswer, PluginSwitchAnswerSchema } from '../../contract/plugin-switch.ts';
@@ -109,7 +119,7 @@ export function PluginsSettingsView({
           <p className="m-0 text-cell leading-base text-fg">{restartWords(banner, titleOf)}</p>
           <p className="m-0 text-meta leading-base text-muted">
             {slow
-              ? 'This is taking longer than usual. This page keeps checking.'
+              ? 'This is taking longer than usual. This page keeps checking. If it never finishes, restart it on the machine: fy daemon restart'
               : 'This page checks by itself and says when it is done.'}
           </p>
         </div>
@@ -135,11 +145,11 @@ export function PluginsSettingsView({
           className="flex flex-col gap-2 kt-panel p-panel"
         >
           <p className="m-0 text-ui font-semibold text-fg">{confirmQuestion(confirm, titleOf)}</p>
-          <p className="m-0 text-cell leading-base text-fg">{confirm.sentence}.</p>
+          <p className="m-0 text-cell leading-base text-fg">{confirmBody(confirm, titleOf)}</p>
           <ActionRow
             primary={
               <Button type="button" variant="primary" onClick={onConfirm}>
-                {`Turn ${confirm.to} ${titleList([confirm.plugin, ...confirm.ids], titleOf)}`}
+                {confirmAnswer(confirm, titleOf)}
               </Button>
             }
             secondary={
@@ -157,9 +167,8 @@ export function PluginsSettingsView({
           data-plugins-held={held.plugin}
           className="flex flex-col gap-1 kt-panel p-panel"
         >
-          <p className="m-0 text-ui font-semibold text-fg">
-            {`${titleOf(held.plugin)}: ${HELD_SENTENCE.replace('.', '')}`}
-          </p>
+          <p className="m-0 text-ui font-semibold text-fg">{`${titleOf(held.plugin)}: ${HELD_HEAD}.`}</p>
+          <p className="m-0 text-cell leading-base text-fg">{HELD_REST}</p>
           <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5">
             {held.changes.map(change => (
               <li key={change} className="text-cell leading-base text-fg">
@@ -176,7 +185,13 @@ export function PluginsSettingsView({
       )}
       <SettingGroup label="Plugins">
         {optional.map(row => (
-          <PluginRowView key={row.id} row={row} state={state} busy={busy === row.id} onSwitch={onSwitch} />
+          <PluginRowView
+            key={row.id}
+            row={row}
+            state={state}
+            busy={busy === row.id || state.phase === 'restarting'}
+            onSwitch={onSwitch}
+          />
         ))}
       </SettingGroup>
       {core.length === 0 ? null : (
@@ -217,12 +232,14 @@ function PluginRowView({
             Always on
           </span>
         ) : row.on === undefined ? null : (
-          <SettingSwitch
-            checked={targetOf(state, row.id, row.on)}
-            labelledBy={labelId}
-            disabled={busy}
-            onChange={next => onSwitch(row.id, next ? 'on' : 'off')}
-          />
+          <span className="flex flex-1 justify-end" data-plugin-control="">
+            <SettingSwitch
+              checked={targetOf(state, row.id, row.on)}
+              labelledBy={labelId}
+              disabled={busy}
+              onChange={next => onSwitch(row.id, next ? 'on' : 'off')}
+            />
+          </span>
         )
       }
     >
@@ -326,6 +343,9 @@ export function PluginsSettings({
     try {
       await client.call('POST /v1/daemon/restart');
     } catch (cause) {
+      // The machine may stop before its answer reaches this page: a call that died on the carrier is not a refusal. The
+      // restart is on, and the poll below says when the machine is back.
+      if (isCarrierOutage(cause)) return;
       session.dispatch({ kind: 'restart-refused' });
       setRestartProblem(restartRefusal(cause));
     }

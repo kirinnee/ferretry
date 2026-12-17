@@ -6,38 +6,47 @@
  */
 import { createRoot } from 'react-dom/client';
 import { PluginsSettingsView } from '../../../../app/plugins/plugins-settings.tsx';
-import type { PluginRow } from '../../../../app/plugins/lib/rows.ts';
+import { buildRows, type PluginRow } from '../../../../app/plugins/lib/rows.ts';
 import { FRESH, type SwitchState } from '../../../../app/plugins/lib/switch.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const view = params.get('view') ?? 'list';
 
-const row = (
-  id: string,
-  title: string,
-  purpose: string,
-  on: boolean,
-  neededBy: string[] = [],
-  core = false,
-): PluginRow => ({
+const token = (name: string) => ({ name });
+const plugin = (id: string, title: string, extra: { core?: boolean; needs?: string[]; provides?: string[] } = {}) => ({
   id,
   title,
-  purpose,
-  core,
-  on,
-  neededBy,
+  core: extra.core ?? false,
+  manifest: {
+    id,
+    provides: Object.fromEntries((extra.provides ?? []).map(name => [name, token(name)])),
+    needs: Object.fromEntries((extra.needs ?? []).map(name => [name, token(name)])),
+  },
 });
 
-const rows: readonly PluginRow[] = [
-  row('streaming', 'Live replies', 'Replies appear as they are written.', true),
-  row('voice', 'Voice', 'Talk instead of type.', true, ['Speaker lock', 'Speaker']),
-  row('speaker', 'Speaker', 'Knows whose voice is speaking.', true),
-  row('warden', 'Warden', 'Watches ferrets for trouble and fixes it.', false),
-  row('updates', 'Updates', 'Keeps this machine current, and restarts it.', true),
-  row('kernel', 'Kernel', 'Starts everything and keeps the settings files.', true, [], true),
-  row('gate', 'Gate', 'Checks every call before it runs.', true, [], true),
-];
+// The rows are built the way the screen builds them (who needs whom from the manifests), so every name on the page,
+// in the list and in the confirm step, is the same title.
+const rows: readonly PluginRow[] = buildRows(
+  [
+    plugin('streaming', 'Live replies'),
+    plugin('voice', 'Voice', { provides: ['speech'] }),
+    plugin('speaker', 'Speaker', { needs: ['speech'] }),
+    plugin('warden', 'Warden'),
+    plugin('updates', 'Updates'),
+    plugin('kernel', 'Kernel', { core: true }),
+    plugin('gate', 'Gate', { core: true }),
+  ],
+  new Map([
+    ['streaming', true],
+    ['voice', true],
+    ['speaker', true],
+    ['warden', false],
+    ['updates', true],
+    ['kernel', true],
+    ['gate', true],
+  ]),
+);
 
 const waiting: SwitchState = { waiting: { streaming: 'off', warden: 'on' }, held: [], phase: 'idle' };
 const noop = () => undefined;
@@ -66,7 +75,7 @@ function Scene() {
           confirm={{
             plugin: 'voice',
             to: 'off',
-            sentence: 'Voice is needed by Speaker lock and Speaker; turning it off stops them too',
+            sentence: 'Voice is needed by Speaker; turning it off stops them too',
             ids: ['speaker'],
           }}
         />

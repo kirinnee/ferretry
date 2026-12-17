@@ -46,6 +46,22 @@ export function needsConfirmOf(plugin: string, to: Direction, failure: unknown):
 export const confirmQuestion = (confirm: NeedsConfirm, titleOf: (id: string) => string): string =>
   `Turn ${confirm.to} ${titleList([confirm.plugin, ...confirm.ids], titleOf)}?`;
 
+/**
+ * The sentence under the question, made from the SAME names as the question, the button and the rows' "Needed by" line (the
+ * app's own titles), not from the machine's sentence, whose names come from another table.
+ */
+export const confirmBody = (confirm: NeedsConfirm, titleOf: (id: string) => string): string => {
+  const plugin = titleOf(confirm.plugin);
+  const others = titleList(confirm.ids, titleOf);
+  return confirm.to === 'off'
+    ? `${plugin} is needed by ${others}. Turning it off turns ${others} off too.`
+    : `${plugin} needs ${others}. Turning it on turns ${others} on too.`;
+};
+
+/** The label of the button that says yes: the same set as the question. */
+export const confirmAnswer = (confirm: NeedsConfirm, titleOf: (id: string) => string): string =>
+  `Turn ${confirm.to} ${titleList([confirm.plugin, ...confirm.ids], titleOf)}`;
+
 /** The body that re-sends the switch once the person has said yes. */
 export const confirmedBody = (confirm: NeedsConfirm): Readonly<Record<string, unknown>> => ({
   id: confirm.plugin,
@@ -62,8 +78,12 @@ interface HeldSwitch {
   readonly changes: readonly string[];
 }
 
-/** The line that says a held switch waits for the owner. */
-export const HELD_SENTENCE = 'Waiting for the owner to confirm. Nothing changes until they do.';
+/** The two halves of the line that says a held switch waits for the owner: what it waits for, and what that means. */
+export const HELD_HEAD = 'Waiting for the owner to confirm';
+export const HELD_REST = 'Nothing changes until they do.';
+
+/** The whole line, for a reader that wants it in one piece. */
+export const HELD_SENTENCE = `${HELD_HEAD}. ${HELD_REST}`;
 
 /** The line under a refusal the screen has no special words for: the machine's own sentence, or this. */
 const NO_ANSWER = 'This machine did not answer.';

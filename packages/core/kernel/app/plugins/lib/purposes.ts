@@ -44,6 +44,7 @@ export const PLUGIN_PURPOSES: Readonly<Record<string, string>> = {
   search: 'Web search for ferrets that have none.',
   shells: 'Gives each ferret its own nix shell.',
   skills: 'Skills ferrets can use.',
+  streaming: 'Words appear as the agent writes them.',
   terminals: 'Terminals ferrets drive and you can watch.',
   tidy: 'Cleans up what a stopped ferret left behind.',
   updates: 'Keeps this machine current, and restarts it.',

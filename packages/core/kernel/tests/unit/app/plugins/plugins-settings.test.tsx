@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { interact, mount, must, WithViewPlace } from '@ferretry/app/testing';
+import { DaemonCallError } from '@ferretry/app';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PluginsSettings, PluginsSettingsView } from '../../../../app/plugins/plugins-settings.tsx';
@@ -114,12 +115,16 @@ describe('the view', () => {
       { ...FRESH, held: [{ plugin: 'voice', to: 'on', changes: ['turns voice on'] }] },
       { problem: 'It failed.' },
     );
-    expect(held).toContain('Voice: Waiting for the owner to confirm');
+    expect(held).toContain('Voice: Waiting for the owner to confirm.');
+    expect(held).toContain('Nothing changes until they do.');
     expect(held).toContain('turns voice on');
     expect(held).toContain('It failed.');
     const restarting = { waiting: { streaming: 'off' as const }, held: [], phase: 'restarting' as const };
     expect(draw(restarting)).toContain('This page checks by itself');
     expect(draw(restarting, { slow: true })).toContain('taking longer than usual');
+    expect(draw(restarting, { slow: true })).toContain('fy daemon restart');
+    // No switch can be pressed while the machine restarts.
+    expect(draw(restarting).match(/<button[^>]*role="switch"[^>]*disabled/gu)).toHaveLength(2);
     expect(draw({ ...FRESH, phase: 'applied' })).toContain('Applied');
   });
 });
@@ -178,6 +183,61 @@ describe('Settings › General › Plugins', () => {
     expect(view.container.querySelector('[data-plugins-banner="restart"]')?.textContent).toContain(
       'Stops: voice and speaker.',
     );
+    view.unmount();
+  });
+
+  it('keeps "Restarting…" and keeps asking when the restart call dies on the carrier', async () => {
+    let restarted = false;
+    const { client } = recordingClient(route => {
+      if (route === 'GET /v1/plugins') return inventory({ streaming: !restarted });
+      if (route === 'POST /v1/plugins/switch') return applied('off', ['streaming']);
+      if (route === 'POST /v1/daemon/restart') {
+        restarted = true;
+        // The machine stopped before its answer arrived: the carrier died, the daemon never said no.
+        return new DaemonCallError(0, 'carrier_outage', 'The connection dropped.', undefined, true);
+      }
+      return new Error(`no route ${route}`);
+    });
+    const view = await mount(screen(client, { pollMs: 5 }));
+    await settle();
+    await press(switchFor(view.container, 'streaming'));
+    await press(buttonNamed(view.container, 'Restart now'));
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
+    await later(60);
+    await settle();
+    expect(view.container.querySelector('[data-plugins-banner="applied"]')?.textContent).toContain('Applied');
+    view.unmount();
+  });
+
+  it('names the same plugins in the list, the question, the body and the button (the real confirm)', async () => {
+    const { client } = recordingClient((route, init) => {
+      if (route === 'GET /v1/plugins') return inventory({ voice: true, speaker: true });
+      if (route === 'POST /v1/plugins/switch') {
+        const body = init?.body as { withDependents?: boolean };
+        return body.withDependents === true
+          ? applied('off', ['voice', 'speaker'])
+          : new Refusal(
+              409,
+              'plugin_needed_by',
+              'Voice is needed by Speaker lock and Speaker; turning it off stops them too',
+              {
+                error: 'Voice is needed by Speaker lock and Speaker; turning it off stops them too',
+                code: 'plugin_needed_by',
+                ids: ['speaker'],
+              },
+            );
+      }
+      return new Error(`no route ${route}`);
+    });
+    const view = await mount(screen(client));
+    await settle();
+    await press(switchFor(view.container, 'voice'));
+    const confirm = view.container.querySelector('[data-plugins-confirm]')?.textContent ?? '';
+    // The machine's own sentence names another table of titles; the page does not repeat it.
+    expect(confirm).not.toContain('Speaker lock');
+    expect(confirm).toContain('Turn off voice and speaker?');
+    expect(confirm).toContain('voice is needed by speaker. Turning it off turns speaker off too.');
+    expect(confirm).toContain('Turn off voice and speaker');
     view.unmount();
   });
 

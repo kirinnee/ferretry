@@ -67,7 +67,7 @@ const VIEWPORTS = [
 const VIEWS = [
   {
     view: 'list',
-    words: ['Live replies', 'Needed by: Speaker lock, Speaker', 'Always on', 'Replies appear as they are written.'],
+    words: ['Live replies', 'Needed by: Speaker', 'Always on', 'Words appear as the agent writes them.'],
   },
   {
     view: 'restart',
@@ -81,7 +81,7 @@ const VIEWS = [
   },
   { view: 'restarting', words: ['Restarting…', 'This page checks by itself'] },
   { view: 'applied', words: ['Applied'] },
-  { view: 'confirm', words: ['Turn off Voice and Speaker?', 'turning it off stops them too', 'Cancel'] },
+  { view: 'confirm', words: ['Turn off Voice and Speaker?', 'Turning it off turns Speaker off too.', 'Cancel'] },
   { view: 'held', words: ['Waiting for the owner to confirm', 'turns warden on'] },
   { view: 'problem', words: ['core piece', 'Restart it on the machine: fy daemon restart'] },
 ] as const;
@@ -126,8 +126,11 @@ describe('Settings › Plugins', () => {
                   const box = button.getBoundingClientRect();
                   const label =
                     document.getElementById(button.getAttribute('aria-labelledby') ?? '')?.textContent ?? '';
+                  const row = button.closest('[data-setting-row]')?.getBoundingClientRect();
                   return {
                     label,
+                    // How far the switch ends from the right edge of its row: the same column on every row.
+                    gap: row === undefined ? Number.NaN : row.right - box.right,
                     width: box.width,
                     height: box.height,
                     inside: box.left >= 0 && box.right <= window.innerWidth,
@@ -136,11 +139,15 @@ describe('Settings › Plugins', () => {
               );
               expect(switches.map(entry => entry.label)).toEqual([
                 'Live replies',
-                'Voice',
                 'Speaker',
-                'Warden',
                 'Updates',
+                'Voice',
+                'Warden',
               ]);
+              // Pinned to the row's right end, beside the (i) slot: one column down the list, not floating mid-row.
+              const gaps = switches.map(entry => Math.round(entry.gap));
+              expect(new Set(gaps).size, `the switches end in one column (${gaps.join(', ')})`).toBe(1);
+              expect(gaps[0] ?? 0, 'the switch is at the row end').toBeLessThanOrEqual(64);
               for (const entry of switches) {
                 expect(entry.width).toBeGreaterThanOrEqual(44);
                 expect(entry.height).toBeGreaterThanOrEqual(44);

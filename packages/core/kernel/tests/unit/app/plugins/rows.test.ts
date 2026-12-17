@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { PLUGIN_PURPOSES, purposeOf } from '../../../../app/plugins/lib/purposes.ts';
+import { confirmAnswer, confirmBody, confirmQuestion } from '../../../../app/plugins/lib/switch.ts';
 import { buildRows, type CompiledPlugin, neededByWords, runningOf } from '../../../../app/plugins/lib/rows.ts';
 
 const token = (name: string) => ({ name });
@@ -43,6 +44,30 @@ describe('purposes', () => {
       expect(line.endsWith('.'), id).toBe(true);
       expect(line.length, id).toBeLessThan(90);
     }
+  });
+});
+
+describe('one set of names', () => {
+  it('has the list, the question, the body and the button say the same titles', () => {
+    const compiled = [
+      plugin('voice', 'Voice', { provides: ['speech'] }),
+      plugin('speaker', 'Speaker', { needs: ['speech'] }),
+    ];
+    const rows = buildRows(
+      compiled,
+      new Map([
+        ['voice', true],
+        ['speaker', true],
+      ]),
+    );
+    const titleOf = (id: string): string => rows.find(row => row.id === id)?.title ?? id;
+    const voice = rows.find(row => row.id === 'voice');
+    // The machine's 409 for "turn Voice off" names the plugins it takes along, by id.
+    const confirm = { plugin: 'voice', to: 'off' as const, sentence: 'other names', ids: ['speaker'] };
+    expect(neededByWords(voice as never)).toBe('Needed by: Speaker');
+    expect(confirmQuestion(confirm, titleOf)).toBe('Turn off Voice and Speaker?');
+    expect(confirmBody(confirm, titleOf)).toBe('Voice is needed by Speaker. Turning it off turns Speaker off too.');
+    expect(confirmAnswer(confirm, titleOf)).toBe('Turn off Voice and Speaker');
   });
 });
 

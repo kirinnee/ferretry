@@ -4,9 +4,14 @@ import { PluginsSession, sessionFor } from '../../../../app/plugins/lib/session.
 import {
   type Action,
   bannerOf,
+  confirmAnswer,
+  confirmBody,
   confirmedBody,
   confirmQuestion,
   FRESH,
+  HELD_HEAD,
+  HELD_REST,
+  HELD_SENTENCE,
   needsConfirmOf,
   restartRefusal,
   restartWords,
@@ -60,6 +65,25 @@ describe('the confirm step', () => {
   });
 });
 
+describe('the words of the confirm step', () => {
+  const confirm = (to: 'on' | 'off', ids: string[]) => ({ plugin: 'voice', to, sentence: 'x', ids });
+  it('names the same set in the question, the body and the button', () => {
+    const off = confirm('off', ['speaker']);
+    expect(confirmQuestion(off, titleOf)).toBe('Turn off Voice and Speaker?');
+    expect(confirmBody(off, titleOf)).toBe('Voice is needed by Speaker. Turning it off turns Speaker off too.');
+    expect(confirmAnswer(off, titleOf)).toBe('Turn off Voice and Speaker');
+    const on = confirm('on', ['speaker', 'streaming']);
+    expect(confirmBody(on, titleOf)).toBe(
+      'Voice needs Speaker and Live replies. Turning it on turns Speaker and Live replies on too.',
+    );
+    expect(confirmAnswer(on, titleOf)).toBe('Turn on Voice, Speaker and Live replies');
+  });
+  it('says the whole held sentence, full stop and all', () => {
+    expect(HELD_SENTENCE).toBe('Waiting for the owner to confirm. Nothing changes until they do.');
+    expect(`${HELD_HEAD}. ${HELD_REST}`).toBe(HELD_SENTENCE);
+  });
+});
+
 describe('a refused restart', () => {
   it('shows the machine’s own sentence as it is', () => {
     expect(
@@ -94,6 +118,14 @@ describe('restart to apply', () => {
     expect(
       wayWords(run([{ kind: 'answered', plugin: 'a', answer: answer({ to: 'on', shown: ['a'] }) }]), 'a', false),
     ).toBe('Off now. Turns on after the restart.');
+  });
+
+  it('says what starts and what stops in one banner', () => {
+    const both = run([
+      { kind: 'answered', plugin: 'warden', answer: answer({ to: 'on', ids: ['warden'], shown: ['warden'] }) },
+      { kind: 'answered', plugin: 'streaming', answer: answer() },
+    ]);
+    expect(bannerOf(both)).toEqual({ kind: 'restart', starts: ['warden'], stops: ['streaming'] });
   });
 
   it('forgets a plugin switched back to what the machine runs', () => {
