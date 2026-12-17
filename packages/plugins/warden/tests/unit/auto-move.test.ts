@@ -7,6 +7,7 @@ import {
   chooseMoveTarget,
   EMPTY_AUTO_MOVE_MEMORY,
   headroomRefusal,
+  noFreshReading,
   movesInLastHour,
   moveTriggers,
   providerOf,
@@ -19,6 +20,7 @@ import {
   triedLine,
 } from '../../daemon/lib/auto-move.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
+import { runtimeRefusal } from '../../daemon/lib/foreign-pack.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
 
 const NOW = Date.parse('2026-11-01T12:00:00.000Z');
@@ -225,7 +227,7 @@ describe('chooseMoveTarget', () => {
       credentials: [
         credential('claude-a-login'),
         credential('claude-b-login', { usage: { fiveHour: { usedPercent: 1 }, weekly: {} } }),
-        credential('glm-login'),
+        credential('glm-login', { usage: { fiveHour: { usedPercent: 5 }, weekly: {} } }),
       ],
       tools: [claudeTool],
     });
@@ -367,14 +369,14 @@ describe('the headroom floor', () => {
     const { ready, tried } = rankMoveTargets({ source, facts: known, targets: [], minHeadroomPercent: 20 });
 
     // Assert
-    should(ready.map(entry => entry.name)).deepEqual(['claude-d', 'claude-c']);
+    should(ready.map(entry => entry.name)).deepEqual(['claude-c', 'claude-d']);
     should(tried).have.length(1);
     should(tried[0]?.runtime).equal('claude-b');
     should(tried[0]?.why).match(/^only 15% is left \(.*\), under the 20% the Warden settings require/);
     should(tried[0]?.why).match(/autoMove\.minHeadroomPercent/);
   });
 
-  it('should have no floor at 0, and not hold an unmeasured login to one', () => {
+  it('should have no floor at 0, and not hold a login with no fresh reading to one', () => {
     // Act
     const none = rankMoveTargets({ source, facts: known, targets: [], minHeadroomPercent: 0 });
     const unmeasured = headroomRefusal(runtime('claude-d'), known, 90);
@@ -382,7 +384,7 @@ describe('the headroom floor', () => {
     const enough = headroomRefusal(runtime('claude-b'), known, 15);
 
     // Assert
-    should(none.ready.map(entry => entry.name)).deepEqual(['claude-d', 'claude-c', 'claude-b']);
+    should(none.ready.map(entry => entry.name)).deepEqual(['claude-c', 'claude-b', 'claude-d']);
     should(unmeasured).equal(undefined);
     should(low).match(/^only 15% is left/);
     should(enough).equal(undefined);
@@ -568,5 +570,176 @@ describe('the move ledger', () => {
 
     // Assert
     should(key).equal('rate_limited|claude-a|no_target');
+  });
+});
+
+describe('a login with no fresh reading', () => {
+  const claudeTool = tool('claude', true);
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const };
+  const fresh = (percent: number) => ({
+    usage: { at: iso(NOW - 5_000), fiveHour: { usedPercent: percent }, weekly: {} },
+  });
+  /** Read 31 s ago: one second past the 30 s a reading may be. */
+  const stale = (percent: number) => ({
+    usage: { at: iso(NOW - 31_000), fiveHour: { usedPercent: percent }, weekly: {} },
+  });
+  const world = (credentials: ReturnType<typeof credential>[], extra: readonly string[] = []) =>
+    facts({
+      runtimes: [runtime('claude-a'), ...['claude-b', 'claude-c', ...extra].map(name => runtime(name))],
+      credentials: [credential('claude-a-login', fresh(100)), ...credentials],
+      tools: [claudeTool],
+      now: iso(NOW),
+    });
+  const names = (entries: readonly { readonly name: string }[]) => entries.map(entry => entry.name);
+
+  it('should never outrank a measured login, however empty the stale reading said it was', () => {
+    // Arrange: b was read 31 s ago at 0 % used; c is fresh and only 60 % free.
+    const known = world([credential('claude-b-login', stale(0)), credential('claude-c-login', fresh(40))]);
+
+    // Act
+    const { ready } = rankMoveTargets({ source, facts: known, targets: [], minHeadroomPercent: 20 });
+    const choice = chooseMoveTarget({ source, facts: known, targets: [], minHeadroomPercent: 20 });
+
+    // Assert
+    should(names(ready)).deepEqual(['claude-c', 'claude-b']);
+    should(choice.kind === 'chosen' ? choice.runtime.name : undefined).equal('claude-c');
+    should(choice.kind === 'chosen' ? choice.reading : 'none').equal(undefined);
+  });
+
+  it('should rank a never-read login below a measured one with little room, too', () => {
+    // Arrange: c has a fresh 25 % left (over the floor); b was never read.
+    const known = world([credential('claude-b-login'), credential('claude-c-login', fresh(75))]);
+
+    // Act
+    const { ready } = rankMoveTargets({ source, facts: known, targets: [], minHeadroomPercent: 20 });
+
+    // Assert
+    should(names(ready)).deepEqual(['claude-c', 'claude-b']);
+  });
+
+  it('should be chosen only when no measured login can take the ferret, and say why', () => {
+    // Arrange: c is measured but under the floor; b has no fresh reading.
+    const known = world([credential('claude-b-login', stale(10)), credential('claude-c-login', fresh(95))]);
+
+    // Act
+    const choice = chooseMoveTarget({ source, facts: known, targets: [], minHeadroomPercent: 20 });
+
+    // Assert
+    should(choice.kind).equal('chosen');
+    should(choice.kind === 'chosen' ? choice.runtime.name : undefined).equal('claude-b');
+    should(choice.kind === 'chosen' ? choice.reading : undefined).equal(
+      'no fresh reading: unknown (last read 1 min ago)',
+    );
+    should(choice.tried[0]?.why).match(/^only 5% is left/);
+  });
+
+  it('should not be turned away by a floor, and not be told a number it does not have', () => {
+    // Arrange
+    const known = world([credential('claude-b-login', stale(99)), credential('claude-c-login')]);
+
+    // Act
+    const refusal = headroomRefusal(runtime('claude-b'), known, 90);
+    const choice = chooseMoveTarget({ source, facts: known, targets: [], minHeadroomPercent: 90 });
+
+    // Assert
+    should(refusal).equal(undefined);
+    should(choice.kind === 'chosen' ? choice.reading : '').not.match(/\d+\s?%/);
+    should(choice.kind === 'chosen' ? choice.reading : '').equal('no fresh reading: unknown (last read 1 min ago)');
+  });
+
+  it('should say a never-read login was never read', () => {
+    // Arrange
+    const known = world([credential('claude-b-login'), credential('claude-c-login')]);
+
+    // Act
+    const choice = chooseMoveTarget({ source, facts: known, targets: ['claude-c'], minHeadroomPercent: 20 });
+
+    // Assert
+    should(choice.kind === 'chosen' ? choice.reading : undefined).equal('no fresh reading: unknown (never read)');
+  });
+
+  it('should keep the owner’s order within each group, with measured logins first', () => {
+    // Arrange: the owner listed c (unknown), then d (fresh), then b (fresh).
+    const known = world(
+      [credential('claude-b-login', fresh(50)), credential('claude-c-login'), credential('claude-d-login', fresh(10))],
+      ['claude-d'],
+    );
+
+    // Act
+    const { ready } = rankMoveTargets({
+      source,
+      facts: known,
+      targets: ['claude-c', 'claude-d', 'claude-b'],
+      minHeadroomPercent: 20,
+    });
+
+    // Assert
+    should(names(ready)).deepEqual(['claude-d', 'claude-b', 'claude-c']);
+  });
+
+  it('should be the same for a verdict’s named login and its fallback', () => {
+    // Arrange: the verdict names b (no fresh reading); c is measured.
+    const known = world([credential('claude-b-login', stale(10)), credential('claude-c-login', fresh(50))]);
+
+    // Act
+    const named = chooseFailoverTarget({
+      source,
+      facts: known,
+      targets: [],
+      minHeadroomPercent: 20,
+      named: 'claude-b',
+    });
+    const other = chooseFailoverTarget({
+      source,
+      facts: known,
+      targets: [],
+      minHeadroomPercent: 20,
+      named: 'claude-a',
+    });
+
+    // Assert: a named login the rules allow is taken, with the reason; a refused one is replaced by the best measured one.
+    should(named.kind === 'chosen' ? named.runtime.name : undefined).equal('claude-b');
+    should(named.kind === 'chosen' ? named.reading : undefined).match(/^no fresh reading: unknown \(last read /);
+    should(other.kind === 'chosen' ? other.runtime.name : undefined).equal('claude-c');
+    should(other.kind === 'chosen' ? other.reading : 'x').equal(undefined);
+  });
+
+  it('should carry the reason of a fallback with no fresh reading, once the named login is refused', () => {
+    // Arrange: only b is left, and it has no fresh reading; the verdict named the login the ferret is on.
+    const known = world([credential('claude-b-login', stale(10)), credential('claude-c-login', fresh(99))]);
+
+    // Act
+    const choice = chooseFailoverTarget({
+      source,
+      facts: known,
+      targets: [],
+      minHeadroomPercent: 20,
+      named: 'claude-a',
+    });
+
+    // Assert
+    should(choice.kind === 'chosen' ? choice.runtime.name : undefined).equal('claude-b');
+    should(choice.kind === 'chosen' ? choice.reading : undefined).match(/^no fresh reading/);
+    should('refusedNamed' in choice ? choice.refusedNamed?.runtime : undefined).equal('claude-a');
+  });
+
+  it('should not be refused as out of quota: a start is not turned away on a number nobody has', () => {
+    // Arrange: a stale reading of 100 % used.
+    const known = world([credential('claude-b-login', stale(100))]);
+
+    // Assert
+    should(runtimeRefusal(runtime('claude-b'), undefined, known)).equal(undefined);
+    should(noFreshReading(runtime('claude-b'), known)).equal('no fresh reading: unknown (last read 1 min ago)');
+    should(noFreshReading(runtime('claude-a'), known)).equal(undefined);
+  });
+
+  it('should honour the setting: a looser age keeps the reading, a tighter one drops it', () => {
+    // Arrange
+    const credentials = [credential('claude-b-login', stale(10)), credential('claude-c-login', fresh(10))];
+    const base = world(credentials);
+
+    // Assert
+    should(noFreshReading(runtime('claude-b'), { ...base, staleAfterMs: 60_000 })).equal(undefined);
+    should(noFreshReading(runtime('claude-c'), { ...base, staleAfterMs: 1_000 })).match(/^no fresh reading/);
   });
 });

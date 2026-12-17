@@ -21,6 +21,8 @@ export class WardenFleetFacts {
     private readonly usage: () => UsageHeadroomApi | undefined,
     private readonly ferretLimits: () => Promise<readonly FerretPaneLimit[]>,
     private readonly now: () => string,
+    /** How old a usage reading may be and still be a number (`staleAfterMs` in `warden.yaml`); unread or failing: the default. */
+    private readonly staleAfterMs: () => Promise<number | undefined> = async () => undefined,
   ) {}
 
   async facts(): Promise<PackFleetFacts> {
@@ -54,6 +56,7 @@ export class WardenFleetFacts {
         (limit.runtime === undefined ? undefined : catalog.find(r => r.name === limit.runtime)?.credential.id);
       if (login !== undefined) add(login, found);
     }
+    const staleAfterMs = await settle(async () => await this.staleAfterMs(), undefined);
     // The start's own resolution, per agent runtime: a runtime a start would refuse is not ready.
     const refusals = await Promise.all(
       catalog.map(async runtime => {
@@ -72,6 +75,7 @@ export class WardenFleetFacts {
       unlaunchable: Object.fromEntries(refusals.flat()),
       paneLimits,
       now: this.now(),
+      ...(staleAfterMs === undefined ? {} : { staleAfterMs }),
     } as PackFleetFacts;
   }
 }

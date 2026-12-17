@@ -313,6 +313,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     () => host.usage(),
     async () => (await ferrets.paneLimits?.()) ?? [],
     () => kernel.clock.now() as string,
+    async () => parseStoredWardenConfig(await configStore.read()).config.staleAfterMs,
   );
   const moveLedger = new StateAutoMoveLedger(kernel.state);
   /** The ferrets the mover remembers waiting for a limit to reset: read again once Ferrets stops showing the limit. */

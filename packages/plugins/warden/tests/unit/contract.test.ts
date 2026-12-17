@@ -167,6 +167,15 @@ describe('warden loosening (§7.2)', () => {
     ]);
   });
 
+  test('trusting older usage readings loosens; trusting fewer does not', () => {
+    expect(DEFAULT_WARDEN_CONFIG.staleAfterMs).toBe(30_000);
+    expect(wardenLoosens(undefined, { staleAfterMs: 300_000 })).toEqual([
+      'the age at which a usage reading counts as unknown goes up from 30000 to 300000 ms',
+    ]);
+    expect(wardenLoosens({ staleAfterMs: 300_000 }, { staleAfterMs: 10_000 })).toEqual([]);
+    expect(wardenLoosens(undefined, { staleAfterMs: 30_000 })).toEqual([]);
+  });
+
   test('adding a login to the failover list loosens', () => {
     expect(wardenLoosens(undefined, { accounts: [{ agent: 'a' }] })).toEqual([
       'a login is added to the warden’s failover list',
