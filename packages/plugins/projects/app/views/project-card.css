@@ -127,3 +127,16 @@
     grid-column: auto;
   }
 }
+
+/* An archived project is still a card you can open, but it reads as set aside: a flat surface, a quiet title and icon, no hover lift. */
+.fy-pc--archived {
+  background: var(--surface-2);
+  box-shadow: none;
+}
+.fy-pc--archived .fy-pc__icon {
+  background: var(--surface);
+  color: var(--muted);
+}
+.fy-pc--archived .fy-pc__link {
+  color: var(--muted);
+}

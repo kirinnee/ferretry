@@ -35,3 +35,8 @@ export const PROJECT_WORKTREE_REMOVED_AUDIT = policyRef('audit', 'project.worktr
 
 /** Audit kind for a project's folder moved (the project id only; the old and the new folder are never written). */
 export const PROJECT_MOVED_AUDIT = policyRef('audit', 'project.moved');
+
+/** Audit kinds for a project archived, taken out of the archive, or added again over a deleted project's board (the project id only). */
+export const PROJECT_ARCHIVED_AUDIT = policyRef('audit', 'project.archived');
+export const PROJECT_UNARCHIVED_AUDIT = policyRef('audit', 'project.unarchived');
+export const PROJECT_RESTORED_AUDIT = policyRef('audit', 'project.restored');

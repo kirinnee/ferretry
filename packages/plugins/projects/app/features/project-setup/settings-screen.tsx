@@ -32,6 +32,14 @@ import { MergingSection } from './sections/merging-section.tsx';
 import { HELD_WORDS, mergeSummary } from './merging-model.ts';
 import { NameSection } from './sections/name-section.tsx';
 import { RemoveSection } from './sections/remove-section.tsx';
+import { ArchiveSection } from '../archive/archive-section.tsx';
+import {
+  archiveProject,
+  cleanWorktrees,
+  type CleanableWorktree,
+  readCleanable,
+  unarchiveProject,
+} from '../archive/archive-api.ts';
 import { type ReposState, ReposSection } from './sections/repos-section.tsx';
 import {
   defaultsSummary,
@@ -141,6 +149,21 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       setMergeTick(known => known + 1);
       saved.reload();
     });
+
+  // ARCHIVE. Cleaning merged worktrees first is Tidy's act on the rows it listed; a failed cleanup stops before anything is archived.
+  const archiving = useSave();
+  const archive = (clean: readonly CleanableWorktree[]): void =>
+    archiving.run(async () => {
+      await cleanWorktrees(client, project.id, clean);
+      await archiveProject(client, project.id);
+      await refresh();
+    });
+  const unarchive = (): void =>
+    archiving.run(async () => {
+      await unarchiveProject(client, project.id);
+      await refresh();
+    });
+  const loadCleanable = useCallback(() => readCleanable(client, project.id), [client, project.id]);
 
   // REMOVE.
   const removal = useSave();
@@ -282,6 +305,19 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 onSave={saveMerge}
               />
             </>,
+          )}
+          {panel(
+            'archive',
+            SECTION_TITLES.archive,
+            project.archivedAt === undefined ? 'Hide this project' : 'Archived',
+            <ArchiveSection
+              name={project.name}
+              archivedAt={project.archivedAt}
+              state={archiving.state}
+              loadCleanable={loadCleanable}
+              onArchive={archive}
+              onUnarchive={unarchive}
+            />,
           )}
           {panel(
             'remove',

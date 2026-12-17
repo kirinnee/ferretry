@@ -3,6 +3,7 @@ import {
   FerretsPort,
   FerretStarted,
   LaunchRoots,
+  StartDecide,
   NEW_FERRET_PROJECT_SLOT,
 } from '@ferretry/core-ferrets/contract';
 import { appAction, definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
@@ -10,6 +11,8 @@ import {
   filesystemConfigure,
   filesystemUse,
   PROJECT_ACCOUNTS_AUDIT,
+  PROJECT_ARCHIVED_AUDIT,
+  PROJECT_UNARCHIVED_AUDIT,
   PROJECT_EXTRA_REPO_ADDED_AUDIT,
   PROJECT_EXTRA_REPO_REMOVED_AUDIT,
   PROJECT_FOLDER_CREATED_AUDIT,
@@ -57,7 +60,7 @@ export default definePlugin({
 
   // `launch.roots`: which folders are known projects decides whether a governed device's start is an ordinary act or
   // terminal access. `ferret.started`: a ferret started in an unregistered repository gets that folder suggested (never registered). Neither grants anything.
-  hooks: { takes: [{ hook: LaunchRoots, key: 'projects' }, { hook: FerretStarted }] },
+  hooks: { takes: [{ hook: LaunchRoots, key: 'projects' }, { hook: FerretStarted }, { hook: StartDecide }] },
 
   /**
    * How a ferret makes a worktree (docs/project-worktrees.md): every ferret, lead or helper, Claude or Codex, so the
@@ -148,6 +151,26 @@ export default definePlugin({
         naturallyIdempotent:
           'a move sets the folder to the one asked for, so a repeat after a lost answer leaves the same record',
         audit: { record: PROJECT_MOVED_AUDIT },
+        guard: { none: 'answers the project record: its id, name and folder; no pane, page or vault text' },
+      }),
+      // NEW in P3 (Projects design, "Archived"): hide a project (no new ferret, board read-only) or put it back. Nothing is deleted.
+      route('POST /v1/projects/:id/archive', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent:
+          'archiving an archived project answers the same record, so a repeat after a lost answer is harmless',
+        audit: { record: PROJECT_ARCHIVED_AUDIT },
+        guard: { none: 'answers the project record: its id, name and folder; no pane, page or vault text' },
+      }),
+      route('POST /v1/projects/:id/unarchive', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'unarchiving a project that is not archived answers the same record',
+        audit: { record: PROJECT_UNARCHIVED_AUDIT },
         guard: { none: 'answers the project record: its id, name and folder; no pane, page or vault text' },
       }),
       route('GET /v1/projects/:id/folder', {
@@ -296,6 +319,8 @@ export default definePlugin({
         args: [{ name: 'path', help: 'the folder, such as `.`' }],
         options: [
           { flag: '--name <name>', help: "the project's name; default: the folder's name" },
+          { flag: '--bring-back', help: 'the folder was a deleted project’s: bring its board back' },
+          { flag: '--fresh', help: 'the folder was a deleted project’s: start a new project instead' },
           { flag: '--json', help: 'print the project as JSON, with whether it was created' },
         ],
       }),
@@ -314,6 +339,16 @@ export default definePlugin({
           { flag: '--confirm-home', help: 'say yes to making your whole home folder the project' },
           { flag: '--json', help: 'print the project as JSON' },
         ],
+      }),
+      verb('project archive', {
+        summary: 'hide a project: no new ferret starts in it and its board is read-only; nothing is deleted',
+        args: [{ name: 'project', help: 'the project’s name, id or folder' }],
+        options: [{ flag: '--json', help: 'print the project as JSON' }],
+      }),
+      verb('project unarchive', {
+        summary: 'put an archived project back in the list',
+        args: [{ name: 'project', help: 'the project’s name, id or folder' }],
+        options: [{ flag: '--json', help: 'print the project as JSON' }],
       }),
       verb('project remove', {
         summary: 'forget a registered project, showing its worktrees first; the folder itself is left alone',

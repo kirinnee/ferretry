@@ -13,6 +13,7 @@ import { RouteLink } from '@ferretry/app/ui';
 import { Folder, GitBranch } from 'lucide-react';
 import type { ProjectInfo } from '../../contract/index.ts';
 import { startFerretHref } from '../lib/start-href.ts';
+import { isArchived } from '../features/archive/archive-model.ts';
 
 /** `/a/b/` -> `b`; the last folder name of a path, or the path when it has none. */
 const lastSegment = (path: string): string => path.replace(/\/+$/u, '').split('/').at(-1) || path;
@@ -55,10 +56,17 @@ export function ProjectCard({
   readonly href?: string | undefined;
   readonly onNavigate?: ((to: string) => void) | undefined;
 }) {
+  const archived = isArchived(project);
   const Icon = project.git === undefined && (project.repos ?? []).length === 0 ? Folder : GitBranch;
   const navigate = onNavigate === undefined ? {} : { onNavigate };
   return (
-    <li className="fy-pc" data-project-card={project.name} data-registered-project={project.path} title={project.path}>
+    <li
+      className={archived ? 'fy-pc fy-pc--archived' : 'fy-pc'}
+      data-project-archived={archived ? '' : undefined}
+      data-project-card={project.name}
+      data-registered-project={project.path}
+      title={project.path}
+    >
       <span className="fy-pc__icon" aria-hidden="true">
         <Icon size={20} />
       </span>
@@ -71,6 +79,11 @@ export function ProjectCard({
               {project.name}
             </RouteLink>
           )}
+          {archived && (
+            <span className="kt-badge ml-xs align-middle" data-project-archived-chip="">
+              Archived
+            </span>
+          )}
         </h3>
         <p className="fy-pc__meta">{projectCardMeta(project, activeFerrets)}</p>
       </div>
@@ -81,7 +94,7 @@ export function ProjectCard({
               Open
             </RouteLink>
           )}
-          {daemon === undefined || onNavigate === undefined ? null : (
+          {archived || daemon === undefined || onNavigate === undefined ? null : (
             <button
               className="kt-btn"
               data-variant="primary"
