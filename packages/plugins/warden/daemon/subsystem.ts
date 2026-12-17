@@ -442,7 +442,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         context:
           notice.trigger === 'login_ended'
             ? 'A ferret whose login ended waits until that login is signed in again, or until you approve moving it to another login.'
-            : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden never moves it to another login by itself.',
+            : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden moves it by itself only between two logins you marked "Allow automatic moves".',
         howToResolve: 'Nothing to answer. Move the ferret yourself if you want it on another login now.',
       });
     },

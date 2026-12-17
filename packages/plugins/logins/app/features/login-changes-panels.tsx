@@ -171,6 +171,69 @@ export function DisableControl({
   );
 }
 
+/**
+ * "Allow automatic moves" (the Warden's owner mark): when BOTH the login a ferret is on and the login it would go to carry
+ * it, the Warden moves the ferret by itself; any other pair is asked of the owner first. Turning it on loosens what the
+ * Warden may do, so the daemon applies it only for the owner (a passkey step-up off the machine) and holds anyone else's
+ * edit; the sentence that says so is the change's own. Turning it off applies at once.
+ */
+export function AutoMoveControl({ login, changes, reload }: Omit<PanelProps, 'machineName'>) {
+  const on = login.allowAutoMove === true;
+  const refusal = authorityRefusal(changes);
+  const labelId = `login-auto-move-${login.id}`;
+  const toggle = async (): Promise<void> => {
+    changes.clear();
+    const result = await changes.apply({ kind: 'login.auto-move', id: login.id, allowed: !on });
+    if (result.kind === 'applied') await reload();
+  };
+  return (
+    <div className="mt-3 flex flex-col gap-1" data-login-auto-move={on ? 'on' : 'off'}>
+      <div className="flex items-center justify-between gap-3">
+        <span id={labelId} className="text-ui font-semibold text-fg">
+          Allow automatic moves
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-labelledby={labelId}
+          disabled={changes.busy || refusal !== null}
+          title={refusal ?? undefined}
+          onClick={() => void toggle()}
+          className="-my-3 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control px-1 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              'relative h-5 w-9 shrink-0 rounded-full border transition-colors',
+              on ? 'border-accent bg-accent' : 'border-border-strong bg-surface-2',
+            )}
+          >
+            <span
+              className={cn(
+                'absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full transition-transform',
+                on ? 'translate-x-[18px] bg-accent-fg' : 'translate-x-[2px] bg-muted',
+              )}
+            />
+          </span>
+          <span className="ml-2 min-w-[1.75rem] text-left text-meta font-semibold text-fg" data-switch-word="">
+            {on ? 'On' : 'Off'}
+          </span>
+        </button>
+      </div>
+      <span className="text-meta leading-base text-muted">
+        When this login and the one a ferret would move to both allow it, the Warden moves the ferret by itself.
+        Otherwise it asks you first.
+      </span>
+      {changes.refusal === null ? null : (
+        <p role="status" className="m-0 text-cell leading-base text-warn" data-login-auto-move-note="">
+          {changes.refusal}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Sign out: the harness's own logout. Asks first, with the daemon's own sentence about who else it signs out. */
 export function SignOutZone({ login, machineName, changes, reload }: PanelProps) {
   const [asking, setAsking] = useState(false);

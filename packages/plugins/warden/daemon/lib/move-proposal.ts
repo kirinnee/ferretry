@@ -1,6 +1,7 @@
 /**
- * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT (a login carries no kind label, so the Warden has
- * no licence to move a ferret off its login by itself).
+ * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT, unless the owner marked both logins "allowed for automatic moves"
+ * (`auto-move-allowed.ts`): a login carries no kind label, so without that mark the Warden has no licence to move a
+ * ferret off its login by itself.
  *
  * The Warden still finds the login a ferret should go to (a limit hit, a login ended, a budget passed, a verdict), but it
  * raises ONE approval ("Move this ferret to X?") and the move is made only when the owner approves it. The approval is an
@@ -71,7 +72,7 @@ export interface MoveProposalWords {
 export function proposalWords(proposal: MoveProposal, ferret: string, because: string): MoveProposalWords {
   return {
     title: `Move ${ferret} to ${proposal.to}?`,
-    why: `${because}. ${proposal.to} is ready and has room. The Warden does not move a ferret to another login by itself.`,
+    why: `${because}. ${proposal.to} is ready and has room. The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.`,
     recommendation: `Approve, so ${ferret} carries on from where it stopped on ${proposal.to}.`,
     howToResolve: `Approve to move it now. Reject to leave it on ${proposal.from}. You can also move it yourself: fy ferret move ${proposal.sessionId} -a <runtime>.`,
   };

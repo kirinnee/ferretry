@@ -70,6 +70,7 @@ import { FactsUnavailableError } from './facts-unavailable.ts';
 import { fitOwnerNotice } from './owner-notice.ts';
 import { isoFromMs, pacificOf } from './time.ts';
 import type { WardenSessionView } from './types.ts';
+import { type AllowedMove, allowedMove } from './auto-move-allowed.ts';
 import { type MoveProposal, proposedLine } from './move-proposal.ts';
 
 /** What stopping a ferret's own jobs did: what was stopped, and what is somehow still running. */
@@ -729,14 +730,17 @@ export class WardenAutoMoveService {
       );
 
     let target: FleetRuntimeView;
+    let facts: PackFleetFacts;
     if (endedKey !== undefined && wave !== undefined) {
+      facts = wave.facts;
       const picked = await this.chooseEnded(subject, config, memory, nowMs, wave, endedKey, because);
       if ('target' in picked) target = picked.target;
       else return picked;
     } else {
+      facts = await this.ports.facts();
       const choice = chooseMoveTarget({
         source: { agent: subject.agent, harness: subject.harness },
-        facts: await this.ports.facts(),
+        facts,
         targets: settings.targets,
         minHeadroomPercent: settings.minHeadroomPercent,
       });
@@ -751,9 +755,18 @@ export class WardenAutoMoveService {
       target = choice.runtime;
     }
 
-    // Every target is another login (never the one that ran out): the owner's to approve, so nothing is stopped or moved
-    // now. Its jobs are dealt with when they approve.
-    return await this.propose(subject, target, memory, nowMs, because, wave);
+    // Every target is another login (never the one that ran out). Between two logins the owner marked allowed the Warden
+    // moves it by itself, under the same checks an approved move makes; any other pair is the owner's to approve, so nothing
+    // is stopped or moved now (its jobs are dealt with when they approve).
+    const allowed = allowedMove(facts, subject.agent, target);
+    if (allowed === undefined) return await this.propose(subject, target, memory, nowMs, because, wave);
+    const result = await this.carryOut(subject, config, memory, nowMs, target, because, allowed);
+    if (!result.moved) return result;
+    wave?.placed.set(target.wrapper, (wave.placed.get(target.wrapper) ?? 0) + 1);
+    // A moved ferret's end is dealt with: it is not parked (and so not resumed) as a ferret left on its dead login.
+    return endedKey === undefined
+      ? result
+      : { ...result, memory: withEnd(result.memory, endedKey, endRecord(subject, 'done', target.wrapper, nowMs)) };
   }
 
   /**
@@ -853,7 +866,7 @@ export class WardenAutoMoveService {
   }
 
   /**
-   * The part of an APPROVED move that touches the ferret: its background jobs, the last look at the owner's hold, the move,
+   * The part of an APPROVED move (or one between two logins the owner marked allowed, `allowed`) that touches the ferret: its background jobs, the last look at the owner's hold, the move,
    * the ledger. A job the Warden may not stop is the reason the move is refused: the owner reads it in the answer.
    */
   private async carryOut(
@@ -863,6 +876,7 @@ export class WardenAutoMoveService {
     nowMs: number,
     target: FleetRuntimeView,
     because: string,
+    allowed?: AllowedMove,
   ): Promise<Considered> {
     const jobs = await this.ports.blockingJobs(subject.id);
     let stopped: readonly AgentJob[] = [];
@@ -930,11 +944,14 @@ export class WardenAutoMoveService {
     }
     const detail =
       `Moved it from ${subject.agent} to ${target.wrapper} because ${because}.` +
-      (stopped.length === 0 ? '' : ` Stopped its background jobs first: ${jobList(stopped)}.`);
+      (stopped.length === 0 ? '' : ` Stopped its background jobs first: ${jobList(stopped)}.`) +
+      (allowed === undefined ? '' : ` Logins ${allowed.from} and ${allowed.to} are both allowed for automatic moves.`);
+    const logins = allowed === undefined ? {} : { fromLogin: allowed.from, toLogin: allowed.to, bothAllowed: true };
     await this.ports.emit(subject.id, 'warden.auto_moved', {
       from: subject.agent,
       to: target.wrapper,
       trigger: subject.trigger,
+      ...logins,
       ...(stopped.length === 0 ? {} : { stopped: jobFacts(stopped) }),
     });
     this.ports.journal.record('fleet.warden_auto_moved', {
@@ -942,6 +959,7 @@ export class WardenAutoMoveService {
       from: subject.agent,
       to: target.wrapper,
       trigger: subject.trigger,
+      ...logins,
     });
     return { memory: recordMove(memory, subject.id, nowMs), action: { ...base, outcome: 'done', detail }, moved: true };
   }

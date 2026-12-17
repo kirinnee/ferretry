@@ -1,0 +1,54 @@
+# Automatic moves between allowed logins
+
+The Warden moves a ferret to another login when its own login hit a limit, passed its hard budget, or ended
+(`autoMove` in `warden.yaml`). **It moves the ferret by itself only between two logins the owner marked "allowed for
+automatic moves".** Any other pair is a proposal: one approval, "Move X to Y?", and the move is made when the owner
+approves it. The owner's words (17 Dec 2026): "Move by itself, but only between logins I mark as allowed."
+
+## The mark
+
+`allowAutoMove` in the login's own file, `config/logins/<id>.yaml`:
+
+```yaml
+harness: claude-code
+allowAutoMove: true # omitted or false: unmarked, the default
+```
+
+- **Owner-set.** Turning it on (absent or `false` → `true`) **loosens** what the Warden may do on its own, so it is
+  judged like every loosening ([config-files.md](config-files.md), rule 2): the owner's own edit takes effect at once; an
+  edit by a ferret, a job, a member or a hand edit on the disk is **held** until the owner confirms it, and the login
+  stays unmarked meanwhile. A **new** login file that carries the mark is held the same way.
+- **Turning it off applies at once**, for anyone, and asks nobody. Deleting the file removes the mark with it.
+- It is a plain key: edits change only that key and keep comments. In the app it is the **Allow automatic moves**
+  switch on the login's page (the Sign-ins tab), which goes through the same reviewed change as every other edit of a login
+  (`login.auto-move`), with the passkey step-up a login edit already asks off the machine. `fy config` writes it the same
+  way as any other key.
+
+## What the Warden does
+
+For a ferret on login **A** that it would move to login **B** (same harness and provider as before, ready, enough
+headroom, not the login that ran out — none of those rules changed):
+
+| A marked       | B marked | Result                                                                            |
+| -------------- | -------- | --------------------------------------------------------------------------------- |
+| yes            | yes      | the Warden moves it **by itself**, through the same checks an approved move makes |
+| any other pair |          | a proposal to the owner, exactly as before                                        |
+
+**Fail closed.** The Warden reads the mark from Logins' row for each login, and Logins publishes it only while that login's
+file is **in effect**. So these all read as unmarked, and the move is proposed: a file that does not check (the kernel keeps
+its last good version in effect, and that version's mark is never trusted), a loosening still **held** for the owner, a
+login Logins did not list, and a ferret whose own login is not a runtime on this machine. The list is never answered from a
+cache across a change of the mark.
+
+A move by itself still stops for everything an approved move stops for: something of the owner's open on the ferret, a
+background job the Warden may not stop, the hourly cap (`maxMovesPerHour`), a login that cannot take it now. Then the ferret
+stays where it is, the reason is recorded under Recent actions, and **no proposal is raised** for it (the owner already said
+the Warden may move it; what is in the way is not a question for them).
+
+An investigation's verdict that names a login (`MOVE`) is not a trigger and stays a proposal.
+
+## Where it is recorded
+
+Recent actions says, for each move: _"Moved it from claude-a-wrapper to claude-b-wrapper because … Logins claude-a and
+claude-b are both allowed for automatic moves."_ The ferret's journal event `warden.auto_moved` and the daemon's log line
+`fleet.warden_auto_moved` carry `fromLogin`, `toLogin` and `bothAllowed: true`.

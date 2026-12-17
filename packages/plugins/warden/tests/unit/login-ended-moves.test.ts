@@ -989,3 +989,66 @@ describe('the login-ended screen', () => {
     should(r.proposed).have.length(1);
   });
 });
+
+describe('login_ended moves between logins the owner allowed', () => {
+  const marked = (...ids: readonly string[]) =>
+    facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-4'), runtime('claude-2')],
+      credentials: [
+        login('claude-4-login', { ended: ENDED, ...(ids.includes('claude-4-login') ? { allowAutoMove: true } : {}) }),
+        login('claude-2-login', {
+          ...measured(20),
+          ...(ids.includes('claude-2-login') ? { allowAutoMove: true } : {}),
+        }),
+      ],
+      tools: [tool('claude', true)],
+    });
+
+  it('should MOVE a ferret off an ended login by itself when both logins are allowed, and not park it', async () => {
+    // Arrange
+    const r = rig(marked('claude-4-login', 'claude-2-login'), onDead(['f0']));
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+    // The next sweep reads it on its new login: nothing is parked, proposed or moved again.
+    await r.service.run({ fleet: [ferret('f0', 'claude-2-wrapper')], config: config(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(r.moves).deepEqual([{ sessionId: 'f0', agent: 'claude-2-wrapper' }]);
+    should(r.proposed).deepEqual([]);
+    should(r.notices).deepEqual([]);
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['done']);
+    should(Object.values(ends(r)).map(end => end.to)).deepEqual(['claude-2-wrapper']);
+  });
+
+  it('should PROPOSE it and park it when the ended login, or the one it would go to, is not allowed', async () => {
+    for (const ids of [['claude-4-login'], ['claude-2-login'], []]) {
+      // Arrange
+      const r = rig(marked(...ids), onDead(['f0']));
+
+      // Act
+      await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+      // Assert
+      should(r.moves).deepEqual([]);
+      should(r.proposed).have.length(1);
+      should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
+    }
+  });
+
+  it('should park a ferret, and move nothing, when both logins are allowed but something of the owner’s is open on it', async () => {
+    // Arrange
+    const r = rig(marked('claude-4-login', 'claude-2-login'), onDead(['f0']), {
+      ownerHold: async () => 'it has an input card open',
+    });
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.moves).deepEqual([]);
+    should(r.proposed).deepEqual([]);
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
+  });
+});
