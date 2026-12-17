@@ -195,4 +195,19 @@ export const LOOPS_SCHEMA: readonly string[] = [
      created_at INTEGER NOT NULL)`,
   'CREATE UNIQUE INDEX round_outbox_key ON round_outbox (task, generation, round, visit, kind)',
   'CREATE INDEX round_outbox_pending ON round_outbox (seq) WHERE done = 0',
+  // E10 fix 4 (appended): VISIT BINDING AND THE NEEDS LEDGER. A finding and a verdict store the VISIT of the round they were
+  // recorded on (a head visited twice is two visits), and a verdict counts only for its own visit. A need (a finding that blocks)
+  // is open from the moment it is recorded until a LATER visit's verdict addresses it: `need_closures` is the only thing that
+  // closes one, keyed by finding id.
+  'ALTER TABLE findings ADD COLUMN visit INTEGER NOT NULL DEFAULT 1',
+  'ALTER TABLE verdicts ADD COLUMN visit INTEGER NOT NULL DEFAULT 1',
+  `CREATE TABLE need_closures (
+     task TEXT NOT NULL,
+     finding_id TEXT NOT NULL,
+     round INTEGER NOT NULL,
+     visit INTEGER NOT NULL,
+     reviewer TEXT NOT NULL,
+     sha TEXT NOT NULL,
+     outcome TEXT NOT NULL CHECK (outcome IN ('resolved','not-reproduced')),
+     PRIMARY KEY (task, finding_id)) WITHOUT ROWID`,
 ];

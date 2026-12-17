@@ -256,9 +256,13 @@ export interface SpecListItem {
   readonly top: boolean;
 }
 
-/** A section read as a list: its items, and every non-blank line outside a code fence that is neither an item nor a detail of one. */
+/**
+ * A section read as a list: its items, the INDENTED lines that continue an item (`details`: kept, never skipped, so a caller can
+ * refuse one that hides a goal or a command), and every non-blank line outside a code fence that is neither an item nor a detail.
+ */
 export interface SpecList {
   readonly items: readonly SpecListItem[];
+  readonly details: readonly string[];
   readonly prose: readonly string[];
 }
 
@@ -278,7 +282,7 @@ const indentOf = (line: string): number =>
  * runner's `Done when` goals and `Built check` commands both do), or `undefined` when the heading is not there. An item
  * starts with `-`, `*`, `+` or `1.`/`1)`. The TOP level is the smallest indent among the section's items, so a list
  * indented as a whole still has its items at the top; a deeper item is a detail of the item above it, as is an indented
- * line that continues one. A non-blank line that is neither is prose, returned in `prose` so the caller can refuse it
+ * line that continues one (returned in `details`). A non-blank line that is neither is prose, returned in `prose` so the caller can refuse it
  * rather than lose it. Text inside a code fence is example, never an item and never prose.
  */
 export const specSectionList = (markdown: string, name: string): SpecList | undefined => {
@@ -287,6 +291,7 @@ export const specSectionList = (markdown: string, name: string): SpecList | unde
   const words = lines.filter(line => !line.fenced && line.text.trim() !== '').map(line => line.text);
   const top = Math.min(...words.flatMap(line => (LIST_ITEM.test(line) ? [indentOf(line)] : [])));
   const items: SpecListItem[] = [];
+  const details: string[] = [];
   const prose: string[] = [];
   let inItem = false;
   for (const line of words) {
@@ -294,11 +299,11 @@ export const specSectionList = (markdown: string, name: string): SpecList | unde
     if (item !== null) {
       inItem = true;
       items.push({ text: item[3] ?? '', top: indentOf(line) === top });
-    } else if (inItem && indentOf(line) > top) continue;
+    } else if (inItem && indentOf(line) > top) details.push(line.trim());
     else {
       inItem = false;
       prose.push(line.trim());
     }
   }
-  return { items, prose };
+  return { items, details, prose };
 };

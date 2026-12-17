@@ -67,7 +67,7 @@ describe('one round, end to end', () => {
     expect((await r.rounds.roles('F12', 2))[0]?.role).toBe('fixer');
   });
 
-  test('round two passes after the fix, and the judge reads only the new head', async () => {
+  test('round two passes after the fix: its reviewer addresses the need by id, and the judge reads only the new head', async () => {
     const r = await rig();
     const first = await toReviewing(r);
     await review(r, first, 1, HEAD_A, 'blocked', [NEED]);
@@ -79,7 +79,7 @@ describe('one round, end to end', () => {
     r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_B, status: 'pass' }] };
     await r.ticks(2);
     const second = r.fakes.ferretOf(2, 'reviewer-0');
-    await review(r, second, 2, HEAD_B, 'ready');
+    await review(r, second, 2, HEAD_B, 'ready', [], [{ finding: 'fnd-1', outcome: 'resolved' }]);
     await r.ticks(2);
     expect((await r.run())?.state).toBe('passed');
     expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_B }]);

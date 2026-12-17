@@ -95,7 +95,8 @@ export async function runCheckpoint(input: {
   readonly folder: string;
   readonly head: string;
   readonly commands: RoundCommands;
-  readonly nowMs: number;
+  /** The clock, read AFTER the commands ran: the checkpoint is stamped when the move was decided, so commands never eat a reviewer's time. */
+  readonly nowMs: () => number;
   /** Which checkpoint of the round this is (1 for the first). */
   readonly visit: number;
   /** The wall clock one command may have; never more than {@link ROUND_TIMES.commandMs}. */
@@ -135,7 +136,7 @@ export async function runCheckpoint(input: {
   }
   return fitCheckpoint({
     head: input.head,
-    at: input.nowMs,
+    at: input.nowMs(),
     visit: input.visit,
     commands: done,
     openIssues: [...input.openIssues],

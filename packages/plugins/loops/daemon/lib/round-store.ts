@@ -31,6 +31,8 @@ import {
   RulingSchema,
   RulingWordsSchema,
   type VerdictRow,
+  type Address,
+  type VerdictAt,
 } from '../../contract/index.ts';
 import { type RulingRequest, buildRuling } from './ruling.ts';
 import { type LoopsStore, LoopsStoreError, type WriteRefusal, unwrap } from './store.ts';
@@ -183,11 +185,12 @@ export const findingsPayload = (task: string, sha: string, findings: readonly Fi
   findings,
 });
 /** What a verdict request IS, for its digest. */
-export const verdictPayload = (task: string, verdict: VerdictRow) => ({
+export const verdictPayload = (task: string, verdict: VerdictRow, addresses: readonly Address[] = []) => ({
   op: 'verdict',
   task,
   sha: verdict.sha,
   verdict: verdict.verdict,
+  ...(addresses.length === 0 ? {} : { addresses }),
 });
 
 /**
@@ -563,6 +566,8 @@ export class RoundStore {
     const room = `(SELECT count(*) FROM findings WHERE task = ? AND round = ?) < ?`;
     const reviewing = `EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND state = 'reviewing' AND head_sha = ?
                                  AND n = (SELECT max(n) FROM rounds WHERE task = ?))`;
+    // The VISIT the round is on when the finding lands: a finding is about a visit of the round, as well as a commit.
+    const visitOf = `(SELECT visit FROM rounds WHERE task = ? AND n = ?)`;
     const statements: Statement[] = input.findings.flatMap((finding): Statement[] => {
       const { issue, ...words } = finding;
       const json = JSON.stringify(words);
@@ -571,10 +576,10 @@ export class RoundStore {
       if (issue !== undefined)
         return [
           {
-            sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json, sha)
-                    SELECT ?, ?, id, ?, ?, ?, ?, ?
+            sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json, sha, visit)
+                    SELECT ?, ?, id, ?, ?, ?, ?, ?, ${visitOf}
                       FROM issues WHERE id = ? AND task = ? AND ${room} AND ${reviewing}`,
-            params: [task, round, ...common, issue, task, ...guard],
+            params: [task, round, ...common, task, round, issue, task, ...guard],
             expectChanges: 1,
           },
         ];
@@ -585,11 +590,11 @@ export class RoundStore {
           expectChanges: 1,
         },
         {
-          sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json, sha)
-                  SELECT ?, ?, id, ?, ?, ?, ?, ?
+          sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json, sha, visit)
+                  SELECT ?, ?, id, ?, ?, ?, ?, ?, ${visitOf}
                     FROM issues WHERE seq = (SELECT max(seq) FROM issues)
                     AND ${room} AND ${reviewing}`,
-          params: [task, round, ...common, ...guard],
+          params: [task, round, ...common, task, round, ...guard],
           expectChanges: 1,
         },
       ];
@@ -708,28 +713,52 @@ export class RoundStore {
    */
   async recordVerdict(
     stamp: { readonly caller: string; readonly requestId: string },
-    input: { readonly task: string; readonly round: number; readonly verdict: VerdictRow },
+    input: {
+      readonly task: string;
+      readonly round: number;
+      readonly verdict: VerdictRow;
+      /** The open needs this verdict addresses (each closes the need, and the same issue's earlier needs, for good). */
+      readonly addresses?: readonly Address[];
+    },
   ): Promise<Result<Landed, WriteRefusal>> {
     const { task, round, verdict } = input;
+    const addresses = input.addresses ?? [];
     return await this.landed(
       await this.store.write(
         {
           caller: stamp.caller,
           requestId: stamp.requestId,
-          payload: verdictPayload(task, verdict),
+          payload: verdictPayload(task, verdict, addresses),
           result: JSON.stringify({ task, round }),
         },
         [
+          // A verdict is bound to the VISIT it is given on. The same commit visited again (A, B, A) is a new visit, so the
+          // reviewer speaks again: its word (whichever it is) replaces the old visit's. On the SAME visit another word is final.
           {
-            sql: `INSERT INTO verdicts (task, round, reviewer, sha, verdict)
-                    SELECT ?, ?, ?, ?, ? FROM rounds
+            sql: `INSERT INTO verdicts (task, round, reviewer, sha, verdict, visit)
+                    SELECT ?, ?, ?, ?, ?, visit FROM rounds
                       WHERE task = ? AND n = ? AND state = 'reviewing' AND head_sha = ?
                         AND n = (SELECT max(n) FROM rounds WHERE task = ?)
-                    ON CONFLICT (task, round, reviewer, sha) DO UPDATE SET verdict = excluded.verdict
-                      WHERE verdicts.verdict = excluded.verdict`,
+                    ON CONFLICT (task, round, reviewer, sha) DO UPDATE SET verdict = excluded.verdict, visit = excluded.visit
+                      WHERE verdicts.visit < excluded.visit OR verdicts.verdict = excluded.verdict`,
             params: [task, round, verdict.reviewer, verdict.sha, verdict.verdict, task, round, verdict.sha, task],
             expectChanges: 1,
           },
+          // Each need addressed is closed, with the earlier needs of the same issue (one problem, one resolution): only needs
+          // recorded on an EARLIER visit than this verdict's. Nothing else closes a need.
+          ...addresses.map(
+            (address): Statement => ({
+              sql: `INSERT INTO need_closures (task, finding_id, round, visit, reviewer, sha, outcome)
+                      SELECT f.task, f.id, v.round, v.visit, v.reviewer, v.sha, ?
+                        FROM findings f
+                        JOIN verdicts v ON v.task = f.task AND v.round = ? AND v.reviewer = ? AND v.sha = ?
+                       WHERE f.task = ?
+                         AND f.issue = (SELECT issue FROM findings WHERE id = ? AND task = ?)
+                         AND (f.round < v.round OR (f.round = v.round AND f.visit < v.visit))
+                      ON CONFLICT (task, finding_id) DO NOTHING`,
+              params: [address.outcome, round, verdict.reviewer, verdict.sha, task, address.finding, task],
+            }),
+          ),
         ],
         { entity: 'round', id: task },
       ),
@@ -737,28 +766,58 @@ export class RoundStore {
   }
 
   /** The word a reviewer gave on a commit in a round, if any. */
-  async verdictOf(task: string, round: number, reviewer: string, sha: string): Promise<VerdictRow | undefined> {
+  async verdictOf(task: string, round: number, reviewer: string, sha: string): Promise<VerdictAt | undefined> {
     return unwrap(
-      await this.db.read<VerdictRow>(
-        'SELECT reviewer, sha, verdict FROM verdicts WHERE task = ? AND round = ? AND reviewer = ? AND sha = ? LIMIT 1',
+      await this.db.read<VerdictAt>(
+        'SELECT reviewer, sha, verdict, visit FROM verdicts WHERE task = ? AND round = ? AND reviewer = ? AND sha = ? LIMIT 1',
         [task, round, reviewer, sha],
       ),
     )[0];
   }
 
-  /** Every verdict of a round, by reviewer then commit. */
-  async verdicts(task: string, round: number): Promise<readonly VerdictRow[]> {
-    return await drain<VerdictRow, VerdictRow>(
+  /** Every verdict of a round, by reviewer then commit, each with the visit it was given on. */
+  async verdicts(task: string, round: number): Promise<readonly VerdictAt[]> {
+    return await drain<VerdictAt, VerdictAt>(
       async after =>
         unwrap(
-          await this.db.page<VerdictRow>(
-            `SELECT reviewer, sha, verdict FROM verdicts
+          await this.db.page<VerdictAt>(
+            `SELECT reviewer, sha, verdict, visit FROM verdicts
                WHERE task = ? AND round = ? AND (reviewer, sha) > (?, ?) ORDER BY reviewer, sha LIMIT ?`,
             [task, round, after?.reviewer ?? '', after?.sha ?? '', SMALL_PAGE],
           ),
         ),
       row => row,
     );
+  }
+
+  // ── the needs ledger ────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** The ids of every finding of the task that a verdict has addressed (closed for good): the only thing that closes a need. */
+  async closedNeeds(task: string): Promise<ReadonlySet<string>> {
+    const rows = await drain<{ readonly id: string }, string>(
+      async after =>
+        unwrap(
+          await this.db.page<{ readonly id: string }>(
+            `SELECT finding_id AS id FROM need_closures WHERE task = ? AND finding_id > ? ORDER BY finding_id LIMIT ?`,
+            [task, after ?? '', SMALL_PAGE],
+          ),
+        ),
+      row => row.id,
+    );
+    return new Set(rows.map(row => row.id));
+  }
+
+  /** Where a finding was recorded: its round and the visit of that round. `undefined` when it is not this task's. */
+  async findingPlace(
+    task: string,
+    id: string,
+  ): Promise<{ readonly round: number; readonly visit: number } | undefined> {
+    return unwrap(
+      await this.db.read<{ readonly round: number; readonly visit: number }>(
+        'SELECT round, visit FROM findings WHERE id = ? AND task = ? LIMIT 1',
+        [id, task],
+      ),
+    )[0];
   }
 
   // ── rulings ─────────────────────────────────────────────────────────────────────────────────────────────────────

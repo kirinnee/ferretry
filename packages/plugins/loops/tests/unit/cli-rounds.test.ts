@@ -246,6 +246,29 @@ describe('fy round verdict', () => {
     expect(r.out[0]).toContain(`ready on ${HEAD} recorded for F12 round 2`);
   });
 
+  test('--resolved and --not-reproduced name the needs the verdict addresses, by finding id', async () => {
+    const r = rig(answer);
+    expect(
+      await r.run('round verdict', ['F12'], {
+        ready: true,
+        sha: HEAD,
+        resolved: ['fnd-1,fnd-2', ' fnd-3 ,'],
+        'not-reproduced': 'fnd-4',
+      }),
+    ).toBe(0);
+    expect(r.sent[0]?.init.body).toEqual({
+      verdict: 'ready',
+      sha: HEAD,
+      addresses: [
+        { finding: 'fnd-1', outcome: 'resolved' },
+        { finding: 'fnd-2', outcome: 'resolved' },
+        { finding: 'fnd-3', outcome: 'resolved' },
+        { finding: 'fnd-4', outcome: 'not-reproduced' },
+      ],
+    });
+    expect(await r.run('round verdict', ['F12'], { ready: true, sha: HEAD, resolved: true })).toBe(2);
+  });
+
   test.each([
     ['neither', { sha: HEAD }],
     ['both', { ready: true, blocked: true, sha: HEAD }],
@@ -276,7 +299,7 @@ describe('fy round show', () => {
       checkpoint: null,
       roles: [{ role: 'reviewer', ferret: 'fy-helper', lead: 'fy-lead', startedAt: 1 }],
       findings: [FINDING],
-      verdicts: [{ reviewer: 'fy-helper', sha: HEAD, verdict: 'blocked' }],
+      verdicts: [{ reviewer: 'fy-helper', sha: HEAD, verdict: 'blocked', visit: 1 }],
     },
   };
 

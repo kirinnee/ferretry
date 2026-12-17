@@ -81,10 +81,26 @@ export const FindingsRequestSchema = z.strictObject({
 });
 export type FindingsRequest = z.infer<typeof FindingsRequestSchema>;
 
+/** The id of a finding the engine minted (`fnd-12`): the only way a need is named when it is addressed. */
+export const FindingIdSchema = z.string().regex(/^fnd-[1-9][0-9]{0,11}$/u);
+
+/**
+ * How a reviewer ADDRESSES an open need on a later visit: it is `resolved` (fixed on the commit it reviewed) or `not-reproduced`
+ * (it does not reproduce on that commit). Only this closes a need: a verdict, a push, a round boundary or a new reviewer does not.
+ */
+export const NEED_OUTCOMES = ['resolved', 'not-reproduced'] as const;
+export const NeedOutcomeSchema = z.enum(NEED_OUTCOMES);
+export type NeedOutcome = z.infer<typeof NeedOutcomeSchema>;
+export const MAX_ADDRESSES = 200;
+export const AddressSchema = z.strictObject({ finding: FindingIdSchema, outcome: NeedOutcomeSchema });
+export type Address = z.infer<typeof AddressSchema>;
+
 /** A reviewer's verdict about ONE commit: the one it reviewed, which must still be the head when it is sent. */
 export const VerdictRequestSchema = z.strictObject({
   verdict: z.enum(['ready', 'blocked']),
   sha: ShaSchema,
+  /** The open needs this reviewer addresses on this visit, each by its finding id. */
+  addresses: z.array(AddressSchema).max(MAX_ADDRESSES).optional(),
 });
 export type VerdictRequest = z.infer<typeof VerdictRequestSchema>;
 
@@ -124,6 +140,10 @@ export const VerdictRowSchema = z.strictObject({
 });
 export type VerdictRow = z.infer<typeof VerdictRowSchema>;
 
+/** A verdict as stored: it counts for the VISIT of the round it was given on, and for no other. */
+export const VerdictAtSchema = VerdictRowSchema.extend({ visit: z.number().int().min(0) });
+export type VerdictAt = z.infer<typeof VerdictAtSchema>;
+
 export const RoundRowSchema = z.strictObject({
   n: z.number().int().min(1),
   headSha: ShaSchema.nullable(),
@@ -136,7 +156,7 @@ export const RoundRowSchema = z.strictObject({
   checkpoint: z.unknown().nullable(),
   roles: z.array(RoundRoleRowSchema),
   findings: z.array(FindingSchema),
-  verdicts: z.array(VerdictRowSchema),
+  verdicts: z.array(VerdictAtSchema),
 });
 export type RoundRow = z.infer<typeof RoundRowSchema>;
 

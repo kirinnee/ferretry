@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { type Finding, readMakeSpec } from '../../contract/index.ts';
+import { type Finding, type Ruling, readMakeSpec } from '../../contract/index.ts';
 import {
   type CheckResult,
   dampenRounds,
   gatherChecks,
   goalProofs,
+  type JudgementInput,
   judgeRound,
   latestPerName,
+  needsLedger,
+  type RoundFindings,
   performanceOf,
   reviewPlanOf,
   unsettledChecks,
@@ -28,6 +31,23 @@ const finding = (over: Partial<Finding> = {}): Finding => ({
   outsideDiff: false,
   ...over,
 });
+
+/** The judge over the rounds' findings, through the needs ledger it reads (`closed`: the finding ids a later visit addressed). */
+const judgeOf = (
+  input: Omit<JudgementInput, 'ledger' | 'missedRounds'> & {
+    readonly rounds: readonly RoundFindings[];
+    readonly rulings?: readonly Ruling[];
+    readonly rankedParams?: readonly string[] | undefined;
+    readonly closed?: ReadonlySet<string>;
+  },
+) => {
+  const { rounds, rulings = [], rankedParams, closed = new Set<string>(), ...rest } = input;
+  return judgeRound({
+    ...rest,
+    ledger: needsLedger({ rounds, rulings, rankedParams, closed }),
+    missedRounds: rounds.filter(round => round.missed).length,
+  });
+};
 
 const pass = (name: string, sha = HEAD_A): CheckResult => ({ name, sha, status: 'pass' });
 const READY = {
@@ -210,7 +230,7 @@ describe('CI names are carried exactly (finding 11)', () => {
     const verdict = read([ci('lint', 'pass'), ci('lint ', 'fail')]);
     if (verdict.kind !== 'ready') throw new Error('ready expected');
     expect(verdict.checks.map(c => c.name)).toEqual(['local:bun test packages/x', 'ci:lint', 'ci:lint ']);
-    const judged = judgeRound({
+    const judged = judgeOf({
       head: HEAD_A,
       spec,
       checks: verdict,
@@ -248,7 +268,7 @@ describe('CI names are carried exactly (finding 11)', () => {
       ...READY,
       checks: [...READY.checks, { name: 'ci:lint', sha: HEAD_A, status: 'fail' }, pass('ci:lint')],
     };
-    const judged = judgeRound({
+    const judged = judgeOf({
       head: HEAD_A,
       spec,
       checks: doubled,
@@ -279,18 +299,18 @@ describe('the judgement', () => {
   const ready = { reviewer: 'fy-r1', sha: HEAD_A, verdict: 'ready' as const };
 
   test('a clean round with a ready verdict on the head passes', () => {
-    const judged = judgeRound({ ...base, rounds: [{ n: 1, findings: [], missed: false }], verdicts: [ready] });
+    const judged = judgeOf({ ...base, rounds: [{ n: 1, findings: [], missed: false }], verdicts: [ready] });
     expect(judged.outcome).toEqual({ outcome: 'pass' });
   });
 
   test('a lone need blocks even when the only reviewer said ready', () => {
-    const judged = judgeRound({ ...base, rounds: [{ n: 1, findings: [finding()], missed: false }], verdicts: [ready] });
+    const judged = judgeOf({ ...base, rounds: [{ n: 1, findings: [finding()], missed: false }], verdicts: [ready] });
     expect(judged.outcome.outcome).toBe('another-round');
     expect(judged.needs.length).toBe(1);
   });
 
   test('a verdict on an older commit is void: a push after the verdict does not pass', () => {
-    const judged = judgeRound({
+    const judged = judgeOf({
       ...base,
       rounds: [{ n: 1, findings: [], missed: false }],
       verdicts: [{ ...ready, sha: HEAD_B }],
@@ -304,26 +324,26 @@ describe('the judgement', () => {
       findings: n === 4 ? [finding({ id: 'fnd-4', issue: 'iss-9' })] : [],
       missed: false,
     }));
-    const judged = judgeRound({ ...base, rounds, verdicts: [ready] });
+    const judged = judgeOf({ ...base, rounds, verdicts: [ready] });
     expect(judged.outcome.outcome).toBe('another-round');
     expect(judged.needs.map(need => need.issue)).toEqual(['iss-9']);
   });
 
   test('the same need open three rounds running trips the breaker, and a red required check blocks a pass', () => {
     const same = [1, 2, 3].map(n => ({ n, findings: [finding({ id: `fnd-${String(n)}` })], missed: false }));
-    expect(judgeRound({ ...base, rounds: same, verdicts: [ready] }).outcome.outcome).toBe('stop');
+    expect(judgeOf({ ...base, rounds: same, verdicts: [ready] }).outcome.outcome).toBe('stop');
     const red = {
       ...READY,
       checks: [pass('local:bun test packages/x'), { name: 'lint', sha: HEAD_A, status: 'fail' as const }],
     };
     expect(
-      judgeRound({ ...base, checks: red, rounds: [{ n: 1, findings: [], missed: false }], verdicts: [ready] }).outcome
+      judgeOf({ ...base, checks: red, rounds: [{ n: 1, findings: [], missed: false }], verdicts: [ready] }).outcome
         .outcome,
     ).toBe('another-round');
   });
 
   test('a passed deadline stops even a clean round, and a missed round does not count against the cap', () => {
-    const late = judgeRound({
+    const late = judgeOf({
       ...base,
       deadlineMs: 0,
       nowMs: 5,
@@ -333,8 +353,72 @@ describe('the judgement', () => {
     expect(late.outcome.outcome).toBe('stop');
     const rounds = [1, 2, 3, 4, 5].map(n => ({ n, findings: [], missed: n < 5 && n !== 1 }));
     // four missed rounds trip `missed-rounds` but never `round-cap`
-    const trip = judgeRound({ ...base, rounds, verdicts: [ready] });
+    const trip = judgeOf({ ...base, rounds, verdicts: [ready] });
     expect(trip.trip?.reasons).toContain('missed-rounds');
     expect(trip.trip?.reasons).not.toContain('round-cap');
+  });
+});
+
+describe('the needs ledger', () => {
+  const none = new Set<string>();
+  const ledger = (
+    rounds: readonly RoundFindings[],
+    closed: ReadonlySet<string> = none,
+    rulings: readonly Ruling[] = [],
+  ) => needsLedger({ rounds, rulings, rankedParams: undefined, closed });
+
+  test('a need is open whatever round, head or visit raised it, until a verdict addressed it', () => {
+    const rounds = [
+      { n: 1, findings: [finding({ id: 'fnd-1', issue: 'iss-1' })], missed: false },
+      { n: 2, findings: [finding({ id: 'fnd-2', issue: 'iss-2', text: 'another' })], missed: false },
+      { n: 3, findings: [], missed: false },
+    ];
+    expect(ledger(rounds).open.map(need => need.id)).toEqual(['fnd-1', 'fnd-2']);
+    expect(ledger(rounds, new Set(['fnd-1'])).open.map(need => need.id)).toEqual(['fnd-2']);
+    expect(ledger(rounds, new Set(['fnd-1', 'fnd-2'])).open).toEqual([]);
+  });
+
+  test('a note is never in the ledger, and a missed round’s needs still are', () => {
+    const note = finding({ id: 'fnd-5', issue: 'iss-5', evidence: [{ kind: 'code-reading', detail: 'looks off' }] });
+    const rounds = [
+      { n: 1, findings: [finding(), note], missed: true },
+      { n: 2, findings: [], missed: false },
+    ];
+    expect(ledger(rounds).open.map(need => need.id)).toEqual(['fnd-1']);
+  });
+
+  test('the judge and the breaker read it: the last round’s needs ARE the ledger, an earlier round keeps its own', () => {
+    const rounds = [
+      { n: 1, findings: [finding({ id: 'fnd-1', issue: 'iss-1' })], missed: false },
+      { n: 2, findings: [], missed: false },
+    ];
+    const read = ledger(rounds);
+    expect(read.rounds.map(round => round.needs.map(need => need.id))).toEqual([['fnd-1'], ['fnd-1']]);
+    expect(ledger([]).rounds).toEqual([]);
+    expect(ledger([]).open).toEqual([]);
+  });
+
+  test('a ruling made in the round of a need, or after it, holds it; a need raised after the ruling is the dampener’s', () => {
+    const ruling = {
+      finding: finding(),
+      round: 2,
+      ruledBy: 'fy-lead',
+      reason: 'fine',
+      evidenceSeen: finding().evidence,
+    };
+    const rounds = [
+      { n: 1, findings: [finding({ id: 'fnd-1' })], missed: false },
+      { n: 2, findings: [finding({ id: 'fnd-2' })], missed: false },
+      { n: 3, findings: [finding({ id: 'fnd-3', evidence: [{ kind: 'input', detail: 'new proof' }] })], missed: false },
+    ];
+    // rounds 1 and 2 are held by the ruling of round 2; round 3 brought new proof, so it is open again
+    expect(ledger(rounds, none, [ruling]).open.map(need => need.id)).toEqual(['fnd-3']);
+  });
+
+  test('two reviewers’ copies of one problem are one need', () => {
+    const rounds = [
+      { n: 1, findings: [finding({ id: 'fnd-1' }), finding({ id: 'fnd-2', reviewer: 'fy-r2' })], missed: false },
+    ];
+    expect(ledger(rounds).open.map(need => need.id)).toEqual(['fnd-1']);
   });
 });

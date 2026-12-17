@@ -383,6 +383,14 @@ export default definePlugin({
             help: 'the full commit you reviewed (the head shown by round show)',
             required: true,
           },
+          {
+            flag: '--resolved <ids>',
+            help: 'open needs (finding ids, comma separated) that are fixed on this commit: this closes them',
+          },
+          {
+            flag: '--not-reproduced <ids>',
+            help: 'open needs (finding ids, comma separated) that do not reproduce on this commit: this closes them',
+          },
         ],
       }),
     ],

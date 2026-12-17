@@ -214,3 +214,74 @@ describe('Built check reads the same list (R1: G10)', () => {
     expect(prose.error[0]).toContain('then also lint');
   });
 });
+
+describe('ONE TOTAL RULE over every line of Done when and Built check (r4 O2-2)', () => {
+  const GOALS = '- G1: a\n- G2: b';
+  const BUILT = '- run: bun test packages/x (proves G1)\n- check: lint (proves G2)';
+  const refused = (done: string, built = BUILT): string => {
+    const read = readMakeSpec(spec(done, built));
+    if (read.ok) throw new Error('expected a refusal');
+    return read.error.join(' | ');
+  };
+
+  test('Q2a: a goal written as an unmarked continuation line under G2 is refused, not dropped', () => {
+    const said = refused('- G1: a\n- G2: b\n  G3: an old record still opens');
+    expect(said).toContain('G3 is indented under another item in `Done when`: put it at the top level');
+    expect(said).toContain('an old record still opens');
+  });
+
+  test('Q2b: a command written as an unmarked continuation line is refused, so lint is never silently unrun', () => {
+    const said = refused(
+      GOALS,
+      '- run: bun test packages/x (proves G1)\n  run: bun run lint (proves G1)\n- check: lint (proves G2)',
+    );
+    expect(said).toContain('a command is indented under another item in `Built check`');
+    expect(said).toContain('bun run lint');
+  });
+
+  test('Q2c: an indented task-list goal is refused', () => {
+    expect(refused('- G1: a\n- G2: b\n  - [ ] G3: c')).toContain('G3 is indented under another item');
+    expect(refused('- G1: a\n- G2: b\n  - [x] G3: c')).toContain('G3 is indented under another item');
+  });
+
+  test('Q2d: an indented command in backticks is refused', () => {
+    expect(
+      refused(GOALS, '- run: bun test packages/x (proves G1)\n  - `run: bun run lint`\n- check: lint (proves G2)'),
+    ).toContain('a command is indented under another item');
+  });
+
+  test('the rule is total: numbering, emphasis, quotes, ticks and case never hide a criterion', () => {
+    for (const hidden of [
+      '1. G3: c',
+      '**G3**: c',
+      '_G3_: c',
+      '> G3: c',
+      '`G3: c`',
+      'g3: c',
+      '- [ ] **`G3: c`**',
+      '2) [x] G3: c',
+    ]) {
+      expect(refused(`${GOALS}\n  ${hidden}`).toUpperCase()).toContain('G3 IS INDENTED UNDER ANOTHER ITEM');
+      expect(refused(`${GOALS}\n  - ${hidden}`).toUpperCase()).toContain('G3 IS INDENTED UNDER ANOTHER ITEM');
+    }
+    for (const hidden of ['run: bun run lint', '- [ ] run: x', '`check: lint`', '**run**: x', 'Run: x', '> check: y']) {
+      expect(refused(GOALS, `${BUILT}\n  ${hidden}`)).toContain('a command is indented under another item');
+    }
+  });
+
+  test('a command in Done when and a goal in Built check are misplaced too: both sections get the one rule', () => {
+    expect(refused('- G1: a\n- G2: b\n  run: x')).toContain('a command is indented under another item in `Done when`');
+    expect(refused(GOALS, `${BUILT}\n  G3: c`)).toContain('G3 is indented under another item in `Built check`');
+  });
+
+  test('ordinary details and continuations are still just details', () => {
+    const read = readMakeSpec(
+      spec(
+        '- G1: a\n  more words about a\n  - the empty name\n    - [ ] a sub-step\n- G2: b\n  Gandalf is not a goal',
+        '- run: bun test packages/x (proves G1)\n  runs the suite\n  - a note\n- check: lint (proves G2)',
+      ),
+    );
+    expect(read.ok).toBe(true);
+    if (read.ok) expect(read.value.goals.map(goal => goal.id)).toEqual(['G1', 'G2']);
+  });
+});

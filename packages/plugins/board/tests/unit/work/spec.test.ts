@@ -235,7 +235,7 @@ describe('specSectionList', () => {
 
   test('a missing heading is undefined and an empty one has no items and no prose', () => {
     expect(specSectionList('## Goal\nx', 'Done when')).toBeUndefined();
-    expect(list('<!-- hint -->')).toEqual({ items: [], prose: [] });
+    expect(list('<!-- hint -->')).toEqual({ items: [], details: [], prose: [] });
   });
 
   test('every bullet and number style is an item; the smallest indent is the top level', () => {
@@ -251,6 +251,7 @@ describe('specSectionList', () => {
   test('a detail line continues the item above; any other line is prose', () => {
     expect(list('- a\n  more of a\nloose\n  after loose\n-x\n---')).toEqual({
       items: [{ text: 'a', top: true }],
+      details: ['more of a'],
       prose: ['loose', 'after loose', '-x', '---'],
     });
   });
@@ -258,6 +259,7 @@ describe('specSectionList', () => {
   test('a code fence holds example text: neither items nor prose, and its delimiters are skipped', () => {
     expect(list('- a\n```md\n- b\nprose\n```\n~~~\n+ c\n~~~')).toEqual({
       items: [{ text: 'a', top: true }],
+      details: [],
       prose: [],
     });
   });

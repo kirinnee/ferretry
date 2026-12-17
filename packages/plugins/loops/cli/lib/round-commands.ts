@@ -76,6 +76,17 @@ const evidenceOf = (pair: string): { kind: string; detail: string } | undefined 
     : { kind, detail: pair.slice(at + 1) };
 };
 
+/** The needs a verdict addresses: each flag's words are finding ids, comma separated, each closed with the outcome the flag names. */
+const idsOf = (
+  words: readonly string[],
+  outcome: 'resolved' | 'not-reproduced',
+): readonly { finding: string; outcome: 'resolved' | 'not-reproduced' }[] =>
+  words
+    .flatMap(word => word.split(','))
+    .map(id => id.trim())
+    .filter(id => id !== '')
+    .map(finding => ({ finding, outcome }));
+
 /** Every flag that names a finding's field: none may ride beside `--json`, which holds the whole finding. */
 const FINDING_FLAGS = ['issue', 'outside-diff', 'lens', 'severity', 'text', 'evidence', 'at', 'reach'] as const;
 
@@ -232,10 +243,18 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       if (has(invocation, 'ready') === has(invocation, 'blocked')) return usage('choose --ready or --blocked');
       const sha = textOf(invocation, 'sha');
       if (sha === undefined) return usage('--sha is required: the full commit you reviewed');
+      const addresses = [
+        ...idsOf(listOf(invocation, 'resolved'), 'resolved'),
+        ...idsOf(listOf(invocation, 'not-reproduced'), 'not-reproduced'),
+      ];
       const answer = VerdictAnswerSchema.parse(
         await client.call('POST /v1/rounds/:task/verdict', {
           params: { task },
-          body: { verdict: has(invocation, 'ready') ? 'ready' : 'blocked', sha },
+          body: {
+            verdict: has(invocation, 'ready') ? 'ready' : 'blocked',
+            sha,
+            ...(addresses.length === 0 ? {} : { addresses }),
+          },
           headers: headers(),
         }),
       );

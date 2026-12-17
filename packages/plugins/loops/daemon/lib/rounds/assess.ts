@@ -27,6 +27,7 @@ import {
   checkName,
   dampen,
   evaluateBreaker,
+  sameNeed,
   judge,
   JudgeInputSchema,
   reviewPlan,
@@ -197,18 +198,65 @@ export const dampenRounds = (
   return out;
 };
 
+// ── the needs ledger ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * THE NEEDS LEDGER: the run's open needs, read by the judge and handed to every fixer and reviewer; nobody re-derives them.
+ *
+ * A need is OPEN from the moment it is recorded until a LATER visit's verdict addresses it (`closed`: the finding ids the store
+ * keeps in `need_closures`). Nothing else closes one: not a head move, not a round boundary, not a re-staff, not which commit
+ * a finding was raised on. The only other holder is a lead's RULING, which locks a dispute (a ruling made in a round or after it
+ * holds the needs that round and the earlier ones raised; later rounds are the dampener's, which lets a re-raise with new proof
+ * through). A missed round's needs are the ledger's too: a reviewer who spoke before it stopped did raise them.
+ */
+export interface NeedsLedger {
+  /** Every open need, in the order the rounds raised them (a finding is in one round, so each id appears once). */
+  readonly open: readonly Finding[];
+  /** Each round's dampened result as the breaker reads it (a missed round is not a round); the last one's needs are the ledger's. */
+  readonly rounds: readonly (DampenedRound & { readonly n: number })[];
+}
+
+export const needsLedger = (input: {
+  readonly rounds: readonly RoundFindings[];
+  readonly rulings: readonly Ruling[];
+  readonly rankedParams: readonly string[] | undefined;
+  readonly closed: ReadonlySet<string>;
+}): NeedsLedger => {
+  // An addressed finding is out of every round's pile before the dampener reads it.
+  const kept = input.rounds.map(round => ({
+    ...round,
+    findings: round.findings.filter(finding => !input.closed.has(finding.id)),
+  }));
+  const everything = dampenRounds(
+    kept.map(round => ({ ...round, missed: false })),
+    input.rulings,
+    input.rankedParams,
+  );
+  const open = everything.flatMap(round =>
+    round.needs.filter(
+      need => !input.rulings.some(ruling => ruling.round >= round.n && sameNeed(ruling.finding, need)),
+    ),
+  );
+  const judged = dampenRounds(kept, input.rulings, input.rankedParams);
+  const last = judged.at(-1);
+  return {
+    open,
+    rounds: last === undefined ? [] : [...judged.slice(0, -1), { ...last, needs: open }],
+  };
+};
+
 // ── the judgement ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export interface JudgementInput {
   readonly head: string;
   readonly spec: MakeSpecChecks;
   readonly checks: Extract<ChecksVerdict, { kind: 'ready' }>;
-  readonly rounds: readonly RoundFindings[];
-  /** Needs raised on an OLDER head of the round that no reviewer has re-checked on this one: open, whatever the verdicts say. */
-  readonly carried?: readonly Finding[];
-  readonly rulings: readonly Ruling[];
-  readonly rankedParams: readonly string[] | undefined;
+  /** The run's needs ledger: the judge READS it, whatever commit or visit a need was raised on. */
+  readonly ledger: NeedsLedger;
+  /** How many rounds were missed (they cost no round against the cap, but two trip the breaker). */
+  readonly missedRounds: number;
   readonly expectedReviewers: readonly string[];
+  /** Only the verdicts of THIS visit of the round, on the head: an older visit's word never counts again. */
   readonly verdicts: readonly VerdictRow[];
   readonly roundCap?: number;
   readonly deadlineMs: number | undefined;
@@ -226,19 +274,18 @@ export interface Judgement {
 
 /** The judge and the breaker over a snapshot of the head. Total on parsed input; an input the judge refuses is a bug, so it throws. */
 export const judgeRound = (input: JudgementInput): Judgement => {
-  const dampened = dampenRounds(input.rounds, input.rulings, input.rankedParams);
-  const current = dampened.at(-1);
-  const needs = current?.needs ?? [];
+  const current = input.ledger.rounds.at(-1);
+  const needs = input.ledger.open;
   const trip = evaluateBreaker({
-    rounds: dampened.map(round => [...round.needs]),
+    rounds: input.ledger.rounds.map(round => [...round.needs]),
     roundCap: input.roundCap ?? 5,
-    missedRounds: input.rounds.filter(round => round.missed).length,
+    missedRounds: input.missedRounds,
     ...(input.deadlineMs === undefined ? {} : { deadlineMs: input.deadlineMs }),
     nowMs: input.nowMs,
   });
   const parsed = JudgeInputSchema.parse({
     headSha: input.head,
-    openNeeds: [...needs, ...(input.carried ?? [])],
+    openNeeds: [...needs],
     requiredChecks: [...input.checks.required],
     checks: latestPerName(input.checks.checks).map(check => ({
       name: check.name,

@@ -154,7 +154,8 @@ export class RoundsService {
       const reviewer = callerKey(caller);
       const verdict = { reviewer, sha: request.sha, verdict: request.verdict };
       const answer = (landed: Landed): VerdictAnswer => ({ task: landed.task, round: landed.round, verdict });
-      const payload = verdictPayload(task, verdict);
+      const addresses = request.addresses ?? [];
+      const payload = verdictPayload(task, verdict, addresses);
       const landed = await store.replayOf(reviewer, requestId, payload);
       if (landed !== undefined) return answer(landed);
       return await orLanded(
@@ -167,9 +168,25 @@ export class RoundsService {
             throw conflict(
               `the head of ${task} is ${round.headSha ?? 'not set yet'}, not ${request.sha}: review the head and send that`,
             );
+          // A need is addressed on a LATER visit than the one that recorded it, and only a need of this task: a finding raised on
+          // this very visit is the reviewer's own raise, not something to close.
+          for (const address of addresses) {
+            const place = await store.findingPlace(task, address.finding);
+            if (place === undefined)
+              throw new ApiError(422, `${address.finding} is not a finding of ${task}`, 'invalid');
+            if (place.round === round.n && place.visit >= round.visit)
+              throw new ApiError(
+                422,
+                `${address.finding} was raised on this visit of round ${String(round.n)}: a need is addressed on a later visit`,
+                'invalid',
+              );
+          }
           // One guarded write. The same word again is a success that stamps THIS request (so its retry answers it); another word on
           // the commit, or a round that moved on, is refused whole.
-          const written = await store.recordVerdict({ caller: reviewer, requestId }, { task, round: round.n, verdict });
+          const written = await store.recordVerdict(
+            { caller: reviewer, requestId },
+            { task, round: round.n, verdict, addresses },
+          );
           if (written.ok) return answer(written.value);
           const given = await store.verdictOf(task, round.n, reviewer, request.sha);
           if (given !== undefined && given.verdict !== request.verdict)

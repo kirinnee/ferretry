@@ -292,7 +292,11 @@ describe('a head visited twice is two visits (R1: G2)', () => {
     expect((await round(r))?.state).toBe('reviewing');
     expect(checkpointOf<{ visit: number }>(await round(r)).visit).toBe(3);
     r.fakes.checks = green(HEAD_A);
-    await r.ticks(2); // the verdict on A still stands (the same commit): judging, then judged
+    await r.ticks(2); // the first visit's READY on A is about an earlier visit of the same commit: it does not stand
+    expect((await r.run())?.state).toBe('active');
+    expect((await round(r))?.state).toBe('reviewing');
+    await review(r, reviewer, 1, HEAD_A, 'ready'); // the woken reviewer speaks again on this visit
+    await r.ticks(2);
     expect((await r.run())?.state).toBe('passed');
   });
 
@@ -405,7 +409,7 @@ describe('a late result never lands over a stop (R1: G3)', () => {
 });
 
 describe('the judge counts the current head only (R1: G4)', () => {
-  test('BLOCKED with a need on A, then READY on B: the round passes on B', async () => {
+  test('BLOCKED with a need on A, then READY on B that addresses it: the round passes on B', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'blocked', [NEED]);
@@ -416,8 +420,9 @@ describe('the judge counts the current head only (R1: G4)', () => {
     // the reviewer was told what was raised on the old commit, as data to re-check
     const moved = r.fakes.sent.find(each => each.ferret === reviewer && each.message.includes(HEAD_B));
     expect(moved?.message).toContain('a blank name writes a row');
-    expect(moved?.message).toContain('Re-check EACH');
-    await review(r, reviewer, 1, HEAD_B, 'ready');
+    expect(moved?.message).toContain('Address EACH by its finding id');
+    expect(moved?.message).toContain('fnd-1');
+    await review(r, reviewer, 1, HEAD_B, 'ready', [], [{ finding: 'fnd-1', outcome: 'resolved' }]);
     await r.ticks(2);
     expect((await r.run())?.state).toBe('passed');
     expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_B }]);
@@ -433,7 +438,7 @@ describe('the judge counts the current head only (R1: G4)', () => {
     expect((await r.round(1))?.state).toBe('closed');
   });
 
-  test('a need from an older head of a round does not reach the next fixer either, but stays in the store', async () => {
+  test('a need from an older head of a round reaches the next fixer too: the ledger keeps it open', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'blocked', [NEED]);
@@ -444,7 +449,9 @@ describe('the judge counts the current head only (R1: G4)', () => {
     await r.ticks(3);
     const prompt = r.fakes.started.find(each => each.requestId === 'round:F12:2:fixer')?.prompt ?? '';
     expect(prompt).toContain('a different problem');
-    expect(prompt).not.toContain('a blank name writes a row');
+    expect(prompt).toContain('a blank name writes a row');
+    expect(prompt).toContain('fnd-1');
+    expect(prompt).toContain('fnd-2');
     expect((await r.rounds.findings('F12', 1)).length).toBe(2);
     expect((await r.rounds.findings('F12', 1, HEAD_A)).length).toBe(1);
   });

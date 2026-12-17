@@ -213,6 +213,8 @@ export const review = async (
   head: string,
   verdict: 'ready' | 'blocked',
   findings: readonly object[] = [],
+  /** The needs this verdict addresses (finding ids), each closed with the outcome. */
+  addresses: readonly { finding: string; outcome: 'resolved' | 'not-reproduced' }[] = [],
 ): Promise<void> => {
   if (findings.length > 0) {
     const written = await r.rounds.submitFindings(
@@ -221,10 +223,12 @@ export const review = async (
     );
     if (!written.ok) throw new Error(`the findings were refused (${written.error})`);
   }
-  await r.rounds.recordVerdict(
-    { caller: ferret, requestId: `v-${ferret}-${String(n)}-${head.slice(0, 4)}` },
-    { task: 'F12', round: n, verdict: { reviewer: ferret, sha: head, verdict } },
+  const visit = (await r.rounds.round('F12', n))?.visit ?? 0;
+  const written = await r.rounds.recordVerdict(
+    { caller: ferret, requestId: `v-${ferret}-${String(n)}-${head.slice(0, 4)}-v${String(visit)}` },
+    { task: 'F12', round: n, verdict: { reviewer: ferret, sha: head, verdict }, addresses },
   );
+  if (!written.ok) throw new Error(`the verdict was refused (${written.error})`);
 };
 
 export const NEED = {

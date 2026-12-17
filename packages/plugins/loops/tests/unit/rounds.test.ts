@@ -345,7 +345,7 @@ describe('reading a round', () => {
     expect(read.round?.checkpoint).toEqual({ built: true });
     expect(read.round?.roles.map(r => r.ferret)).toEqual(['fy-helper']);
     expect(read.round?.findings.map(f => f.id)).toEqual(['fnd-1']);
-    expect(read.round?.verdicts).toEqual([{ reviewer: 'fy-helper', sha: NEXT_HEAD, verdict: 'blocked' }]);
+    expect(read.round?.verdicts).toEqual([{ reviewer: 'fy-helper', sha: NEXT_HEAD, verdict: 'blocked', visit: 0 }]);
     expect(read.issues).toEqual([{ id: 'iss-1', firstRound: 2 }]);
     const first = await w.host.request('GET', `/v1/rounds/${TASK}`, { query: { round: '1' } });
     expect(first.json<RoundsAnswer>().round?.n).toBe(1);
