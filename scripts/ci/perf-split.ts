@@ -5,7 +5,7 @@
  * test seconds the last real `perf` job reported for it.
  *
  *   split   <processes> <weights.tsv> <file>...   prints `<process index><TAB><file>` for every file
- *   refresh <weights.tsv> <junit.xml>...          rewrites the weights from the JUnit reports of a real run
+ *   refresh [--runs <n>] <weights.tsv> <junit.xml>...          rewrites the weights from the JUnit reports of a real run
  *
  * The split is the longest-first greedy one: files by weight, heaviest first, each to the process with the least so
  * far. A file with no row weighs the MEDIAN of the rows (a new file is neither free nor the heaviest), and with no
@@ -59,8 +59,8 @@ export const splitByWeight = (files: readonly string[], weights: Weights, proces
   return bins.map(bin => bin.files);
 };
 
-/** The weights table from real JUnit reports: each file's test seconds, one decimal, sorted by path. */
-export const weightsFromReports = (xmls: readonly string[]): string => {
+/** The weights table from real JUnit reports: each file's test seconds, averaged over `runs` real runs (one run`s two processes are two reports), one decimal, sorted by path. */
+export const weightsFromReports = (xmls: readonly string[], runs = 1): string => {
   const seconds = new Map<string, number>();
   for (const xml of xmls) {
     for (const test of parseCases(xml)) {
@@ -68,13 +68,16 @@ export const weightsFromReports = (xmls: readonly string[]): string => {
       if (file !== '') seconds.set(file, (seconds.get(file) ?? 0) + test.ms / 1000);
     }
   }
-  const rows = [...seconds].sort(([a], [b]) => a.localeCompare(b)).map(([file, s]) => `${file}\t${s.toFixed(1)}`);
+  const rows = [...seconds]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([file, s]) => `${file}\t${(s / runs).toFixed(1)}`);
   return `${HEADER}${rows.join('\n')}\n`;
 };
 
 const HEADER = `# Test seconds per perf file, from a real \`perf\` job (scripts/ci/perf-split.ts splits the files across the perf
-# processes by these numbers). Refresh from a run's perf-results artifact:
-#   gh run download <run> -n perf-results -D /tmp/perf && bun scripts/ci/perf-split.ts refresh config/perf-seconds.tsv /tmp/perf/attempt-1/process-*/junit.xml
+# processes by these numbers; the same file swings 2-3x between CI runs, so this is the MEAN of 2 runs). Refresh from the
+# perf-results artifacts of several runs (--runs is how many runs the reports cover):
+#   gh run download <run> -n perf-results -D /tmp/perf/<run> ; bun scripts/ci/perf-split.ts refresh --runs <n> config/perf-seconds.tsv /tmp/perf/*/attempt-1/process-*/junit.xml
 # A file without a row weighs the median row; a row naming no file fails scripts/ci/perf-split.test.ts.
 `;
 
@@ -92,15 +95,22 @@ if (import.meta.main) {
       for (const file of share) console.log(`${index}\t${file}`);
     }
   } else if (command === 'refresh') {
-    const [weightsPath, ...reports] = rest;
-    if (weightsPath === undefined || reports.length === 0) {
-      console.error('usage: perf-split.ts refresh <weights.tsv> <junit.xml>...');
+    const runsFlag = rest[0] === '--runs' ? Number(rest[1]) : 1;
+    const [weightsPath, ...reports] = rest[0] === '--runs' ? rest.slice(2) : rest;
+    if (weightsPath === undefined || reports.length === 0 || !Number.isInteger(runsFlag) || runsFlag < 1) {
+      console.error('usage: perf-split.ts refresh [--runs <n>] <weights.tsv> <junit.xml>...');
       process.exit(2);
     }
-    writeFileSync(weightsPath, weightsFromReports(reports.map(path => readFileSync(path, 'utf8'))));
+    writeFileSync(
+      weightsPath,
+      weightsFromReports(
+        reports.map(path => readFileSync(path, 'utf8')),
+        runsFlag,
+      ),
+    );
   } else {
     console.error(
-      'usage: perf-split.ts split <processes> <weights.tsv> <file>... | refresh <weights.tsv> <junit.xml>...',
+      'usage: perf-split.ts split <processes> <weights.tsv> <file>... | refresh [--runs <n>] <weights.tsv> <junit.xml>...',
     );
     process.exit(2);
   }

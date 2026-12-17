@@ -66,3 +66,10 @@ test('every row of config/perf-seconds.tsv names a perf file that exists', () =>
   const missing = [...weights.keys()].filter(file => !existsSync(join(REPO, file)) || !file.includes('/tests/perf/'));
   expect(missing).toEqual([]);
 });
+
+test('refresh averages the seconds over the runs it was given', () => {
+  const run = (a: number) =>
+    `<testsuites><testcase name="x" time="${a}" file="./packages/a/tests/perf/a.test.ts" /></testsuites>`;
+  const table = weightsFromReports([run(10), run(30)], 2);
+  expect(parseWeights(table).get('packages/a/tests/perf/a.test.ts')).toBe(20);
+});
