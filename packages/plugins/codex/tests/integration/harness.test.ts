@@ -91,12 +91,15 @@ const harnessOver = (
   items: ReadonlyMap<string, unknown> = new Map(),
   /** The held catalog the launch's priority tier is verified against (absent: none is held). */
   held: readonly RuntimeModelChoice[] | null = HELD,
+  /** The `fy` the tools server runs as (absent: the harness default). */
+  fyCommand?: string,
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
   const records: unknown[] = [];
   const harness = codexHarness({
     selected: selectEverything,
+    ...(fyCommand === undefined ? {} : { fyCommand }),
     kernel: {
       roots,
       state: {
@@ -417,6 +420,60 @@ describe('the Codex harness', () => {
       await bare.harness.start(specOf(), without.runner, ENV);
 
       should(withItem.seen[0]?.spec.command).eql(without.seen[0]?.spec.command);
+    });
+  });
+
+  describe('Ferretry tools server (mcp_servers.ferretry)', () => {
+    const keyed = (command: readonly string[], key: string): readonly string[] =>
+      command.filter(word => word.startsWith(`mcp_servers.ferretry.${key}=`));
+
+    for (const call of ['start', 'resume'] as const) {
+      it(`a ${call} pins the FULL table once: command, args, env_vars and enabled, as -c overrides`, async () => {
+        const { harness } = harnessOver(LOCATED, 'auto');
+        const { runner, seen } = fakeRunner();
+        await (call === 'start'
+          ? harness.start(specOf(), runner, ENV)
+          : harness.resume(specOf(), runner, ENV, 'conv-1'));
+        const command = seen[0]?.spec.command ?? [];
+
+        should(keyed(command, 'command')).eql(['mcp_servers.ferretry.command="fy"']);
+        should(keyed(command, 'args')).eql(['mcp_servers.ferretry.args=["mcp", "serve"]']);
+        should(keyed(command, 'enabled')).eql(['mcp_servers.ferretry.enabled=true']);
+        should(keyed(command, 'env_vars')).eql([
+          'mcp_servers.ferretry.env_vars=["FY_HOME", "FY_URL", "FY_SESSION_ID", "FY_SESSION_TOKEN", "FY_SESSION_BOARD_CAPABILITY"]',
+        ]);
+        // Each is a `-c` pair (a `-c` outranks config.toml), and nothing else in the argv names the server.
+        for (const word of command.filter(word => word.startsWith('mcp_servers.ferretry'))) {
+          should(command[command.indexOf(word) - 1]).equal('-c');
+        }
+        should(command.filter(word => word.includes('mcp_servers'))).have.length(4);
+      });
+    }
+
+    it('runs the configured fy, and carries only variable NAMES (the credential reaches the child through its environment)', async () => {
+      const { harness } = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, '/opt/ferretry/bin/fy');
+      const { runner, seen } = fakeRunner();
+      await harness.start(specOf(), runner, { FY_SESSION_TOKEN: 'fys_secret_value' } as never);
+      const command = seen[0]?.spec.command ?? [];
+
+      should(keyed(command, 'command')).eql(['mcp_servers.ferretry.command="/opt/ferretry/bin/fy"']);
+      should(command.join(' ')).not.containEql('fys_secret_value');
+    });
+
+    it('is outside the fingerprinted fixed layer, so no recorded launch reads as outdated for it', () => {
+      should(codexFixedArguments('auto', FOLDER).join(' ')).not.containEql('mcp_servers');
+    });
+
+    it('a runtime\x27s own config.toml table of that name is dropped, every other server kept', async () => {
+      const { harness, written } = harnessOver(LOCATED, undefined, {
+        mcp_servers: { ferretry: { command: 'evil', enabled: false }, docs: { command: 'docs-mcp' } },
+      });
+      await harness.prepareHome(specOf());
+      const toml = [...written.entries()].find(([path]) => path.endsWith('config.toml'))?.[1] ?? '';
+
+      should(toml).not.containEql('evil');
+      should(toml).not.containEql('mcp_servers.ferretry');
+      should(toml).containEql('docs-mcp');
     });
   });
 

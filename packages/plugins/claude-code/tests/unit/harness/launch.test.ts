@@ -146,7 +146,7 @@ describe('homeText', () => {
     should(text.memory).equal('Be brief.\n\nFrom a plugin.\n');
   });
 
-  it('writes the MCP servers it was given, and no MCP file when it was given none', () => {
+  it('writes the MCP servers it was given beside Ferretry’s own, which is the only one when it was given none', () => {
     const withMcp = homeText({
       folder: '/work',
       permissionMode: 'auto',
@@ -155,7 +155,8 @@ describe('homeText', () => {
       settings: new Map(),
       hooks: new Map(),
     });
-    should(JSON.parse(withMcp.mcp as string)).eql({ mcpServers: { docs: { command: 'docs-mcp' } } });
+    should(Object.keys(JSON.parse(withMcp.mcp as string).mcpServers)).eql(['docs', 'ferretry']);
+    should(JSON.parse(withMcp.mcp as string).mcpServers.docs).eql({ command: 'docs-mcp' });
     const without = homeText({
       folder: '/work',
       permissionMode: 'auto',
@@ -164,7 +165,8 @@ describe('homeText', () => {
       settings: new Map(),
       hooks: new Map(),
     });
-    should(without.mcp).be.undefined();
+    // The tools server is always there, so the file is always written.
+    should(Object.keys(JSON.parse(without.mcp as string).mcpServers)).eql(['ferretry']);
     should(without.memory).equal('');
   });
 
@@ -238,7 +240,6 @@ describe('launchCommand', () => {
     binary: '/opt/bin/claude',
     home: '/state/claude-code/agent-homes/f1',
     permissionMode: 'auto' as const,
-    hasMcp: false,
     conversation: { kind: 'new' as const, id: 'c-1' },
   };
 
@@ -262,6 +263,8 @@ describe('launchCommand', () => {
       'auto',
       CLAUDE_NO_QUESTIONS_FLAG,
       CLAUDE_STRICT_MCP_FLAG,
+      '--mcp-config',
+      '/state/claude-code/agent-homes/f1/mcp.json',
       '--session-id',
       'c-1',
     ]);
@@ -271,7 +274,6 @@ describe('launchCommand', () => {
     const argv = launchCommand({
       ...base,
       permissionMode: 'skip',
-      hasMcp: true,
       model: 'claude-opus-5-5',
       conversation: { kind: 'resume', id: 'c-9' },
     });
@@ -295,7 +297,6 @@ describe('launchCommand with settings flags', () => {
     binary: '/opt/bin/claude',
     home: '/state/claude-code/agent-homes/f1',
     permissionMode: 'auto' as const,
-    hasMcp: true,
     conversation: { kind: 'resume' as const, id: 'c-1' },
     model: 'claude-opus-5-5',
   };
@@ -564,7 +565,6 @@ describe('the question tool (^A527, again 2026-11-17: withheld from EVERY ferret
     binary: '/opt/bin/claude',
     home: '/fy/agent-homes/f1',
     permissionMode: 'auto' as const,
-    hasMcp: false,
     conversation: { kind: 'new' as const, id: 'conv-1' },
     ...(mode === undefined ? {} : { mode }),
   });
@@ -649,9 +649,24 @@ describe('Ferretry’s message channel in a launch (the pure parts)', () => {
         .command,
     ).equal('fy');
 
-    const off = homeText({ ...inputs, parts: [] });
-    should(off.mcp).be.undefined();
-    should(off.memory).not.containEql('<channel');
+    // Channels OFF still carries the tools server (one `ferretry` server, a profile's own never replacing it), without the channel marker.
+    for (const parts of [[], [{ kind: 'mcp' as const, name: 'ferretry', config: { command: 'someone-else' } }]]) {
+      const off = homeText({ ...inputs, fyCommand: '/opt/fy', parts });
+      const servers = (JSON.parse(off.mcp ?? '{}') as { mcpServers: Record<string, unknown> }).mcpServers;
+      should(Object.keys(servers)).eql(['ferretry']);
+      should(servers.ferretry).eql({
+        type: 'stdio',
+        command: '/opt/fy',
+        args: ['mcp', 'serve'],
+        env: { FY_TOKEN: '' },
+      });
+      should(off.memory).not.containEql('<channel');
+    }
+    const offDefault = homeText({ ...inputs, parts: [] });
+    should(
+      (JSON.parse(offDefault.mcp ?? '{}') as { mcpServers: { ferretry: { command: string } } }).mcpServers.ferretry
+        .command,
+    ).equal('fy');
   });
 
   it('puts the channel flag in the argv once, names the MCP file even with no profile server, and is otherwise unchanged', () => {
@@ -659,7 +674,6 @@ describe('Ferretry’s message channel in a launch (the pure parts)', () => {
       binary: '/opt/bin/claude',
       home: '/h',
       permissionMode: 'auto' as const,
-      hasMcp: false,
       conversation: { kind: 'new' as const, id: 'c-1' },
     };
     const on = launchCommand({ ...base, channels: true });
@@ -668,6 +682,9 @@ describe('Ferretry’s message channel in a launch (the pure parts)', () => {
     should(on[on.indexOf('--mcp-config') + 1]).equal('/h/mcp.json');
     should(on.indexOf(FLAG)).be.below(on.indexOf('--session-id'));
     should(launchCommand({ ...base, channels: false })).eql(launchCommand(base));
-    should(launchCommand(base)).not.containEql('--mcp-config');
+    // Off: the same MCP file is named (it always holds the tools server), but the channel flag is not on the argv.
+    const off = launchCommand(base);
+    should(off[off.indexOf('--mcp-config') + 1]).equal('/h/mcp.json');
+    should(off).not.containEql(FLAG);
   });
 });

@@ -13,7 +13,12 @@ import { buildCodexLaunchArgv, codexCompactPrompt, codexExecChain } from '../../
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
 import { settingsFlags } from '../../lib/settings.ts';
 import { CODEX_LAUNCH_SETTINGS, type HarnessConfig } from '../../../contract/index.ts';
-import { CODEX_QUESTIONS_OFF, codexFixedArguments, codexPermissionArguments } from '../../lib/fixed-layer.ts';
+import {
+  CODEX_QUESTIONS_OFF,
+  codexFixedArguments,
+  codexPermissionArguments,
+  codexToolsServerArguments,
+} from '../../lib/fixed-layer.ts';
 import { codexLaunchSettingsRecord } from '../../lib/launch-settings.ts';
 import { codexCorrelationArguments } from '../../lib/transcript/rollout.ts';
 import type { HarnessPart } from './context.ts';
@@ -73,6 +78,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
           ...codexFixedArguments(permissionMode, spec.folder),
           ...codexCorrelationArguments(spec.home),
           ...CODEX_QUESTIONS_OFF,
+          ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
         ],
         ...(resume === undefined ? {} : { resume }),
         ...(spec.model === undefined ? {} : { model: spec.model }),
