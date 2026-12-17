@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type Finding, type Ruling, readMakeSpec } from '../../contract/index.ts';
+import { evaluateBreaker, type Finding, type Ruling, readMakeSpec } from '../../contract/index.ts';
 import {
   type CheckResult,
   dampenRounds,
@@ -376,6 +376,55 @@ describe('the needs ledger', () => {
     expect(ledger(rounds).open.map(need => need.id)).toEqual(['fnd-1', 'fnd-2']);
     expect(ledger(rounds, new Set(['fnd-1'])).open.map(need => need.id)).toEqual(['fnd-2']);
     expect(ledger(rounds, new Set(['fnd-1', 'fnd-2'])).open).toEqual([]);
+  });
+
+  /** The breaker over the ledger's rounds, as the judge hands them. */
+  const tripOf = (closed: ReadonlySet<string>, rounds: readonly RoundFindings[]) =>
+    evaluateBreaker({
+      rounds: ledger(rounds, closed).rounds.map(round => [...round.needs]),
+      roundCap: 5,
+      missedRounds: 0,
+      nowMs: 0,
+    });
+  const sibling = (n: number): RoundFindings => ({
+    n,
+    findings: [
+      finding({
+        id: `fnd-${String(n)}`,
+        text: `case ${String(n)} of the same problem`,
+        evidence: [{ kind: 'test', detail: `${String(n)}.test.ts fails` }],
+      }),
+    ],
+    missed: false,
+  });
+
+  test('closures decide only what is open: a resolved case that comes back as the next case still trips repeat-need (r5 opus)', () => {
+    const rounds = [sibling(1), sibling(2), sibling(3)];
+    // control: nothing addressed
+    expect(tripOf(none, rounds)?.reasons).toContain('repeat-need');
+    // each round's reviewer resolved the named case and re-raised the next: the history is not wiped
+    const closed = new Set(['fnd-1', 'fnd-2']);
+    expect(tripOf(closed, rounds)?.reasons).toContain('repeat-need');
+    // and only the last case is open
+    expect(ledger(rounds, closed).open.map(need => need.id)).toEqual(['fnd-3']);
+  });
+
+  test('the same needs open across three rounds trip same-needs-open however many of them were closed on the way (r5 opus twin)', () => {
+    const two = (n: number): RoundFindings => ({
+      n,
+      findings: [
+        finding({ id: `fnd-${String(n)}a`, issue: 'iss-1', text: `one ${String(n)}` }),
+        finding({ id: `fnd-${String(n)}b`, issue: 'iss-2', text: `two ${String(n)}` }),
+      ],
+      missed: false,
+    });
+    const rounds = [two(1), two(2), two(3)];
+    const closed = new Set(['fnd-1a', 'fnd-1b', 'fnd-2a', 'fnd-2b']);
+    expect(tripOf(closed, rounds)?.reasons).toEqual(['same-needs-open', 'repeat-need']);
+    expect(ledger(rounds, closed).open.map(need => need.id)).toEqual(['fnd-3a', 'fnd-3b']);
+    // a different set each round never trips it
+    const moving = [sibling(1), { ...sibling(2), findings: [finding({ id: 'fnd-2', issue: 'iss-2', text: 'x' })] }];
+    expect(tripOf(new Set(['fnd-1']), moving)).toBeNull();
   });
 
   test('a note is never in the ledger, and a missed round’s needs still are', () => {

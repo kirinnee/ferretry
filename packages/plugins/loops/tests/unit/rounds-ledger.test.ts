@@ -167,21 +167,125 @@ describe('what closes a need, and what does not', () => {
     expect(again.ok).toBe(false);
   });
 
-  test('addressing a need closes the same issue’s earlier needs too (one problem, one resolution)', async () => {
+  test('addressing a need closes ONLY that finding: another case of the same issue stays open until its own id is addressed (r5 R1)', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
-    await review(r, reviewer, 1, HEAD_A, 'blocked', [NEED]); // fnd-1, iss-1, visit 1
-    r.fakes.head = { ok: true, value: HEAD_B };
-    r.fakes.checks = greenOn(HEAD_C);
+    // visit 1 on A: the first case, then the NEXT case of the same problem in another file (--issue iss-1)
+    await review(r, reviewer, 1, HEAD_A, 'blocked', [{ ...NEED, file: 'src/a.ts', line: 10 }]); // fnd-1, iss-1
+    const second = await r.rounds.submitFindings(
+      { caller: reviewer, requestId: 'second-case' },
+      {
+        task: 'F12',
+        round: 1,
+        sha: HEAD_A,
+        findings: [
+          { ...NEED, issue: 'iss-1', file: 'src/b.ts', line: 99, text: 'the same blank-name write in b.ts' },
+        ] as never,
+      },
+    );
+    expect(second.ok).toBe(true); // fnd-2, iss-1
     r.fakes.required = { kind: 'required', names: ['lint'] };
-    await r.ticks(1);
-    await review(r, reviewer, 1, HEAD_B, 'blocked', [{ ...NEED, issue: 'iss-1', text: 'still blank' }]); // fnd-2, iss-1, visit 2
+    r.fakes.checks = greenOn(HEAD_B);
+    r.fakes.head = { ok: true, value: HEAD_B };
+    await r.ticks(1); // visit 2: the reviewer is woken and handed BOTH needs by id
+    const wake = r.fakes.sent.find(each => each.ferret === reviewer && each.message.includes(`moved to ${HEAD_B}`));
+    expect(wake?.message).toContain('fnd-1');
+    expect(wake?.message).toContain('fnd-2');
+    // it re-checks a.ts only and addresses fnd-1; it says nothing about fnd-2
+    await review(r, reviewer, 1, HEAD_B, 'ready', [], [{ finding: 'fnd-1', outcome: 'resolved' }]);
+    expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1']));
+    await r.ticks(3);
+    expect((await r.run())?.state).toBe('active');
+    expect(r.fakes.moved).toEqual([]);
+    // round 2's fixer is handed fnd-2 (open, by its own id) and not fnd-1 (addressed); a verdict that addresses fnd-2 closes it
+    const fixer = r.fakes.started.find(each => each.requestId === 'round:F12:2:fixer');
+    expect(fixer?.prompt).toContain('fnd-2');
+    expect(fixer?.prompt).not.toContain('fnd-1');
+    r.fakes.end(r.fakes.ferretOf(2, 'fixer'));
     r.fakes.head = { ok: true, value: HEAD_C };
-    await r.ticks(1);
-    await review(r, reviewer, 1, HEAD_C, 'ready', [], [{ finding: 'fnd-2', outcome: 'resolved' }]);
+    r.fakes.checks = greenOn(HEAD_C);
+    await r.ticks(3);
+    await review(
+      r,
+      r.fakes.ferretOf(2, 'reviewer-0'),
+      2,
+      HEAD_C,
+      'ready',
+      [],
+      [{ finding: 'fnd-2', outcome: 'resolved' }],
+    );
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1', 'fnd-2']));
     await r.ticks(3);
     expect((await r.run())?.state).toBe('passed');
+  });
+
+  test('addressing a need closes the duplicates the dampener merged into it (same issue, same place, same lens), and nothing else', async () => {
+    const r = await rig();
+    const reviewer = await toReviewing(r, HEAD_A);
+    const at = (text: string, over: object = {}) => ({ ...NEED, file: 'src/a.ts', line: 10, text, ...over });
+    await review(r, reviewer, 1, HEAD_A, 'blocked', [at('first reading')]); // fnd-1, iss-1
+    const more = await r.rounds.submitFindings(
+      { caller: reviewer, requestId: 'more' },
+      {
+        task: 'F12',
+        round: 1,
+        sha: HEAD_A,
+        findings: [
+          at('the same place again', { issue: 'iss-1' }), // fnd-2: a duplicate of fnd-1
+          at('another line', { issue: 'iss-1', line: 11 }), // fnd-3: the same issue, another place
+          at('another lens', { issue: 'iss-1', lens: 'edge-cases' }), // fnd-4: the same issue and place, another lens
+        ] as never,
+      },
+    );
+    expect(more.ok).toBe(true);
+    r.fakes.head = { ok: true, value: HEAD_B };
+    r.fakes.required = { kind: 'required', names: ['lint'] };
+    r.fakes.checks = greenOn(HEAD_B);
+    await r.ticks(1);
+    await review(r, reviewer, 1, HEAD_B, 'ready', [], [{ finding: 'fnd-2', outcome: 'not-reproduced' }]);
+    expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1', 'fnd-2']));
+    expect(
+      r.w.db.rows<{ finding_id: string; outcome: string }>(
+        'SELECT finding_id, outcome FROM need_closures ORDER BY finding_id',
+      ),
+    ).toEqual([
+      { finding_id: 'fnd-1', outcome: 'not-reproduced' },
+      { finding_id: 'fnd-2', outcome: 'not-reproduced' },
+    ]);
+  });
+
+  test('a finding that is not the task’s closes nothing, and an explicit word beats the merge', async () => {
+    const r = await rig();
+    const reviewer = await toReviewing(r, HEAD_A);
+    const at = (text: string) => ({ ...NEED, file: 'src/a.ts', line: 10, text });
+    await review(r, reviewer, 1, HEAD_A, 'blocked', [at('first reading')]); // fnd-1
+    await r.rounds.submitFindings(
+      { caller: reviewer, requestId: 'dup' },
+      { task: 'F12', round: 1, sha: HEAD_A, findings: [{ ...at('again'), issue: 'iss-1' }] as never },
+    ); // fnd-2, a duplicate of fnd-1
+    r.fakes.head = { ok: true, value: HEAD_B };
+    await r.ticks(1);
+    await review(
+      r,
+      reviewer,
+      1,
+      HEAD_B,
+      'ready',
+      [],
+      [
+        { finding: 'fnd-9', outcome: 'resolved' },
+        { finding: 'fnd-1', outcome: 'resolved' },
+        { finding: 'fnd-2', outcome: 'not-reproduced' },
+      ],
+    );
+    expect(
+      r.w.db.rows<{ finding_id: string; outcome: string }>(
+        'SELECT finding_id, outcome FROM need_closures ORDER BY finding_id',
+      ),
+    ).toEqual([
+      { finding_id: 'fnd-1', outcome: 'resolved' },
+      { finding_id: 'fnd-2', outcome: 'not-reproduced' },
+    ]);
   });
 
   test('a need raised in a MISSED round is still open: the next fixer is handed it', async () => {

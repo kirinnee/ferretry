@@ -212,7 +212,10 @@ export const dampenRounds = (
 export interface NeedsLedger {
   /** Every open need, in the order the rounds raised them (a finding is in one round, so each id appears once). */
   readonly open: readonly Finding[];
-  /** Each round's dampened result as the breaker reads it (a missed round is not a round); the last one's needs are the ledger's. */
+  /**
+   * Each round's dampened result as the breaker reads it (a missed round is not a round), built from EVERY finding, closed or not: a need
+   * that was resolved and came back as the next case of its issue is a repeat. The last one's needs are the ledger's (closed ones out).
+   */
   readonly rounds: readonly (DampenedRound & { readonly n: number })[];
 }
 
@@ -222,7 +225,9 @@ export const needsLedger = (input: {
   readonly rankedParams: readonly string[] | undefined;
   readonly closed: ReadonlySet<string>;
 }): NeedsLedger => {
-  // An addressed finding is out of every round's pile before the dampener reads it.
+  // Closures decide only what is OPEN: an addressed finding is out of every round's pile before the dampener reads it for the
+  // open needs. The breaker's history is built from the UNFILTERED rounds below, because a need that was resolved and came back
+  // as the next case of the same issue is exactly the repeat it exists to count.
   const kept = input.rounds.map(round => ({
     ...round,
     findings: round.findings.filter(finding => !input.closed.has(finding.id)),
@@ -237,7 +242,7 @@ export const needsLedger = (input: {
       need => !input.rulings.some(ruling => ruling.round >= round.n && sameNeed(ruling.finding, need)),
     ),
   );
-  const judged = dampenRounds(kept, input.rulings, input.rankedParams);
+  const judged = dampenRounds(input.rounds, input.rulings, input.rankedParams);
   const last = judged.at(-1);
   return {
     open,

@@ -21,6 +21,7 @@ import { z } from 'zod';
 import {
   type Evidence,
   type Finding,
+  dedupeKey,
   FindingSchema,
   type FindingSubmission,
   MAX_FINDINGS_PER_ROUND,
@@ -717,11 +718,12 @@ export class RoundStore {
       readonly task: string;
       readonly round: number;
       readonly verdict: VerdictRow;
-      /** The open needs this verdict addresses (each closes the need, and the same issue's earlier needs, for good). */
+      /** The open needs this verdict addresses (each closes that finding, and the duplicates the dampener merged into it, for good). */
       readonly addresses?: readonly Address[];
     },
   ): Promise<Result<Landed, WriteRefusal>> {
     const { task, round, verdict } = input;
+    const closing = await this.closing(task, input.addresses ?? []);
     const addresses = input.addresses ?? [];
     return await this.landed(
       await this.store.write(
@@ -744,25 +746,46 @@ export class RoundStore {
             params: [task, round, verdict.reviewer, verdict.sha, verdict.verdict, task, round, verdict.sha, task],
             expectChanges: 1,
           },
-          // Each need addressed is closed, with the earlier needs of the same issue (one problem, one resolution): only needs
-          // recorded on an EARLIER visit than this verdict's. Nothing else closes a need.
-          ...addresses.map(
-            (address): Statement => ({
+          // Each need addressed is closed BY ITS ID, with the duplicates the dampener merged into it (same dedupeKey: the same issue
+          // at the same place in one lens): only needs recorded on an EARLIER visit than this verdict's. Nothing else closes a need,
+          // not another case of the same issue, and not a need another reviewer raised elsewhere.
+          ...closing.map(
+            (close): Statement => ({
               sql: `INSERT INTO need_closures (task, finding_id, round, visit, reviewer, sha, outcome)
                       SELECT f.task, f.id, v.round, v.visit, v.reviewer, v.sha, ?
                         FROM findings f
                         JOIN verdicts v ON v.task = f.task AND v.round = ? AND v.reviewer = ? AND v.sha = ?
-                       WHERE f.task = ?
-                         AND f.issue = (SELECT issue FROM findings WHERE id = ? AND task = ?)
+                       WHERE f.task = ? AND f.id = ?
                          AND (f.round < v.round OR (f.round = v.round AND f.visit < v.visit))
                       ON CONFLICT (task, finding_id) DO NOTHING`,
-              params: [address.outcome, round, verdict.reviewer, verdict.sha, task, address.finding, task],
+              params: [close.outcome, round, verdict.reviewer, verdict.sha, task, close.finding],
             }),
           ),
         ],
         { entity: 'round', id: task },
       ),
     );
+  }
+
+  /**
+   * What a verdict's addresses close: each finding it names FIRST (its own word wins), then the duplicates of it: the findings in the
+   * round that raised it with the same `dedupeKey`, which the dampener merges into one need. Findings are append-only, so reading
+   * them before the guarded write is safe. A finding that is not the task's closes nothing.
+   */
+  private async closing(task: string, addresses: readonly Address[]): Promise<readonly Address[]> {
+    const merged: Address[] = [];
+    for (const address of addresses) {
+      const place = await this.findingPlace(task, address.finding);
+      const siblings = place === undefined ? [] : await this.findings(task, place.round);
+      const named = siblings.find(each => each.id === address.finding);
+      if (named !== undefined)
+        merged.push(
+          ...siblings
+            .filter(each => dedupeKey(each) === dedupeKey(named))
+            .map(each => ({ ...address, finding: each.id })),
+        );
+    }
+    return [...addresses, ...merged];
   }
 
   /** The word a reviewer gave on a commit in a round, if any. */
