@@ -3,6 +3,7 @@ import { fakeWarden, wardenConformance } from '../../contract/testing/index.ts';
 import {
   DEFAULT_WARDEN_CONFIG,
   effectiveWardenConfig,
+  MIN_WARDEN_STALE_AFTER_MS,
   WardenAnomalyKindSchema,
   WardenConfigSchema,
   WardenFileSchema,
@@ -174,6 +175,14 @@ describe('warden loosening (§7.2)', () => {
     ]);
     expect(wardenLoosens({ staleAfterMs: 300_000 }, { staleAfterMs: 10_000 })).toEqual([]);
     expect(wardenLoosens(undefined, { staleAfterMs: 30_000 })).toEqual([]);
+  });
+
+  test('a reading is never judged fresh for under 10 s: a smaller age is refused, 10 s is taken', () => {
+    expect(WardenFileSchema.safeParse({ staleAfterMs: 9_999 }).success).toBe(false);
+    expect(WardenFileSchema.safeParse({ staleAfterMs: 1 }).success).toBe(false);
+    expect(WardenFileSchema.safeParse({ staleAfterMs: 10_000 }).success).toBe(true);
+    expect(WardenConfigSchema.safeParse({ ...DEFAULT_WARDEN_CONFIG, staleAfterMs: 5_000 }).success).toBe(false);
+    expect(MIN_WARDEN_STALE_AFTER_MS).toBe(10_000);
   });
 
   test('adding a login to the failover list loosens', () => {

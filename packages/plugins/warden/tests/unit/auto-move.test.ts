@@ -633,9 +633,9 @@ describe('a login with no fresh reading', () => {
     should(choice.tried[0]?.why).match(/^only 5% is left/);
   });
 
-  it('should not be turned away by a floor, and not be told a number it does not have', () => {
-    // Arrange
-    const known = world([credential('claude-b-login', stale(99)), credential('claude-c-login')]);
+  it('should not be turned away by a floor its old reading cannot prove it is under, nor be told a number it does not have', () => {
+    // Arrange: 5 % used 31 s ago can have at most 95 % left now, which is over a floor of 90.
+    const known = world([credential('claude-b-login', stale(5)), credential('claude-c-login')]);
 
     // Act
     const refusal = headroomRefusal(runtime('claude-b'), known, 90);
@@ -645,6 +645,56 @@ describe('a login with no fresh reading', () => {
     should(refusal).equal(undefined);
     should(choice.kind === 'chosen' ? choice.reading : '').not.match(/\d+\s?%/);
     should(choice.kind === 'chosen' ? choice.reading : '').equal('no fresh reading: unknown (last read 1 min ago)');
+  });
+
+  it('should still be refused by the floor when its old reading proves it has too little: an old reading only loses room', () => {
+    // Arrange: b was read 31 s ago at 10 % left, 60 % left on c; the floor is 20 %, and 80 % on d.
+    const known = world(
+      [
+        credential('claude-b-login', stale(90)),
+        credential('claude-c-login', stale(40)),
+        credential('claude-d-login', stale(20)),
+      ],
+      ['claude-d'],
+    );
+
+    // Act
+    const refused = headroomRefusal(runtime('claude-b'), known, 20);
+    const choice = chooseMoveTarget({ source, facts: known, targets: [], minHeadroomPercent: 20 });
+
+    // Assert: b (10 %) is refused with the ceiling in words; c (60 %) and d (80 %) are not, and stay unknown.
+    should(refused).equal(
+      'at most 10% can be left (unknown (last read 1 min ago)), under the 20% the Warden settings require (autoMove.minHeadroomPercent)',
+    );
+    should(headroomRefusal(runtime('claude-c'), known, 20)).equal(undefined);
+    should(headroomRefusal(runtime('claude-d'), known, 20)).equal(undefined);
+    should(choice.kind === 'chosen' ? choice.runtime.name : undefined).equal('claude-c');
+    should(choice.tried.map(entry => entry.runtime)).deepEqual(['claude-b']);
+    should(headroomRefusal(runtime('claude-b'), known, 0)).equal(undefined);
+  });
+
+  it('should never be chosen when its old reading had it out of quota, and never when it has no other choice either', () => {
+    // Arrange: b was read 31 s ago with the 5-hour window full and a reset an hour away; c is measured with room.
+    const full = {
+      usage: {
+        at: iso(NOW - 31_000),
+        fiveHour: { usedPercent: 100, resetsAt: iso(NOW + 3_600_000) },
+        weekly: {},
+      },
+    };
+    const alone = world([credential('claude-b-login', full)]);
+    const both = world([credential('claude-b-login', full), credential('claude-c-login', fresh(40))]);
+
+    // Act
+    const aloneChoice = chooseMoveTarget({ source, facts: alone, targets: [], minHeadroomPercent: 20 });
+    const bothChoice = chooseMoveTarget({ source, facts: both, targets: [], minHeadroomPercent: 20 });
+
+    // Assert
+    should(aloneChoice.kind === 'chosen' ? aloneChoice.runtime.name : 'none').not.equal('claude-b');
+    should(aloneChoice.tried.find(entry => entry.runtime === 'claude-b')?.why).match(
+      /out of quota until .* \(last read 1 min ago\)/,
+    );
+    should(bothChoice.kind === 'chosen' ? bothChoice.runtime.name : undefined).equal('claude-c');
   });
 
   it('should say a never-read login was never read', () => {
@@ -723,14 +773,38 @@ describe('a login with no fresh reading', () => {
     should('refusedNamed' in choice ? choice.refusedNamed?.runtime : undefined).equal('claude-a');
   });
 
-  it('should not be refused as out of quota: a start is not turned away on a number nobody has', () => {
-    // Arrange: a stale reading of 100 % used.
-    const known = world([credential('claude-b-login', stale(100))]);
+  it('should not be refused as out of quota on an old claim of room, and say it has no fresh reading', () => {
+    // Arrange: a stale reading of 30 % used.
+    const known = world([credential('claude-b-login', stale(30))]);
 
     // Assert
     should(runtimeRefusal(runtime('claude-b'), undefined, known)).equal(undefined);
     should(noFreshReading(runtime('claude-b'), known)).equal('no fresh reading: unknown (last read 1 min ago)');
     should(noFreshReading(runtime('claude-a'), known)).equal(undefined);
+  });
+
+  it('should be refused as out of quota on an old reading of 100 % used, as it cannot be better now', () => {
+    // Arrange: 100 % used 31 s ago with no reset known: it stays exhausted, and is no unknown.
+    const known = world([credential('claude-b-login', stale(100))]);
+
+    // Assert
+    should(runtimeRefusal(runtime('claude-b'), undefined, known)?.code).equal('out_of_quota');
+    should(noFreshReading(runtime('claude-b'), known)).equal(undefined);
+  });
+
+  it('should rank a reading stamped in the future as unknown, like a stale one', () => {
+    // Arrange: b was read "10 s from now" (a clock that stepped back); c is fresh.
+    const known = world([
+      credential('claude-b-login', { usage: { at: iso(NOW + 10_000), fiveHour: { usedPercent: 0 }, weekly: {} } }),
+      credential('claude-c-login', fresh(40)),
+    ]);
+
+    // Act
+    const { ready } = rankMoveTargets({ source, facts: known, targets: [], minHeadroomPercent: 20 });
+
+    // Assert
+    should(names(ready)).deepEqual(['claude-c', 'claude-b']);
+    should(noFreshReading(runtime('claude-b'), known)).equal('no fresh reading: unknown (read in the future)');
   });
 
   it('should honour the setting: a looser age keeps the reading, a tighter one drops it', () => {

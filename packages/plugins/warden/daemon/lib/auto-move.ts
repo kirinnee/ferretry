@@ -364,17 +364,23 @@ export function pickSpread(
 
 /**
  * Why a ready login is still not a place to move to: less than `minHeadroomPercent` of its tightest window left.
- * A login with no fresh reading has no share to be short of, and is not guessed to have one: it passes here and ranks
- * below every measured login instead ({@link noFreshReading}).
+ * A login with no fresh reading is not guessed to have room: it passes here and ranks below every measured login
+ * ({@link noFreshReading}) — unless its old reading already proves it has too little (a ceiling, `atMostLeftPercent`),
+ * which refuses it however old the reading is.
  */
 export function headroomRefusal(
   runtime: FleetRuntimeView,
   facts: PackFleetFacts,
   minPercent: number,
 ): string | undefined {
-  const { leftPercent, summary } = quotaOfRuntime(runtime, facts);
-  if (minPercent <= 0 || leftPercent === undefined || leftPercent >= minPercent) return undefined;
-  return `only ${leftPercent}% is left (${summary}), under the ${minPercent}% the Warden settings require (autoMove.minHeadroomPercent)`;
+  const { leftPercent, atMostLeftPercent, summary } = quotaOfRuntime(runtime, facts);
+  const required = `under the ${minPercent}% the Warden settings require (autoMove.minHeadroomPercent)`;
+  if (minPercent <= 0) return undefined;
+  if (leftPercent !== undefined)
+    return leftPercent >= minPercent ? undefined : `only ${leftPercent}% is left (${summary}), ${required}`;
+  // An old reading is a ceiling: it cannot prove room, but it can prove there is too little.
+  if (atMostLeftPercent === undefined || atMostLeftPercent >= minPercent) return undefined;
+  return `at most ${atMostLeftPercent}% can be left (${summary}), ${required}`;
 }
 
 const quotaOfRuntime = (runtime: FleetRuntimeView, facts: PackFleetFacts) =>

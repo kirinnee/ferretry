@@ -1,6 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type MoveProposal, proposalKey, proposalOfKey, proposalWords } from '../../daemon/lib/move-proposal.ts';
+import {
+  type MoveProposal,
+  proposalKey,
+  proposalOfKey,
+  proposalWords,
+  proposedLine,
+} from '../../daemon/lib/move-proposal.ts';
 
 const proposal: MoveProposal = {
   sessionId: 'f1',
@@ -53,5 +59,25 @@ describe('the words of a move proposal', () => {
     should(words.why).containEql('does not move a ferret to another login by itself');
     should(words.howToResolve).containEql('Reject to leave it on claude-a-wrapper');
     should(words.howToResolve).containEql('fy ferret move f1');
+    should(words.why).containEql('claude-b-wrapper is ready and has room.');
+  });
+
+  it('should not say a login has room when it has no fresh reading, and name why', () => {
+    // Act
+    const words = proposalWords(
+      proposal,
+      'Planner',
+      'claude-a-wrapper hit its usage limit',
+      'no fresh reading: unknown (last read 4 min ago)',
+    );
+
+    // Assert
+    should(words.why).containEql('no fresh reading: unknown (last read 4 min ago)');
+    should(words.why).containEql('not known how much room it has');
+    should(words.why).not.containEql('has room.');
+    should(proposedLine(proposal, 'claude-a hit its limit', 'no fresh reading: unknown (never read)')).containEql(
+      'claude-a hit its limit (no fresh reading: unknown (never read))',
+    );
+    should(proposedLine(proposal, 'claude-a hit its limit')).not.containEql('(no fresh');
   });
 });

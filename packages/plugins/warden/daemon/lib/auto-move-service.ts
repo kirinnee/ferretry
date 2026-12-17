@@ -52,6 +52,7 @@ import {
   type LoginEndRecord,
   movesInLastHour,
   moveTriggers,
+  noFreshReading,
   parseAutoMoveMemory,
   pickSpread,
   pruneAutoMoveMemory,
@@ -119,9 +120,11 @@ export interface WardenAutoMovePorts {
   readonly ledger: { read(): Promise<unknown>; write(memory: AutoMoveMemory): Promise<void> };
   /**
    * Asks the owner to approve moving a ferret to another login (one approval per proposal, the same one again while it
-   * stands). `because` is the trigger's own sentence. `'raised'`, or why it could not be asked (a full board, say).
+   * stands). `because` is the trigger's own sentence; `reading` is set when the login has no fresh usage reading ("no fresh
+   * reading: unknown (last read 4 min ago)"), so the owner is told it is not known to have room. `'raised'`, or why it could
+   * not be asked (a full board, say).
    */
-  propose(proposal: MoveProposal, because: string): Promise<'raised' | { readonly refused: string }>;
+  propose(proposal: MoveProposal, because: string, reading?: string): Promise<'raised' | { readonly refused: string }>;
   /** One notice to the owner. Total. */
   notifyOwner(notice: WardenAutoMoveNotice): Promise<void>;
   /** Append one Warden event to the ferret's own journal. Total. */
@@ -503,7 +506,7 @@ export class WardenAutoMoveService {
     source: { readonly agent: string; readonly harness: AutoMoveSubject['harness'] },
     named: string,
     config: WardenConfig,
-  ): Promise<{ readonly agent: string; readonly note?: string }> {
+  ): Promise<{ readonly agent: string; readonly note?: string; readonly reading?: string }> {
     const choice = chooseFailoverTarget({
       source,
       named,
@@ -518,6 +521,7 @@ export class WardenAutoMoveService {
       ...(refused === undefined
         ? {}
         : { note: `${named} was turned down (${refused.why}), so it went to ${choice.runtime.name} instead.` }),
+      ...(choice.reading === undefined ? {} : { reading: choice.reading }),
     };
   }
 
@@ -558,7 +562,9 @@ export class WardenAutoMoveService {
         episode: `h${String(Math.floor(nowMs / HOUR_MS))}`,
       };
       const because = `the Warden's investigation found it stuck on ${source.agent}`;
-      const outcome = await this.ports.propose(proposal, because).catch(error => ({ refused: failureMessage(error) }));
+      const outcome = await this.ports
+        .propose(proposal, because, target.reading)
+        .catch(error => ({ refused: failureMessage(error) }));
       if (outcome !== 'raised') throw new Error(`not moved: it could not be proposed to you: ${outcome.refused}`);
       this.ports.journal.record('fleet.warden_move_proposed', {
         sessionId,
@@ -566,7 +572,10 @@ export class WardenAutoMoveService {
         to: target.agent,
         trigger: 'verdict',
       });
-      return { agent: target.agent, ...(target.note === undefined ? {} : { note: target.note }) };
+      const note = [target.note, target.reading === undefined ? undefined : `${target.agent} has ${target.reading}.`]
+        .filter((part): part is string => part !== undefined)
+        .join(' ');
+      return { agent: target.agent, ...(note === '' ? {} : { note }) };
     });
   }
 
@@ -729,10 +738,13 @@ export class WardenAutoMoveService {
       );
 
     let target: FleetRuntimeView;
+    let reading: string | undefined;
     if (endedKey !== undefined && wave !== undefined) {
       const picked = await this.chooseEnded(subject, config, memory, nowMs, wave, endedKey, because);
-      if ('target' in picked) target = picked.target;
-      else return picked;
+      if ('target' in picked) {
+        target = picked.target;
+        reading = noFreshReading(target, wave.facts);
+      } else return picked;
     } else {
       const choice = chooseMoveTarget({
         source: { agent: subject.agent, harness: subject.harness },
@@ -749,11 +761,12 @@ export class WardenAutoMoveService {
           `Not moved although ${because}: no login could take it. ${triedLine(choice.tried)} ${stayPutWords(subject, config, nowMs)}`,
         );
       target = choice.runtime;
+      reading = choice.reading;
     }
 
     // Every target is another login (never the one that ran out): the owner's to approve, so nothing is stopped or moved
     // now. Its jobs are dealt with when they approve.
-    return await this.propose(subject, target, memory, nowMs, because, wave);
+    return await this.propose(subject, target, memory, nowMs, because, wave, reading);
   }
 
   /**
@@ -768,6 +781,7 @@ export class WardenAutoMoveService {
     nowMs: number,
     because: string,
     wave?: Wave,
+    reading?: string,
   ): Promise<Considered> {
     // Asked already for this ferret on this login, by whichever trigger saw it first: one approval, not two.
     if (sessionMemory(memory, subject.id).held?.endsWith(`|${subject.agent}|proposed`) === true)
@@ -779,7 +793,9 @@ export class WardenAutoMoveService {
       trigger: subject.trigger,
       episode: episodeOf(subject, nowMs),
     };
-    const outcome = await this.ports.propose(proposal, because).catch(error => ({ refused: failureMessage(error) }));
+    const outcome = await this.ports
+      .propose(proposal, because, reading)
+      .catch(error => ({ refused: failureMessage(error) }));
     if (outcome !== 'raised') {
       const detail = `Not moved although ${because}: it could not be proposed to you: ${outcome.refused}.`;
       await this.listFailed(subject.id, detail);
@@ -794,7 +810,7 @@ export class WardenAutoMoveService {
       to: target.wrapper,
       trigger: subject.trigger,
     });
-    return this.hold(subject, memory, nowMs, 'proposed', proposedLine(proposal, because));
+    return this.hold(subject, memory, nowMs, 'proposed', proposedLine(proposal, because, reading));
   }
 
   /**

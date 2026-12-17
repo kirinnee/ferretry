@@ -36,7 +36,12 @@ const limited = (id = 's1', status = 'rate_limited', agent = 'claude-a-wrapper',
 
 const fleetFacts = facts({
   runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
-  credentials: [credential('claude-a-login'), credential('claude-b-login'), credential('claude-c-login')],
+  // b and c were read now (the facts helper stamps a number with `now`): a move onto them is onto a measured login.
+  credentials: [
+    credential('claude-a-login'),
+    credential('claude-b-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+    credential('claude-c-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+  ],
   tools: [tool('claude', true)],
 });
 
@@ -53,7 +58,7 @@ const overBudget: AutoMoveSubject = {
 interface Recorded {
   readonly moves: Record<string, unknown>[];
   /** The approvals the Warden asked the owner for, with the sentence each was raised for. */
-  readonly proposed: (MoveProposal & { readonly because: string })[];
+  readonly proposed: (MoveProposal & { readonly because: string; readonly reading?: string })[];
   readonly resumed: string[];
   /** The turn each resume handed the ferret. */
   readonly resumeNotes: string[];
@@ -114,8 +119,8 @@ function subject(
       recorded.moves.push({ sessionId, ...request });
       recorded.agents.set(sessionId, request.agent);
     },
-    propose: async (proposal, because) => {
-      recorded.proposed.push({ ...proposal, because });
+    propose: async (proposal, because, reading) => {
+      recorded.proposed.push({ ...proposal, because, ...(reading === undefined ? {} : { reading }) });
       return options.propose?.() ?? 'raised';
     },
     resume: async (sessionId, message) => {
@@ -158,7 +163,7 @@ function subject(
   const approve = async (settings: WardenConfig = config(), nowMs = NOW) => {
     const proposal = recorded.proposed.at(-1);
     if (proposal === undefined) throw new Error('nothing was proposed');
-    const { because: _because, ...asked } = proposal;
+    const { because: _because, reading: _reading, ...asked } = proposal;
     return await service.approve(asked, settings, nowMs);
   };
   return { service, recorded, ledger, sweep, sweepAt, approve };
@@ -782,7 +787,7 @@ describe('WardenAutoMoveService.failoverTarget', () => {
 });
 
 describe('WardenAutoMoveService.moveCandidates', () => {
-  it('should list the ready logins for each ferret, most headroom first', async () => {
+  it('should list the ready logins for each ferret, most headroom first and a never-read one last', async () => {
     // Arrange
     const { service } = subject();
 
@@ -795,7 +800,8 @@ describe('WardenAutoMoveService.moveCandidates', () => {
     // Assert
     should(listed).deepEqual([
       { sessionId: 's1', currentAgent: 'claude-a-wrapper', candidates: ['claude-b-wrapper', 'claude-c-wrapper'] },
-      { sessionId: 's2', currentAgent: 'claude-b-wrapper', candidates: ['claude-a-wrapper', 'claude-c-wrapper'] },
+      // a was never read, so it comes after the measured c.
+      { sessionId: 's2', currentAgent: 'claude-b-wrapper', candidates: ['claude-c-wrapper', 'claude-a-wrapper'] },
     ]);
   });
 
@@ -815,6 +821,75 @@ describe('WardenAutoMoveService.moveCandidates', () => {
     // Assert
     should(unread).deepEqual([{ sessionId: 's1', currentAgent: 'claude-a-wrapper', candidates: [] }]);
     should(skipped).deepEqual([]);
+  });
+});
+
+describe('a move to a login with no fresh reading', () => {
+  const stale = (name: string) =>
+    credential(`${name}-login`, {
+      usage: { at: new Date(NOW - 5 * MINUTE).toISOString(), fiveHour: { usedPercent: 10 }, weekly: {} },
+    });
+  const staleFleet = facts({
+    runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+    credentials: [credential('claude-a-login'), stale('claude-b'), stale('claude-c')],
+    tools: [tool('claude', true)],
+    now: new Date(NOW).toISOString(),
+  });
+
+  it('should only PROPOSE it, saying "no fresh reading", and never move the ferret itself', async () => {
+    // Arrange
+    const { recorded, sweep } = subject({ facts: async () => staleFleet });
+
+    // Act
+    const result = await sweep();
+
+    // Assert
+    should(recorded.moves).deepEqual([]);
+    should(recorded.proposed.map(entry => [entry.to, entry.reading])).deepEqual([
+      ['claude-b-wrapper', 'no fresh reading: unknown (last read 5 min ago)'],
+    ]);
+    should(result.actions[0]?.detail).match(
+      /\(no fresh reading: unknown \(last read 5 min ago\)\)\. It waits for your approval/,
+    );
+  });
+
+  it('should name the reading when a verdict’s move is proposed, and not when the login was measured', async () => {
+    // Arrange
+    const { service, recorded } = subject({ facts: async () => staleFleet });
+    const verdict = {
+      sessionId: 's1',
+      source: { agent: 'claude-a-wrapper', harness: 'claude' as const },
+      named: 'claude-b-wrapper',
+    };
+
+    // Act
+    const target = await service.failover(verdict, config(), NOW);
+
+    // Assert
+    should(target).deepEqual({
+      agent: 'claude-b-wrapper',
+      note: 'claude-b-wrapper has no fresh reading: unknown (last read 5 min ago).',
+    });
+    should(recorded.proposed.map(entry => entry.reading)).deepEqual([
+      'no fresh reading: unknown (last read 5 min ago)',
+    ]);
+  });
+
+  it('should add the reading to the note of a verdict that named a refused login', async () => {
+    // Arrange: the verdict names the login the ferret is on, so the best other login is taken instead.
+    const { service } = subject({ facts: async () => staleFleet });
+
+    // Act
+    const target = await service.failover(
+      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-a-wrapper' },
+      config(),
+      NOW,
+    );
+
+    // Assert
+    should(target.note).match(
+      /^claude-a-wrapper was turned down \(.*\), so it went to claude-b instead\. claude-b-wrapper has no fresh reading/,
+    );
   });
 });
 

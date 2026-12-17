@@ -66,12 +66,18 @@ export interface MoveProposalWords {
 
 /**
  * The words of one proposal. `because` is the trigger's own sentence ("claude-a hit its usage limit"); `ferret` is the name
- * the owner knows the ferret by.
+ * the owner knows the ferret by; `reading` is set when the login to go to has no fresh usage reading, and then the
+ * approval says so instead of saying the login has room.
  */
-export function proposalWords(proposal: MoveProposal, ferret: string, because: string): MoveProposalWords {
+export function proposalWords(
+  proposal: MoveProposal,
+  ferret: string,
+  because: string,
+  reading?: string,
+): MoveProposalWords {
   return {
     title: `Move ${ferret} to ${proposal.to}?`,
-    why: `${because}. ${proposal.to} is ready and has room. The Warden does not move a ferret to another login by itself.`,
+    why: `${because}. ${readyWords(proposal.to, reading)} The Warden does not move a ferret to another login by itself.`,
     recommendation: `Approve, so ${ferret} carries on from where it stopped on ${proposal.to}.`,
     howToResolve: `Approve to move it now. Reject to leave it on ${proposal.from}. You can also move it yourself: fy ferret move ${proposal.sessionId} -a <runtime>.`,
   };
@@ -81,5 +87,11 @@ export function proposalWords(proposal: MoveProposal, ferret: string, because: s
 export const proposedFailover = (to: string): string => `Proposed moving it to ${to}. It waits for your approval.`;
 
 /** The same sentence, as a line in Recent actions. */
-export const proposedLine = (proposal: MoveProposal, because: string): string =>
-  `Proposed moving it from ${proposal.from} to ${proposal.to} because ${because}. It waits for your approval.`;
+export const proposedLine = (proposal: MoveProposal, because: string, reading?: string): string =>
+  `Proposed moving it from ${proposal.from} to ${proposal.to} because ${because}${reading === undefined ? '' : ` (${reading})`}. It waits for your approval.`;
+
+/** What is said of the login to go to: ready and with room, or ready with no fresh number to say how much. */
+const readyWords = (login: string, reading: string | undefined): string =>
+  reading === undefined
+    ? `${login} is ready and has room.`
+    : `${login} is ready, but it has ${reading}, so it is not known how much room it has.`;

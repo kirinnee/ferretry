@@ -58,12 +58,77 @@ describe('a login’s headroom', () => {
       should(quotaOf(reading(30_000), NOW)).match({ state: 'plenty', leftPercent: 90 });
     });
 
-    it('should turn a reading of 31 s into unknown: no number, no windows, and never 0 % or 100 %', () => {
-      const old = quotaOf(reading(31_000, 100), NOW);
+    it('should turn a claim of room that is 31 s old into unknown: no number, no windows, and never 0 % or 100 %', () => {
+      const old = quotaOf(reading(31_000, 40), NOW);
       should(old).match({ state: 'unknown', windows: [], summary: 'unknown (last read 1 min ago)' });
       should(old.leftPercent).be.undefined();
       should(quotaOf(reading(31_000, 0), NOW).summary).not.match(/%/);
       should(quotaOf(reading(4 * 60_000), NOW).summary).equal('unknown (last read 4 min ago)');
+    });
+
+    it('should keep, on an old reading, the most the login can have left: it is a ceiling, never room', () => {
+      should(quotaOf(reading(31_000, 40), NOW).atMostLeftPercent).equal(60);
+      should(quotaOf(reading(31_000, 90), NOW).atMostLeftPercent).equal(10);
+      should(quotaOf(reading(0, 90), NOW).atMostLeftPercent).be.undefined();
+    });
+
+    it('should keep a window the old reading had full, with its reset still ahead, EXHAUSTED and say how old it is', () => {
+      const full = (ageMs: number, resetsAt?: string) =>
+        credential({
+          usage: {
+            at: new Date(Date.parse(NOW) - ageMs).toISOString(),
+            fiveHour: { usedPercent: 100, ...(resetsAt === undefined ? {} : { resetsAt }) },
+            weekly: {},
+          },
+        });
+      should(quotaOf(full(4 * 60_000, '2026-10-30T18:00:00.000Z'), NOW)).match({
+        state: 'exhausted',
+        leftPercent: 0,
+        summary: 'out of quota until 18:00Z (last read 4 min ago)',
+      });
+      should(quotaOf(full(31_000), NOW)).match({ state: 'exhausted', summary: 'out of quota (last read 1 min ago)' });
+      // A fresh one says no age.
+      should(quotaOf(full(0, '2026-10-30T18:00:00.000Z'), NOW).summary).equal('out of quota until 18:00Z');
+      // The reset has passed since: that window is back, and the old reading proves nothing about room.
+      should(quotaOf(full(4 * 60_000, '2026-10-30T11:58:00.000Z'), NOW)).match({
+        state: 'unknown',
+        atMostLeftPercent: 100,
+      });
+    });
+
+    it('should keep a provider that said "no more work" exhausted until a window has reset since', () => {
+      const provider = (windows: { label: 'month'; usedPercent: number; resetsAt?: string }[]) =>
+        credential({
+          usage: {
+            fiveHour: {},
+            weekly: {},
+            provider: { at: '2026-10-30T11:55:00.000Z', exhausted: true, windows },
+          },
+        });
+      should(quotaOf(provider([]), NOW)).match({ state: 'exhausted', summary: 'out of quota (last read 5 min ago)' });
+      should(quotaOf(provider([{ label: 'month', usedPercent: 70 }]), NOW).state).equal('exhausted');
+      should(
+        quotaOf(provider([{ label: 'month', usedPercent: 70, resetsAt: '2026-10-30T11:56:00.000Z' }]), NOW).state,
+      ).equal('unknown');
+    });
+
+    it('should treat a reading stamped more than 5 s ahead of now as unknown (read in the future), and 5 s as fresh', () => {
+      const ahead = (ms: number, usedPercent = 10) =>
+        credential({
+          usage: { at: new Date(Date.parse(NOW) + ms).toISOString(), fiveHour: { usedPercent }, weekly: {} },
+        });
+      should(quotaOf(ahead(5_000), NOW)).match({ state: 'plenty', leftPercent: 90 });
+      should(quotaOf(ahead(5_001), NOW)).match({
+        state: 'unknown',
+        windows: [],
+        atMostLeftPercent: 90,
+        summary: 'unknown (read in the future)',
+      });
+      // A future stamp is no proof of room, but an exhausted one stays exhausted.
+      should(quotaOf(ahead(60_000, 100), NOW)).match({
+        state: 'exhausted',
+        summary: 'out of quota (read in the future)',
+      });
     });
 
     it('should keep when it was read, so a surface can say how old the unknown is', () => {
@@ -183,14 +248,28 @@ describe('why a runtime cannot start a ferret', () => {
     should(refusal(runtime(), undefined, facts({ credentials: [] }))).be.undefined();
   });
 
-  it('should not refuse a start as out of quota on a reading too old to be one', () => {
+  it('should still refuse a start as out of quota on an OLD reading of a full window: an old reading cannot give room back', () => {
     const old = credential({
-      usage: { at: '2026-10-30T11:00:00.000Z', fiveHour: { usedPercent: 100 }, weekly: {} },
+      usage: {
+        at: '2026-10-30T11:00:00.000Z',
+        fiveHour: { usedPercent: 100, resetsAt: '2026-10-30T18:00:00.000Z' },
+        weekly: {},
+      },
     });
-    should(refusal(runtime(), undefined, facts({ credentials: [old] }))).be.undefined();
+    should(refusal(runtime(), undefined, facts({ credentials: [old] }))).match({
+      code: 'out_of_quota',
+      message: /out of quota until 18:00Z \(last read 60 min ago\)/,
+    });
     should(refusal(runtime(), undefined, facts({ credentials: [old], staleAfterMs: 2 * 3_600_000 }))?.code).equal(
       'out_of_quota',
     );
+  });
+
+  it('should not refuse a start on an old reading that only claimed room', () => {
+    const old = credential({
+      usage: { at: '2026-10-30T11:00:00.000Z', fiveHour: { usedPercent: 10 }, weekly: {} },
+    });
+    should(refusal(runtime(), undefined, facts({ credentials: [old] }))).be.undefined();
   });
 
   it('should accept a runtime that is ready', () => {

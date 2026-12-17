@@ -12,6 +12,9 @@ import { FerretIdSchema, FerretStateSchema } from '@ferretry/core-ferrets/contra
 
 const Positive = z.number().int().positive();
 const NonNegative = z.number().int().nonnegative();
+/** No reading is judged fresh for less than this: a smaller `staleAfterMs` would leave the Warden nothing to decide on. */
+export const MIN_WARDEN_STALE_AFTER_MS = 10_000;
+const StaleAfter = z.number().int().min(MIN_WARDEN_STALE_AFTER_MS);
 
 // ─── settings (`config/warden.yaml`) ─────────────────────────────────────────────────────────────────────────────
 export const WARDEN_SWEEP_INTERVALS = [1, 2, 5, 10, 15] as const;
@@ -111,7 +114,8 @@ export const DEFAULT_WARDEN_AUTO_MOVE = {
 
 /**
  * How old a login's usage reading may be and still be a number the Warden decides on (30 s). Older, or never read:
- * the reading is UNKNOWN — never "100 % left", never "0 %". Raising it trusts older numbers, so it is a loosening.
+ * the reading is UNKNOWN — never "100 % left", never "0 %" — and can only lose room, never gain it. Raising it trusts older
+ * numbers, so it is a loosening; lowering it only makes more logins unknown, so it is not. Never under {@link MIN_WARDEN_STALE_AFTER_MS}.
  */
 export const DEFAULT_WARDEN_STALE_AFTER_MS = 30_000;
 
@@ -137,7 +141,7 @@ const ConfigShape = {
   maxAssignedWardens: Positive,
   assignedCooldownMinutes: NonNegative,
   blessMinutes: NonNegative,
-  staleAfterMs: Positive,
+  staleAfterMs: StaleAfter,
 };
 /** The effective settings: every key present. */
 export const WardenConfigSchema = z.strictObject(ConfigShape);
@@ -177,7 +181,7 @@ export const WardenFileSchema = z.strictObject({
   maxAssignedWardens: Positive.optional(),
   assignedCooldownMinutes: NonNegative.optional(),
   blessMinutes: NonNegative.optional(),
-  staleAfterMs: Positive.optional(),
+  staleAfterMs: StaleAfter.optional(),
 });
 export type WardenFile = z.infer<typeof WardenFileSchema>;
 /**

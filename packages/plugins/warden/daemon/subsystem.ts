@@ -426,10 +426,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
     },
     ledger: moveLedger,
-    propose: async (proposal, because) => {
+    propose: async (proposal, because, reading) => {
       try {
         const ferret = await ferrets.get(proposal.sessionId as FerretId).catch(() => undefined);
-        await agenda.proposeMove(proposal, proposalWords(proposal, ferret?.name ?? proposal.sessionId, because));
+        await agenda.proposeMove(
+          proposal,
+          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading),
+        );
         return 'raised';
       } catch (error) {
         return { refused: error instanceof Error ? error.message : String(error) };
