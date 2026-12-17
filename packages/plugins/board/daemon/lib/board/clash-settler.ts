@@ -4,13 +4,13 @@
  * each by its own daemon write, until none changes. The loop lives here, beside the queue; the service only hands in its ports.
  *
  * Two rules keep it honest:
- * - WHEN: from what the write CHANGED (`claimsMoved`), never from a list of action names. A drop, a reopen, a reparent, a
- *   move to a closed lane, a PR link, a claim, a dependency: whichever write moved a live claim or a unit's rank.
+ * - WHEN: from what the write CHANGED (`queueMoved`, the view of the task before a write against the view after it: `queue-view.ts`), never from a list of action names. A drop, a reopen, a reparent, a
+ *   move to a closed lane, a PR link, a claim, a dependency: whichever write moved anything the queue or the gate read, a refile and a born or archived task included.
  * - WHAT: the board the merge gate reads (`openWorking`: the open tasks, the closed children of any task read, and what they
  *   name), through ONE shared read (`openIndex`), for the scan and for the re-judge inside each write. The settle can
  *   never see a narrower board than the gate, so a wait the gate holds is never retired or missed because its helper closed.
  */
-import { factsOf, endedUnbuilt, type BoardProjectId, type Task, type TaskId } from '../../../contract/index.ts';
+import { factsOf, type BoardProjectId, type Task, type TaskId } from '../../../contract/index.ts';
 import { settleClashes } from './clash-queue.ts';
 import type { LaneSets } from './graph.ts';
 import type { BoardStore } from './ports.ts';
@@ -18,23 +18,6 @@ import { openIndex } from './working-index.ts';
 
 /** How many writes one settle may make; each writes one task and adds at most its clash waits, so the bound only guards a rule that never ends. */
 export const MAX_SETTLE_ROUNDS = 1000;
-
-/** What a task is judged by in the queue: its claims, whether it is live, where it hangs, what it waits on, what it ships, and whether it shipped. */
-const judged = (task: Task): string =>
-  JSON.stringify([
-    task.files,
-    task.dropped,
-    task.parent,
-    task.dependsOn,
-    task.links.prs,
-    task.laneId,
-    task.work?.stage,
-    task.work?.milestones,
-    endedUnbuilt(task),
-  ]);
-
-/** Whether a write moved anything the clash queue judges: the live claims of the task or the rank of its unit. */
-export const claimsMoved = (before: Task, after: Task): boolean => before !== after && judged(before) !== judged(after);
 
 /** What the settler needs: the store to read the gate's board, and the service's own write. */
 export interface SettlerPorts {

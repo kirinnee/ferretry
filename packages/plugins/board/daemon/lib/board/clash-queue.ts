@@ -25,6 +25,7 @@ import {
 import { BoardIndex, blockerDone, dependencyCycle, dependencyStatus, type LaneSets } from './graph.ts';
 import { ClaimOrder } from './claim-order.ts';
 import { ShippingUnits } from './shipping-unit.ts';
+import { queueBoard } from './queue-view.ts';
 
 /** How much of each path a note quotes, so two long paths still fit in one note. */
 const QUOTED_PATH_LENGTH = 400;
@@ -167,10 +168,12 @@ const reaches = (edges: ReadonlyMap<string, ReadonlySet<string>>, to: string, fr
 export const planClashes = (
   task: Task,
   claimed: readonly string[],
-  index: BoardIndex,
+  board: BoardIndex,
   laneSets: LaneSets,
 ): ClashPlan => {
   if (claimed.length === 0) return { waits: [], unqueued: [] };
+  // The queue reads the board through the one view (`queue-view.ts`), as the gate does.
+  const index = queueBoard(board);
   const units = new ShippingUnits(index);
   const ranks = new ClaimOrder(
     index.cards.filter(card => card.dropped === null),
@@ -305,7 +308,7 @@ const withTask = (index: BoardIndex, task: Task): BoardIndex =>
  * purpose (`released`) stays gone.
  */
 export const settleClashes = (task: Task, context: ClashContext): Task => {
-  const kept = retireStaleWaits(task, { ...context, index: withTask(context.index, task) });
+  const kept = retireStaleWaits(task, { ...context, index: queueBoard(withTask(context.index, task)) });
   return queueBehindClashes(kept, kept.files, { ...context, index: withTask(context.index, kept) });
 };
 

@@ -1,26 +1,35 @@
 /**
- * THE ONE INVARIANT of the clash queue (3487 fix round 5), as a property over the real service on real SQLite: after EVERY
+ * THE ONE INVARIANT of the clash queue (3487 fix rounds 5-7), as a property over the real service on real SQLite: after EVERY
  * write, every wait the merge gate holds is a stored row, shown in `blockedBy`, and `undepend` (the documented waiver) takes it
  * out; a wait that was waived or freed on purpose never comes back as what it was.
  *
- * Random (seeded) sequences of block / unblock of every kind, depend / undepend (an owner override included), claim, release,
- * link PR, DROP / REOPEN, REPARENT and a MOVE into and out of a closed lane (3487 round 6: the writes that move the claims
- * without making one) over four tasks:
- * F1 (lead), F2 (F1's helper: rides F1's PR), F3 and F4 (each its own PR). A failure prints the seed and every step.
+ * Random (seeded) sequences over four tasks in TWO projects (F1 lead, F2 its helper, F3 in the other project, F4), plus the
+ * tasks the sequence makes. Every step is drawn from EVERY action the action schema accepts (`CardActionRequestSchema.options`,
+ * enumerated, never a hand list: a new action is drawn at once, and the build fails until it has a step, `STEPS_OF`), plus
+ * create and spawn (a task BORN, with claims, under a lead or not). A failure prints the seed and every step.
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { CardActionRequestSchema, type Task, type TaskId } from '../../../contract/index.ts';
+import {
+  CardActionRequestSchema,
+  CardCreateRequestSchema,
+  EXTERNAL_LANE_TRIGGERS,
+  type Task,
+  type TaskActionRequest,
+  type TaskId,
+} from '../../../contract/index.ts';
 import { BoardIndex, BoardService } from '../../../daemon/lib/board/index.ts';
 import { planClashes } from '../../../daemon/lib/board/clash-queue.ts';
 import { openWorking } from '../../../daemon/lib/board/working-index.ts';
 import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
-import { boardTask, FakeLanes, lanes, MACHINE, PROJECT, world } from '../../support/board.ts';
+import { boardTask, FakeLanes, lanes, MACHINE, OTHER_PROJECT, PROJECT, world } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
 const owner = { kind: 'owner' } as const;
 const act = (request: object) => CardActionRequestSchema.parse(request);
-const IDS = ['F1', 'F2', 'F3', 'F4'] as const;
+const START = ['F1', 'F2', 'F3', 'F4'] as const;
+/** The most tasks one sequence holds: the ones it starts with and the ones it makes. */
+const MAX_TASKS = 8;
 const PRS: Readonly<Record<string, string>> = {
   F1: 'https://github.com/o/r/pull/41',
   F3: 'https://github.com/o/r/pull/42',
@@ -29,8 +38,8 @@ const PRS: Readonly<Record<string, string>> = {
 const PATHS = ['x.ts', 'dir/', 'dir/a.ts', 'y.ts'] as const;
 const KINDS = ['build-after', 'release-after', 'decision', 'legal-review', 'spec-after', 'someone-else', 'my-own-kind'];
 const SHIP_KINDS = new Set(['build-after', 'release-after', 'shipped', 'released']);
-const SEEDS = 200;
-const STEPS = 24;
+const SEEDS = 300;
+const STEPS = 28;
 
 /** A small seeded generator (mulberry32): the same seed, the same sequence. */
 const generator = (seed: number) => {
@@ -71,52 +80,120 @@ const open = async () => {
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
   await seed(boardTask({ id: 'F1' }));
   await seed(boardTask({ id: 'F2', parent: { id: 'F1' } }));
-  await seed(boardTask({ id: 'F3' }));
+  // F3 starts on the OTHER board: a refile into and out of the clashing project is a step like any other.
+  await seed(boardTask({ id: 'F3', projectId: OTHER_PROJECT as never }));
   await seed(boardTask({ id: 'F4' }));
+  // The counter starts at F1: move it past the four seeded tasks, so a task the sequence makes has a new id.
+  for (const _ of START) await service.reserve('feature');
   return { rig, service };
 };
 
-type Step = { readonly request: Record<string, unknown>; readonly id: string };
+/** One step: an action on a task, or a task made (`create`, or `spawn` the way a start makes a helper). */
+type Step =
+  | { readonly kind: 'act'; readonly id: string; readonly request: Record<string, unknown>; readonly ferret?: string }
+  | { readonly kind: 'create' | 'spawn'; readonly request: Record<string, unknown> };
+
+type Random = ReturnType<typeof generator>;
+/** What a maker may draw from: the task acted on, the others, and what is stored. */
+interface Draw {
+  readonly random: Random;
+  readonly id: string;
+  readonly task: Task;
+  readonly others: readonly string[];
+  readonly on: { readonly id: string };
+}
+type ActionName = TaskActionRequest['action'];
+type Maker = (draw: Draw) => Record<string, unknown>;
+const ask = { text: 'again', source: 'owner' };
+
+/**
+ * A step for EVERY action the schema accepts, keyed by the action's own name: `Record<ActionName, ...>` makes the build fail
+ * for an action added to the schema without one, and the draw below reads the names from the schema, so none is left out.
+ */
+const STEPS_OF: Record<ActionName, Maker> = {
+  move: ({ random }) => ({ to: random.pick(['closed', 'todo', 'nowhere']), reason: 'back or forth' }),
+  trigger: ({ random }) => ({ event: random.pick(EXTERNAL_LANE_TRIGGERS), reason: 'it happened' }),
+  focus: () => ({}),
+  block: ({ random, on }) => ({
+    reason: 'wait',
+    ...random.pick([{}, { kind: random.pick(KINDS) }, { kind: random.pick(KINDS), on }]),
+  }),
+  unblock: ({ random, task, on }) => {
+    const row = task.dependsOn.length > 0 ? random.pick(task.dependsOn) : undefined;
+    return random.next() < 0.7 && row !== undefined
+      ? { kind: String(row.until), on: row.task, reason: 'go' }
+      : { kind: random.pick(KINDS), on };
+  },
+  depend: ({ random, on }) => ({
+    task: on,
+    until: random.pick([...KINDS, 'shipped', 'released']),
+    ...(random.next() < 0.3 ? { override: { reason: 'owner says go' } } : {}),
+  }),
+  undepend: ({ random, task, on }) => ({
+    task: task.dependsOn.length > 0 ? random.pick(task.dependsOn).task : on,
+    reason: 'go',
+  }),
+  drop: () => ({ reason: 'not needed' }),
+  reopen: () => ({ to: 'todo', reason: 'back', ask }),
+  clarify: () => ({ text: 'more words', source: 'owner' }),
+  link: ({ random, id }) =>
+    PRS[id] !== undefined && random.next() < 0.8 ? { pr: PRS[id] } : { branch: 'work/branch' },
+  assign: ({ random }) => ({ assignee: random.pick(['lead', 'helper', null]) }),
+  claim: () => ({}),
+  adopt: () => ({ reason: 'the lead is gone' }),
+  note: () => ({ text: 'a note' }),
+  edit: ({ random }) => ({ title: `a title ${String(random.next())}` }),
+  file: ({ random, task }) =>
+    task.files.length > 0 && random.next() < 0.25
+      ? { path: random.pick(task.files), release: true, reason: 'done' }
+      : { path: random.pick(PATHS) },
+  order: ({ random }) => ({ order: random.pick([null, 1, 2]) }),
+  visibility: ({ random }) => ({ visibility: random.pick(['public', 'private']) }),
+  snooze: ({ random }) => ({ until: random.pick([null, '2027-01-01T00:00:00.000Z']) }),
+  reparent: ({ random, others }) => ({ parent: random.pick([null, ...others.map(ref => ({ id: ref }))]) }),
+  refile: ({ random }) => ({ projectId: random.pick([PROJECT, OTHER_PROJECT]), reason: 'wrong board' }),
+};
+
+/** Every action the action schema accepts, read from the schema itself. */
+const ACTIONS: readonly ActionName[] = CardActionRequestSchema.options.map(option => option.shape.action.value);
+/** The ways a task is born (a request, or a start). */
+const BIRTHS = ['create', 'spawn'] as const;
 
 /** What the sequence may do next, given what is stored (so most steps are meaningful, and a few are refused). */
-const choose = (random: ReturnType<typeof generator>, stored: ReadonlyMap<string, Task>): Step => {
-  const id = random.pick(IDS);
-  const task = stored.get(id) as Task;
-  const others = IDS.filter(other => other !== id);
+const choose = (random: Random, stored: ReadonlyMap<string, Task>): Step => {
+  const ids = [...stored.keys()];
+  const kind = random.pick<ActionName | (typeof BIRTHS)[number]>([...ACTIONS, ...BIRTHS]);
+  if (kind === 'create' || kind === 'spawn') {
+    if (stored.size >= MAX_TASKS) return choose(random, stored);
+    const parent = random.pick([null, ...ids]);
+    return {
+      kind,
+      request: {
+        kind: 'feature',
+        title: 'a made task',
+        ask,
+        assignee: 'lead',
+        projectId: random.pick([PROJECT, OTHER_PROJECT]),
+        parent: parent === null ? null : { id: parent },
+        files: random.pick([
+          [],
+          [random.pick(PATHS)],
+          [random.pick(PATHS), random.pick(PATHS)].filter((path, at, all) => all.indexOf(path) === at),
+        ]),
+      },
+    };
+  }
+  const id = random.pick(ids);
+  const others = ids.filter(other => other !== id);
+  const maker = STEPS_OF[kind] as Maker | undefined;
+  if (maker === undefined) throw new Error(`the action ${kind} has no step: add one to STEPS_OF`);
   const on = { id: random.pick(others) };
-  const rows = task.dependsOn;
-  // Writes that change which claims are live or how the units rank, without a claim of their own (round 6).
-  const moves = random.next();
-  if (moves < 0.04) return { id, request: { action: 'drop', reason: 'not needed' } };
-  if (moves < 0.08)
-    return { id, request: { action: 'reopen', to: 'todo', reason: 'back', ask: { text: 'again', source: 'owner' } } };
-  if (moves < 0.13)
-    return { id, request: { action: 'reparent', parent: random.pick([null, ...others.map(ref => ({ id: ref }))]) } };
-  if (moves < 0.17) return { id, request: { action: 'move', to: 'closed', reason: 'done' } };
-  if (moves < 0.21) return { id, request: { action: 'move', to: 'todo', reason: 'more to do' } };
-  if (moves < 0.25) {
-    const until = random.pick([...KINDS, 'shipped', 'released']);
-    return { id, request: { action: 'depend', task: on, until, override: { reason: 'owner says go' } } };
-  }
-  const roll = random.next();
-  if (roll < 0.3) return { id, request: { action: 'file', path: random.pick(PATHS) } };
-  if (roll < 0.36 && task.files.length > 0)
-    return { id, request: { action: 'file', path: random.pick(task.files), release: true, reason: 'done' } };
-  if (roll < 0.46 && PRS[id] !== undefined) return { id, request: { action: 'link', pr: PRS[id] } };
-  if (roll < 0.58) {
-    const kind = random.pick(KINDS);
-    return { id, request: { action: 'block', reason: 'wait', kind, on } };
-  }
-  if (roll < 0.66) {
-    return { id, request: { action: 'depend', task: on, until: random.pick(['shipped', 'released']) } };
-  }
-  if (roll < 0.84 && rows.length > 0) {
-    const row = random.pick(rows);
-    return { id, request: { action: 'unblock', kind: String(row.until), on: row.task, reason: 'go' } };
-  }
-  if (roll < 0.9) return { id, request: { action: 'unblock', kind: random.pick(KINDS), on } };
-  if (rows.length > 0) return { id, request: { action: 'undepend', task: random.pick(rows).task, reason: 'go' } };
-  return { id, request: { action: 'undepend', task: on, reason: 'go' } };
+  return {
+    kind: 'act',
+    id,
+    request: { action: kind, ...maker({ random, id, task: stored.get(id) as Task, others, on }) },
+    ...(kind === 'focus' || kind === 'claim' || kind === 'adopt' ? { ferret: 'lead' } : {}),
+  };
 };
 
 /** One run of a seed: every assertion after every step, the whole log in the failure. */
@@ -128,8 +205,10 @@ const run = async (seed: number): Promise<void> => {
   const fail = (why: string): never => {
     throw new Error(`seed ${String(seed)}: ${why}\n  steps:\n    ${log.join('\n    ')}\n  stored:\n    ${dump}`);
   };
+  /** Every task the sequence holds: the four it starts with, and each one it makes. */
+  const known: string[] = [...START];
   const snapshot = async (): Promise<Map<string, Task>> =>
-    new Map(await Promise.all(IDS.map(async id => [id, (await rig.store.get(id as TaskId)) as Task] as const)));
+    new Map(await Promise.all(known.map(async id => [id, (await rig.store.get(id as TaskId)) as Task] as const)));
   /** Pairs a person waived or freed on purpose (`task>target>kind`), until they write that wait again. */
   const waived = new Set<string>();
   const freed = new Set<string>();
@@ -156,7 +235,15 @@ const run = async (seed: number): Promise<void> => {
         // The one declared exception: a wait the queue REFUSES to store (it would close a loop, or pass the dependency cap) and
         // reports as unqueued. Asked of the queue itself, not of a note: the history window drops old notes.
         const board = new BoardIndex((await openWorking(rig.store)).cards, MACHINE);
-        const plan = planClashes(holder, holder.files, board, new Map([[PROJECT, lanes(PROJECT)]]));
+        const plan = planClashes(
+          holder,
+          holder.files,
+          board,
+          new Map([
+            [PROJECT, lanes(PROJECT)],
+            [OTHER_PROJECT, lanes(OTHER_PROJECT, 'pr')],
+          ]),
+        );
         if (plan.waits.some(each => each.card.id === on))
           fail(`the gate holds ${card} behind ${on}, the queue would store it, and it is not stored`);
         if (!plan.unqueued.some(each => each.card.id === on))
@@ -202,20 +289,41 @@ const run = async (seed: number): Promise<void> => {
       continue;
     }
     const step = choose(random, stored);
-    log.push(`${step.id} ${JSON.stringify(step.request)}`);
+    log.push(`${step.kind === 'act' ? step.id : step.kind} ${JSON.stringify(step.request)}`);
     if (process.env.CLASH_TRACE !== undefined) console.log(seed, log.at(-1), JSON.stringify(held), dump);
-    const written = await service.act(step.id, act(step.request), owner).then(
+    const born = async (): Promise<void> => {
+      const request = CardCreateRequestSchema.parse(step.request);
+      if (step.kind === 'spawn') {
+        const id = await service.reserve('feature');
+        await service.spawn(id, request, {
+          owner: 'lead',
+          by: 'lead',
+          focus: 'lead',
+          projectId: request.projectId as never,
+        });
+        known.push(id);
+      } else known.push((await service.create(request, owner)).card.id);
+    };
+    const written = await (step.kind === 'act'
+      ? service.act(
+          step.id,
+          act(step.request),
+          step.ferret === undefined ? owner : { kind: 'ferret', ferret: step.ferret },
+        )
+      : born()
+    ).then(
       () => true,
       (error: unknown) => {
         const code = (error as { code?: string }).code;
-        if (code === undefined) fail(`an unexpected failure: ${String(error)}`);
+        if (code === undefined) fail(`an unexpected failure: ${String(error)} ${(error as Error).stack ?? ''}`);
         return false;
       },
     );
-    if (written) {
+    if (written && step.kind === 'act') {
       const request = step.request;
       const pair = (target: unknown) => `${step.id}>${String((target as { id: string }).id)}`;
-      if (request.action === 'block' || request.action === 'depend') {
+      // A block that names no task (the old external wait, a block on the world) writes no wait on a task.
+      if ((request.action === 'block' || request.action === 'depend') && (request.on ?? request.task) !== undefined) {
         const target = (request.on ?? request.task) as { id: string };
         waived.delete(pair(target));
         for (const key of [...freed]) if (key.startsWith(`${pair(target)}>`)) freed.delete(key);

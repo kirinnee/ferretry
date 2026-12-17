@@ -1,16 +1,11 @@
 /**
- * The clash settler (3487 round 6): WHEN it runs comes from what a write changed (`claimsMoved`), and WHAT it judges is the board
+ * The clash settler (3487 round 6): WHEN it runs comes from what a write changed (`queueMoved`, `queue-view.test.ts`), and WHAT it judges is the board
  * the merge gate reads (a closed helper of an open lead included), the scan and the re-judge through the same read.
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { type BoardProjectId, type LaneSet, PrLinkSchema, type Task, type TaskId } from '../../../contract/index.ts';
-import {
-  claimsMoved,
-  MAX_SETTLE_ROUNDS,
-  settleBoard,
-  type SettlerPorts,
-} from '../../../daemon/lib/board/clash-settler.ts';
+import { MAX_SETTLE_ROUNDS, settleBoard, type SettlerPorts } from '../../../daemon/lib/board/clash-settler.ts';
 import { boardTask, lanes, NOW, PROJECT } from './support.ts';
 
 const EARLY = '2026-01-01T00:00:00.000Z';
@@ -66,27 +61,6 @@ const rig = (tasks: readonly Task[], closed: readonly string[] = []) => {
   };
   return { stored, written, told, ports, reads };
 };
-
-describe('claimsMoved: what a write changed that the clash queue judges', () => {
-  const base = boardTask({ id: 'F1', files: ['x.ts'] });
-
-  it('should be false for the same task, and for a change the queue never reads', () => {
-    should(claimsMoved(base, base)).be.false();
-    should(claimsMoved(base, { ...base, title: 'another title' })).be.false();
-  });
-
-  it.each([
-    ['a claim', { files: ['x.ts', 'y.ts'] }],
-    ['a drop', { dropped: { at: NOW, by: { kind: 'owner' }, reason: 'no' } }],
-    ['a reparent', { parent: { id: 'F9' } }],
-    ['a wait', { dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] }],
-    ['a PR link', linking(41)],
-    ['a move to another lane', { laneId: 'done' }],
-    ['a Work stage', { work: { stage: 'built' } }],
-  ])('should be true for %s', (_name, change) => {
-    should(claimsMoved(base, { ...base, ...(change as object) } as Task)).be.true();
-  });
-});
 
 describe('settleBoard', () => {
   it('should write the claim wait of a task whose helper already CLOSED, read from the board the gate reads', async () => {

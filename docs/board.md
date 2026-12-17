@@ -1607,9 +1607,16 @@ for that feature to be built before merging."_ (&I38; the design is
   is a separate merge from its lead's) — a task it already depends on, one it took out of its queue with
   `fy task undepend`, and a wait that would close a cycle between tasks or between two PRs' units (that clash leaves
   a note instead). The rule is `ShippingUnits` in `packages/daemon/src/lib/board/shipping-unit.ts`.
-- **One invariant, enforced at the end of every write that changed what the queue judges** (derived from what the write changed,
-  never from a list of actions: a claim or release, a dependency, a PR link, a drop or reopen, a reparent, a move into or out of a
-  closed lane, a Work stage; `claimsMoved` in `clash-settler.ts`): every wait the merge gate derives from the claims
+- **One invariant, enforced at the end of every write that changed what the queue judges.** There is ONE view of a task,
+  `queueView` in `queue-view.ts`: the task with only what is known to be unread taken out (its event window, its prose, its display
+  order, its snooze, who asked, the visibility, where it landed). The clash queue (`planClashes`, `settleClashes`) and the merge gate
+  (`mergeGateOf`) read every task through it (`queueBoard`), and the settle trigger (`queueMoved`) compares the view of the
+  task before a write with the view after it, on EVERY write path: a write (a claim or release, a dependency, a PR link, a drop or
+  reopen, a reparent, a REFILE, a move into or out of a closed lane, a Work stage), a create and a spawn (a task BORN with claims, or
+  one that ships or waits, counts as changed; a create with claims settles inside the section that made it), and a ferret's archive
+  or revive of its steps (a task that leaves the open board or comes back). A field a task gains later is in the view until
+  someone proves the queue never reads it, so a new field over-settles and never under-settles. An archived closed task needs none:
+  the gate reads a lead's closed children archived or not. Every wait the merge gate derives from the claims
   is a stored row, so `blockedBy` shows it and `undepend` — the documented waiver — takes it out. The write runs the clash
   queue again (`settleClashes`, called once by `applyAction`) in the gate's own order (`ClaimOrder`, one rank per unit), then the
   settler (`clash-settler.ts`) settles every other task the same way, one daemon write each, until none changes. The scan, the

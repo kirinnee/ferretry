@@ -65,7 +65,8 @@ import {
   withEvent,
 } from './task-actions.ts';
 import { queueBehindClashes } from './clash-queue.ts';
-import { claimsMoved, settleBoard } from './clash-settler.ts';
+import { settleBoard } from './clash-settler.ts';
+import { queueMoved } from './queue-view.ts';
 import { relocationTarget } from './relocation-target.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { mergeGateOf } from './merge-gate.ts';
@@ -308,7 +309,7 @@ export class BoardService {
         const decision = await decide(current);
         const next = decision.task;
         landed = undefined;
-        changed = current !== undefined && next !== null && claimsMoved(current, next);
+        changed = next !== null && queueMoved(current, next);
         if (next === null || current === undefined || next.laneId === current.laneId) return decision;
         const move = { card: id, from: current.laneId, to: next.laneId };
         const by = next.history.at(-1)?.actor ?? { kind: 'daemon' as const };
@@ -331,8 +332,8 @@ export class BoardService {
     return result;
   }
 
-  /** Settles the whole board's clash queue, one at a time board-wide (a write that moved the claims it judges). */
-  private async settleAfterWrite(): Promise<void> {
+  /** Settles the whole board's clash queue, one at a time board-wide (a write that moved what the queue judges; an archive). */
+  async settleAfterWrite(): Promise<void> {
     await this.ports.serial.run(DEPENDENCY_SECTION, async () => await this.settleBoard());
   }
 
@@ -618,10 +619,19 @@ export class BoardService {
         },
         stamp,
       );
-    const created = request.files.length > 0 ? await this.ports.serial.run(DEPENDENCY_SECTION, build) : await build();
+    // A task born with claims settles the board in the section that made it; one born without waits settles after (the same trigger).
+    const created =
+      request.files.length > 0
+        ? await this.ports.serial.run(DEPENDENCY_SECTION, async () => {
+            const made = await build();
+            if (!made.replayed && made.result !== undefined) await this.settleBoard();
+            return made;
+          })
+        : await build();
     const id = created.id;
     if (created.replayed || created.result === undefined) return await this.view(id);
     const task = created.result;
+    if (request.files.length === 0 && queueMoved(undefined, task)) await this.settleAfterWrite();
     // After the insert: a failed create never leaves a thread linked to a task that does not exist.
     const unlinked = await this.linkThread(thread, { id, machineId }).then(
       () => undefined,
@@ -794,7 +804,7 @@ export class BoardService {
     });
     if (outcome === null) return null;
     // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
-    if (before !== undefined && claimsMoved(before, outcome.task)) await this.settleAfterWrite();
+    if (queueMoved(before, outcome.task)) await this.settleAfterWrite();
     await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
     return outcome;
   }
@@ -854,7 +864,7 @@ export class BoardService {
       ? await this.ports.serial.run(DEPENDENCY_SECTION, async () => {
           const done = await write(undefined, true);
           // The queue's invariant holds for every task the write reaches, inside the same section.
-          if (!replayed && done.outcome.task !== null && claimsMoved(done.card, done.outcome.task)) {
+          if (!replayed && done.outcome.task !== null && queueMoved(done.card, done.outcome.task)) {
             await this.settleBoard();
           }
           return done;
@@ -1044,17 +1054,25 @@ export class BoardService {
 
   /** A new task under a reserved id: prepared, then stored (a start names the id in the brief before it exists). */
   private async insert(id: TaskId, request: TaskCreateRequest, facts: NewTaskFacts): Promise<Task> {
+    // With claims it runs in the dependency section and settles there itself (`write` would wait for the section it is in).
+    const claiming = request.files.length > 0;
     const persist = async (): Promise<Task> => {
       const ready = await this.prepare(id, request, facts);
-      await this.write(id, async current => {
-        if (current !== undefined)
-          throw new BoardUnavailableError(`the counter issued ${id}, which a task already holds`);
-        return { task: ready, result: undefined };
-      });
+      await this.write(
+        id,
+        async current => {
+          if (current !== undefined)
+            throw new BoardUnavailableError(`the counter issued ${id}, which a task already holds`);
+          return { task: ready, result: undefined };
+        },
+        undefined,
+        claiming,
+      );
+      if (claiming) await this.settleBoard();
       return ready;
     };
     // A task born with claims queues behind clashes (docs/design/clash-queue.md), inside the dependency section.
-    return request.files.length === 0 ? await persist() : await this.ports.serial.run(DEPENDENCY_SECTION, persist);
+    return claiming ? await this.ports.serial.run(DEPENDENCY_SECTION, persist) : await persist();
   }
 
   /** The task a request makes, ready to store: its lane, its asker, its visibility and its place in the clash queue. */
