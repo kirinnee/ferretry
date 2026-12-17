@@ -38,7 +38,7 @@ describe('the session fold, on a compaction of the agent’s context', () => {
       phase: 'busy',
       tool: 'Read',
       generation: 3,
-      merging: { kind: 'assistant', text: 'half a thought', seq: 2 },
+      merging: { kind: 'assistant', text: 'half a thought', seq: 2, started: 1 },
     };
     const event: SessionEvent = { t: 'compaction', at: AT, seq: 3, compaction: { trigger: 'auto' } };
     const { view, records } = reduce(busy, event);
