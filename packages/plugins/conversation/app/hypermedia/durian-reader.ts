@@ -53,6 +53,8 @@ export type Reading =
   | {
       readonly kind: 'rich';
       readonly read: ReadMessage;
+      /** The text this document was read from: a term's tip belongs to it (`glossary-term.tsx`), so a rewrite ends the tip. */
+      readonly source: string;
       /** The id prefix this document was read with: the same for every message of the same text, so the document can be kept. */
       readonly prefix: string;
     }
@@ -124,10 +126,20 @@ class WeightedLru {
 
 /** One message on screen: what it last asked for, and the last document it drew. */
 export interface Slot {
-  /** The ask waiting to be sent: replaced by every newer one. */
-  job: { readonly source: string; readonly arriving: boolean } | undefined;
+  /** The ask waiting to be sent: replaced by every newer one. `order` says which ask it was, counted per slot. */
+  job: { readonly source: string; readonly arriving: boolean; readonly order: number } | undefined;
   /** The last document this message drew, kept while its next one is awaited. */
   drawn: Reading | undefined;
+  /** The order of the ask `drawn` answers. An answer to an older ask never replaces it: the latest ask wins, never the latest answer. */
+  drawnOrder: number;
+  /** Whether the ask `drawn` answers was a streaming one: only then may the document stand in for the text that ends the stream. */
+  drawnArriving: boolean;
+  /** The text this slot LAST asked for: the one text a reading may be drawn into it for (`draw`), unless that ask is streaming. */
+  asked: string | undefined;
+  /** Whether the ask above is a streaming one (`arriving`): its text grows, so an older streamed answer is a prefix of it. */
+  askedArriving: boolean;
+  /** How many asks this slot has made. */
+  asks: number;
   /** When this slot's last ask was sent. */
   lastSent: number;
   /** A pending delayed ask (a streaming message asked for again too soon). */
@@ -137,6 +149,7 @@ export interface Slot {
 interface Running {
   readonly id: number;
   readonly slot: Slot;
+  readonly order: number;
   readonly source: string;
   readonly arriving: boolean;
   readonly timer: unknown;
@@ -160,10 +173,12 @@ export function idPrefixOf(source: string): string {
 export interface DurianReader {
   /** A fresh slot for one message on screen. */
   slot(): Slot;
-  /** What the message is now: from the cache, else the document it last drew, else pending. Stable until something changes. */
+  /** What the message is now: from the cache, else (a streaming text, or the end of a stream) the document it last drew, else pending: a rewrite is plain until read. Stable until something changes. */
   snapshot(slot: Slot, source: string, arriving: boolean): Reading;
   /** Asks for the message to be read (the latest ask of a slot replaces its earlier one). */
   want(slot: Slot, source: string, arriving: boolean): void;
+  /** Starts the worker if there is none and nothing is starting it, so the first text read waits for no load. */
+  warm(): void;
   /** The message is gone from the screen: its waiting ask is dropped. */
   release(slot: Slot): void;
   subscribe(listener: () => void): () => void;
@@ -199,9 +214,48 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
   const notify = (): void => {
     for (const listener of [...listeners]) listener();
   };
-  const keep = (slot: Slot, source: string, arriving: boolean, reading: Reading): void => {
+  /**
+   * THE ONE WAY A READING IS DRAWN INTO A SLOT, from the cache or from the worker alike, and only for an ask newer than the one
+   * the slot already draws (the latest ask wins, never the latest answer):
+   *  - A REWRITE (the slot's latest ask is not streaming, or the answered one was not) draws only a document read from the text the
+   *    slot LAST asked for: an answer to a text it has since moved on from is kept for that text (another slot may ask for it), never
+   *    drawn here over the newer, and no intermediate text is ever drawn.
+   *  - A STREAMING ask (both are streaming) draws any newer answer: a message grows one parse at a time, so an answer that comes
+   *    after a newer delta was sent is a prefix of the newer text, and the order rule alone stops a jump back.
+   *  - PLAIN TEXT RETIRES THE DOCUMENT. When the slot's latest ask is answered as plain text (over a limit, too slow, failed, no worker,
+   *    or the worker said so) the slot draws that text as it is: the document it held was of an older text and is never drawn again.
+   */
+  const draw = (slot: Slot, order: number, source: string, arriving: boolean, reading: Reading): void => {
+    if (order <= slot.drawnOrder) return;
+    if (reading.kind === 'plain') {
+      if (source !== slot.asked) return;
+      slot.drawn = undefined;
+      slot.drawnOrder = order;
+      return;
+    }
+    if (reading.kind !== 'rich') return;
+    if (reading.source !== slot.asked && !(arriving && slot.askedArriving)) return;
+    slot.drawn = reading;
+    slot.drawnOrder = order;
+    slot.drawnArriving = arriving;
+  };
+  /**
+   * WHAT A SLOT SHOWS WHILE THE TEXT IT IS ASKED FOR IS BEING READ (E20 round 8, the lead's ruling). A REWRITE (a text that is not
+   * streaming) is shown as its own plain text until its reading comes: the older document, whatever it said, is never drawn under
+   * the new text's proof provider, and the box keeps the layout steady meanwhile. Two exceptions keep what is the SAME message:
+   *  - a STREAMING ask keeps the last document it drew (an older prefix of the text it is for; the order rule stops a jump back);
+   *  - the text that ENDS a stream (it starts with the streamed prefix last drawn) keeps that prefix drawn, or the chat would blink
+   *    to plain text at the end of every message.
+   */
+  const held = (slot: Slot, source: string, arriving: boolean): Reading | undefined => {
+    const drawn = slot.drawn;
+    if (drawn?.kind !== 'rich') return undefined;
+    if (arriving || drawn.source === source) return drawn;
+    return slot.drawnArriving && source.startsWith(drawn.source) ? drawn : undefined;
+  };
+  const keep = (slot: Slot, order: number, source: string, arriving: boolean, reading: Reading): void => {
     settled[arriving ? 1 : 0].set(source, reading);
-    if (reading.kind === 'rich') slot.drawn = reading;
+    draw(slot, order, source, arriving, reading);
   };
 
   /** Ends the worker, whatever it was doing. */
@@ -226,7 +280,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     running = undefined;
     if (done === undefined) return;
     timers.clear(done.timer);
-    keep(done.slot, done.source, done.arriving, reading);
+    keep(done.slot, done.order, done.source, done.arriving, reading);
     notify();
   };
 
@@ -236,7 +290,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     for (const slot of waiting.splice(0)) {
       const job = slot.job;
       slot.job = undefined;
-      if (job !== undefined) settled[job.arriving ? 1 : 0].set(job.source, plain('unavailable'));
+      if (job !== undefined) keep(slot, job.order, job.source, job.arriving, plain('unavailable'));
     }
     notify();
   };
@@ -256,6 +310,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       finish({
         kind: 'rich',
         read: { doc: message.doc, drawable: new Map(message.drawable) },
+        source: current.source,
         prefix: idPrefixOf(current.source),
       });
     else finish(plain(message.kind === 'text' ? 'text' : 'failed'));
@@ -298,7 +353,10 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     let next: Slot | undefined;
     for (next = waiting.shift(); next !== undefined; next = waiting.shift()) {
       const job = next.job;
-      if (job !== undefined && cached(job.source, job.arriving) === undefined) break;
+      const known = job === undefined ? undefined : cached(job.source, job.arriving);
+      if (job !== undefined && known === undefined) break;
+      // An ask another slot's parse has answered meanwhile is drawn from the cache now, as `want` does: the slot's next held draw is this one.
+      if (job !== undefined && known !== undefined) draw(next, job.order, job.source, job.arriving, known);
       next.job = undefined;
     }
     if (next === undefined || next.job === undefined) return;
@@ -307,7 +365,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       if (!starting) start();
       return;
     }
-    const { source, arriving } = next.job;
+    const { source, arriving, order } = next.job;
     next.job = undefined;
     next.lastSent = timers.now();
     const id = nextId++;
@@ -317,6 +375,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     running = {
       id,
       slot,
+      order,
       source,
       arriving,
       timer: timers.set(() => {
@@ -336,14 +395,33 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
   };
 
   return {
-    slot: () => ({ job: undefined, drawn: undefined, lastSent: Number.NEGATIVE_INFINITY, timer: undefined }),
-    snapshot: (slot, source, arriving) => cached(source, arriving) ?? slot.drawn ?? PENDING,
+    slot: () => ({
+      job: undefined,
+      drawn: undefined,
+      drawnOrder: 0,
+      drawnArriving: false,
+      asked: undefined,
+      askedArriving: false,
+      asks: 0,
+      lastSent: Number.NEGATIVE_INFINITY,
+      timer: undefined,
+    }),
+    snapshot: (slot, source, arriving) => cached(source, arriving) ?? held(slot, source, arriving) ?? PENDING,
+    warm() {
+      if (worker === undefined && !starting) start();
+    },
     want(slot, source, arriving) {
-      if (cached(source, arriving) !== undefined) {
+      const order = ++slot.asks;
+      slot.asked = source;
+      slot.askedArriving = arriving;
+      const known = cached(source, arriving);
+      if (known !== undefined) {
         slot.job = undefined;
+        // What the message now shows is this ask's answer: nothing older may be drawn over it.
+        draw(slot, order, source, arriving, known);
         return;
       }
-      slot.job = { source, arriving };
+      slot.job = { source, arriving, order };
       if (slot.timer !== undefined) return;
       const wait = slot.lastSent + streamInterval - timers.now();
       if (!arriving || wait <= 0) {

@@ -89,12 +89,11 @@ describe('Avatar', () => {
 });
 
 describe('Prose', () => {
-  it('draws a card text as the card detail does: bold, code, lists and a card reference as a link', async () => {
-    const root = await show(<Prose text={'**bold** words and `code`\n\n- one\n- two\n\nSee &F12'} />);
+  it('draws a task text with the one Work prose view: bold, code and lists (references: work-prose.test.tsx)', async () => {
+    const root = await show(<Prose text={'**bold** words and `code`\n\n- one\n- two'} />);
     expect(root.querySelector('strong')?.textContent).toBe('bold');
     expect(root.querySelector('code')?.textContent).toBe('code');
     expect([...root.querySelectorAll('li')].map(item => item.textContent)).toEqual(['one', 'two']);
-    expect(root.querySelector('[data-card-reference]')?.getAttribute('data-card-reference')).toBe('F12');
   });
 });
 

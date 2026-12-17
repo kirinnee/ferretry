@@ -5,6 +5,7 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
+import { type ProseTerm, WorkProse } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
@@ -56,8 +57,26 @@ export function Avatar({ name }: { readonly name: string }) {
   );
 }
 
-export function Prose({ text }: { readonly text: string }) {
-  return <div className="fy-board-detail__prose">{taskProse(text)}</div>;
+/** A task text. Given a `docKey` (the brief, the spec) its box keeps the height it had when this device last drew it. */
+export function Prose({
+  text,
+  docKey,
+  terms,
+}: {
+  readonly text: string;
+  readonly docKey?: string;
+  /** The task's glossary, for the text as it is now. */
+  readonly terms?: readonly ProseTerm[];
+}) {
+  return (
+    <div className="fy-board-detail__prose">
+      {docKey === undefined ? (
+        taskProse(text)
+      ) : (
+        <WorkProse className="fy-seg" docKey={docKey} text={text} {...(terms === undefined ? {} : { terms })} />
+      )}
+    </div>
+  );
 }
 
 /**
@@ -126,16 +145,18 @@ export function AskSection({
   names,
   now,
   onOpenSession,
+  renderProse = taskProse,
 }: {
   readonly task: TaskView;
   readonly names: FerretNames;
   readonly now: number;
   readonly onOpenSession: (sessionId: string) => void;
+  readonly renderProse?: ProseRenderer;
 }) {
   const origin = askOrigin(task, names, ageLabel(task.createdAt, now));
   return (
     <>
-      <blockquote className="fy-board-detail__ask">{taskProse(askWords(task.ask.text))}</blockquote>
+      <blockquote className="fy-board-detail__ask">{renderProse(askWords(task.ask.text))}</blockquote>
       <p className="fy-board-detail__quiet" data-kind="ask-origin">
         from {origin.who}
         {origin.via === null ? null : ` via ${origin.via}`}
@@ -166,7 +187,7 @@ export function AskSection({
                     : 'you'}
                 {clarification.by.kind === 'ferret' ? ` (${names(clarification.by.ferret)})` : ''}:{' '}
               </span>
-              <div className="fy-board-detail__clarified">{taskProse(clarification.text)}</div>
+              <div className="fy-board-detail__clarified">{renderProse(clarification.text)}</div>
             </li>
           ))}
         </ul>

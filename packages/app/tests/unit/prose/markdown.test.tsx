@@ -230,6 +230,28 @@ describe('Markdown references', () => {
     should(opened).deepEqual(['F12']);
   });
 
+  test('should give a proved task link the address its surface names, so a new tab opens the task', () => {
+    // Arrange
+    const opened: string[] = [];
+    const tree = render(
+      <Markdown
+        onTaskOpen={id => opened.push(id)}
+        taskHref={id => (id === 'F12' ? '/d/d1/board/F12' : undefined)}
+        taskReferenceResolver={() => true}
+        text="see &F12 and &F13"
+      />,
+    );
+
+    // Act
+    const anchors = anchorsOf(tree.root);
+    anchors[0]?.props.onClick(primaryClick());
+
+    // Assert: a real address; a task the surface names none for keeps the envelope; a plain click still opens it.
+    should(anchors[0]?.props.href).equal('/d/d1/board/F12');
+    should(anchors[1]?.props.href).equal('#fy-reference?kind=task&id=F13');
+    should(opened).deepEqual(['F12']);
+  });
+
   test('should hand a proved agenda reference to its opener', () => {
     // Arrange
     const opened: AgendaId[] = [];
