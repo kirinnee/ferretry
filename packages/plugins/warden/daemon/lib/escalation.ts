@@ -716,6 +716,21 @@ function reasonFor(
 }
 
 /**
+ * Whether only the owner can resolve this subject: a verdict that needs a human, an action held for the owner's
+ * yes, a question nobody is attending, or a provider that needs signing in. Such a subject ALWAYS buzzes when it
+ * is raised: a quieter notice of the same ferret never stands in for it.
+ */
+function ownerOnly(entry: { readonly subject: Subject; readonly reason: Reason }): boolean {
+  const { subject, reason } = entry;
+  return (
+    reason.kind === 'needs_human' ||
+    reason.kind === 'held' ||
+    subject.anomaly.kind === 'unattended_question' ||
+    subject.anomaly.kind === 'provider_unavailable'
+  );
+}
+
+/**
  * The raises and resolutions this sweep's evidence supports, and the subjects that still stand.
  *
  * Deterministic: the same inputs always yield the same plan in the same order.
@@ -751,10 +766,17 @@ export function planWardenEscalations(input: WardenEscalationInput): WardenEscal
   /** References moved to a new home this sweep: their old row is cleared as moved, not as recovered. */
   const carriedRefs = new Set<string>();
   if (remedyPermitsEscalation(input.remedy)) {
+    const walk: { subject: Subject; reason: Reason }[] = [];
     for (const subject of subjects.values()) {
       const reason = reasonFor(subject, verdicts, routes);
       if (reason === undefined) continue;
       standing.push(subject.key);
+      walk.push({ subject, reason });
+    }
+    // OWNER-ONLY FIRST. A thing only the owner can do (sign-in, secret, passkey, payment, approval, a waiting
+    // question) is walked before the soft flags, so it claims the buzz of its ferret's plan. Stable otherwise.
+    const ordered = [...walk.filter(entry => ownerOnly(entry)), ...walk.filter(entry => !ownerOnly(entry))];
+    for (const { subject, reason } of ordered) {
       const ref = refOn(subject, boardOf(subject.anomaly.sessionId));
       const open = openOn.get(ref) ?? [];
       const home = homeOf(subject, nodesById, open, boardOf);
@@ -799,6 +821,7 @@ export function planWardenEscalations(input: WardenEscalationInput): WardenEscal
       const ferretId = subject.anomaly.sessionId;
       const alreadyBuzzed =
         !subject.fleet &&
+        !ownerOnly({ subject, reason }) &&
         ([...notified].some(key => key !== subject.key && key.startsWith(`${ferretId}|`)) || buzzed.has(ferretId));
       if (!subject.fleet && !alreadyBuzzed) buzzed.add(ferretId);
       const { ping: _ping, ...quiet } = notice;

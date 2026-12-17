@@ -495,6 +495,50 @@ describe('a stuck queue never reaches the owner (design: Messages, Case 2)', () 
     should(stuckInbox.notices.size).equal(0);
   });
 
+  it('should tell the next lead, or the quiet owner list, when the lead it told has finished and the ferret is still stuck', async () => {
+    let now = NOW;
+    const stuck = new FakeStuckInbox();
+    const subject = harness({
+      config: enabled(),
+      fleet: [underLead('boss'), lead('boss', { parent: 'top' }), lead('top')],
+      stuckInbox: stuck,
+      now: () => now,
+    });
+    await subject.service.run({ force: false });
+    now = NOW + 5 * MINUTE;
+    await subject.service.run({ force: false });
+    should(subject.state().stuckInbox?.ryu?.lead).equal('boss');
+
+    // The lead finishes while the ferret is still stuck: its own lead hears next.
+    subject.setFleet([underLead('boss'), lead('boss', { parent: 'top', status: 'stopped' }), lead('top')]);
+    now = NOW + 10 * MINUTE;
+    await subject.service.run({ force: false });
+    should(subject.remedies.filter(remedy => remedy.action === 'nudge').map(remedy => remedy.sessionId)).eql([
+      'boss',
+      'top',
+    ]);
+    should(stuck.notices.size).equal(0);
+    should(subject.state().stuckInbox?.ryu?.lead).equal('top');
+
+    // That one finishes too, and nobody is left: the quiet owner list holds it, with no lead recorded.
+    subject.setFleet([
+      underLead('boss'),
+      lead('boss', { parent: 'top', status: 'stopped' }),
+      lead('top', { status: 'stopped' }),
+    ]);
+    now = NOW + 15 * MINUTE;
+    await subject.service.run({ force: false });
+    should(stuck.notices.has('ryu')).be.true();
+    should(subject.state().stuckInbox?.ryu?.lead).be.undefined();
+    should(subject.state().stuckInbox?.ryu?.noticedAt).be.a.String();
+
+    // And once on the owner list it is not told again.
+    now = NOW + 20 * MINUTE;
+    const before = subject.remedies.length;
+    await subject.service.run({ force: false });
+    should(subject.remedies.length).equal(before);
+  });
+
   it('should reach a top-level ferret’s owner silently: listed on the quiet notice, no lead told', async () => {
     let now = NOW;
     const stuckInbox = new FakeStuckInbox();

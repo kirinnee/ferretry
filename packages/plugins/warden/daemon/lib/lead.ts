@@ -46,3 +46,16 @@ export function leadNoticeMessage(name: string, sessionId: string, line: string)
     'The Warden did not raise this with the owner; you lead this ferret, so look at it, or ask the Warden to. No reply is needed.'
   );
 }
+
+/**
+ * Whether a lead that was told is no longer there to look: finished, or gone from the machine's records. A notice
+ * told to such a lead is made again (to the next lead, else the owner's quiet list), so a ferret that is still
+ * stuck never ends up reaching nobody.
+ */
+export function leadGoneFrom(fleet: readonly WardenSessionView[]): (lead: string) => boolean {
+  const byId = new Map(fleet.map(session => [session.config.id, session]));
+  return lead => {
+    const session = byId.get(lead);
+    return session === undefined || isTerminalStatus(session.state.status);
+  };
+}

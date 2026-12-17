@@ -758,6 +758,79 @@ describe('one buzz per ferret per episode (design: Messages, Case 6)', () => {
     should(result.raise[0]?.ping).be.undefined();
   });
 
+  it('should buzz for an unattended question of a ferret whose soft flag was already told', () => {
+    // Arrange
+    const question = anomaly({ kind: 'unattended_question', detail: 'it waits on a question' });
+
+    // Act
+    const result = plan({
+      anomalies: [question],
+      routes: [jevRoute({}, OFF, question)],
+      notified: new Set(['s1|warden:ask:sus_thinking']),
+    });
+
+    // Assert
+    should(result.raise).have.length(1);
+    should(result.raise[0]?.ping).be.true();
+  });
+
+  it('should buzz for a sign-in of a ferret whose soft flag was already told', () => {
+    // Arrange
+    const signIn = anomaly({ kind: 'provider_unavailable', detail: 'the login expired' });
+
+    // Act
+    const result = plan({
+      anomalies: [signIn],
+      routes: [jevRoute({}, OFF, signIn)],
+      notified: new Set(['s1|warden:ask:sus_thinking']),
+    });
+
+    // Assert
+    should(result.raise[0]?.ping).be.true();
+  });
+
+  it('should buzz for a needs-human verdict and a held act of a ferret whose soft flag was already told', () => {
+    // Arrange
+    const verdict = {
+      at: at(-2),
+      targetSession: 's1',
+      anomalyKind: 'agent_frozen' as const,
+      verdict: 'needs_human' as const,
+      explicitNeedsHuman: true,
+      reason: 'It needs a passkey.',
+      reportPath: '/v.md',
+    };
+    const notified = new Set(['s1|warden:ask:sus_thinking']);
+
+    // Act
+    const needsHuman = plan({ anomalies: [frozen], routes: [], verdicts: [verdict], notified });
+    const heldOne = plan({
+      routes: [{ anomaly: anomaly(), reason: { kind: 'held', action: held() }, evidenceAt: at(-3) }],
+      notified: new Set(['s1|warden:ask:agent_frozen']),
+    });
+
+    // Assert
+    should(needsHuman.raise[0]?.ping).be.true();
+    should(heldOne.raise[0]?.ping).be.true();
+  });
+
+  it('should let the owner-only subject claim the buzz even when a soft flag comes first in the plan', () => {
+    // Arrange
+    const question = anomaly({ kind: 'unattended_question', detail: 'it waits on a question' });
+
+    // Act
+    const result = plan({
+      anomalies: [anomaly(), question],
+      routes: [jevRoute(), jevRoute({}, OFF, question)],
+    });
+
+    // Assert
+    const byKind = (kind: string) => result.raise.find(entry => entry.anomalyKind === kind);
+    should(byKind('unattended_question')?.ping).be.true();
+    should(byKind('sus_thinking')?.ping).be.undefined();
+    should(result.standing).eql(['s1|warden:ask:sus_thinking', 's1|warden:ask:unattended_question']);
+  });
+
   it('should buzz for a different ferret even while the first one was told', () => {
     // Act
     const second = anomaly({ sessionId: 's2' });

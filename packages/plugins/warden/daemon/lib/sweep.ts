@@ -181,7 +181,7 @@ import {
 } from './jev-checks.ts';
 import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgements, treeResponse } from './jev-tree.ts';
 import { leftoverBrowserCandidates } from './leftovers.ts';
-import { leadNoticeMessage, leadOf } from './lead.ts';
+import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
 import type { ReflexEvent } from './liveness-monitor.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
@@ -2897,6 +2897,7 @@ export class WardenSweepService {
       stuck: input.stuck,
       memory: input.state.stuckInput ?? {},
       enabled: input.force || input.config.enabled,
+      leadGone: leadGoneFrom(input.fleet),
     });
     const memory: Record<string, StuckInputTold> = { ...input.state.stuckInput };
     let state = input.state;
@@ -2945,7 +2946,13 @@ export class WardenSweepService {
         this.ports.journal.record('fleet.warden_input_notice_failed', { sessionId, sendId });
         return;
       }
-      memory[sessionId] = { ...memory[sessionId], sendId, noticedAt: input.at };
+      const { lead: _before, ...kept } = memory[sessionId] ?? { sendId };
+      memory[sessionId] = {
+        ...kept,
+        sendId,
+        noticedAt: input.at,
+        ...(heard.lead === undefined ? {} : { lead: heard.lead }),
+      };
       this.ports.journal.record('fleet.warden_input_noticed', {
         sessionId,
         sendId,
@@ -3073,6 +3080,7 @@ export class WardenSweepService {
       memory: input.state.stuckInbox ?? {},
       enabled: input.force || input.config.enabled,
       unread: input.inbox.unread,
+      leadGone: leadGoneFrom(input.fleet),
     });
     const memory: Record<string, InboxStuckTold> = { ...input.state.stuckInbox };
     let state = input.state;
@@ -3138,7 +3146,14 @@ export class WardenSweepService {
         continue;
       }
       const told = memory[step.sessionId];
-      if (told !== undefined) memory[step.sessionId] = { ...told, noticedAt: input.at };
+      if (told !== undefined) {
+        const { lead: _before, ...kept } = told;
+        memory[step.sessionId] = {
+          ...kept,
+          noticedAt: input.at,
+          ...(heard.lead === undefined ? {} : { lead: heard.lead }),
+        };
+      }
       this.ports.journal.record('fleet.warden_inbox_noticed', {
         sessionId: step.sessionId,
         messageId: step.messageId,
@@ -3163,7 +3178,7 @@ export class WardenSweepService {
     readonly at: string;
     readonly message: string;
     readonly detail: string;
-  }): Promise<{ readonly state: WardenRuntimeState; readonly told: boolean }> {
+  }): Promise<{ readonly state: WardenRuntimeState; readonly told: boolean; readonly lead?: string }> {
     const lead = leadOf(input.sessionId, new Map(input.fleet.map(session => [session.config.id, session])));
     if (lead === undefined) return { state: input.state, told: false };
     const typed = await this.ports.remedies.nudge(lead, input.message).then(
@@ -3194,6 +3209,7 @@ export class WardenSweepService {
         detail: `Told its lead ${lead}, not the owner. ${input.detail}`,
       }),
       told: true,
+      lead,
     };
   }
 

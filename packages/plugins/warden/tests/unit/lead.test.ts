@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { leadNoticeMessage, leadOf, type WardenSessionView } from '../../daemon/lib/index.ts';
+import { leadGoneFrom, leadNoticeMessage, leadOf, type WardenSessionView } from '../../daemon/lib/index.ts';
 import { session } from './sweep-harness.ts';
 
 /** Who is told instead of the owner: the first live autonomous ancestor, one level at a time. */
@@ -83,6 +83,17 @@ describe('leadOf', () => {
     for (let index = 1; index <= 20; index += 1)
       specs.push({ id: `g${String(index)}`, parent: `g${String(index + 1)}`, status: 'stopped' });
     should(leadOf('g0', fleetOf(...specs))).be.undefined();
+  });
+});
+
+describe('leadGoneFrom', () => {
+  it('should say a lead is gone when it has finished or is no longer in the records, and not while it runs', () => {
+    const fleet = [...fleetOf({ id: 'live' }, { id: 'done', status: 'stopped' }).values()];
+    const gone = leadGoneFrom(fleet);
+
+    should(gone('live')).be.false();
+    should(gone('done')).be.true();
+    should(gone('pruned')).be.true();
   });
 });
 
