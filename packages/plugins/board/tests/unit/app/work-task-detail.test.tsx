@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { PENDING_PROSE_ATTRIBUTE, provideToShell } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, must, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { implementApp } from '@ferretry/kernel/manifest';
-import { type ReactElement, type ReactNode, useState } from 'react';
+import { type ReactElement, type ReactNode, useEffect, useState } from 'react';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
@@ -24,11 +24,15 @@ function StandInProse({
   text,
   className,
   terms,
+  onShown,
 }: {
   text: string;
   className?: string;
   terms?: readonly { term: string }[];
+  onShown?: (text: string) => void;
 }) {
+  // Like Durian's view, it says which text it drew.
+  useEffect(() => onShown?.(text), [onShown, text]);
   const [open, setOpen] = useState<string | null>(null);
   const names = terms?.map(entry => entry.term) ?? [];
   const pattern = names.length === 0 ? null : new RegExp(`(${names.join('|')})`, 'giu');

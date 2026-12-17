@@ -22,6 +22,11 @@ export interface TermData {
   readonly meaning: string;
 }
 
+/** What a term node carries to its component: the term, what it means, and the epoch of the document it was made for (`glossary-term.tsx`: a tip opened under another epoch is closed). */
+export interface TermNode extends TermData {
+  readonly epoch: string;
+}
+
 /** The part of an `InlineDef` the walk reads. */
 export interface TermInline {
   readonly name: string;
@@ -63,14 +68,14 @@ export function termMatch(
 }
 
 /** Splits one run of prose into text and term nodes. */
-function splitRun(run: readonly Inline[], inline: TermInline): readonly Inline[] {
+function splitRun(run: readonly Inline[], inline: TermInline, epoch: string): readonly Inline[] {
   const value = run.map(node => node.v ?? '').join('');
   const finder = new RegExp(inline.match.source, `${inline.match.flags.replace(/[gy]/gu, '')}g`);
   const out: Inline[] = [];
   let cursor = 0;
   for (let found = finder.exec(value); found !== null; found = finder.exec(value)) {
     if (found.index > cursor) out.push({ t: 'text', v: value.slice(cursor, found.index) });
-    out.push({ t: 'ref', name: inline.name, text: found[0], data: inline.parse(found) });
+    out.push({ t: 'ref', name: inline.name, text: found[0], data: { ...inline.parse(found), epoch } });
     cursor = found.index + found[0].length;
   }
   if (out.length === 0) return run;
@@ -79,6 +84,6 @@ function splitRun(run: readonly Inline[], inline: TermInline): readonly Inline[]
 }
 
 /** The document with every use of the glossary's terms in its prose made a term node. Pure: the input is not changed. */
-export function withTerms(doc: Document, inline: TermInline): Document {
-  return mapProseRuns(doc, run => splitRun(run, inline), false);
+export function withTerms(doc: Document, inline: TermInline, epoch: string): Document {
+  return mapProseRuns(doc, run => splitRun(run, inline, epoch), false);
 }

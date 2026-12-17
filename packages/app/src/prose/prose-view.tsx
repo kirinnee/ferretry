@@ -1,4 +1,4 @@
-import { type ComponentType, Suspense, useMemo, useSyncExternalStore } from 'react';
+import { type ComponentType, Suspense, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Standing } from '../client/inventory.ts';
 import { registeredProseProvider } from '../connect/provides.ts';
 import { useReferenceSurface } from '../references/reference-surface.tsx';
@@ -17,6 +17,12 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    * that view loads or where it may not draw, shows none, and a task's Terms table lists every term either way.
    */
   readonly terms?: readonly ProseTerm[];
+  /**
+   * Told the text that is ON SCREEN, whenever it changes. A view that reads its text apart from the render (Conversation's, for a
+   * text too long to read at once) keeps drawing the version before while the next is read, so this is what the reader has seen,
+   * never merely the latest text handed in. A device that remembers what was read remembers this.
+   */
+  readonly onShown?: (text: string) => void;
 };
 
 /** One term of a task's glossary: the words, and what they mean. */
@@ -68,7 +74,8 @@ export function ProseView(props: ProseProps) {
   );
 }
 
-function PlainProse({ text, className, copyable, demoteHeadings }: ProseProps) {
+function PlainProse({ text, className, copyable, demoteHeadings, onShown }: ProseProps) {
+  useEffect(() => onShown?.(text), [onShown, text]);
   return (
     <Markdown
       text={text}

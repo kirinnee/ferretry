@@ -12,7 +12,7 @@ if (inline === null) throw new Error('the glossary has a term');
 
 type Node = { t: string; v?: string; text?: string; name?: string; c?: Node[] };
 const inlinesOf = (md: string): Node[] => {
-  const doc = withTerms(parse(md, { frontMatter: false }), inline);
+  const doc = withTerms(parse(md, { frontMatter: false }), inline, 'e1');
   const block = doc.blocks[0] as unknown as { md: { c: Node[] }[] };
   return block.md[0]?.c ?? [];
 };
@@ -34,7 +34,7 @@ describe('withTerms', () => {
   it('does not change the document it was given', () => {
     const doc = parse('Warm the cache.', { frontMatter: false });
     const before = JSON.stringify(doc.blocks);
-    withTerms(doc, inline);
+    withTerms(doc, inline, 'e1');
     expect(JSON.stringify(doc.blocks)).toBe(before);
   });
 
@@ -70,6 +70,6 @@ describe('withTerms inside containers', () => {
         { type: 'terminal', lines: [{ t: 'out', v: 'cache' }] },
       ],
     } as unknown as Parameters<typeof withTerms>[0];
-    expect(kinds(withTerms(doc, inline))).toBe('3');
+    expect(kinds(withTerms(doc, inline, 'e1'))).toBe('3');
   });
 });

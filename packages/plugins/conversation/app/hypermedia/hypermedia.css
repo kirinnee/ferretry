@@ -119,28 +119,30 @@
   border-radius: var(--radius-xs);
   outline: 2px solid var(--accent);
 }
+/* The tip is drawn into the prose box (`glossary-term.tsx` places it from measurements), so the box is what it is placed against. The
+   look is `kt-popover`'s (surface, edge, shadow); what is here is its measures. */
+.fy-hm,
+.fy-work-prose {
+  position: relative;
+}
 .fy-term__tip {
   position: absolute;
   z-index: 5;
-  top: calc(100% + 4px);
-  left: 0;
-  display: block;
   width: 240px;
-  max-width: calc(100vw - 32px);
-  border-radius: var(--radius-control);
+  max-width: 100%;
   padding: 7px 9px;
-  background: var(--fg);
-  color: var(--bg);
   font-size: 0.86em;
   font-style: normal;
   font-weight: normal;
   line-height: 1.45;
   text-align: left;
 }
+.fy-term__tip .fy-work-prose {
+  font-size: inherit;
+}
 
 /* A word inside a sentence keeps the line: the touch floor (a 44px box on every button, design-system.css) does not apply to a
-   target in a block of text (WCAG 2.5.8), and a box around a word would break the line it sits in. The tip's lead word keeps the
-   tip's own ink (a bold word would otherwise take the document's, which is the tip's background). */
+   target in a block of text (WCAG 2.5.8), and a box around a word would break the line it sits in. */
 .fy-hm .fy-term .fy-term__word {
   display: inline;
   min-width: 0;
@@ -149,8 +151,4 @@
   padding: 0;
   line-height: inherit;
   vertical-align: baseline;
-}
-.fy-hm .fy-term .fy-term__tip,
-.fy-hm .fy-term .fy-term__tip strong {
-  color: var(--bg);
 }

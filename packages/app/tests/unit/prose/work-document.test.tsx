@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
-import { type ReactElement, type ReactNode } from 'react';
+import { type ReactElement, type ReactNode, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { ReferenceSurfaceProvider, useReferenceSurface } from '../../../src/references/reference-surface.tsx';
 import { provideToShell } from '../../../src/connect/provides.ts';
@@ -25,16 +25,25 @@ const memory = (): LastReadStorage & { readonly data: Map<string, string> } => {
 };
 const storeOver = (storage: LastReadStorage) => new LastReadStore(storage, () => 1);
 
-const provider = (): SurfaceEntry => {
+/**
+ * What Conversation provides, as the real view behaves: it draws a text and SAYS which text it drew (`onShown`). `drawn` is what
+ * it really draws for a text handed in: by default that text; a test makes it lag, as the real view does while a worker still
+ * reads a rewrite.
+ */
+const provider = (drawn: (text: string) => string = text => text): SurfaceEntry => {
   const manifest = manifestOf('conversation', { ui: { screens: [] } });
   return entryOf(
     manifest,
     provideToShell(implementApp(manifest, { build: () => ({}) }), {
-      prose: ({ text, className }) => (
-        <section className={className} data-mark="durian">
-          {text}
-        </section>
-      ),
+      prose: function Durian({ text, className, onShown }) {
+        const shown = drawn(text);
+        useEffect(() => onShown?.(shown), [onShown, shown]);
+        return (
+          <section className={className} data-mark="durian">
+            {shown}
+          </section>
+        );
+      },
     }),
   );
 };
@@ -143,15 +152,29 @@ describe('WorkDocument', () => {
     // A phone stacks the new text first; the laptop sits them side by side (the classes, since layout is CSS).
     expect(root().querySelector('[data-rendered-change]')?.className).toContain('md:grid-cols-2');
     expect(root().querySelector('[data-rendered-side="new"]')?.className).toContain('order-first');
-    // Seen: opened, so it is read now.
-    expect(storeOver(storage).get('d1:a')).toBe('new words');
+    // Opening alone is not reading it: only an act moves the baseline.
+    expect(storeOver(storage).get('d1:a')).toBe('old words');
 
+    // Closing the two versions is the act: the version the comparison showed is what is read.
     await press('Hide changes');
     expect(root().querySelector('[data-rendered-change]')).toBeNull();
+    expect(root().querySelector('[data-work-changed]')).toBeNull();
+    expect(storeOver(storage).get('d1:a')).toBe('new words');
+  });
+
+  test('"Got it" marks the version on screen read, with the comparison open or not', async () => {
+    const storage = memory();
+    storeOver(storage).mark('d1:a', 'old words');
+    view = await mount(inShell([provider()], <WorkDocument docKey="a" store={storeOver(storage)} text="new words" />));
     await press('Show changes');
     await press('Got it');
     expect(root().querySelector('[data-work-changed]')).toBeNull();
     expect(root().querySelector('[data-rendered-change]')).toBeNull();
+    expect(storeOver(storage).get('d1:a')).toBe('new words');
+    storeOver(storage).mark('d1:a', 'older still');
+    await view.unmount();
+    view = await mount(inShell([provider()], <WorkDocument docKey="a" store={storeOver(storage)} text="new words" />));
+    await press('Got it');
     expect(storeOver(storage).get('d1:a')).toBe('new words');
   });
 
@@ -172,20 +195,66 @@ describe('WorkDocument', () => {
     await press('Show changes');
     expect(root().querySelector('[data-rendered-side="old"]')?.textContent).toContain('Original plan');
     expect(root().querySelector('[data-rendered-side="new"]')?.textContent).toContain('Revised plan');
-    expect(storeOver(storage).get('d1:live')).toBe('Revised plan');
+    expect(storeOver(storage).get('d1:live')).toBe('Original plan');
 
-    // A second rewrite while the two versions are on screen: the newest is the one seen, so it is the one remembered.
+    // A second rewrite while the two versions are on screen: a live update never moves the baseline.
     await view.render(
       inShell([provider()], <WorkDocument docKey="live" store={storeOver(storage)} text="Third plan" />),
     );
     expect(root().querySelector('[data-rendered-side="new"]')?.textContent).toContain('Third plan');
+    expect(storeOver(storage).get('d1:live')).toBe('Original plan');
+    // Closing them records the version the comparison showed: the newest.
+    await press('Hide changes');
     expect(storeOver(storage).get('d1:live')).toBe('Third plan');
+  });
 
-    // Back to what was first shown: nothing to say.
-    await view.render(
-      inShell([provider()], <WorkDocument docKey="live" store={storeOver(storage)} text="Original plan" />),
+  test('what is remembered is what was DRAWN: a rewrite the view has not drawn yet is never recorded (the held-worker case)', async () => {
+    const storage = memory();
+    storeOver(storage).mark('d1:held', 'Read before');
+    // The view keeps drawing "Third notes" while the next text is still being read.
+    let stuck: string | undefined;
+    const lagging = provider(text => stuck ?? text);
+    view = await mount(
+      inShell([lagging], <WorkDocument docKey="held" store={storeOver(storage)} text="Third notes" />),
     );
+    await press('Show changes');
+    expect(root().querySelector('[data-rendered-side="new"]')?.textContent).toContain('Third notes');
+    stuck = 'Third notes';
+    await view.render(
+      inShell([lagging], <WorkDocument docKey="held" store={storeOver(storage)} text="Fourth notes" />),
+    );
+    expect(root().textContent).not.toContain('Fourth notes');
+    // Leaving the open comparison without an act records nothing; closing it records what it showed, never what is pending.
+    expect(storeOver(storage).get('d1:held')).toBe('Read before');
+    await press('Hide changes');
+    expect(storeOver(storage).get('d1:held')).toBe('Third notes');
+    stuck = undefined;
+    await view.render(
+      inShell([lagging], <WorkDocument docKey="held" store={storeOver(storage)} text="Fourth notes" />),
+    );
+    // Once it is drawn it is a change from what was read, and still not read.
+    expect(root().querySelector('[data-work-changed]')).not.toBeNull();
+    expect(storeOver(storage).get('d1:held')).toBe('Third notes');
+  });
+
+  test('the first view records the version DRAWN, not a later one the view has not drawn', async () => {
+    const storage = memory();
+    let stuck: string | undefined = 'First notes';
+    const lagging = provider(text => stuck ?? text);
+    view = await mount(
+      inShell([lagging], <WorkDocument docKey="first" store={storeOver(storage)} text="First notes" />),
+    );
+    await view.render(
+      inShell([lagging], <WorkDocument docKey="first" store={storeOver(storage)} text="Second notes" />),
+    );
+    expect(storeOver(storage).get('d1:first')).toBe('First notes');
     expect(root().querySelector('[data-work-changed]')).toBeNull();
+    stuck = undefined;
+    await view.render(
+      inShell([lagging], <WorkDocument docKey="first" store={storeOver(storage)} text="Second notes" />),
+    );
+    expect(root().querySelector('[data-work-changed]')).not.toBeNull();
+    expect(storeOver(storage).get('d1:first')).toBe('First notes');
   });
 
   test('an unread rewrite that is never opened is not marked read: the next visit still says it changed', async () => {

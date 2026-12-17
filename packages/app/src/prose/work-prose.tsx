@@ -25,11 +25,14 @@ export function WorkProse({
   text,
   className,
   terms,
+  onShown,
 }: {
   readonly text: string;
   readonly className?: string;
   /** The task's glossary: each use of a term in this text is a term the reader can ask about (Conversation's view draws it). */
   readonly terms?: readonly ProseTerm[];
+  /** Told the text that is on screen (`ProseProps.onShown`). */
+  readonly onShown?: (text: string) => void;
 }) {
   const inherited = useReferenceSurface();
   const surface = useMemo<ReferenceSurface>(() => {
@@ -41,6 +44,7 @@ export function WorkProse({
       <ProseView
         className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()}
         {...(terms === undefined ? {} : { terms })}
+        {...(onShown === undefined ? {} : { onShown })}
         text={text}
       />
     </ReferenceSurfaceProvider>

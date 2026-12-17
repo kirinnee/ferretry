@@ -53,6 +53,8 @@ export type Reading =
   | {
       readonly kind: 'rich';
       readonly read: ReadMessage;
+      /** The text this document was read from: what is on screen when it is drawn (a streaming or rewritten message keeps drawing the last one while the next is read). */
+      readonly source: string;
       /** The id prefix this document was read with: the same for every message of the same text, so the document can be kept. */
       readonly prefix: string;
     }
@@ -256,6 +258,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       finish({
         kind: 'rich',
         read: { doc: message.doc, drawable: new Map(message.drawable) },
+        source: current.source,
         prefix: idPrefixOf(current.source),
       });
     else finish(plain(message.kind === 'text' ? 'text' : 'failed'));

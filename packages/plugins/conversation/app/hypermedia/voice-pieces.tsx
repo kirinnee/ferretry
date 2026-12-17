@@ -1,5 +1,5 @@
 import type { ProseTerm } from '@ferretry/app';
-import { type ComponentType, useMemo } from 'react';
+import { type ComponentType, useEffect, useMemo } from 'react';
 import { splitVoice } from '../../contract/voice-tag.ts';
 import { useReadingMark } from './use-reading-mark.ts';
 import { VoiceLine } from './voice-line.tsx';
@@ -9,6 +9,8 @@ interface PieceProps {
   readonly className?: string;
   readonly arriving?: boolean;
   readonly terms?: readonly ProseTerm[];
+  readonly readHere?: boolean;
+  readonly onShown?: (text: string) => void;
 }
 
 /**
@@ -29,6 +31,8 @@ export function VoicePieces({
   className,
   arriving = false,
   terms,
+  readHere,
+  onShown,
   Document,
 }: PieceProps & { readonly Document: ComponentType<PieceProps> }) {
   const pieces = useMemo(
@@ -36,10 +40,20 @@ export function VoicePieces({
     [text, arriving],
   );
   const mark = useReadingMark();
-  const own = { ...(className === undefined ? {} : { className }), ...(terms === undefined ? {} : { terms }) };
+  const own = {
+    ...(className === undefined ? {} : { className }),
+    ...(terms === undefined ? {} : { terms }),
+    ...(readHere === undefined ? {} : { readHere }),
+  };
+  // A message cut at its spoken lines is drawn as pieces; its whole text is what the reader has, so that is what is reported.
+  const cut = pieces !== null;
+  useEffect(() => {
+    if (cut) onShown?.(text);
+  }, [cut, onShown, text]);
   // A message with no `<voice>` is ONE Document. One that has the tag is drawn from its parsed pieces even when none holds a
   // spoken word yet (an opener alone, an empty block): the tag itself is never drawn, not even for the moment before words arrive.
-  if (pieces === null) return <Document arriving={arriving} text={text} {...own} />;
+  if (pieces === null)
+    return <Document arriving={arriving} text={text} {...own} {...(onShown === undefined ? {} : { onShown })} />;
   const lines = pieces.flatMap(piece => (piece.kind === 'voice' ? [piece] : []));
   const last = pieces.at(-1);
   return (

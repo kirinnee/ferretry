@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { ReactElement } from 'react';
-import { GlossaryTerm, glossaryInline, TERM_INLINE_NAME } from '../../../../app/hypermedia/glossary-term.tsx';
+import { GlossaryTerm, glossaryInline, placeTip, TERM_INLINE_NAME } from '../../../../app/hypermedia/glossary-term.tsx';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
@@ -123,7 +123,7 @@ describe('a term the reader asks about', () => {
     expect(word.getAttribute('aria-expanded')).toBe('false');
     await click(word);
     expect(word.getAttribute('aria-expanded')).toBe('true');
-    expect(tip(m.container)?.textContent).toBe('cache saved work');
+    expect(tip(m.container)?.textContent).toBe('cachesaved work');
     expect(tip(m.container)?.querySelector('strong')?.textContent).toBe('cache');
     expect(word.getAttribute('aria-controls')).toBe(tip(m.container)?.id ?? 'x');
     // The tip's own words are never a term.
@@ -170,21 +170,60 @@ describe('a term the reader asks about', () => {
     await m.unmount();
   });
 
-  it('keeps a tip near the right edge inside the prose it sits in', async () => {
+  it('places a tip under its words, inside the prose box, from measurements (no transform)', async () => {
     const m = await draw('Warm the cache first.');
-    const box = must(m.container.querySelector('.fy-work-prose'), 'the prose box');
-    box.getBoundingClientRect = () => ({ right: 300 }) as DOMRect;
+    const box = must(m.container.querySelector('.fy-hm'), 'the prose box') as HTMLElement;
+    box.getBoundingClientRect = () => ({ left: 10, right: 310, width: 300, top: 100 }) as DOMRect;
     const word = must(m.container.querySelector('.fy-term__word'), 'the term');
+    word.getBoundingClientRect = () => ({ left: 250, bottom: 130 }) as DOMRect;
     const proto = Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect = function (this: Element) {
-      return this.classList.contains('fy-term__tip') ? ({ right: 340 } as DOMRect) : proto.call(this);
+      return this.classList.contains('fy-term__tip') ? ({ width: 240 } as DOMRect) : proto.call(this);
     };
     try {
+      // Open, close and open again: the second opening is placed exactly like the first (the tip never measures itself shifted).
       await click(word);
+      const first = (tip(m.container) as HTMLElement).style.cssText;
+      await click(word);
+      expect(tip(m.container)).toBeNull();
+      await click(word);
+      expect((tip(m.container) as HTMLElement).style.cssText).toBe(first);
     } finally {
       Element.prototype.getBoundingClientRect = proto;
     }
-    expect((tip(m.container) as HTMLElement).style.transform).toBe('translateX(-40px)');
+    const placed = tip(m.container) as HTMLElement;
+    // 240 wide in a 300 box whose words start at 240 from its left: moved left so it ends at the box's edge.
+    expect(placed.style.left).toBe('60px');
+    expect(placed.style.top).toBe('34px');
+    expect(placed.style.transform).toBe('');
+    // It is drawn in the prose box (a block of prose cannot sit inside the sentence), as the design system's popover.
+    expect(placed.parentElement).toBe(box);
+    expect(placed.classList.contains('kt-popover')).toBe(true);
+    await m.unmount();
+  });
+
+  it('places a tip: left of the words when it fits, never past the box on either side', () => {
+    const frame = { left: 10, top: 0, width: 300 } as DOMRect;
+    expect(placeTip({ left: 50, bottom: 20 } as DOMRect, frame, 100)).toEqual({ left: 40, top: 24 });
+    expect(placeTip({ left: 300, bottom: 20 } as DOMRect, frame, 100).left).toBe(200);
+    expect(placeTip({ left: 0, bottom: 20 } as DOMRect, frame, 100).left).toBe(0);
+    expect(placeTip({ left: 50, bottom: 20 } as DOMRect, frame, 500).left).toBe(0);
+  });
+
+  it('draws the meaning as Work text: Markdown and a task reference, and no mark of the glossary inside it', async () => {
+    const m = await draw('Warm the cache first.', [
+      { term: 'cache', meaning: 'See **saved output** in &F12 and the cache.' },
+    ]);
+    await click(must(m.container.querySelector('.fy-term__word'), 'the term'));
+    const open = must(tip(m.container), 'the tip');
+    expect(open.querySelector('strong + .fy-work-prose strong, .fy-work-prose strong')?.textContent).toBe(
+      'saved output',
+    );
+    expect(open.textContent).not.toContain('**');
+    expect(open.querySelector('a[data-fy-reference]')?.textContent).toContain('F12');
+    // A term inside a tip is plain: only the sentence's own use is marked.
+    expect(open.querySelector('.fy-term')).toBeNull();
+    expect(words(m.container)).toEqual(['cache']);
     await m.unmount();
   });
 
@@ -216,7 +255,7 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
     await m.unmount();
   });
 
-  it('keeps the focused term, its tip and Escape across a task refresh that hands the same terms in a new array', async () => {
+  it('keeps the focused term across a task refresh that hands the same terms in a new array, and closes its tip (the text changed)', async () => {
     const m = await draw('# Title\n\nUse the cache today.');
     const word = must(m.container.querySelector('.fy-term__word'), 'the term') as HTMLElement;
     word.focus();
@@ -232,6 +271,9 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
     // The very node: React updated it in place, so focus never left and the tip is still open.
     expect(after).toBe(word);
     expect(document.activeElement).toBe(word);
+    // Any change of the text closes an open tip.
+    expect(tip(m.container)).toBeNull();
+    await click(word);
     expect(tip(m.container)).not.toBeNull();
     await key(document.activeElement as Element, 'Escape');
     expect(tip(m.container)).toBeNull();
@@ -260,19 +302,48 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
     await b.unmount();
   });
 
-  it('keeps an open tip on its own term when another term is added ahead of it', async () => {
-    const m = await draw('Warm the cache and the disk.', [
-      { term: 'cache', meaning: 'saved work' },
-      { term: 'disk', meaning: 'slow storage' },
-    ]);
-    const cache = must(m.container.querySelector('[data-fy-term="cache"] button'), 'cache');
-    await click(cache);
+  const BOTH = [
+    { term: 'cache', meaning: 'saved work' },
+    { term: 'disk', meaning: 'slow storage' },
+  ];
+  const tipOf = (root: ParentNode): string | null | undefined => tip(root)?.getAttribute('data-card-term-tip');
+
+  it('closes an open tip when the term under it is rewritten: it never opens another term in its place', async () => {
+    const m = await draw('Open the cache before work.', BOTH);
+    await click(must(m.container.querySelector('.fy-term__word'), 'cache'));
+    expect(tipOf(m.container)).toBe('cache');
+    await redraw(m, 'Open the disk before work.', root => (root.textContent ?? '').includes('disk'), BOTH);
+    expect(words(m.container)).toEqual(['disk']);
+    expect(tip(m.container)).toBeNull();
+    await m.unmount();
+  });
+
+  it('closes an open tip when words with a term are put ahead of it: it does not move to the other term', async () => {
+    const m = await draw('Open the disk before work.', BOTH);
+    await click(must(m.container.querySelector('.fy-term__word'), 'disk'));
+    expect(tipOf(m.container)).toBe('disk');
+    await redraw(
+      m,
+      'Warm the cache, then open the disk before work.',
+      root => (root.textContent ?? '').includes('Warm'),
+      BOTH,
+    );
+    expect(words(m.container)).toEqual(['cache', 'disk']);
+    expect(tip(m.container)).toBeNull();
+    // And it stays closed when the text comes back to what it was.
+    await redraw(m, 'Open the disk before work.', root => !(root.textContent ?? '').includes('Warm'), BOTH);
+    expect(tip(m.container)).toBeNull();
+    await m.unmount();
+  });
+
+  it('closes an open tip when the glossary changes under it', async () => {
+    const m = await draw('Warm the cache and the disk.', BOTH);
+    await click(must(m.container.querySelector('[data-fy-term="cache"] button'), 'cache'));
     await redraw(m, 'Warm the cache and the disk.', () => true, [
       { term: 'database', meaning: 'stored records' },
-      { term: 'cache', meaning: 'saved work' },
-      { term: 'disk', meaning: 'slow storage' },
+      ...BOTH,
     ]);
-    expect(tip(m.container)?.getAttribute('data-card-term-tip')).toBe('cache');
+    expect(tip(m.container)).toBeNull();
     await m.unmount();
   });
 });
