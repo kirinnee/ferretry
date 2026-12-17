@@ -16,6 +16,10 @@
  *      a turn judged `other` AS IT STANDS: the verdict follows the turn (P1-3), so a turn another voice opened moves to `me` once a
  *      window scores as the caller, and the stop word held under `other` is re-gated then: the sound's pause comes (`holdsPause` ends)
  *      and the held word cuts. A turn that stays `other` never does. Cutting the reply AUDIO is always safe; the WORK is the machine's.
+ *   5. A turn that was EVER `other` is never the caller's as a whole (a continuous TV keeps one turn open): after it moves to `me` only a
+ *      STOP word passes, and only when a WINDOW made the move (the turn still being heard). The final judge's `me` alone (a short turn
+ *      outside the reply can be the 8 s grace at a low bar) releases nothing, and two real words stay dropped: they cut nothing and
+ *      never interrupt the work.
  * The turn a verdict belongs to is the snapshot's `turn`, numbered as `barge-confirm`'s `began` is.
  *
  * Pure: a snapshot or a turn's words in, a decision or the effects to carry out out. No clock is needed.
@@ -61,6 +65,10 @@ export function createSpeakerBarge(): SpeakerBarge {
   let hearing: number | undefined;
   const verdicts = new Map<number, SpeakerVerdict>();
   const held = new Map<number, string>();
+  /** Turns whose verdict was ever `other`: a later `me` there is the caller's WINDOW, never proof the turn's other words are theirs. */
+  const others = new Map<number, true>();
+  /** Of those, the turns a WINDOW (the turn still being heard) moved to `me`: the only `me` that releases a held stop word. */
+  const vouched = new Map<number, true>();
   const keep = <T>(map: Map<number, T>, turn: number, value: T): void => {
     map.delete(turn);
     map.set(turn, value);
@@ -75,6 +83,8 @@ export function createSpeakerBarge(): SpeakerBarge {
       if (!locked) {
         verdicts.clear();
         held.clear();
+        others.clear();
+        vouched.clear();
         hearing = undefined;
         return NONE;
       }
@@ -87,19 +97,35 @@ export function createSpeakerBarge(): SpeakerBarge {
       const was = verdicts.get(turn);
       keep(verdicts, turn, verdict);
       if (verdict === 'other') {
+        keep(others, turn, true);
         // Two real words judged another voice's are gone; a STOP word waits for the turn to move to `me` (a window that scored as the caller).
         const text = held.get(turn);
         if (text !== undefined && !hasStopWord(text)) held.delete(turn);
         return was === 'other' ? NONE : { resume: true, release: [] };
       }
+      // A `me` made while the turn is still heard is a window that scored as the caller; the final judge's `me` (the turn is over: the
+      // state is no longer `hearing`, and for a short turn it can be the 8 s grace at a low bar) is not enough on its own to let a held
+      // stop word through.
+      if (verdict === 'me' && others.has(turn) && state === 'hearing') keep(vouched, turn, true);
       const text = held.get(turn);
       if (verdict !== 'me' || text === undefined) return NONE;
+      if (hasStopWord(text) && others.has(turn) && !vouched.has(turn)) return NONE;
       held.delete(turn);
       return { resume: false, release: [{ turn, text }] };
     },
     words(turn, text) {
       if (!locked) return 'go';
-      const gate = gateWords(verdicts.get(turn), text);
+      const verdict = verdicts.get(turn);
+      // A turn that was ever `other` and is now `me`: only the caller's stop word, and only a window's `me`, passes; its other
+      // words (a continuous TV keeps one turn open) are dropped as before, never held.
+      const gate =
+        verdict === 'me' && others.has(turn)
+          ? !stopsSpeech(text)
+            ? 'go'
+            : hasStopWord(text) && vouched.has(turn)
+              ? 'go'
+              : 'drop'
+          : gateWords(verdict, text);
       if (gate === 'wait' || (gate === 'drop' && hasStopWord(text))) keep(held, turn, text);
       else held.delete(turn);
       return gate;

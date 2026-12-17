@@ -314,6 +314,123 @@ describe('barge-in while locked', () => {
   });
 });
 
+/** A rig whose ferret is WORKING (no reply playing), to see what the speech can interrupt. */
+function workRig() {
+  const effects: Effect[] = [];
+  const wiring = createBargeWiring({
+    pause: () => effects.push('pause'),
+    resume: () => effects.push('resume'),
+    stop: () => effects.push('stop'),
+    interruptWork: () => effects.push('interruptWork'),
+  });
+  for (let at = 0; at < 75; at += 1) wiring.unit(ROOM, false, true);
+  const snap = (state: 'hearing' | 'working', verdict: 'me' | 'other', began?: number): void =>
+    wiring.snapshot({
+      state,
+      turn: 3,
+      ...(began === undefined ? {} : { began }),
+      speaker: { lock: 'locked', verdict },
+    });
+  return { effects, wiring, snap };
+}
+
+describe('a turn another voice opened never lets that voice’s words through once it moves to me (round 1)', () => {
+  const TV = 'and the weather tomorrow yeah will be sunny';
+
+  test('reply playing: the TV’s two real words after the move to me do not pause, stop or resume', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'and the weather' });
+    r.update(locked('me')); // the caller’s “yeah” scored as the caller
+    r.wiring.words({ turn: 3, text: TV });
+    expect(r.effects).not.toContain('stop');
+    expect(r.effects).not.toContain('interruptWork');
+  });
+
+  test('working: the TV’s many words after the move to me never interrupt the work', () => {
+    const r = workRig();
+    r.snap('hearing', 'other', 75);
+    r.wiring.words({ turn: 3, text: 'and the weather tomorrow' });
+    r.snap('hearing', 'me');
+    r.wiring.words({ turn: 3, text: TV });
+    r.wiring.words({ turn: 3, text: `${TV} and then the news at nine tonight` });
+    expect(r.effects).toEqual([]);
+  });
+
+  test('the caller’s held "Stop." in that same turn is released once, by the window that scored as the caller', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'and the weather tomorrow Stop.' });
+    expect(r.effects).toEqual([]);
+    r.update(locked('me'));
+    expect(r.effects.filter(each => each === 'stop')).toHaveLength(1);
+    expect(r.effects).not.toContain('interruptWork');
+    r.wiring.words({ turn: 3, text: `${TV} Stop.` });
+    expect(r.effects.filter(each => each === 'stop')).toHaveLength(1);
+  });
+
+  test('a stop word said after the move to me is a cut of the reply audio', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 10);
+    r.update(locked('me'));
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects.filter(each => each === 'stop')).toHaveLength(1);
+  });
+
+  test('the pure gate: two real words stay dropped for a turn that was ever other, a stop word passes', () => {
+    const s = createSpeakerBarge();
+    s.snapshot({ state: 'hearing', turn: 3, speaker: locked('other') });
+    s.snapshot({ state: 'hearing', turn: 3, speaker: locked('me') });
+    expect(s.words(3, 'please change')).toBe('drop');
+    expect(s.words(3, 'Stop.')).toBe('go');
+    expect(s.words(3, 'hello')).toBe('go'); // one word is not stopping text
+  });
+});
+
+describe('a held stop word is released only by a window, never by the final judge alone (round 1, ruling A)', () => {
+  test('working: a TV “wait”, then the final judge says me (the 8 s grace) → the work is not interrupted', () => {
+    const r = workRig();
+    r.snap('hearing', 'other', 75);
+    r.wiring.words({ turn: 3, text: 'wait' });
+    r.snap('working', 'me'); // the turn ended: the final judge, not a window
+    r.wiring.words({ turn: 3, text: 'wait', final: true });
+    expect(r.effects).toEqual([]);
+  });
+
+  test('reply playing: the final judge’s me does not cut the reply for a held stop word either', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    r.wiring.snapshot({ state: 'working', turn: 3, speaker: { lock: 'locked', verdict: 'me' } });
+    expect(r.effects).not.toContain('stop');
+  });
+
+  test('the pure gate: a stop word after a final-judge me is dropped; a window-made me still lets it go', () => {
+    const final = createSpeakerBarge();
+    final.snapshot({ state: 'hearing', turn: 3, speaker: locked('other') });
+    final.snapshot({ state: 'working', turn: 3, speaker: locked('me') });
+    expect(final.words(3, 'wait')).toBe('drop');
+    const window = createSpeakerBarge();
+    window.snapshot({ state: 'hearing', turn: 3, speaker: locked('other') });
+    window.snapshot({ state: 'hearing', turn: 3, speaker: locked('me') });
+    expect(window.words(3, 'wait')).toBe('go');
+  });
+
+  test('a stop word held, the window then final judge: released once by the window', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    r.update(locked('me'));
+    r.wiring.snapshot({ state: 'working', turn: 3, speaker: { lock: 'locked', verdict: 'me' } });
+    expect(r.effects.filter(each => each === 'stop')).toHaveLength(1);
+  });
+});
+
 describe('every other lock state is today’s behaviour', () => {
   test.each([
     ['learning', { lock: 'learning', verdict: 'other' }],
