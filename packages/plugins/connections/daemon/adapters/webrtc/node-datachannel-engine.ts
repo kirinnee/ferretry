@@ -376,9 +376,11 @@ export class NodeDataChannelEngine implements WebRtcEnginePort, WebRtcPeerEngine
         };
         link(local, remote);
         link(remote, local);
-        remote.onDataChannel(channel =>
-          channel.onMessage(
-            guarded('echo on the answering peer', message => void channel.sendMessage(String(message))),
+        remote.onDataChannel(
+          guarded('receive the channel on the answering peer', channel =>
+            channel.onMessage(
+              guarded('echo on the answering peer', message => void channel.sendMessage(String(message))),
+            ),
           ),
         );
         const channel = local.createDataChannel(WEBRTC_SELF_TEST_CHANNEL);
