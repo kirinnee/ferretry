@@ -10,6 +10,11 @@ export const WritingDocumentSchema = z.strictObject({
   isDefault: z.boolean(),
   etag: z.string().min(1),
   problems: z.array(z.string()),
+  /**
+   * Plain sentences when an edit of the file waits for the owner to confirm it (a held edit): `text` is then still the
+   * OLD prompt, the one in effect, and the new words are on disk, not followed. Empty when nothing is held.
+   */
+  held: z.array(z.string()),
 });
 export type WritingDocument = z.infer<typeof WritingDocumentSchema>;
 

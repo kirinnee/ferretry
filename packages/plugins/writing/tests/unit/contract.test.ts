@@ -6,6 +6,8 @@ import {
   WRITING_CONFIG,
   WritingFileSchema,
   WritingWriteSchema,
+  saveTookEffect,
+  writingChangedMessage,
   writingInstruction,
   writingPromptFromFile,
 } from '../../contract/index.ts';
@@ -44,10 +46,25 @@ describe('the writing prompt contract', () => {
     expect(WRITING_CONFIG.loosens({ prompt: 'a' }, { prompt: 'b' })).toEqual([]);
   });
 
-  test('the launch instruction names the command that prints the live prompt, then the prompt', () => {
+  test('the launch instruction says a change arrives as a message, names the command that prints the live prompt, then the prompt', () => {
     const text = writingInstruction('Be brief.', 'fy');
+    expect(text).toContain('you are sent the new one in a message');
     expect(text).toContain('`fy writing`');
     expect(text.endsWith('\n\nBe brief.')).toBe(true);
+  });
+
+  test('the message to a running ferret carries the whole new prompt and says it replaces the old', () => {
+    const text = writingChangedMessage('Be briefer.', 'fy');
+    expect(text).toContain('replaces the one you were given');
+    expect(text).toContain('`fy writing`');
+    expect(text.endsWith('\n\nBe briefer.')).toBe(true);
+  });
+
+  test('a save took effect when its words (or the default, for a blank save) are the prompt now', () => {
+    expect(saveTookEffect('Be brief.', { text: 'Be brief.', isDefault: false })).toBe(true);
+    expect(saveTookEffect('Be brief.', { text: 'Old words.', isDefault: false })).toBe(false);
+    expect(saveTookEffect('  ', { text: DEFAULT_WRITING_PROMPT, isDefault: true })).toBe(true);
+    expect(saveTookEffect('', { text: 'Old words.', isDefault: false })).toBe(false);
   });
 
   test('the testing fake is a default document that tests may override', () => {

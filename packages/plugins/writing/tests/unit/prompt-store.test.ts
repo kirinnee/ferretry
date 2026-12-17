@@ -33,6 +33,7 @@ describe('the prompt store over writing.yaml', () => {
       isDefault: true,
       etag: 'etag-1',
       problems: [],
+      held: [],
     });
   });
 
@@ -44,12 +45,26 @@ describe('the prompt store over writing.yaml', () => {
       isDefault: false,
       etag: 'etag-1',
       problems: ['line 2: not a mapping'],
+      held: [],
     });
   });
 
-  test('a held file reports no problems (a held edit is not a broken file)', async () => {
+  test('a held file reports what is held, not problems (a held edit is not a broken file)', async () => {
     const { store } = rig({ file: { prompt: 'a' }, state: 'held', sentences: ['something widened'] });
-    expect((await store.document()).problems).toEqual([]);
+    const document = await store.document();
+    expect(document.problems).toEqual([]);
+    expect(document.held).toEqual(['something widened']);
+  });
+
+  test('the etag is asked BEFORE the text and state are read, so they are never older than it', async () => {
+    const order: string[] = [];
+    const port = {
+      file: () => (order.push('file'), { prompt: 'x' }),
+      fileState: () => (order.push('state'), { state: 'valid', inEffect: true, sentences: [] }),
+      etag: async () => (order.push('etag'), 'e'),
+    } as unknown as ConfigPort;
+    await new PromptStore(port).document();
+    expect(order).toEqual(['etag', 'file', 'state']);
   });
 
   test('a save patches only the prompt key against the etag, as the owner', async () => {
@@ -59,10 +74,10 @@ describe('the prompt store over writing.yaml', () => {
     expect(result.kind).toBe('written');
   });
 
-  test('a blank save removes the key so the default stands again', async () => {
+  test('a blank save writes a blank prompt (which means the default) instead of removing the key', async () => {
     const { store, writes } = rig();
     await store.write('  \n', 'etag-0');
-    expect(writes[0]?.edit).toEqual({ patch: { prompt: undefined } });
+    expect(writes[0]?.edit).toEqual({ patch: { prompt: '' } });
   });
 
   test('a lost race is a conflict; a refusal carries the kernel’s sentences, or its reason', async () => {
@@ -75,8 +90,15 @@ describe('the prompt store over writing.yaml', () => {
     expect(bare).toEqual({ kind: 'refused', why: 'raw_secret' });
   });
 
-  test('a held outcome still answers the document in effect', async () => {
-    const { store } = rig({ outcome: { kind: 'held', etag: 'h', id: 'writing.yaml@h', sentences: ['x'] } });
-    expect((await store.write('x', 'e')).kind).toBe('written');
+  test('a held outcome is HELD, never written, and answers the document with what waits', async () => {
+    const { store } = rig({
+      file: { prompt: 'old' },
+      state: 'held',
+      sentences: ['adds a secret reference'],
+      outcome: { kind: 'held', etag: 'h', id: 'writing.yaml@h', sentences: ['x'] },
+    });
+    const result = await store.write('new ${secret:X}', 'e');
+    expect(result.kind).toBe('held');
+    expect(result.kind === 'held' && result.document).toMatchObject({ text: 'old', held: ['adds a secret reference'] });
   });
 });

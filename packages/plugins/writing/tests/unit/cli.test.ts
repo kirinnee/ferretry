@@ -4,7 +4,9 @@ import cli from '../../cli/index.ts';
 import { fakeWritingDocument } from '../../contract/testing/index.ts';
 import manifest from '../../manifest.ts';
 
-function harness(options: { read?: (path: string) => Promise<string>; noReader?: true; fail?: string } = {}) {
+function harness(
+  options: { read?: (path: string) => Promise<string>; noReader?: true; fail?: string; held?: string } = {},
+) {
   const sent: { route: string; body?: unknown }[] = [];
   const out: string[] = [];
   const err: string[] = [];
@@ -13,6 +15,8 @@ function harness(options: { read?: (path: string) => Promise<string>; noReader?:
       sent.push({ route, ...(init?.body === undefined ? {} : { body: init.body }) });
       if (options.fail !== undefined) throw new Error(options.fail);
       const body = init?.body as { text?: string } | undefined;
+      if (route === 'PUT /v1/writing' && options.held !== undefined)
+        return fakeWritingDocument({ text: 'Old words.', isDefault: false, held: [options.held] }) as never;
       return fakeWritingDocument(
         route === 'PUT /v1/writing' ? { text: body?.text ?? '', isDefault: body?.text === '' } : { problems: [] },
       ) as never;
@@ -68,6 +72,26 @@ describe('fy writing', () => {
     expect(sent.map(entry => entry.route)).toEqual(['GET /v1/writing', 'PUT /v1/writing']);
     expect(sent[1]?.body).toEqual({ text: 'from file', etag: 'e1' });
     expect(out.join('')).toContain('saved');
+    expect(out.join('')).toContain('Running ferrets were told');
+  });
+
+  test('a HELD set says it is held, names what waits, keeps the old prompt in effect and is not reported saved', async () => {
+    const held = harness({ held: 'adds a secret reference' });
+    expect(await held.run('writing set', ['p.md'])).toBe(0);
+    expect(held.out.join('')).toContain('HELD');
+    expect(held.out.join('')).toContain('old prompt is still in effect');
+    expect(held.out.join('')).not.toContain('saved');
+    expect(held.err.join('')).toContain('adds a secret reference');
+    // JSON mode still says it on stderr.
+    const json = harness({ held: 'adds a secret reference' });
+    await json.run('writing set', ['p.md'], { json: true });
+    expect(JSON.parse(json.out[0] as string).held).toEqual(['adds a secret reference']);
+    expect(json.err.join('')).toContain('HELD');
+    // A held edit of someone else's beside a save that took effect is named, and the save is still reported saved.
+    const beside = harness({ held: 'x' });
+    await beside.run('writing reset');
+    expect(beside.out.join('')).toContain('built-in');
+    expect(beside.err.join('')).toContain('HELD');
   });
 
   test('set with an empty file, and reset, restore the built-in prompt', async () => {

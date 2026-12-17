@@ -1,13 +1,15 @@
 /**
  * SETTINGS › WRITING: the one prompt every ferret follows for titles, tasks, agendas and topic pages, shown whole and
  * editable. The file `writing.yaml` is the source of truth; a save names the etag the owner read, so it never lands over
- * a change they have not seen (`409`, then the new text is shown). A new ferret reads the saved prompt at its launch.
+ * a change they have not seen. A save that is REFUSED (the file moved, or the words were not accepted) never costs the
+ * owner their draft: it stays in the editor, the text stored now is shown beside it, and they retry or take it. A save
+ * that is HELD says the old prompt is still in effect. Running ferrets are told a saved prompt; new ones read it at launch.
  */
 import { SettingGroup } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { RotateCcw, Save } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type { WritingDocument } from '../contract/index.ts';
+import { saveTookEffect, type WritingDocument } from '../contract/index.ts';
 import { fetchWriting, putWriting, type WritingConnection, writingErrorMessage } from './api.ts';
 
 export function WritingSettings({ connection }: { readonly connection: WritingConnection }) {
@@ -16,6 +18,10 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** The text stored now, shown beside the draft after a refused save (the owner's draft is never replaced by it). */
+  const [stored, setStored] = useState<string | null>(null);
+  /** A save that went in as a HELD edit: the old prompt is still the one in effect. */
+  const [held, setHeld] = useState(false);
 
   const show = useCallback((next: WritingDocument) => {
     setDocument(next);
@@ -42,13 +48,27 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
     setSaving(true);
     setError(null);
     setSaved(false);
+    setHeld(false);
+    setStored(null);
     try {
-      show(await putWriting(connection, text, document.etag));
-      setSaved(true);
+      const next = await putWriting(connection, text, document.etag);
+      const tookEffect = saveTookEffect(text, next);
+      show(next);
+      // A held save keeps what the owner wrote in the editor: it is on disk, waiting for them.
+      if (!tookEffect) setDraft(text);
+      setHeld(!tookEffect);
+      setSaved(tookEffect);
     } catch (reason) {
       setError(writingErrorMessage(reason));
-      // The file moved, or the save was refused: show what is there now.
-      await fetchWriting(connection).then(show, () => undefined);
+      // The file moved, or the save was refused: keep the owner's draft, take the new etag so a retry is a choice they
+      // make, and show what is stored now beside it.
+      await fetchWriting(connection).then(
+        next => {
+          setDocument(next);
+          setStored(next.text);
+        },
+        () => undefined,
+      );
     } finally {
       setSaving(false);
     }
@@ -95,10 +115,39 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
             </Button>
             {saved && (
               <span role="status" className="text-meta text-muted">
-                Saved. New ferrets follow it.
+                Saved. Running ferrets were told; new ferrets follow it.
               </span>
             )}
           </div>
+          {document !== null && document.held.length > 0 && (
+            <p role="status" className="m-0 text-meta text-warn">
+              An edit of writing.yaml is held until you confirm it in the Files panel: {document.held.join('; ')}
+              {held ? ' Your save is that edit, so the old prompt is still in effect.' : ''}
+            </p>
+          )}
+          {stored !== null && (
+            <div className="flex min-w-0 flex-col gap-2" data-writing-stored="">
+              <p className="m-0 text-meta text-muted">Stored now (your draft above is kept):</p>
+              <pre className="m-0 max-h-64 overflow-auto whitespace-pre-wrap rounded-control border border-border bg-surface-2 p-2 font-mono text-meta">
+                {stored}
+              </pre>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setDraft(stored);
+                    setStored(null);
+                    setError(null);
+                  }}
+                >
+                  Use the stored text
+                </Button>
+                <Button type="button" disabled={saving} onClick={() => void save(draft)}>
+                  Save my draft over it
+                </Button>
+              </div>
+            </div>
+          )}
           {document !== null && document.problems.length > 0 && (
             <p role="alert" className="m-0 text-meta text-err">
               writing.yaml has a problem, so the last good version is in use: {document.problems.join('; ')}

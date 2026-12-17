@@ -14,6 +14,10 @@ interface Daemon {
   /** A message to throw from the next PUT (the file moved, a refusal). */
   failPut?: string;
   failGet?: string;
+  /** The next GET fails once (the read that follows a refused save). */
+  failNextGet?: string;
+  /** What the next PUT answers instead of the plain write: a held save keeps the old text and says what waits. */
+  putAnswer?: Partial<WritingDocument>;
 }
 
 function daemon(over: Partial<WritingDocument> = {}): { state: Daemon; client: PluginClient } {
@@ -23,6 +27,11 @@ function daemon(over: Partial<WritingDocument> = {}): { state: Daemon; client: P
       state.calls.push({ route, ...(init?.body === undefined ? {} : { body: init.body }) });
       if (route === 'GET /v1/writing') {
         if (state.failGet !== undefined) throw new Error(state.failGet);
+        if (state.failNextGet !== undefined) {
+          const message = state.failNextGet;
+          state.failNextGet = undefined;
+          throw new Error(message);
+        }
         return state.document;
       }
       if (state.failPut !== undefined) {
@@ -31,7 +40,13 @@ function daemon(over: Partial<WritingDocument> = {}): { state: Daemon; client: P
         throw new Error(message);
       }
       const text = String((init?.body as { text?: string } | undefined)?.text ?? '');
-      state.document = { ...state.document, text: text === '' ? 'built-in' : text, isDefault: text === '', etag: 'e2' };
+      const answer = state.putAnswer;
+      state.putAnswer = undefined;
+      state.document = {
+        ...state.document,
+        ...(answer ?? { text: text === '' ? 'built-in' : text, isDefault: text === '' }),
+        etag: 'e2',
+      };
       return state.document;
     },
     subscribe: () => () => undefined,
@@ -97,7 +112,7 @@ describe('Settings › Writing', () => {
     await view.unmount();
   });
 
-  test('a refused or conflicting save shows the sentence and reloads what is there now', async () => {
+  test('a conflicting save keeps the draft, shows the stored text beside it, and the owner retries over it', async () => {
     const { state, client } = daemon();
     const { view, editor } = await open(client);
     await waitFor(() => editor.value !== '', 'the prompt to load');
@@ -106,7 +121,83 @@ describe('Settings › Writing', () => {
     state.document = { ...state.document, text: 'Edited elsewhere.', etag: 'e9' };
     await click(button(view.container, 'Save'));
     await waitFor(() => textOf(view.container).includes('changed while you were editing'), 'the sentence');
-    await waitFor(() => editor.value === 'Edited elsewhere.', 'the new text');
+    await waitFor(() => view.container.querySelector('[data-writing-stored]') !== null, 'the stored text');
+    // The draft is still the owner's own words; the stored text is shown apart from it.
+    expect(editor.value).toBe('Mine.');
+    expect(textOf(must(view.container.querySelector('[data-writing-stored]'), 'stored'))).toContain(
+      'Edited elsewhere.',
+    );
+    // Retrying names the NEW etag, so it lands only because the owner chose to write over what they now see.
+    await click(button(view.container, 'Save my draft over it'));
+    await waitFor(() => textOf(view.container).includes('Saved.'), 'Saved');
+    expect(state.calls.filter(call => call.route === 'PUT /v1/writing').at(-1)?.body).toEqual({
+      text: 'Mine.',
+      etag: 'e9',
+    });
+    expect(view.container.querySelector('[data-writing-stored]')).toBeNull();
+    await view.unmount();
+  });
+
+  test('the owner may take the stored text instead of their draft', async () => {
+    const { state, client } = daemon();
+    const { view, editor } = await open(client);
+    await waitFor(() => editor.value !== '', 'the prompt to load');
+    await type(editor, 'Mine.');
+    state.failPut = 'writing.yaml changed while you were editing it';
+    state.document = { ...state.document, text: 'Edited elsewhere.', etag: 'e9' };
+    await click(button(view.container, 'Save'));
+    await waitFor(() => view.container.querySelector('[data-writing-stored]') !== null, 'the stored text');
+    await click(button(view.container, 'Use the stored text'));
+    await waitFor(() => editor.value === 'Edited elsewhere.', 'the stored text taken');
+    expect(view.container.querySelector('[data-writing-stored]')).toBeNull();
+    expect(textOf(view.container)).not.toContain('changed while you were editing');
+    await view.unmount();
+  });
+
+  test('a refused save (not a conflict) keeps the draft too, and so does one whose follow-up read fails', async () => {
+    const { state, client } = daemon();
+    const { view, editor } = await open(client);
+    await waitFor(() => editor.value !== '', 'the prompt to load');
+    await type(editor, 'Mine, with a secret.');
+    state.failPut = 'writing.yaml was not changed: a raw secret';
+    await click(button(view.container, 'Save'));
+    await waitFor(() => textOf(view.container).includes('a raw secret'), 'the refusal');
+    expect(editor.value).toBe('Mine, with a secret.');
+    state.failPut = 'writing.yaml was not changed: still no';
+    state.failNextGet = 'offline';
+    await click(button(view.container, 'Save'));
+    await waitFor(() => textOf(view.container).includes('still no'), 'the second refusal');
+    expect(editor.value).toBe('Mine, with a secret.');
+    expect(view.container.querySelector('[data-writing-stored]')).toBeNull();
+    await view.unmount();
+  });
+
+  test('a HELD save is never reported as saved: the old prompt is still in effect and the draft stays', async () => {
+    const { state, client } = daemon({ text: 'Old words.', isDefault: false });
+    const { view, editor } = await open(client);
+    await waitFor(() => editor.value === 'Old words.', 'the prompt to load');
+    await type(editor, 'New with ${secret:X}.');
+    state.putAnswer = { text: 'Old words.', held: ['adds a secret reference'] };
+    await click(button(view.container, 'Save'));
+    await waitFor(() => textOf(view.container).includes('is held until you confirm it'), 'the held notice');
+    expect(textOf(view.container)).toContain('old prompt is still in effect');
+    expect(textOf(view.container)).toContain('adds a secret reference');
+    expect(textOf(view.container)).not.toContain('Saved.');
+    expect(editor.value).toBe('New with ${secret:X}.');
+    await view.unmount();
+  });
+
+  test('an edit held by someone else is named, without claiming the owner’s own save is held', async () => {
+    const { state, client } = daemon({ held: ['adds a secret reference'] });
+    const { view, editor } = await open(client);
+    await waitFor(() => textOf(view.container).includes('is held until you confirm it'), 'the held notice');
+    expect(textOf(view.container)).not.toContain('Your save is that edit');
+    await type(editor, 'Mine.');
+    state.putAnswer = { text: 'Mine.', held: ['adds a secret reference'] };
+    await click(button(view.container, 'Save'));
+    await waitFor(() => textOf(view.container).includes('Saved.'), 'Saved');
+    expect(textOf(view.container)).toContain('is held until you confirm it');
+    expect(textOf(view.container)).not.toContain('Your save is that edit');
     await view.unmount();
   });
 

@@ -22,6 +22,7 @@
     "zod": "4.4.3",
     "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/core-gate": "workspace:*",
+    "@ferretry/plugin-conversation": "workspace:*",
     "@ferretry/app": "workspace:*",
     "react": "^19.0.0",
     "lucide-react": "^0.468.0"

@@ -80,6 +80,57 @@ describe('writing.yaml on the real config service', () => {
     expect(store.text()).toBe(DEFAULT_WRITING_PROMPT);
   });
 
+  test('a hand edit the watcher has not reloaded yet is read whole, and a save against the etag read before it is refused', async () => {
+    const { fs, files, store } = await world('prompt: First\n');
+    const seen = await store.document();
+    expect(seen.text).toBe('First');
+    // The owner edits the file by hand; the debounced watcher has not reloaded it yet (no `files.reload()`).
+    fs.seed(FILE, 'prompt: Hand edit\n');
+    const next = await store.document();
+    // One coherent snapshot: the new etag travels with the NEW text, never with the old text it replaced.
+    expect(next.text).toBe('Hand edit');
+    expect(next.etag).not.toBe(seen.etag);
+    // A Settings editor that still holds the first read cannot write over the hand edit.
+    expect(await store.write('Save over hand edit', seen.etag)).toEqual({ kind: 'conflict' });
+    await files.reload();
+    expect(store.text()).toBe('Hand edit');
+    // The same editor, after reading again, may save.
+    expect((await store.write('Save over hand edit', next.etag)).kind).toBe('written');
+  });
+
+  test('a reset keeps the owner’s leading and inline comments and the default stands again', async () => {
+    const { fs, files, store } = await world('# my words\nprompt: Be brief. # short\n# trailing note\n');
+    const reset = await store.write('', (await store.document()).etag);
+    expect(reset.kind).toBe('written');
+    await files.reload();
+    expect(store.text()).toBe(DEFAULT_WRITING_PROMPT);
+    const text = fs.snapshot().get(FILE) ?? '';
+    expect(text).toContain('# my words');
+    expect(text).toContain('# short');
+    expect(text).toContain('# trailing note');
+    expect((await store.document()).isDefault).toBe(true);
+    // A later save of words still works on the same file.
+    expect((await store.write('Again.', (await store.document()).etag)).kind).toBe('written');
+    await files.reload();
+    expect(store.text()).toBe('Again.');
+  });
+
+  test('a save that adds a secret reference is HELD: the old prompt stays in effect and the answer says so', async () => {
+    const { files, store, fs } = await world('prompt: First\n');
+    const result = await store.write(
+      'Use the literal ${secret:REVIEW_PLACEHOLDER} in examples.',
+      (await store.document()).etag,
+    );
+    expect(result.kind).toBe('held');
+    if (result.kind !== 'held') return;
+    expect(result.document.text).toBe('First');
+    expect(result.document.held.length).toBeGreaterThan(0);
+    expect(fs.snapshot().get(FILE)).toContain('REVIEW_PLACEHOLDER');
+    await files.reload();
+    expect(store.text()).toBe('First');
+    expect((await store.document()).held.length).toBeGreaterThan(0);
+  });
+
   test('a save against a stale etag is a conflict and changes nothing', async () => {
     const { files, store } = await world('prompt: Be brief.\n');
     expect(await store.write('Other.', 'stale')).toEqual({ kind: 'conflict' });

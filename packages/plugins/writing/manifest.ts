@@ -1,5 +1,6 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
-import { LaunchParts } from '@ferretry/core-ferrets/contract';
+import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { WRITING_CONFIG } from './contract/index.ts';
 
@@ -22,6 +23,9 @@ export default definePlugin({
   api: 5,
   core: false,
   kinds: ['instruction', 'command', 'view'],
+
+  // Running ferrets: who is running (Ferrets) and the queued message that tells each the new prompt (Conversation).
+  needs: { conversation: ConversationPort, ferrets: FerretsPort },
 
   actions: {
     routes: [

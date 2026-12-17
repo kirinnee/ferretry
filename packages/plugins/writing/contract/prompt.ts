@@ -49,11 +49,35 @@ export function isDefaultWritingPrompt(file: WritingFile | undefined): boolean {
   return file?.prompt === undefined || file.prompt.trim() === '';
 }
 
-/** What a launch tells a ferret about the prompt: the words, and where the live copy is. */
+/**
+ * What a launch tells a ferret about the prompt: the words, that a change reaches it as a message, and where the live
+ * copy is.
+ */
 export function writingInstruction(prompt: string, binaryName: string): string {
   return [
-    `Writing prompt (the owner's own; follow it for every task title and spec, agenda ask, topic page and title you write; \`${binaryName} writing\` prints the current one if it may have changed since you started):`,
+    `Writing prompt (the owner's own; follow it for every task title and spec, agenda ask, topic page and title you write; when the owner changes it you are sent the new one in a message, and \`${binaryName} writing\` prints the current one):`,
     '',
     prompt,
   ].join('\n');
+}
+
+/** What a running ferret is sent when the owner saves a new prompt: the whole new prompt, and that it replaces the old. */
+export function writingChangedMessage(prompt: string, binaryName: string): string {
+  return [
+    `The owner changed the writing prompt. It replaces the one you were given: follow this one from your next write on (every task title and spec, agenda ask, topic page and title). \`${binaryName} writing\` prints it again. No reply is needed; carry on with your work.`,
+    '',
+    prompt,
+  ].join('\n');
+}
+
+/**
+ * Whether a save of `sent` is now the prompt in effect, read from the answer's document: a blank save means the
+ * built-in prompt, any other the same words. False is a HELD save (written, waiting for the owner; the answer still
+ * carries the old prompt). A held edit of someone else's does not make this one false.
+ */
+export function saveTookEffect(
+  sent: string,
+  document: { readonly text: string; readonly isDefault: boolean },
+): boolean {
+  return sent.trim() === '' ? document.isDefault : document.text === sent;
 }

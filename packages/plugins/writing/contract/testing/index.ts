@@ -2,5 +2,5 @@
 import { DEFAULT_WRITING_PROMPT, type WritingDocument } from '../index.ts';
 
 export function fakeWritingDocument(over: Partial<WritingDocument> = {}): WritingDocument {
-  return { text: DEFAULT_WRITING_PROMPT, isDefault: true, etag: 'e1', problems: [], ...over };
+  return { text: DEFAULT_WRITING_PROMPT, isDefault: true, etag: 'e1', problems: [], held: [], ...over };
 }
