@@ -210,6 +210,10 @@ function episodeOf(subject: AutoMoveSubject, nowMs: number): string {
   return subject.resetAt === undefined ? `h${String(Math.floor(nowMs / HOUR_MS))}` : `r${String(subject.resetAt)}`;
 }
 
+/** The owner was asked about moving this ferret off this login (open or rejected): the Warden never moves it by itself. */
+const proposedFrom = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
+  sessionMemory(memory, subject.id).proposed?.from === subject.agent;
+
 const sameMemory = (left: AutoMoveMemory, right: AutoMoveMemory): boolean =>
   JSON.stringify(left) === JSON.stringify(right);
 
@@ -645,6 +649,11 @@ export class WardenAutoMoveService {
         session.held !== undefined &&
         ((keepEnded && session.held.startsWith('login_ended|')) ||
           (subject !== undefined && session.held.startsWith(`${subject.trigger}|${subject.agent}|`)));
+      // The owner's No outlives every hold and a change of trigger; only leaving that login or the episode ending clears it.
+      const proposedStill =
+        session.proposed !== undefined &&
+        ((keepEnded && session.proposed.trigger === 'login_ended') ||
+          (subject !== undefined && session.proposed.from === subject.agent));
       // Its resume at that reset stands while it still sits on that same reset (a lagging read), and ends with it.
       const resumedStill =
         session.resumed !== undefined &&
@@ -658,6 +667,7 @@ export class WardenAutoMoveService {
       if (
         askedStill === (session.asked !== undefined) &&
         heldStill === (session.held !== undefined) &&
+        proposedStill === (session.proposed !== undefined) &&
         resumedStill === (session.resumed !== undefined) &&
         waitingStill === (session.waiting !== undefined)
       )
@@ -666,6 +676,7 @@ export class WardenAutoMoveService {
         moves: entry.moves,
         ...(askedStill && entry.asked !== undefined ? { asked: entry.asked } : {}),
         ...(heldStill && entry.held !== undefined ? { held: entry.held } : {}),
+        ...(proposedStill && entry.proposed !== undefined ? { proposed: entry.proposed } : {}),
         ...(resumedStill && entry.resumed !== undefined ? { resumed: entry.resumed } : {}),
         ...(waitingStill && entry.waiting !== undefined ? { waiting: entry.waiting } : {}),
       }));
@@ -762,8 +773,7 @@ export class WardenAutoMoveService {
     // is stopped or moved now (its jobs are dealt with when they approve).
     // A ferret the owner was already asked about, and who said no (or has not answered), stays as they left it: the
     // marks never turn an open or rejected proposal into a move behind their back.
-    const allowed =
-      held?.endsWith(`|${subject.agent}|proposed`) === true ? undefined : allowedMove(facts, subject.agent, target);
+    const allowed = proposedFrom(memory, subject) ? undefined : allowedMove(facts, subject.agent, target);
     if (allowed === undefined) return await this.propose(subject, target, memory, nowMs, because, wave);
     const result = await this.carryOut(subject, config, memory, nowMs, target, because, allowed);
     if (!result.moved) return result;
@@ -788,8 +798,7 @@ export class WardenAutoMoveService {
     wave?: Wave,
   ): Promise<Considered> {
     // Asked already for this ferret on this login, by whichever trigger saw it first: one approval, not two.
-    if (sessionMemory(memory, subject.id).held?.endsWith(`|${subject.agent}|proposed`) === true)
-      return { memory, moved: false };
+    if (proposedFrom(memory, subject)) return { memory, moved: false };
     const proposal: MoveProposal = {
       sessionId: subject.id,
       from: subject.agent,
@@ -812,7 +821,9 @@ export class WardenAutoMoveService {
       to: target.wrapper,
       trigger: subject.trigger,
     });
-    return this.hold(subject, memory, nowMs, 'proposed', proposedLine(proposal, because));
+    const told = this.hold(subject, memory, nowMs, 'proposed', proposedLine(proposal, because));
+    const asked = { at: isoFromMs(nowMs), trigger: subject.trigger, from: subject.agent };
+    return { ...told, memory: withSession(told.memory, subject.id, entry => ({ ...entry, proposed: asked })) };
   }
 
   /**
