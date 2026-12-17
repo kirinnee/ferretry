@@ -91,8 +91,9 @@ tail), so there is no format step. Every column is cut, so one huge item cannot 
   Warden ask, and every ask on no ferret's board, is not there at all. Both entry points (`GET /v1/search` and the
   `search_work` tool) pass the calling ferret; the related check offers a ferret only the asks it reads whole.
   **Visibility is applied before the window is cut**, so asks a ferret may not read never crowd out the ones it may: an ask on
-  no ferret's board is left out in SQL, and the rest are read in windows (rank order, 100 at least) and judged one window after
-  the next until the page holds `limit` asks the ferret may read or the matches end. `more` then means "more it may read", and
+  no ferret's board is left out in SQL, and the rest are taken in windows of ids and board columns only (rank order, 2,500 at
+  least, so the agenda's bound is one window), judged on those columns (one answer per board) BEFORE any text is read, and the
+  text is read for the readable ids alone, one window after the next until the page holds `limit` asks the ferret may read or the matches end. `more` then means "more it may read", and
   an answer cut by the deadline is `partial`. The board's tasks have no per-caller rule today (every governed caller reads the
   board), so that half has nothing to window.
 - **One ranking, paged.** Each store answers the SAME window of candidates (300) for every page: the best by BM25 (title above

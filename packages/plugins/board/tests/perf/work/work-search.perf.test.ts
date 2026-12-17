@@ -72,24 +72,28 @@ beforeAll(async () => {
   board = await boardDbRig(home);
 
   asks = await asksRig();
-  const api = asks.service().view('plugin-a');
   for (let n = 1; n <= AGENDAS; n += 1) {
     const pick = (offset: number): string => WORDS[(n * 7 + offset * 13) % WORDS.length] as string;
-    // One in four stands on a ferret's board (sixty ferrets, a few dozen asks each), so a ferret's search has asks to judge.
-    const ferret = n % 4 === 0 ? `f${Math.floor(n / 4) % 60}` : undefined;
-    await (ferret === undefined ? api : asks.service().view(ferret)).raise(
-      {
-        kind: 'yesno',
-        title: `Agenda ${pick(0)} ${pick(1)} number${n}`,
-        why: `why ${pick(2)} ${pick(3)} ${pick(4)} and some more words to make it a real body`.repeat(5),
-        ...(ferret === undefined ? { raisedBy: 'daemon' } : { raisedBy: 'agent', from: ferret }),
-        tabs: [
-          { name: 'Plan', body: `the plan ${pick(5)} ${pick(6)} `.repeat(40) },
-          { name: 'Notes', body: `notes ${pick(7)} `.repeat(40) },
-        ],
-      },
-      { requestId: `perf-${n}` },
-    );
+    // The NORMAL case: agenda items are raised by ferrets, so every ask stands on SOME ferret's board (200 ferrets, ten asks each) and
+    // the machine-ask pruning of a ferret's search removes nothing. Only what the caller may read can be left out.
+    const ferret = `f${n % 200}`;
+    await asks
+      .service()
+      .view(ferret)
+      .raise(
+        {
+          kind: 'yesno',
+          title: `Agenda ${pick(0)} ${pick(1)} number${n}`,
+          why: `why ${pick(2)} ${pick(3)} ${pick(4)} and some more words to make it a real body`.repeat(5),
+          raisedBy: 'agent',
+          from: ferret,
+          tabs: [
+            { name: 'Plan', body: `the plan ${pick(5)} ${pick(6)} `.repeat(40) },
+            { name: 'Notes', body: `notes ${pick(7)} `.repeat(40) },
+          ],
+        },
+        { requestId: `perf-${n}` },
+      );
   }
   const askSearch = new AskSearch({
     store: asks.store(),
@@ -144,9 +148,11 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
       ask('F1000'),
       ask('notes', { kind: 'ask', all: false }),
     ];
-    // A ferret asking: only the asks on its own board read, so most candidates of a common word are judged and left out.
+    // A ferret asking: only the asks on its own board read, so most matches of a common word are judged on their boards and left out.
     const asFerret = [
       { query: ask('numb'), ferret: 'f4' },
+      { query: ask('why'), ferret: 'f4' },
+      { query: ask('numb', { kind: 'ask' }), ferret: 'f4' },
       { query: ask('word12 word33'), ferret: 'f8' },
     ];
     const mix = [...queries.map(query => ({ query, ferret: undefined as string | undefined })), ...asFerret];
@@ -160,6 +166,30 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
     const p99 = p99Of(samples);
     console.log(`GATE combined search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)})`);
     expect(p99).toBeLessThanOrEqual(P99_MS);
+  });
+
+  test('a ferret caller is as fast as the owner on an agenda where every ask stands on a ferret board (p99 <= 50 ms each)', async () => {
+    // The common word matches every agenda item: the owner reads 300 of them, a ferret reads the ten on its own board (and
+    // judges the other 1,990 on their board columns, never reading their text).
+    for (const [label, ferret] of [
+      ['owner', undefined],
+      ['ferret', 'f4'],
+      ['stranger', 'nobody'],
+    ] as const) {
+      const samples: number[] = [];
+      for (let n = 0; n < WARMUP + CALLS; n += 1) {
+        const started = performance.now();
+        const answer = await service.search(
+          ask('numb', { kind: 'ask' }) as never,
+          ferret === undefined ? {} : { ferret },
+        );
+        if (n >= WARMUP) samples.push(performance.now() - started);
+        if (n === 0) expect(answer.hits.length).toBe(ferret === 'f4' ? 10 : ferret === undefined ? 20 : 0);
+      }
+      const p99 = p99Of(samples);
+      console.log(`GATE ${label} agenda search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)})`);
+      expect(p99).toBeLessThanOrEqual(P99_MS);
+    }
   });
 
   test('the deep legal page is a full page, and the topic filter finds only the topic’s tasks', async () => {

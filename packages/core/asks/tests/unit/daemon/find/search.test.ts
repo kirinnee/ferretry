@@ -17,9 +17,15 @@ const rig = await asksRig();
 afterAll(async () => await rig.dispose());
 
 const NOW = '2030-01-01T00:00:00.000Z';
-const searcher = (secrets: readonly string[] = [SECRET], store = rig.store(), reach?: never): AskSearch =>
+const searcher = (
+  secrets: readonly string[] = [SECRET],
+  store = rig.store(),
+  reach?: never,
+  ferretWindow = 500,
+): AskSearch =>
   new AskSearch({
     store,
+    ferretWindow,
     clock: { now: () => NOW },
     redaction: vaultLikeRedaction(secrets),
     ...(reach === undefined ? {} : { reach }),
@@ -284,9 +290,9 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     answer.hits.map(hit => hit.ask.id as string);
   const own: string[] = [];
 
-  test('is arranged: 305 machine asks and 305 asks of other ferrets (20 open each at most) that rank first, three asks of `sub` that rank last', async () => {
+  test('is arranged: 305 machine asks and 505 asks of other ferrets (20 open each at most; more than a window of 500) that rank first, three asks of `sub` that rank last', async () => {
     await seed(rig, 305, () => ({ title: 'zibeline zibeline zibeline' }));
-    await seed(rig, 305, n => ({
+    await seed(rig, 505, n => ({
       title: 'zibeline zibeline zibeline',
       raisedBy: 'agent',
       from: `crowd${Math.floor(n / 10)}`,
@@ -327,6 +333,83 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     const answer = await as('sub', { limit: 5, named: last });
     expect(ids(answer)[0]).toBe(last);
     expect(ids(answer).sort()).toEqual([...own].sort());
+  });
+
+  /** A store that records every statement it is asked and the columns each answer carries. */
+  const watched = (): {
+    readonly store: never;
+    readonly asked: { sql: string; params: readonly unknown[]; keys: string[] }[];
+  } => {
+    const store = rig.store();
+    const asked: { sql: string; params: readonly unknown[]; keys: string[] }[] = [];
+    const proxy = new Proxy(store, {
+      get: (target, key, receiver) =>
+        key === 'rows'
+          ? async (plan: { sql: string; params: readonly unknown[] }) => {
+              const rows = (await target.rows(plan as never)) as Record<string, unknown>[];
+              asked.push({
+                sql: plan.sql,
+                params: plan.params,
+                keys: [...new Set(rows.flatMap(row => Object.keys(row)))],
+              });
+              return rows;
+            }
+          : Reflect.get(target, key, receiver),
+    }) as never;
+    return { store: proxy, asked };
+  };
+
+  test('judges on the id and board columns of a window and reads the TEXT of the readable asks only', async () => {
+    const { store, asked } = watched();
+    const answer = await searcher(undefined, store, reach).search({ q: 'zibeline', caller: 'sub', limit: 300 });
+    expect(ids(answer).sort()).toEqual([...own].sort());
+    // A window names an ask by its id and its boards, and by no word of it.
+    const windows = asked.filter(statement => statement.sql.includes('OFFSET'));
+    expect(windows.length).toBeGreaterThan(1);
+    for (const window of windows)
+      expect(window.keys.filter(key => !['id', 'from_ferret', 'about_kind', 'about_ref'].includes(key))).toEqual([]);
+    // The text (body, tabs) was read for the asks of `sub` and for no other ask: 810 matched, three are `sub`'s.
+    const reads = asked.filter(statement => statement.sql.includes('ftabs')).flatMap(statement => statement.params);
+    expect(reads.map(Number).sort((a, b) => a - b)).toEqual(own.map(idNumber).sort((a, b) => a - b));
+  });
+
+  test('asks the reach once per board of one search, never once per ask', async () => {
+    const touched: string[] = [];
+    const counting = {
+      mayTouch: async (caller: string, target: string) => {
+        touched.push(target);
+        return caller === target;
+      },
+      startedByWarden: async () => false,
+    } as never;
+    const answer = await searcher(undefined, rig.store(), counting).search({
+      q: 'zibeline',
+      caller: 'sub',
+      limit: 300,
+    });
+    expect(answer.hits).toHaveLength(3);
+    // 51 crowd ferrets (ten asks each) and `sub`: 810 matches, 52 answers.
+    expect(touched).toHaveLength(52);
+    expect(new Set(touched).size).toBe(52);
+    // The owner is judged by no reach at all.
+    touched.length = 0;
+    await searcher(undefined, rig.store(), counting).search({ q: 'zibeline', limit: 300 });
+    expect(touched).toEqual([]);
+  });
+
+  test('a topic on another ferret’s board drops the ask before its text is read, and the topic’s own board finds it', async () => {
+    const number = idNumber(own[0] as string);
+    const { store, asked } = watched();
+    const elsewhere = await searcher(undefined, store, reach).search({
+      q: 'zibeline',
+      caller: 'sub',
+      topic: `crowd0/A${number}`,
+      limit: 300,
+    });
+    expect(elsewhere.hits).toEqual([]);
+    expect(asked.filter(statement => statement.sql.includes('ftabs'))).toEqual([]);
+    const own0 = await as('sub', { topic: `sub/A${number}`, limit: 300 });
+    expect(ids(own0)).toEqual([own[0] as string]);
   });
 
   test('keeps what the earlier windows gave when a later window is late, and says partial and more', async () => {
