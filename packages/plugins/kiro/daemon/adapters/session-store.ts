@@ -61,23 +61,30 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'clock' | 'reda
     const at = place(root, relative);
     return (await root.lstat(at))?.kind === 'file' ? at : undefined;
   };
-  /** Every readable session in the ferret's home: its folder, its name and what `session.json` says. */
-  const saved = async (
-    root: RootHandle,
-  ): Promise<readonly { readonly folder: string; readonly name: string; readonly info: KiroSessionInfo }[]> => {
-    const found: { folder: string; name: string; info: KiroSessionInfo }[] = [];
+  /** Every session folder in the ferret's home, whatever is (or is not yet) inside it: its folder and its name. */
+  const folders = async (root: RootHandle): Promise<readonly { readonly folder: string; readonly name: string }[]> => {
+    const found: { folder: string; name: string }[] = [];
     for (const workspace of await names(root, SESSIONS)) {
       // `cli` holds the prompt history, not a conversation.
       if (!PLAIN.test(workspace) || workspace === 'cli') continue;
       for (const name of await names(root, `${SESSIONS}/${workspace}`)) {
         if (!KIRO_SESSION_ID.test(name) || !name.startsWith('sess_')) continue;
-        const folder = `${SESSIONS}/${workspace}/${name}`;
-        const info = await fileAt(root, `${folder}/session.json`);
-        const messages = await fileAt(root, `${folder}/messages.jsonl`);
-        if (info === undefined || messages === undefined) continue;
-        const read = sessionInfo(await root.readText(info, MAX_SESSION_BYTES));
-        if (read !== undefined) found.push({ folder, name, info: read });
+        found.push({ folder: `${SESSIONS}/${workspace}/${name}`, name });
       }
+    }
+    return found;
+  };
+  /** Every READABLE session in the ferret's home: its folder, its name and what `session.json` says. */
+  const saved = async (
+    root: RootHandle,
+  ): Promise<readonly { readonly folder: string; readonly name: string; readonly info: KiroSessionInfo }[]> => {
+    const found: { folder: string; name: string; info: KiroSessionInfo }[] = [];
+    for (const { folder, name } of await folders(root)) {
+      const info = await fileAt(root, `${folder}/session.json`);
+      const messages = await fileAt(root, `${folder}/messages.jsonl`);
+      if (info === undefined || messages === undefined) continue;
+      const read = sessionInfo(await root.readText(info, MAX_SESSION_BYTES));
+      if (read !== undefined) found.push({ folder, name, info: read });
     }
     return found;
   };
@@ -153,7 +160,8 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'clock' | 'reda
   const bind = async (ferret: FerretId, resume?: string): Promise<void> => {
     if (!PLAIN.test(ferret)) throw new Error('The Kiro session could not be placed');
     const root = kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
-    const known = (await saved(root)).map(session => session.name);
+    // Every folder counts, readable or not: one whose files are still being written is the previous chat's, never the pane's.
+    const known = (await folders(root)).map(session => session.name);
     const binding: Binding = { ...(resume === undefined ? {} : { resume }), known };
     await root.writeText(place(root, BINDING), JSON.stringify(binding), { mode: 0o600 });
   };

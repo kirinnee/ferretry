@@ -582,6 +582,33 @@ describe('the Kiro transcript is Kiro’s own saved conversation in the ferret�
     await f.host.stop();
   });
 
+  test('a session folder that is half-written at launch is still "already there": its messages arriving later never become the pane’s', async () => {
+    const f = await fixture();
+    const at = `${f.spec.ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_previous`;
+    // At launch only session.json exists (the previous chat's messages.jsonl is not on disk yet), and an empty folder too.
+    f.host.putRoot('agent-homes', `${at}/session.json`, session('2026-12-17T08:00:00.000Z', 'sess_previous'));
+    f.host.putRoot('agent-homes', `${f.spec.ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_unwritten/notes.txt`, 'x');
+    await launch(f);
+    f.host.putRoot('agent-homes', `${at}/messages.jsonl`, MESSAGES);
+    f.host.putRoot(
+      'agent-homes',
+      `${f.spec.ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_unwritten/session.json`,
+      session('2026-12-17T08:30:00.000Z', 'sess_unwritten'),
+    );
+    f.host.putRoot(
+      'agent-homes',
+      `${f.spec.ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_unwritten/messages.jsonl`,
+      MESSAGES,
+    );
+    // Neither is the pane's: the new session cannot be identified, so the transcript is empty.
+    expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
+    expect(await f.harness.transcript.find(f.spec.ferret, 'x')).toBeUndefined();
+    // The pane's own, saved after the launch, is the one that is read.
+    plant(f, 'sess_fresh', '2026-12-17T09:30:00.000Z', MESSAGES, 'bbbbbbbbbbbbbbbb');
+    expect((await f.harness.transcript.read(f.spec.ferret)).length).toBeGreaterThan(0);
+    await f.host.stop();
+  });
+
   test('a folder with nothing readable in it, a history file and an unreadable session are passed over, never guessed from', async () => {
     const f = await fixture();
     await launch(f);

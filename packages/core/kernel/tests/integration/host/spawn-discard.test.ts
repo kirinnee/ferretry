@@ -32,3 +32,13 @@ describe('kernel.spawn run with discardOutput reads the exit code and nothing el
     expect((await spawn.run('sh', ['-c', 'echo kept'])).stdout).toBe('kept\n');
   });
 });
+
+describe('discardOutput holds with extra pipes too', () => {
+  test('a child that prints a secret with extraPipes: 1 still answers its exit code and empty text', async () => {
+    const result = await spawn.run('sh', ['-c', 'echo owner@example.com; echo oops >&2; exit 4'], {
+      discardOutput: true,
+      extraPipes: 1,
+    });
+    expect(result).toEqual({ exitCode: 4, signal: null, stdout: '', stderr: '' });
+  });
+});

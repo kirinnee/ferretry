@@ -310,7 +310,14 @@ export function bunSpawn(
         env: env(program, options, args),
         ...(extra === 0
           ? { stdin: 'pipe', stdout: discard ? 'ignore' : 'pipe', stderr: discard ? 'ignore' : 'pipe' }
-          : { stdio: ['pipe', 'pipe', 'pipe', ...Array.from({ length: extra }, () => 'pipe' as const)] }),
+          : {
+              stdio: [
+                'pipe',
+                discard ? 'ignore' : 'pipe',
+                discard ? 'ignore' : 'pipe',
+                ...Array.from({ length: extra }, () => 'pipe' as const),
+              ],
+            }),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
         ...(options?.timeout === undefined ? {} : { timeout: options.timeout }),
         ...(options?.ownGroup === true ? { detached: true } : {}),
