@@ -15,6 +15,19 @@ describe('the runner scrubber (R5)', () => {
     expect(scrub.text('echo k7Qz9 done')).toBe(`echo ${MASK} done`);
   });
 
+  test('a draft holds back a trailing run that may start a value, and masks a whole one', () => {
+    expect(scrub.draft('the token is canary-"quoted"-val')).toBe('the token is ');
+    expect(scrub.draft('the token is canary-"quoted"-value')).toBe(`the token is ${MASK}`);
+    // The JSON-escaped spelling is held back too.
+    expect(scrub.draft('{"x":"canary-\\"quo')).toBe('{"x":"');
+    // A tail that began like a value and stopped matching is plain text again.
+    expect(scrub.draft('Bearer abcdef-1x')).toBe('Bearer abcdef-1x');
+    expect(scrub.draft('Bearer')).toBe('');
+    expect(scrub.draft('Bearer ')).toBe('');
+    expect(scrub.draft('')).toBe('');
+    expect(scrubber([]).draft('anything')).toBe('anything');
+  });
+
   test('walks a JSON value without changing its shape', () => {
     expect(scrub.deep({ a: ['Bearer abcdef-123456', 3, null], 'Bearer abcdef-123456': true })).toEqual({
       a: [MASK, 3, null],
