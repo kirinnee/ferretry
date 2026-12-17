@@ -81,7 +81,7 @@ describe('projects daemon half', () => {
     expect(byFerret.status).toBe(403);
     expect(byOwner.status).toBe(200);
     expect(byOwner.json<{ project: ProjectInfo }>().project.id).toBe(record.id);
-    expect(again.status).toBe(404);
+    expect(again.status).toBe(410);
     expect(unusable.status).toBe(400);
     expect(machine.directories.has('/work/alpha')).toBe(true);
     expect(host.published.map(event => event.event)).toEqual(['projects.registered', 'projects.removed']);

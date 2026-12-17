@@ -115,6 +115,7 @@ import {
   workingIndex,
   writeStamp,
 } from './working-index.ts';
+import { type ArchivedBoards, refuseArchived } from './archived.ts';
 import { BoardOutbox } from './board-outbox.ts';
 import { BoardReads, type Snapshot } from './board-reads.ts';
 import { holderOnly, subFerretDoing, subFerretMay } from './sub-ferret-rules.ts';
@@ -182,6 +183,8 @@ export interface BoardServiceDependencies {
   ) => Promise<{ readonly allow: true } | { readonly allow: false; readonly reason: string }>;
   /** Told once a lane change landed (`board.card-moved`). Total in spirit: never fails the write. */
   readonly moved?: (input: Omit<TaskMoveInput, 'by'>) => void;
+  /** Which boards are archived, so read-only (`archived.ts`). */
+  readonly archived?: ArchivedBoards;
 }
 
 /** One lane change, as `card.moving` is asked about it: the task, the lanes and who moves it. */
@@ -565,6 +568,7 @@ export class BoardService {
       throw new BoardError('invalid', 'a task needs a ferret to own it: name its assignee, who owns it too');
     }
     const projectId = request.projectId ?? (await this.projectOf(caller));
+    await refuseArchived(this.ports.archived, projectId);
     const laneSet = await this.requireLaneSet(projectId);
     const index = await workingIndex(this.ports.store, this.requireMachine(), undefined, namedByCreate(request));
     const parent = request.parent === null ? undefined : requireLocalTask(index, request.parent, 'parent');
@@ -803,6 +807,7 @@ export class BoardService {
         id,
         async current => {
           const task = this.requireCard(current, id);
+          await refuseArchived(this.ports.archived, task.projectId);
           if (expect !== undefined && (task.laneId !== expect.laneId || gateEntry(task) !== expect.entry)) {
             throw new BoardError('invalid', `${formatTaskRef(task)} has moved on from the gate the answer was about`);
           }

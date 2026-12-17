@@ -13,6 +13,8 @@ describe('projects manifest', () => {
       'GET /v1/projects/jobs/:id',
       'PATCH /v1/projects/:id',
       'POST /v1/projects/:id/move',
+      'POST /v1/projects/:id/archive',
+      'POST /v1/projects/:id/unarchive',
       'GET /v1/projects/:id/folder',
       'DELETE /v1/projects/:id',
       'GET /v1/projects/:id/removal',
@@ -71,6 +73,7 @@ describe('projects launch roots', () => {
     expect(manifest.hooks.takes.map(take => [take.hook.name, 'key' in take ? take.key : undefined])).toEqual([
       ['launch.roots', 'projects'],
       ['ferret.started', undefined],
+      ['start.decide', undefined],
     ]);
   });
 });
@@ -85,6 +88,22 @@ describe('projects move route (P2)', () => {
     });
     expect(move?.naturallyIdempotent).toBeString();
   });
+});
+
+describe('projects archive routes (P3)', () => {
+  for (const [key, record] of [
+    ['POST /v1/projects/:id/archive', 'project.archived'],
+    ['POST /v1/projects/:id/unarchive', 'project.unarchived'],
+  ] as const)
+    test(`${key} is a person’s configure act, audited by id, and a repeat leaves the same record`, () => {
+      const route = manifest.actions.routes.find(entry => entry.key === key);
+      expect(route).toMatchObject({
+        caller: 'person',
+        capability: { capability: 'filesystem', axis: 'configure' },
+        audit: { record },
+      });
+      expect(route?.naturallyIdempotent).toBeString();
+    });
 });
 
 describe('projects rename route (B5-19 S11)', () => {
