@@ -19,6 +19,12 @@ Enter and repainted about every 0.55 s; Codex painted at 0.32 s and repainted ab
 the reply only at ~15 s. Running either harness in a structured streaming mode was rejected: it gives up the interactive
 pane, approvals and the queue.
 
+A pane draft is a masked capture of the ferret's pane (`Runner.replyPane`: the screen and at most 400 lines of scrollback,
+held 150 ms so any number of readers cost one capture), read by the harness's own pure parser: the last assistant block after
+the last user prompt, never a tool call, with the TUI's hard wraps re-joined where it had to wrap. It is offered only while
+the turn runs, and not once the transcript's newest assistant text opens with the same first 60 letters and digits. Its id
+is the turn's start plus how many assistant messages the transcript already holds, so the next block is a new draft.
+
 A pane draft is the TUI's rendering, not the model's markdown: hard wraps are re-joined and formatting marks may be gone.
 It is only ever shown until the real message replaces it.
 
@@ -75,6 +81,7 @@ While the chat is open, the phone path above speaks the draft.
 
 ## Status
 
-Built: the wire contract and the `Harness.replyDraft` member, and the ACP drafts (`AcpApi.draft`, served by the Ferretry
-harness and dsh). In flight under &F10067: the daemon's `draft` frames, the
-Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
+Built: the wire contract and the `Harness.replyDraft` member, the ACP drafts (`AcpApi.draft`, served by the Ferretry
+harness and dsh), and the pane drafts for Claude Code and Codex (the runner's `replyPane` capture, one pure parser per
+harness, `replyDraft` in both harnesses). In flight under &F10067: the daemon's `draft` frames, the Copilot source, the
+chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.

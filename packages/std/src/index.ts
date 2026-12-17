@@ -11,3 +11,4 @@ export * from './harness-process.ts';
 export * from './secret-names.ts';
 export * from './drawn-text.ts';
 export * from './git-providers.ts';
+export * from './reply-draft-text.ts';

@@ -3,6 +3,7 @@ import {
   HarnessTranscriptReplaced,
   type LaunchSpec,
   type Runner,
+  type RunnerReplyPane,
   type TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
 import { FakeRunner, harnessConformance } from '@ferretry/core-ferrets/contract/testing';
@@ -116,6 +117,8 @@ function build(
     hasProc?: () => Promise<boolean>;
     /** The redaction in place of the stand-in that masks the word SECRET. */
     redaction?: unknown;
+    /** The ferret's pane as a pane draft reads it (the harness seam's `replyPane`); absent: the harness offers no draft. */
+    replyPane?: (ferret: FerretId) => Promise<RunnerReplyPane | undefined>;
   } = {},
 ) {
   /** The roots the harness is built on; default: the kernel's own over the fixture home. */
@@ -188,6 +191,7 @@ function build(
     newConversationId: () => 'conv-1',
     historyHome: async () => HISTORY,
     ...(options.hasProc === undefined ? {} : { hasProc: options.hasProc }),
+    ...(options.replyPane === undefined ? {} : { replyPane: options.replyPane }),
   });
   const openBytes = harness.transcriptBytes.bind(harness);
   harness.transcriptBytes = async ferret => {
@@ -2744,5 +2748,110 @@ describe('the development-channels confirm is answered by the launch (ClaudeHarn
 
     expect(result.ok).toBe(true);
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe('ClaudeHarness replyDraft (reply streaming)', () => {
+  const RULE = '─'.repeat(100);
+  const screen = (...block: string[]) =>
+    ['❯ go', '', ...block, '', RULE, '❯ ', RULE, '  ⏸ manual mode on · esc to interrupt'].join('\n');
+  const pane = (text: string, more: Partial<RunnerReplyPane> = {}): RunnerReplyPane => ({
+    alive: true,
+    dead: false,
+    activeWork: true,
+    columns: 100,
+    screen: text,
+    ...more,
+  });
+  const user = (at: string) =>
+    JSON.stringify({ type: 'user', uuid: `u-${at}`, timestamp: at, message: { content: 'go' } });
+  const assistant = (at: string, text: string) =>
+    JSON.stringify({
+      type: 'assistant',
+      uuid: `a-${at}`,
+      timestamp: at,
+      message: { content: [{ type: 'text', text }] },
+    });
+  const TRANSCRIPT = 'projects/-work/conv-1.jsonl';
+  const live = new AbortController().signal;
+
+  test('offers no draft without a pane to read, at an idle or dead pane, or for an aborted ask', async () => {
+    const without = build();
+    expect(await without.harness.replyDraft(FERRET, live)).toBeUndefined();
+    let shown: RunnerReplyPane | undefined = pane(screen('● hello'), { activeWork: false });
+    const { harness } = build({ replyPane: async () => shown });
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    shown = pane(screen('● hello'), { dead: true });
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    shown = pane(screen('● hello'), { alive: false });
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    shown = pane(screen('● hello'));
+    expect(await harness.replyDraft(FERRET, AbortSignal.abort())).toBeUndefined();
+    shown = undefined;
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    shown = pane('no composer, no block');
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+  });
+
+  test('drafts the block the pane paints, under an id of the turn and the replies it already holds', async () => {
+    let shown = pane(screen('● Let me look around first.'));
+    const { harness, writeHome } = build({ replyPane: async () => shown });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    // No transcript yet: nothing proves a turn, so nothing covers the draft.
+    expect(await harness.replyDraft(FERRET, live)).toEqual({ id: 'unproved:0', text: 'Let me look around first.' });
+    await writeHome(TRANSCRIPT, `${user('2026-12-17T10:00:00.000Z')}\n`);
+    expect(await harness.replyDraft(FERRET, live)).toEqual({
+      id: '2026-12-17T10:00:00.000Z:0',
+      text: 'Let me look around first.',
+    });
+    // The first block lands; the pane now paints the next one, which gets the next id.
+    await writeHome(
+      TRANSCRIPT,
+      `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:03.000Z', 'Let me look around first.')}\n`,
+    );
+    shown = pane(
+      screen(
+        '● Let me look around first.',
+        '',
+        '● Bash(ls)',
+        '  ⎿  (No output)',
+        '',
+        '● <voice>Found it.</voice>',
+        '',
+        '  Two files.',
+      ),
+    );
+    expect(await harness.replyDraft(FERRET, live)).toEqual({
+      id: '2026-12-17T10:00:00.000Z:1',
+      text: '<voice>Found it.</voice>\n\nTwo files.',
+    });
+  });
+
+  test('a block the transcript already opens has landed, even through the mask, and is not drafted again', async () => {
+    const { harness, writeHome } = build({
+      replyPane: async () => pane(screen('● the key is ******, noted', '', '  and more words')),
+    });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    await writeHome(
+      TRANSCRIPT,
+      `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:03.000Z', 'The key is SECRET, noted\n\nand more words')}\n`,
+    );
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+  });
+
+  test('reads the transcript again only when its stamp moved, and a transcript it cannot read is no proof', async () => {
+    const { harness, writeHome } = build({ replyPane: async () => pane(screen('● fresh words')) });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    await writeHome(TRANSCRIPT, `${user('2026-12-17T10:00:00.000Z')}\n`);
+    const first = await harness.replyDraft(FERRET, live);
+    expect(await harness.replyDraft(FERRET, live)).toEqual(first);
+    await writeHome(
+      TRANSCRIPT,
+      `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:05.000Z', 'fresh words, now landed')}\n`,
+    );
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    // A transcript with no user words names no turn.
+    await writeHome(TRANSCRIPT, `${assistant('2026-12-17T10:00:05.000Z', 'something else')}\n`);
+    expect(await harness.replyDraft(FERRET, live)).toEqual({ id: 'unproved:0', text: 'fresh words' });
   });
 });
