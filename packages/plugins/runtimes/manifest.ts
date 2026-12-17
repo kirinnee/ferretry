@@ -249,11 +249,15 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
       verb('runtime set', {
-        summary: 'change which sign-in or profile a runtime uses',
+        summary: 'change which sign-in or profile a runtime uses, or how its replies are talked to',
         args: [{ name: 'name', help: 'the runtime' }],
         options: [
           { flag: '--login <id>', help: 'the login it uses' },
           { flag: '--profile <name>', help: 'the profile it uses' },
+          {
+            flag: '--channel <way>',
+            help: 'default, typed (reply when finished) or protocol (live, where it streams)',
+          },
           { flag: '--dry-run', help: 'show what would change, and change nothing' },
           { flag: '-y, --yes', help: 'do not ask before a change that removes or replaces something (for scripts)' },
           { flag: '--json', help: 'print the change and its outcome as JSON' },

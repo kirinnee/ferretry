@@ -732,6 +732,9 @@ export class GenericRuntimes {
           const change = await this.withLoginHarness(requested);
           if (this.nativeChange(change)) return await this.propose(change);
           if (change.kind === 'runtime.put' && change.createPlainProfile === true) return unsupported('This harness');
+          // Its protocol route is a later change of its own plugin: until then the Replies control is a line, never a write.
+          if (change.kind === 'runtime.channel' && this.nativeFile(change.name))
+            return unsupported(this.require(this.file(change.name)?.harness ?? '').label);
           if (change.kind === 'profile.put' || change.kind === 'profile.remove')
             for (const [name, file] of this.deps.kernel.config.collection(runtimeItems))
               if (this.nativeFile(name) && file.profile === change.name)

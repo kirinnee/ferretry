@@ -265,6 +265,25 @@ const cases: readonly SchemaCase[] = [
     },
   },
   { name: 'FixedLayerViewSchema', schema: catalog.FixedLayerViewSchema, value: runtime.fixedLayer },
+  {
+    name: 'ChannelViewSchema',
+    schema: catalog.ChannelViewSchema,
+    value: {
+      asked: 'default',
+      resolved: 'protocol',
+      replies: { control: 'choice', protocol: 'app-server', defaultsTo: 'protocol', liveRepliesOn: true },
+    },
+  },
+  {
+    name: 'ChannelViewSchema (a plain line)',
+    schema: catalog.ChannelViewSchema,
+    value: {
+      asked: 'protocol',
+      resolved: 'typed',
+      why: "Kiro's protocol does not stream, so it runs normally.",
+      replies: { control: 'line', line: "Kiro can't stream its replies, so it always runs normally." },
+    },
+  },
   { name: 'RuntimeViewSchema', schema: catalog.RuntimeViewSchema, value: runtime },
   {
     name: 'RuntimeViewSchema switched off',
@@ -439,6 +458,8 @@ describe('the account-model catalogue wire contract', () => {
       { kind: 'credential.enable', id: 'codex-work' },
       { kind: 'runtime.disable', name: 'claude-review', reason: 'resting it' },
       { kind: 'runtime.enable', name: 'claude-review' },
+      { kind: 'runtime.channel', name: 'claude-review', channel: 'protocol' },
+      { kind: 'runtime.channel', name: 'claude-review', channel: 'default' },
       { kind: 'credential.remove', id: 'codex-work' },
       {
         kind: 'credential.remove',
