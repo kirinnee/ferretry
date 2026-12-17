@@ -455,3 +455,40 @@ describe('a growing reply draft and the message that covers it (docs/reply-strea
     expect(reader.observe([person('u0'), ask, covering(text), tool()], LIVE).progress).toEqual(['draft:d1#0']);
   });
 });
+
+describe("a multi-block turn: an earlier block is not spoken again under the next block's draft id", () => {
+  /** The rows the chat draws (`withDraft`): a block that was already there keeps its own id; the new draft is its own row. */
+  const hand = <Looked extends { lines: readonly { id: string }[] }>(
+    reader: ReturnType<typeof createLiveReader>,
+    looked: Looked,
+  ): Looked => {
+    for (const line of looked.lines) reader.accepted(line.id)('played');
+    return looked;
+  };
+
+  test('a1 spoken, tool, a2, tool, then draft d3 speaks ITS OWN first closed line live and nothing of a1 again', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    const a1 = ferret('<voice>Let me check the logs.</voice>', 'a1');
+    const a2 = ferret('Reading the file now.', 'a2');
+    expect(hand(reader, reader.observe([person('u0'), ask, a1], LIVE)).lines).toEqual([
+      { id: 'a1#0', text: 'Let me check the logs.', kind: 'first' },
+    ]);
+    hand(reader, reader.observe([person('u0'), ask, a1, tool('t1'), a2, tool('t2')], LIVE));
+    const base = [person('u0'), ask, a1, tool('t1'), a2, tool('t2')];
+    // The draft's first frame is short: it is its own row and a1 stays a1 (not stamped with the draft's id).
+    expect(
+      hand(reader, reader.observe([...base, { id: 'draft:d3', kind: 'assistant', text: '<voice>Let me' }], LIVE)).lines,
+    ).toEqual([]);
+    // Its first line closes: spoken live, once, under the draft's id.
+    const grown = '<voice>Let me see what the build says.</voice>\n\nChecking';
+    expect(
+      hand(reader, reader.observe([...base, { id: 'draft:d3', kind: 'assistant', text: grown }], LIVE)).lines,
+    ).toEqual([{ id: 'draft:d3#0', text: 'Let me see what the build says.', kind: 'line' }]);
+    // Its message lands (stamped with the draft's id): nothing of a1 or the draft's line is spoken again.
+    const a3: LiveRow = { id: 'a3', speechId: 'draft:d3', kind: 'assistant', text: `${grown} the output.` };
+    expect(reader.observe([...base, a3], LIVE).lines).toEqual([]);
+    expect(reader.observe([...base, a3], LIVE).lines).toEqual([]);
+  });
+});
