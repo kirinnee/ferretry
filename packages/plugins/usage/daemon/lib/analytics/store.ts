@@ -33,6 +33,25 @@ import type { AnalyticsUsageRefusal } from './turn-fold.ts';
 export const ANALYTICS_INDEX_SCHEMA_VERSION = 5;
 
 /**
+ * The one older version an index is UPGRADED from rather than dropped. Schema 4 has the same columns as 5; only the
+ * meaning of `input_tokens` moved, and a row is evidence of what a session cost, so it is carried (see
+ * {@link CARRIED_SIGNATURE_PREFIX}) until its transcript has been folded again.
+ */
+export const ANALYTICS_UPGRADABLE_FROM_VERSION = 4;
+
+/**
+ * What a row carried over from schema 4 has in front of its old signature. It can never equal a signature this build
+ * computes (those are bare hex), so the row is always due a re-fold, and the ingestion pass knows that a refused re-fold
+ * must NOT replace it: the carried figures are the only evidence left of what that session spent.
+ */
+export const CARRIED_SIGNATURE_PREFIX = 'carried-from-4:';
+
+/** Whether a stored signature marks a row carried over from schema 4 and not yet folded again. */
+export function isCarriedSignature(signature: string): boolean {
+  return signature.startsWith(CARRIED_SIGNATURE_PREFIX);
+}
+
+/**
  * One session as the analytics index holds it.
  *
  * `usageRefusal` and the token columns in `raw` are TWO HALVES OF ONE FACT and the store keeps them

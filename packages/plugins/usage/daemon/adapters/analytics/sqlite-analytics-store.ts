@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { InstantSchema } from '../../../contract/common.ts';
 import {
   ANALYTICS_INDEX_SCHEMA_VERSION,
+  ANALYTICS_UPGRADABLE_FROM_VERSION,
+  CARRIED_SIGNATURE_PREFIX,
   type AnalyticsIndexStore,
   type AnalyticsIngestedMarker,
   type AnalyticsStoredSession,
@@ -481,11 +483,48 @@ function addPurposeColumn(database: SqliteHandle): void {
 }
 
 /**
+ * A schema-4 index is CARRIED to 5, not dropped: its rows are the only record of what those sessions cost once a
+ * transcript is gone, and dropping them turned a priced session into an unpriced one with no way back.
+ *
+ * Schema 4 and 5 have the same columns; only the meaning of `input_tokens` moved (schema 4 priced input as gross of
+ * cache, schema 5 holds it uncached). So each row keeps its cost, its cache and output counts, and:
+ *  - with no cache counts, input and total mean the same under both meanings and stay as stored;
+ *  - with a cache count, a stored input may or may not have included it, so the input and the total are set to
+ *    unknown (null) rather than guessed;
+ *  - the signature is prefixed ({@link CARRIED_SIGNATURE_PREFIX}), so the next pass folds the session again and replaces
+ *    the carried row only when that fold succeeds.
+ * One transaction with the version bump, and idempotent, so a crash part-way leaves a schema-4 file that carries again.
+ */
+function carryFromSchema4(database: SqliteHandle): void {
+  const found = database.query<{ user_version: number }>('PRAGMA user_version')[0]?.user_version ?? 0;
+  if (found !== ANALYTICS_UPGRADABLE_FROM_VERSION || !sameNames(tableNames(database), EXPECTED_TABLES)) return;
+  const names = columnNames(database, 'analytics_sessions');
+  const lacksPurpose = sameNames(
+    names,
+    COLUMNS.filter(column => column !== 'purpose'),
+  );
+  if (!lacksPurpose && !sameNames(names, COLUMNS)) return;
+  const cached = 'COALESCE(cached_input_tokens, 0) + COALESCE(cache_write_input_tokens, 0) > 0';
+  database.transaction(() => {
+    if (lacksPurpose) database.run('ALTER TABLE analytics_sessions ADD COLUMN purpose TEXT');
+    database.run(
+      `UPDATE analytics_sessions SET
+         input_tokens = CASE WHEN ${cached} THEN NULL ELSE input_tokens END,
+         tokens = CASE WHEN ${cached} THEN NULL ELSE tokens END,
+         signature = CASE WHEN signature LIKE ? THEN signature ELSE ? || signature END`,
+      [`${CARRIED_SIGNATURE_PREFIX}%`, CARRIED_SIGNATURE_PREFIX],
+    );
+    database.run(`PRAGMA user_version = ${String(ANALYTICS_INDEX_SCHEMA_VERSION)}`);
+  });
+}
+
+/**
  * Opens the insights index on the kernel's handle: keeps it when its version and columns are this build's, otherwise
  * drops the tables and starts again. `rebuildRequired` says so, so the daemon owes a full pass rather than an
  * incremental one (a table that merely holds no finished ferret yet is not the same thing).
  */
 export function openAnalyticsIndexStore(database: SqliteHandle): OpenedAnalyticsIndexStore {
+  carryFromSchema4(database);
   const hasTables = tableNames(database).length > 0;
   addPurposeColumn(database);
   const decision = decideAnalyticsIndexSchema({
