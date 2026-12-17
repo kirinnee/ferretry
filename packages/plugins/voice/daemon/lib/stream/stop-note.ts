@@ -11,6 +11,8 @@ export class StopNote {
   private waits = false;
   /** The turn last dropped as a bare stop: a cut the page names it in is that stop's own (never a later tap's, which names none). */
   private turn: number | undefined;
+  /** The stop the machine's own send has taken (in flight): given back when that send fails, gone once words went out or another stop came. */
+  private taken: number | undefined;
 
   constructor(out: Pick<ReplyOut, 'onCut'>, idle: () => boolean) {
     out.onCut(() => {
@@ -31,12 +33,33 @@ export class StopNote {
     this.hushed = false;
   }
 
-  /** Turn `turn` was a bare stop over the reply: the note goes with the instruction to wait when one waits already, or when a cut names `turn`. */
-  stopped(turn: number, noteWaits: boolean, idle = false): void {
-    // A bare stop with nothing playing (never dropped) is theirs too: it goes as the stop-and-wait message, not as the words.
-    if (idle) this.hushed = true;
+  /**
+   * Turn `turn` was a bare stop over the reply: the note goes with the instruction to wait when one waits already, or when a cut names `turn`.
+   * Only when the lock vouches for it (`callers`): a stop it does not vouch for is never named, never waits, and leaves an earlier stop's state as it was,
+   * so the page's cut of the reply's audio sends a plain cut note and no stop and wait.
+   */
+  stopped(turn: number, callers: boolean, noteWaits: boolean): void {
+    if (!callers) return;
     this.turn = turn;
+    this.taken = undefined;
     this.waits = noteWaits;
+  }
+
+  /** Whether the stop dropped as `turn` is still owed: nothing was sent since, and no cut note has taken it on. */
+  owes(turn: number): boolean {
+    return this.turn === turn && !this.waits;
+  }
+
+  /** The machine's own send of the stop dropped as `turn` starts: it is taken at once, so a cut that names it while the send is in flight makes no second stop and wait. */
+  take(turn: number): void {
+    this.taken = turn;
+    this.turn = undefined;
+  }
+
+  /** That send failed: the stop is owed again (unless words went out, or another stop came, meanwhile). */
+  giveBack(): void {
+    if (this.turn === undefined) this.turn = this.taken;
+    this.taken = undefined;
   }
 
   /** The page cut the reply: the cut `voiced` (none for a tap or a mute) names is that stop's own when it is the turn dropped as a bare stop. */
@@ -44,9 +67,15 @@ export class StopNote {
     if (voiced !== undefined && voiced === this.turn) this.waits = true;
   }
 
+  /** A cut note went out alone: it settles the stop only when it went as the instruction to wait; a plain one leaves the stop owed. */
+  noteSent(): void {
+    if (this.waits) this.sent();
+  }
+
   /** Words went out after the stop: a note sent again later must not tell the ferret they said nothing else. */
   sent(): void {
     this.waits = false;
     this.turn = undefined;
+    this.taken = undefined;
   }
 }

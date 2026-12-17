@@ -1,6 +1,6 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import type { HeardWord, StreamStart } from '../../../contract/index.ts';
+import { type HeardWord, isStopWordOnly, type StreamStart } from '../../../contract/index.ts';
 import { STREAM_SAMPLE_RATE } from '../../../contract/stream.ts';
 import {
   type ClaimOutcome,
@@ -8,6 +8,7 @@ import {
   SPEAKER_CLAIM_CODES,
   SPEAKER_CLAIM_SHOWN_MS,
   SPEAKER_CLAIMS_MAX,
+  SPEAKER_DROP_CODES,
   SPEAKER_RELEARN_SENTENCE,
   type SpeakerDropCode,
   type SpeakerEmbedder,
@@ -23,6 +24,7 @@ import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stret
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
 import { SECOND } from './samples.ts';
+import { bareStopFields, stopIsCallers } from './stop-verdict.ts';
 
 /**
  * THE SPEAKER LOCK OF ONE STREAM (owner order 2026-12-15): what `session.ts` talks to. It owns the lock (the matcher in
@@ -323,6 +325,13 @@ export class SpeakerGate {
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, ask: judgement.asked });
       if (this.speaks) this.say(SPEAKER_ASK_SENTENCE);
     }
+    // A bare stop is never dropped for the lock's doubt alone (a lost stop lets the ferret's work run on), only when it does not
+    // score as the caller (`stopIsCallers`); a confident other voice (`other_speaker`) stays dropped, so a TV saying "stop" cannot stop the ferret.
+    if (isStopWordOnly(words)) {
+      const lets = judgement.code === SPEAKER_DROP_CODES.unsure && stopIsCallers(judgement.verdict, best);
+      this.logStop(judgement.verdict, best, judgement.code === undefined || lets);
+      if (lets) return undefined;
+    }
     if (judgement.code !== undefined) {
       // A mixed turn (the person's windows, then another voice's, and the page shows only the person's words) teaches the print the
       // person's windows and the unsure ones: the other voice's are how a television would get in.
@@ -370,6 +379,22 @@ export class SpeakerGate {
     this.claims = [...this.claims.filter(each => each.outcome.turn !== outcome.turn), { outcome, untilMs }].slice(
       -SPEAKER_CLAIMS_MAX,
     );
+  }
+
+  /**
+   * Whether a bare stop dropped over the reply is the caller's (the machine then owes the ferret that stop if the page never cuts for
+   * it). Read from the turn's windows without judging it, so `judge` is untouched. No lock running, or one not yet locked: the caller's.
+   */
+  callersStop(): boolean {
+    if (this.mode !== 'active' || this.lock?.state !== 'locked' || this.reading === undefined) return true;
+    const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
+    const callers = stopIsCallers('unsure', best);
+    this.logStop('over_reply', best, callers);
+    return callers;
+  }
+
+  private logStop(verdict: string, best: number, sent: boolean): void {
+    this.parts.log.info('voice.stream.bare_stop', bareStopFields(this.parts.streamId, this.turn, verdict, best, sent));
   }
 
   /** The person's answer to the open question (a stale id changes nothing). */
