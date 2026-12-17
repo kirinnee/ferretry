@@ -243,7 +243,16 @@ function build(
   const monitors = new FakeMonitors();
   const answerAgenda = new FakeAnswerAgenda(launcher.calls, () => repository.events);
   const service = new SessionResumeService(
-    { repository, launcher, turns, monitors, gate, serial: inlineSerial, answerAgenda },
+    {
+      repository,
+      launcher,
+      turns,
+      monitors,
+      gate,
+      serial: inlineSerial,
+      answerAgenda,
+      clock: { now: () => '2026-12-16T10:00:00.000Z' },
+    },
     SETTINGS,
   );
   return { service, repository, launcher, turns, monitors, gate, answerAgenda };
@@ -532,6 +541,24 @@ describe('session resume service', () => {
     await should(failure).be.rejectedWith(/tmux refused the pane/u);
     should(world.repository.events).containEql('session.failed');
     should(world.launcher.calls).containEql('kill:failed resume cleanup');
+  });
+
+  it('should stamp when a failed relaunch ended the session, so the archive can age it', async () => {
+    // Arrange: a revive clears the old end time; a relaunch that then fails must leave a new one.
+    const world = build(target(), NO_PANE);
+    world.launcher.relaunchError = new Error('launch failed');
+
+    // Act
+    await should(world.service.resume({ origin: PERSON_ORIGIN, id: ID, actor: 'admin-cli' })).be.rejected();
+    const unregistered = build(target(), NO_PANE);
+    unregistered.launcher.relaunchError = new UnregisteredResumeReplacement('replacement registration failed');
+    await should(unregistered.service.resume({ origin: PERSON_ORIGIN, id: ID, actor: 'admin-cli' })).be.rejected();
+
+    // Assert
+    for (const each of [world, unregistered])
+      should(each.repository.transitions.find(change => change.event === 'session.failed')?.finishedAt).equal(
+        '2026-12-16T10:00:00.000Z',
+      );
   });
 
   it('should assume nothing survived when even the failure probe fails', async () => {
@@ -985,7 +1012,16 @@ describe('session resume answer-advisory acknowledgement', () => {
       },
     };
     const service = new SessionResumeService(
-      { repository, launcher, turns: new FakeTurns(), monitors, gate: new FakeGate(), serial, answerAgenda },
+      {
+        repository,
+        launcher,
+        turns: new FakeTurns(),
+        monitors,
+        gate: new FakeGate(),
+        serial,
+        answerAgenda,
+        clock: { now: () => '2026-12-16T10:00:00.000Z' },
+      },
       SETTINGS,
     );
 
