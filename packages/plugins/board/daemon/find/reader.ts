@@ -23,6 +23,7 @@ import {
   type TaskId,
   type TaskView,
   BoardQuerySchema,
+  WORK_LANES,
   MAX_FIND_DELTA,
   type BoardProjectId,
 } from '../../contract/index.ts';
@@ -89,8 +90,11 @@ export class FindReader {
   private async lanePage(query: FindQuery, version: number): Promise<FindPage> {
     const project = query.project as BoardProjectId;
     const laneSet = await this.ports.laneSetOf(project);
-    const lane = laneSet?.lanes.find(candidate => candidate.id === query.lane);
-    if (laneSet === null || lane === undefined)
+    // A Work task is stored under its Work lane (`doing`, `done`, ...), which no lane set names: those lanes are every board's.
+    const lane =
+      laneSet?.lanes.find(candidate => candidate.id === query.lane) ??
+      WORK_LANES.find(candidate => candidate.id === query.lane);
+    if (lane === undefined)
       throw new BoardError('not-found', `there is no lane ${query.lane ?? ''} on the board of ${project}`);
     // A lane holds public tasks, or (a person asked to see them) private ones; never both in one page.
     if (query.visibility === 'all')

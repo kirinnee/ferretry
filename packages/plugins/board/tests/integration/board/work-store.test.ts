@@ -111,7 +111,8 @@ describe('a Work task on board.sqlite', () => {
 });
 
 describe('the appended columns on a file that already holds tasks', () => {
-  const TAIL = 4;
+  // The statements E1 appended start at the stage column (later ones, the lane-count indexes, follow it).
+  const TAIL = BOARD_DB_SCHEMA.length - BOARD_DB_SCHEMA.findIndex(statement => statement.includes('ADD COLUMN stage'));
   const OLD_COLUMNS = COLUMN_LIST.split(', ').filter(column => column !== 'stage' && column !== 'topic');
 
   it('should apply to the existing rows without touching them, and index new ones', () => {
