@@ -80,7 +80,16 @@ export interface HarnessContext {
   readonly homeOf: (ferret: FerretId) => FencedPath;
   readonly ensureHome: (spec: LaunchSpec) => Promise<RootHandle>;
   readonly poolHistory: (ferret: FerretId) => Promise<string | undefined>;
+  /**
+   * The `CODEX_SQLITE_HOME` the ferret's running Codex was launched with, read without changing anything: the pool's
+   * `sqlite` folder when the home's `sessions` is linked to the pool (the rule {@link poolHistory} launched it by),
+   * `own` when it is not (Codex keeps its databases in `CODEX_HOME`), `unknown` when the home cannot be read.
+   */
+  readonly sqliteHomeOf: (ferret: FerretId) => Promise<SqliteHome>;
 }
+
+/** Where a ferret's Codex keeps its SQLite databases: the pool's folder, its own home, or not knowable now. */
+type SqliteHome = { readonly pooled: string } | 'own' | 'unknown';
 
 /** One part of the harness: the members it owns, built from the shared context. */
 export type HarnessPart<Members extends keyof CodexHarness> = (context: HarnessContext) => Pick<CodexHarness, Members>;
@@ -154,14 +163,31 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     if (!pooled.linked.includes('sessions')) return undefined;
     try {
       const pool = kernel.roots.historyPool();
-      const sqlite = pool.resolve(CODEX_POOL_SQLITE);
-      if (!sqlite.ok) throw new Error('the shared database path could not be placed');
-      await pool.makeDirectory(sqlite.value, { mode: 0o700 });
-      return sqlite.value;
+      const sqlite = poolSqlite(pool);
+      await pool.makeDirectory(sqlite, { mode: 0o700 });
+      return sqlite;
     } catch {
       throw new LaunchRefusal(
         'The shared Codex history database could not be prepared, so this ferret was not started; start it again to retry.',
       );
+    }
+  };
+
+  /**
+   * Read-only: a launch decides `CODEX_SQLITE_HOME` from whether `sessions` ended up linked ({@link poolHistory}), and
+   * the link stays, so the home answers the same question afterwards. Every other program run against the ferret's
+   * Codex (`codex queue`) must use the same databases: a queue written into the home's own copy while the TUI reads
+   * the pool's is never seen (16 Dec 2026, Codex 0.170.0: two messages "handed" and never delivered).
+   */
+  const sqliteHomeOf = async (ferret: FerretId): Promise<SqliteHome> => {
+    try {
+      const home = homeRoot(ferret);
+      const sessions = home.resolve('sessions');
+      if (!sessions.ok) return 'unknown';
+      if ((await home.lstat(sessions.value))?.kind !== 'symlink') return 'own';
+      return { pooled: poolSqlite(kernel.roots.historyPool()) };
+    } catch {
+      return 'unknown';
     }
   };
 
@@ -207,5 +233,13 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     homeOf,
     ensureHome,
     poolHistory,
+    sqliteHomeOf,
   };
+}
+
+/** The pool's SQLite folder (`CODEX_SQLITE_HOME`), or a throw when the pool cannot place it. */
+function poolSqlite(pool: RootHandle): FencedPath {
+  const sqlite = pool.resolve(CODEX_POOL_SQLITE);
+  if (!sqlite.ok) throw new Error('the shared database path could not be placed');
+  return sqlite.value;
 }

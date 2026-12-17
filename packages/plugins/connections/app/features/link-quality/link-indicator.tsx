@@ -80,7 +80,8 @@ export const newVisitForTest = (): void => {
 };
 
 /** Where the panel opens: in the drawer's notices row when the icon is in the drawer (its own row, covering nothing, inside the
- * phone drawer's focus trap); otherwise under the icon, kept on screen with a 16 px gutter. */
+ * phone drawer's focus trap); in the phone's title bar, on the bar itself; otherwise under the icon, kept on screen with a
+ * 16 px gutter. */
 const PANEL_WIDTH = 288;
 interface PanelPlace {
   readonly top: number;
@@ -94,6 +95,15 @@ const placeUnder = (button: HTMLElement): PanelPlace => {
   if (row !== null && row !== undefined) return { top: 0, left: 0, width: 0, row };
   const box = button.getBoundingClientRect();
   const width = Math.min(PANEL_WIDTH, window.innerWidth - 32);
+  // In the phone's title bar the panel sits ON the bar (one 44 px row, its one line the same height), so it covers only
+  // chrome and never the page's own first row (the Mine / All / Agents filters) that starts just under the bar. It ends
+  // 4 px before the icon, so the icon stays uncovered and a second tap on it still closes the panel.
+  const bar = button.closest('[data-slot="phone-title"]');
+  if (bar !== null) {
+    const end = box.left - 4;
+    const fit = Math.min(width, end - 16);
+    return { top: bar.getBoundingClientRect().top, left: end - fit, width: fit };
+  }
   const left = Math.min(Math.max(16, box.right - width), window.innerWidth - width - 16);
   return { top: box.bottom + 4, left, width };
 };

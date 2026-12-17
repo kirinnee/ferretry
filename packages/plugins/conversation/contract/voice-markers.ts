@@ -52,7 +52,7 @@ const unquote = (quoted: string): string => quoted.slice(1, -1).replace(/^…/u,
  * the note, so a chat still shows one chip and no words.
  */
 const INTERRUPTED_NOTE =
-  '[interrupted: the person stopped you and said nothing else. Stop here: do not continue or repeat your reply, start or restart no work, and wait for them to speak. Reply only "Waiting." as plain text, with no <voice> line]';
+  '[interrupted: the person stopped you and said nothing else. They said stop on purpose and want you to wait: a tool call cut short just now was them, not a tool guard or an error. Stop here: do not continue or repeat your reply, run no more tools, start or restart no work, stop every background watcher, monitor, timer or loop you started (stop them now; do not wait for them or speak when one fires), and wait for them to speak. Reply only "Waiting." as plain text, with no <voice> line]';
 
 /** Whether this message is one a person's bare stop sent alone (the cut note and the instruction to wait): its reply is shown, never spoken. */
 export const isCutOnlyTurn = (text: string): boolean => CUT_ONLY_TURN.test(text.trimStart());
