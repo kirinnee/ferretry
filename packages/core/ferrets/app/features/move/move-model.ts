@@ -1,9 +1,7 @@
 import { type MoveRefusal, MoveRefusedBodySchema } from '../../../contract/index.ts';
 import type { MoveCallFailure } from './call-failure.ts';
+import { EXTENDED_CONTEXT_WINDOW } from '../../../contract/context-window.ts';
 import { downgradeOf, downgradeSentence } from '../../lib/context-downgrade.ts';
-
-export const SMALL_CONTEXT_WINDOW = 200_000;
-export const LARGE_CONTEXT_WINDOW = 1_000_000;
 
 export interface MoveTarget {
   readonly agent: string;
@@ -23,6 +21,8 @@ export interface MoveContextDecision {
   readonly targetWindow?: number;
   readonly isDowngrade: boolean;
   readonly conversationTooLarge: boolean;
+  /** A model was named and at least one side's window is not stated: the page says "unknown", never a guessed number. */
+  readonly windowUnknown: boolean;
 }
 
 type MoveFailureKind =
@@ -60,12 +60,13 @@ export const onlyAgentJobsBlock = (refusal: MoveRefusal | undefined): boolean =>
   return blockers.length > 0 && blockers.every(item => item.backgroundJob === true);
 };
 
-/** The daemon's convention: `[1m]` selects a million-token variant. */
-export const contextWindowForModel = (model: string): number | undefined => {
-  const normalized = model.trim().toLowerCase();
-  if (normalized === '') return undefined;
-  return normalized.includes('[1m]') ? LARGE_CONTEXT_WINDOW : SMALL_CONTEXT_WINDOW;
-};
+/**
+ * The window a model NAME states: only the `[1m]` selector does (a million tokens). Any other name states none, and the
+ * answer is UNKNOWN — the name carries no window, and a guessed 200,000 made a 1M model read five times too full. The
+ * daemon (`windowOf`) knows the real number and refuses a smaller window itself.
+ */
+export const contextWindowForModel = (model: string): number | undefined =>
+  model.trim().toLowerCase().includes('[1m]') ? EXTENDED_CONTEXT_WINDOW : undefined;
 
 export const oneMillionVariant = (model: string): string => {
   const value = model.trim();
@@ -106,6 +107,7 @@ export const moveContextDecision = ({
     isDowngrade:
       targetWindow !== undefined && resolvedCurrentWindow !== undefined && targetWindow < resolvedCurrentWindow,
     conversationTooLarge: targetWindow !== undefined && contextTokens !== undefined && contextTokens > targetWindow,
+    windowUnknown: targetModel.trim() !== '' && (targetWindow === undefined || resolvedCurrentWindow === undefined),
   };
 };
 

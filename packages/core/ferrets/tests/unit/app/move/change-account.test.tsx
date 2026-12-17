@@ -191,12 +191,22 @@ describe('ChangeAccount', () => {
     expect(seen.moves.map(move => move.target)).toEqual([{ agent: 'codex-auto-loge', allowContextDowngrade: false }]);
   });
 
-  it('warns about a smaller window judged from the model names, and still lets the daemon decide', async () => {
+  it('says the window is unknown for a model whose name states none, and never guesses a smaller one', async () => {
     const { root } = await show();
     await pickAccount(root, 'codex-auto-atomi');
     await setValue(modelField(root), 'gpt-5.6-terra');
-    expect(text(root)).toContain('This appears to reduce the context window from 1,000,000 to 200,000 tokens');
+    expect(text(root)).toContain('Context window: unknown here');
+    expect(text(root)).not.toContain('200,000');
+    expect(text(root)).not.toContain('This appears to reduce the context window');
     expect(control(root, 'Review move').disabled).toBe(false);
+  });
+
+  it('says nothing about the window when both sides state it', async () => {
+    const { root } = await show();
+    await pickAccount(root, 'codex-auto-atomi');
+    await setValue(modelField(root), 'gpt-5.6-terra[1m]');
+    expect(text(root)).not.toContain('Context window: unknown');
+    expect(text(root)).not.toContain('This appears to reduce');
   });
 
   it('keeps moving a typed wrapper when the slot has no panel', async () => {

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import { moveCallFailure } from '../../../../app/features/move/call-failure.ts';
 import {
   contextWindowForModel,
-  LARGE_CONTEXT_WINDOW,
   moveContextDecision,
   moveFailure,
   moveHasRuntimeChange,
@@ -11,7 +10,6 @@ import {
   modelFromDowngradeError,
   oneMillionVariant,
   onlyAgentJobsBlock,
-  SMALL_CONTEXT_WINDOW,
   withoutOneMillionVariant,
 } from '../../../../app/features/move/move-model.ts';
 
@@ -26,8 +24,8 @@ const refused = (message: string, code?: string, body?: unknown) =>
 
 describe('move model selection', () => {
   it('uses the daemon model suffix rule for context windows and variants', () => {
-    expect(contextWindowForModel('claude-opus-5')).toBe(SMALL_CONTEXT_WINDOW);
-    expect(contextWindowForModel(' CLAUDE-OPUS-5[1M] ')).toBe(LARGE_CONTEXT_WINDOW);
+    expect(contextWindowForModel('claude-opus-5')).toBeUndefined(); // a name with no [1m] states NO window
+    expect(contextWindowForModel(' CLAUDE-OPUS-5[1M] ')).toBe(1_000_000);
     expect(contextWindowForModel('')).toBeUndefined();
     expect(oneMillionVariant(' claude-opus-5 ')).toBe('claude-opus-5[1m]');
     expect(oneMillionVariant('claude-opus-5[1M]')).toBe('claude-opus-5[1M]');
@@ -58,21 +56,34 @@ describe('move model selection', () => {
     expect(
       moveContextDecision({ currentModel: 'claude-opus-5[1m]', contextTokens: 260_000, targetModel: 'claude-opus-5' }),
     ).toEqual({
-      currentWindow: LARGE_CONTEXT_WINDOW,
-      targetWindow: SMALL_CONTEXT_WINDOW,
-      isDowngrade: true,
-      conversationTooLarge: true,
+      currentWindow: 1_000_000,
+      isDowngrade: false,
+      conversationTooLarge: false,
+      windowUnknown: true,
+    });
+    expect(
+      moveContextDecision({ currentModel: 'claude-opus-5', contextTokens: 260_000, targetModel: 'claude-opus-5[1m]' }),
+    ).toEqual({
+      targetWindow: 1_000_000,
+      isDowngrade: false,
+      conversationTooLarge: false,
+      windowUnknown: true,
     });
     expect(
       moveContextDecision({ currentModel: 'unknown', currentWindow: 400_000, contextTokens: 20_000, targetModel: '' }),
-    ).toEqual({ currentWindow: 400_000, isDowngrade: false, conversationTooLarge: false });
+    ).toEqual({ currentWindow: 400_000, isDowngrade: false, conversationTooLarge: false, windowUnknown: false });
     // The ferret summary carries no token count: the downgrade is judged from the names, the size by the daemon.
-    expect(moveContextDecision({ currentModel: 'claude-opus-5[1m]', targetModel: 'claude-opus-5' })).toEqual({
-      currentWindow: LARGE_CONTEXT_WINDOW,
-      targetWindow: SMALL_CONTEXT_WINDOW,
-      isDowngrade: true,
+    // Both sides state a window only through [1m]; a downgrade is judged only where both are stated.
+    expect(moveContextDecision({ currentModel: 'a[1m]', currentWindow: 1_000_000, targetModel: 'b[1m]' })).toEqual({
+      currentWindow: 1_000_000,
+      targetWindow: 1_000_000,
+      isDowngrade: false,
       conversationTooLarge: false,
+      windowUnknown: false,
     });
+    expect(moveContextDecision({ currentModel: 'a', currentWindow: 2_000_000, targetModel: 'b[1m]' }).isDowngrade).toBe(
+      true,
+    );
   });
 
   it('requires an actual account or model change', () => {

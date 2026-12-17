@@ -1,3 +1,4 @@
+import { windowOf } from '../../../contract/context-window.ts';
 import type { RuntimeModelCatalog } from '../../../contract/view/runtime-control.ts';
 import type { SessionConfig, SessionState } from '../protocol/session.ts';
 import { served, type ServedChoice } from './served.ts';
@@ -62,12 +63,21 @@ export type LoginPlan =
       readonly downgrade: { readonly model: string; readonly targetWindow: number; readonly currentWindow: number };
     };
 
-/** The window this ferret is running in now: the harness's own report, else what the runtime it is on declares for its model. */
+/**
+ * The window this ferret is running in now, by `windowOf`'s order: the OWNER's own number for its model, else what the
+ * harness reported, else what the runtime it is on declares. Unknown stays unknown: nothing is cut off on a guess.
+ */
 function currentWindow(request: LoginPlanRequest): number | undefined {
   const { config, state, source } = request;
-  if (state.contextWindow !== undefined) return state.contextWindow;
   const model = state.observedModel ?? config.model ?? defaultChoice(source)?.value;
-  return served(source, model)?.context;
+  const choice = served(source, model);
+  const owner = choice?.contextSource === 'owner' ? choice.context : undefined;
+  const window = windowOf({
+    harness: source?.harness ?? '',
+    ...(owner === undefined ? {} : { owner }),
+    ...(state.contextWindow === undefined ? {} : { reported: state.contextWindow }),
+  });
+  return window?.usable ?? choice?.context;
 }
 
 export function planLoginMove(request: LoginPlanRequest): LoginPlan {

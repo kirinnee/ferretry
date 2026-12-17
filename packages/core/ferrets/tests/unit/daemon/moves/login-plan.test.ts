@@ -141,6 +141,39 @@ describe('planLoginMove: the window', () => {
     );
   });
 
+  test('the OWNER’s own number beats the harness report; with none, the report beats the list', () => {
+    const owned = (context: number) =>
+      catalog([
+        { ...choice(OPUS, context), contextSource: 'owner' as const },
+        choice(SONNET, 200_000, { default: true }),
+      ]);
+    // The harness says 1,000,000 but the owner says 150,000: the ferret is judged to run in 150,000, so 200,000 is no downgrade.
+    expect(plan({ config: onOpus, source: owned(150_000), state: state({ contextWindow: 1_000_000 }) }).kind).toBe(
+      'planned',
+    );
+    // The owner says 1,000,000 and the harness reports 150,000: the owner still wins, so 200,000 is a downgrade.
+    expect(plan({ config: onOpus, source: owned(1_000_000), state: state({ contextWindow: 150_000 }) })).toMatchObject({
+      kind: 'context_downgrade',
+      downgrade: { currentWindow: 1_000_000 },
+    });
+    // A list number that is not the owner’s does not beat the report.
+    expect(plan({ config: onOpus, state: state({ contextWindow: 150_000 }) }).kind).toBe('planned');
+  });
+
+  test('a Codex ferret is judged by the 475,000 it reports, not the 500,000 listed', () => {
+    const listed = catalog([choice('gpt-6.2-sol', 475_000, { default: true })]);
+    const target = catalog([choice('gpt-6.2-sol', 475_000, { default: true })]);
+    const onSol = config({ model: 'gpt-6.2-sol', launchModelSource: 'requested' });
+    expect(plan({ config: onSol, source: listed, target, state: state({ contextWindow: 475_000 }) }).kind).toBe(
+      'planned',
+    );
+  });
+
+  test('a window nobody states stays unknown and is no downgrade', () => {
+    const none = catalog([choice(OPUS, undefined, { default: true })]);
+    expect(plan({ config: onOpus, source: none }).kind).toBe('planned');
+  });
+
   test('an equal or larger window is no downgrade', () => {
     const big = catalog([choice(OPUS, 1_000_000, { default: true })]);
     expect(plan({ config: onOpus, target: big }).kind).toBe('planned');
