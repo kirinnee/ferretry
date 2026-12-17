@@ -20,6 +20,8 @@ let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  // What this device last read of a document never leaks from one test into the next.
+  window.localStorage.removeItem('fy-work-last-read-v1');
 });
 
 /**
@@ -188,9 +190,12 @@ describe('answering an ask', () => {
     expect(root.querySelector('[data-ask-refused]')).toBeNull();
     // Once sent, the buttons are held so it cannot be sent twice.
     expect(posts(table)).toHaveLength(1);
-    expect([...root.querySelectorAll('button')].filter(b => b.textContent !== 'Back').every(b => b.disabled)).toBe(
-      true,
-    );
+    // The answer and snooze buttons are held; the "changed since you last read it" buttons send nothing, so they are not.
+    expect(
+      [...root.querySelectorAll('button')]
+        .filter(b => b.textContent !== 'Back' && b.closest('[data-work-changed]') === null)
+        .every(b => b.disabled),
+    ).toBe(true);
   });
 
   it('sends a machine’s own ask to the machine’s route', async () => {

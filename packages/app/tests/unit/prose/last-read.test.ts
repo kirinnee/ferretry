@@ -59,6 +59,21 @@ describe('LastReadStore', () => {
     expect(Object.keys(JSON.parse(storage.data.get(LAST_READ_KEY) ?? '{}'))).toHaveLength(MAX_ENTRIES);
   });
 
+  test('breaks a tie between marks made in the same instant by order, so the newest document is kept', () => {
+    const storage = memory();
+    const store = new LastReadStore(storage, () => 7);
+    for (let index = 1; index <= MAX_ENTRIES + 1; index += 1) store.mark(`d${String(index)}`, 'x');
+    // One more write than the bound, all at one timestamp: the OLDEST goes, never the one just written.
+    expect(store.get('d1')).toBeUndefined();
+    expect(store.get(`d${String(MAX_ENTRIES + 1)}`)).toBe('x');
+    expect(store.get('d2')).toBe('x');
+    // Marking an old document again makes it the newest, even at the same timestamp.
+    store.mark('d2', 'again');
+    store.mark('late', 'x');
+    expect(store.get('d2')).toBe('again');
+    expect(store.get('d3')).toBeUndefined();
+  });
+
   test('does not keep a text over the cap, and forgets the older version of that document', () => {
     const store = new LastReadStore(memory(), () => 1);
     store.mark('a', 'small');

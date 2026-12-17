@@ -3,52 +3,26 @@
  * dotted underline the first time a text on the task uses it — in the premise, the context and the options — and a
  * tap (or Enter, it is focusable) shows what it means right under it. The task's folding Terms list holds them all.
  *
- * The mark is made in the Markdown itself, as a link to `#fy-term-<n>`, so the text keeps its bold, code and
- * references and is drawn by the chat's one renderer; `TermLayer` takes the click before the link does, so a term
- * never navigates. Code spans and existing links are never marked.
+ * The mark is made on the rendered text (`term-marks.ts`), as a link to `#fy-term-<n>`, never in the source the one
+ * Work renderer draws; `TermLayer` takes the click before the link does, so a term never navigates. Code and existing
+ * links are never marked.
  */
 
 import type { BoardTerm } from '../../../contract/index.ts';
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { clearTermMarks, markTerms } from './term-marks.ts';
 
 const TERM_HREF = '#fy-term-';
 /** The tip's width, as the stylesheet draws it (`.fy-term-tip`). */
 const TIP_WIDTH = 240;
-
-/** Code spans, links and bare URLs: text a term is never marked inside. */
-const PROTECTED = /(`[^`\n]*`|\[[^\]\n]*\]\([^)\n]*\)|<[^>\n]*>|https?:\/\/\S+)/u;
-
-const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-
-const termPattern = (term: string): RegExp =>
-  new RegExp(`(?<![\\p{L}\\p{N}_])(${escapeRegex(term.trim())}(?:e?s)?)(?![\\p{L}\\p{N}_])`, 'iu');
-
-/**
- * `text` with the first use of each term marked as a `#fy-term-<n>` link (n: the term's place in `terms`). A term
- * already marked by an earlier text on the task (`seen`) is not marked again; `seen` is updated.
- */
-export const markTerms = (text: string, terms: readonly BoardTerm[], seen: Set<number> = new Set()): string => {
-  if (terms.length === 0) return text;
-  const chunks = text.split(new RegExp(PROTECTED.source, 'gu'));
-  return chunks
-    .map((chunk, at) => {
-      if (at % 2 === 1) return chunk;
-      let out = chunk;
-      terms.forEach((entry, index) => {
-        if (seen.has(index) || entry.term.trim() === '') return;
-        const pattern = termPattern(entry.term);
-        const found = pattern.exec(out);
-        if (found === null) return;
-        // Never inside a mark this pass already made (a term that contains another).
-        const before = out.slice(0, found.index);
-        if ((before.match(/\[/gu)?.length ?? 0) > (before.match(/\]/gu)?.length ?? 0)) return;
-        seen.add(index);
-        out = `${before}[${found[1] ?? ''}](${TERM_HREF}${String(index)})${out.slice(found.index + found[0].length)}`;
-      });
-      return out;
-    })
-    .join('');
-};
 
 interface OpenTerm {
   readonly index: number;
@@ -76,6 +50,23 @@ export function TermLayer({
 }) {
   const root = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState<OpenTerm | null>(null);
+
+  // The terms are marked on what is drawn, and again whenever the renderer changes it (Durian answers after the first paint).
+  useLayoutEffect(() => {
+    const layer = root.current;
+    if (layer === null || terms.length === 0) return undefined;
+    const apply = (): void => {
+      observer.disconnect();
+      markTerms(layer, terms);
+      observer.observe(layer, { characterData: true, childList: true, subtree: true });
+    };
+    const observer = new MutationObserver(apply);
+    apply();
+    return () => {
+      observer.disconnect();
+      clearTermMarks(layer);
+    };
+  }, [terms]);
 
   useEffect(() => {
     if (open === null) return;

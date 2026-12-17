@@ -5,6 +5,7 @@
  * owner answers in the Agenda; the ask renderer draws that answer row's one plain reference to the task.
  */
 
+import { WorkStage } from '@ferretry/app';
 import { Loading, RouteLink, useLayoutMode, useNow } from '@ferretry/app/ui';
 import type {
   AppComponent,
@@ -213,18 +214,20 @@ const taskProgress = (runtime: BoardRuntime): AppComponent<PanelProps> =>
     if (parts.length === 0) return <p role="status">{formatTaskRef({ id })} has no progress yet.</p>;
     return (
       <TaskReferences connection={THIS_MACHINE} onNavigate={navigateTo} store={runtime.store}>
-        <section
-          aria-label={`Progress of ${formatTaskRef({ id })}`}
-          className="fy-card__status"
-          data-card-progress={id}
-        >
-          {parts.map(part => (
-            <div className="fy-card__status-part" data-progress-part={part.key} key={part.key}>
-              <h5 className="fy-card__status-label">{part.label}</h5>
-              {taskProse(part.text)}
-            </div>
-          ))}
-        </section>
+        <WorkStage>
+          <section
+            aria-label={`Progress of ${formatTaskRef({ id })}`}
+            className="fy-card__status"
+            data-card-progress={id}
+          >
+            {parts.map(part => (
+              <div className="fy-card__status-part" data-progress-part={part.key} key={part.key}>
+                <h5 className="fy-card__status-label">{part.label}</h5>
+                {taskProse(part.text)}
+              </div>
+            ))}
+          </section>
+        </WorkStage>
       </TaskReferences>
     );
   };

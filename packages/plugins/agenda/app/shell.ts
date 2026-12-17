@@ -25,6 +25,7 @@ export {
   type ListRefreshEnvironment,
   PanelSlot,
   WorkDocument,
+  WorkStage,
   type ReferenceSurface,
   ReferenceSurfaceProvider,
   RECORD_FORMAT,

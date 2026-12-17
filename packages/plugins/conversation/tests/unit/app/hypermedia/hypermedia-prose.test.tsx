@@ -121,6 +121,19 @@ describe('proof before link', () => {
     await unmount();
   });
 
+  it('gives a proved task link the address its surface names, and a plain click still opens it after proof', async () => {
+    const f = fixture();
+    const surface = { ...f.surface, taskHref: (id: string) => `/d/d1/board/${id}` };
+    const { tree } = prose('look at &F12', { ...f, surface });
+    const mounted = await mount(tree as never);
+    await interact(() => Promise.resolve());
+    const a = must(mounted.container.querySelector('a[data-fy-reference]'), 'the proved task link');
+    expect(a.getAttribute('href')).toBe('/d/d1/board/F12');
+    await interact(() => a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })));
+    expect(f.opened.tasks).toEqual(['F12']);
+    await mounted.unmount();
+  });
+
   it('makes the click inert once the resolver stops proving it', async () => {
     const { container, f, unmount } = await draw('look at &F12');
     const a = must(container.querySelector('a[data-fy-reference]'), 'the proved task link');

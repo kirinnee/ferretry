@@ -23,6 +23,7 @@ import {
   parseTaskRef,
   writtenProgressParts,
 } from '../../../contract/index.ts';
+import { WorkStage } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft, Link, MessageSquare, X } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from 'react';
@@ -35,7 +36,7 @@ import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { agendaAskPath, boardPath, ferretPath } from '../../lib/paths.ts';
 import { taskProse } from '../prose.tsx';
 import { TaskReferences } from '../task-references.tsx';
-import { markTerms, TermLayer } from './task-terms.tsx';
+import { TermLayer } from './task-terms.tsx';
 import { Situation } from './situation.tsx';
 import { BoardIcon } from '../board-icons.tsx';
 import {
@@ -54,19 +55,18 @@ import {
   TermsTable,
 } from './board-detail-sections.tsx';
 
-/** The task's own texts, each `null` when empty, with the first use of each term marked as a tap tip, in reading order. */
-const markedTexts = (task: TaskView) => {
-  const seen = new Set<number>();
-  const mark = (text: string): string | null => (written(text) ? markTerms(text, task.terms, seen) : null);
+/**
+ * The task's own texts as the task wrote them, each `null` when empty. They are the SOURCE the Work renderer draws and the
+ * brief is compared by: the glossary's marks are made on what is drawn (`term-marks.ts`), never in these.
+ */
+const taskTexts = (task: TaskView) => {
+  const read = (text: string): string | null => (written(text) ? text : null);
   return {
-    progress: writtenProgressParts(task.progress).map(part => ({
-      ...part,
-      text: markTerms(part.text, task.terms, seen),
-    })),
-    premise: mark(task.premise),
-    context: mark(task.context),
-    howToTest: mark(task.howToTest),
-    brief: mark(task.brief),
+    progress: writtenProgressParts(task.progress),
+    premise: read(task.premise),
+    context: read(task.context),
+    howToTest: read(task.howToTest),
+    brief: read(task.brief),
   };
 };
 
@@ -222,7 +222,7 @@ function DetailBody({
     [names, laneSet],
   );
   const open = (id: string): void => onNavigate(`${boardPath(machine.connection.daemonId)}/${encodeURIComponent(id)}`);
-  const marked = useMemo(() => markedTexts(task), [task]);
+  const marked = useMemo(() => taskTexts(task), [task]);
   const asks = useTaskAsks(store, machine.connection, task);
   const firstPr = task.links.prs[0] ?? null;
 
@@ -239,7 +239,8 @@ function DetailBody({
   };
 
   return (
-    <div className="fy-board-detail__content">
+    // Held back until its prose is final (`WorkStage`), so the swap from the stand-in to the document moves nothing visible.
+    <WorkStage className="fy-board-detail__content">
       <header className="fy-board-detail__head" data-section="header">
         <div className="fy-board-detail__headline">
           <h2 className="fy-board-detail__title">
@@ -334,7 +335,7 @@ function DetailBody({
 
         {marked.brief === null ? null : (
           <DetailSection id="brief" title="Brief">
-            <Prose docKey={`task:${String(machine.connection.daemonId)}:${task.id}:brief`} text={marked.brief} />
+            <Prose docKey={`task:${task.id}:brief`} text={marked.brief} />
           </DetailSection>
         )}
         {task.terms.length === 0 ? null : (
@@ -369,6 +370,6 @@ function DetailBody({
       <DetailSection id="history" title="History">
         <HistorySection context={historyContext} now={now} task={task} />
       </DetailSection>
-    </div>
+    </WorkStage>
   );
 }

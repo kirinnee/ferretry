@@ -18,6 +18,7 @@ import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import {
   Button,
   WorkDocument,
+  WorkStage,
   ReferenceSurfaceProvider,
   useFerretWorkspace,
   useReferenceSurface,
@@ -223,9 +224,11 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       {shown === undefined ? null : (
         <>
           <AskReferences ferret={subject.from} runtime={runtime}>
-            <section className="fy-ask-page__section" data-ask-why="">
-              <WorkDocument docKey={`agenda:${daemon}:${id}:why`} text={shown.why} />
-            </section>
+            <WorkStage>
+              <section className="fy-ask-page__section" data-ask-why="">
+                <WorkDocument docKey={`agenda:${id}:why`} text={shown.why} />
+              </section>
+            </WorkStage>
           </AskReferences>
         </>
       )}

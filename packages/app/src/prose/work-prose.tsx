@@ -1,3 +1,9 @@
+import { useMemo } from 'react';
+import {
+  type ReferenceSurface,
+  ReferenceSurfaceProvider,
+  useReferenceSurface,
+} from '../references/reference-surface.tsx';
 import { ProseView } from './prose-view.tsx';
 
 /**
@@ -7,10 +13,23 @@ import { ProseView } from './prose-view.tsx';
  * that chunk loads or where it may not draw. There is no second grammar: a surface that shows Work text imports this
  * and nothing else.
  *
- * No door is lent here (docs/fy-render.md): a fence that needs one (`fy-render`, a chart, a diagram) stays code, never a
- * hole. The wrapper only fixes the box: it may shrink inside a flex row and breaks a long word, so a phone never scrolls
- * the page sideways, and the plain text drawn while the engine loads has the same box as the finished document.
+ * NO DOOR IS LENT, WHEREVER IT SITS (docs/fy-render.md): a fence that needs one (`fy-render`, a chart, a diagram) stays
+ * code, never a hole. The door belongs to the chat's own surface, and a React context reaches every descendant, a portal
+ * included, so a Work text drawn inside the ferret-side drawer would otherwise inherit the chat's. This view therefore
+ * sets its OWN surface: what the reader above proved and may open, with the fence capability removed.
+ *
+ * The wrapper only fixes the box: it may shrink inside a flex row and breaks a long word, so a phone never scrolls the
+ * page sideways.
  */
 export function WorkProse({ text, className }: { readonly text: string; readonly className?: string }) {
-  return <ProseView className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()} text={text} />;
+  const inherited = useReferenceSurface();
+  const surface = useMemo<ReferenceSurface>(() => {
+    const { fences: _door, ...rest } = inherited;
+    return rest;
+  }, [inherited]);
+  return (
+    <ReferenceSurfaceProvider surface={surface}>
+      <ProseView className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()} text={text} />
+    </ReferenceSurfaceProvider>
+  );
 }

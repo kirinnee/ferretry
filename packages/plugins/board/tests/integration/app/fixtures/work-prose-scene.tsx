@@ -1,14 +1,14 @@
 /**
  * The browser entry for "Work text is Durian hypermedia": the REAL task detail (a spec with a table, a `&F4` reference and a
- * fence) and an agenda tab (`WorkDocument`, a rewritten body with "changed since you last read it") over the registry's
- * real halves, so Conversation's Durian view draws them as it draws the chat.
+ * fence) and an agenda tab (`WorkDocument`, a rewritten body with "changed since you last read it", in a surface that lends
+ * the chat's fence door) over the registry's real halves, so Conversation's Durian view draws them as it draws the chat.
  *
  *   ?theme=<family>-<mode>
  *   ?scene=task|agenda      what to draw
  *   ?changed=1              the agenda tab was read before and has since been rewritten
  */
 
-import { WorkDocument } from '@ferretry/app';
+import { ReferenceSurfaceProvider, WorkDocument } from '@ferretry/app';
 import { WithRegisteredSurfaces } from '@ferretry/app/testing/settings-shell';
 import { createRoot } from 'react-dom/client';
 import { DaemonBoardStore } from '../../../../app/lib/board-store.ts';
@@ -55,7 +55,15 @@ const NEW_TAB = [
   '```',
 ].join('\n');
 
-const tasks = [boardTask('F3', { title: 'Rich CI cache summary', laneId: 'plan', brief: SPEC }), boardTask('F4')];
+const tasks = [
+  boardTask('F3', {
+    title: 'Rich CI cache summary',
+    laneId: 'plan',
+    brief: SPEC,
+    terms: [{ term: 'cache', meaning: 'Saved build output that a later run reuses.' }],
+  }),
+  boardTask('F4'),
+];
 const store = new DaemonBoardStore(
   fakePort({
     card: async (_daemon, id) => {
@@ -70,7 +78,7 @@ const store = new DaemonBoardStore(
 if (params.get('changed') === '1')
   window.localStorage.setItem(
     'fy-work-last-read-v1',
-    JSON.stringify({ 'agenda:scene:A1:why': { text: OLD_TAB, at: 1 } }),
+    JSON.stringify({ 'scene-machine:agenda:A1:why': { text: OLD_TAB, at: 1 } }),
   );
 
 const phone = window.innerWidth < 700;
@@ -94,7 +102,16 @@ createRoot(document.getElementById('root') as HTMLElement).render(
       />
     ) : (
       <main className="mx-auto max-w-prose p-4">
-        <WorkDocument docKey="agenda:scene:A1:why" text={NEW_TAB} />
+        {/* The chat's door is lent here on purpose: Work text must draw the fence as code whatever surface it sits in. */}
+        <ReferenceSurfaceProvider
+          surface={{
+            fences: { draw: () => <div data-door-drawn="">a chat illustration</div> },
+            taskReferenceResolver: id => id === 'F4',
+            onTaskOpen: () => undefined,
+          }}
+        >
+          <WorkDocument docKey="agenda:A1:why" text={NEW_TAB} />
+        </ReferenceSurfaceProvider>
       </main>
     )}
   </WithRegisteredSurfaces>,

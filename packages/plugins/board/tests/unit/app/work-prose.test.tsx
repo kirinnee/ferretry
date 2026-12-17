@@ -24,7 +24,7 @@ import { TaskReferences } from '../../../app/views/task-references.tsx';
 
 const DAEMON = THIS_MACHINE;
 
-const shell = (child: ReactNode, provided: boolean): ReactElement => {
+const shell = (child: ReactNode, provided: boolean, daemon = 'd1'): ReactElement => {
   const manifest = {
     id: 'conversation',
     title: 'conversation',
@@ -46,7 +46,7 @@ const shell = (child: ReactNode, provided: boolean): ReactElement => {
   const runtime = { surfaces, standing: () => ({ state: 'allowed' }), subscribe: () => () => undefined };
   return (
     <ShellContext.Provider value={{ runtime } as never}>
-      <WithViewPlace place={{ daemon: 'd1', machine: 'Durian' } as never}>{child}</WithViewPlace>
+      <WithViewPlace place={{ daemon, machine: 'Durian' } as never}>{child}</WithViewPlace>
     </ShellContext.Provider>
   );
 };
@@ -55,6 +55,8 @@ let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
   view = null;
+  // What this device last read of a document never leaks from one test into the next.
+  globalThis.localStorage?.removeItem('fy-work-last-read-v1');
 });
 const show = async (element: ReactElement): Promise<HTMLElement> => {
   view = await mount(element);
@@ -139,8 +141,23 @@ describe('TaskReferences', () => {
     );
     const links = [...root.querySelectorAll('a[data-fy-reference]')];
     expect(links.map(link => link.textContent)).toEqual(['&F12']);
+    // A real address on the machine this is drawn for, so a new tab or a middle click opens the task itself.
+    expect(links[0]?.getAttribute('href')).toBe('/d/d1/board/F12');
     await interact(() => (links[0] as HTMLElement).click());
-    expect(opened).toEqual(['/board/F12']);
+    expect(opened).toEqual(['/d/d1/board/F12']);
+  });
+
+  it('gives a proved task link the address of the machine it is drawn for, whatever the address bar says', async () => {
+    const root = await show(
+      shell(
+        <TaskReferences connection={DAEMON} onNavigate={() => undefined} store={storeKnowing(['F4'])}>
+          {taskProse('See &F4')}
+        </TaskReferences>,
+        false,
+        'other machine',
+      ),
+    );
+    expect(root.querySelector('a[data-fy-reference]')?.getAttribute('href')).toBe('/d/other%20machine/board/F4');
   });
 });
 
@@ -173,7 +190,7 @@ describe('the task detail and the progress panel', () => {
     );
     await flush();
     expect(view.container.querySelector('[data-work-document]')?.getAttribute('data-work-document')).toBe(
-      'task:daemon/laptop:F1:brief',
+      'd1:task:F1:brief',
     );
     expect(view.container.textContent).toContain('The **brief**');
     await view.unmount();

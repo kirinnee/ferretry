@@ -65,8 +65,9 @@ export class LastReadStore {
   /** Marks `text` as the version of `key` the reader has now read. A text too long to keep forgets the key instead. */
   mark(key: string, text: string): void {
     const entries = { ...this.#load() };
-    if (text.length > MAX_TEXT) delete entries[key];
-    else entries[key] = { text, at: this.#now() };
+    // Re-inserted last, so insertion order is recency order: it breaks a tie between two marks made in the same instant.
+    delete entries[key];
+    if (text.length <= MAX_TEXT) entries[key] = { text, at: this.#now() };
     this.#save(entries);
   }
 
@@ -83,8 +84,12 @@ export class LastReadStore {
 
   #save(entries: Entries): void {
     const newest = Object.entries(entries)
-      .sort((a, b) => b[1].at - a[1].at)
-      .slice(0, MAX_ENTRIES);
+      .map((entry, order) => ({ entry, order }))
+      .sort((a, b) => b.entry[1].at - a.entry[1].at || b.order - a.order)
+      .slice(0, MAX_ENTRIES)
+      .map(({ entry }) => entry)
+      // Written oldest first, so the order the next read sees is again recency order.
+      .reverse();
     try {
       this.#storage?.setItem(LAST_READ_KEY, JSON.stringify(Object.fromEntries(newest)));
     } catch {

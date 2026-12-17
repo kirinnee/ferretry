@@ -5,6 +5,7 @@ import { useReferenceSurface } from '../references/reference-surface.tsx';
 import { useOptionalShell } from '../shell/context.tsx';
 import { useViewPlace } from '../shell/view-place.tsx';
 import { Markdown, type MarkdownProps } from './markdown.tsx';
+import { PENDING_PROSE_ATTRIBUTE } from './work-stage.tsx';
 
 const noSubscription = (): (() => void) => () => {};
 
@@ -41,7 +42,14 @@ export function ProseView(props: ProseProps) {
   return Provided === undefined ? (
     plain
   ) : (
-    <Suspense fallback={plain}>
+    // While Conversation's view loads the plain text stands in for it, and says so: a Work body holds itself back until it is gone.
+    <Suspense
+      fallback={
+        <div {...{ [PENDING_PROSE_ATTRIBUTE]: '' }} style={{ display: 'contents' }}>
+          {plain}
+        </div>
+      }
+    >
       <Provided {...props} />
     </Suspense>
   );

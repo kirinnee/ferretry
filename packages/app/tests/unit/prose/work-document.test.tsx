@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
-import type { ReactElement, ReactNode } from 'react';
+import { type ReactElement, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { ReferenceSurfaceProvider, useReferenceSurface } from '../../../src/references/reference-surface.tsx';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { LAST_READ_KEY, LastReadStore, type LastReadStorage } from '../../../src/prose/last-read.ts';
 import { RenderedChange, WorkDocument } from '../../../src/prose/work-document.tsx';
@@ -36,11 +38,11 @@ const provider = (): SurfaceEntry => {
   );
 };
 
-const inShell = (surfaces: readonly SurfaceEntry[], child: ReactNode): ReactElement => {
+const inShell = (surfaces: readonly SurfaceEntry[], child: ReactNode, daemon = 'd1'): ReactElement => {
   const runtime = { surfaces, standing: () => ({ state: 'allowed' }), subscribe: () => () => undefined };
   return (
     <ShellContext.Provider value={{ runtime } as unknown as ShellModel}>
-      <WithViewPlace place={{ daemon: 'd1', machine: 'Durian' } as unknown as ViewPlace}>{child}</WithViewPlace>
+      <WithViewPlace place={{ daemon, machine: 'Durian' } as unknown as ViewPlace}>{child}</WithViewPlace>
     </ShellContext.Provider>
   );
 };
@@ -57,6 +59,27 @@ const press = async (label: string): Promise<void> => {
   await interact(() => button.click());
 };
 
+/** A prose that says what surface it was handed, so a test can read what Work text inherits. */
+const surfaceReader = (): SurfaceEntry => {
+  const manifest = manifestOf('conversation', { ui: { screens: [] } });
+  return entryOf(
+    manifest,
+    provideToShell(implementApp(manifest, { build: () => ({}) }), {
+      prose: function Reader({ text }) {
+        const surface = useReferenceSurface();
+        return (
+          <section
+            data-door={String(surface.fences !== undefined)}
+            data-proves={String(surface.taskReferenceResolver !== undefined)}
+          >
+            {text}
+          </section>
+        );
+      },
+    }),
+  );
+};
+
 describe('WorkProse', () => {
   test('draws Work text with what Conversation provides, in a box that may shrink and wrap', async () => {
     view = await mount(inShell([provider()], <WorkProse className="extra" text="**hi**" />));
@@ -70,27 +93,48 @@ describe('WorkProse', () => {
     expect(root().querySelector('.md strong')?.textContent).toBe('hi');
     expect(root().querySelector('.fy-work-prose')).not.toBeNull();
   });
+
+  test('never inherits the chat’s fence door, in place or through a portal, and keeps what the reader proved', async () => {
+    const door = { draw: () => null };
+    const proves = () => true;
+    view = await mount(
+      inShell(
+        [surfaceReader()],
+        <ReferenceSurfaceProvider surface={{ fences: door, taskReferenceResolver: proves as never }}>
+          <WorkProse text="in place" />
+          {createPortal(<WorkProse text="in the drawer" />, document.body)}
+        </ReferenceSurfaceProvider>,
+      ),
+    );
+    const drawn = [...document.querySelectorAll('section[data-door]')];
+    expect(drawn.map(item => item.textContent).sort()).toEqual(['in place', 'in the drawer']);
+    // No door lent; ordinary reference proof is untouched.
+    expect(drawn.map(item => item.getAttribute('data-door'))).toEqual(['false', 'false']);
+    expect(drawn.map(item => item.getAttribute('data-proves'))).toEqual(['true', 'true']);
+  });
 });
 
 describe('WorkDocument', () => {
-  test('a document read for the first time is drawn and remembered, and says nothing', async () => {
+  test('a document read for the first time is drawn and remembered under its machine, and says nothing', async () => {
     const storage = memory();
-    view = await mount(<WorkDocument docKey="a" store={storeOver(storage)} text="first" />);
+    view = await mount(inShell([], <WorkDocument docKey="a" store={storeOver(storage)} text="first" />));
     expect(root().querySelector('[data-work-changed]')).toBeNull();
     expect(root().textContent).toContain('first');
-    expect(JSON.parse(storage.data.get(LAST_READ_KEY) ?? '{}').a.text).toBe('first');
+    expect(root().querySelector('[data-work-document]')?.getAttribute('data-work-document')).toBe('d1:a');
+    expect(JSON.parse(storage.data.get(LAST_READ_KEY) ?? '{}')['d1:a'].text).toBe('first');
   });
 
   test('a rewritten document says so, shows the two versions, and "Got it" marks the new one read', async () => {
     const storage = memory();
-    storeOver(storage).mark('a', 'old words');
+    storeOver(storage).mark('d1:a', 'old words');
     view = await mount(
       inShell([provider()], <WorkDocument className="x" docKey="a" store={storeOver(storage)} text="new words" />),
     );
     expect(root().querySelector('[data-work-changed]')?.textContent).toContain('Changed since you last read it.');
-    // The current text stays drawn until the reader asks for the two versions.
+    // The current text stays drawn until the reader asks for the two versions, and is not read until they have seen it.
     expect(root().querySelector('[data-rendered-change]')).toBeNull();
     expect(root().querySelector('section[data-mark="durian"]')?.textContent).toBe('new words');
+    expect(storeOver(storage).get('d1:a')).toBe('old words');
 
     await press('Show changes');
     expect(root().querySelector('[data-rendered-side="new"]')?.textContent).toContain('new words');
@@ -98,6 +142,8 @@ describe('WorkDocument', () => {
     // A phone stacks the new text first; the laptop sits them side by side (the classes, since layout is CSS).
     expect(root().querySelector('[data-rendered-change]')?.className).toContain('md:grid-cols-2');
     expect(root().querySelector('[data-rendered-side="new"]')?.className).toContain('order-first');
+    // Seen: opened, so it is read now.
+    expect(storeOver(storage).get('d1:a')).toBe('new words');
 
     await press('Hide changes');
     expect(root().querySelector('[data-rendered-change]')).toBeNull();
@@ -105,19 +151,95 @@ describe('WorkDocument', () => {
     await press('Got it');
     expect(root().querySelector('[data-work-changed]')).toBeNull();
     expect(root().querySelector('[data-rendered-change]')).toBeNull();
-    expect(storeOver(storage).get('a')).toBe('new words');
+    expect(storeOver(storage).get('d1:a')).toBe('new words');
+  });
+
+  test('the version first shown is the baseline: a live rewrite says so and is not stored as read until it is seen', async () => {
+    const storage = memory();
+    view = await mount(
+      inShell([provider()], <WorkDocument docKey="live" store={storeOver(storage)} text="Original plan" />),
+    );
+    expect(root().querySelector('[data-work-changed]')).toBeNull();
+    expect(storeOver(storage).get('d1:live')).toBe('Original plan');
+
+    // The SAME mounted document is rewritten (the reviewer's live re-render): the notice appears at once.
+    await view.render(
+      inShell([provider()], <WorkDocument docKey="live" store={storeOver(storage)} text="Revised plan" />),
+    );
+    expect(root().querySelector('[data-work-changed]')).not.toBeNull();
+    expect(storeOver(storage).get('d1:live')).toBe('Original plan');
+    await press('Show changes');
+    expect(root().querySelector('[data-rendered-side="old"]')?.textContent).toContain('Original plan');
+    expect(root().querySelector('[data-rendered-side="new"]')?.textContent).toContain('Revised plan');
+    expect(storeOver(storage).get('d1:live')).toBe('Revised plan');
+
+    // A second rewrite while the two versions are on screen: the newest is the one seen, so it is the one remembered.
+    await view.render(
+      inShell([provider()], <WorkDocument docKey="live" store={storeOver(storage)} text="Third plan" />),
+    );
+    expect(root().querySelector('[data-rendered-side="new"]')?.textContent).toContain('Third plan');
+    expect(storeOver(storage).get('d1:live')).toBe('Third plan');
+
+    // Back to what was first shown: nothing to say.
+    await view.render(
+      inShell([provider()], <WorkDocument docKey="live" store={storeOver(storage)} text="Original plan" />),
+    );
+    expect(root().querySelector('[data-work-changed]')).toBeNull();
+  });
+
+  test('an unread rewrite that is never opened is not marked read: the next visit still says it changed', async () => {
+    const storage = memory();
+    view = await mount(inShell([], <WorkDocument docKey="k" store={storeOver(storage)} text="one" />));
+    await view.render(inShell([], <WorkDocument docKey="k" store={storeOver(storage)} text="two" />));
+    await view.unmount();
+    view = await mount(inShell([], <WorkDocument docKey="k" store={storeOver(storage)} text="two" />));
+    expect(root().querySelector('[data-work-changed]')).not.toBeNull();
   });
 
   test('an unchanged document says nothing, and a document key of its own does not borrow another one’s version', async () => {
     const storage = memory();
-    storeOver(storage).mark('a', 'same');
-    view = await mount(<WorkDocument docKey="a" store={storeOver(storage)} text="same" />);
+    storeOver(storage).mark('d1:a', 'same');
+    view = await mount(inShell([], <WorkDocument docKey="a" store={storeOver(storage)} text="same" />));
     expect(root().querySelector('[data-work-changed]')).toBeNull();
-    await view.render(<WorkDocument docKey="b" store={storeOver(storage)} text="other" />);
+    await view.render(inShell([], <WorkDocument docKey="b" store={storeOver(storage)} text="other" />));
     expect(root().querySelector('[data-work-changed]')).toBeNull();
-    expect(storeOver(storage).get('b')).toBe('other');
-    await view.render(<WorkDocument docKey="a" store={storeOver(storage)} text="a rewrite" />);
+    expect(storeOver(storage).get('d1:b')).toBe('other');
+    await view.render(inShell([], <WorkDocument docKey="a" store={storeOver(storage)} text="a rewrite" />));
     expect(root().querySelector('[data-work-changed]')).not.toBeNull();
+  });
+
+  test('two machines holding the same document key never share a version', async () => {
+    const storage = memory();
+    view = await mount(
+      inShell([], <WorkDocument docKey="task:F1:brief" store={storeOver(storage)} text="Task on machine A" />, 'A'),
+    );
+    await view.unmount();
+    // Machine B's F1 is another task: it must not read as a rewrite of A's.
+    view = await mount(
+      inShell([], <WorkDocument docKey="task:F1:brief" store={storeOver(storage)} text="Task on machine B" />, 'B'),
+    );
+    expect(root().querySelector('[data-work-changed]')).toBeNull();
+    expect(Object.keys(JSON.parse(storage.data.get(LAST_READ_KEY) ?? '{}')).sort()).toEqual([
+      'A:task:F1:brief',
+      'B:task:F1:brief',
+    ]);
+    // Both are remembered apart, so a rewrite of B's is a rewrite of B's.
+    await view.render(
+      inShell([], <WorkDocument docKey="task:F1:brief" store={storeOver(storage)} text="B changed" />, 'B'),
+    );
+    await press('Show changes');
+    expect(root().querySelector('[data-rendered-side="old"]')?.textContent).toContain('Task on machine B');
+  });
+
+  test('a view with no machine draws the text and remembers and claims nothing', async () => {
+    const storage = memory();
+    view = await mount(<WorkDocument className="c" docKey="a" store={storeOver(storage)} text="alone" />);
+    expect(root().textContent).toContain('alone');
+    expect(root().querySelector('.fy-work-prose.c')).not.toBeNull();
+    expect(root().querySelector('[data-work-document]')).toBeNull();
+    await view.render(<WorkDocument docKey="a" store={storeOver(storage)} text="alone again" />);
+    expect(root().querySelector('[data-work-changed]')).toBeNull();
+    expect(storage.data.size).toBe(0);
   });
 
   test("uses the browser's own storage when no store is given", async () => {
@@ -126,7 +248,7 @@ describe('WorkDocument', () => {
     const storage = memory();
     try {
       Object.defineProperty(host, 'localStorage', { value: storage, configurable: true });
-      view = await mount(<WorkDocument docKey="dev" text="hello" />);
+      view = await mount(inShell([], <WorkDocument docKey="dev" text="hello" />));
       expect(storage.data.has(LAST_READ_KEY)).toBe(true);
     } finally {
       if (original === undefined) delete host.localStorage;

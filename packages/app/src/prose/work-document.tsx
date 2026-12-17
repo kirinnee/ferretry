@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useViewPlace } from '../shell/view-place.tsx';
 import { browserLastReadStorage, changeSince, LastReadStore } from './last-read.ts';
 import { WorkProse } from './work-prose.tsx';
 
@@ -28,10 +29,16 @@ export function RenderedChange({ before, after }: { readonly before: string; rea
 }
 
 /**
- * A WORK DOCUMENT, WITH WHAT CHANGED SINCE THIS DEVICE'S READER LAST READ IT. `docKey` names the document (`agenda:A12`,
- * `task:F12:spec`); `text` is its current body. The first time a document is shown it is remembered as read, and says
- * nothing. After a rewrite, one line above it says so and offers the two versions; "Got it" marks the new one read. The
- * line is decided from storage while drawing, never in an effect, so a phone gets no jump after the first paint.
+ * A WORK DOCUMENT, WITH WHAT CHANGED SINCE THIS DEVICE'S READER LAST READ IT. `docKey` names the document within its
+ * machine (`agenda:A12:why`, `task:F12:brief`); the machine is the REAL one this view is drawn for (`useViewPlace`),
+ * added here so no caller can forget it: two machines both hold an `F1`. A view with no machine remembers nothing and
+ * claims nothing, because a key without a machine would be ambiguous. `text` is the document's own source: what is
+ * compared and remembered is that and nothing a surface added for drawing.
+ *
+ * THE VERSION FIRST SHOWN IS THE READER'S BASELINE. A document never read is remembered as read when it first draws, and
+ * a live rewrite to different text then says so; it is not stored as read until the reader has seen it (opens the two
+ * versions, or "Got it"). The line is decided from storage while drawing, never in an effect, so a phone gets no jump
+ * after the first paint.
  */
 export function WorkDocument({
   docKey,
@@ -45,29 +52,53 @@ export function WorkDocument({
   /** Where the device remembers what it read. Absent: the browser's own storage. */
   readonly store?: LastReadStore;
 }) {
+  const daemon = useViewPlace()?.daemon;
   const own = useMemo(() => store ?? new LastReadStore(browserLastReadStorage(), Date.now), [store]);
-  // The version read before this one, taken once per document; "Got it" and a first view move it forward.
-  const [baseline, setBaseline] = useState<{ readonly key: string; readonly text: string | undefined }>(() => ({
-    key: docKey,
-    text: own.get(docKey),
-  }));
-  const current = baseline.key === docKey ? baseline.text : own.get(docKey);
-  const change = changeSince(current, text);
+  if (daemon === undefined) return <WorkProse {...(className === undefined ? {} : { className })} text={text} />;
+  return (
+    <RememberedDocument
+      className={className}
+      key={`${daemon}\u0000${docKey}`}
+      memoryKey={`${daemon}:${docKey}`}
+      store={own}
+      text={text}
+    />
+  );
+}
+
+function RememberedDocument({
+  memoryKey,
+  text,
+  className,
+  store,
+}: {
+  readonly memoryKey: string;
+  readonly text: string;
+  readonly className: string | undefined;
+  readonly store: LastReadStore;
+}) {
+  // The version the reader has: what they last read, or what they were first shown. Kept while the text is rewritten live.
+  const [baseline, setBaseline] = useState(() => store.get(memoryKey) ?? text);
+  const change = changeSince(baseline, text);
   const [open, setOpen] = useState(false);
 
-  // A document never read is remembered as read (nothing to say yet); a changed one waits for "Got it".
+  // The first version a reader is shown is remembered as read; a rewrite waits until they have seen it.
   useEffect(() => {
-    if (current === undefined) own.mark(docKey, text);
-  }, [own, docKey, text, current]);
+    if (store.get(memoryKey) === undefined) store.mark(memoryKey, baseline);
+  }, [store, memoryKey, baseline]);
+  // The two versions on screen are seen: the newest text is what is shown, so it is what is remembered.
+  useEffect(() => {
+    if (open) store.mark(memoryKey, text);
+  }, [open, store, memoryKey, text]);
 
   const gotIt = (): void => {
-    own.mark(docKey, text);
-    setBaseline({ key: docKey, text });
+    store.mark(memoryKey, text);
+    setBaseline(text);
     setOpen(false);
   };
 
   return (
-    <div className="min-w-0" data-work-document={docKey}>
+    <div className="min-w-0" data-work-document={memoryKey}>
       {change.kind === 'changed' ? (
         <div
           className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-border-soft px-3 py-1 text-meta"
