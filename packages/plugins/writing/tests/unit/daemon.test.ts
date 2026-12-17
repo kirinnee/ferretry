@@ -8,6 +8,8 @@ import daemon from '../../daemon/index.ts';
 /** The ports Writing needs: the running ferrets, and the conversation that queues them a message. */
 const fakes = () => ({ ferrets: new FakeFerrets(), conversation: fakeConversation() });
 const doc = (response: { json<T>(): T }) => response.json<WritingDocument>();
+/** The watcher tells in the background, so a count is read after the tellings have had time to run. */
+const quiesce = async () => await Bun.sleep(25);
 
 describe('writing routes through the real host', () => {
   test('GET answers the default with its etag when nothing is written', async () => {
@@ -30,30 +32,76 @@ describe('writing routes through the real host', () => {
     await host.stop();
   });
 
-  test('a save tells every RUNNING ferret the new words, before its next write; a stopped one is not woken', async () => {
+  test('a save tells every RUNNING ferret to read the new prompt, before its next write; a stopped one is not woken', async () => {
     const world = fakes();
     world.ferrets.add({ id: ferretId('lead'), state: 'working' });
     world.ferrets.add({ id: ferretId('helper'), state: 'idle', parent: ferretId('lead') });
     world.ferrets.add({ id: ferretId('gone'), state: 'stopped' });
     const host = await testHost({ plugins: [daemon], fakes: world });
     const before = doc(await host.request('GET', '/v1/writing'));
-    await host.request('PUT', '/v1/writing', { body: { text: 'Use six words for titles.', etag: before.etag } });
+    const saved = await host.request('PUT', '/v1/writing', {
+      body: { text: 'Use six words for titles.', etag: before.etag },
+    });
+    expect(saved.json<{ inEffect: boolean }>().inEffect).toBe(true);
+    await quiesce();
     for (const id of ['lead', 'helper']) {
       const sent = (await world.conversation.sends(ferretId(id))).sends;
       expect(sent).toHaveLength(1);
-      expect(sent[0]?.message).toContain('The owner changed the writing prompt');
-      expect(sent[0]?.message).toContain('Use six words for titles.');
+      expect(sent[0]?.message).toContain('Ferretry changed the writing prompt');
       expect(sent[0]?.message).toContain('writing');
+      // One paragraph, and no prompt text: Conversation's owner-words reader drops it as Ferretry's notice.
+      expect(sent[0]?.message).not.toContain('\n\n');
+      expect(sent[0]?.message).not.toContain('Use six words for titles.');
     }
     expect((await world.conversation.sends(ferretId('gone'))).sends).toEqual([]);
-    // A second save is a second message: each edit reaches the ferret before its next write.
+    // A second, different save is a second message: each change in effect reaches the ferret before its next write.
     const again = doc(await host.request('GET', '/v1/writing'));
     await host.request('PUT', '/v1/writing', { body: { text: 'Use two words for titles.', etag: again.etag } });
-    const later = (await world.conversation.sends(ferretId('lead'))).sends;
-    expect(later.map(entry => entry.message.split('\n').at(-1))).toEqual([
-      'Use six words for titles.',
-      'Use two words for titles.',
-    ]);
+    await quiesce();
+    expect((await world.conversation.sends(ferretId('lead'))).sends).toHaveLength(2);
+    await host.stop();
+  });
+
+  test('a hand edit of the file tells every running ferret once; a rewrite of the same prompt tells nobody', async () => {
+    const world = fakes();
+    world.ferrets.add({ id: ferretId('lead'), state: 'working' });
+    world.ferrets.add({ id: ferretId('helper'), state: 'idle' });
+    const host = await testHost({
+      plugins: [daemon],
+      fakes: world,
+      config: { 'writing.yaml': { prompt: 'Two words.' } },
+    });
+    const told = async (id: string) => (await world.conversation.sends(ferretId(id))).sends.length;
+    // Nothing is said at start: the prompt in effect is the one every ferret was launched with.
+    expect([await told('lead'), await told('helper')]).toEqual([0, 0]);
+    host.setConfig('writing.yaml', { prompt: 'Six words.' });
+    await quiesce();
+    expect(doc(await host.request('GET', '/v1/writing')).text).toBe('Six words.');
+    expect([await told('lead'), await told('helper')]).toEqual([1, 1]);
+    // The file rewritten with the same prompt (a touch, a comment, a reformat): no message.
+    host.setConfig('writing.yaml', { prompt: 'Six words.' });
+    host.setConfig('writing.yaml', { prompt: 'Six words.' });
+    await quiesce();
+    expect([await told('lead'), await told('helper')]).toEqual([1, 1]);
+    // Blank means the built-in prompt: a change in effect, told once.
+    host.setConfig('writing.yaml', { prompt: '' });
+    await quiesce();
+    expect([await told('lead'), await told('helper')]).toEqual([2, 2]);
+    await host.stop();
+  });
+
+  test('a repeat of a save whose words are already in effect tells nobody', async () => {
+    const world = fakes();
+    world.ferrets.add({ id: ferretId('lead'), state: 'working' });
+    const host = await testHost({ plugins: [daemon], fakes: world });
+    const first = doc(await host.request('GET', '/v1/writing'));
+    const saved = doc(
+      await host.request('PUT', '/v1/writing', { body: { text: 'Use short titles.', etag: first.etag } }),
+    );
+    for (let again = 0; again < 2; again += 1)
+      await host.request('PUT', '/v1/writing', { body: { text: 'Use short titles.', etag: saved.etag } });
+    await quiesce();
+    expect((await world.conversation.sends(ferretId('lead'))).sends).toHaveLength(1);
     await host.stop();
   });
 
@@ -70,6 +118,7 @@ describe('writing routes through the real host', () => {
     const before = doc(await host.request('GET', '/v1/writing'));
     const saved = await host.request('PUT', '/v1/writing', { body: { text: 'Kept.', etag: before.etag } });
     expect(saved.status).toBe(200);
+    await quiesce();
     expect(doc(await host.request('GET', '/v1/writing')).text).toBe('Kept.');
     expect(host.logs.some(entry => entry.level === 'warn' && entry.message.includes('mailbox down'))).toBe(true);
     await host.stop();

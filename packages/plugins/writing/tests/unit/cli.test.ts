@@ -5,7 +5,14 @@ import { fakeWritingDocument } from '../../contract/testing/index.ts';
 import manifest from '../../manifest.ts';
 
 function harness(
-  options: { read?: (path: string) => Promise<string>; noReader?: true; fail?: string; held?: string } = {},
+  options: {
+    read?: (path: string) => Promise<string>;
+    noReader?: true;
+    fail?: string;
+    held?: string;
+    /** Another save landed after this one's commit: the reply reads THEIR words, and this save was still in effect. */
+    superseded?: true;
+  } = {},
 ) {
   const sent: { route: string; body?: unknown }[] = [];
   const out: string[] = [];
@@ -16,10 +23,18 @@ function harness(
       if (options.fail !== undefined) throw new Error(options.fail);
       const body = init?.body as { text?: string } | undefined;
       if (route === 'PUT /v1/writing' && options.held !== undefined)
-        return fakeWritingDocument({ text: 'Old words.', isDefault: false, held: [options.held] }) as never;
-      return fakeWritingDocument(
-        route === 'PUT /v1/writing' ? { text: body?.text ?? '', isDefault: body?.text === '' } : { problems: [] },
-      ) as never;
+        return {
+          ...fakeWritingDocument({ text: 'Old words.', isDefault: false, held: [options.held] }),
+          inEffect: false,
+        } as never;
+      if (route === 'PUT /v1/writing' && options.superseded !== undefined)
+        return { ...fakeWritingDocument({ text: 'Newer words.', isDefault: false }), inEffect: true } as never;
+      if (route === 'PUT /v1/writing')
+        return {
+          ...fakeWritingDocument({ text: body?.text ?? '', isDefault: body?.text === '' }),
+          inEffect: true,
+        } as never;
+      return fakeWritingDocument({ problems: [] }) as never;
     },
     subscribe: () => () => {},
   };
@@ -92,6 +107,13 @@ describe('fy writing', () => {
     await beside.run('writing reset');
     expect(beside.out.join('')).toContain('built-in');
     expect(beside.err.join('')).toContain('HELD');
+  });
+
+  test('a save that took effect is said saved even when a newer save has since changed the words the reply reads', async () => {
+    const superseded = harness({ superseded: true });
+    expect(await superseded.run('writing set', ['p.md'])).toBe(0);
+    expect(superseded.out.join('')).toContain('saved');
+    expect(superseded.out.join('')).not.toContain('HELD');
   });
 
   test('set with an empty file, and reset, restore the built-in prompt', async () => {

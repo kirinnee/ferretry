@@ -1,6 +1,6 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import type { z } from 'zod';
-import { saveTookEffect, WritingDocumentSchema, WritingWriteSchema } from '../contract/index.ts';
+import { WritingDocumentSchema, WritingSavedSchema, WritingWriteSchema } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 
 const flag = (invocation: VerbInvocation, name: string): boolean => invocation.options[name] === true;
@@ -18,8 +18,8 @@ export default implementCli(manifest, {
     const write = async (text: string) => {
       const { etag } = await read();
       const body = WritingWriteSchema.parse({ text, etag });
-      const document = WritingDocumentSchema.parse(await client.call('PUT /v1/writing', { body }));
-      return { document, inEffect: saveTookEffect(text, document) };
+      const { inEffect, ...document } = WritingSavedSchema.parse(await client.call('PUT /v1/writing', { body }));
+      return { document, inEffect };
     };
     const show = (invocation: VerbInvocation, document: z.infer<typeof WritingDocumentSchema>, said: string) => {
       io.out(flag(invocation, 'json') ? `${JSON.stringify(document)}\n` : said);

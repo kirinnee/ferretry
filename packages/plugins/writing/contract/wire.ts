@@ -18,6 +18,14 @@ export const WritingDocumentSchema = z.strictObject({
 });
 export type WritingDocument = z.infer<typeof WritingDocumentSchema>;
 
+/**
+ * What a save answers: the document as it reads now, and whether THIS save is the prompt in effect (`false`: it was
+ * written but HELD, the old prompt stands until the owner confirms). The writer says so itself: inferring it from the
+ * document's text fails when a newer save lands between this one's commit and its reply.
+ */
+export const WritingSavedSchema = WritingDocumentSchema.extend({ inEffect: z.boolean() });
+export type WritingSaved = z.infer<typeof WritingSavedSchema>;
+
 /** `PUT /v1/writing {text, etag}`: the owner's whole new prompt, written only if the file still has the etag read. */
 export const WritingWriteSchema = z.strictObject({
   text: z.string().max(MAX_WRITING_PROMPT_CHARS),

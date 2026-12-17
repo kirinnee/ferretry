@@ -30,18 +30,30 @@ ferret, so it is a plugin's own file (as `lessons.yaml` is), owned by the `writi
 
 - **Every launch** gets it as an instruction (`launch.parts`, id `writing-prompt`), read when the ferret starts, so an
   edit is in the next ferret started. Leads and helpers both read it.
-- **Every running ferret** is told when the owner saves a new prompt (Settings or `fy writing set`/`reset`): a queued
-  message that does not interrupt carries the whole new prompt and says it replaces the old, so it is in the ferret's
-  context before its next write. It is the same way a passive-learning switch reaches a running ferret (listed as
-  **live** in [launch-settings.md](launch-settings.md)). A stopped ferret is not woken; it reads the prompt at its next
-  launch. A ferret that cannot be reached is logged and never fails the save. A **held** save tells nobody: the old
-  prompt is still the one in effect.
+- **Every running ferret** is told when the prompt IN EFFECT changes, whoever changed it: the daemon watches the file,
+  not one route, so a Settings save, `fy writing set`/`reset`, `fy config`, a hand edit and the confirm of a held edit
+  all reach it the same way. The telling is a queued message that does not interrupt, one paragraph that opens
+  "Ferretry changed the writing prompt" and says to run `fy writing` and follow what it prints before the ferret's next
+  write. It carries no prompt text, so it is never kept as something the owner said (Conversation's owner-words reader
+  drops a paragraph that opens like that, and Board reads those words as proof of who asked for a task). It is the same
+  kind of message as a passive-learning switch (listed as **live** in [launch-settings.md](launch-settings.md)).
+  - **Only a change in effect is told.** The daemon remembers the prompt it last told: a rewrite that leaves the prompt
+    as it was, a repeated save and a **held** save (the old prompt is still in effect) tell nobody, and the confirm of
+    that held edit tells everybody once.
+  - **One telling at a time, newest words.** Tellings run in turn, and each compares the prompt in effect when it
+    sends with the last told, so an older save never lands after a newer one.
+  - A stopped ferret is not woken; it reads the prompt at its next launch. A ferret that cannot be reached is logged and
+    never fails the save.
+  - **Cost.** A message to a live ferret that is not mid-turn starts a turn, so a change in effect wakes every idle live
+    ferret on the machine once. Conversation offers no "with its next turn" delivery yet.
 - **Board and Asks** ship the line "follow the writing prompt" (`plugins/board/instructions/*.md`,
   `core/asks/instructions/asks.md`); this plugin ships the prompt itself, so a style change is made once.
-- **`fy writing`** prints the current prompt from the daemon. A running ferret reads it there when it may have changed.
+- **`fy writing`** prints the current prompt from the daemon. A running ferret reads it there when it is told the prompt
+  changed (above), and Board and Asks tell it to follow what it prints.
 
-Declared gap: an edit made by hand in `writing.yaml` is not announced. It is in every ferret launched afterwards, and a
-running ferret reads it with `fy writing`.
+Declared gap: the notice goes through the owner's own send path, as a passive-learning switch does (Mailbox has no
+caller for a plugin's own notice; adding one is a core change like the loops caller). What keeps it out of the owner's
+words is its shape (above), not a recorded sender.
 
 ## Who changes it
 
@@ -53,7 +65,8 @@ running ferret reads it with `fy writing`.
 act; a ferret never rewrites the prompt it is told to follow). The answer is one document read as ONE snapshot (the etag
 first, then the text and state, so a hand edit the watcher has not reloaded yet is never shown under the new etag):
 `text`, `isDefault`, `etag`, `problems` (a broken file) and `held` (what waits for the owner; `text` is then still the old
-prompt). Settings names the etag it read, so a save there never lands over a change the owner has not seen (409
+prompt). A save answers the same document plus `inEffect`: whether THIS save is the prompt now (`false`: held). The
+writer says so itself, so a newer save that lands between this one's commit and its reply cannot make it read as held. Settings names the etag it read, so a save there never lands over a change the owner has not seen (409
 `writing_conflict`); a refused save keeps the owner's draft in the editor, shows the stored text beside it, and lets
 them save over it or take it. `fy writing set` reads the etag and writes at once, so it overwrites what is there now.
 Blank text writes a blank `prompt`, which restores the default.

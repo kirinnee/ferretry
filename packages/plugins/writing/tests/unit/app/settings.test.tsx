@@ -17,7 +17,7 @@ interface Daemon {
   /** The next GET fails once (the read that follows a refused save). */
   failNextGet?: string;
   /** What the next PUT answers instead of the plain write: a held save keeps the old text and says what waits. */
-  putAnswer?: Partial<WritingDocument>;
+  putAnswer?: Partial<WritingDocument> & { inEffect?: boolean };
 }
 
 function daemon(over: Partial<WritingDocument> = {}): { state: Daemon; client: PluginClient } {
@@ -40,14 +40,13 @@ function daemon(over: Partial<WritingDocument> = {}): { state: Daemon; client: P
         throw new Error(message);
       }
       const text = String((init?.body as { text?: string } | undefined)?.text ?? '');
-      const answer = state.putAnswer;
-      state.putAnswer = undefined;
-      state.document = {
-        ...state.document,
-        ...(answer ?? { text: text === '' ? 'built-in' : text, isDefault: text === '' }),
-        etag: 'e2',
+      const { inEffect = true, ...answer } = state.putAnswer ?? {
+        text: text === '' ? 'built-in' : text,
+        isDefault: text === '',
       };
-      return state.document;
+      state.putAnswer = undefined;
+      state.document = { ...state.document, ...answer, etag: 'e2' };
+      return { ...state.document, inEffect };
     },
     subscribe: () => () => undefined,
   } as unknown as PluginClient;
@@ -177,7 +176,7 @@ describe('Settings › Writing', () => {
     const { view, editor } = await open(client);
     await waitFor(() => editor.value === 'Old words.', 'the prompt to load');
     await type(editor, 'New with ${secret:X}.');
-    state.putAnswer = { text: 'Old words.', held: ['adds a secret reference'] };
+    state.putAnswer = { text: 'Old words.', held: ['adds a secret reference'], inEffect: false };
     await click(button(view.container, 'Save'));
     await waitFor(() => textOf(view.container).includes('is held until you confirm it'), 'the held notice');
     expect(textOf(view.container)).toContain('old prompt is still in effect');
@@ -197,6 +196,18 @@ describe('Settings › Writing', () => {
     await click(button(view.container, 'Save'));
     await waitFor(() => textOf(view.container).includes('Saved.'), 'Saved');
     expect(textOf(view.container)).toContain('is held until you confirm it');
+    expect(textOf(view.container)).not.toContain('Your save is that edit');
+    await view.unmount();
+  });
+
+  test('a save that took effect is Saved even when a newer save has since changed the words the reply reads', async () => {
+    const { state, client } = daemon({ text: 'Old words.', isDefault: false });
+    const { view, editor } = await open(client);
+    await waitFor(() => editor.value === 'Old words.', 'the prompt to load');
+    await type(editor, 'Mine.');
+    state.putAnswer = { text: 'Someone else, later.', inEffect: true };
+    await click(button(view.container, 'Save'));
+    await waitFor(() => textOf(view.container).includes('Saved.'), 'Saved');
     expect(textOf(view.container)).not.toContain('Your save is that edit');
     await view.unmount();
   });

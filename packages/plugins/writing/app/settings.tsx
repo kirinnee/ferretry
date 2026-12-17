@@ -9,7 +9,7 @@ import { SettingGroup } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { RotateCcw, Save } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { saveTookEffect, type WritingDocument } from '../contract/index.ts';
+import type { WritingDocument } from '../contract/index.ts';
 import { fetchWriting, putWriting, type WritingConnection, writingErrorMessage } from './api.ts';
 
 export function WritingSettings({ connection }: { readonly connection: WritingConnection }) {
@@ -52,7 +52,7 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
     setStored(null);
     try {
       const next = await putWriting(connection, text, document.etag);
-      const tookEffect = saveTookEffect(text, next);
+      const tookEffect = next.inEffect;
       show(next);
       // A held save keeps what the owner wrote in the editor: it is on disk, waiting for them.
       if (!tookEffect) setDraft(text);

@@ -77,11 +77,11 @@ class FakeWritingDaemon {
     if (body.text.includes('${secret:')) {
       this.held = ['adds a secret reference'];
       this.#version += 1;
-      return Response.json(this.#document());
+      return Response.json({ ...this.#document(), inEffect: false });
     }
     this.text = body.text.trim() === '' ? '' : body.text;
     this.#version += 1;
-    return Response.json(this.#document());
+    return Response.json({ ...this.#document(), inEffect: true });
   }
 }
 

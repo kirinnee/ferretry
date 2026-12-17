@@ -17,5 +17,5 @@ Every piece of work from the agenda becomes a spec and runs through the same loo
 
 ## Writing
 
-- Every ask, agenda text and topic page you write follows the owner's writing prompt: it is given when you start, and `fy writing` prints the current one.
+- Every ask, agenda text and topic page you write follows the owner's writing prompt: it is given when you start, and `fy writing` prints the current one: read it again when Ferretry tells you it changed, before your next write.
 - Write it in Durian Markdown. Add no style of your own; the ask's kind sets the sections, the writing prompt sets how they read.

@@ -1,6 +1,10 @@
-import { ApiError, type ApiRequest, type CallContext, jsonResponse, type Log } from '@ferretry/kernel/contract';
-import { WRITING_CONFLICT_CODE, type WritingDocument, WritingWriteSchema } from '../contract/index.ts';
-import type { PromptAnnouncer } from './lib/announcer.ts';
+import { ApiError, type ApiRequest, type CallContext, jsonResponse } from '@ferretry/kernel/contract';
+import {
+  WRITING_CONFLICT_CODE,
+  type WritingDocument,
+  type WritingSaved,
+  WritingWriteSchema,
+} from '../contract/index.ts';
 import type { PromptStore } from './lib/prompt-store.ts';
 
 /** The most a write body may be: the prompt's cap in characters, four bytes each at worst, plus the envelope. */
@@ -23,7 +27,7 @@ async function body(request: ApiRequest): Promise<unknown> {
 }
 
 /** The route handlers, keyed by the manifest's route keys. */
-export function writingRoutes(store: PromptStore, announcer: PromptAnnouncer, log: Log) {
+export function writingRoutes(store: PromptStore) {
   return {
     'GET /v1/writing': async () => jsonResponse((await store.document()) satisfies WritingDocument),
     // A PERSON'S ACT (`fleet.configure`, Gate; the manifest's `caller: 'person'` refuses a ferret before this runs).
@@ -40,13 +44,9 @@ export function writingRoutes(store: PromptStore, announcer: PromptAnnouncer, lo
         throw new ApiError(409, 'writing.yaml changed while you were editing it; read it again', WRITING_CONFLICT_CODE);
       if (written.kind === 'refused')
         throw new ApiError(400, `writing.yaml was not changed: ${written.why}`, 'invalid_request');
-      // A HELD edit is not in effect (the old prompt still is), so nobody is told anything: the answer carries `held`.
-      if (written.kind === 'written') {
-        const { failed } = await announcer.announce(written.document.text);
-        for (const entry of failed)
-          log.warn(`could not tell ferret ${entry.ferretId} the new writing prompt: ${entry.reason}`);
-      }
-      return jsonResponse(written.document satisfies WritingDocument);
+      // Running ferrets are told by the FILE's watcher (daemon/index.ts), not here: every edit path reaches them alike,
+      // and a HELD edit (the old prompt still in effect, the answer carries `held`) tells nobody until it is confirmed.
+      return jsonResponse({ ...written.document, inEffect: written.kind === 'written' } satisfies WritingSaved);
     },
   };
 }

@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { ApiRequest, CallContext, Log } from '@ferretry/kernel/contract';
-import type { PromptAnnouncer } from '../../daemon/lib/announcer.ts';
+import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
 import type { PromptStore, PromptWrite } from '../../daemon/lib/prompt-store.ts';
 import { writingRoutes } from '../../daemon/routes.ts';
 import { fakeWritingDocument } from '../../contract/testing/index.ts';
@@ -9,25 +8,11 @@ const call = (text: () => Promise<string>): CallContext =>
   ({ request: { text } as unknown as ApiRequest, params: new Map() }) as unknown as CallContext;
 const body = (value: unknown) => call(async () => JSON.stringify(value));
 
-const told: string[] = [];
-const warned: string[] = [];
-const announcer = {
-  announce: async (prompt: string) => {
-    told.push(prompt);
-    return { told: 1, failed: [{ ferretId: 'F9', reason: 'gone' }] };
-  },
-} as unknown as PromptAnnouncer;
-const log = { warn: (line: string) => warned.push(line) } as unknown as Log;
-
 const routes = (answer: PromptWrite) =>
-  writingRoutes(
-    {
-      document: async () => fakeWritingDocument(),
-      write: async () => answer,
-    } as unknown as PromptStore,
-    announcer,
-    log,
-  );
+  writingRoutes({
+    document: async () => fakeWritingDocument(),
+    write: async () => answer,
+  } as unknown as PromptStore);
 
 const put = (answer: PromptWrite, context: CallContext) =>
   routes(answer)
@@ -68,15 +53,22 @@ describe('the writing route handlers', () => {
     expect(await put(WRITTEN, good)).toEqual({ status: 200 });
   });
 
-  test('a written save tells the running ferrets and logs one it could not reach; a held save tells nobody', async () => {
-    told.length = 0;
-    warned.length = 0;
+  test('the answer to a save says whether THIS save is the prompt in effect, from the write itself: written is, held is not', async () => {
     const good = body({ text: 'x', etag: 'e' });
-    await put({ kind: 'written', document: fakeWritingDocument({ text: 'new words' }) }, good);
-    expect(told).toEqual(['new words']);
-    expect(warned).toEqual(['could not tell ferret F9 the new writing prompt: gone']);
-    await put({ kind: 'held', document: fakeWritingDocument({ text: 'old words', held: ['x'] }) }, good);
-    expect(told).toEqual(['new words']);
+    const answered = async (answer: PromptWrite) =>
+      JSON.parse(((await routes(answer)['PUT /v1/writing'](good as never)).body as string) ?? '{}') as {
+        inEffect: boolean;
+        text: string;
+      };
+    // The document the reply reads can be NEWER than this save (another save landed after its commit): the words
+    // differ from what was sent, and the save still took effect.
+    expect(await answered({ kind: 'written', document: fakeWritingDocument({ text: 'a newer save' }) })).toMatchObject({
+      inEffect: true,
+      text: 'a newer save',
+    });
+    expect(
+      await answered({ kind: 'held', document: fakeWritingDocument({ text: 'old words', held: ['x'] }) }),
+    ).toMatchObject({ inEffect: false, text: 'old words' });
   });
 
   test('GET answers the document', async () => {

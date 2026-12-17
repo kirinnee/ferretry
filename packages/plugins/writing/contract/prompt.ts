@@ -55,29 +55,19 @@ export function isDefaultWritingPrompt(file: WritingFile | undefined): boolean {
  */
 export function writingInstruction(prompt: string, binaryName: string): string {
   return [
-    `Writing prompt (the owner's own; follow it for every task title and spec, agenda ask, topic page and title you write; when the owner changes it you are sent the new one in a message, and \`${binaryName} writing\` prints the current one):`,
-    '',
-    prompt,
-  ].join('\n');
-}
-
-/** What a running ferret is sent when the owner saves a new prompt: the whole new prompt, and that it replaces the old. */
-export function writingChangedMessage(prompt: string, binaryName: string): string {
-  return [
-    `The owner changed the writing prompt. It replaces the one you were given: follow this one from your next write on (every task title and spec, agenda ask, topic page and title). \`${binaryName} writing\` prints it again. No reply is needed; carry on with your work.`,
+    `Writing prompt (the owner's own; follow it for every task title and spec, agenda ask, topic page and title you write; when it changes you are told, and \`${binaryName} writing\` prints the current one; read it before your next write then):`,
     '',
     prompt,
   ].join('\n');
 }
 
 /**
- * Whether a save of `sent` is now the prompt in effect, read from the answer's document: a blank save means the
- * built-in prompt, any other the same words. False is a HELD save (written, waiting for the owner; the answer still
- * carries the old prompt). A held edit of someone else's does not make this one false.
+ * What a running ferret is sent when the prompt in effect changes: ONE paragraph that names where the new prompt is.
+ * It carries no prompt text on purpose. It opens with "Ferretry changed", which Conversation's owner-words reader
+ * already knows for Ferretry's own notice, so a machine-wide style change is never kept as something the owner said
+ * to every ferret (Board reads those words as proof of who asked for a task); a message with the prompt under it would
+ * put the prompt's own paragraphs among them.
  */
-export function saveTookEffect(
-  sent: string,
-  document: { readonly text: string; readonly isDefault: boolean },
-): boolean {
-  return sent.trim() === '' ? document.isDefault : document.text === sent;
+export function writingChangedMessage(binaryName: string): string {
+  return `Ferretry changed the writing prompt the owner set. Before your next task title or spec, agenda ask, topic page or title, run \`${binaryName} writing\` and follow what it prints in place of the prompt you were given. No reply is needed; carry on with your work.`;
 }
