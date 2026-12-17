@@ -11,10 +11,10 @@ import type { Task } from '../../../contract/index.ts';
 import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
 import { INSERT_TASK_SQL } from '../../../daemon/adapters/store/board-db-sql.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
-import { rowidOf, rowidSql } from '../../../daemon/adapters/store/task-search-schema.ts';
+import { TASK_INDEX_REBUILD } from '../../../daemon/adapters/store/task-search-schema.ts';
 import {
   MAX_TASK_CANDIDATES,
-  TaskSearch,
+  TaskSearch as RealTaskSearch,
   type TaskSearchRequest,
   taskSearchPlans,
 } from '../../../daemon/adapters/store/task-search.ts';
@@ -32,7 +32,34 @@ const put = (db: Database, task: Task, category: 'active' | 'closed' | undefined
 const portOf = (db: Database) => ({
   page: async (sql: string, params?: readonly unknown[]) =>
     ok(db.query(sql).all(...((params ?? []) as never[])) as never),
+  /** The worker's mutate over this file: every statement of one transaction, all of it or none. */
+  mutate: async (mutation: { readonly statements: readonly { readonly sql: string }[] }) => {
+    try {
+      db.transaction(() => {
+        for (const statement of mutation.statements) db.run(statement.sql);
+      })();
+      return ok({ replayed: false, result: 'null', version: 1, statements: [] } as never);
+    } catch (error) {
+      return err({ kind: 'failed', message: String(error) } as never);
+    }
+  },
 });
+type Page = (sql: string, params?: readonly unknown[], options?: { deadlineMs?: number }) => Promise<unknown>;
+/**
+ * A search over a stand-in for the worker's page read. The index of an empty file is built as it stands (the marker), so a test
+ * of what a SEARCH does with one read need not build it; the tests of the build use {@link RealTaskSearch}.
+ */
+class TaskSearch extends RealTaskSearch {
+  constructor(port: { readonly page: Page }) {
+    super({
+      page: ((sql: string, params?: readonly unknown[], options?: { deadlineMs?: number }) =>
+        sql.includes('tasks_fts_state')
+          ? Promise.resolve(ok([{ built: 1 }]))
+          : port.page(sql, params, options)) as never,
+      mutate: (async () => err({ kind: 'failed', message: 'not built here' })) as never,
+    });
+  }
+}
 const find = async (db: Database, q: string, more: Partial<TaskSearchRequest> = {}) =>
   await new TaskSearch(portOf(db)).find({ q, state: 'all', limit: 20, deadline: deadlineIn(10_000), ...more });
 const idsOf = async (db: Database, q: string, more: Partial<TaskSearchRequest> = {}): Promise<string[]> =>
@@ -110,21 +137,194 @@ describe('the index follows every write', () => {
     expect(ftsIds(db)).toEqual([]);
   });
 
-  it('should fill a file that already holds tasks when the appended tail runs', async () => {
-    const db = new Database(':memory:');
-    const tail = BOARD_DB_SCHEMA.findIndex(statement => statement.includes('CREATE VIRTUAL TABLE tasks_fts'));
-    for (const statement of BOARD_DB_SCHEMA.slice(0, tail)) db.run(statement);
-    put(db, boardTask({ id: 'F1', title: 'old task' }));
-    for (const statement of BOARD_DB_SCHEMA.slice(tail)) db.run(statement);
-    expect(await idsOf(db, 'old')).toEqual(['F1']);
+  it('should never find a task by the number of another: a task that shares a cast number with F1 changes nothing of F1', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Cobalt schedule' }));
+    // A legacy row whose id no number can be cast from: it is an ordinary indexed task of its own.
+    db.run(
+      "INSERT INTO tasks SELECT 'F1old', 'F1old', project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, 'Cobalt old', summary, created_at, updated_at, closed_at, archived_at, version, body, stage, topic FROM tasks WHERE id = 'F1'",
+    );
+    expect(ftsIds(db)).toEqual(['F1', 'F1old']);
+    expect((await idsOf(db, 'cobalt')).toSorted()).toEqual(['F1', 'F1old']);
+    for (const change of [
+      "UPDATE tasks SET title = 'Renamed legacy' WHERE id = 'F1old'",
+      "INSERT INTO card_events (card_id, seq, at, who, kind, bulk, text, data) VALUES ('F1old', 1, '2026-12-01T00:00:00.000Z', 'lead', 'note', 1, 'a note', '{}')",
+      "DELETE FROM tasks WHERE id = 'F1old'",
+    ]) {
+      db.run(change);
+      expect(await idsOf(db, 'cobalt schedule')).toEqual(['F1']);
+      expect(ftsIds(db)).toContain('F1');
+    }
+    expect(ftsIds(db)).toEqual(['F1']);
   });
 
-  it('should compute a task’s rowid in TypeScript exactly as the schema does', () => {
-    const db = new Database(':memory:');
-    for (const id of ['B1', 'F2', 'I33', 'C444', 'F999999999']) {
-      const row = db.query(`SELECT ${rowidSql('?')} AS n`).get(id, id) as { n: number };
-      expect(rowidOf(id)).toBe(row.n);
-    }
+  it('should key every row by the real rowid of its own number, one per task id, and forget it with the task', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F2', title: 'two' }));
+    put(db, boardTask({ id: 'B3', title: 'three' }));
+    const rows = db
+      .query(
+        'SELECT n.id AS n, n.task_id AS t, f.rowid AS r FROM tasks_fts_ids n JOIN tasks_fts f ON f.rowid = n.id ORDER BY n.id',
+      )
+      .all() as {
+      n: number;
+      t: string;
+      r: number;
+    }[];
+    expect(rows.map(row => [row.t, row.n === row.r])).toEqual([
+      ['F2', true],
+      ['B3', true],
+    ]);
+    db.run("DELETE FROM tasks WHERE id = 'F2'");
+    expect(db.query('SELECT task_id FROM tasks_fts_ids').all()).toEqual([{ task_id: 'B3' }]);
+  });
+});
+
+/** A file made before the index: the old statements, then the cards of that time, as they were stored, odd ones included. */
+const legacyFile = (): { readonly db: Database; readonly tail: () => void } => {
+  const db = new Database(':memory:');
+  const at = BOARD_DB_SCHEMA.findIndex(statement => statement.includes('CREATE VIRTUAL TABLE tasks_fts'));
+  for (const statement of BOARD_DB_SCHEMA.slice(0, at)) db.run(statement);
+  return {
+    db,
+    tail: () => {
+      for (const statement of BOARD_DB_SCHEMA.slice(at)) db.run(statement);
+    },
+  };
+};
+/** The ids found by the REAL search, which fills an index that was never built: the first search of a legacy file. */
+const builtIds = async (db: Database, q: string): Promise<string[]> =>
+  (
+    await new RealTaskSearch(portOf(db) as never).find({ q, state: 'all', limit: 20, deadline: deadlineIn(10_000) })
+  ).rows.map(row => row.id);
+const legacyRow = (db: Database, id: string, title: string, body: string): void => {
+  db.run(
+    `INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, title, summary, created_at, updated_at, version, body)
+      VALUES (?, ?, 'p', 'active', 'implement', 0, 'public', 'lead', NULL, 'lead', NULL, 0, ?, '', 'a', 'a', 1, ?)`,
+    [id, id, title, body],
+  );
+};
+
+describe('a file that already holds tasks when the index is added', () => {
+  it('should open, and fill the index at the first search, from every shape of legacy body', async () => {
+    const { db, tail } = legacyFile();
+    put(db, boardTask({ id: 'F1', title: 'old task', clarifications: [{ text: 'objectword', at: 'x' }] as never }));
+    legacyRow(db, 'F2', 'Bare title', '{"clarifications":["legacy note"]}');
+    legacyRow(
+      db,
+      'F3',
+      'Mixed title',
+      '{"clarifications":["alpha", {"text":"beta"}, {"text":7}, {"no":1}, 5, null, true, ["gamma"], {"text":{"x":"delta"}}]}',
+    );
+    legacyRow(db, 'F4', 'Scalar title', '{"clarifications":"just a string","ask":"plain ask","progress":"p"}');
+    legacyRow(
+      db,
+      'F5',
+      'Object title',
+      '{"clarifications":{"a":"member","b":{"text":"memberobj"}},"ask":{"text":["list"]},"brief":42}',
+    );
+    legacyRow(db, 'F6', 'Array body', '[1, 2, "three"]');
+    legacyRow(db, 'F7', 'Garbage title', '{ not json at all');
+    legacyRow(db, 'F8', 'Number body', '7');
+    expect(tail).not.toThrow();
+    expect(await builtIds(db, 'old')).toEqual(['F1']);
+    expect(await builtIds(db, 'objectword')).toEqual(['F1']);
+    expect(await builtIds(db, 'legacy')).toEqual(['F2']);
+    expect(await builtIds(db, 'alpha')).toEqual(['F3']);
+    expect(await builtIds(db, 'beta')).toEqual(['F3']);
+    expect(await builtIds(db, 'delta')).toEqual([]);
+    expect(await builtIds(db, 'string')).toEqual(['F4']);
+    expect(await builtIds(db, 'member')).toEqual(['F5']);
+    expect(await builtIds(db, 'memberobj')).toEqual(['F5']);
+    expect(await builtIds(db, 'array')).toEqual(['F6']);
+    expect(await builtIds(db, 'number')).toEqual(['F8']);
+    // A body that is not JSON is the store's to quarantine: it is not searched, and nothing else is the worse for it.
+    expect(await builtIds(db, 'garbage')).toEqual([]);
+    expect(ftsIds(db)).toEqual(['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F8']);
+  });
+
+  it('should keep every write working while the index is not yet filled, and fill it the same either way', async () => {
+    const { db, tail } = legacyFile();
+    legacyRow(db, 'F1', 'before', '{}');
+    tail();
+    expect(ftsIds(db)).toEqual([]);
+    put(db, boardTask({ id: 'F2', title: 'after' }));
+    db.run("UPDATE tasks SET title = 'before again' WHERE id = 'F1'");
+    legacyRow(db, 'F3', 'garbage body', '{ nope');
+    db.run("UPDATE tasks SET summary = 'touched' WHERE id = 'F3'");
+    expect((await builtIds(db, 'before')).toSorted()).toEqual(['F1']);
+    expect((await builtIds(db, 'after')).toSorted()).toEqual(['F2']);
+    expect(ftsIds(db)).toEqual(['F1', 'F2']);
+  });
+
+  it('should say the answer is partial, and leave the board writable, when the first fill fails', async () => {
+    const { db, tail } = legacyFile();
+    legacyRow(db, 'F1', 'before', '{}');
+    tail();
+    const failing = new RealTaskSearch({
+      page: portOf(db).page as never,
+      mutate: (async () => err({ kind: 'failed', message: 'disk full' })) as never,
+    });
+    await expect(
+      failing.find({ q: 'before', state: 'all', limit: 5, deadline: deadlineIn(1_000) }),
+    ).rejects.toBeInstanceOf(BoardUnavailableError);
+    // The next search tries the fill again (the failure was not remembered as a success), and it works.
+    const again = new RealTaskSearch(portOf(db) as never);
+    expect((await again.find({ q: 'before', state: 'all', limit: 5, deadline: deadlineIn(1_000) })).rows).toHaveLength(
+      1,
+    );
+    put(db, boardTask({ id: 'F2', title: 'later' }));
+    expect(await builtIds(db, 'later')).toEqual(['F2']);
+  });
+
+  it('should say partial, never an empty answer, while the fill is still running past the budget, and share one fill', async () => {
+    const { db, tail } = legacyFile();
+    legacyRow(db, 'F1', 'before', '{}');
+    tail();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let fills = 0;
+    const slow = new RealTaskSearch({
+      page: portOf(db).page as never,
+      mutate: (async (mutation: never) => {
+        fills += 1;
+        await gate;
+        return await portOf(db).mutate(mutation);
+      }) as never,
+    });
+    const late = { rows: [], more: false, partial: true };
+    expect(await slow.find({ q: 'before', state: 'all', limit: 5, deadline: deadlineIn(20) })).toEqual(late);
+    expect(await slow.find({ q: 'before', state: 'all', limit: 5, deadline: deadlineIn(20) })).toEqual(late);
+    expect(fills).toBe(1);
+    release();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect((await slow.find({ q: 'before', state: 'all', limit: 5, deadline: deadlineIn(1_000) })).rows).toHaveLength(
+      1,
+    );
+    expect(fills).toBe(1);
+    const marker = new RealTaskSearch({
+      page: (async (sql: string) => (sql.includes('tasks_fts_state') ? err({ kind: 'busy' }) : ok([]))) as never,
+      mutate: (async () => err({ kind: 'failed', message: 'must not build' })) as never,
+    });
+    expect(await marker.find({ q: 'before', state: 'all', limit: 5, deadline: deadlineIn(1_000) })).toEqual(late);
+  });
+
+  it('should rebuild to the same index twice, and repair a damaged one', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Rebuild marmot' }));
+    put(db, boardTask({ id: 'F2', title: 'Rebuild other' }));
+    const run = (): void => {
+      for (const statement of TASK_INDEX_REBUILD) db.run(statement);
+    };
+    run();
+    run();
+    expect((await idsOf(db, 'rebuild')).toSorted()).toEqual(['F1', 'F2']);
+    db.run('DELETE FROM tasks_fts');
+    expect(await idsOf(db, 'rebuild')).toEqual([]);
+    run();
+    expect(await idsOf(db, 'marmot')).toEqual(['F1']);
   });
 });
 
@@ -271,7 +471,7 @@ describe('the search', () => {
     const windowLate = await flaky(sql => sql.includes('ORDER BY')).find(request);
     expect(windowLate.rows.map(row => row.id)).toEqual(['F1']);
     expect(windowLate.partial).toBe(true);
-    const namedLate = await flaky(sql => sql.includes('AND rowid = ?')).find(request);
+    const namedLate = await flaky(sql => sql.includes('AND rowid = (SELECT')).find(request);
     expect(namedLate.rows.map(row => row.id)).toEqual(['F1']);
     expect(namedLate.partial).toBe(true);
   });

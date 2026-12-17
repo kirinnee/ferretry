@@ -250,12 +250,19 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
           ? [
               `Showing ${String(first)}-${String(shown)} of ${String(answer.total)}; the next page is --cursor ${answer.next}`,
             ]
-          : answer.more === true || answer.total > shown
-            ? [
-                `Showing ${String(first)}-${String(shown)} of ${String(answer.total)}+; narrow it with --kind, --open, --topic or --project.`,
-              ]
-            : [];
-      print([...renderHits(answer.hits, option(invocation, 'ferret')), ...more, ...partial, ...older].join('\n'));
+          : [];
+      // The pages end before every match: the search keeps the best of each store, so the way to the rest is a narrower query.
+      const truncated =
+        answer.truncated === true
+          ? [
+              `More matched than the search looked at (${String(answer.total)} reachable); narrow it with --kind, --open, --topic or --project.`,
+            ]
+          : [];
+      print(
+        [...renderHits(answer.hits, option(invocation, 'ferret')), ...more, ...truncated, ...partial, ...older].join(
+          '\n',
+        ),
+      );
     }),
 
     /** `fy render` with nothing after it is the guide, as it always was. */

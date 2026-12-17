@@ -14,9 +14,10 @@
  * - **A candidate finder, not the answer.** It reads the STORED text of the tasks whose index holds the words. Whether a task
  *   still holds them with secrets masked is the caller's judgement (`WorkSearchService`), so a search is no way to guess a secret.
  */
-import { type Deadline, ftsMatch, searchTerms } from '@ferretry/std';
+import { type Deadline, ftsMatch, raceDeadline, searchTerms } from '@ferretry/std';
+import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import type { BoardDb } from './lazy-db.ts';
-import { rowidOf, rowidSql } from './task-search-schema.ts';
+import { TASK_INDEX_BUILT, TASK_INDEX_REBUILD } from './task-search-schema.ts';
 import { BoardUnavailableError } from '../../lib/board/index.ts';
 
 /** The most candidates one search judges, whatever the page. */
@@ -117,8 +118,8 @@ export const taskSearchPlans = (request: TaskSearchRequest, match: string): { pa
       : {
           // The window never applies to an id: it names one task, whatever its age.
           named: {
-            sql: `${cte}SELECT task_id AS id, 0 AS rank ${from([...where, 'rowid = ?'])} LIMIT 1`,
-            params: [...fixed, rowidOf(request.named)],
+            sql: `${cte}SELECT task_id AS id, 0 AS rank ${from([...where, 'rowid = (SELECT n.id FROM tasks_fts_ids n WHERE n.task_id = ?)'])} LIMIT 1`,
+            params: [...fixed, request.named],
           },
         }),
   };
@@ -127,8 +128,8 @@ export const taskSearchPlans = (request: TaskSearchRequest, match: string): { pa
 /** The task rows and the indexed texts of these ids (by primary key and rowid): no history, no event windows. */
 const candidatesOf = (ids: readonly string[]): Statement => ({
   sql: `SELECT id, project, lane, category, dropped, owner, title, summary, updated_at,
-       (SELECT body FROM tasks_fts WHERE rowid = ${rowidSql('tasks.id')}) AS fbody,
-       (SELECT notes FROM tasks_fts WHERE rowid = ${rowidSql('tasks.id')}) AS fnotes
+       (SELECT body FROM tasks_fts WHERE rowid = (SELECT n.id FROM tasks_fts_ids n WHERE n.task_id = tasks.id)) AS fbody,
+       (SELECT notes FROM tasks_fts WHERE rowid = (SELECT n.id FROM tasks_fts_ids n WHERE n.task_id = tasks.id)) AS fnotes
   FROM tasks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
   params: ids,
 });
@@ -142,11 +143,19 @@ interface Ranked {
 type Read<T> = { readonly ok: true; readonly value: readonly T[] } | { readonly ok: false; readonly kind: string };
 
 export class TaskSearch {
-  constructor(private readonly db: Pick<BoardDb, 'page'>) {}
+  /** The index is known to hold every task (the marker was read, or this search built it). */
+  #built = false;
+  /** The build in flight: one at a time, shared by every search that finds the index not yet built. */
+  #building: Promise<void> | undefined;
+
+  constructor(private readonly db: Pick<BoardDb, 'page' | 'mutate'>) {}
 
   async find(request: TaskSearchRequest): Promise<TaskHits> {
     const match = ftsMatch(searchTerms(request.q));
     if (match === undefined) return NONE;
+    // A file that held tasks before the index was added is filled once, here and never at open (an old row can never stop the
+    // board from opening). Until it is whole the answer is empty and partial; a build that fails is a refusal, said by the caller.
+    if (!(await this.#ready(request.deadline))) return { rows: [], more: false, partial: true };
     const plans = taskSearchPlans(request, match);
     const [page, named] = await Promise.all([
       this.#read<Ranked>(plans.page, request.deadline),
@@ -171,6 +180,41 @@ export class TaskSearch {
         : [{ ...candidate, relevance: Math.max(0, -rank), ...(namedIds.has(id) ? { named: true as const } : {}) }];
     });
     return { rows, more: more && rows.length > 0, partial: late || read.late };
+  }
+
+  /** Whether the index holds every task: read once, built by the first search that finds it missing (which waits only as long as its budget). */
+  async #ready(deadline: Deadline): Promise<boolean> {
+    if (this.#built) return true;
+    const marker = await this.#read<{ built: number }>(
+      { sql: 'SELECT 1 AS built FROM tasks_fts_state WHERE name = ? LIMIT 1', params: [TASK_INDEX_BUILT] },
+      deadline,
+    );
+    if (!marker.ok) return false;
+    if (marker.value.length === 0) {
+      this.#building ??= this.#build().finally(() => {
+        this.#building = undefined;
+      });
+      if (
+        !(await raceDeadline(
+          this.#building.then(() => true),
+          deadline,
+          false,
+        ))
+      )
+        return false;
+    }
+    this.#built = true;
+    return true;
+  }
+
+  /** The whole index from the tasks, in one transaction: all of it or none. */
+  async #build(): Promise<void> {
+    const key = `task-index:${crypto.randomUUID()}`;
+    const done = await this.db.mutate({
+      request: { caller: SELF_CALLER, requestId: key, digest: requestDigest({ key }), result: 'null' },
+      statements: TASK_INDEX_REBUILD.map(sql => ({ sql })),
+    });
+    if (!done.ok) throw new BoardUnavailableError(`the task search index could not be built: ${done.error.kind}`);
   }
 
   /** One statement, with what is left of the search's time; a late or busy worker is a value, never an error. */

@@ -29,6 +29,13 @@ describe('renderSearch', () => {
     expect(renderSearch('relay', 'ask', answer([], { olderHidden: 0 }))).toBe('No asks match “relay”.');
   });
 
+  test('says the pages end before every match when the window was full: narrow the query', () => {
+    expect(renderSearch('relay', undefined, answer([hit({})], { truncated: true }))).toContain(
+      'More matched than the search looked at: only the best matches of each store are listed. Narrow the query.',
+    );
+    expect(renderSearch('relay', undefined, answer([hit({})]))).not.toContain('More matched');
+  });
+
   test('draws one line per hit: reference, kind, standing, owner of an ask, title, and the line that matched', () => {
     const text = renderSearch(
       'relay',

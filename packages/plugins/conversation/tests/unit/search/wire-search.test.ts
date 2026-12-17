@@ -38,7 +38,7 @@ describe('the search query', () => {
     const cursor = workSearchCursor(base, 40);
     expect(cursor).toMatch(/^40\.[0-9a-z]+$/u);
     expect(parse({ q: 'relay', cursor })).toMatchObject({ success: true, data: { offset: 40 } });
-    // Another search's, a forged one, one past the API's bound and one given beside an offset are all refused.
+    // Another search's, a forged one, one past the furthest a search can reach and one given beside an offset are all refused.
     expect(parse({ q: 'quartz', cursor }).success).toBe(false);
     expect(parse({ q: 'relay', state: 'open', cursor }).success).toBe(false);
     expect(parse({ q: 'relay', all: true, cursor }).success).toBe(false);
@@ -46,7 +46,13 @@ describe('the search query', () => {
     expect(parse({ q: 'relay', topic: 'lead/A1', cursor }).success).toBe(false);
     expect(parse({ q: 'relay', kind: 'ask', cursor }).success).toBe(false);
     expect(parse({ q: 'relay', cursor: 'nonsense' }).success).toBe(false);
-    expect(parse({ q: 'relay', cursor: `999.${cursor.split('.')[1] as string}` }).success).toBe(false);
+    expect(parse({ q: 'relay', cursor: `1000.${cursor.split('.')[1] as string}` }).success).toBe(false);
+    // A cursor reaches every candidate of every store (600 today), past the 250 an `offset` may name.
+    expect(parse({ q: 'relay', cursor: workSearchCursor(base, 580) })).toMatchObject({
+      success: true,
+      data: { offset: 580 },
+    });
+    expect(parse({ q: 'relay', offset: 580 }).success).toBe(false);
     expect(parse({ q: 'relay', cursor, offset: 40 }).success).toBe(false);
   });
 

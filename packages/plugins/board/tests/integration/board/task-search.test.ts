@@ -128,7 +128,7 @@ describe('the board task search', () => {
     );
   });
 
-  it('should not index, and never fail a write over, a row stored under an id it cannot number', async () => {
+  it('should index a row under any id, each under a number of its own, and never fail a write over a damaged body', async () => {
     const rig = await open();
     await put(rig, boardTask({ id: 'F1', title: 'shared real' }));
     const insert = (id: string) =>
@@ -144,7 +144,7 @@ describe('the board task search', () => {
           },
         ],
       });
-    // Three ids that would all be rowid -1, one that is all digits but starts at 0, one too long, one that is a bare letter.
+    // Ids no cast could number apart (three of them would all have been rowid -1), one that starts at 0, one too long, a bare letter.
     for (const id of ['kept', 'a', 'b', 'F0', 'F12345678901', 'F']) should((await insert(id)).ok).be.true();
     // A damaged body (not JSON) under a well-formed id.
     await rig.db.mutate({
@@ -157,7 +157,30 @@ describe('the board task search', () => {
         },
       ],
     });
-    should(await ids(rig, 'shared')).deepEqual(['F1']);
+    // A damaged body is the store's to quarantine, not searched; every other row is found under its own number.
+    should((await ids(rig, 'shared')).toSorted()).deepEqual(['F', 'F0', 'F1', 'F12345678901', 'a', 'b', 'kept']);
+    should(await ids(rig, 'broken')).deepEqual([]);
+  });
+
+  it('should fill an index that was never built, at the first search, over the real worker', async () => {
+    const rig = await open();
+    await put(rig, boardTask({ id: 'F1', title: 'Cobalt schedule' }));
+    await put(rig, boardTask({ id: 'F2', title: 'Other thing' }));
+    const reset = await rig.db.mutate({
+      request: { caller: 'test', requestId: 'unbuild', digest: 'd', result: 'null' },
+      statements: [
+        { sql: 'DELETE FROM tasks_fts_state' },
+        { sql: 'DELETE FROM tasks_fts' },
+        { sql: 'DELETE FROM tasks_fts_ids' },
+        {
+          sql: `INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, title, summary, created_at, updated_at, version, body)
+                VALUES ('F9', 'F000000009', 'p', 'active', 'implement', 0, 'public', 'lead', NULL, 'lead', NULL, 0, 'Legacy cobalt', '', 'a', 'a', 1, '{"clarifications":["bare string"]}')`,
+        },
+      ],
+    });
+    should(reset.ok).be.true();
+    should((await ids(rig, 'cobalt')).toSorted()).deepEqual(['F1', 'F9']);
+    should(await ids(rig, 'bare')).deepEqual(['F9']);
   });
 });
 

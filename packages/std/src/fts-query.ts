@@ -2,10 +2,11 @@
  * The words of a search, as an FTS5 `MATCH` expression, and the guard a caller makes on text the vault changed.
  *
  * ONE MATCHER: a store's full-text index decides what matches. This module hands the index the user's words and nothing more:
- * each word is a run of letters, digits and marks, lower-cased, with a plural `s` taken off, quoted, as the START of a word
- * (`"alert"*`). It does NOT fold accents, recompose scripts or split words by its own rules: SQLite's tokenizer reads the quoted
- * run exactly as it read the stored text (`unicode61 remove_diacritics 2`), so what the index holds and what the query asks
- * can never disagree about a word (a Hangul syllable, a decomposed accent, a CJK run). The plural fold is the one rule this
+ * each word is a run of letters, digits and marks, AS TYPED, with a plural `s` taken off an ASCII word, quoted, as the START of
+ * a word (`"alert"*`). It does NOT lower-case, fold accents, recompose scripts or split words by its own rules: SQLite's tokenizer
+ * reads the quoted run exactly as it read the stored text (`unicode61 remove_diacritics 2`) and folds the case itself, so what the
+ * index holds and what the query asks can never disagree about a word (a Hangul syllable, a decomposed accent, a CJK run, and the
+ * scripts whose case JavaScript folds differently from SQLite's tokenizer: Cherokee, Georgian). The plural fold is the one rule this
  * side adds, and it only ever widens a match through the index's own prefix rule ("alerts" asks `"alert"*`, which finds
  * "alert" and "alerts").
  *
@@ -26,18 +27,19 @@ const MARKS = /\p{M}/gu;
 /** A word as the guard compares it: accents off, scripts recomposed, lower case. */
 const guardFold = (text: string): string => text.normalize('NFD').replace(MARKS, '').normalize('NFC').toLowerCase();
 
+const ASCII_WORD = /^\p{ASCII}+$/u;
+
 /**
- * One word as the index's query reads it: a plural `s` is taken off ("alerts" is "alert"), but not `ss` ("access") and not a
- * short word ("gas"). `word` is lower case.
+ * One word as the index's query reads it: a plural `s` is taken off an ASCII word ("alerts" is "alert", "ALERTS" is "ALERT"), but
+ * not `ss` ("access") and not a short word ("gas"). The case is judged here only to recognise the suffix: the word comes back
+ * as it was given, and a word of any other script is never touched.
  */
 export const foldPlural = (word: string): string =>
-  word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word;
+  ASCII_WORD.test(word) && word.length > 3 && /s$/iu.test(word) && !/ss$/iu.test(word) ? word.slice(0, -1) : word;
 
-/** The words of a search: at most {@link MAX_FTS_TERMS}, each at most {@link MAX_FTS_TERM_LENGTH} characters, plural folded. */
+/** The words of a search, as typed: at most {@link MAX_FTS_TERMS}, each at most {@link MAX_FTS_TERM_LENGTH} characters, plural folded. */
 export const searchTerms = (text: string): readonly string[] =>
-  (text.toLowerCase().match(WORD) ?? [])
-    .map(word => foldPlural(word.slice(0, MAX_FTS_TERM_LENGTH)))
-    .slice(0, MAX_FTS_TERMS);
+  (text.match(WORD) ?? []).map(word => foldPlural(word.slice(0, MAX_FTS_TERM_LENGTH))).slice(0, MAX_FTS_TERMS);
 
 /**
  * The `MATCH` expression for these words: every word must be there, each as the start of a word, so a half-typed word already

@@ -56,5 +56,9 @@ export function renderSearch(query: string, kind: WorkKind | undefined, answer: 
     answer.total > answer.hits.length
       ? [`(${String(answer.hits.length)} of ${String(answer.total)} shown; narrow it with kind or open)`]
       : [];
-  return [...lines, ...more, ...partial, ...older].join('\n');
+  const truncated =
+    answer.truncated === true
+      ? ['More matched than the search looked at: only the best matches of each store are listed. Narrow the query.']
+      : [];
+  return [...lines, ...more, ...truncated, ...partial, ...older].join('\n');
 }

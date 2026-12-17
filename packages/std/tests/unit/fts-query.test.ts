@@ -10,8 +10,8 @@ import {
 } from '../../src/fts-query.ts';
 
 describe('searchTerms', () => {
-  it('should read letters, digits and marks, lower case, and drop the rest: the index folds accents, not this', () => {
-    expect(searchTerms('  &F303 Café-au-lait, 42! ')).toEqual(['f303', 'café', 'au', 'lait', '42']);
+  it('should read letters, digits and marks as typed, and drop the rest: the index folds case and accents, not this', () => {
+    expect(searchTerms('  &F303 Café-au-lait, 42! ')).toEqual(['F303', 'Café', 'au', 'lait', '42']);
   });
 
   it('should leave a Hangul syllable and a decomposed accent whole, as the index holds them', () => {
@@ -20,7 +20,8 @@ describe('searchTerms', () => {
   });
 
   it('should fold a plural s off, as the final ranking does', () => {
-    expect(searchTerms('Alerts staging access gas')).toEqual(['alert', 'staging', 'access', 'gas']);
+    expect(searchTerms('Alerts staging access gas')).toEqual(['Alert', 'staging', 'access', 'gas']);
+    expect(searchTerms('ALERTS ACCESS')).toEqual(['ALERT', 'ACCESS']);
   });
 
   it('should keep at most twelve words of at most sixty-four characters', () => {
@@ -57,6 +58,8 @@ describe('the index and the query agree on every word (one matcher)', () => {
     'हिन्दी भाषा',
     '漢字検索 テスト',
     'artifact artifact relay',
+    'ᎠᎡ cherokee',
+    'ᲐᲑ georgian',
   ];
   const find = (q: string): number[] => {
     const db = new Database(':memory:');
@@ -80,6 +83,15 @@ describe('the index and the query agree on every word (one matcher)', () => {
     expect(find('alert')).toEqual([4]);
     expect(find('हिन्दी')).toEqual([5]);
     expect(find('漢字')).toEqual([6]);
+  });
+
+  it('should hand SQLite the word as typed, so a script whose case JavaScript folds differently is still found', () => {
+    expect(searchTerms('ᎠᎡ')).toEqual(['ᎠᎡ']);
+    expect(searchTerms('ᲐᲑ')).toEqual(['ᲐᲑ']);
+    expect(find('ᎠᎡ')).toEqual([8]);
+    expect(find('ᲐᲑ')).toEqual([9]);
+    expect(find('ALERTS')).toEqual([4]);
+    expect(find('ᲐᲑs')).toEqual([]);
   });
 
   it('should treat every word as the start of a word, the first as well as the last', () => {
@@ -115,5 +127,12 @@ describe('foldPlural', () => {
     expect(foldPlural('access')).toBe('access');
     expect(foldPlural('gas')).toBe('gas');
     expect(foldPlural('bus')).toBe('bus');
+  });
+
+  it('should fold an ASCII word of any case and leave every other word as it was given', () => {
+    expect(foldPlural('ALERTS')).toBe('ALERT');
+    expect(foldPlural('ACCESS')).toBe('ACCESS');
+    expect(foldPlural('Ünits')).toBe('Ünits');
+    expect(foldPlural('ᲐᲑᲒs')).toBe('ᲐᲑᲒs');
   });
 });

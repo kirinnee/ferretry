@@ -7,7 +7,7 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, describe, expect, test } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { ok } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import { AskSearch } from '../../../../../core/asks/daemon/find/search.ts';
 import { asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
 import { SECRET, seed, write } from '../../../../../core/asks/tests/support/daemon/find-rig.ts';
@@ -54,6 +54,8 @@ const boardSource = (db: Database, latencyMs = 0) =>
           if (latencyMs > 0) await new Promise(resolve => setTimeout(resolve, latencyMs));
           return ok(db.query(sql).all(...((params ?? []) as never[])) as never);
         },
+        // The index of an empty in-memory file is built as it stands, so the first search never fills it.
+        mutate: async () => err({ kind: 'failed', message: 'nothing to fill' }),
       }).find(request),
     laneSets: async () => new Map(),
   });
@@ -390,7 +392,9 @@ describe('a topic is the board’s own key, <ferret>/<ask id>, end to end', () =
           limit: 1,
           ...(caller === undefined ? {} : { caller }),
         });
-        return found.hits[0]?.ask.from === undefined ? undefined : `${found.hits[0].ask.from}/${bare}`;
+        return found.hits[0]?.ask.from === undefined
+          ? ({ kind: 'missing' } as const)
+          : ({ kind: 'found', key: `${found.hits[0].ask.from}/${bare}` } as const);
       },
     });
     const ids = async (topic: string) =>
@@ -433,7 +437,7 @@ describe('one deadline carries every read, and what was read before is kept', ()
     const service = serviceOf(db, { latencyMs: 80, budgetMs: 60 });
     const answer = await service.search(query('gharial'));
     expect(answer.hits.some(hit => hit.kind === 'ask')).toBe(true);
-    expect(answer).toMatchObject({ partial: true, more: true });
+    expect(answer).toMatchObject({ partial: true });
   });
 
   test('an answer that was not late says neither', async () => {
@@ -560,7 +564,7 @@ describe('round 4: one matcher, the caller’s audience in the index, and one de
     });
     const answer = await serviceWithReach(db, slow, 150).search(query('r4deadlineprobe'), { ferret: 'sub' });
     expect(answer.hits.map(hit => hit.id)).toEqual(['F702']);
-    expect(answer).toMatchObject({ partial: true, more: true });
+    expect(answer).toMatchObject({ partial: true });
   });
 
   test('a Warden-origin lookup that takes 750 ms is bounded too: its asks read as notices, and the answer says partial', async () => {
@@ -575,3 +579,131 @@ describe('round 4: one matcher, the caller’s audience in the index, and one de
     expect(answer).toMatchObject({ partial: true });
   });
 });
+
+describe('round 5: honest paging, a resolver that cannot tell, and words as typed (both real stores)', () => {
+  const walk = async (service: WorkSearchService, q: string, rest: Record<string, unknown>) => {
+    const ids: string[] = [];
+    const pages: Awaited<ReturnType<WorkSearchService['search']>>[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await service.search(query(q, { ...rest, ...(cursor === undefined ? {} : { cursor }) }));
+      pages.push(page);
+      ids.push(...page.hits.map(hit => hit.id));
+      cursor = page.next;
+      expect(page.more === true).toBe(cursor !== undefined);
+    } while (cursor !== undefined && pages.length < 100);
+    return { ids, pages };
+  };
+
+  test('a cursor walk reaches the last of exactly 300 tasks (one store), with no more and no next on the last page', async () => {
+    const db = boardDb();
+    for (let n = 1; n <= 300; n += 1) put(db, boardTask({ id: `F${String(n)}`, title: 'Saffron schedule' }), n % 20);
+    const { ids, pages } = await walk(serviceOf(db), 'saffron', { kind: 'card', limit: 20 });
+    expect(new Set(ids).size).toBe(300);
+    expect(pages.every(page => page.total === 300)).toBe(true);
+    expect(pages.at(-1)).not.toHaveProperty('more');
+    expect(pages.at(-1)).not.toHaveProperty('truncated');
+  });
+
+  test('301 tasks: the window keeps 300, the answer says truncated, and the cursors still walk to the end', async () => {
+    const db = boardDb();
+    for (let n = 1; n <= 301; n += 1) put(db, boardTask({ id: `F${String(n)}`, title: 'Saffron schedule' }));
+    const { ids, pages } = await walk(serviceOf(db), 'saffron', { kind: 'card', limit: 20 });
+    expect(new Set(ids).size).toBe(300);
+    expect(pages.every(page => page.truncated === true && page.total === 300)).toBe(true);
+    expect(pages.at(-1)).not.toHaveProperty('next');
+  });
+
+  test('300 tasks and 300 asks (both stores): the walk reaches all 600', async () => {
+    await seed(rig, 300, () => ({ title: 'Saffron schedule' }));
+    const db = boardDb();
+    for (let n = 1; n <= 300; n += 1) put(db, boardTask({ id: `F${String(n)}`, title: 'Saffron schedule' }));
+    const { ids, pages } = await walk(serviceOf(db), 'saffron', { limit: 50 });
+    expect(new Set(ids).size).toBe(600);
+    expect(pages.every(page => page.total === 600)).toBe(true);
+    expect(pages.at(-1)).not.toHaveProperty('next');
+  });
+
+  const cherokeeAndGeorgian = [
+    ['Cherokee', 'ᎠᎡ'],
+    ['Georgian', 'ᲐᲑ'],
+  ] as const;
+  test.each(cherokeeAndGeorgian)('%s: a title is found by its own letters in both stores', async (_script, word) => {
+    const [ref] = await seed(rig, 1, () => ({ title: `${word} agenda`, why: 'plain' }));
+    const db = boardDb();
+    put(db, boardTask({ id: 'F7000', title: `${word} task` }));
+    const answer = await serviceOf(db).search(query(word));
+    expect(answer.hits.map(hit => hit.id).sort()).toEqual(['F7000', ref as string].sort());
+  });
+
+  describe('a bare topic whose lookup cannot tell', () => {
+    const topicWorld = async () => {
+      const [ref] = await seed(rig, 1, () => ({ title: 'Marigold topic', raisedBy: 'agent', from: 'lead' }));
+      const db = boardDb();
+      put(
+        db,
+        workTask(
+          { stage: 'spec', topic: { ferret: 'lead', id: ref as string } },
+          { id: 'F7100', title: 'Marigold schedule' },
+        ),
+      );
+      return { id: ref as string, db };
+    };
+    const production = (db: Database, search: (q: never, o?: never) => Promise<unknown>, budgetMs?: number) =>
+      buildSearch({
+        asks: { ...rig.service().view('plugin-a'), search } as never,
+        redaction: vaultLikeRedaction([SECRET]) as never,
+        sources: () => [boardSource(db)],
+        now: () => NOW_MS,
+        warn: () => undefined,
+        ...(budgetMs === undefined ? {} : { budgetMs }),
+      }).service;
+    const real = (q: never, o?: never) =>
+      new AskSearch({
+        store: rig.store(),
+        clock: { now: () => iso(0) },
+        redaction: vaultLikeRedaction([SECRET]),
+        reach: REACH as never,
+      }).search(q, o);
+
+    test('a healthy lookup finds the task; a genuinely missing topic is an empty answer that says nothing is partial', async () => {
+      const { id, db } = await topicWorld();
+      const service = production(db, real);
+      expect((await service.search(query('marigold', { topic: id }))).hits.map(hit => hit.id)).toContain('F7100');
+      const missing = await service.search(query('marigold', { topic: 'A99999' }));
+      expect(missing).toMatchObject({ hits: [], total: 0 });
+      expect(missing).not.toHaveProperty('partial');
+    });
+
+    test('a busy agenda, a lookup that never answers, and a slow lineage read all make the answer partial, never an empty one', async () => {
+      const { id, db } = await topicWorld();
+      const busy = await production(db, async () => ({ hits: [], more: true, partial: true })).search(
+        query('marigold', { topic: id }),
+      );
+      expect(busy).toMatchObject({ hits: [], total: 0, partial: true });
+      const hung = await production(db, () => new Promise(() => undefined), 100).search(
+        query('marigold', { topic: id }),
+      );
+      expect(hung).toMatchObject({ hits: [], total: 0, partial: true });
+      const slow = production(
+        db,
+        (q, o) =>
+          new AskSearch({
+            store: rig.store(),
+            clock: { now: () => iso(0) },
+            redaction: vaultLikeRedaction([SECRET]),
+            reach: reachOf(async () => await new Promise(resolve => setTimeout(() => resolve(true), 750))) as never,
+          }).search(q, o),
+        150,
+      );
+      expect(await slow.search(query('marigold', { topic: id }), { ferret: 'sub' })).toMatchObject({
+        hits: [],
+        partial: true,
+      });
+      const absent = production(db, undefined as never);
+      expect(await absent.search(query('marigold', { topic: id }))).toMatchObject({ partial: true });
+    });
+  });
+});
+
+const reachOf = (mayTouch: (caller: string, target: string) => Promise<boolean>) => ({ ...REACH, mayTouch });

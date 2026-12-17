@@ -502,12 +502,72 @@ describe('a source with its own index', () => {
     expect(last).not.toHaveProperty('more');
   });
 
-  test('names no next page past the last offset the API accepts', async () => {
-    const works = Array.from({ length: 60 }, (_, n) => taskWork({ id: `F${n + 1}`, title: `Relay ${n}` }));
-    const tasks = new IndexedSource('cards', 'card', works);
+  /** Every page of a search by following only the cursors it names, to the end. */
+  const walk = async (
+    service: ReturnType<typeof build>['service'],
+    limit: number,
+  ): Promise<{ readonly ids: string[]; readonly pages: Awaited<ReturnType<typeof service.search>>[] }> => {
+    const ids: string[] = [];
+    const pages: Awaited<ReturnType<typeof service.search>>[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await service.search(query('saffron', { limit, ...(cursor === undefined ? {} : { cursor }) }));
+      pages.push(page);
+      ids.push(...page.hits.map(hit => hit.id));
+      cursor = page.next;
+      expect(page.more === true).toBe(page.next !== undefined);
+    } while (cursor !== undefined && pages.length < 100);
+    return { ids, pages };
+  };
+  const many = (kind: 'card' | 'ask', count: number): RawWork[] =>
+    Array.from({ length: count }, (_, n) =>
+      kind === 'card'
+        ? taskWork({ id: `F${n + 1}`, title: 'Saffron schedule' })
+        : askWork({ id: `A${n + 1}`, title: 'Saffron schedule' }),
+    );
+
+  test('a cursor walk reaches every candidate of one store, past the offsets a caller may name, and ends with no more and no next', async () => {
+    const { service } = build([new IndexedSource('cards', 'card', many('card', 300))]);
+    const { ids, pages } = await walk(service, 20);
+    expect(new Set(ids).size).toBe(300);
+    expect(pages).toHaveLength(15);
+    expect(pages.every(page => page.total === 300)).toBe(true);
+    const last = pages.at(-1) as (typeof pages)[number];
+    expect(last).not.toHaveProperty('more');
+    expect(last).not.toHaveProperty('next');
+    expect(last).not.toHaveProperty('truncated');
+  });
+
+  test('a cursor walk reaches every candidate of both stores', async () => {
+    const { service } = build([
+      new IndexedSource('cards', 'card', many('card', 300)),
+      new IndexedSource('asks', 'ask', many('ask', 300)),
+    ]);
+    const { ids, pages } = await walk(service, 50);
+    expect(new Set(ids).size).toBe(600);
+    expect(pages.every(page => page.total === 600)).toBe(true);
+    expect(pages.at(-1)).not.toHaveProperty('next');
+  });
+
+  test('a full window says truncated, counts what the cursor reaches, and still walks to the end', async () => {
+    const tasks = new IndexedSource('cards', 'card', many('card', 300));
+    tasks.found = { works: tasks.found.works, more: true, partial: false };
     const { service } = build([tasks]);
-    expect((await service.search(query('relay', { limit: 50 }))).next).toBeDefined();
-    expect((await service.search(query('relay', { limit: 50, offset: 50 }))).hits).toHaveLength(10);
+    const { ids, pages } = await walk(service, 25);
+    expect(new Set(ids).size).toBe(300);
+    expect(pages.every(page => page.truncated === true && page.total === 300)).toBe(true);
+    expect(pages.at(-1)).not.toHaveProperty('more');
+    expect(pages.at(-1)).not.toHaveProperty('next');
+  });
+
+  test('never counts past what the cursors reach', async () => {
+    const stores = [1, 2, 3, 4].map(n => new IndexedSource(`s${n}`, 'card', many('card', 300)));
+    const { service } = build(stores);
+    const first = await service.search(query('saffron', { limit: 50 }));
+    expect(first).toMatchObject({ total: 1_000, more: true, truncated: true });
+    const { pages } = await walk(service, 50);
+    expect(pages.at(-1)).not.toHaveProperty('next');
+    expect(pages.at(-1)).not.toHaveProperty('more');
   });
 
   test('counts and says "more" from what survived the masking, never from what the index counted', async () => {
@@ -515,7 +575,11 @@ describe('a source with its own index', () => {
     const tasks = new IndexedSource('cards', 'card', works);
     tasks.found = { works, more: true, partial: false };
     const { service } = build([tasks]);
-    expect(await service.search(query('relay'))).toMatchObject({ total: 1, more: true });
+    const answer = await service.search(query('relay'));
+    expect(answer).toMatchObject({ total: 1, truncated: true });
+    // `more` is a page that exists: there is none after the one hit, so there is neither `more` nor `next`.
+    expect(answer).not.toHaveProperty('more');
+    expect(answer).not.toHaveProperty('next');
   });
 
   test('says partial, and keeps the other store’s hits, when a store ran out of its time or failed', async () => {
@@ -523,13 +587,16 @@ describe('a source with its own index', () => {
     tasks.found = { works: [], more: true, partial: true };
     const asks = new IndexedSource('asks', 'ask', [askWork({ id: 'A1', title: 'Relay question' })]);
     const { service } = build([tasks, asks]);
-    expect(await service.search(query('relay'))).toMatchObject({ partial: true, more: true, hits: [{ id: 'A1' }] });
+    const partial = await service.search(query('relay'));
+    expect(partial).toMatchObject({ partial: true, hits: [{ id: 'A1' }] });
+    expect(partial).not.toHaveProperty('more');
     tasks.found = { works: [], more: false, partial: false };
     tasks.searchFails = true;
     const { service: failing, warnings } = build([tasks, asks]);
     const answer = await failing.search(query('relay'));
     expect(answer.hits.map(hit => hit.id)).toEqual(['A1']);
-    expect(answer).toMatchObject({ more: true, partial: true });
+    expect(answer).toMatchObject({ partial: true });
+    expect(answer).not.toHaveProperty('more');
     expect(warnings.filter(line => line.includes('cards'))).toHaveLength(1);
   });
 
@@ -609,7 +676,7 @@ describe('a source with its own index', () => {
     const { service } = buildWith([tasks], {
       resolveTopic: async (id, caller) => {
         resolved.push([id, caller]);
-        return id === 'A12' ? 'lead/A12' : undefined;
+        return id === 'A12' ? { kind: 'found', key: 'lead/A12' } : { kind: 'missing' };
       },
     });
     await service.search(query('relay', { topic: '^A12' }), { ferret: 'sub' });
@@ -622,7 +689,7 @@ describe('a source with its own index', () => {
 
   test('answers nothing, asking no store, for a bare topic nothing names or that cannot be resolved', async () => {
     const tasks = new IndexedSource('cards', 'card', [taskWork({ id: 'F1', title: 'Relay' })]);
-    const none = buildWith([tasks], { resolveTopic: async () => undefined });
+    const none = buildWith([tasks], { resolveTopic: async () => ({ kind: 'missing' }) });
     expect(await none.service.search(query('relay', { topic: 'A99' }))).toMatchObject({ hits: [], total: 0 });
     const missing = buildWith([tasks]);
     expect(await missing.service.search(query('relay', { topic: 'A99' }))).toMatchObject({ hits: [], total: 0 });
@@ -632,10 +699,14 @@ describe('a source with its own index', () => {
   test('says partial when the topic cannot be resolved in time, or the resolver throws', async () => {
     const tasks = new IndexedSource('cards', 'card');
     const slow = buildWith([tasks], { budgetMs: 5, resolveTopic: () => new Promise(() => undefined) });
+    const late = buildWith([tasks], { resolveTopic: async () => ({ kind: 'late' }) });
+    // A lookup that could not tell (busy, timed out) says so: never the definitive empty a missing topic gives.
+    const lateAnswer = await late.service.search(query('relay', { topic: 'A12' }));
+    expect(lateAnswer).toMatchObject({ hits: [], total: 0, partial: true });
+    expect(lateAnswer).not.toHaveProperty('more');
     expect(await slow.service.search(query('relay', { topic: 'A12' }))).toMatchObject({
       hits: [],
       partial: true,
-      more: true,
     });
     const broken = buildWith([tasks], {
       resolveTopic: async () => {

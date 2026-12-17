@@ -76,8 +76,14 @@ very write that changes a task, an agenda item or one of its tabs, and a search 
 | Board (`board.sqlite`) | `tasks_fts` | id, title, summary, ask **and clarifications** / premise / context / brief / how-to-test / progress, the newest 20 notes. Archived tasks are not indexed.                                         |
 | Asks (`asks.sqlite`)   | `asks_fts`  | id, title, why / recommendation / how-to-resolve / context, and the first 8 tabs (each cut at 2,000 characters), AND, in a column of its own, the notice a ferret reads in place of a Warden ask. |
 
-Both are **appended schema statements** (the backfill of a file that already holds rows is the appended tail's idempotent rebuild,
-`ASK_INDEX_REBUILD` / `TASK_INDEX_REBUILD`: delete every index row, insert them again), so there is no format step. Every column is cut, so one huge item cannot make the index or a candidate read huge.
+Both are **appended schema statements**, so there is no format step. Every column is cut, so one huge item cannot make the index or a candidate read huge.
+The Asks tail fills a file that already holds asks (`ASK_INDEX_REBUILD`, ids are integers). **The Board's tail reads no task**: it creates
+the table and the triggers, so a file whose old tasks are odd or damaged still OPENS. A file that already holds tasks is filled by the
+first search (`TASK_INDEX_REBUILD`, one transaction, marked in `tasks_fts_state`); that fill reads every shape of body as stored (a
+clarification may be a bare string, an object or anything else: a string is indexed as it stands, an object by its `text`, the rest
+is skipped; a body that is not JSON is not indexed). A fill that fails makes search unavailable (an error the answer reports as `partial`)
+and the board still works. Board rows are keyed by the real rowid of `tasks_fts_ids` (`tasks` is WITHOUT ROWID: it has none), one number
+per task id, so no two ids ever share a row and every trigger deletes exactly the row of its own task.
 
 - **Kinds and state.** `kind` is `task` or `ask` (the older kind names still work). `state` is `open`, `closed`
   (closed, dropped, addressed) or `all`; `open=true` is the older spelling of `state=open`. `project`, `topic`, `all` (the 30-day
@@ -85,9 +91,10 @@ Both are **appended schema statements** (the backfill of a file that already hol
   `agenda` kind arrive with the topic page (E7a, then E22b): today a topic is only a FILTER.
   `fy search <words> [--kind] [--state] [--topic] [--open] [--cursor]`.
 - **One matcher: the index.** The full-text index decides what matches; nothing re-matches text. The query hands the index each
-  word as the START of a word (`"alert"*`, a plural `s` folded off the query), **and SQLite's own tokenizer reads that word exactly as
-  it read the stored text** (`unicode61 remove_diacritics 2`): no accent folding, script recomposing or word splitting happens on
-  the query side, so the two cannot disagree (a Hangul syllable, a decomposed accent). Every word is a prefix, the first as well as the
+  word AS TYPED as the START of a word (`"alert"*`; a plural `s` is folded off an ASCII word only), **and SQLite's own tokenizer reads
+  that word exactly as it read the stored text** (`unicode61 remove_diacritics 2`): no lower-casing, accent folding, script recomposing
+  or word splitting happens on the query side, so the two cannot disagree (a Hangul syllable, a decomposed accent, Cherokee or Georgian
+  letters, whose case JavaScript folds differently from SQLite). Ranking is SQLite's own rank, nothing else. Every word is a prefix, the first as well as the
   last: `art relay` finds "artifact relay". The service only RANKS what the index returned (BM25, then open and recent, then the
   newest id) and builds snippets for the final page. The one thing it judges is the secret guard, below.
 - **Who may read it is asked of the index.** The Asks half indexes each ask for two audiences, at write time. The owner and a device
@@ -108,10 +115,13 @@ Both are **appended schema statements** (the backfill of a file that already hol
   summary above body above notes), then the newest id. The service masks them and ranks them in ONE order (the index's rank read
   against that store's own best, then open and recent, then the key); a page is a slice of that order, so pages are disjoint and
   complete. An answer names the next page as `next`, a cursor only the search that made it accepts (another search's is a
-  400); `offset` (at most 250) is still taken. The window holds 300 per store, so the last reachable page ends there.
+  400); `offset` (at most 250) is still taken. **Cursors reach every candidate of every store** (300 per store, 600 for two): `total`
+  counts exactly what the cursors can reach, and `more` and `next` are the same fact (another page exists and can be asked for), never
+  one without the other. When a store's window was full (more matched than 300) the answer says `truncated: true`: the pages end at the
+  window, so narrow the query.
 - **Counted from what the reader may read.** `total`, `more` and `next` come from the authorized, masked matches, never from the
   index's own count: a word the vault removed answers exactly like a word nobody wrote, hits, count, `more` and `olderHidden` alike.
-  When the window was full, `more` says so only if something survived the masking.
+  `truncated` says so only if something survived the masking.
 - **An id names its item whatever its age.** `F291`, `&F291`, `A3`, `^A3` are asked of the store that holds that kind of work by
   its id (a point read, with no closed window and no word match), and are still subject to the filters.
 - **One timestamp.** A task's and an ask's `updatedAt` is the one instant the window is applied to and the answer names (for an
@@ -119,12 +129,13 @@ Both are **appended schema statements** (the backfill of a file that already hol
   the window left out, each judged like any other hit.
 - **A topic is the board's own key.** `lead/A12` (`<ferret>/<ask id>`) is kept whole to the stores: the board seeks it with an equality on
   `tasks_topic` and walks the tree under it; Asks matches the item itself on that ferret's board. A bare `A12` / `^A12` is resolved
-  against the asks store AS THE CALLER MAY READ IT; an item nobody visible names finds nothing.
+  against the asks store AS THE CALLER MAY READ IT; an item nobody visible names finds nothing. A lookup that could not tell (the agenda
+  busy, late or failed, the lineage read late) is never "nothing": the answer is `partial`.
 - **Bounded, under ONE deadline.** A search has one 400 ms budget; every read of every store (the lineage and Warden lookups, the
   candidate ids, the id lookup, the candidate rows and texts, the topic's resolution) is handed what is LEFT of it. The two lookups
   that end on lineage reads nobody can bound each get a quarter of what is left, so one that hangs costs that and no more: a board
   not judged in time is not read, a raiser not placed in time is the Warden's, and the answer is `partial`. A read that answers late or finds the worker busy
-  keeps what the earlier reads gave and the answer says `partial` (and `more`); the CLI and the agent tool print it, and an empty
+  keeps what the earlier reads gave and the answer says `partial`; the CLI and the agent tool print it, and an empty
   partial answer reads "not found yet", never "nothing there". A candidate read that comes back too large for the worker's page is
   halved until it fits. A statement already inside SQLite cannot be stopped (the worker's declared gap), so the window, not the clock,
   is what keeps one query small.

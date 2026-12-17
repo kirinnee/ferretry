@@ -2,7 +2,7 @@ import type { Redaction } from '@ferretry/kernel/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { asksSource } from './adapters/asks-source.ts';
 import { type RedactionGeneration, unchangingGeneration, workRedaction } from './adapters/redaction.ts';
-import type { WorkSource } from './lib/service.ts';
+import type { TopicResolution, WorkSource } from './lib/service.ts';
 import { WorkSearchService } from './lib/service.ts';
 import { relatedRoute, searchRoute, searchWorkTool } from './routes.ts';
 
@@ -38,13 +38,16 @@ export function buildSearch(needs: SearchNeeds) {
     warn: needs.warn,
     ...(needs.budgetMs === undefined ? {} : { budgetMs: needs.budgetMs }),
     // Both read an ask through Asks' own search, so the caller's visibility and projection decide what they may learn.
-    resolveTopic: async (id, caller, deadline) => {
+    resolveTopic: async (id, caller, deadline): Promise<TopicResolution> => {
       const found = await needs.asks.search?.(
         { q: id, named: id, state: 'all', limit: 1, ...(caller === undefined ? {} : { caller }) },
         { deadline },
       );
-      const ask = found?.hits.find(hit => hit.ask.id === id)?.ask;
-      return ask?.from === undefined ? undefined : `${ask.from}/${id}`;
+      // An agenda that could not answer (busy, late, no search at all) has not said the item is missing: the search is partial.
+      if (found === undefined) return { kind: 'late' };
+      const ask = found.hits.find(hit => hit.ask.id === id)?.ask;
+      if (ask?.from !== undefined) return { kind: 'found', key: `${ask.from}/${id}` };
+      return found.partial ? { kind: 'late' } : { kind: 'missing' };
     },
     readsAskWhole: async (id, title, ferret) => {
       const found = await needs.asks.search?.({ q: id, named: id, state: 'all', limit: 1, caller: ferret });

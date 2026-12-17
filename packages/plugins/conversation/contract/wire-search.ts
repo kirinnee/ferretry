@@ -8,7 +8,13 @@ export const MAX_WORK_SEARCH_QUERY_LENGTH = 200;
 export const MAX_WORK_SEARCH_LIMIT = 50;
 export const DEFAULT_WORK_SEARCH_LIMIT = 20;
 export const WORK_SEARCH_CLOSED_WINDOW_DAYS = 30;
+/** The furthest offset a caller may NAME (`offset`). A cursor is not bound by it: it reaches every candidate, see {@link MAX_WORK_SEARCH_REACH}. */
 export const MAX_WORK_SEARCH_OFFSET = 250;
+/**
+ * How many hits one search can ever reach by following its cursors: every store's candidate window together (two stores of 300
+ * today). `total` never counts past it, so a page that says there is more always names the next. A cursor offset is below it.
+ */
+export const MAX_WORK_SEARCH_REACH = 1_000;
 export const MAX_WORK_RELATED_TEXT_LENGTH = 4000;
 export const MAX_WORK_RELATED_HITS = 5;
 
@@ -132,7 +138,7 @@ export const WorkSearchQuerySchema = z
     if (given !== undefined) return refuse('give an offset or a cursor, not both', 'cursor');
     const found = CURSOR.exec(cursor);
     const at = Number(found?.[1]);
-    if (found === null || at > MAX_WORK_SEARCH_OFFSET)
+    if (found === null || at >= MAX_WORK_SEARCH_REACH)
       return refuse('that cursor is not one this daemon made', 'cursor');
     if (found[2] !== digest(signatureOf(query))) return refuse('that cursor belongs to another search', 'cursor');
     return { ...query, offset: at };
@@ -164,8 +170,10 @@ export const WorkSearchResponseSchema = z.strictObject({
   total: NonNegativeInteger,
   indexed: z.strictObject({ cards: NonNegativeInteger, asks: NonNegativeInteger }),
   olderHidden: NonNegativeInteger.optional(),
-  /** There is more than this answer holds: another page, or a search that ran out of its time and answered what it had. */
+  /** Another page exists for this search, and `next` names it: `more` and `next` are present together or not at all. */
   more: z.boolean().optional(),
+  /** The search looked at the best candidates of each store and more matched than that window holds: the pages end early, so narrow the query. */
+  truncated: z.boolean().optional(),
   /** A store ran out of the search's time (or was busy): the answer holds what was read before, and the rest was not judged. */
   partial: z.boolean().optional(),
   /** The page after this one, for the same search (`cursor`): present only while another page exists and may be asked for. */

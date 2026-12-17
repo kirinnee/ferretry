@@ -21,7 +21,7 @@
 import { type Deadline, deadlineIn, holdsTerms, raceDeadline, searchTerms } from '@ferretry/std';
 import {
   MAX_WORK_RELATED_HITS,
-  MAX_WORK_SEARCH_OFFSET,
+  MAX_WORK_SEARCH_REACH,
   workSearchCursor,
   type WorkRelatedRequest,
   type WorkRelatedResponse,
@@ -76,6 +76,15 @@ const chunksOf = <T>(items: readonly T[], size: number): T[][] => {
 
 export type { WorkSource };
 
+/**
+ * What resolving a bare topic (`A12`) came to: the qualified key, no such item (a definite answer: nothing is filtered in), or a
+ * resolver that could not tell in time (busy, late, failed): the answer is then `partial`, never an empty one.
+ */
+export type TopicResolution =
+  | { readonly kind: 'found'; readonly key: string }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'late' };
+
 /** The secret redactor, as indexing needs it: a scrub for one batch, and a name for the current values. */
 export interface WorkRedaction {
   batch<T>(work: (scrub: ScrubText) => Promise<T>): Promise<T>;
@@ -102,7 +111,7 @@ export interface WorkSearchDependencies {
    */
   /** Whether this ferret reads the ask whole (its title as stored): a related check offers a ferret no other ask. Absent: no ask is offered to a ferret. */
   readonly readsAskWhole?: (id: string, title: string, ferret: string) => Promise<boolean>;
-  readonly resolveTopic?: (id: string, caller: string | undefined, deadline: Deadline) => Promise<string | undefined>;
+  readonly resolveTopic?: (id: string, caller: string | undefined, deadline: Deadline) => Promise<TopicResolution>;
   /** Every source of work; a function is asked again on each use (the sources other plugins contribute). */
   readonly sources: readonly WorkSource[] | (() => readonly WorkSource[]);
   readonly redaction: WorkRedaction;
@@ -194,17 +203,21 @@ export class WorkSearchService {
       };
     });
     const partial = [...answers, ...older].some(answer => answer.partial) || topic.kind === 'late';
-    // A window that was full says "more" only when something survived the masking, so a redacted word reads like an absent one.
-    const windowFull = answers.some(answer => answer.more) && found.total > 0;
+    // `total` counts what the cursor can reach (every candidate of every store, at most MAX_WORK_SEARCH_REACH), so `more` and `next`
+    // are the same fact: another page exists, and it can be asked for. A window that was full (or a reach that was cut) says
+    // `truncated` instead, and only when something survived the masking, so a redacted word reads like an absent one.
+    const total = Math.min(found.total, MAX_WORK_SEARCH_REACH);
+    const truncated = (answers.some(answer => answer.more) && found.total > 0) || found.total > total;
     const end = query.offset + query.limit;
-    const more = found.total > end || windowFull || partial;
-    const next = found.total > end && end <= MAX_WORK_SEARCH_OFFSET ? workSearchCursor(query, end) : undefined;
+    const more = total > end;
+    const next = more ? workSearchCursor(query, end) : undefined;
     return {
       hits: [...found.hits],
-      total: found.total,
+      total,
       indexed: this.index.size,
       ...(query.all === undefined ? {} : { olderHidden: found.olderHidden + hidden }),
       ...(more ? { more } : {}),
+      ...(truncated ? { truncated } : {}),
       ...(partial ? { partial } : {}),
       ...(next === undefined ? {} : { next }),
     };
@@ -222,15 +235,13 @@ export class WorkSearchService {
     if (query.topic.includes('/')) return { kind: 'key', key: query.topic };
     const { resolveTopic } = this.ports;
     if (resolveTopic === undefined) return { kind: 'none' };
-    const LATE = Symbol('late');
     try {
-      const found = await raceDeadline<string | undefined | typeof LATE>(
-        resolveTopic(query.topic, caller.ferret, deadline),
-        deadline,
-        LATE,
-      );
-      if (found === LATE) return { kind: 'late' };
-      return found === undefined ? { kind: 'none' } : { kind: 'key', key: found };
+      const found = await raceDeadline<TopicResolution>(resolveTopic(query.topic, caller.ferret, deadline), deadline, {
+        kind: 'late',
+      });
+      return found.kind === 'found'
+        ? { kind: 'key', key: found.key }
+        : { kind: found.kind === 'late' ? 'late' : 'none' };
     } catch (error) {
       this.ports.warn(`work search could not resolve topic ${query.topic}: ${message(error)}`);
       return { kind: 'late' };

@@ -66,6 +66,7 @@ describe('the reading verbs', () => {
           },
         ],
         total: 5,
+        truncated: true,
         indexed: { cards: 4, asks: 1 },
         olderHidden: 2,
       },
@@ -74,7 +75,10 @@ describe('the reading verbs', () => {
     const text = out.join('');
     expect(text).toContain('&F303  card  In progress  Search backend');
     expect(text).toContain('^A3    ask   open         Pick one — which backend');
-    expect(text).toContain('Showing 1-2 of 5+; narrow it with --kind, --open, --topic or --project.');
+    expect(text).toContain(
+      'More matched than the search looked at (5 reachable); narrow it with --kind, --open, --topic or --project.',
+    );
+    expect(text).not.toContain('next page');
     expect(text).toContain('2 older closed items hidden');
   });
 
