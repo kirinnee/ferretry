@@ -187,14 +187,14 @@ describe('the Codex harness', () => {
       specOf({
         parts: [
           { kind: 'instruction', id: 'i', text: 'be brief' },
-          { kind: 'mcp', name: 'ferretry', config: { command: 'fy', args: ['mcp'] } },
+          { kind: 'mcp', name: 'docs', config: { command: 'fy', args: ['mcp'] } },
         ],
       }),
     );
     should(plan.files).eql([`${HOME}/AGENTS.md`, `${HOME}/config.toml`]);
     should(written.get(`${HOME}/AGENTS.md`)).equal('be brief\n');
     should(written.get(`${HOME}/config.toml`)).equal(
-      'check_for_update_on_startup = false\n\n[mcp_servers.ferretry]\ncommand = "fy"\nargs = ["mcp"]\n',
+      'check_for_update_on_startup = false\n\n[mcp_servers.docs]\ncommand = "fy"\nargs = ["mcp"]\n',
     );
   });
 
