@@ -503,6 +503,8 @@ export const RuntimeModelChoiceSchema = z.strictObject({
   tier: z.enum(['best', 'balanced', 'fast']).optional(),
   /** The context window, in tokens. */
   context: z.number().int().positive().optional(),
+  /** `context` is the owner's own number (`ownContext`): it beats a harness's report. */
+  contextOwn: z.literal(true).optional(),
   /** Whether it reasons at all; `efforts` lists the levels it takes, empty when it cannot be adjusted. */
   reasoning: z.boolean().optional(),
   efforts: z.array(NonEmptyStringSchema).readonly(),

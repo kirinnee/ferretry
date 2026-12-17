@@ -1470,6 +1470,8 @@ export const CatalogModelSchema = z.strictObject({
     .regex(/^\[[a-z0-9]{1,8}\]$/u)
     .optional(),
   context: z.number().int().positive().max(100_000_000).optional(),
+  /** The OWNER's own number for this model (a machine's `config/models/<id>.yaml`): it beats the list and a harness's report. */
+  ownContext: z.number().int().positive().max(100_000_000).optional(),
   reasoning: z.boolean().optional(),
   efforts: z.array(EffortSchema).default([]),
   defaultEffort: EffortSchema.optional(),
