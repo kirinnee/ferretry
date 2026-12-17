@@ -61,7 +61,8 @@ as two redraws 0.09 s apart, so treat a pane reply as one burst. While a turn ru
 cancel`; idle shows an empty `>` box and `? for shortcuts`. A new folder first asks `Do you trust the contents of this project?`
 (`> Yes, I trust this folder`). ACP (`agy acp`, v1 over stdio): `initialize` 0.2 s, `session/new` 1.1 s, first
 `agent_message_chunk` 2.3 s after `session/prompt`, answered 2.4 s; `ok` came as 1 chunk, the 12-line count as 2 chunks (the
-prompt answer then follows within ~0.05 s). So ACP streams, but in few large pieces. One sample each: not a benchmark.
+prompt answer then follows within ~0.05 s); a 15-line reply came as 10 chunks about 0.12 s apart, mid-sentence, after 5.4 s of thinking
+(6.6 s in all). So ACP streams in many small pieces as agy writes; a short reply is just one or two. One sample each: not a benchmark.
 
 **Where the sign-in lands.** agy keeps its tokens in the OS keyring and falls back to a FILE under `$HOME` when there is none
 (measured: `org.freedesktop.secrets was not provided by any .service files` on a headless box). The flow runs agy with
