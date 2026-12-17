@@ -137,6 +137,8 @@ export interface WardenAutoMovePorts {
   settled?(): Promise<void>;
   /** The owner was asked to approve moving `sessionId`: drop it from that list, since it now waits on them. Total. */
   proposed?(sessionId: string): Promise<void>;
+  /** `sessionId` was moved by itself (between two allowed logins): close any approval to move it that is still open. Total. */
+  movedByItself?(sessionId: string): Promise<void>;
 }
 
 export interface WardenAutoMoveInput {
@@ -758,7 +760,10 @@ export class WardenAutoMoveService {
     // Every target is another login (never the one that ran out). Between two logins the owner marked allowed the Warden
     // moves it by itself, under the same checks an approved move makes; any other pair is the owner's to approve, so nothing
     // is stopped or moved now (its jobs are dealt with when they approve).
-    const allowed = allowedMove(facts, subject.agent, target);
+    // A ferret the owner was already asked about, and who said no (or has not answered), stays as they left it: the
+    // marks never turn an open or rejected proposal into a move behind their back.
+    const allowed =
+      held?.endsWith(`|${subject.agent}|proposed`) === true ? undefined : allowedMove(facts, subject.agent, target);
     if (allowed === undefined) return await this.propose(subject, target, memory, nowMs, because, wave);
     const result = await this.carryOut(subject, config, memory, nowMs, target, because, allowed);
     if (!result.moved) return result;
@@ -918,6 +923,9 @@ export class WardenAutoMoveService {
     const late = await this.holdNow(subject.id);
     if (late !== undefined)
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
+    // And the marks too: an owner who took one away meanwhile wins, and the move is proposed to them instead.
+    if (allowed !== undefined && allowedMove(await this.ports.facts(), subject.agent, target) === undefined)
+      return await this.propose(subject, target, memory, nowMs, because);
 
     const note = moveNote(subject.agent, target.wrapper, because, stopped);
     const base = {
@@ -961,6 +969,7 @@ export class WardenAutoMoveService {
       trigger: subject.trigger,
       ...logins,
     });
+    if (allowed !== undefined) await this.ports.movedByItself?.(subject.id).catch(() => undefined);
     return { memory: recordMove(memory, subject.id, nowMs), action: { ...base, outcome: 'done', detail }, moved: true };
   }
 

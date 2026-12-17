@@ -172,6 +172,59 @@ export function DisableControl({
 }
 
 /**
+ * The one switch of a login page (the card's "on for new starts" and "Allow automatic moves"): a 44 px target, the track and
+ * knob drawn from theme tokens, and the state in words beside it, because a switch with no word is a bare shape.
+ */
+function Switch({
+  on,
+  label,
+  labelledBy,
+  disabled,
+  title,
+  onClick,
+}: {
+  readonly on: boolean;
+  /** The switch's own name; or `labelledBy`, the id of the text that names it. */
+  readonly label?: string;
+  readonly labelledBy?: string;
+  readonly disabled: boolean;
+  readonly title: string | undefined;
+  readonly onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      aria-labelledby={labelledBy}
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+      className="-my-3 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control px-1 disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'relative h-5 w-9 shrink-0 rounded-full border transition-colors',
+          on ? 'border-accent bg-accent' : 'border-border-strong bg-surface-2',
+        )}
+      >
+        <span
+          className={cn(
+            'absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full transition-transform',
+            on ? 'translate-x-[18px] bg-accent-fg' : 'translate-x-[2px] bg-muted',
+          )}
+        />
+      </span>
+      <span className="ml-2 min-w-[1.75rem] text-left text-meta font-semibold text-fg" data-switch-word="">
+        {on ? 'On' : 'Off'}
+      </span>
+    </button>
+  );
+}
+
+/**
  * "Allow automatic moves" (the Warden's owner mark): when BOTH the login a ferret is on and the login it would go to carry
  * it, the Warden moves the ferret by itself; any other pair is asked of the owner first. Turning it on loosens what the
  * Warden may do, so the daemon applies it only for the owner (a passkey step-up off the machine) and holds anyone else's
@@ -192,34 +245,13 @@ export function AutoMoveControl({ login, changes, reload }: Omit<PanelProps, 'ma
         <span id={labelId} className="text-ui font-semibold text-fg">
           Allow automatic moves
         </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={on}
-          aria-labelledby={labelId}
+        <Switch
+          on={on}
+          labelledBy={labelId}
           disabled={changes.busy || refusal !== null}
           title={refusal ?? undefined}
           onClick={() => void toggle()}
-          className="-my-3 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control px-1 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <span
-            aria-hidden="true"
-            className={cn(
-              'relative h-5 w-9 shrink-0 rounded-full border transition-colors',
-              on ? 'border-accent bg-accent' : 'border-border-strong bg-surface-2',
-            )}
-          >
-            <span
-              className={cn(
-                'absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full transition-transform',
-                on ? 'translate-x-[18px] bg-accent-fg' : 'translate-x-[2px] bg-muted',
-              )}
-            />
-          </span>
-          <span className="ml-2 min-w-[1.75rem] text-left text-meta font-semibold text-fg" data-switch-word="">
-            {on ? 'On' : 'Off'}
-          </span>
-        </button>
+        />
       </div>
       <span className="text-meta leading-base text-muted">
         When this login and the one a ferret would move to both allow it, the Warden moves the ferret by itself.
@@ -430,35 +462,13 @@ export function CardSwitch({
       data-login-switch={login.id}
       data-login-switch-state={off ? 'off' : 'on'}
     >
-      <button
-        type="button"
-        role="switch"
-        aria-checked={!off}
-        aria-label={`${loginName(login)}: ${off ? 'off' : 'on'} for new starts`}
+      <Switch
+        on={!off}
+        label={`${loginName(login)}: ${off ? 'off' : 'on'} for new starts`}
         disabled={changes.busy || blocked || refusal !== null}
         title={refusal ?? undefined}
         onClick={() => void toggle()}
-        className="-my-3 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control px-1 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        <span
-          aria-hidden="true"
-          className={cn(
-            'relative h-5 w-9 shrink-0 rounded-full border transition-colors',
-            off ? 'border-border-strong bg-surface-2' : 'border-accent bg-accent',
-          )}
-        >
-          <span
-            className={cn(
-              'absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full transition-transform',
-              off ? 'translate-x-[2px] bg-muted' : 'translate-x-[18px] bg-accent-fg',
-            )}
-          />
-        </span>
-        {/* The state in words beside the track: a switch with no word is a bare shape. */}
-        <span className="ml-2 min-w-[1.75rem] text-left text-meta font-semibold text-fg" data-switch-word="">
-          {off ? 'Off' : 'On'}
-        </span>
-      </button>
+      />
     </span>
   );
 }

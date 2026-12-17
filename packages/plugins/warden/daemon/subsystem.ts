@@ -368,6 +368,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     failed: async (sessionId, detail, quiet) => await autoMoveFailures.note(sessionId, detail, quiet),
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
+    movedByItself: async sessionId => await agenda.withdrawMoveProposals(sessionId),
     facts: async () => await facts.facts(),
     // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
     // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to move.

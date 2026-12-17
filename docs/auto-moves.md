@@ -45,6 +45,13 @@ background job the Warden may not stop, the hourly cap (`maxMovesPerHour`), a lo
 stays where it is, the reason is recorded under Recent actions, and **no proposal is raised** for it (the owner already said
 the Warden may move it; what is in the way is not a question for them).
 
+**The owner's unmark wins, right up to the move.** The marks are read again immediately before the move, after the facts and
+jobs reads and after any jobs were stopped: a mark taken away meanwhile turns the move into a proposal.
+
+**The owner's No (or a not-yet answer) wins too.** A ferret the owner was already asked about (the approval is open, or was
+rejected) keeps being proposed to and is never moved by itself, even once both logins are marked. When a ferret is moved by
+itself for another reason, any approval still open on it is closed.
+
 An investigation's verdict that names a login (`MOVE`) is not a trigger and stays a proposal.
 
 ## Where it is recorded

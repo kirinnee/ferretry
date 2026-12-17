@@ -21,7 +21,7 @@ import type {
 import type { AgendaSource } from './lib/protocol.ts';
 import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from './lib/machine-notices.ts';
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
-import { type MoveProposal, type MoveProposalWords, proposalKey } from './lib/move-proposal.ts';
+import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
 
 const ONE_LINE = /[\r\n]+/gu;
 
@@ -244,6 +244,17 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       },
       { requestId: requestIdOf('raise', key), raiseKey: RaiseKeySchema.parse(key) },
     );
+  }
+
+  /**
+   * Closes the move approvals still open on this ferret: it moved by itself, so "Move it to X?" has no answer left to give.
+   * Total: an ask that will not close stays open, and the answer then refuses a move that is no longer wanted.
+   */
+  async withdrawMoveProposals(sessionId: string): Promise<void> {
+    for (const ask of await this.openOn(sessionId)) {
+      const key = (await this.asks.show(ask.id))?.raiseKey;
+      if (proposalOfKey(key)?.sessionId === sessionId) await this.close([ask]);
+    }
   }
 
   /** A plain notice on one ferret's board that no flag stands behind (the auto-revive breaker's). */

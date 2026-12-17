@@ -86,6 +86,8 @@ function subject(
     readonly agentOfThrowsFrom?: number;
     /** From this call of `agentOf` on (1-based), the ferret reads as already on another login. */
     readonly agentOfMovedFrom?: number;
+    /** What closing the open approvals of a ferret that moved by itself does (default: nothing). */
+    readonly movedByItself?: (sessionId: string) => Promise<void> | void;
   } = {},
 ) {
   let agentReads = 0;
@@ -144,6 +146,7 @@ function subject(
     },
     journal: { record: type => void recorded.journal.push(type) },
     failed: async (sessionId, detail) => void options.failed?.(sessionId, detail),
+    movedByItself: async sessionId => await options.movedByItself?.(sessionId),
   });
   const ledger = (): AutoMoveMemory => (recorded.ledger ?? EMPTY_AUTO_MOVE_MEMORY) as AutoMoveMemory;
   const sweep = async (
@@ -1428,6 +1431,79 @@ describe('WardenAutoMoveService.run between logins the owner allowed', () => {
     should(result.actions.map(action => action.outcome)).deepEqual(['failed']);
     should(result.actions[0]?.detail).containEql('the move did not take: the pane is not at a prompt');
     should(again.actions).deepEqual([]);
+  });
+
+  it('should PROPOSE instead of moving when the owner takes a mark away while the ferret’s jobs are being stopped', async () => {
+    // Arrange: both logins are marked when the sweep reads the facts, and one of them is not by the time it would move.
+    let reads = 0;
+    const { recorded, sweep } = subject({
+      facts: async () => marks('claude-a-login', ...(++reads === 1 ? ['claude-b-login'] : [])),
+    });
+
+    // Act
+    const result = await sweep();
+
+    // Assert
+    should(reads).equal(2);
+    should(recorded.moves).deepEqual([]);
+    should(recorded.proposed.map(proposal => [proposal.from, proposal.to])).deepEqual([
+      ['claude-a-wrapper', 'claude-b-wrapper'],
+    ]);
+    should(result.actions[0]?.detail).startWith('Proposed moving it from claude-a-wrapper to claude-b-wrapper');
+  });
+
+  it('should keep PROPOSING, and never move it, once the owner was asked, even when both logins are marked later', async () => {
+    // Arrange: first asked while the logins are unmarked, then both are marked.
+    let allowed = false;
+    const { recorded, sweep } = subject({
+      facts: async () => (allowed ? marks('claude-a-login', 'claude-b-login') : marks()),
+    });
+    await sweep();
+    allowed = true;
+
+    // Act: the approval is open or was rejected (the same hold): the sweeps after it change nothing.
+    const again = await sweep(NOW + MINUTE);
+    const third = await sweep(NOW + 2 * MINUTE);
+
+    // Assert
+    should(recorded.moves).deepEqual([]);
+    should(recorded.proposed).have.length(1);
+    should(again.actions).deepEqual([]);
+    should(third.actions).deepEqual([]);
+  });
+
+  it('should close the ferret’s open approvals once it was moved by itself, and not when it was only proposed', async () => {
+    // Arrange
+    const closed: string[] = [];
+    const { sweep } = subject({
+      facts: async () => marks('claude-a-login', 'claude-b-login'),
+      movedByItself: sessionId => void closed.push(sessionId),
+    });
+    const proposing = subject({ facts: async () => marks(), movedByItself: id => void closed.push(`wrong:${id}`) });
+
+    // Act
+    await sweep();
+    await proposing.sweep();
+
+    // Assert
+    should(closed).deepEqual(['s1']);
+  });
+
+  it('should still have moved the ferret when closing its approvals fails', async () => {
+    // Arrange
+    const { recorded, sweep } = subject({
+      facts: async () => marks('claude-a-login', 'claude-b-login'),
+      movedByItself: () => {
+        throw new Error('asks are down');
+      },
+    });
+
+    // Act
+    const result = await sweep();
+
+    // Assert
+    should(recorded.moves).have.length(1);
+    should(result.actions[0]?.outcome).equal('done');
   });
 
   it('should leave the ferret where it is, and propose nothing, when the hourly cap is reached', async () => {
