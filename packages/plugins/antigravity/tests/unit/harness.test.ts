@@ -19,13 +19,44 @@ import {
   emptyChildEnvironment,
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
+import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
 import daemon from '../../daemon/index.ts';
 import { antigravityHarness } from '../../daemon/harness.ts';
 import manifest from '../../manifest.ts';
 import { ANTIGRAVITY_CONFIG } from '../../contract/index.ts';
 import { isolatedEnvironment } from '../../daemon/lib/environment.ts';
 import { ANTIGRAVITY_MEMBER, ANTIGRAVITY_VERSION } from '../../daemon/lib/release.ts';
-import { antigravityScreen } from '../../daemon/lib/screen.ts';
+
+const SESSION = 'c0ffee00-0000-4000-8000-000000000001';
+const at = (second: number) => `2026-12-17T09:00:${String(second).padStart(2, '0')}.000Z`;
+const RECORDS: readonly AcpRecord[] = [
+  { v: 1, at: at(1), kind: 'user', text: 'say ok' },
+  { v: 1, at: at(2), kind: 'tool', id: 't1', title: 'Read a.txt', tool: 'read', status: 'pending', input: '{"p":"a"}' },
+  { v: 1, at: at(3), kind: 'tool-update', id: 't1', status: 'completed', output: 'contents' },
+  { v: 1, at: at(4), kind: 'assistant', text: 'ok' },
+  { v: 1, at: at(5), kind: 'usage', inputTokens: 11, outputTokens: 7 },
+];
+
+function fakeAcp(options: { send?: AcpSendOutcome; session?: string | undefined } = {}) {
+  const trusted: string[] = [];
+  const environment: string[] = [];
+  const sent: { ferret: string; text: string }[] = [];
+  const api: AcpApi = {
+    trust: names => void trusted.push(...names),
+    trustEnvironment: names => void environment.push(...names),
+    async send(ferret, text) {
+      sent.push({ ferret, text });
+      return options.send ?? 'handed';
+    },
+    async session() {
+      return 'session' in options ? options.session : SESSION;
+    },
+    async records(_ferret, limit) {
+      return RECORDS.slice(-limit);
+    },
+  };
+  return { api, trusted, environment, sent };
+}
 
 const FAKE_AGY = new URL('../fixtures/bin/agy', import.meta.url).pathname;
 
@@ -67,11 +98,21 @@ const harnessOwner = implementDaemon(
 /** `binary: null` searches: the program is on PATH, or ONLY in `~/.local/bin` (`local`, never on the daemon PATH), or `nowhere`. */
 const LOCAL_AGY = '/home/owner/.local/bin/agy';
 
-async function fixture(options: { binary?: string | null; local?: boolean; nowhere?: boolean } = {}) {
+async function fixture(
+  options: {
+    binary?: string | null;
+    local?: boolean;
+    nowhere?: boolean;
+    noAcp?: boolean;
+    acp?: Parameters<typeof fakeAcp>[0];
+  } = {},
+) {
+  const acp = fakeAcp(options.acp);
   const calls: { program: string; args: readonly string[]; env: unknown }[] = [];
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-11-28T08:00:00Z'),
+    uses: { acp: options.noAcp === true ? undefined : acp.api },
     ...(options.binary === null && options.local !== true && options.nowhere !== true
       ? { executables: [FAKE_AGY], searchPath: dirname(FAKE_AGY) }
       : {}),
@@ -93,7 +134,7 @@ async function fixture(options: { binary?: string | null; local?: boolean; nowhe
   const harness = probe.harness();
   const { login: _none, ...base } = sampleLaunchSpec('antigravity');
   const spec = { ...base, home: await harness.homeFor(sampleLaunchSpec().ferret), model: 'gemini-3.8-flash' };
-  return { host, probe, harness, spec, calls, runner: new FakeRunner() };
+  return { host, probe, harness, spec, calls, acp, runner: new FakeRunner() };
 }
 
 harnessConformance('registered Antigravity', async () => {
@@ -145,7 +186,7 @@ describe('Antigravity on one machine sign-in', () => {
       version: '1.5.7',
       source: 'configured',
     });
-    expect((await f.harness.runtime?.models('antigravity'))?.default).toBe('gemini-3.8-flash');
+    expect((await f.harness.runtime?.models('antigravity'))?.default).toBe('gemini-4-neon');
     await f.host.stop();
   });
   test('a configured binary that no longer exists is "not installed" with the Install sentence, not a thrown ENOENT', async () => {
@@ -193,7 +234,6 @@ describe('Antigravity on one machine sign-in', () => {
     await expect(
       f.harness.prepareHome({ ...f.spec, parts: [{ kind: 'mcp', name: 'bad', config: 'text' }] }),
     ).rejects.toThrow('unsupported MCP server');
-    expect(antigravityScreen.read({ visible: 'anything' })).toEqual({ working: true, atPrompt: false, composer: null });
     await f.host.stop();
   });
   test('the manifest lets the plugin run the pinned program by its own file name (the stub kernel in install.test.ts cannot see this rule)', async () => {
@@ -205,7 +245,11 @@ describe('Antigravity on one machine sign-in', () => {
         return {
           routes: inertSignInRoutes(),
           hooks: {
-            'harnesses:antigravity': antigravityHarness(ctx.kernel, () => ({ permissionMode: 'skip' })),
+            'harnesses:antigravity': antigravityHarness(
+              ctx.kernel,
+              () => ({ permissionMode: 'skip' }),
+              () => fakeAcp().api,
+            ),
             'start.decide': async () => ({ allow: true }),
           },
         };
@@ -220,13 +264,18 @@ describe('Antigravity on one machine sign-in', () => {
     expect(await own?.spawn.run(pinned, ['--version'], { sealed: true })).toMatchObject({ exitCode: 0 });
     await host.stop();
   });
-  test('a launch of the pinned copy execs through env and ends on that file’s own name, "antigravity" (the name the pane reports), never "agy"', async () => {
+  test('a launch of the pinned copy trusts that exact path with the ACP runner and runs it as `<pinned> acp`', async () => {
     let own: KernelPorts | undefined;
     let harness: Harness | undefined;
+    const pinnedAcp = fakeAcp();
     const spy = implementDaemon(manifest, {
       build(ctx) {
         own = ctx.kernel;
-        harness = antigravityHarness(ctx.kernel, () => ({ permissionMode: 'skip' }));
+        harness = antigravityHarness(
+          ctx.kernel,
+          () => ({ permissionMode: 'skip' }),
+          () => pinnedAcp.api,
+        );
         return {
           routes: inertSignInRoutes(),
           hooks: { 'harnesses:antigravity': harness, 'start.decide': async () => ({ allow: true }) },
@@ -258,8 +307,10 @@ describe('Antigravity on one machine sign-in', () => {
     }) as never;
     expect((await harness.start(spec as never, runner, emptyChildEnvironment())).ok).toBe(true);
     // A limited ferret binds mid-chain (systemd-run -> env), and the first turn only moves along the chain to this last name.
-    expect(run?.execChain).toEqual(['env', ANTIGRAVITY_MEMBER]);
+    expect(run?.execChain).toBeUndefined();
     expect(run?.command).toContain(at.value);
+    expect(run?.command.at(-1)).toBe('acp');
+    expect(pinnedAcp.trusted).toEqual([at.value]);
     await host.stop();
   });
   test('a missing binary leads with the install link (a 2-line clamp keeps it) then says it needs a Google sign-in, and a start is unavailable', async () => {
@@ -280,6 +331,7 @@ describe('Antigravity on one machine sign-in', () => {
     const f = await fixture();
     await f.harness.prepareHome({
       ...f.spec,
+      instructions: [{ id: 'base', text: 'Be brief.' } as never],
       parts: [
         { kind: 'instruction', id: 'test', text: 'Finish the task.' },
         { kind: 'mcp', name: 'local', config: { command: 'bun', args: ['server.ts'], env: { TEST: 'yes' } } },
@@ -287,6 +339,7 @@ describe('Antigravity on one machine sign-in', () => {
       ],
     });
     expect(f.host.rootText('agent-homes', 'f1/home/.gemini/GEMINI.md')).toContain('Finish the task.');
+    expect(f.host.rootText('agent-homes', 'f1/home/.gemini/GEMINI.md')).toContain('Be brief.');
     const mcp = JSON.parse(f.host.rootText('agent-homes', 'f1/home/.gemini/config/mcp_config.json') ?? 'null');
     expect(mcp.mcpServers.local).toEqual({ command: 'bun', args: ['server.ts'], env: { TEST: 'yes' } });
     expect(mcp.mcpServers.remote).toEqual({ serverUrl: 'http://127.0.0.1:7488/mcp' });
@@ -306,26 +359,62 @@ describe('Antigravity on one machine sign-in', () => {
     expect(f.runner.starts).toBe(0);
     await f.host.stop();
   });
-  test('a start skips permission prompts, pins the model slug at the asked effort, and isolates HOME', async () => {
+  test('a start runs agy as an ACP agent: the one-time allow is taken, the model and effort are its own options, HOME is isolated', async () => {
     const f = await fixture();
     f.spec = { ...f.spec, effort: 'high' } as typeof f.spec;
     const { answer, run } = await launched(f, 'start');
     expect(run.harness).toBe('antigravity');
-    expect(run.command).toContain('--dangerously-skip-permissions');
-    expect(run.command.join(' ')).toContain('--model gemini-3.8-flash-high');
+    expect(run.acp).toEqual({
+      mcpServers: [],
+      resume: 'session/resume',
+      permissions: 'allow-once',
+      config: { model: 'gemini-3.8-flash', thought_level: 'high' },
+    });
+    expect(run.command.at(-1)).toBe('acp');
+    expect(run.command).not.toContain('--dangerously-skip-permissions');
+    expect(run.command).not.toContain('--model');
     expect(run.command).toContain(`HOME=${f.spec.home}/home`);
     expect(run.command).toContain('GEMINI_API_KEY');
     expect(run.command.some(part => part === 'DBUS_SESSION_BUS_ADDRESS')).toBe(false);
-    expect(run.command).not.toContain('--conversation');
+    expect(run.screenReader).toBeUndefined();
+    // The runner starts only what a harness named: the program and the variables the command sets.
+    expect(f.acp.trusted).toEqual([FAKE_AGY]);
+    expect(f.acp.environment).toEqual(['HOME', 'TMPDIR', 'AGY_CLI_DISABLE_AUTO_UPDATE']);
+    // The ACP session id is the conversation a relaunch resumes.
+    expect(answer.ok && answer.value.harnessConversation).toBe(SESSION);
+    await f.host.stop();
+  });
+  test('a start with no model sets no option, and one whose session id is not known records none', async () => {
+    const f = await fixture({ acp: { session: undefined } });
+    const { model: _model, ...rest } = f.spec;
+    f.spec = rest as typeof f.spec;
+    const { answer, run } = await launched(f, 'start');
+    expect(run.acp?.config).toBeUndefined();
     expect(answer.ok && answer.value.harnessConversation).toBeUndefined();
     await f.host.stop();
   });
-  test('a resume of a recorded conversation names it; auto permission mode keeps the prompts', async () => {
+  test('a resume names the recorded session and keeps it; auto permission mode asks a person', async () => {
     const f = await fixture();
     f.host.setConfig('harness-antigravity.yaml', { binary: FAKE_AGY, permissionMode: 'auto' });
-    const { run } = await launched(f, 'resume', 'c0ffee00-0000-4000-8000-000000000002');
-    expect(run.command.join(' ')).toContain('--conversation c0ffee00-0000-4000-8000-000000000002');
-    expect(run.command).not.toContain('--dangerously-skip-permissions');
+    const { answer, run } = await launched(f, 'resume', 'c0ffee00-0000-4000-8000-000000000002');
+    expect(run.acp?.permissions).toBe('ask');
+    expect(run.acp?.resume).toBe('session/resume');
+    expect(answer.ok && answer.value.harnessConversation).toBe('c0ffee00-0000-4000-8000-000000000002');
+    await f.host.stop();
+  });
+  test('a start is refused in one sentence when the ACP runner is not there', async () => {
+    const f = await fixture({ noAcp: true });
+    await expect(f.harness.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toThrow(
+      'ACP runner is not available',
+    );
+    expect(f.runner.starts).toBe(0);
+    await f.host.stop();
+  });
+  test('another harness’s launch is refused', async () => {
+    const f = await fixture();
+    await expect(
+      f.harness.start({ ...f.spec, harness: 'codex' } as typeof f.spec, f.runner, emptyChildEnvironment()),
+    ).rejects.toThrow('not for Antigravity');
     await f.host.stop();
   });
   test('a named login or fast mode is refused before anything launches', async () => {
@@ -344,12 +433,26 @@ describe('Antigravity on one machine sign-in', () => {
     expect(await f.probe.decide({ ...input, harness: 'codex', login: 'x' })).toEqual({ allow: true });
     await f.host.stop();
   });
-  test('without a documented transcript or usage file it answers empty, not a guess', async () => {
+  test('the transcript, usage and messages come from the ACP session, not from a pane', async () => {
     const f = await fixture();
-    expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
-    expect(await f.harness.usage.turns(f.spec.ferret)).toEqual([]);
+    const entries = await f.harness.transcript.read(f.spec.ferret);
+    expect(entries.map(entry => entry.role)).toEqual(['user', 'tool', 'tool', 'assistant']);
+    expect(entries.at(-1)?.text).toBe('ok');
+    expect(await f.harness.transcript.read(f.spec.ferret, entries[1]?.id, 1)).toEqual(entries.slice(2, 3));
+    expect(await f.harness.transcript.find(f.spec.ferret, entries[3]?.id ?? '')).toEqual(entries[3]);
+    expect(await f.harness.usage.turns(f.spec.ferret)).toMatchObject([{ turn: 1, inputTokens: 11, outputTokens: 7 }]);
     expect(await f.harness.conversations.list()).toEqual([]);
+    expect(f.harness.runner).toBe('acp');
+    expect(f.harness.facts).toMatchObject({ instructionFile: 'GEMINI.md', transcriptFormat: 'acp-v1' });
     expect((await f.harness.deliver(f.spec.ferret, {} as never, { id: 'm1', text: 'hi' })).status).toBe('refused');
+    expect(await f.harness.inject?.(f.spec.ferret, 'next')).toBe('handed');
+    expect(f.acp.sent).toEqual([{ ferret: f.spec.ferret, text: 'next' }]);
+    await f.host.stop();
+  });
+  test('without the ACP runner a ferret has no transcript and a message is unavailable', async () => {
+    const f = await fixture({ noAcp: true });
+    expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
+    expect(await f.harness.inject?.(f.spec.ferret, 'next')).toBe('unavailable');
     await f.host.stop();
   });
   test('loosening the binary or the permission mode is held; tightening is not', () => {

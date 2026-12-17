@@ -10,13 +10,13 @@ import {
   type Runner,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
+import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { ANTIGRAVITY_RELEASE_HOST, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
-import { ANTIGRAVITY_HOME_ENV, isolatedCommand } from './lib/environment.ts';
+import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_SETTABLE_NAMES, isolatedCommand } from './lib/environment.ts';
 import { ANTIGRAVITY_FACTS, antigravityHomes } from './lib/home.ts';
-import { antigravityModels, modelSlug } from './lib/models.ts';
+import { antigravityModels, modelChoice } from './lib/models.ts';
 import { ANTIGRAVITY_PROGRAM, ANTIGRAVITY_VERSION } from './lib/release.ts';
-import { antigravityScreen } from './lib/screen.ts';
 
 /** What agy answers to `--version` that this plugin can name: the first dotted number. */
 const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;
@@ -24,6 +24,7 @@ const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;
 export function antigravityHarness(
   kernel: KernelPorts,
   config: () => HarnessConfig,
+  acp: () => AcpApi | undefined,
   install: typeof installPinnedProgram = installPinnedProgram,
 ): Harness {
   const homes = antigravityHomes(kernel);
@@ -77,36 +78,46 @@ export function antigravityHarness(
       : { found: true as const, ...discovered };
   };
   /**
-   * agy cannot be told a conversation id and its pane never reports one, so a start records none; Ferrets then starts a NEW
-   * conversation on every relaunch (README: Known gaps). A resume of an id somebody did record is `--conversation <id>`.
+   * agy runs as an ACP agent (`agy acp`, stdio) on the ACP runner: no pane, a real transcript, and a session id the runner
+   * records, so a relaunch RESUMES the conversation (`session/resume`, which agy offers and which replays nothing). Its
+   * permission prompts arrive as ACP requests: `skip` lets the runner take the one-time allow, `auto` holds them for a person.
+   * The model and its effort are agy's own `model` and `thought_level` options, set once the session exists.
    */
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     if (spec.harness !== 'antigravity') throw new LaunchRefusal('This launch is not for Antigravity');
+    const port = acp();
+    if (port === undefined) throw new LaunchRefusal('The ACP runner is not available for Antigravity');
     const installed = await probe();
     if (installed === undefined) return err('unavailable' as const);
     discovered = installed;
+    // The runner starts only programs and variables a harness named: these, exactly.
+    port.trust([installed.binary]);
+    port.trustEnvironment(ANTIGRAVITY_SETTABLE_NAMES);
     await homes.prepareHome(spec);
-    const args = [
-      ...(config().permissionMode === 'skip' ? ['--dangerously-skip-permissions'] : []),
-      ...(spec.model === undefined ? [] : ['--model', modelSlug(spec.model, spec.effort)]),
-      ...(resume === undefined ? [] : ['--conversation', resume]),
-    ];
+    const choice = spec.model === undefined ? undefined : modelChoice(spec.model, spec.effort);
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: isolatedCommand(spec.home, installed.binary, args),
+      command: isolatedCommand(spec.home, installed.binary, ['acp']),
       cwd: spec.folder,
       env,
       harness: 'antigravity',
-      screenReader: antigravityScreen,
-      // The program's own file name: the pinned copy runs as `antigravity`, a PATH or configured one as whatever it is called.
-      execChain: ['env', installed.binary.slice(installed.binary.lastIndexOf('/') + 1)],
+      acp: {
+        // agy reads its MCP servers from the profile prepareHome writes (its ACP server declares no MCP transport of its own).
+        mcpServers: [],
+        resume: 'session/resume',
+        permissions: config().permissionMode === 'skip' ? 'allow-once' : 'ask',
+        ...(choice === undefined ? {} : { config: choice }),
+      },
     };
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
-    return running.ok ? ok({ running: running.value }) : running;
+    if (!running.ok) return running;
+    const harnessConversation = resume ?? (await port.session(spec.ferret));
+    return ok({ running: running.value, ...(harnessConversation === undefined ? {} : { harnessConversation }) });
   };
   return {
     key: 'antigravity',
-    screenReader: antigravityScreen,
+    // No pane: the ferret runs on the ACP runner, reached through its record's `runner`.
+    runner: 'acp',
     facts: ANTIGRAVITY_FACTS,
     stagesRelaunch: true,
     // No login kind: the sign-in is the machine's own (`runtime.signIn`), so nothing is accepted from Logins.
@@ -146,17 +157,15 @@ export function antigravityHarness(
       return {
         status: 'refused',
         id: message.id,
-        reason: 'Antigravity messages are typed into its pane by Ferrets; it has no documented send path of its own',
+        reason: 'Antigravity messages are sent over its ACP session, not typed',
       };
     },
-    // agy documents no conversation file on disk, so there is nothing to read; the CLI's own --output-format json is
-    // for `-p` runs, which a ferret's pane is not. Empty answers, not guesses.
-    transcript: {
-      read: async () => [],
-      follow: async function* () {},
-      find: async () => undefined,
-    },
-    usage: { turns: async () => [] },
+    // `session/cancel`, never a key: the contract's closed stop only has to exist, the ACP runner presses nothing.
+    turnStop: { key: 'Escape', safeWhenIdle: true },
+    // A message is a `session/prompt`: held in the runner's own queue while a turn runs.
+    inject: async (ferret, text) => (await acp()?.send(ferret, text)) ?? 'unavailable',
+    ...acpHarnessReaders(kernel, acp),
+    // agy's own conversations live in each ferret's private home; none is the owner's own history to import.
     conversations: { list: async () => [] },
   };
 }

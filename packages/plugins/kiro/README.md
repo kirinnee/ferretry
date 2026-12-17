@@ -22,6 +22,21 @@ _documented_ = vendor docs; _unproven_ = waits for a signed-in run.
 | resume        | `--resume-id <id>` when an id was recorded                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | not signed in | the signed-out TUI (_measured_, 120x40): `You are not logged in. Login now?` / `Yes` / `No`. The reader calls it a dialog and `startFailure` says "Kiro is not signed in" plainly                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
+## Running over ACP (opt-in, fixtures only)
+
+`harness-kiro.yaml` `acp: true` runs Kiro as `kiro-cli acp` (documented at kiro.dev/docs/cli/acp: stdio JSON-RPC, streaming
+`agent_message_chunk`, `session/load`, `session/set_config_option` with `model` and `effortLevel`) on the ACP runner instead of in a pane. Over ACP the
+chat shows a real transcript and the reply can stream (`docs/reply-streaming.md`); the terminal is gone (the Console tab reads
+"Agent process"). **Off by default, and held for the owner to turn on:**
+
+- **Not installed where this was built: untested live.** Every ACP path is tested against fixtures only.
+- **The folder is trusted.** The runner accepts only `<kiro-cli> acp` (no flags), so `--workspace-trust=untrusted` (3.9.0) cannot be
+  passed, and Kiro's documented ACP default trusts the folder; its own hooks and MCP servers run unasked. `trustWorkspace` has no effect here.
+- **The engine comes from a setting.** The docs' `--agent-engine=v3` is replaced by `acp.agentEngine: v3` in the ferret's
+  `settings/cli.json`; both are documented, neither was run against the pinned 3.8.1.
+- Permissions are ACP requests: `skip` takes the one-time allow, `auto` holds each one for a person. `--trust-all-tools` is not used (V3 refuses it on `acp`).
+- The login is unchanged: the Kiro API key in the child's environment.
+
 ## Not done on purpose
 
 - **Hooks** (`<home>/hooks/*.json`): the kit has no hook part and the owner's rule is no hooks.
