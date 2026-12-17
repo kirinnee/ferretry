@@ -275,6 +275,7 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
     'interrupt',
     'observe',
     'queue',
+    'replyPane',
     'stopActive',
     'submitComposer',
     'transcript',
@@ -511,6 +512,20 @@ describe('send path: the seam reaches the pane look and the composer acts throug
     const odd = await running();
     odd.runner.fail = { kind: 'not_ready', why: 'busy' };
     await expect(odd.seam.stopActive!()).rejects.toThrow();
+  });
+});
+
+describe('reply streaming: the pane draft capture', () => {
+  test('replyPane answers the runner’s masked capture, no_pane for a pane it cannot read or a stopped ferret, plugin_unavailable for a runner without it', async () => {
+    const f = await running();
+    f.runner.replyScreen = { alive: true, dead: false, activeWork: true, columns: 90, screen: '● hello' };
+    expect(await f.seam.replyPane!()).toEqual({ ok: true, value: f.runner.replyScreen });
+    f.runner.replyScreen = undefined;
+    expect(await f.seam.replyPane!()).toEqual({ ok: false, error: { refused: 'no_pane' } });
+    (f.runner as { replyPane?: unknown }).replyPane = undefined;
+    expect(await f.seam.replyPane!()).toEqual({ ok: false, error: { refused: 'plugin_unavailable' } });
+    await f.service.stop(f.id, 'now');
+    expect(await f.seam.replyPane!()).toEqual({ ok: false, error: { refused: 'no_pane' } });
   });
 });
 

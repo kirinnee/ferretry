@@ -407,6 +407,16 @@ export interface Runner {
    */
   formCapture?(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerFormCapture | undefined>;
   /**
+   * Additive (reply streaming, `docs/reply-streaming.md`): ONE capture of the live ferret pane behind `handle` for a
+   * harness's PANE DRAFT: the screen and at most {@link RUNNER_REPLY_PANE_LINES} lines of scrollback, MASKED inside one
+   * `Redaction.read` before they leave, everything inside ONE `kernel.act(terminal %n, 'read')` (a hold refuses it:
+   * `undefined`). Reads only. It is asked about every 150 ms while a reader watches a working turn, so the runner holds one
+   * capture per pane for at most 150 ms: any number of readers cost one. `undefined` for a handle with nothing live behind
+   * it, a pane that is not a ferret's own, or a held or unreadable read. It is a SEPARATE member from {@link Runner.formCapture}, whose
+   * use is the question form's alone. Absent: the pane's reply cannot be drafted.
+   */
+  replyPane?(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerReplyPane | undefined>;
+  /**
    * Additive (structured questions): ONE key of {@link FORM_KEYS} typed at the pane, guarded exactly as `deliver`'s
    * writes are (`kernel.act(terminal %n, 'keys')` by the runner itself, so a Vault hold types NOTHING). Rejects with a
    * {@link RunnerDeliveryFailure} as `deliver` does. Absent: the form cannot be driven.
@@ -608,6 +618,26 @@ export interface RunnerFormCapture {
    */
   readonly cursorX?: number | undefined;
   readonly cursorY?: number | undefined;
+}
+
+/** The most lines of scrollback (above the visible screen) one {@link Runner.replyPane} capture carries. */
+export const RUNNER_REPLY_PANE_LINES = 400;
+
+/**
+ * ONE capture of a ferret's pane for a pane draft ({@link Runner.replyPane}): the scrollback and the screen as one
+ * MASKED text. It is the harness's own evidence and goes to its draft parser only; it is never logged, stored or put on a
+ * record.
+ */
+export interface RunnerReplyPane {
+  readonly alive: boolean;
+  /** The pane exists but its process is gone. */
+  readonly dead: boolean;
+  /** The harness is visibly mid-turn on the VISIBLE frame (`paneShowsActiveWork`, computed by the runner, which owns that fact). */
+  readonly activeWork: boolean;
+  /** The pane's width in columns: what a harness's own hard wraps were made at. */
+  readonly columns: number;
+  /** Up to {@link RUNNER_REPLY_PANE_LINES} lines of scrollback and then the visible screen, masked. */
+  readonly screen: string;
 }
 
 /** How many of a frame's last lines {@link RunnerLook.status} carries (the live readout's status window). */
