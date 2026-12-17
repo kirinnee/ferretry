@@ -25,6 +25,15 @@ function foreground(line: string, column: number): string | undefined {
 
 /** OpenCode's footer while a turn runs: `esc interrupt`, and `esc again to interrupt` once Esc was pressed (editor.rs, v2.4.5). */
 const RUNNING = /\besc (?:again to )?interrupt\b/u;
+/** The metadata line under the composer: `Build [auto] · <model> …`. */
+const BUILD = /^\s*┃\s+Build\s+(?:auto\s+)?·/u;
+/**
+ * Under 44 columns OpenCode drops the agent label and the provider (metadata.rs `layout`), leaving `[auto] <model>`.
+ * Only a composer border narrower than that may carry this line, so a wide pane still has to say `Build`.
+ */
+const COMPACT = /^\s*┃\s+(?:auto\s+)?[^\s·]/u;
+const NARROW = 44;
+const narrow = (border: string) => [...border.trim()].length < NARROW;
 const WORKING: HarnessScreenReading = { working: true, atPrompt: false, composer: null };
 
 /**
@@ -44,7 +53,8 @@ export const opencodeScreen: HarnessScreenReader = {
     if (footer === undefined) return UNKNOWN;
     if (RUNNING.test(footer)) return WORKING;
     const status = lines[closing - 1];
-    if (status === undefined || !/^\s*┃\s+Build\s+(?:auto\s+)?·/u.test(status)) return UNKNOWN;
+    if (status === undefined || !(BUILD.test(status) || (narrow(lines[closing] ?? '') && COMPACT.test(status))))
+      return UNKNOWN;
     let first = closing - 2;
     while (first > 0 && /^\s*┃/u.test(lines[first - 1] ?? '')) first--;
     const rows = lines.slice(first, closing - 1);

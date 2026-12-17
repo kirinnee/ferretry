@@ -125,3 +125,50 @@ test('2.4.5: a screen with no footer at all after the composer stays unreadable'
   const bare = visible.slice(0, visible.indexOf('\n  /work/project:main'));
   expect(opencodeScreen.read({ visible: bare, cursorX: 5, cursorY: 12 }).composer).toBeNull();
 });
+
+// A pane under 44 columns (a phone viewer can shrink a ferret pane to ~40): metadata.rs `layout` drops the agent
+// label and the provider, so the line under the composer is `auto <model>` and the footer keeps the usage only.
+test('2.4.5: a 40-column idle composer (no agent label) is ready, with its composer and cursor guards intact', async () => {
+  const { visible } = await frame('idle-40');
+  expect(Math.max(...visible.split('\n').map(line => [...line].length))).toBeLessThan(44);
+  expect(visible).not.toContain('Build auto');
+  expect(opencodeScreen.read({ visible, cursorX: 5, cursorY: 12 })).toEqual({
+    working: false,
+    atPrompt: true,
+    composer: { text: '', placeholder: false, pasted: false },
+  });
+  expect(opencodeScreen.read({ visible, cursorX: 5, cursorY: 20 }).composer).toBeNull();
+  expect(opencodeScreen.read({ visible, cursorX: 1, cursorY: 12 }).composer).toBeNull();
+  // Without the composer's own metadata line the frame is not a composer.
+  expect(
+    opencodeScreen.read({ visible: visible.replace('auto GLM-4.7-Flash', ''), cursorX: 5, cursorY: 12 }).composer,
+  ).toBeNull();
+  expect(
+    opencodeScreen.read({ visible: visible.replace('auto GLM-4.7-Flash', '· GLM-4.7-Flash'), cursorX: 5, cursorY: 12 })
+      .composer,
+  ).toBeNull();
+});
+
+test('2.4.5: a 40-column pane without `auto` still carries just the model on the metadata line', async () => {
+  const { visible } = await frame('idle-40');
+  const plain = visible.replace('auto GLM-4.7-Flash', 'GLM-4.7-Flash');
+  expect(opencodeScreen.read({ visible: plain, cursorX: 5, cursorY: 12 }).atPrompt).toBe(true);
+});
+
+test('2.4.5: a 40-column pane that is running a turn is still working, never a prompt', async () => {
+  const { visible } = await frame('working-40');
+  expect(Math.max(...visible.split('\n').map(line => [...line].length))).toBeLessThan(44);
+  expect(opencodeScreen.read({ visible, cursorX: 5, cursorY: 9 })).toEqual({
+    working: true,
+    atPrompt: false,
+    composer: null,
+  });
+  const armed = visible.replace('esc interrupt', 'esc again to interrupt');
+  expect(opencodeScreen.read({ visible: armed, cursorX: 5, cursorY: 9 }).working).toBe(true);
+});
+
+test('2.4.5: a wide pane still needs the agent label, so a compact line there is not a composer', async () => {
+  const { visible } = await frame('idle');
+  const compact = visible.replace('Build auto · GLM-4.7-Flash Z.AI', 'auto GLM-4.7-Flash');
+  expect(opencodeScreen.read({ visible: compact, cursorX: 5, cursorY: 18 }).composer).toBeNull();
+});
