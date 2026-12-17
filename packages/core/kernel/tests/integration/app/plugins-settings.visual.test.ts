@@ -67,7 +67,7 @@ const VIEWPORTS = [
 const VIEWS = [
   {
     view: 'list',
-    words: ['Live replies', 'Needed by: Speaker', 'Always on', 'Words appear as the agent writes them.'],
+    words: ['Live replies', 'Needed by: Speaker', 'Built in', 'Required', 'Words appear as the agent writes them.'],
   },
   {
     view: 'restart',
