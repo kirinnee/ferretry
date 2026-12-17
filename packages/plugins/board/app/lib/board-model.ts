@@ -507,6 +507,8 @@ export interface BoardMachineData {
   readonly laneCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
   /** Of those counts, how many are snoozed old tasks (stored in that lane, read as Parked). Absent: none. */
   readonly snoozedCounts?: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** How many DROPPED tasks each stored lane holds (the lane counts leave them out); each reads as Done. Absent: none. */
+  readonly droppedCounts?: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
   /** The lanes (`project\u0000lane`) that have another page to read. */
   readonly moreLanes: ReadonlySet<string>;
   /**
@@ -675,6 +677,7 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
                 // The counts leave dropped tasks out, so under State: dropped they say nothing about what is shown.
                 counts: filters.state === 'dropped' ? undefined : counts,
                 snoozed: data.snoozedCounts?.get(projectId),
+                dropped: data.droppedCounts?.get(projectId),
                 state: filters.state,
                 hasMore: sourceLane => data.moreLanes.has(laneKeyOf(projectId, sourceLane)),
                 // A lane the state filter hides was never asked for and shows nothing: it counts as read, so it adds nothing.

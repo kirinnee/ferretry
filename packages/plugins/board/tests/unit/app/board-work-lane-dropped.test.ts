@@ -43,6 +43,7 @@ const read = async (state: 'dropped' | 'all', laneIds?: string[], from = tasks()
         quarantined: slice.quarantined,
         laneCounts: slice.laneCounts,
         snoozedCounts: slice.snoozedCounts,
+        droppedCounts: slice.droppedCounts,
         moreLanes: slice.moreLanes,
         readLanes: slice.readLanes,
       },

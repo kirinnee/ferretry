@@ -81,6 +81,8 @@ export interface BoardMachineSlice {
   readonly laneCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
   /** Of those counts, how many are snoozed old tasks (stored in that lane, read as Parked). */
   readonly snoozedCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** How many DROPPED tasks each stored lane holds (the lane counts leave them out); each reads as Done. */
+  readonly droppedCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
   /** The lanes (`project\u0000lane`) that have another page to read. */
   readonly moreLanes: ReadonlySet<string>;
   /** The lanes (`project\u0000lane`) a unit read: a lane the view did not read is not in it, whatever its count. */
@@ -147,6 +149,7 @@ const IDLE_SLICE: BoardMachineSlice = Object.freeze({
   quarantined: [],
   laneCounts: new Map<BoardProjectId, ReadonlyMap<string, number>>(),
   snoozedCounts: new Map<BoardProjectId, ReadonlyMap<string, number>>(),
+  droppedCounts: new Map<BoardProjectId, ReadonlyMap<string, number>>(),
   moreLanes: new Set<string>(),
   readLanes: new Set<string>(),
   truncated: false,
@@ -217,12 +220,10 @@ const laneCountsOf = (counts: BoardCountsResponse): BoardMachineSlice['laneCount
     Object.entries(counts.lanes).map(([project, lanes]) => [project as BoardProjectId, new Map(Object.entries(lanes))]),
   );
 
-const snoozedCountsOf = (counts: BoardCountsResponse): BoardMachineSlice['snoozedCounts'] =>
+/** One per-lane share of the counts (snoozed, dropped) as a map per project; absent from the answer: none. */
+const sharesOf = (shares: BoardCountsResponse['snoozed']): BoardMachineSlice['snoozedCounts'] =>
   new Map(
-    Object.entries(counts.snoozed ?? {}).map(([project, lanes]) => [
-      project as BoardProjectId,
-      new Map(Object.entries(lanes)),
-    ]),
+    Object.entries(shares ?? {}).map(([project, lanes]) => [project as BoardProjectId, new Map(Object.entries(lanes))]),
   );
 
 const moreOf = (units: ReadonlyMap<string, UnitState>): ReadonlySet<string> =>
@@ -704,7 +705,8 @@ export class DaemonBoardStore {
       counts: read.counts?.counts ?? current.counts,
       quarantined: read.counts?.quarantined ?? current.quarantined,
       laneCounts: read.counts === null ? current.laneCounts : laneCountsOf(read.counts),
-      snoozedCounts: read.counts === null ? current.snoozedCounts : snoozedCountsOf(read.counts),
+      snoozedCounts: read.counts === null ? current.snoozedCounts : sharesOf(read.counts.snoozed),
+      droppedCounts: read.counts === null ? current.droppedCounts : sharesOf(read.counts.dropped),
       moreLanes: moreOf(after),
       readLanes: readOf(after),
       truncated: [...after.values()].some(state => state.next !== null),

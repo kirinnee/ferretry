@@ -47,6 +47,11 @@ export interface WorkSources {
   readonly counts: ReadonlyMap<string, number> | undefined;
   /** Of those counts, how many are snoozed old tasks: stored in that lane, read as Parked. Absent: none. */
   readonly snoozed?: ReadonlyMap<string, number> | undefined;
+  /**
+   * Of each stored lane, how many DROPPED tasks it holds (`counts` leaves them out). A dropped task reads as Done wherever it
+   * is stored, so while the state shows dropped tasks this share of every lane belongs to Done. Absent: none.
+   */
+  readonly dropped?: ReadonlyMap<string, number> | undefined;
   /** Whether the lane the daemon pages by that id has another page. */
   readonly hasMore: (sourceLane: string) => boolean;
   /**
@@ -114,19 +119,28 @@ export const laneNamed = (
  * reads as) and its snoozed ones (they feed Parked); for a lane that was read, the unread share of each is what the
  * daemon counts minus what the page showed. Counts come from the daemon unfiltered, so a lane the page filtered down
  * (`mine`, a date range) is never counted above what it shows once every page was read; an UNREAD lane's count is the
- * daemon's, whatever the board's other filters say. Every lane is returned, empty or not, so the board shows the same nine.
+ * daemon's, whatever the board's other filters say. While the state shows dropped tasks, each stored lane's dropped share
+ * (its own count, apart from the open one) feeds Done the same way: an unread lane's whole share, a read lane's unseen
+ * rest. Every lane is returned, empty or not, so the board shows the same nine.
  */
-export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane' | 'laneId'> }>(
+export const workColumns = <
+  T extends { readonly task: Pick<TaskView, 'lane' | 'laneId'> & Partial<Pick<TaskView, 'dropped'>> },
+>(
   members: readonly T[],
   sources: WorkSources,
   compare: (left: T, right: T) => number,
 ): readonly WorkColumn<T>[] => {
   const readOpen = new Map<string, number>();
   const readSnoozed = new Map<string, number>();
+  const readDropped = new Map<string, number>();
   for (const member of members) {
-    // A task of an old lane that reads as parked is a snoozed one: it is counted apart from the lane's open tasks.
-    const into =
-      member.task.lane === 'parked' && isOpenOldLane(member.task.laneId, sources.laneSet) ? readSnoozed : readOpen;
+    // A dropped task is counted apart (the daemon's counts leave it out and its own share feeds Done); so is a snoozed one:
+    // a task of an old lane that reads as parked.
+    const into = Boolean(member.task.dropped)
+      ? readDropped
+      : member.task.lane === 'parked' && isOpenOldLane(member.task.laneId, sources.laneSet)
+        ? readSnoozed
+        : readOpen;
     into.set(member.task.laneId, (into.get(member.task.laneId) ?? 0) + 1);
   }
   const unread = new Map<WorkLaneId, number>();
@@ -139,7 +153,13 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane' | '
   const add = (lane: WorkLaneId, count: number): void => {
     unread.set(lane, (unread.get(lane) ?? 0) + count);
   };
-  for (const [sourceLane, count] of sources.counts ?? []) {
+  // The dropped share counts only while dropped tasks are shown: otherwise Done holds none of them.
+  const dropsShown = sources.state !== undefined && showsDropped(sources.state);
+  const droppedIn = (sourceLane: string): number => (dropsShown ? (sources.dropped?.get(sourceLane) ?? 0) : 0);
+  const stored = new Set([...(sources.counts?.keys() ?? []), ...(dropsShown ? (sources.dropped?.keys() ?? []) : [])]);
+  for (const sourceLane of stored) {
+    const count = sources.counts?.get(sourceLane) ?? 0;
+    const drops = droppedIn(sourceLane);
     const fed = workLaneFed(sourceLane, sources.laneSet);
     if (fed === null) continue;
     // A snooze reads as Parked only for an old lane (a Work lane's tasks are never parked by a snooze).
@@ -151,12 +171,14 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane' | '
       // Never read: nothing of it is among the cards, so all of it is still to come.
       add(fed, open);
       add('parked', snoozed);
+      add('done', drops);
       continue;
     }
     // Read: only a lane with another page has tasks unseen (a lane read in full and then filtered is not counted above what it shows).
     if (!sources.hasMore(sourceLane)) continue;
     markMore(fed);
     add(fed, Math.max(0, open - (readOpen.get(sourceLane) ?? 0)));
+    add('done', Math.max(0, drops - (readDropped.get(sourceLane) ?? 0)));
     const unseenSnoozed = Math.max(0, snoozed - (readSnoozed.get(sourceLane) ?? 0));
     add('parked', unseenSnoozed);
     if (unseenSnoozed > 0) unreadMore.add('parked');

@@ -46,6 +46,26 @@ describe('snoozed lane counts', () => {
     should(lanes.implement).equal(3);
   });
 
+  it('should count a dropped task by the lane it is stored in, apart from the lane count', async () => {
+    // Arrange: a dropped task is left out of the lane count and read as Done wherever it is stored
+    const drop = { at: '2026-12-01T00:00:00.000Z', reason: 'no' };
+    const rig = await open([
+      boardTask({ id: 'F1', laneId: 'implement', dropped: drop }),
+      boardTask({ id: 'F2', laneId: 'implement', dropped: drop }),
+      boardTask({ id: 'F3', laneId: 'closed', dropped: drop }),
+      boardTask({ id: 'F4', laneId: 'implement' }),
+      boardTask({ id: 'F5', laneId: 'review', visibility: 'private', dropped: drop }),
+    ]);
+
+    // Act
+    const dropped = await rig.store.droppedCounts(PROJECT);
+    const lanes = await rig.store.laneCounts(PROJECT);
+
+    // Assert
+    should(dropped).eql({ closed: 1, implement: 2 });
+    should(lanes).eql({ implement: 1 });
+  });
+
   it('should leave a Work task out', async () => {
     // Arrange
     const rig = await open([
@@ -64,6 +84,7 @@ describe('snoozed lane counts', () => {
     const rig = await open([
       boardTask({ id: 'F1', laneId: 'implement', snoozed: snooze('2099-01-01T00:00:00.000Z', 'implement') }),
       boardTask({ id: 'F2', laneId: 'implement' }),
+      boardTask({ id: 'F3', laneId: 'review', dropped: { at: '2026-12-01T00:00:00.000Z', reason: 'no' } }),
     ]);
     const reader = new CountsReader({
       store: rig.store,
@@ -78,5 +99,6 @@ describe('snoozed lane counts', () => {
     // Assert
     should(answer.lanes[PROJECT]).eql({ implement: 2 });
     should(answer.snoozed?.[PROJECT]).eql({ implement: 1 });
+    should(answer.dropped?.[PROJECT]).eql({ review: 1 });
   });
 });

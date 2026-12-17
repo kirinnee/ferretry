@@ -121,6 +121,8 @@ export const BoardCountsResponseSchema = z.strictObject({
   lanes: z.record(z.string(), z.record(z.string(), NonNegativeIntegerSchema)),
   /** Of each stored lane's count, how many are snoozed old tasks (read as Parked, still stored there). Absent: none. */
   snoozed: z.record(z.string(), z.record(z.string(), NonNegativeIntegerSchema)).optional(),
+  /** Of each stored lane, how many DROPPED tasks it holds (`lanes` leaves them out); each reads as Done. Absent: none. */
+  dropped: z.record(z.string(), z.record(z.string(), NonNegativeIntegerSchema)).optional(),
   version: NonNegativeIntegerSchema,
   quarantined: z.array(BoardQuarantinedCardSchema).default([]),
 });

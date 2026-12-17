@@ -464,10 +464,15 @@ export const fakeDaemon = (
           Date.parse(task.snoozed.until) > Date.now()
         )
           snoozed[task.laneId] = (snoozed[task.laneId] ?? 0) + 1;
+      // A dropped task is left out of the lane counts and counted apart, by the lane it is stored in.
+      const dropped: Record<string, number> = {};
+      for (const task of machine.tasks.values())
+        if (!isPrivateTask(task) && task.dropped !== null) dropped[task.laneId] = (dropped[task.laneId] ?? 0) + 1;
       return {
         counts: COUNTS,
         lanes: { [PROJECT]: lanes },
         snoozed: { [PROJECT]: snoozed },
+        dropped: { [PROJECT]: dropped },
         version: machine.log.length,
         quarantined: [],
       };

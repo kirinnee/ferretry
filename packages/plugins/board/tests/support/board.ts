@@ -451,6 +451,14 @@ export class MemoryBoardStore implements BoardStore {
     return counts;
   }
 
+  async droppedCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>> {
+    const counts: Record<string, number> = {};
+    for (const task of this.cards.values())
+      if (task.projectId === project && taskVisibility(task) !== 'private' && task.dropped !== null)
+        counts[task.laneId] = (counts[task.laneId] ?? 0) + 1;
+    return counts;
+  }
+
   async version(): Promise<number> {
     return this.feed.length;
   }
