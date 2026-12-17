@@ -1,0 +1,62 @@
+# Reply streaming
+
+**A harness that can stream its reply shows the reply growing in the chat, and voice speaks finished lines while it
+grows.** A harness that cannot stream shows the reply when its transcript has it, as before.
+
+Owner order, 2026-12-17: "those that can stream, should stream".
+
+## Where the words come from
+
+| Harness                     | Source                                                                      | Why                                                                    |
+| --------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends       | native, every chunk                                                    |
+| Copilot                     | the `assistant.message_delta` pieces in its `events.jsonl`                  | native, in the file it already writes                                  |
+| Claude Code, Codex          | the harness's own reply as its TUI paints it in the pane (a **pane draft**) | their transcript files get a message only when it is finished          |
+| Antigravity, Kiro           | none                                                                        | Ferretry reads no transcript for them yet, so there is nothing to grow |
+
+Measured 2026-12-17 with a fake model streaming ~3.7k characters over ~15 s: the Claude Code TUI painted text 0.42 s after
+Enter and repainted about every 0.55 s; Codex painted at 0.32 s and repainted about every 0.1 s; both transcript files got
+the reply only at ~15 s. Running either harness in a structured streaming mode was rejected: it gives up the interactive
+pane, approvals and the queue.
+
+A pane draft is the TUI's rendering, not the model's markdown: hard wraps are re-joined and formatting marks may be gone.
+It is only ever shown until the real message replaces it.
+
+## The wire
+
+`GET /v1/events?sessionId=<id>&draft=1` adds `draft` frames to a session's own stream
+(`SessionReplyDraftSchema`, `packages/core/ferrets/contract/view/session-live.ts`):
+
+- `{ kind: 'draft', draft: { sessionId, id, at, from, text } }` — from character `from` on, the draft is `text`. The
+  first frame a socket gets for an `id` has `from: 0`. A reader applies it with `applyDraftPiece`; a piece past what it
+  holds means it missed one, and it waits for the next `from: 0`.
+- `{ kind: 'draft', draft: { sessionId, id, at, end: true } }` — that draft is over.
+
+A draft frame is not a journal event: nothing is stored and nothing replays. At most one frame per 150 ms per socket.
+A draft longer than `SESSION_DRAFT_MAX_CHARS` (64 KiB) is ended and the final message lands as before. Every draft is
+masked by the daemon's redaction before it leaves, like the live readout.
+
+A harness offers drafts through the optional `Harness.replyDraft(ferret, signal)`: the whole draft so far and a stable id,
+asked only while a `?draft=1` reader watches a working turn.
+
+## The chat
+
+The draft is drawn as the last assistant message until the transcript holds a message that **covers** it: an assistant
+message after the turn's last user message whose text, reduced to lowercase letters and digits, starts with the draft's
+first 60 such characters. The draft goes in the same render the real message appears, so there is no duplicate, no
+flicker and nothing lost. A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
+next user message appears.
+
+## Voice
+
+The message that covered a draft carries the draft's row id as its `speechId`, and Voice's reader keys every row by
+`speechId ?? id`. So the `<voice>` lines a draft closed are spoken while it grows, and the real message does not speak them
+again. The unclosed answer is said once at turn end, as before (`docs/voice/reply-voice.md`).
+
+The machine-side tail speaker (`startTailSpeak`) is still not connected: it needs a tail host that does not exist yet.
+While the chat is open, the phone path above speaks the draft.
+
+## Status
+
+Built: the wire contract and the `Harness.replyDraft` member. In flight under &F10067: the daemon's `draft` frames, the
+ACP, Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
