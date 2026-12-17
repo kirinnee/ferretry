@@ -34,6 +34,8 @@ import { SetupBanner } from '../features/project-setup/setup-banner.tsx';
 import { ProjectMergingLine } from '../features/project-setup/merging-line.tsx';
 import { needsSetup } from '../features/project-setup/settings-model.ts';
 import { useProjectSettings } from '../features/project-setup/use-project-settings.ts';
+import { FolderMissing } from '../features/move-folder/folder-missing.tsx';
+import { useFolderPresence } from '../features/move-folder/use-folder-present.ts';
 import { ProjectRepos } from '../features/clone-repo/project-repos.tsx';
 import { ProjectWorktrees } from '../features/worktrees/project-worktrees.tsx';
 import { ProjectBoardSwitch } from './project-board-switch.tsx';
@@ -104,6 +106,7 @@ function ProjectDetailView({
   // once; closing the steps reads it again, so the banner goes as soon as the setup is done.
   const settings = useProjectSettings(client, project.id);
   const [finishing, setFinishing] = useState(false);
+  const folder = useFolderPresence(client, project.id, project.path);
   const connectProvided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
   const connectAccount = isProjectsConnectAccount(connectProvided) ? connectProvided : undefined;
   const runtime = settings.reading.phase === 'ready' ? settings.reading.settings.defaults?.runtime : undefined;
@@ -164,6 +167,8 @@ function ProjectDetailView({
 
       {/* Computed from the folder, never stored: a project that already is the home folder says so every time it is opened. */}
       {isBroadRootSpelling(project.path) && <HomeFolderWarning />}
+
+      {folder.presence === 'missing' && <FolderMissing client={client} project={project} onMoved={onAccountsSaved} />}
 
       {settings.reading.phase === 'ready' && needsSetup(settings.reading.settings) && (
         <SetupBanner
