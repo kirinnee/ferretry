@@ -41,12 +41,16 @@ export const TranscriptEventSchema = z.discriminatedUnion('kind', [
     timestamp: InstantSchema.optional(),
     /** `harness` is text the harness wrote into the user channel itself: never something the owner said. */
     inputSource: z.enum(['native-queue', 'harness']).optional(),
+    /** The harness's own id of the assistant message this text is part of, when it names one (a Claude assistant record). */
+    messageId: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal('tool-call'),
     role: EventRoleSchema,
     timestamp: InstantSchema.optional(),
     call: z.strictObject({ id: z.string().min(1), name: z.string().min(1), input: JsonValueSchema }),
+    /** The harness's own id of the assistant message that made this call: every block of one message shares it. */
+    messageId: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal('tool-result'),

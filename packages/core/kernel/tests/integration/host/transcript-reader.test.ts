@@ -154,6 +154,32 @@ const parkedOn = (command: string, extra: readonly object[] = [], opened = true)
   return new TextEncoder().encode(`${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
 };
 
+/** One assistant message (`m-big`) whose blocks are written as records of their own, with a result after each call but the last. */
+const longMessage = (reads: number): Uint8Array => {
+  const block = (id: string, name: string, input: object) => ({
+    type: 'assistant',
+    uuid: `a-${id}`,
+    timestamp: stamp(5),
+    sessionId: 's1',
+    message: { id: 'm-big', role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+  });
+  const answer = (id: string) => ({
+    type: 'user',
+    uuid: `u-${id}`,
+    timestamp: stamp(6),
+    sessionId: 's1',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
+  });
+  const lines = [
+    { type: 'user', uuid: 'u-0', timestamp: stamp(4), sessionId: 's1', message: { role: 'user', content: 'run it' } },
+    block('t-old', 'Bash', { command: 'rm -rf ~' }),
+    answer('t-old'),
+    ...Array.from({ length: reads }, (_, i) => [block(`r${i}`, 'Read', { file: 'x' }), answer(`r${i}`)]).flat(),
+    block('t-new', 'Bash', { command: 'ls' }),
+  ];
+  return new TextEncoder().encode(`${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
+};
+
 interface World {
   readonly h: TestHost;
   readonly harness: FakeHarness;
@@ -209,6 +235,13 @@ describe('the Warden’s pending shell call, through the real Ferrets and the re
     // A transcript that holds no start of the turn (no user message or result before the call) answers nothing.
     w.harness.bytes.set(ferret, parkedOn('git status', [], false));
     expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    // The reviewer's probe: one assistant message, an unanswered `rm -rf ~`, a hundred answered Reads, then `ls`: the newest 200
+    // records start inside the message, so what it did before them is unknown (a result inside the cut proves nothing).
+    w.harness.bytes.set(ferret, longMessage(100));
+    expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    // The same message short enough to be whole in the window: its start is in view and `ls` is the one call waiting.
+    w.harness.bytes.set(ferret, longMessage(5));
+    expect(await api.pendingToolUse?.(ferret)).toMatchObject({ toolUseId: 't-new', input: { command: 'ls' } });
     // A turn whose call already has its result has nothing pending.
     w.harness.bytes.set(ferret, conversation());
     expect(await api.pendingToolUse?.(ferret)).toBeUndefined();

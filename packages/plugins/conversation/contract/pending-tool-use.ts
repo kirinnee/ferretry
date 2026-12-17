@@ -1,14 +1,31 @@
 import type { PendingToolUse, TranscriptEvent } from './wire-read.ts';
 
-/** What closes an assistant's run of events: a tool's result, or something a user (or the harness's user channel) said. */
-const closesRun = (event: TranscriptEvent): boolean =>
-  event.kind === 'tool-result' || (event.kind === 'message' && event.role === 'user');
+/** The harness's id of the assistant message an event belongs to, when it names one (only messages and calls do). */
+const messageIdOf = (event: TranscriptEvent): string | undefined =>
+  event.kind === 'tool-result' ? undefined : event.messageId;
 
-/** Whether an event that closes the run holding `index` sits before it in the window: the run's start is in view. */
-function holdsTurnStart(events: readonly TranscriptEvent[], index: number): boolean {
-  let start = index;
-  while (start > 0 && !closesRun(events[start - 1] as TranscriptEvent)) start -= 1;
-  return start > 0;
+/**
+ * Whether the window PROVABLY holds the start of the assistant message that made `call`: its first event in the window is not the
+ * window's first, and before it sits something that ends an EARLIER stretch of the transcript: a user message, or the result of a
+ * call that is itself in the window and was made by another message. A result whose call is not in the window proves nothing (it
+ * may answer an earlier call of this very message, the window having been cut inside it), and neither do results of the message's
+ * own calls: the message is found by the id its events carry, never by walking back to the nearest result. A call that names no
+ * message cannot be placed, so it is not held.
+ */
+function holdsMessageStart(events: readonly TranscriptEvent[], call: TranscriptEvent): boolean {
+  const id = messageIdOf(call);
+  if (id === undefined) return false;
+  const first = events.findIndex(event => messageIdOf(event) === id);
+  if (first <= 0) return false;
+  const madeBy = new Map<string, string | undefined>();
+  for (const event of events) if (event.kind === 'tool-call') madeBy.set(event.call.id, event.messageId);
+  return events.slice(0, first).some(event => {
+    if (event.kind === 'tool-result') {
+      const maker = madeBy.get(event.result.callId);
+      return maker !== undefined && maker !== id;
+    }
+    return event.kind === 'message' && event.role === 'user';
+  });
 }
 
 /**
@@ -20,9 +37,11 @@ function holdsTurnStart(events: readonly TranscriptEvent[], index: number): bool
  * - no result has come back for it yet (a call with a result is over, so no prompt is for it);
  * - no OTHER call of the same tool is still unanswered in the tail (two shell calls waiting: which one is asked about is
  *   not something a transcript can say);
- * - the window PROVABLY holds the start of the current turn: before the first event of the assistant's own run that holds the
- *   call there is a tool result or a user message. A window that begins inside that run cannot say what came before it
- *   (an older shell call may be waiting just outside it), so it is none;
+ * - the window PROVABLY holds the start of the assistant message that made the call: the first event carrying that message's id
+ *   is not the window's first, and a tool result or a user message sits before it. A window that begins inside that message
+ *   cannot say what the message did before it (an older shell call of it may be waiting just outside), so it is none, and so is a
+ *   call that names no message (a harness that does not say which message made it, Codex today). A message longer than the
+ *   window is therefore simply refused, however many results sit between its calls;
  * - its input is an object whose `command` is a string.
  *
  * It returns the id, the tool and the command: nothing else of the call, and none of the conversation around it.
@@ -36,7 +55,7 @@ export function pendingToolUseIn(events: readonly TranscriptEvent[]): PendingToo
   const newest = events.findLast(event => event.kind === 'tool-call');
   if (newest?.kind !== 'tool-call') return undefined;
   const call = newest.call;
-  if (!holdsTurnStart(events, events.lastIndexOf(newest))) return undefined;
+  if (!holdsMessageStart(events, newest)) return undefined;
   if (answered.has(call.id)) return undefined;
   if (open.some(other => other.name === call.name && other.id !== call.id)) return undefined;
   const input = call.input;

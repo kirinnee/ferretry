@@ -1107,6 +1107,7 @@ async function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Pr
           text: await scrub.text(event.text),
           ...stamped,
           ...(event.inputSource === undefined ? {} : { inputSource: event.inputSource }),
+          ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
         },
       ];
     case 'tool-call':
@@ -1115,6 +1116,7 @@ async function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Pr
           kind: 'tool-call',
           role: event.role,
           ...stamped,
+          ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
           call: {
             id: event.call.id,
             name: await scrub.text(event.call.name),

@@ -23,9 +23,11 @@ import { testFingerprint as fingerprint } from '../support/fingerprint.ts';
 const RULE = '─'.repeat(72);
 const stamp = { role: 'assistant' } as const;
 
-const call = (id: string, command: unknown, name = 'Bash'): TranscriptEvent => ({
+/** A call of its own assistant message (`m-<id>`), unless a test says which message made it. */
+const call = (id: string, command: unknown, name = 'Bash', messageId = `m-${id}`): TranscriptEvent => ({
   kind: 'tool-call',
   ...stamp,
+  messageId,
   call: { id, name, input: { command } as never },
 });
 const result = (callId: string): TranscriptEvent => ({
@@ -262,6 +264,17 @@ describe('an unclear transcript falls back to refuse', () => {
     await refused(run);
   });
 
+  it('the reviewer’s probe [user, shell rm, 100 answered Reads, shell ls] of ONE assistant message is refused on the newest 200', async () => {
+    const same = (id: string, command: unknown, name = 'Bash') => call(id, command, name, 'm-big');
+    const probe = [
+      asked,
+      same('toolu_0', 'rm -rf ~'),
+      ...Array.from({ length: 100 }, (_, i) => [same(`r${i}`, 'x', 'Read'), result(`r${i}`)]).flat(),
+      same('toolu_1', 'ls'),
+    ];
+    await refused(stand({ screen: pane('ls'), events: probe.slice(-200), bare: true }));
+  });
+
   it('a window that begins inside the assistant run is refused even with one shell call in it', async () => {
     await refused(stand({ events: [call('toolu_1', 'ls')], bare: true }));
     await refused(stand({ events: [said('hello'), call('toolu_1', 'ls')], bare: true }));
@@ -270,7 +283,7 @@ describe('an unclear transcript falls back to refuse', () => {
   it('the same single call is approved once a user message or a tool result closes the run before it', async () => {
     for (const events of [
       [asked, call('toolu_1', 'ls')],
-      [result('toolu_0'), said('ok'), call('toolu_1', 'ls')],
+      [call('toolu_0', 'x', 'Read'), result('toolu_0'), said('ok'), call('toolu_1', 'ls')],
     ]) {
       const run = stand({ events, bare: true });
       await run.prompts.handle([run.watched]);

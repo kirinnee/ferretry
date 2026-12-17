@@ -4,9 +4,11 @@ import { conversationFor, pendingToolUseIn, type TranscriptEvent, WARDEN_PLUGIN 
 import { fakeConversation } from '../../contract/testing/index.ts';
 
 const F1 = 'f1' as FerretId;
-const call = (id: string, input: unknown, name = 'Bash'): TranscriptEvent => ({
+/** A call of the assistant message `messageId` (one message of its own per call unless a test says otherwise); `null` names none. */
+const call = (id: string, input: unknown, name = 'Bash', messageId: string | null = `m-${id}`): TranscriptEvent => ({
   kind: 'tool-call',
   role: 'assistant',
+  ...(messageId === null ? {} : { messageId }),
   call: { id, name, input: input as never },
 });
 const result = (callId: string): TranscriptEvent => ({
@@ -77,13 +79,68 @@ describe('the window must hold the start of the current turn', () => {
   });
 
   test('answers when a tool result or a user message closes the run just before it', () => {
-    expect(pendingToolUseIn([result('t0'), said, call('t1', { command: 'ls' })])).toMatchObject({ toolUseId: 't1' });
+    expect(
+      pendingToolUseIn([call('t0', { file: 'x' }, 'Read'), result('t0'), said, call('t1', { command: 'ls' })]),
+    ).toMatchObject({
+      toolUseId: 't1',
+    });
     expect(pendingToolUseIn([asked, call('t1', { command: 'ls' })])).toMatchObject({ toolUseId: 't1' });
   });
 
   test('a harness or assistant message does not close a run; only a result or a user message does', () => {
     const developer: TranscriptEvent = { kind: 'message', role: 'developer', text: 'x' };
     expect(pendingToolUseIn([developer, call('t1', { command: 'ls' })])).toBeUndefined();
+  });
+
+  test('is none for a call that names no assistant message, even with a user message before it', () => {
+    expect(pendingToolUseIn([asked, call('t1', { command: 'ls' }, 'Bash', null)])).toBeUndefined();
+  });
+});
+
+describe('one assistant message holding many calls, with results between them', () => {
+  /** The reviewer's probe: a user message, an unanswered `rm -rf ~`, 100 answered Reads, then `ls`: all ONE assistant message. */
+  const sameMessage = (id: string, input: unknown, name = 'Bash') => call(id, input, name, 'm-big');
+  const probe: TranscriptEvent[] = [
+    asked,
+    sameMessage('t0', { command: 'rm -rf ~' }),
+    ...Array.from({ length: 100 }, (_, i) => [sameMessage(`r${i}`, { file: 'x' }, 'Read'), result(`r${i}`)]).flat(),
+    sameMessage('t1', { command: 'ls' }),
+  ];
+
+  test('is none on the full list (the older shell call is still waiting) and on the newest 200 (the window begins inside the message)', () => {
+    expect(pendingToolUseIn(probe)).toBeUndefined();
+    expect(pendingToolUseIn(probe.slice(-200))).toBeUndefined();
+  });
+
+  test('is none whenever the window begins inside the message, wherever it is cut', () => {
+    for (const cut of [1, 2, 50, 100, 150, 202]) expect(pendingToolUseIn(probe.slice(cut))).toBeUndefined();
+  });
+
+  test('answers when the message is whole in the window and its earlier calls have results, however many results sit between them', () => {
+    const whole = [...probe.slice(0, 2), result('t0'), ...probe.slice(2)];
+    expect(pendingToolUseIn(whole)).toEqual({ toolUseId: 't1', tool: 'Bash', input: { command: 'ls' } });
+  });
+
+  test('answers when the message is whole in the window behind a result of an earlier message, and text of the same message', () => {
+    const text: TranscriptEvent = { kind: 'message', role: 'assistant', text: 'running it', messageId: 'm-big' };
+    const earlier = [call('old', { file: 'x' }, 'Read'), result('old')];
+    expect(pendingToolUseIn([...earlier, text, sameMessage('t1', { command: 'ls' })])).toMatchObject({
+      toolUseId: 't1',
+    });
+    // A result whose call is outside the window may answer a call of this very message: it proves nothing.
+    expect(pendingToolUseIn([result('old'), text, sameMessage('t1', { command: 'ls' })])).toBeUndefined();
+    // Nor does the result of the message's own call.
+    expect(
+      pendingToolUseIn([sameMessage('t0', { file: 'x' }, 'Read'), result('t0'), sameMessage('t1', { command: 'ls' })]),
+    ).toBeUndefined();
+    // The window begins at the message's text: nothing is known of what came before it.
+    expect(pendingToolUseIn([text, sameMessage('t1', { command: 'ls' })])).toBeUndefined();
+  });
+
+  test('a user message between the blocks of the message does not move its start', () => {
+    expect(
+      pendingToolUseIn([sameMessage('t0', { file: 'x' }, 'Read'), asked, sameMessage('t1', { command: 'ls' })]),
+    ).toBeUndefined();
   });
 });
 

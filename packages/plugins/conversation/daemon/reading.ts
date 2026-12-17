@@ -47,7 +47,8 @@ const KEEP_PENDING = HARNESS_PENDING;
 /**
  * How many of the newest transcript RECORDS the pending tool call is looked for in. The count is of raw records (reasoning,
  * usage and the rest are dropped after it), so the window is wider than it reads; the contract answers only when it holds the
- * start of the current turn (`pendingToolUseIn`), and a turn longer than this is simply refused.
+ * start of the assistant message that made the call (`pendingToolUseIn`), and a message that reaches further back than this
+ * is simply refused.
  */
 const PENDING_TOOL_TAIL = 200;
 

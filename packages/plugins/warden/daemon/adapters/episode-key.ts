@@ -5,8 +5,11 @@ import { WARDEN_EPISODE_KEY } from '../../contract/index.ts';
 /**
  * The keyed digest the command prompts' episodes are kept under (`CommandPromptPorts.fingerprint`): HMAC-SHA256 under a random
  * 32-byte secret made once and kept in the Warden's own state (`state/warden/episode-key.json`, `0600`). The key is read once per
- * daemon, never logged and never handed to anything but the digest; a file the kernel found damaged throws (the command prompts then
- * press nothing), and is never replaced by a fresh key. The digest is 128 bits of the MAC, hex.
+ * daemon, never logged and never handed to anything but the digest. A file the kernel found damaged throws here (the command
+ * prompts then press nothing, and each goes to the notice path) and is never replaced by a fresh key: the file is declared
+ * `narrower`, so the damage stops nothing else of the Warden, and `update` answers it (never `undefined`) rather than handing the
+ * transform an empty file to mint over. The kernel journals which file is damaged and why. The digest is
+ * 128 bits of the MAC, hex.
  */
 export function episodeFingerprint(
   state: StatePort,

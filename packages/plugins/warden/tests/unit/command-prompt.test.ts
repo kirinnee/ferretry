@@ -21,6 +21,9 @@ import {
 } from '../../daemon/lib/index.ts';
 import { recordedCommandPrompt, ferretCommandPrompt } from '../../daemon/command-prompt.ts';
 import { testFingerprint as fingerprint } from '../support/fingerprint.ts';
+import { state } from '@ferretry/kernel/host';
+import { episodeFingerprint } from '../../daemon/adapters/index.ts';
+import manifest from '../../manifest.ts';
 
 /**
  * Warden answers a Claude shell prompt: Yes on a safe command, Esc and one hint on the rest. Every case runs over a FAKE
@@ -854,6 +857,44 @@ describe('the dialog watch asks the command prompt before it tells anyone', () =
     });
     await off.look.look(false);
     should(asked).equal(0);
+  });
+});
+
+describe('a damaged episode key approves nothing', () => {
+  it('presses no key on a safe command, and the dialog watch hands the prompt to the notice path', async () => {
+    const disk = state.createMemoryHostFs();
+    disk.seed('/home/test/state/warden/episode-key.json', '{ not json', 0o600);
+    const damaged = state.createStatePort({
+      home: '/home/test',
+      pluginId: 'warden',
+      files: manifest.data.state,
+      fs: disk,
+    });
+    const run = stand({ command: 'ls', provenance: 'transcript' }, { fingerprint: episodeFingerprint(damaged) });
+    const raised: string[] = [];
+    let memory: Record<string, readonly string[]> = {};
+    const look = new WardenDialogWatch({
+      dialogs: async () => [watched()],
+      memory: {
+        read: async () => memory,
+        write: async next => {
+          memory = next;
+        },
+      },
+      notices: {
+        raise: async notice => {
+          raised.push(notice.dialogId);
+          return 'created';
+        },
+        clear: async () => undefined,
+      },
+      prompts: run.prompts,
+      record: () => undefined,
+    });
+    await look.look(true);
+    should(run.pressed).eql([]);
+    should(run.nudges).eql([]);
+    should(raised).eql([ID]);
   });
 });
 

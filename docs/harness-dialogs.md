@@ -285,8 +285,10 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   `tool_use` that is the newest call of the ferret's own transcript, read through Conversation's narrow, Warden-only
   `ConversationApi.pendingToolUse(ferret)` (id, tool and masked command; never a whole tail). It answers nothing, and the prompt then reads as
   `pane` and is refused, when the transcript cannot be read, when two shell calls wait, when the waiting one is not the newest call, when it
-  has its result already, when it is not a shell call, or when its window does not provably hold the START of the current turn (a tool
-  result or a user message before the assistant's own run that holds the call: otherwise an older shell call may wait just outside it).
+  has its result already, when it is not a shell call, or when its window does not provably hold the START of the assistant message that made the call (events carry
+  the harness's `messageId`; the first event of that message in the window is not the window's first, and before it sits a user message or the
+  result of a call, in the window, of another message: otherwise an older shell call of the same message may wait just outside it, and a message
+  longer than the 200-record window is simply refused, however many results sit between its calls; a call that names no message, Codex today, is refused).
   The command is judged as the RAW string: a transcript command is refused unless it equals its own trim and is printable ASCII only
   (space to `~`: no CR, LF, tab, BOM, no-break or zero-width space, control or non-ASCII byte), BEFORE any trim or fold and before the
   allowlist, and a command with such a byte is never put to a later decider. A command that passes the allowlist but has no pending
@@ -308,7 +310,9 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   prompt is declined the gentle way (Esc and the `untrusted` hint) instead of waiting in silence for Claude's own timer.
 - **A Bash record the pane does not show** (a changed pane, a title or rule inside the command) is handed to the notice path, never parked in silence.
 - **One prompt, one episode**: the episode ignores Claude's countdown text, and is kept as an HMAC-SHA256 under a random 32-byte secret the
-  Warden makes once and keeps in `state/warden/episode-key.json` (`0600`, private, never logged), so the memory never holds a bare hash of a command. Prompts raise no owner ask; keys that did not take
+  Warden makes once and keeps in `state/warden/episode-key.json` (`0600`, private, never logged), so the memory never holds a bare hash of a command. A damaged `episode-key.json` stops nothing else of the Warden (the file is declared
+  `narrower`): no key can be had, so no command prompt is approved and each goes to the notice path, and the file is never replaced by a fresh key
+  while it stands (the kernel journals it). Prompts raise no owner ask; keys that did not take
   are handed back to the notice path once.
 - **Never in a ferret the owner drives** (this slice): nothing is pressed, declined or typed; the existing notice path keeps it.
 - **Every Yes and refusal** is in Warden Activity (`approve_command` / `refuse_command` actions) and the journal.
