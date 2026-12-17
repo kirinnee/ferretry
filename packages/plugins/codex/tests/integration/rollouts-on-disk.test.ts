@@ -504,3 +504,73 @@ describe('mig-harness-home: whether `codex resume <id>` would find its conversat
     expect(await broken.has('f1' as FerretId, 'n')).toBeUndefined();
   });
 });
+
+describe('Codex rollouts: where the newest turn stands (reply streaming)', () => {
+  const at = (second: number) => `2026-12-17T10:00:0${second}.000Z`;
+  const started = (stamp: string) =>
+    `${JSON.stringify({ timestamp: stamp, type: 'event_msg', payload: { type: 'task_started' } })}\n`;
+  const saidAt = (stamp: string, text: string) =>
+    `${JSON.stringify({
+      timestamp: stamp,
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
+    })}\n`;
+  const FERRET = 'f1' as FerretId;
+
+  test('names the turn by its start, counts the agent messages it holds, and keeps the newest one’s front MASKED', async () => {
+    // A person's own message in the rollout is neither a turn start nor an agent reply: it is left out of the count.
+    const userAt = (stamp: string, text: string) =>
+      `${JSON.stringify({ timestamp: stamp, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } })}\n`;
+    const w = await world('sk-PLANTED');
+    await w.rollouts.launched(w.specOf('f1'));
+    await w.write(
+      'f1',
+      'rollout-a.jsonl',
+      `${header('native-a', w.agent('f1'))}${started(at(0))}${saidAt(at(1), 'old turn reply')}${started(at(2))}${userAt(at(2), 'go')}${saidAt(at(3), 'Let me look.')}${saidAt(at(4), 'The key is sk-PLANTED, noted')}`,
+    );
+
+    expect(await w.rollouts.replyTurn(FERRET)).toEqual({
+      turn: at(2),
+      landed: 2,
+      newest: 'The key is ******, noted',
+    });
+  });
+
+  test('is read again only when the rollout moved, and a turn that has no reply yet has none landed', async () => {
+    const w = await world();
+    await w.rollouts.launched(w.specOf('f1'));
+    const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
+    await writeFile(target, `${header('native-a', w.agent('f1'))}${started(at(0))}`);
+    const first = await w.rollouts.replyTurn(FERRET);
+    expect(first).toEqual({ turn: at(0), landed: 0, newest: undefined });
+    // The same stamp is the same answer, never read again.
+    expect(await w.rollouts.replyTurn(FERRET)).toBe(first);
+    writeFileSync(target, `${header('native-a', w.agent('f1'))}${started(at(0))}${saidAt(at(1), 'now landed')}`);
+    expect(await w.rollouts.replyTurn(FERRET)).toEqual({ turn: at(0), landed: 1, newest: 'now landed' });
+    w.rollouts.forget(FERRET);
+    expect(await w.rollouts.replyTurn(FERRET)).toEqual({ turn: at(0), landed: 1, newest: 'now landed' });
+  });
+
+  test('a rollout with no turn start names no turn, and an event with no instant is the rollout’s own', async () => {
+    const w = await world();
+    await w.rollouts.launched(w.specOf('f1'));
+    await w.write('f1', 'rollout-a.jsonl', `${header('native-a', w.agent('f1'))}${saidAt(at(1), 'orphan reply')}`);
+    expect(await w.rollouts.replyTurn(FERRET)).toBeUndefined();
+    const bare = (payload: unknown, type = 'event_msg') => `${JSON.stringify({ type, payload })}\n`;
+    await w.write(
+      'f1',
+      'rollout-a.jsonl',
+      `${header('native-a', w.agent('f1'))}${bare({ type: 'task_started' })}${bare({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'no clock' }] }, 'response_item')}`,
+    );
+    const turn = await w.rollouts.replyTurn(FERRET);
+    expect(turn?.landed).toBe(1);
+    expect(turn?.newest).toBe('no clock');
+  });
+
+  test('a ferret with no proved rollout has no turn', async () => {
+    const w = await world();
+    expect(await w.rollouts.replyTurn(FERRET)).toBeUndefined();
+    await w.rollouts.launched(w.specOf('f1'));
+    expect(await w.rollouts.replyTurn(FERRET)).toBeUndefined();
+  });
+});

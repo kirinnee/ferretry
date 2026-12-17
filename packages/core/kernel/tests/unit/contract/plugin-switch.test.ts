@@ -1,0 +1,150 @@
+/** The one reading of "turn a plugin on or off" that `fy plugin on|off` and `POST /v1/plugins/switch` both ask. */
+import { describe, expect, test } from 'bun:test';
+import {
+  buildPluginGraph,
+  parsePluginsFile,
+  PluginSwitchAnswerSchema,
+  PluginSwitchBodySchema,
+  planSwitch,
+  switchedPluginsText,
+  type GraphSubject,
+} from '../../../contract/plugin-switch.ts';
+
+const port = (name: string) => ({ [name]: { name } });
+const PLUGINS: readonly GraphSubject[] = [
+  { id: 'base', provides: port('base') },
+  { id: 'mid', provides: port('mid'), needs: port('base') },
+  { id: 'top', needs: port('mid'), uses: port('extra') },
+  { id: 'extra', provides: port('extra') },
+  { id: 'loner', needs: port('missing-provider'), uses: port('loner-self'), provides: port('loner-self') },
+];
+const graph = buildPluginGraph(PLUGINS);
+
+describe('who needs whom', () => {
+  test("edges are the providers a plugin's tokens resolve to, never itself and never an unprovided port", () => {
+    expect(graph.edges('top')).toEqual({ needs: ['mid'], uses: ['extra'] });
+    expect(graph.edges('loner')).toEqual({ needs: [], uses: [] });
+    expect(graph.edges('ghost')).toEqual({ needs: [], uses: [] });
+  });
+  test('dependents are transitive and sorted; users only use', () => {
+    expect(graph.dependentsOf('base')).toEqual(['mid', 'top']);
+    expect(graph.dependentsOf('top')).toEqual([]);
+    expect(graph.usersOf('extra')).toEqual(['top']);
+  });
+});
+
+const subject = (id: string, core = false) => ({ id, title: id.toUpperCase(), core });
+const running = (on: Record<string, boolean>) => (id: string) => on[id];
+
+describe('planSwitch', () => {
+  test('a core piece is refused whichever way', () => {
+    const plan = planSwitch({
+      subject: subject('gate', true),
+      to: 'off',
+      graph,
+      running: running({}),
+      withDependents: true,
+      withNeeds: true,
+    });
+    expect(plan).toEqual({ kind: 'refused', refusal: { kind: 'core', title: 'GATE' } });
+  });
+  test('off: what is running and needs it is named first; confirmed, it goes along; stopped ones are not named', () => {
+    const base = {
+      subject: subject('base'),
+      to: 'off',
+      graph,
+      running: running({ mid: true, top: false }),
+      withNeeds: false,
+    } as const;
+    expect(planSwitch({ ...base, withDependents: false })).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'needed-by', title: 'BASE', ids: ['mid'] },
+    });
+    expect(planSwitch({ ...base, withDependents: true })).toEqual({
+      kind: 'ok',
+      ids: ['base', 'mid'],
+      shown: ['base', 'mid'],
+      together: false,
+    });
+    expect(planSwitch({ ...base, running: running({}), withDependents: false })).toMatchObject({
+      kind: 'ok',
+      ids: ['base'],
+    });
+  });
+  test('on: what it needs that is off is named first; confirmed, it comes on too; running ones are left alone', () => {
+    const base = {
+      subject: subject('mid'),
+      to: 'on',
+      graph,
+      running: running({ base: false }),
+      withDependents: false,
+    } as const;
+    expect(planSwitch({ ...base, withNeeds: false })).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'needs-off', title: 'MID', ids: ['base'] },
+    });
+    expect(planSwitch({ ...base, withNeeds: true })).toMatchObject({ kind: 'ok', ids: ['mid', 'base'] });
+    expect(planSwitch({ ...base, running: running({ base: true }), withNeeds: false })).toMatchObject({
+      kind: 'ok',
+      ids: ['mid'],
+    });
+  });
+  test('turning either work plugin on says both, because Work comes on as one; off says only the one', () => {
+    const base = { graph, running: running({}), withDependents: false, withNeeds: false } as const;
+    expect(planSwitch({ ...base, subject: subject('board'), to: 'on' })).toEqual({
+      kind: 'ok',
+      ids: ['board'],
+      shown: ['board', 'agenda'],
+      together: true,
+    });
+    expect(planSwitch({ ...base, subject: subject('agenda'), to: 'off' })).toMatchObject({
+      shown: ['agenda'],
+      together: false,
+    });
+  });
+});
+
+describe('the plugins.yaml text a switch leaves', () => {
+  test('an unreadable file, or one that is not a map of on/off, is "unreadable"', () => {
+    expect(switchedPluginsText('plugins: [oops\n', ['a'], 'off')).toEqual({ kind: 'unreadable' });
+    expect(switchedPluginsText('plugins:\n  a: maybe\n', ['a'], 'off')).toEqual({ kind: 'unreadable' });
+    expect(parsePluginsFile('{')).toBeUndefined();
+  });
+  test('off writes the line, keeping what the person wrote; on removes nothing but turns an off line on', () => {
+    const off = switchedPluginsText('# mine\nplugins:\n  b: on # keep\n', ['a'], 'off');
+    expect(off).toMatchObject({ kind: 'text' });
+    expect(off.kind === 'text' ? off.text : '').toContain('# mine');
+    expect(off.kind === 'text' ? off.text : '').toContain('a: off');
+    const on = switchedPluginsText('plugins:\n  a: off\n', ['a'], 'on');
+    expect(on.kind === 'text' ? on.text : '').toContain('a: on');
+  });
+  test('nothing to change is "same", an empty or missing file included', () => {
+    expect(switchedPluginsText('plugins:\n  a: off\n', ['a'], 'off')).toEqual({ kind: 'same' });
+    expect(switchedPluginsText('', ['a'], 'on')).toEqual({ kind: 'same' });
+    expect(switchedPluginsText('', ['a'], 'off')).toMatchObject({ kind: 'text' });
+  });
+  test('work plugins: on turns work on; off keeps a work that is not on as it is, and writes the line once work is on', () => {
+    const on = switchedPluginsText('', ['board', 'agenda'], 'on');
+    expect(on.kind === 'text' ? on.text : '').toContain('work: on');
+    expect(switchedPluginsText('', ['board'], 'off')).toEqual({ kind: 'same' });
+    const off = switchedPluginsText('work: on\n', ['board'], 'off');
+    expect(off.kind === 'text' ? off.text : '').toContain('board: off');
+  });
+});
+
+describe('the wire', () => {
+  test('the body is strict and the answer round-trips', () => {
+    expect(PluginSwitchBodySchema.safeParse({ id: 'streaming', to: 'off', withDependents: true }).success).toBe(true);
+    expect(PluginSwitchBodySchema.safeParse({ id: 'streaming', to: 'off', extra: 1 }).success).toBe(false);
+    const answer = {
+      outcome: 'applied' as const,
+      to: 'off' as const,
+      ids: ['streaming'],
+      shown: ['streaming'],
+      restartNeeded: true,
+      etag: 'e',
+    };
+    expect(PluginSwitchAnswerSchema.parse(answer)).toEqual(answer);
+    expect(PluginSwitchAnswerSchema.safeParse({ ...answer, outcome: 'done' }).success).toBe(false);
+  });
+});
