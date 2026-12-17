@@ -73,7 +73,8 @@
       "susSubprocessSeconds": 600,
       "maxAssignedWardens": 1,
       "assignedCooldownMinutes": 30,
-      "blessMinutes": 15
+      "blessMinutes": 15,
+      "staleAfterMs": 30000
     },
     "flags": [],
     "fingerprint": "",
@@ -240,7 +241,8 @@
       "susSubprocessSeconds": 600,
       "maxAssignedWardens": 1,
       "assignedCooldownMinutes": 30,
-      "blessMinutes": 15
+      "blessMinutes": 15,
+      "staleAfterMs": 30000
     },
     "lastSweepAt": "2026-11-06T09:00:00.000Z",
     "flags": [
