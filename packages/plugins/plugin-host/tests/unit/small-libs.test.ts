@@ -3,6 +3,7 @@ import { answeredHeaders, forwardedHeaders, proxyRequest } from '../../daemon/li
 import { clientUrl, listEntries } from '../../daemon/lib/list.ts';
 import { matchRoute } from '../../daemon/lib/route-match.ts';
 import { reviewAsk, reviewTitle } from '../../daemon/lib/review.ts';
+import { invisibleIn, outsideInput, specifierProblem } from '../../daemon/lib/source-checks.ts';
 import { starterFiles } from '../../daemon/lib/starter.ts';
 import { pluginYaml } from '../../daemon/lib/plugin-yaml.ts';
 
@@ -149,7 +150,7 @@ describe('the review ask', () => {
     expect(refused.context).not.toContain('## OS limits');
     const long = reviewAsk({ ...facts, diff: 'x'.repeat(70_000) });
     expect((long.context as string).length).toBeLessThan(64_000);
-    expect(long.context).toContain('fy plugin show standup --diff');
+    expect(long.context).toContain('fy plugin inspect standup --diff');
     const tricky = reviewAsk({ ...facts, diff: '+```\n+````' });
     expect(tricky.context).toContain('`````diff');
     expect(reviewAsk({ ...facts, changedBy: 'ferret-3', replaces: '0.9.0', whatChanged: 'More.' }).title).toContain(
@@ -177,5 +178,21 @@ describe('the starter', () => {
 describe('pluginYaml is exported for the generated listing', () => {
   test('exists', () => {
     expect(typeof pluginYaml).toBe('function');
+  });
+});
+
+describe('what a build read', () => {
+  test('is inside the approved copy only when every path is a plain relative one', () => {
+    expect(outsideInput(['app/index.ts', 'app/lib/a.ts'])).toBeUndefined();
+    expect(outsideInput(['app/index.ts', '../editable/x.ts', '/etc/x'])).toBe('../editable/x.ts');
+    expect(outsideInput(['app/../../x.ts'])).toBe('app/../../x.ts');
+    expect(outsideInput(['/abs/x.ts'])).toBe('/abs/x.ts');
+    expect(specifierProblem('app/index.ts', './a.ts')).toBeUndefined();
+    expect(specifierProblem('app/index.ts', '../a.ts')).toBeUndefined();
+    expect(specifierProblem('app/index.ts', '../../a.ts')).toContain('leaves the plugin');
+    expect(specifierProblem('index.ts', './x/../../a.ts')).toContain('leaves the plugin');
+    expect(specifierProblem('app/index.ts', 'zod')).toBeUndefined();
+    expect(invisibleIn('plain')).toBeUndefined();
+    expect(invisibleIn('a\nb​c')).toEqual({ point: 'U+200B', line: 2 });
   });
 });

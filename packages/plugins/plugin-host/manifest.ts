@@ -141,7 +141,7 @@ export default definePlugin({
         args: [],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
-      verb('plugin show', {
+      verb('plugin inspect', {
         summary: 'show one added plugin: who wrote it, where it hooks in and its last error',
         args: [{ name: 'id', help: 'the plugin’s id' }],
         options: [

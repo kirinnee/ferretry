@@ -15,6 +15,15 @@ export type Sha256 = (bytes: Uint8Array) => Promise<Uint8Array>;
  */
 export const FOLDER_LIMITS = { files: 200, fileBytes: 1024 * 1024, totalBytes: 8 * 1024 * 1024 } as const;
 
+/**
+ * The most lines all the text of a folder may hold. The owner reads every changed line, and the daemon makes the diff on its
+ * main loop, so the folder is refused past this rather than diffed slowly: 50 000 lines is far past anything read at a yes.
+ */
+export const MAX_FOLDER_LINES = 50_000;
+
+/** The most a built client bundle may be: past it the build is killed and the half does not build. */
+export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
+
 /** Folders never read: dependencies and version control are not the plugin's own source. */
 export const SKIPPED_FOLDERS: ReadonlySet<string> = new Set(['node_modules', '.git']);
 
@@ -68,4 +77,15 @@ export function overLimit(count: number, largest: number, total: number): string
 export function plainRelativePath(path: string): boolean {
   if (path === '' || path.startsWith('/') || path.includes('\0') || path.includes('\\')) return false;
   return path.split('/').every(part => part !== '' && part !== '.' && part !== '..');
+}
+
+const strict = new TextDecoder('utf-8', { fatal: true });
+
+/** The text of some bytes, or `undefined` when they are not valid UTF-8. */
+export function utf8Text(bytes: Uint8Array): string | undefined {
+  try {
+    return strict.decode(bytes);
+  } catch {
+    return undefined;
+  }
 }

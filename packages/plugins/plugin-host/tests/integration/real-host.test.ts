@@ -231,3 +231,16 @@ describe('an added plugin, from starter to running process', () => {
     expect((await plugins(host)).find(candidate => candidate.id === 'crashy')).toBeUndefined();
   }, 60_000);
 });
+
+describe('the names the real route table claims', () => {
+  test('are read from the kernel’s own table: an added plugin cannot be created under one', async () => {
+    standing = ownerStanding();
+    const { host } = await boot();
+    // `plugins` is the first segment of this very plugin's routes: read from the table the dispatcher matches against.
+    const taken = await send(host, 'POST', '/v1/plugins/added', { id: 'plugins', shape: 'daemon' });
+    expect(taken.status).toBe(409);
+    expect(JSON.parse(taken.body).message ?? taken.body).toContain('starts routes Ferretry itself serves');
+    const fresh = await send(host, 'POST', '/v1/plugins/added', { id: 'my-own', shape: 'daemon' });
+    expect(fresh.status).toBe(201);
+  });
+});

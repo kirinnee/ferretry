@@ -8,10 +8,24 @@ import { ClientHashSchema, PluginHostIdSchema } from './wire.ts';
  * hashes to anything else is waiting for the owner. The file is the daemon's own, `0600`, in its private state folder;
  * nothing but an approval written by an owner's act ever adds to it.
  */
+/**
+ * THE VERSION THAT HAS PROVEN ITSELF: the last one whose daemon half said `ready` and whose client half was built and kept.
+ * `approved` is the owner's latest yes and may not have started yet (or may have failed); `running` is what a restart
+ * starts FIRST, so a version that never proved itself can never take the place of one that did. `clientHash` is the SHA-256
+ * of the client bundle kept beside the copy: it is what is served at boot, and bytes that do not hash to it are not served.
+ */
+export const RunningPluginSchema = z.strictObject({
+  version: z.string().min(1).max(64),
+  hash: ClientHashSchema,
+  clientHash: ClientHashSchema.optional(),
+});
+export type RunningPlugin = z.infer<typeof RunningPluginSchema>;
+
 export const ApprovedPluginSchema = z.strictObject({
   version: z.string().min(1).max(64),
   hash: ClientHashSchema,
   approvedAt: InstantSchema,
+  running: RunningPluginSchema.optional(),
 });
 export type ApprovedPlugin = z.infer<typeof ApprovedPluginSchema>;
 

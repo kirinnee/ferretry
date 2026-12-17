@@ -1,5 +1,6 @@
 import type { RaiseInput } from '@ferretry/core-asks/contract/v2';
 import type { FileStat } from './diff.ts';
+import { revealInvisible } from './source-checks.ts';
 
 /** What the owner reads at the yes. Every field is the plugin's own text or a name; nothing here is a secret. */
 export interface ReviewFacts {
@@ -25,12 +26,15 @@ export interface ReviewFacts {
 /** The context an ask may hold is 64 000 characters; the diff gets what the rest leaves. */
 const CONTEXT_LIMIT = 60_000;
 
-/** A fence longer than any run of backticks inside, so the diff cannot close it early. */
-function fenced(text: string): string {
+/** A fence longer than any run of backticks inside, so the text cannot close it early. */
+function fenced(text: string, language: string): string {
   const longest = Math.max(2, ...[...text.matchAll(/`+/gu)].map(match => match[0].length));
   const fence = '`'.repeat(longest + 1);
-  return `${fence}diff\n${text}\n${fence}`;
+  return `${fence}${language}\n${text}\n${fence}`;
 }
+
+/** One line of the plugin's own words, for a place a heading or list could be faked from a newline. */
+const oneLine = (text: string): string => text.replace(/\s+/gu, ' ').trim();
 
 const bullets = (items: readonly string[]): string =>
   items.length === 0 ? '_none_' : items.map(item => `- ${item.replace(/\s+/gu, ' ')}`).join('\n');
@@ -61,10 +65,10 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
   // The shape the owner reads, top to bottom: what the author says changed, which files and by how much, then who, then the rest.
   const head = [
     facts.refusal === undefined
-      ? `## What changed\n${facts.whatChanged ?? '_the author did not say_'}`
-      : `## Why it cannot be reviewed yet\n${facts.refusal}`,
+      ? `## What changed\nThe author's own words, shown as plain text (nothing in it is a heading or a list of this review):\n${facts.whatChanged === undefined ? '_the author did not say_' : revealInvisible(fenced(facts.whatChanged, 'text'))}`
+      : `## Why it cannot be reviewed yet\n${oneLine(facts.refusal)}`,
     `## Files changed\n${statLines(facts.stat)}`,
-    `## Who changed it\n${writer(facts)}${facts.author === undefined ? '' : `, written by ${facts.author}`}`,
+    `## Who changed it\n${writer(facts)}${facts.author === undefined ? '' : `, written by ${oneLine(facts.author)}`}`,
     `## Where it hooks in\n${bullets(facts.hookPoints)}`,
     `## Programs it can start\n${bullets(facts.programs)}`,
     facts.osLimits
@@ -77,17 +81,17 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
   const diff =
     facts.diff.length <= room
       ? facts.diff
-      : `${facts.diff.slice(0, room)}\n… (cut: the rest is in \`fy plugin show ${facts.id} --diff\`)`;
+      : `${facts.diff.slice(0, room)}\n… (cut: the rest is in \`fy plugin inspect ${facts.id} --diff\`)`;
   return {
     kind: 'task',
     title: reviewTitle(facts),
-    why: `${writer(facts)} saved a ${facts.replaces === undefined ? 'new plugin' : 'new version'}. Until you say yes, ${facts.replaces === undefined ? 'it does not run' : `${facts.replaces} keeps running`}.${facts.whatChanged === undefined ? '' : ` ${facts.whatChanged}`}`.slice(
+    why: `${writer(facts)} saved a ${facts.replaces === undefined ? 'new plugin' : 'new version'}. Until you say yes, ${facts.replaces === undefined ? 'it does not run' : `${facts.replaces} keeps running`}.${facts.whatChanged === undefined ? '' : ` ${oneLine(facts.whatChanged)}`}`.slice(
       0,
       2000,
     ),
     howToResolve:
       'Open Settings › Plugins, read the diff and press Approve (it asks for your passkey). A ferret cannot approve.',
-    context: `${prefix}${fenced(diff)}`,
+    context: `${prefix}${fenced(diff, 'diff')}`,
     urgency: 2,
     about: { kind: 'machine' },
     raisedBy: 'daemon',

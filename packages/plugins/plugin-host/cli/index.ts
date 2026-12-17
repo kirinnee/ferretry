@@ -39,10 +39,10 @@ export default implementCli(manifest, {
           print(invocation.options.json === true, { plugins }, listLines(plugins));
           return 0;
         },
-        'plugin show': async invocation => {
+        'plugin inspect': async invocation => {
           const id = invocation.args[0];
           if (id === undefined) {
-            io.err('usage: fy plugin show <id> [--diff]\n');
+            io.err('usage: fy plugin inspect <id> [--diff]\n');
             return 2;
           }
           if (invocation.options.diff === true) {

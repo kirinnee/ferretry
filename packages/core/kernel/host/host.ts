@@ -120,6 +120,7 @@ import {
   kernelTools,
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
+import { claimedSegmentsOf } from './router.ts';
 import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
@@ -1169,6 +1170,7 @@ async function bootLocked(
         },
       },
       plugins: {
+        claimedSegments: () => claimedSegmentsOf(routes),
         inventory: () =>
           manifests.map(entry => {
             const status = records.get(entry.id)?.status;

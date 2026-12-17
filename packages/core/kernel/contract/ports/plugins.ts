@@ -16,4 +16,10 @@ export interface PluginInventoryEntry {
  */
 export interface PluginsPort {
   inventory(): readonly PluginInventoryEntry[];
+  /**
+   * The first `/v1/` segment of every route the daemon serves under a fixed name (`pair`, `sessions`, `plugins`, …), read
+   * from the one route table the dispatcher matches against: a plugin id equal to one of them would take the unmatched
+   * remainder of that built-in path, so no added plugin may be given one.
+   */
+  claimedSegments(): readonly string[];
 }

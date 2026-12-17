@@ -1,5 +1,11 @@
 import type { StatePort } from '@ferretry/kernel/contract';
-import { type ApprovedFile, type ApprovedPlugin, PLUGIN_APPROVED, REJECTED_PER_PLUGIN } from '../../contract/index.ts';
+import {
+  type ApprovedFile,
+  type ApprovedPlugin,
+  PLUGIN_APPROVED,
+  REJECTED_PER_PLUGIN,
+  type RunningPlugin,
+} from '../../contract/index.ts';
 import type { ApprovalRecord } from '../lib/ports.ts';
 
 const EMPTY: ApprovedFile = { plugins: {}, rejected: {} };
@@ -25,8 +31,23 @@ export class StateApprovalRecord implements ApprovalRecord {
     return (await this.#read()).plugins;
   }
 
-  async set(id: string, approved: ApprovedPlugin): Promise<void> {
-    await this.#write(current => ({ ...current, plugins: { ...current.plugins, [id]: approved } }));
+  async set(id: string, approved: Omit<ApprovedPlugin, 'running'>): Promise<void> {
+    await this.#write(current => {
+      const running = current.plugins[id]?.running;
+      return {
+        ...current,
+        plugins: { ...current.plugins, [id]: { ...approved, ...(running === undefined ? {} : { running }) } },
+      };
+    });
+  }
+
+  async markRunning(id: string, running: RunningPlugin): Promise<void> {
+    await this.#write(current => {
+      const known = current.plugins[id];
+      return known === undefined
+        ? current
+        : { ...current, plugins: { ...current.plugins, [id]: { ...known, running } } };
+    });
   }
 
   async delete(id: string): Promise<void> {

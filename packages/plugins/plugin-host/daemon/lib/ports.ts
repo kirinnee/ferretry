@@ -1,5 +1,6 @@
 import type { AskRef, RaiseInput, RaiseMeta, RequestMeta, CloseInput } from '@ferretry/core-asks/contract/v2';
-import type { ApprovedPlugin } from '../../contract/index.ts';
+import type { FencedPath } from '@ferretry/kernel/contract';
+import type { ApprovedPlugin, RunningPlugin } from '../../contract/index.ts';
 import type { FileSet } from './files.ts';
 
 /** What the service needs from the world, as seams: every one has a real adapter and a test fake. */
@@ -27,18 +28,25 @@ export interface SourceFolders {
 /** The approved, content-addressed copies: what actually runs. Written only by an owner's approval. */
 export interface ApprovedCopies {
   /** Writes the files under `<id>/<hash>/` and answers the folder's absolute path. */
-  write(id: string, hash: string, files: FileSet): Promise<string>;
+  write(id: string, hash: string, files: FileSet): Promise<FencedPath>;
   /** Reads a copy back, to prove at boot that it still hashes to its name. */
   read(id: string, hash: string): Promise<FileSet | undefined>;
   /** The absolute path of a copy's folder. */
-  dir(id: string, hash: string): string;
-  /** Removes every copy of a plugin except `keep`, or all of them. */
-  prune(id: string, keep?: string): Promise<void>;
+  dir(id: string, hash: string): FencedPath;
+  /** Keeps the client bundle built from a copy, beside it and named by the copy's hash: the bytes that are served, byte for byte. */
+  writeBundle(id: string, hash: string, bytes: Uint8Array): Promise<void>;
+  /** The kept bundle of a copy, or `undefined` when there is none. */
+  readBundle(id: string, hash: string): Promise<Uint8Array | undefined>;
+  /** Removes every copy (and its bundle) of a plugin except those named in `keep`, or all of them. */
+  prune(id: string, keep?: readonly string[]): Promise<void>;
 }
 
 export interface ApprovalRecord {
   all(): Promise<Readonly<Record<string, ApprovedPlugin>>>;
-  set(id: string, approved: ApprovedPlugin): Promise<void>;
+  /** Records the owner's yes. The version recorded as running is left as it was: a yes does not prove anything. */
+  set(id: string, approved: Omit<ApprovedPlugin, 'running'>): Promise<void>;
+  /** Records the version that has proven itself, next to the approval. */
+  markRunning(id: string, running: RunningPlugin): Promise<void>;
   /** Forgets the approval AND every rejected hash of this plugin. */
   delete(id: string): Promise<void>;
   /** The hashes the owner said no to, per plugin: a restart does not ask about them again. */
@@ -53,7 +61,7 @@ export type Bundled =
 
 /** Builds a plugin's client half into one browser JS file from an APPROVED copy's folder, by a sealed Bun run outside the daemon. */
 export interface ClientBundler {
-  build(directory: string): Promise<Bundled>;
+  build(directory: FencedPath): Promise<Bundled>;
 }
 
 /** The machine agenda, as this plugin uses it: one standing ask per plugin. */

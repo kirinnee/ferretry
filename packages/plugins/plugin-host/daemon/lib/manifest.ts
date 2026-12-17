@@ -21,7 +21,7 @@ const IN_PROCESS_FIELDS = ['needs', 'uses', 'provides', 'hooks'] as const;
 const TextSchema = (max: number) => z.string().trim().min(1).max(max);
 
 /** The route facts the proxy and the review need; the rest of a descriptor is kept for the review as written. */
-const RouteSchema = z.looseObject({ key: z.string(), method: z.string(), path: z.string() });
+const RouteSchema = z.looseObject({ method: z.string(), path: z.string() });
 
 const ProgramsSchema = z.array(TextSchema(200)).max(50);
 
@@ -52,6 +52,8 @@ export interface ManifestContext {
   readonly folderId: string;
   /** Ids the build carries in-tree: an added plugin can never take one. */
   readonly inTreeIds: ReadonlySet<string>;
+  /** First path segments under `/v1/` that Ferretry's own routes already start with (from the kernel's route table): never an added id. */
+  readonly reservedSegments: ReadonlySet<string>;
   /** Whether an earlier version was approved: `whatChanged` is then required. */
   readonly hasApprovedVersion: boolean;
 }
@@ -104,10 +106,13 @@ function routesOf(id: string, raw: unknown, problems: string[]): readonly AddedR
   for (const entry of list(raw)) {
     const route = RouteSchema.safeParse(entry);
     if (!route.success) {
-      problems.push('a route must name its key, method and path');
+      problems.push('a route must name its method and path');
       continue;
     }
-    const { key, method, path } = route.data;
+    const { method, path } = route.data;
+    // The key the owner reads is made HERE from the method and path the proxy will really match, never taken from the
+    // route's own object, so the ask cannot name one route while another is served.
+    const key = `${method} ${path}`;
     const detail = entry as Readonly<Record<string, unknown>>;
     if (!(METHODS as readonly string[]).includes(method)) {
       problems.push(`route ${key}: the method must be one of ${METHODS.join(', ')}`);
@@ -186,6 +191,10 @@ export function checkAddedManifest(raw: unknown, context: ManifestContext): Mani
       problems.push(`\`id\` is "${id}" but the folder is "${context.folderId}": they must match`);
     if (context.inTreeIds.has(id) || isSecurityPath(id))
       problems.push(`the id "${id}" belongs to a plugin built into Ferretry; an added plugin can never take it`);
+    else if (context.reservedSegments.has(id))
+      problems.push(
+        `the id "${id}" starts routes Ferretry itself serves (/v1/${id}/…); an added plugin can never take it`,
+      );
   }
   if (manifest.core === true) problems.push('an added plugin cannot be core');
   if (manifest.api !== 5) problems.push('`api` must be 5');

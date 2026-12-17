@@ -15,7 +15,8 @@ import type {
   SourceFolders,
 } from '../../daemon/lib/ports.ts';
 import type { LaunchSpec, Launcher } from '../../daemon/lib/supervisor.ts';
-import type { ApprovedPlugin } from '../../contract/index.ts';
+import type { ApprovedPlugin, RunningPlugin } from '../../contract/index.ts';
+import type { FencedPath } from '@ferretry/kernel/contract';
 
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
 export const files = (entries: Readonly<Record<string, string>>): FileSet =>
@@ -149,20 +150,28 @@ export class MemoryFolders implements SourceFolders {
 export class MemoryCopies implements ApprovedCopies {
   readonly copies = new Map<string, FileSet>();
   pruned: string[] = [];
-  dir(id: string, hash: string): string {
-    return `/approved/${id}/${hash}`;
+  readonly bundles = new Map<string, Uint8Array>();
+  dir(id: string, hash: string): FencedPath {
+    return `/approved/${id}/${hash}` as unknown as FencedPath;
   }
-  async write(id: string, hash: string, set: FileSet): Promise<string> {
+  async writeBundle(id: string, hash: string, bytes: Uint8Array): Promise<void> {
+    this.bundles.set(`${id}/${hash}`, bytes);
+  }
+  async readBundle(id: string, hash: string): Promise<Uint8Array | undefined> {
+    return this.bundles.get(`${id}/${hash}`);
+  }
+  async write(id: string, hash: string, set: FileSet): Promise<FencedPath> {
     this.copies.set(`${id}/${hash}`, new Map([...set].filter(([path]) => path !== 'plugin.yaml')));
     return this.dir(id, hash);
   }
   async read(id: string, hash: string): Promise<FileSet | undefined> {
     return this.copies.get(`${id}/${hash}`);
   }
-  async prune(id: string, keep?: string): Promise<void> {
-    this.pruned.push(`${id}:${keep ?? '*'}`);
-    for (const key of [...this.copies.keys()])
-      if (key.startsWith(`${id}/`) && key !== `${id}/${keep}`) this.copies.delete(key);
+  async prune(id: string, keep?: readonly string[]): Promise<void> {
+    this.pruned.push(`${id}:${keep?.join(',') ?? '*'}`);
+    for (const map of [this.copies, this.bundles])
+      for (const key of [...map.keys()])
+        if (key.startsWith(`${id}/`) && keep?.some(hash => key === `${id}/${hash}`) !== true) map.delete(key);
   }
 }
 
@@ -181,8 +190,13 @@ export class MemoryApprovals implements ApprovalRecord {
   async all(): Promise<Readonly<Record<string, ApprovedPlugin>>> {
     return { ...this.record };
   }
-  async set(id: string, approved: ApprovedPlugin): Promise<void> {
-    this.record[id] = approved;
+  async set(id: string, approved: Omit<ApprovedPlugin, 'running'>): Promise<void> {
+    const running = this.record[id]?.running;
+    this.record[id] = { ...approved, ...(running === undefined ? {} : { running }) };
+  }
+  async markRunning(id: string, running: RunningPlugin): Promise<void> {
+    const known = this.record[id];
+    if (known !== undefined) this.record[id] = { ...known, running };
   }
   async delete(id: string): Promise<void> {
     delete this.record[id];
@@ -193,7 +207,7 @@ export class MemoryApprovals implements ApprovalRecord {
 export class FakeBundler implements ClientBundler {
   builds: string[] = [];
   result: Bundled = { ok: true, bytes: encode('export default 1;') };
-  async build(directory: string): Promise<Bundled> {
+  async build(directory: FencedPath): Promise<Bundled> {
     this.builds.push(directory);
     return this.result;
   }

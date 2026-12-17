@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChildHandle, SpawnPort, SpawnResult, StatePort } from '@ferretry/kernel/contract';
+import type { ChildHandle, FencedPath, SpawnPort, SpawnResult, StatePort } from '@ferretry/kernel/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
 import { PLUGIN_APPROVED } from '../../contract/index.ts';
 import { StateApprovalRecord } from '../../daemon/adapters/approval-record.ts';
@@ -91,11 +91,44 @@ describe('the approved copies', () => {
     expect([...(read?.keys() ?? [])].sort()).toEqual(['daemon/index.ts', 'manifest.ts']);
     expect(await copies.read('standup', 'f'.repeat(64))).toBeUndefined();
     await copies.write('standup', 'b'.repeat(64), set);
-    await copies.prune('standup', 'b'.repeat(64));
+    await copies.prune('standup', ['b'.repeat(64)]);
     expect(await copies.read('standup', 'a'.repeat(64))).toBeUndefined();
     expect(await copies.read('standup', 'b'.repeat(64))).toBeDefined();
     await copies.prune('standup');
     expect(await copies.read('standup', 'b'.repeat(64))).toBeUndefined();
+  });
+
+  test('keep the client bundle beside the copy by its hash, and prune a copy together with its bundle', async () => {
+    const { root } = await diskRoot(await temp());
+    const copies = new RootApprovedCopies(root);
+    const one = 'a'.repeat(64);
+    const two = 'b'.repeat(64);
+    const three = 'c'.repeat(64);
+    const set = files({ 'manifest.ts': 'm', 'app/index.ts': 'a' });
+    for (const hash of [one, two, three]) {
+      await copies.write('standup', hash, set);
+      await copies.writeBundle('standup', hash, new TextEncoder().encode(`bundle ${hash.slice(0, 1)}`));
+    }
+    expect(new TextDecoder().decode(await copies.readBundle('standup', one))).toBe('bundle a');
+    expect(await copies.readBundle('standup', 'd'.repeat(64))).toBeUndefined();
+    // The bundle is NOT part of the copy: reading the copy back still hashes to what was approved.
+    expect([...((await copies.read('standup', one))?.keys() ?? [])].sort()).toEqual(['app/index.ts', 'manifest.ts']);
+    await copies.prune('standup', [one, three]);
+    expect(await copies.read('standup', two)).toBeUndefined();
+    expect(await copies.readBundle('standup', two)).toBeUndefined();
+    expect(await copies.readBundle('standup', one)).toBeDefined();
+    expect(await copies.read('standup', three)).toBeDefined();
+  });
+
+  test('a copy that holds a link is not a copy: it is not read through', async () => {
+    const parent = await temp();
+    const { root } = await diskRoot(parent);
+    const copies = new RootApprovedCopies(root);
+    const hash = 'a'.repeat(64);
+    await copies.write('standup', hash, files({ 'manifest.ts': 'm' }));
+    await writeFile(join(parent, 'outside.txt'), 'outside');
+    await symlink(join(parent, 'outside.txt'), join(parent, 'files/plugins/standup', hash, 'link.txt'));
+    expect(await copies.read('standup', hash)).toBeUndefined();
   });
 
   test('fenced refuses a path that leaves the folder', async () => {
@@ -193,13 +226,24 @@ function spawnWith(result: SpawnResult | Error) {
     run: async (program: string, args: readonly string[], options?: unknown) => {
       asked.push({ program, args, options });
       if (result instanceof Error) throw result;
+      // The build writes the list of the files it read where it was told; a test says what that list holds.
+      const meta = (result as SpawnResult & { meta?: string }).meta;
+      const path = args.find(arg => arg.startsWith('--metafile='))?.slice('--metafile='.length);
+      if (typeof meta === 'string' && path !== undefined) await writeFile(path, meta);
       return result;
     },
   } as unknown as SpawnPort;
   return { port, asked };
 }
-const ran = (stdout: string, exitCode: number | null = 0, signal: string | null = null): SpawnResult =>
-  ({ stdout, stderr: '', exitCode, signal }) as unknown as SpawnResult;
+const METAFILE = '{\n  "inputs": { "app/index.ts": { "bytes": 1, "imports": [] } },\n  "outputs": {}\n}\n';
+const ran = (
+  stdout: string,
+  exitCode: number | null = 0,
+  signal: string | null = null,
+  meta: string | null = METAFILE,
+): SpawnResult => ({ stdout, stderr: '', exitCode, signal, meta }) as unknown as SpawnResult;
+/** A path the way the bundler is handed one: a fenced path of the plugin's own root. */
+const fence = (path: string): FencedPath => path as unknown as FencedPath;
 
 /** A child process the test controls: what it prints, and what it is told. */
 function fakeChild() {
@@ -332,8 +376,13 @@ describe('the launcher', () => {
 
 /** A spawn port over real processes, for what a build really does (the daemon's own is the kernel's, in real-host.test.ts). */
 const realSpawn: SpawnPort = {
-  run: async (program: string, args: readonly string[], options?: { timeout?: number }) => {
-    const child = Bun.spawn([program, ...args], { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
+  run: async (program: string, args: readonly string[], options?: { timeout?: number; cwd?: string }) => {
+    const child = Bun.spawn([program, ...args], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      stdin: 'ignore',
+      ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
+    });
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
@@ -344,46 +393,49 @@ const realSpawn: SpawnPort = {
 } as unknown as SpawnPort;
 
 describe('the client bundler', () => {
-  test('builds app/index.ts into one browser file in a child, and says why when it cannot', async () => {
+  /** A bundler over a real root, and a copy folder inside it (where the daemon keeps approved copies). */
+  const over = async (spawn: SpawnPort) => {
     const parent = await temp();
-    const good = join(parent, 'good');
-    await mkdir(join(good, 'app'), { recursive: true });
-    await writeFile(
-      join(good, 'app/index.ts'),
-      "import { word } from './word.ts';\nexport default function mount(element: HTMLElement): void { element.textContent = word; }\n",
-    );
-    await writeFile(join(good, 'app/word.ts'), "export const word = 'hello from the bundle — naïve';\n");
-    const built = await new BunClientBundler(realSpawn).build(good);
+    const { root, folder } = await diskRoot(parent);
+    const copy = async (name: string, entries: Readonly<Record<string, string>>): Promise<FencedPath> => {
+      for (const [path, text] of Object.entries(entries)) {
+        await mkdir(join(folder, name, path, '..'), { recursive: true });
+        await writeFile(join(folder, name, path), text);
+      }
+      return fence(join(folder, name));
+    };
+    return { bundler: new BunClientBundler(spawn, root), copy, folder, root, parent };
+  };
+
+  test('builds app/index.ts into one browser file in a child, and says why when it cannot', async () => {
+    const { bundler, copy } = await over(realSpawn);
+    const good = await copy('good', {
+      'app/index.ts':
+        "import { word } from './word.ts';\nexport default function mount(element: HTMLElement): void { element.textContent = word; }\n",
+      'app/word.ts': "export const word = 'hello from the bundle — naïve';\n",
+    });
+    const built = await bundler.build(good);
     expect(built.ok && new TextDecoder().decode(built.bytes)).toContain('hello from the bundle — naïve');
 
-    const bad = join(parent, 'bad');
-    await mkdir(join(bad, 'app'), { recursive: true });
-    await writeFile(
-      join(bad, 'app/index.ts'),
-      "import 'a-package-that-is-not-installed-anywhere';\nexport default 1;\n",
-    );
-    const failed = await new BunClientBundler(realSpawn).build(bad);
+    const bad = await copy('bad', {
+      'app/index.ts': "import 'a-package-that-is-not-installed-anywhere';\nexport default 1;\n",
+    });
+    const failed = await bundler.build(bad);
     expect(failed.ok).toBe(false);
     expect(failed.ok === false && failed.error).toContain('a-package-that-is-not-installed-anywhere');
 
-    const none = await new BunClientBundler(realSpawn).build(join(parent, 'none'));
+    const none = await bundler.build(await copy('none', {}));
     expect(none.ok).toBe(false);
   });
 
   test('a Bun macro in the half does not run: the build refuses it, and in no case in this process', async () => {
-    const parent = await temp();
-    const folder = join(parent, 'macro');
-    await mkdir(join(folder, 'app'), { recursive: true });
+    const { bundler, copy, parent } = await over(realSpawn);
     const marker = join(parent, 'macro-ran-in');
-    await writeFile(
-      join(folder, 'app/macro.ts'),
-      `import { writeFileSync } from 'node:fs';\nexport function stamp() { writeFileSync(${JSON.stringify(marker)}, String(process.pid)); return 'built'; }\n`,
-    );
-    await writeFile(
-      join(folder, 'app/index.ts'),
-      "import { stamp } from './macro.ts' with { type: 'macro' };\nexport default stamp();\n",
-    );
-    const built = await new BunClientBundler(realSpawn).build(folder);
+    const folder = await copy('macro', {
+      'app/macro.ts': `import { writeFileSync } from 'node:fs';\nexport function stamp() { writeFileSync(${JSON.stringify(marker)}, String(process.pid)); return 'built'; }\n`,
+      'app/index.ts': "import { stamp } from './macro.ts' with { type: 'macro' };\nexport default stamp();\n",
+    });
+    const built = await bundler.build(folder);
     expect(built.ok).toBe(false);
     expect(built.ok === false && built.error).toContain('Macros are disabled');
     expect(await readFile(marker, 'utf8').catch(() => undefined)).toBeUndefined();
@@ -396,9 +448,56 @@ describe('the client bundler', () => {
     expect(Number(await readFile(marker, 'utf8'))).not.toBe(process.pid);
   });
 
-  test('is a sealed, time-limited, byte-capped bun child that installs nothing, and says why it ended', async () => {
+  test('a build that read ANY file outside the approved copy is discarded (a relative import, a text import, an absolute one)', async () => {
+    const { bundler, copy, folder } = await over(realSpawn);
+    // The editable folder the copy was made from sits beside the copies: an import that reaches back into it is unapproved bytes.
+    await mkdir(join(folder, 'editable'), { recursive: true });
+    await writeFile(join(folder, 'editable/x.ts'), "export const secret = 'UNAPPROVED';\n");
+    await writeFile(join(folder, 'editable/note.txt'), 'UNAPPROVED TEXT');
+    const attempts: Readonly<Record<string, string>> = {
+      relative: "import { secret } from '../../editable/x.ts';\nexport default secret;\n",
+      text: "import note from '../../editable/note.txt' with { type: 'text' };\nexport default note;\n",
+      absolute: `import { secret } from ${JSON.stringify(join(folder, 'editable/x.ts'))};\nexport default secret;\n`,
+    };
+    for (const [name, source] of Object.entries(attempts)) {
+      const built = await bundler.build(await copy(`copy-${name}`, { 'app/index.ts': source }));
+      expect(built.ok).toBe(false);
+      expect(built.ok === false && built.error).toContain('outside the approved copy');
+    }
+    // The same build over files that are all inside the copy is fine: the check reads what Bun read, nothing else.
+    const inside = await copy('copy-inside', {
+      'app/index.ts': "import { word } from './lib/word.ts';\nexport default word;\n",
+      'app/lib/word.ts': "export const word = 'inside';\n",
+    });
+    expect((await bundler.build(inside)).ok).toBe(true);
+    // And the list it wrote is not left behind.
+    expect(await readFile(`${inside}.meta.json`, 'utf8').catch(() => undefined)).toBeUndefined();
+  });
+
+  test('a build whose list of inputs is missing or unreadable is refused, never trusted', async () => {
+    const { bundler, copy } = await over(spawnWith(ran('export default 1;', 0, null, null)).port);
+    const dir = await copy('c', { 'app/index.ts': 'x' });
+    // No list was written at all.
+    expect(await bundler.build(dir)).toEqual({
+      ok: false,
+      error: 'the build did not say which files it read, so it cannot be trusted',
+    });
+    const refused = async (meta: string) => {
+      const { bundler: one, copy: put } = await over(spawnWith(ran('export default 1;', 0, null, meta)).port);
+      return await one.build(await put('c', { 'app/index.ts': 'x' }));
+    };
+    expect((await refused('{ not json')).ok).toBe(false);
+    expect((await refused('{"inputs": 3}')).ok).toBe(false);
+    expect((await refused('{"inputs": null}')).ok).toBe(false);
+    expect((await refused('{"inputs":{"/etc/passwd":{}}}')).ok).toBe(false);
+    expect((await refused(METAFILE)).ok).toBe(true);
+  });
+
+  test('is a sealed, time-limited, byte-capped bun child that installs nothing, starts inside the copy, and says why it ended', async () => {
     const spawn = spawnWith(ran('export default 1;\n'));
-    expect(await new BunClientBundler(spawn.port).build('/copy/standup/abc')).toEqual({
+    const { bundler, copy } = await over(spawn.port);
+    const dir = await copy('standup', { 'app/index.ts': 'x' });
+    expect(await bundler.build(dir)).toEqual({
       ok: true,
       bytes: new TextEncoder().encode('export default 1;\n'),
     });
@@ -410,13 +509,17 @@ describe('the client bundler', () => {
         '--no-macros',
         '--target=browser',
         '--format=esm',
-        '/copy/standup/abc/app/index.ts',
+        `--metafile=${dir}.meta.json`,
+        './app/index.ts',
       ],
-      options: { sealed: true, maxBytes: 8 * 1024 * 1024 },
+      options: { cwd: dir, sealed: true, maxBytes: 8 * 1024 * 1024 },
     });
     expect((spawn.asked[0] as { options: { timeout: number } }).options.timeout).toBeGreaterThan(0);
 
-    const ended = async (result: SpawnResult | Error) => await new BunClientBundler(spawnWith(result).port).build('/x');
+    const ended = async (result: SpawnResult | Error) => {
+      const { bundler: one, copy: put } = await over(spawnWith(result).port);
+      return await one.build(await put('x', { 'app/index.ts': 'x' }));
+    };
     expect(await ended({ ...ran('', 2), stderr: 'error: Could not resolve "x"\n' } as SpawnResult)).toEqual({
       ok: false,
       error: 'error: Could not resolve "x"',

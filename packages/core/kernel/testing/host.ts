@@ -381,6 +381,8 @@ export interface TestHostOptions {
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
   /** What `kernel.plugins.inventory()` answers. Default: the halves under test, each on, with no client hash. */
   readonly pluginInventory?: () => readonly PluginInventoryEntry[];
+  /** What `kernel.plugins.claimedSegments()` answers. Default: none. */
+  readonly claimedSegments?: () => readonly string[];
 }
 
 export interface TestResponse {
@@ -2887,6 +2889,7 @@ async function start(world: World): Promise<TestHost> {
         },
       },
       plugins: {
+        claimedSegments: () => options.claimedSegments?.() ?? [],
         inventory: () =>
           options.pluginInventory?.() ??
           manifests.map(entry => ({ id: entry.id, version: entry.version, core: entry.core, on: true })),

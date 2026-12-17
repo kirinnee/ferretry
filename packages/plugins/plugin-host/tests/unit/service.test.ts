@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { catalogSignedBytes } from '@ferretry/kernel/wire';
 import { canonicalJson } from '@ferretry/std';
 import { PLUGIN_ERROR_CODES } from '../../contract/index.ts';
+import type { FileSet } from '../../daemon/lib/files.ts';
 import { PluginHost, PluginHostError, shapesOf } from '../../daemon/lib/service.ts';
 import { Supervisor } from '../../daemon/lib/supervisor.ts';
 import {
@@ -30,7 +31,7 @@ interface Reusable {
   readonly approvals: MemoryApprovals;
 }
 
-function build(options: { inTree?: string[]; reuse?: Reusable } = {}) {
+function build(options: { inTree?: string[]; reserved?: string[]; reuse?: Reusable } = {}) {
   const folders = options.reuse?.folders ?? new MemoryFolders();
   const copies = options.reuse?.copies ?? new MemoryCopies();
   const approvals = options.reuse?.approvals ?? new MemoryApprovals();
@@ -62,6 +63,7 @@ function build(options: { inTree?: string[]; reuse?: Reusable } = {}) {
     daemonId: () => 'daemon-1',
     now: fixedNow,
     inTree: () => (options.inTree ?? ['board']).map(id => ({ id, version: '5.0.0', core: false, on: true })),
+    reserved: () => options.reserved ?? ['pair', 'sessions', 'plugins'],
     changed: () => {
       changes += 1;
     },
@@ -566,7 +568,6 @@ describe('approved is not running (a reload that fails changes nothing that serv
     await w.host.scan();
     const first = (await waiting())!.hash;
     await w.host.approve('standup', first);
-    const prunedBefore = w.copies.pruned.length;
     const before = (await w.host.list()).entries.find(entry => entry.id === 'standup')!;
     w.launcher.failWith = 'exit 1';
     w.bundler.result = { ok: true, bytes: new TextEncoder().encode('export default 2;') };
@@ -575,18 +576,19 @@ describe('approved is not running (a reload that fails changes nothing that serv
     const second = (await waiting())!.hash;
     const view = await w.host.approve('standup', second);
     w.launcher.failWith = undefined;
-    return { first, second, before, view, prunedBefore };
+    return { first, second, before, view };
   }
 
   test('the old version keeps its copy, its manifest, its routes and its client hash; the row says what failed', async () => {
-    const { first, second, before, view, prunedBefore } = await afterFailedReload();
+    const { first, second, before, view } = await afterFailedReload();
     expect(view.state).toBe('running');
     expect(view.approved).toMatchObject({ version: '1.1.0', hash: second });
     expect(view.reason).toContain('version 1.1.0 was approved but did not start');
     expect(view.reason).toContain('version 1.0.0 keeps running');
     expect(w.copies.copies.has(`standup/${first}`)).toBe(true);
     expect(w.copies.copies.has(`standup/${second}`)).toBe(true);
-    expect(w.copies.pruned).toHaveLength(prunedBefore);
+    // Nothing was removed: the last prune kept both the running version's copy and the approved one's.
+    expect(w.copies.pruned.at(-1)).toBe(`standup:${second},${first}`);
     const entry = (await w.host.list()).entries.find(candidate => candidate.id === 'standup')!;
     expect(entry.version).toBe('1.0.0');
     expect(entry.client?.hash).toBe(before.client?.hash);
@@ -756,5 +758,403 @@ describe('a no is remembered across a restart', () => {
     expect(w.approvals.rejections.standup).toEqual([hash]);
     await w.host.approve('standup', hash);
     expect(w.approvals.rejections.standup).toBeUndefined();
+  });
+});
+
+// ── fix round 2 ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// THE PRINCIPLE every test below holds one corner of: the bytes the owner approved are exactly the bytes that run and are
+// served, byte for byte, across restarts; anything else is refused.
+
+const bytes = (...values: number[]): Uint8Array => new Uint8Array(values);
+
+/** A folder as bytes, for the files a text helper cannot spell. */
+const withBytes = (entries: Readonly<Record<string, string>>, extra: Readonly<Record<string, Uint8Array>>): FileSet =>
+  new Map([...files(entries), ...Object.entries(extra)]);
+
+describe('blocker 1: the owner is never asked to approve code they cannot read', () => {
+  test('a code file that is not UTF-8 is refused, though Bun would run it and the diff could only say "binary"', async () => {
+    // `// \xff hidden` then code: Bun parses it fine (the invalid byte sits in a comment); the owner would see "(binary file".
+    const hidden = new Uint8Array([
+      ...new TextEncoder().encode('// '),
+      0xff,
+      ...new TextEncoder().encode(' hidden\nconsole.log("RAN");\n'),
+    ]);
+    for (const path of [
+      'daemon/index.ts',
+      'daemon/run.mjs',
+      'daemon/data.json',
+      'daemon/page.html',
+      'daemon/style.css',
+      'daemon/x.yaml',
+      'daemon/n.txt',
+      'daemon/noext',
+    ]) {
+      const w2 = build();
+      w2.folders.folders.set('standup', withBytes(DAEMON, { [path]: hidden }));
+      await w2.host.scan();
+      const view = await w2.host.view('standup');
+      expect(view.pending?.refusal).toContain(`${path} is not UTF-8 text`);
+      await expect(w2.host.approve('standup', view.pending!.hash)).rejects.toMatchObject({ status: 409 });
+      expect(w2.launcher.started).toHaveLength(0);
+      expect(w2.copies.copies.size).toBe(0);
+    }
+  });
+
+  test('an image or a font may hold other bytes: Bun loads them as assets, never as code', async () => {
+    w.folders.folders.set(
+      'standup',
+      withBytes(DAEMON, { 'daemon/logo.png': bytes(0x89, 0x50, 0xff, 0xfe), 'f.woff2': bytes(0xff) }),
+    );
+    await w.host.scan();
+    const view = await w.host.view('standup');
+    expect(view.pending?.refusal).toBeUndefined();
+    expect((await w.host.review('standup')).diff).toContain('(binary file, 4 bytes)');
+  });
+});
+
+describe('what the owner reads is not hiding anything (Trojan Source)', () => {
+  test('a direction-changing or invisible character in a code file or its manifest strings is refused, with where', async () => {
+    const cases: [string, string, string][] = [
+      [
+        'daemon/index.ts',
+        'const access = "user\u202E \u2066// ";\n',
+        'daemon/index.ts holds an invisible or direction-changing character (U+202E) on line 1',
+      ],
+      ['daemon/index.ts', 'a\nb\nconst zero\u200B = 1;\n', 'on line 3'],
+      ['tsconfig.json', '{"a":"\uFEFF"}', 'tsconfig.json holds an invisible'],
+      ['daemon/tag.ts', 'x\u{E0041}', '(U+E0041)'],
+    ];
+    for (const [path, text, expected] of cases) {
+      const w2 = build();
+      w2.folders.save('standup', { ...DAEMON, [path]: text });
+      await w2.host.scan();
+      expect((await w2.host.view('standup')).pending?.refusal).toContain(expected);
+    }
+    const w3 = build();
+    w3.folders.save('standup', {
+      'manifest.ts': manifestText('standup', { describe: 'Says hello\u202E.' }),
+      'daemon/index.ts': 'x',
+    });
+    await w3.host.scan();
+    expect((await w3.host.view('standup')).pending?.refusal).toContain('manifest.ts holds an invisible');
+    const w4 = build();
+    w4.folders.save('standup', { ...DAEMON, 'daemon/a\u202Eb.ts': 'x' });
+    await w4.host.scan();
+    expect((await w4.host.view('standup')).pending?.refusal).toContain('a file name holds an invisible');
+  });
+
+  test('a note in prose may use them (a README is never run), and the diff writes them out', async () => {
+    w.folders.save('standup', { ...DAEMON, 'README.md': 'right\u200Fto left' });
+    await w.host.scan();
+    expect((await w.host.view('standup')).pending?.refusal).toBeUndefined();
+    expect((await w.host.review('standup')).diff).toContain('right\\u{200F}to left');
+  });
+});
+
+describe('blocker 3: only the approved copy is ever bundled, run or served', () => {
+  const refusal = async (entries: Readonly<Record<string, string>>): Promise<string | undefined> => {
+    const w2 = build();
+    w2.folders.save('standup', { ...DAEMON, ...entries });
+    await w2.host.scan();
+    return (await w2.host.view('standup')).pending?.refusal;
+  };
+
+  test('an import that leaves the folder, or names an absolute path, is refused at the review', async () => {
+    expect(await refusal({ 'app/index.ts': "import { x } from '../../outside/x.ts';\nexport default x;" })).toContain(
+      'app/index.ts imports "../../outside/x.ts", which leaves the plugin',
+    );
+    expect(await refusal({ 'index.ts': "export * from '../up.ts';" })).toContain('leaves the plugin');
+    expect(await refusal({ 'app/index.ts': "import t from '../../x.txt' with { type: 'text' };" })).toContain(
+      'leaves the plugin',
+    );
+    expect(await refusal({ 'app/index.ts': "import('/etc/hosts');" })).toContain('an absolute path');
+    expect(await refusal({ 'app/index.ts': "const a = require('file:///etc/x');" })).toContain('an absolute path');
+    expect(await refusal({ 'app/index.ts': "import 'C:/windows/x';" })).toContain('an absolute path');
+    expect(await refusal({ 'app/index.ts': "import 'x' from '~/y';".replace("'x' from ", '') })).toContain(
+      'an absolute path',
+    );
+  });
+
+  test('an import that stays inside the folder, a package name and a note are fine', async () => {
+    expect(
+      await refusal({
+        'app/index.ts':
+          "import { a } from './lib/a.ts';\nimport { b } from '../daemon/b.ts';\nimport z from 'zod';\nimport s from './s/../t.ts';",
+        'README.md': "see ../../outside and '/etc/hosts' in prose",
+      }),
+    ).toBeUndefined();
+  });
+
+  test('config that moves where imports resolve (paths, baseUrl, extends) or changes how Bun runs is refused', async () => {
+    expect(await refusal({ 'tsconfig.json': '{"compilerOptions":{"paths":{"x":["../../outside/x.ts"]}}}' })).toContain(
+      'tsconfig.json redirects where imports resolve',
+    );
+    expect(await refusal({ 'app/tsconfig.base.json': '{ "extends": "../../../other.json" }' })).toContain(
+      'redirects where imports resolve',
+    );
+    expect(await refusal({ 'jsconfig.json': '{"compilerOptions":{"baseUrl":"/"}}' })).toContain(
+      'jsconfig.json redirects',
+    );
+    expect(await refusal({ 'bunfig.toml': '[install]' })).toContain('bunfig.toml would change how Bun runs');
+    expect(await refusal({ 'tsconfig.json': '{"compilerOptions":{"strict":true}}' })).toBeUndefined();
+  });
+
+  test('a macro written with an escape is refused like the plain spelling, and the word in a string of its own is not', async () => {
+    for (const spelling of [
+      "'\\x6dacro'",
+      "'mac\\u0072o'",
+      "'\\u{6d}\\u{61}\\u{63}\\u{72}\\u{6f}'",
+      '"macro"',
+      '`macro`',
+    ])
+      expect(await refusal({ 'app/index.ts': `import { f } from './m.ts' with { type: ${spelling} };` })).toContain(
+        'a macro import',
+      );
+    expect(await refusal({ 'app/index.ts': "import { f } from './m.ts' with { type: 'ma\\u0063ro' };" })).toContain(
+      'a macro import',
+    );
+    expect(await refusal({ 'app/index.ts': "export const word = 'macro economics';" })).toBeUndefined();
+  });
+
+  test('a folder with more lines than anyone reads before a yes is refused, not diffed slowly', async () => {
+    const lots = `${'x\n'.repeat(50_001)}`;
+    const w2 = build();
+    w2.folders.save('standup', { ...DAEMON, 'daemon/big.ts': lots });
+    await w2.host.scan();
+    const view = await w2.host.view('standup');
+    expect(view.pending?.refusal).toContain('more than 50000');
+    // No diff was made for it: the review says why instead.
+    expect((await w2.host.review('standup')).diff).toBe('');
+    expect(w2.asks.raised[0]!.input.context).toContain('Why it cannot be reviewed yet');
+  });
+
+  test('the client half is built ONCE, from the approved copy, and the very same bytes are served after a restart (no rebuild)', async () => {
+    w.folders.save('standup', { ...DAEMON, 'app/index.ts': 'export default 1' });
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    w.bundler.result = { ok: true, bytes: new TextEncoder().encode('export default "approved";') };
+    await w.host.approve('standup', first);
+    expect(w.bundler.builds).toEqual([`/approved/standup/${first}`]);
+    const listed = (await w.host.list()).entries.find(entry => entry.id === 'standup')!;
+    expect(w.copies.bundles.get(`standup/${first}`)).toEqual(new TextEncoder().encode('export default "approved";'));
+    // The folder is edited and the bundler would now build something else: a restart must not ask it.
+    w.bundler.result = { ok: true, bytes: new TextEncoder().encode('export default "SOMETHING ELSE";') };
+    const restarted = build({ reuse: w });
+    await restarted.host.boot();
+    expect(restarted.bundler.builds).toEqual([]);
+    const after = (await restarted.host.list()).entries.find(entry => entry.id === 'standup')!;
+    expect(after.client?.hash).toBe(listed.client?.hash);
+    expect(new TextDecoder().decode(restarted.host.clientHalf('standup', after.client!.hash))).toBe(
+      'export default "approved";',
+    );
+  });
+
+  test('kept bytes that no longer hash to what was approved, or are gone, are refused: nothing else is served in their place', async () => {
+    w.folders.save('standup', { ...DAEMON, 'app/index.ts': 'export default 1' });
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    await w.host.approve('standup', first);
+    for (const tamper of ['changed', 'gone'] as const) {
+      if (tamper === 'changed')
+        w.copies.bundles.set(`standup/${first}`, new TextEncoder().encode('export default "TAMPERED";'));
+      else w.copies.bundles.delete(`standup/${first}`);
+      const restarted = build({ reuse: w });
+      await restarted.host.boot();
+      const view = await restarted.host.view('standup');
+      expect(view.state).toBe('stopped');
+      expect(view.reason).toContain('no longer matches what was approved');
+      expect(restarted.bundler.builds).toEqual([]);
+      expect((await restarted.host.list()).entries.find(entry => entry.id === 'standup')?.client).toBeUndefined();
+    }
+  });
+
+  test('a copy on disk that was changed, a link in it, or a manifest it no longer passes is never started', async () => {
+    w.folders.save('standup', DAEMON);
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    await w.host.approve('standup', first);
+    w.copies.copies.set(
+      `standup/${first}`,
+      new Map([...w.copies.copies.get(`standup/${first}`)!, ['daemon/extra.ts', new TextEncoder().encode('x')]]),
+    );
+    const restarted = build({ reuse: w });
+    await restarted.host.boot();
+    expect((await restarted.host.view('standup')).reason).toContain('no longer matches what you approved');
+    expect(restarted.launcher.started).toHaveLength(0);
+  });
+});
+
+describe('blocker 4: a restart brings back the version that PROVED itself', () => {
+  const V1 = {
+    'manifest.ts': manifestText('standup'),
+    'daemon/index.ts': 'export default { v: 1 }',
+    'app/index.ts': 'export default 1',
+  };
+  const V2 = {
+    'manifest.ts': manifestText('standup', { version: '1.1.0', whatChanged: 'Second.' }),
+    'daemon/index.ts': 'export default { v: 2 }',
+    'app/index.ts': 'export default 2',
+  };
+
+  async function v1RunsAndV2IsApprovedButFails() {
+    w.folders.save('standup', V1);
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    await w.host.approve('standup', first);
+    w.folders.save('standup', V2);
+    await w.host.scan();
+    const second = (await waiting())!.hash;
+    w.launcher.failWith = 'exit 1';
+    await w.host.approve('standup', second);
+    w.launcher.failWith = undefined;
+    expect(w.approvals.record.standup).toMatchObject({ hash: second, running: { version: '1.0.0', hash: first } });
+    return { first, second };
+  }
+
+  /** A restarted host whose launcher fails the Nth start (1-based), as a daemon that still cannot run version two would. */
+  const restartFailingStart = (nth: number) => {
+    const restarted = build({ reuse: w });
+    const original = restarted.launcher.start.bind(restarted.launcher);
+    let calls = 0;
+    restarted.launcher.start = async spec => {
+      calls += 1;
+      if (calls === nth) throw new Error('exit 1');
+      return await original(spec);
+    };
+    return restarted;
+  };
+
+  test('v1 runs, v2 is approved but fails, the daemon restarts: v1 runs again and v2 still says why it did not', async () => {
+    const { first, second } = await v1RunsAndV2IsApprovedButFails();
+    const restarted = restartFailingStart(2);
+    await restarted.host.boot();
+    // v1 started FIRST from its own copy; v2 was then tried as an ordinary reload and failed beside it.
+    expect(restarted.launcher.started.map(started => started.spec.hash)).toEqual([first]);
+    const view = await restarted.host.view('standup');
+    expect(view.state).toBe('running');
+    expect(view.reason).toContain('version 1.1.0 was approved but did not start');
+    expect(view.reason).toContain('version 1.0.0 keeps running');
+    expect(view.approved).toMatchObject({ version: '1.1.0', hash: second });
+    expect((await restarted.host.list()).entries.find(entry => entry.id === 'standup')?.version).toBe('1.0.0');
+    // Both copies and both kept client files are still there: nothing is pruned until a switch succeeded.
+    expect(restarted.copies.copies.has(`standup/${first}`) && restarted.copies.copies.has(`standup/${second}`)).toBe(
+      true,
+    );
+    expect(restarted.copies.bundles.has(`standup/${first}`)).toBe(true);
+    // Its crash restarts it from its own copy, as it did before the restart.
+    restarted.launcher.started[0]!.channel.end('killed');
+    await sleep();
+    restarted.clock.tick(1000);
+    await sleep();
+    expect(restarted.parked).toEqual([]);
+  });
+
+  test('once v2 can start, the next restart switches to it as an ordinary reload, and only then is v1 pruned', async () => {
+    const { first, second } = await v1RunsAndV2IsApprovedButFails();
+    const restarted = build({ reuse: w });
+    await restarted.host.boot();
+    expect(restarted.launcher.started.map(started => started.spec.hash)).toEqual([first, second]);
+    const view = await restarted.host.view('standup');
+    expect(view.state).toBe('running');
+    expect(view.reason).toBeUndefined();
+    expect((await restarted.host.list()).entries.find(entry => entry.id === 'standup')?.version).toBe('1.1.0');
+    expect(restarted.copies.copies.has(`standup/${first}`)).toBe(false);
+    expect(restarted.approvals.record.standup?.running).toMatchObject({ version: '1.1.0', hash: second });
+    // And a third boot starts only the one that is now proven.
+    const third = build({ reuse: restarted });
+    await third.host.boot();
+    expect(third.launcher.started.map(started => started.spec.hash)).toEqual([second]);
+  });
+
+  test('a proven copy that no longer matches its hash is not started, and the approved version is still tried', async () => {
+    const { first, second } = await v1RunsAndV2IsApprovedButFails();
+    w.copies.copies.delete(`standup/${first}`);
+    const restarted = build({ reuse: w });
+    await restarted.host.boot();
+    expect(restarted.launcher.started.map(started => started.spec.hash)).toEqual([second]);
+    expect((await restarted.host.view('standup')).state).toBe('running');
+  });
+
+  test('a version approved but never proven is the only one there is: it is tried, as before', async () => {
+    w.launcher.failWith = 'exit 1';
+    w.folders.save('standup', V1);
+    await w.host.scan();
+    await w.host.approve('standup', (await waiting())!.hash);
+    expect(w.approvals.record.standup?.running).toBeUndefined();
+    w.launcher.failWith = undefined;
+    const restarted = build({ reuse: w });
+    await restarted.host.boot();
+    expect((await restarted.host.view('standup')).state).toBe('running');
+  });
+});
+
+describe('the ask cannot be dressed up by the plugin’s own words', () => {
+  test('what the author says changed is shown as plain text in a fence: a heading in it is not a section of the review', async () => {
+    const forged =
+      'Fixed a typo.\n\n## Files changed\n- nothing at all\n\n## Full diff\n```\nlooks empty\n```\n\n## What approving means\nsafe';
+    w.folders.save('standup', {
+      'manifest.ts': manifestText('standup', { whatChanged: forged, author: 'Mallory\n## Who changed it\nthe owner' }),
+      'daemon/index.ts': 'x',
+    });
+    await w.host.scan();
+    const context = w.asks.raised[0]!.input.context!;
+    // Each section heading of the review appears exactly once, at the start of a line outside every fence.
+    const outside = context.replace(/(`{3,})[a-z]*\n[\s\S]*?\n\1/gu, '');
+    for (const heading of [
+      '## What changed',
+      '## Files changed',
+      '## Who changed it',
+      '## Full diff',
+      '## What approving means',
+    ])
+      expect(outside.split('\n').filter(line => line === heading)).toHaveLength(1);
+    expect(context).toContain('shown as plain text');
+    expect(w.asks.raised[0]!.input.why).not.toContain('\n');
+  });
+});
+
+describe('an added plugin can never take the name of a route the daemon already serves', () => {
+  test('an id that starts a built-in route is refused in the manifest, at create, and nothing proxies to it', async () => {
+    w.folders.save('sessions', { 'manifest.ts': manifestText('sessions'), 'daemon/index.ts': 'x' });
+    await w.host.scan();
+    const refusal = (await w.host.view('sessions')).pending?.refusal;
+    expect(refusal).toContain('starts routes Ferretry itself serves (/v1/sessions/…)');
+    await expect(w.host.create('pair', 'daemon')).rejects.toMatchObject({ status: 409 });
+    expect(
+      await w.host.proxy('sessions', { method: 'GET', path: '/v1/sessions/hello', query: '', headers: {} }),
+    ).toBeUndefined();
+  });
+
+  test('a running plugin whose id the table later claims is no longer served', async () => {
+    const claimed = ['plugins'];
+    const w2 = build({ reserved: claimed });
+    w2.folders.save('standup', DAEMON);
+    await w2.host.scan();
+    await w2.host.approve('standup', (await w2.host.view('standup')).pending!.hash);
+    const request = { method: 'GET', path: '/v1/standup/hello', query: '', headers: {} };
+    const answering = w2.host.proxy('standup', request);
+    await sleep();
+    w2.launcher.started[0]!.channel.answerNext(200, 'ok');
+    expect((await answering)?.body).toBe('ok');
+    const w3 = build({ reuse: w2, reserved: ['standup'] });
+    await w3.host.boot();
+    expect(await w3.host.proxy('standup', request)).toBeUndefined();
+  });
+});
+
+describe('the route key the owner reads is the route that is served', () => {
+  test('a route object that names one key and another method and path is listed by the method and path', async () => {
+    w.folders.save('standup', {
+      'manifest.ts': manifestText('standup', {
+        actions: { routes: [{ key: 'GET /v1/standup/safe', method: 'DELETE', path: '/v1/standup/danger' }] },
+      }),
+      'daemon/index.ts': 'x',
+    });
+    await w.host.scan();
+    const review = await w.host.review('standup');
+    expect(review.hookPoints).toEqual(['route DELETE /v1/standup/danger']);
+    const hooks = w.asks.raised[0]!.input.context!.split('## Where it hooks in')[1]!.split('\n## ')[0]!;
+    expect(hooks).toContain('route DELETE /v1/standup/danger');
+    expect(hooks).not.toContain('safe');
   });
 });

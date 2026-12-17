@@ -59,7 +59,7 @@ export const PluginListSchema = SignedPluginListDocumentSchema.extend({
 });
 export type PluginList = z.infer<typeof PluginListSchema>;
 
-/** The hook points a plugin declares, one short sentence each, as the review and `fy plugin show` list them. */
+/** The hook points a plugin declares, one short sentence each, as the review and `fy plugin inspect` list them. */
 export const HookPointSchema = z.string().min(1).max(300);
 
 /** An update waiting for the owner's yes. */
@@ -77,7 +77,7 @@ export const PendingUpdateSchema = z.strictObject({
 });
 export type PendingUpdate = z.infer<typeof PendingUpdateSchema>;
 
-/** One folder under `$FY_HOME/plugins/`, as `fy plugin ls` and `fy plugin show` read it. */
+/** One folder under `$FY_HOME/plugins/`, as `fy plugin ls` and `fy plugin inspect` read it. */
 export const AddedPluginViewSchema = z.strictObject({
   id: PluginHostIdSchema,
   title: z.string().min(1).max(200).optional(),

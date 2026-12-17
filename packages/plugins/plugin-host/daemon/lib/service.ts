@@ -1,5 +1,5 @@
 import type { AskRef } from '@ferretry/core-asks/contract/v2';
-import type { Log, PluginInventoryEntry } from '@ferretry/kernel/contract';
+import type { FencedPath, Log, PluginInventoryEntry } from '@ferretry/kernel/contract';
 import { canonicalJson, type Instant } from '@ferretry/std';
 import {
   type AddedPluginView,
@@ -10,7 +10,7 @@ import {
   type PluginState,
   type PendingUpdate,
 } from '../../contract/index.ts';
-import { renderChanges, changeStat } from './diff.ts';
+import { diffFolders } from './diff.ts';
 import { contentHash, countedPaths, type FileSet, type Sha256, toHex } from './files.ts';
 import { listEntries } from './list.ts';
 import { type AddedManifest, checkAddedManifest } from './manifest.ts';
@@ -20,7 +20,7 @@ import type { ApprovalRecord, ApprovedCopies, ClientBundler, ListSigner, OwnerAs
 import { matchRoute } from './route-match.ts';
 import { type ProxyRequest, type ProxyResponse } from './running.ts';
 import { reviewAsk, type ReviewFacts } from './review.ts';
-import { macroImportIn } from './source-checks.ts';
+import { sourceProblem } from './source-checks.ts';
 import { starterFiles, type StarterShape } from './starter.ts';
 import type { RuntimeStatus, Supervisor } from './supervisor.ts';
 
@@ -40,6 +40,8 @@ export interface PluginHostDeps {
   readonly now: () => Instant;
   /** The plugins built into this daemon, as the kernel lists them. */
   readonly inTree: () => readonly PluginInventoryEntry[];
+  /** The first `/v1/` segments the kernel's own route table already starts routes with: never an added plugin's id. */
+  readonly reserved: () => readonly string[];
   /** Told whenever the list changed. */
   readonly changed: () => void;
   readonly log: Log;
@@ -150,22 +152,32 @@ export class PluginHost {
     return toHex(await this.#deps.sha256(bytes));
   }
 
+  #reservedCache: ReadonlySet<string> | undefined;
+
+  /** The route table is fixed once the daemon is up, so its first segments are read once. */
+  #reservedSegments(): ReadonlySet<string> {
+    this.#reservedCache ??= new Set(this.#deps.reserved());
+    return this.#reservedCache;
+  }
+
   /** Reads and checks `manifest.ts` of a set of files. */
   #checked(
     id: string,
     files: FileSet,
     hasApproved: boolean,
-  ): { readonly manifest?: AddedManifest; readonly refusal?: string } {
+  ): { readonly manifest?: AddedManifest; readonly refusal?: string; readonly unreadable?: true } {
     const source = files.get('manifest.ts');
     if (source === undefined) return { refusal: 'manifest.ts is missing: every plugin starts from one' };
-    const macro = macroImportIn(files);
-    if (macro !== undefined)
-      return { refusal: `${macro} asks Bun to run code while it is built (a macro import); an added plugin cannot` };
+    // Everything the owner is asked to approve must be readable as what it is: see `source-checks.ts`.
+    const problem = sourceProblem(files);
+    // `unreadable`: the folder is not shown as a diff either (it may be too long to make one, or hold bytes no diff can show).
+    if (problem !== undefined) return { refusal: problem, unreadable: true };
     const read = readManifest(decoder.decode(source));
     if (!read.ok) return { refusal: `manifest.ts could not be read as data: ${read.error}` };
     const verdict = checkAddedManifest(read.manifest, {
       folderId: id,
       inTreeIds: new Set(this.#deps.inTree().map(plugin => plugin.id)),
+      reservedSegments: this.#reservedSegments(),
       hasApprovedVersion: hasApproved,
     });
     return verdict.ok ? { manifest: verdict.manifest } : { refusal: verdict.problems.join('; ') };
@@ -216,11 +228,11 @@ export class PluginHost {
       return;
     }
     const before = approvedHash === undefined ? undefined : await this.#deps.copies.read(id, approvedHash);
-    const checked: { readonly manifest?: AddedManifest; readonly refusal?: string } = read.ok
-      ? this.#checked(id, read.files, approvedHash !== undefined)
-      : { refusal: read.reason };
+    const checked: { readonly manifest?: AddedManifest; readonly refusal?: string; readonly unreadable?: true } =
+      read.ok ? this.#checked(id, read.files, approvedHash !== undefined) : { refusal: read.reason };
     entry.shown = checked.manifest ?? entry.shown;
     const changedBy = this.#writers.get(id);
+    const changes = read.ok && checked.unreadable !== true ? diffFolders(before, read.files) : { stat: [], text: '' };
     const facts: ReviewFacts = {
       id,
       version: checked.manifest?.version,
@@ -230,8 +242,8 @@ export class PluginHost {
       hookPoints: checked.manifest?.hookPoints ?? [],
       programs: checked.manifest?.programs ?? [],
       osLimits: checked.manifest?.osLimits ?? false,
-      stat: read.ok ? changeStat(before, read.files) : [],
-      diff: read.ok ? renderChanges(before, read.files) : '',
+      stat: changes.stat,
+      diff: changes.text,
       replaces: entry.running?.version ?? entry.approved?.version,
       refusal: checked.refusal,
     };
@@ -311,6 +323,7 @@ export class PluginHost {
       );
     const checked = this.#checked(id, files, approved !== undefined);
     const before = approved === undefined ? undefined : await this.#deps.copies.read(id, approved.hash);
+    const changes = checked.unreadable === true ? { stat: [], text: '' } : diffFolders(before, files);
     return {
       id,
       hash,
@@ -320,8 +333,8 @@ export class PluginHost {
       hookPoints: [...(checked.manifest?.hookPoints ?? [])],
       programs: [...(checked.manifest?.programs ?? [])],
       osLimits: checked.manifest?.osLimits ?? false,
-      stat: [...changeStat(before, files)],
-      diff: renderChanges(before, files),
+      stat: [...changes.stat],
+      diff: changes.text,
       ...(checked.refusal === undefined ? {} : { refusal: checked.refusal }),
     };
   }
@@ -368,52 +381,101 @@ export class PluginHost {
     await this.#forgetRejected(id);
     entry.shown = manifest;
     await this.#deps.folders.writeGenerated(id, 'plugin.yaml', pluginYaml(manifest, shapesOf(files)));
-    await this.#bring(id, entry.approved, directory);
+    // THE APPROVE SEAM: the bytes just hashed are the bytes copied above; the client half is built ONCE from that copy and
+    // the result kept beside it; the daemon half runs from that copy and nowhere else. A restart serves these same bytes.
+    await this.#bring(id, entry.approved, directory, undefined);
+    await this.#pruneCopies(id);
     this.#changed();
     return await this.view(id);
   }
 
   /**
-   * Makes the approved version the running one, or leaves the running one alone and says why. The order is the safety:
-   * the client half is built first (a half that does not build stops the switch), then the daemon half starts BESIDE the
-   * old one and only its `ready` switches it in; only after that is the running fact replaced and the previous copy removed.
-   * Until then the old process, its copy (a crash restarts it from there), its manifest, its routes and its client hash are
-   * what the proxy, the list and the row use.
+   * Makes a version the running one, or leaves the running one alone and says why. The order is the safety: the client half
+   * is made first (a half that does not build stops the switch), then the daemon half starts BESIDE the old one and only its
+   * `ready` switches it in; only after that is the running fact replaced and recorded. Until then the old process, its
+   * copy (a crash restarts it from there), its manifest, its routes and its client hash are what the proxy, the list and
+   * the row use, and the caller prunes nothing.
+   *
+   * THE RUN SEAM: the daemon half is started from the approved copy's own path, never from the editable folder, and its
+   * client half comes from `#clientOf`, which only ever hands out bytes that belong to this copy.
    */
-  async #bring(id: string, approved: Approved, directory: string): Promise<void> {
+  async #bring(id: string, target: Approved, directory: FencedPath, keptClient: string | undefined): Promise<boolean> {
     const entry = this.#entry(id);
-    approved.problem = undefined;
+    target.problem = undefined;
     const kept = entry.running === undefined ? '' : `; version ${entry.running.version} keeps running`;
     let client: Running['client'];
-    if (approved.hasClient) {
-      const built = await this.#deps.bundler.build(directory);
-      if (!built.ok) {
-        approved.problem = `version ${approved.version} was approved but its client half did not build: ${built.error}${kept}`;
-        return;
+    if (target.hasClient) {
+      const made = await this.#clientOf(id, target.hash, directory, keptClient);
+      if (!made.ok) {
+        target.problem = `version ${target.version} was approved but its client half did not build: ${made.error}${kept}`;
+        return false;
       }
-      client = { hash: await this.#hex(built.bytes), bytes: built.bytes };
+      client = made.client;
     }
-    if (approved.hasDaemon) {
+    if (target.hasDaemon) {
       await this.#deps.processes.activate({
         id,
-        version: approved.version,
-        hash: approved.hash,
+        version: target.version,
+        hash: target.hash,
         entry: `${directory}/daemon/index.ts`,
       });
       const status = this.#deps.processes.status(id);
-      if (status.running?.hash !== approved.hash) {
-        approved.problem = `version ${approved.version} was approved but did not start: ${status.error ?? status.parked ?? 'it ended'}${kept}`;
-        return;
+      if (status.running?.hash !== target.hash) {
+        target.problem = `version ${target.version} was approved but did not start: ${status.error ?? status.parked ?? 'it ended'}${kept}`;
+        return false;
       }
     } else await this.#deps.processes.stop(id);
     entry.running = {
-      version: approved.version,
-      hash: approved.hash,
-      manifest: approved.manifest as AddedManifest,
-      hasDaemon: approved.hasDaemon,
+      version: target.version,
+      hash: target.hash,
+      manifest: target.manifest as AddedManifest,
+      hasDaemon: target.hasDaemon,
       ...(client === undefined ? {} : { client }),
     };
-    await this.#deps.copies.prune(id, approved.hash);
+    // Proven: remembered next to the approval, so a restart starts THIS version before it tries anything newer.
+    await this.#deps.approvals.markRunning(id, {
+      version: target.version,
+      hash: target.hash,
+      ...(client === undefined ? {} : { clientHash: client.hash }),
+    });
+    return true;
+  }
+
+  /**
+   * THE SERVE SEAM: the client half of an approved copy, built once. With no recorded hash it is built now from the copy
+   * (the bundler refuses a build that read anything outside it) and the bytes are kept beside the copy; with one (a restart),
+   * the kept bytes are read back and served only if they hash to exactly what was recorded: there is no second build, so
+   * nothing but the approved copy's own bytes can come out of a restart, and anything else is refused.
+   */
+  async #clientOf(
+    id: string,
+    hash: string,
+    directory: FencedPath,
+    recorded: string | undefined,
+  ): Promise<
+    | { readonly ok: true; readonly client: { readonly hash: string; readonly bytes: Uint8Array } }
+    | { readonly ok: false; readonly error: string }
+  > {
+    if (recorded !== undefined) {
+      const bytes = await this.#deps.copies.readBundle(id, hash);
+      if (bytes === undefined || (await this.#hex(bytes)) !== recorded)
+        return {
+          ok: false,
+          error: 'the file kept from the approved build no longer matches what was approved, so it is not served',
+        };
+      return { ok: true, client: { hash: recorded, bytes } };
+    }
+    const built = await this.#deps.bundler.build(directory);
+    if (!built.ok) return { ok: false, error: built.error };
+    await this.#deps.copies.writeBundle(id, hash, built.bytes);
+    return { ok: true, client: { hash: await this.#hex(built.bytes), bytes: built.bytes } };
+  }
+
+  /** Removes the copies nothing needs: only what is neither the owner's latest yes nor the proven running version stays. */
+  async #pruneCopies(id: string): Promise<void> {
+    const entry = this.#entry(id);
+    const keep = [entry.approved?.hash, entry.running?.hash].filter((hash): hash is string => hash !== undefined);
+    await this.#deps.copies.prune(id, [...new Set(keep)]);
   }
 
   /** The owner's no: the version they read is not loaded, now or later; a different save asks again. */
@@ -452,6 +514,12 @@ export class PluginHost {
   async create(id: string, shape: StarterShape): Promise<readonly string[]> {
     if (!ID_PATTERN.test(id) || id.length > 40)
       throw new PluginHostError(400, 'a plugin id is kebab-case, at most 40 characters', PLUGIN_ERROR_CODES.badId);
+    if (this.#reservedSegments().has(id))
+      throw new PluginHostError(
+        409,
+        `the id "${id}" starts routes Ferretry itself serves; an added plugin cannot take it`,
+        PLUGIN_ERROR_CODES.idTaken,
+      );
     if (this.#deps.inTree().some(plugin => plugin.id === id))
       throw new PluginHostError(
         409,
@@ -467,37 +535,69 @@ export class PluginHost {
 
   // ── what runs ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** At boot: every approved copy is proved to still hash to its name, then started. A copy that does not is never run. */
-  async boot(): Promise<void> {
-    const approved = await this.#deps.approvals.all();
-    for (const [id, record] of Object.entries(approved)) {
-      const entry = this.#entry(id);
-      const files = await this.#deps.copies.read(id, record.hash);
-      if (files === undefined || (await contentHash(files, this.#deps.sha256)) !== record.hash) {
-        entry.approved = {
-          version: record.version,
-          hash: record.hash,
-          at: record.approvedAt,
+  /** A copy read back and proved to still hash to its name, as the version it was approved as; or why it cannot be used. */
+  async #copyOf(
+    id: string,
+    version: string,
+    hash: string,
+    at: Instant,
+  ): Promise<{ readonly approved: Approved; readonly usable: boolean }> {
+    const files = await this.#deps.copies.read(id, hash);
+    if (files === undefined || (await contentHash(files, this.#deps.sha256)) !== hash) {
+      this.#deps.log.warn('approved plugin copy does not match its hash', { plugin: id });
+      return {
+        usable: false,
+        approved: {
+          version,
+          hash,
+          at,
           hasDaemon: false,
           hasClient: false,
           problem: 'its approved copy no longer matches what you approved, so it was not started',
-        };
-        entry.running = undefined;
-        this.#deps.log.warn('approved plugin copy does not match its hash', { plugin: id });
-        continue;
-      }
-      const checked = this.#checked(id, files, false);
-      entry.approved = {
-        version: record.version,
-        hash: record.hash,
-        at: record.approvedAt,
-        ...(checked.manifest === undefined ? {} : { manifest: checked.manifest }),
-        hasDaemon: files.has('daemon/index.ts'),
-        hasClient: files.has('app/index.ts'),
+        },
       };
-      if (checked.manifest === undefined)
-        entry.approved.problem = `its manifest was refused: ${checked.refusal ?? 'unknown'}`;
-      else await this.#bring(id, entry.approved, this.#deps.copies.dir(id, record.hash));
+    }
+    const checked = this.#checked(id, files, false);
+    const approved: Approved = {
+      version,
+      hash,
+      at,
+      ...(checked.manifest === undefined ? {} : { manifest: checked.manifest }),
+      hasDaemon: files.has('daemon/index.ts'),
+      hasClient: files.has('app/index.ts'),
+      ...(checked.manifest === undefined
+        ? { problem: `its manifest was refused: ${checked.refusal ?? 'unknown'}` }
+        : {}),
+    };
+    return { approved, usable: checked.manifest !== undefined };
+  }
+
+  /**
+   * At boot, per plugin: every copy is proved to still hash to its name, then (1) the version that PROVED itself last time
+   * starts first, from its own copy and its own kept client file, and (2) the owner's latest yes, when it is a different
+   * version, is tried as an ordinary reload beside it. So a version that was approved but never started cannot take the place
+   * of one that ran: a restart after a failed reload brings the old version back, and the failure shows on the row again.
+   */
+  async boot(): Promise<void> {
+    const records = await this.#deps.approvals.all();
+    for (const [id, record] of Object.entries(records)) {
+      const entry = this.#entry(id);
+      const proven = record.running;
+      if (proven !== undefined && proven.hash !== record.hash) {
+        const first = await this.#copyOf(id, proven.version, proven.hash, record.approvedAt);
+        if (first.usable)
+          await this.#bring(id, first.approved, this.#deps.copies.dir(id, proven.hash), proven.clientHash);
+      }
+      const next = await this.#copyOf(id, record.version, record.hash, record.approvedAt);
+      entry.approved = next.approved;
+      if (next.usable)
+        await this.#bring(
+          id,
+          next.approved,
+          this.#deps.copies.dir(id, record.hash),
+          proven?.hash === record.hash ? proven.clientHash : undefined,
+        );
+      await this.#pruneCopies(id);
     }
     this.#changed();
   }
@@ -517,6 +617,8 @@ export class PluginHost {
     request: ProxyRequest,
     body: () => Promise<string | undefined> = async () => undefined,
   ): Promise<ProxyResponse | undefined> {
+    // An id the kernel's own routes start with is never a plugin's, whatever a folder with that name declares.
+    if (this.#reservedSegments().has(id)) return undefined;
     const running = this.#entries.get(id)?.running;
     if (running === undefined || !running.hasDaemon) return undefined;
     if (matchRoute(running.manifest.routes, request.method, request.path) === undefined) return undefined;

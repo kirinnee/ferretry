@@ -64,7 +64,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         folders: options.folders ?? new RootSourceFolders(kernel.roots.root('plugin-sources')),
         copies: options.copies ?? new RootApprovedCopies(downloads),
         approvals: new StateApprovalRecord(kernel.state),
-        bundler: options.bundler ?? new BunClientBundler(kernel.spawn),
+        bundler: options.bundler ?? new BunClientBundler(kernel.spawn, downloads),
         asks: needs.asks,
         processes: supervisor,
         sha256: webSha256,
@@ -72,6 +72,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         daemonId: () => kernel.identity.daemonId,
         now: () => kernel.clock.now(),
         inTree: () => kernel.plugins.inventory(),
+        reserved: () => kernel.plugins.claimedSegments(),
         changed,
         log: kernel.log,
       });

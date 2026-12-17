@@ -20,7 +20,13 @@ const check = (
 ): ManifestVerdict =>
   checkAddedManifest(
     { ...base, ...overrides },
-    { folderId: 'standup', inTreeIds: new Set(['board', 'agenda']), hasApprovedVersion: false, ...context },
+    {
+      folderId: 'standup',
+      inTreeIds: new Set(['board', 'agenda']),
+      reservedSegments: new Set(['pair', 'sessions']),
+      hasApprovedVersion: false,
+      ...context,
+    },
   );
 const problems = (verdict: ManifestVerdict): readonly string[] => (verdict.ok ? [] : verdict.problems);
 
@@ -66,6 +72,7 @@ describe('an added manifest', () => {
     const verdict = checkAddedManifest(withoutNote, {
       folderId: 'standup',
       inTreeIds: new Set(),
+      reservedSegments: new Set(),
       hasApprovedVersion: false,
     });
     expect(verdict.ok).toBe(true);
@@ -77,10 +84,24 @@ describe('an added manifest', () => {
 
   test('it must be an object that exports the plugin', () => {
     expect(
-      problems(checkAddedManifest(undefined, { folderId: 'x', inTreeIds: new Set(), hasApprovedVersion: false }))[0],
+      problems(
+        checkAddedManifest(undefined, {
+          folderId: 'x',
+          inTreeIds: new Set(),
+          reservedSegments: new Set(),
+          hasApprovedVersion: false,
+        }),
+      )[0],
     ).toContain('must export');
     expect(
-      problems(checkAddedManifest([], { folderId: 'x', inTreeIds: new Set(), hasApprovedVersion: false }))[0],
+      problems(
+        checkAddedManifest([], {
+          folderId: 'x',
+          inTreeIds: new Set(),
+          reservedSegments: new Set(),
+          hasApprovedVersion: false,
+        }),
+      )[0],
     ).toContain('must export');
   });
 
@@ -132,7 +153,7 @@ describe('an added manifest', () => {
   });
 
   test('refuses a route that is malformed, uses a method it cannot, is declared twice or waives sign-in', () => {
-    expect(problems(check({ actions: { routes: [{ key: 'x' }] } })).join()).toContain('must name its key');
+    expect(problems(check({ actions: { routes: [{ key: 'x' }] } })).join()).toContain('must name its method and path');
     expect(
       problems(
         check({ actions: { routes: [{ key: 'HEAD /v1/standup/a', method: 'HEAD', path: '/v1/standup/a' }] } }),
@@ -200,7 +221,7 @@ describe('plugin.yaml, generated from the manifest', () => {
     const { whatChanged: _unused, ...rest } = base;
     const verdict = checkAddedManifest(
       { ...rest, actions: {} },
-      { folderId: 'standup', inTreeIds: new Set(), hasApprovedVersion: false },
+      { folderId: 'standup', inTreeIds: new Set(), reservedSegments: new Set(), hasApprovedVersion: false },
     );
     const yaml = pluginYaml((verdict as { manifest: AddedManifest }).manifest, []);
     expect(yaml).toContain('programs: []');

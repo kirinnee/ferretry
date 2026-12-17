@@ -5,6 +5,27 @@ folder, `$FY_HOME/plugins/<id>/`, that an owner or a ferret edits. What runs is 
 approved**, stored by the hash of its files. This page is the contract; the design is the Registry design site
 (`ferretry-registry.pages.dev/code-plugins/`).
 
+## The principle everything here holds to
+
+> **The bytes the owner approved are exactly the bytes that run and are served, byte for byte, across restarts. Anything else is refused.**
+
+Each seam states it in code and is tested for it:
+
+- **Review** (`lib/source-checks.ts`, `lib/diff.ts`): the owner must be able to READ what they approve. A folder with a file Bun
+  could load but the diff could not show (not UTF-8, outside a short list of image and font types), an invisible or
+  direction-changing character in code, a file name or a manifest string, an import that leaves the folder or names an absolute
+  path, config that redirects where imports resolve (`tsconfig`/`jsconfig` `paths`, `baseUrl`, `extends`; any `bunfig.toml`), a macro
+  import (plain or escaped) or more than 50 000 lines of text is **refused with a sentence before the owner is asked**, and shown
+  as the reason instead of a diff. In a diff, invisible characters are written out (`\u{202E}`).
+- **Approve** (`PluginHost.approve`): the bytes that were hashed are the bytes copied; the client half is built **once** from that
+  copy and the bundle is kept beside it, named by the copy's hash (`plugins/<id>/<hash>.client.js`). The bundler lists every file
+  Bun read (`--metafile`); a build that read ANY file outside the copy is discarded.
+- **Run** (`PluginHost.#bring`): the daemon half starts from the approved copy's own path and nowhere else. The copy is read back
+  at boot and must still hash to its name, hold no link, and still pass the review.
+- **Serve** (`PluginHost.#clientOf`, `clientHalf`): after a restart the kept bundle is read back and served **only if it hashes to
+  the client hash recorded when it was approved**. There is no second build. Bytes that do not match (or are gone) are refused:
+  the half is not served and the row says why.
+
 ## One plugin system
 
 Built-in and added plugins share ONE manifest format: `manifest.ts` with `definePlugin` from `@ferretry/kernel/manifest`, the
@@ -26,10 +47,12 @@ $FY_HOME/plugins/<id>/
   plugin.yaml        generated; do not edit
 ```
 
-`fy plugin new <id> [--daemon|--client|--both]` writes a starter. It runs nothing. Limits: 200 files, 1 MiB a file, 8 MiB
+`fy plugin new <id> [--daemon|--client|--both]` writes a starter. It runs nothing. The other verbs are `fy plugin ls`, `inspect <id> [--diff]`, `logs <id>` and `rm <id>` (`inspect`, not `show`: the shell's own `fy plugin show` describes a built-in plugin, and a verb a plugin declares that the shell already has is left out). Limits: 200 files, 1 MiB a file, 8 MiB
 in all; plain files only (a link or special file makes the folder unreviewable), and `node_modules`, `.git` and similar are
 skipped. The hash is SHA-256 over every file's path and bytes, framed so bytes cannot move between files; `plugin.yaml` is
-excluded.
+excluded. Besides, a folder may hold at most 50 000 lines of text and no file that is not UTF-8 text except an image or a font (`png`,
+`jpg`, `gif`, `webp`, `ico`, `woff`, `woff2`, `ttf`): Bun loads json, toml, yaml, txt, html and css as well as code, and the diff can
+only show text. See [the principle](#the-principle-everything-here-holds-to).
 
 ## The manifest is data
 
@@ -66,7 +89,12 @@ diff of something that cannot run, and cannot be approved.
    that plugin. The ask reads, top to bottom: **What changed** (the author's note), **Files changed** (`path +N −M`), who
    changed it (the ferret, when it wrote through Plugin Host's own routes; otherwise "not known"), where it hooks in, the
    programs it can start, the OS-limits request, what approving means, then the **full diff** against the approved version
-   (every file in full for a first version).
+   (every file in full for a first version). The author's note is shown as plain text in a code fence (the author's words can
+   never be a heading or a list of the review itself), every other line of the plugin's own words is collapsed to one line, and a
+   hook point's route is named by the method and path the proxy will really match, never by a key the route object carries.
+   The diff is made once per folder from one edit script (the stat above it is counted from the same script), inside one
+   1 M-cell matching budget for the whole folder; a rewrite too big for what is left of the budget is shown as the whole old file
+   removed and the whole new file added. A worst-case folder at the line cap diffs in tens of milliseconds, on the daemon's main loop.
 2. A newer save raises the same standing ask again, so there is never more than one ask per plugin and it always names the
    newest hash. Saving the folder back to the approved version withdraws the ask.
 3. The owner's yes is `POST /v1/plugins/added/:id/approve` with `{ hash }`: the hash they read. The folder is read **again at
@@ -91,14 +119,20 @@ folder is not counted as seen until the owner HAS been asked.
 
 ### Approved is not running
 
-Two facts are kept apart. **Approved** is the owner's yes, recorded at once (it is what a restart starts). **Running** is the
-version whose daemon half serves and whose client half the list names; it is committed **only after the new version is proven**
-(its client half built, its process said `ready`). Until then the previous version, its copy on disk (a crash restarts it from
-there), its manifest, its routes and its client hash are what the proxy, the signed list and the row use; the previous copy is
-removed only after the switch. A new version that fails leaves the old one running **whole** (a client half that does not build
-stops the switch too) with the cause on the row ("version 1.1.0 was approved but did not start: …; version 1.0.0 keeps
-running"). After a daemon restart the approved version is the one started; if it fails then, the row is stopped with the
-cause.
+Three facts are kept apart. **Approved** is the owner's latest yes, recorded at once. **Running** is the version whose daemon half
+serves and whose client half the list names; it is committed **only after the new version is proven** (its client half made,
+its process said `ready`). **Proven** is what is written next to the approval (`running: { version, hash, clientHash }`) when that
+happens, so a restart knows which version has actually run. Until a new version is proven the previous version, its copy on
+disk (a crash restarts it from there), its kept client file, its manifest, its routes and its client hash are what the proxy, the
+signed list and the row use; copies are pruned only after a switch succeeded.
+
+A new version that fails leaves the old one running **whole** (a client half that does not build stops the switch too) with the
+cause on the row ("version 1.1.0 was approved but did not start: …; version 1.0.0 keeps running").
+
+**After a daemon restart** the proven version starts FIRST, from its own copy and its own kept client file; then the approved
+version, when it is a different one, is tried as an ordinary reload beside it. So a version approved but never proven cannot take the
+place of one that ran: v1 running, v2 approved but failing, restart → v1 runs again and the row still says why v2 did not. When
+nothing has proven itself yet, the approved version is simply tried, and a failure is a stopped row with the cause.
 
 ## Own process
 
@@ -114,8 +148,9 @@ answers `{ status?, headers?, json? | text? }`. Its console is its log (`fy plug
   row and no crash counted (see [Approved is not running](#approved-is-not-running)).
 - **Crashes.** A process that ends by itself restarts after a second. The third end in ten minutes **parks** the plugin with a
   sentence and a `plugin.parked` audit entry; it stays parked until the owner approves a newer version or removes it.
-- **At boot** every approved copy is read back and must still hash to its name; one that does not is **never run** and the row
-  says so.
+- **At boot** every copy that will start (the proven one, then the approved one) is read back and must still hash to its name, hold
+  no link and pass the review; one that does not is **never run** and the row says so. The kept client file must hash to what was
+  recorded, or the half is not served. Order and the reload semantics: [Approved is not running](#approved-is-not-running).
 
 ### Routes
 
@@ -125,6 +160,10 @@ when the **approved manifest declared that exact route** (same method, same path
 headers cross to the plugin (`accept`, `content-type`, `if-none-match`, `if-match`, `range`, `accept-language`): never a
 credential, cookie or token. The plugin may set `content-type`, `etag`, `cache-control`, `content-disposition` and
 `last-modified` on its answer, nothing else.
+
+An added plugin's id can never be the first segment of a route the daemon itself serves (`pair`, `sessions`, `audit`, `plugins`, …):
+the list is read from the one table the dispatcher matches against (`kernel.plugins.claimedSegments()`, not written out by hand),
+a manifest or `fy plugin new` with such an id is refused, and the catch-all never forwards a call for one.
 
 The catch-alls answer **404 for every id that is not a running added plugin that declared the route**, and they decide that
 **before reading the request body** (a call that will be 404 never makes the daemon read up to 4 MiB). What they change for a
@@ -176,9 +215,14 @@ are in [audit.md](audit.md): plugin ids only, never source.
   has that user's rights anyway (it can read the secret store's files too). Boot proves only that a copy still hashes to the
   hash the record names, which catches accident and a changed copy, not an author of both. Running ferrets under another user
   or inside a jail is the only fix, and is not built.
-- **A macro refusal is a pattern, not a proof.** The build child is the barrier (a macro runs there, with the owner's rights, but
-  neither in the daemon nor on its main loop); the pinned Bun also refuses macros when asked (`--no-macros`), and the review
-  refuses the plain spelling.
+- **The review's checks are patterns, not proofs.** A macro import, an import that leaves the folder or an invisible character is
+  refused by the spelling the review recognises; the barriers that hold whatever the spelling are where things run and what the
+  build read. The build child is sealed (a macro runs there, with the owner's rights, but neither in the daemon nor on its main
+  loop), the pinned Bun also refuses macros when asked (`--no-macros`), and **a client bundle that read any file outside the
+  approved copy is discarded** (the bundler's own `--metafile` list is the judge, not the review). A bare package name is found by
+  Bun's ordinary lookup, which also reaches above the copy: any such file is outside the copy and refuses the build.
+- **A client half can import only what the copy holds.** No package is installed (`--no-install`) and `node_modules` is not part
+  of a folder, so a half that needs a package carries it as source.
 - **Per-route governance is the catch-all's**, not the plugin's: a call is a person's at `operator`, `fleet.use` for GET and
   `fleet.configure` for the four write verbs. A plugin cannot declare itself more open.
 - **`changedBy`** is known only for a folder written through `POST /v1/plugins/added`; a save made by hand, or by a ferret
