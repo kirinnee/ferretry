@@ -35,7 +35,7 @@ changes ferrets created afterwards only.
 | Part           | How                                                                                                                                                                                                                                                                                                                                                                                                            |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | discover       | `agy --version` (first dotted number); the binary is `harness-antigravity.yaml` `binary`, else the pinned copy Ferretry installed (must print exactly the pinned version), else `which agy`                                                                                                                                                                                                                    |
-| install        | ticking Antigravity downloads the pinned 1.5.26 tarball (`daemon/lib/release.ts`: size + our own SHA-256 checked before `tar` runs) from `storage.googleapis.com`; the vendor install script, `agy install` and any sign-in never run. Bump with `bun scripts/local/pin-agy.ts <x.y.z>`, which refuses unless the vendor manifest's SHA-512 matches. Nothing auto-updates (`AGY_CLI_DISABLE_AUTO_UPDATE=true`) |
+| install        | ticking Antigravity downloads the pinned 1.5.32 tarball (`daemon/lib/release.ts`: size + our own SHA-256 checked before `tar` runs) from `storage.googleapis.com`; the vendor install script, `agy install` and any sign-in never run. Bump with `bun scripts/local/pin-agy.ts <x.y.z>`, which refuses unless the vendor manifest's SHA-512 matches. Nothing auto-updates (`AGY_CLI_DISABLE_AUTO_UPDATE=true`) |
 | launch         | `env -u … HOME=<home>/home TMPDIR=<home>/tmp AGY_CLI_DISABLE_AUTO_UPDATE=true agy [--dangerously-skip-permissions] [--model <slug>]`                                                                                                                                                                                                                                                                           |
 | autonomy       | `permissionMode: skip` (default) → `--dangerously-skip-permissions`; `auto` keeps agy's prompts. Loosening is held for the owner                                                                                                                                                                                                                                                                               |
 | model + effort | `--model <slug>`; agy's slugs end in the effort (`gemini-3.8-flash-high`), so a choice + effort compose the slug (`modelSlug`)                                                                                                                                                                                                                                                                                 |
@@ -91,13 +91,23 @@ PINNED agy under a pseudo-terminal (`script`, 1000 columns so the link is one li
 Google's sign-in link, relays ONE pasted code to agy's input and lets agy write its own credential. No token passes through the
 daemon, the output is read only as a bounded tail that is dropped when the flow ends, and nothing is logged.
 
-**Measured** (agy 1.5.26, sealed HOME, nothing completed; the raw bytes are `tests/fixtures/agy-1.5.26-signin.raw`): menu
-`1. Google OAuth` / `2. Use a Google Cloud project`; Enter prints the link as an OSC-8 hyperlink and `paste the authorization
+**Measured** (agy 1.5.32, sealed HOME, nothing completed; the raw bytes are `tests/fixtures/agy-1.5.32-signin.raw`; 1.5.26 read
+`1. Google OAuth` / `2. Use a Google Cloud project` and a different OAuth client id): menu
+`1. Continue with Google` / `2. Use enterprise SSO`; Enter prints the link as an OSC-8 hyperlink and `paste the authorization
 code below:`; `redirect_uri` is the hosted `antigravity.google/oauth-callback` page, which shows a code. The screen reader is keyed
-to 1.5.26 ONLY: any other version, or a menu that is not the one read, fails closed with "This Antigravity version changed its
+to 1.5.32 ONLY: any other version, or a menu that is not the one read, fails closed with "This Antigravity version changed its
 sign-in screen; sign in at a terminal: agy". The success and refused-code screens are NOT captured (no real account was used): success
 is agy's idle prompt (`Describe your next engineering task here…`), a code agy never confirms ends after 90 s, and a refused code
 shows as "did not confirm" (the `rejected` state exists on the wire but nothing sets it yet).
+
+**Measured live** (agy 1.5.32, the owner's host sign-in, Google AI Pro, 2026-12-17; tiny prompts, nothing logged). Pane: from Enter to
+the first reply text 2.10 s (`Reply with the word ok.`) and 5.69 s (count 1 to 12), finished 2.18 s and 5.86 s; the 12 lines arrived
+as two redraws 0.09 s apart, so treat a pane reply as one burst. While a turn runs the pane shows `⣷  Generating...` and `esc to
+cancel`; idle shows an empty `>` box and `? for shortcuts`. A new folder first asks `Do you trust the contents of this project?`
+(`> Yes, I trust this folder`). ACP (`agy acp`, v1 over stdio): `initialize` 0.2 s, `session/new` 1.1 s, first
+`agent_message_chunk` 2.3 s after `session/prompt`, answered 2.4 s; `ok` came as 1 chunk, the 12-line count as 2 chunks (the
+prompt answer then follows within ~0.05 s); a 15-line reply came as 10 chunks about 0.12 s apart, mid-sentence, after 5.4 s of thinking
+(6.6 s in all). So ACP streams in many small pieces as agy writes; a short reply is just one or two. One sample each: not a benchmark.
 
 **Where the sign-in lands.** agy keeps its tokens in the OS keyring and falls back to a FILE under `$HOME` when there is none
 (measured: `org.freedesktop.secrets was not provided by any .service files` on a headless box). The flow runs agy with
