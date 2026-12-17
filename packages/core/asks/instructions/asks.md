@@ -14,3 +14,8 @@ Every piece of work from the agenda becomes a spec and runs through the same loo
 - Agent's pen: he knows what he wants. The lead writes the full spec and tunes it inside his bounds, and it runs to done through the loop.
 - Which one: never guess from tone. Triage answers the clarity yes/no questions (goal stated? done defined? anything open that would change the approach?). Anything open: his pen. Nothing open: the agent's. If he names the mode, that wins.
 - Hand-over: when an owner's-pen spec has no open questions left, offer to take the pen in one line on the agenda item; never take it unasked.
+
+## Writing
+
+- Every ask, agenda text and topic page you write follows the owner's writing prompt: it is given when you start, and `fy writing` prints the current one.
+- Write it in Durian Markdown. Add no style of your own; the ask's kind sets the sections, the writing prompt sets how they read.

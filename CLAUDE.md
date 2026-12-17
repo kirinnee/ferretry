@@ -240,7 +240,7 @@ terminals opened, secrets used — is [docs/audit.md](docs/audit.md): a bounded 
 **names and ids only**, read through `GET /v1/audit`, `fy daemon audit` and Settings › ‹machine› › Machine › Security log.
 
 A machine's configuration is **one human-editable YAML file per building block** under
-`$FY_HOME/config/` (`host.yaml`, `plugins.yaml`, `gate.yaml`, `runtimes.yaml`, `warden.yaml`, `lessons.yaml`, `voice.yaml`,
+`$FY_HOME/config/` (`host.yaml`, `plugins.yaml`, `gate.yaml`, `runtimes.yaml`, `warden.yaml`, `lessons.yaml`, `writing.yaml`, `voice.yaml`,
 `limits.yaml`, `harness-<harness>.yaml` and one file per plugin that has settings; the named folders `logins/`, `profiles/`,
 `runtimes/`, `models/`, `mcp/`, `skills/`, `instructions/`, `model-sets/` and the per-harness `claude-code/` and `codex/`
 settings and hooks), and **the files are the source of truth** — the app, `fy` and agents are
