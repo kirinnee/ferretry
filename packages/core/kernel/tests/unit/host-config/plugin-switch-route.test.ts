@@ -1,0 +1,276 @@
+/**
+ * `POST /v1/plugins/switch` (S7a): `fy plugin on|off`'s rules behind a screen, admitted by Gate's per-file verdict for
+ * `plugins.yaml` and written by the one config writer, so a switch that loosens is HELD exactly as `PUT /v1/config/file` holds it.
+ */
+import { describe, expect, test } from 'bun:test';
+import type { Admission, ConfigAccessJudgement, ConfigAccessVerdict } from '../../../contract/bound.ts';
+import { ApiError, type ApiRequest, errorResponse, headersFrom, queryFrom } from '../../../contract/http.ts';
+import type { ConfigFilesWriter } from '../../../contract/ports.ts';
+import { pluginSwitchRoute, type SwitchableManifest } from '../../../host/config/plugin-switch-route.ts';
+import { createConfigFiles } from '../../../host/config/service.ts';
+import { localArrival } from '../../../host/listener.ts';
+import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
+import kernelManifest, { PluginsConfig } from '../../../plugin.ts';
+import { captureLog, HOME, manualClock } from './support.ts';
+
+const PLUGINS = `${HOME}/config/plugins.yaml`;
+const port = (name: string) => ({ [name]: { name } });
+/** `streaming` needs nothing; `voice` needs `speech` (provided by `speaker`); `board` and `agenda` are the work pair; `gate` is core. */
+const MANIFESTS: readonly SwitchableManifest[] = [
+  { id: 'gate', title: 'Gate', core: true },
+  { id: 'streaming', title: 'Live replies', core: false },
+  { id: 'speaker', title: 'Speaker', core: false, provides: port('speech') },
+  { id: 'voice', title: 'Voice', core: false, needs: port('speech') },
+  { id: 'board', title: 'Board', core: false },
+  { id: 'agenda', title: 'Agenda', core: false },
+];
+
+type Judge = (input: ConfigAccessJudgement) => ConfigAccessVerdict;
+
+function world(
+  options: {
+    judge?: Judge;
+    running?: Record<string, boolean>;
+    writer?: (real: ConfigFilesWriter) => ConfigFilesWriter;
+    text?: string;
+  } = {},
+) {
+  const fs = createMemoryHostFs();
+  const files = createConfigFiles({
+    home: HOME,
+    fs,
+    clock: manualClock(),
+    log: captureLog(),
+    binary: 'fy',
+    defs: [{ plugin: 'kernel', def: PluginsConfig }],
+  });
+  const asked: ConfigAccessJudgement[] = [];
+  const gate = {
+    judgeConfigAccess: (input: ConfigAccessJudgement) => {
+      asked.push(input);
+      return (options.judge ?? (() => ({ allowed: true, mayLoosen: true })))(input);
+    },
+  } as unknown as Admission;
+  const running = options.running ?? { streaming: true, speaker: true, voice: true, board: false, agenda: false };
+  const handler = pluginSwitchRoute({
+    writer: () => (options.writer === undefined ? files.writer() : options.writer(files.writer())),
+    admission: () => gate,
+    home: HOME,
+    binary: 'fy',
+    manifests: () => MANIFESTS,
+    running: id => running[id],
+  })['POST /v1/plugins/switch'];
+  const call = (body: unknown) =>
+    ({
+      request: {
+        method: 'POST',
+        path: '/v1/plugins/switch',
+        query: queryFrom([]),
+        headers: headersFrom({}),
+        arrival: localArrival(true),
+        text: async () => JSON.stringify(body),
+      } satisfies ApiRequest,
+      params: new Map<string, string>(),
+    }) as never;
+  return { asked, files, fs, post: (body: unknown) => handler(call(body)) };
+}
+
+const json = (response: { body: string }) => JSON.parse(response.body) as Record<string, unknown>;
+async function refusal(act: () => Promise<unknown>): Promise<ApiError> {
+  try {
+    await act();
+  } catch (error) {
+    if (error instanceof ApiError) return error;
+    throw error;
+  }
+  throw new Error('expected a refusal');
+}
+
+describe('POST /v1/plugins/switch is declared as PUT /v1/config/file is, for plugins.yaml', () => {
+  test('the same admission fields: operator, person only, fleet.use, noStore, the same record', () => {
+    const declared = (key: string) => kernelManifest.actions?.routes.find(route => route.key === key);
+    const put = declared('PUT /v1/config/file');
+    const swtch = declared('POST /v1/plugins/switch');
+    for (const field of ['minimum', 'caller', 'capability', 'noStore', 'audit'] as const)
+      expect(swtch?.[field as keyof typeof swtch]).toEqual(put?.[field as keyof typeof put]);
+    expect(swtch).not.toHaveProperty('ferretDoor');
+  });
+});
+
+describe('what a switch is refused for, before anything is read or written', () => {
+  test('a body that is not { id, to } is a 400; a plugin that is not here is a 404', async () => {
+    const w = world();
+    expect((await refusal(() => w.post({ id: 'streaming', to: 'maybe' }))).status).toBe(400);
+    const missing = await refusal(() => w.post({ id: 'nope', to: 'off' }));
+    expect([missing.status, missing.code]).toEqual([404, 'unknown_plugin']);
+    expect(w.asked).toEqual([]);
+  });
+
+  test('a core piece is never switched', async () => {
+    const w = world();
+    const core = await refusal(() => w.post({ id: 'gate', to: 'off' }));
+    expect([core.status, core.code, core.message]).toEqual([
+      400,
+      'core_plugin',
+      'Gate is a core piece; core pieces cannot be turned on or off',
+    ]);
+  });
+
+  test('turning one off names what needs it and writes nothing until it is confirmed; the confirmation takes them along', async () => {
+    const w = world();
+    const refused = await w.post({ id: 'speaker', to: 'off' });
+    expect([refused.status, json(refused)]).toEqual([
+      409,
+      { error: 'Speaker is needed by Voice; turning it off stops them too', code: 'plugin_needed_by', ids: ['voice'] },
+    ]);
+    expect(w.fs.snapshot().has(PLUGINS)).toBe(false);
+    const done = json(await w.post({ id: 'speaker', to: 'off', withDependents: true }));
+    expect(done).toMatchObject({
+      outcome: 'applied',
+      ids: ['speaker', 'voice'],
+      shown: ['speaker', 'voice'],
+      restartNeeded: true,
+    });
+    expect(w.fs.snapshot().get(PLUGINS)).toContain('speaker: off');
+    expect(w.fs.snapshot().get(PLUGINS)).toContain('voice: off');
+  });
+
+  test('turning one on names what it needs that is off; the confirmation turns them on too', async () => {
+    const w = world({ running: { streaming: true, speaker: false, voice: false } });
+    const refused = await w.post({ id: 'voice', to: 'on' });
+    expect([refused.status, json(refused)]).toEqual([
+      409,
+      { error: 'Voice needs Speaker, which is off', code: 'plugin_needs_off', ids: ['speaker'] },
+    ]);
+    const plural = world({ running: { speaker: false, voice: false, streaming: false, board: false, agenda: false } });
+    // a plugin needing two off ones says "are": the pair of work plugins have no needs, so this is the singular case again
+    expect(json(await plural.post({ id: 'voice', to: 'on', withNeeds: true }))).toMatchObject({
+      ids: ['voice', 'speaker'],
+    });
+  });
+});
+
+describe('what a switch writes', () => {
+  test('streaming off tightens: written at once, comments kept, restart needed because the daemon still runs it', async () => {
+    const w = world();
+    await w.files.reload();
+    await w.files.write('kernel', PluginsConfig, undefined, '# mine\nplugins:\n  voice: on # keep\n');
+    const done = json(await w.post({ id: 'streaming', to: 'off' }));
+    expect(done).toMatchObject({
+      outcome: 'applied',
+      to: 'off',
+      ids: ['streaming'],
+      shown: ['streaming'],
+      restartNeeded: true,
+    });
+    expect(typeof done.etag).toBe('string');
+    const text = w.fs.snapshot().get(PLUGINS) ?? '';
+    expect(text).toContain('# mine');
+    expect(text).toContain('voice: on # keep');
+    expect(text).toContain('streaming: off');
+    expect(w.asked).toMatchObject([{ plugin: 'kernel', path: 'plugins.yaml', act: 'write' }]);
+  });
+
+  test('a file that already says so is "unchanged"; a restart is needed only when the daemon runs it the other way', async () => {
+    const w = world();
+    await w.files.reload();
+    await w.files.write('kernel', PluginsConfig, undefined, 'plugins:\n  streaming: off\n');
+    const behind = json(await w.post({ id: 'streaming', to: 'off' }));
+    expect(behind).toMatchObject({ outcome: 'unchanged', restartNeeded: true });
+    const level = json(await w.post({ id: 'board', to: 'off' }));
+    expect(level).toMatchObject({ outcome: 'unchanged', restartNeeded: false });
+  });
+
+  test('turning one on loosens: from a call Gate does not let loosen it is HELD, the tighter file stays and no restart is asked yet', async () => {
+    const w = world({
+      judge: input => (input.act === 'write' ? { allowed: true, mayLoosen: false } : { allowed: true }),
+      running: { streaming: false },
+    });
+    await w.files.reload();
+    await w.files.write('kernel', PluginsConfig, undefined, 'plugins:\n  streaming: off\n', {
+      confirmedLoosening: true,
+    });
+    const held = json(await w.post({ id: 'streaming', to: 'on' }));
+    expect(held).toMatchObject({ outcome: 'pending', restartNeeded: false, changes: ['turns streaming on'] });
+    // The edit is on disk but HELD: the version in effect is still the tighter one.
+    expect(w.files.writer().held()).toHaveLength(1);
+    expect(w.files.port('kernel').file(PluginsConfig)?.plugins.streaming).toBe('off');
+  });
+
+  test("a device with a fresh passkey: Gate's claim is what puts the loosening into effect, taken once", async () => {
+    let claims = 0;
+    const claim = (): boolean => {
+      claims += 1;
+      return true;
+    };
+    const w = world({
+      judge: input =>
+        input.act === 'write' ? { allowed: true, mayLoosen: false, claimLoosening: claim } : { allowed: true },
+      running: { board: false, agenda: false },
+    });
+    const done = json(await w.post({ id: 'board', to: 'on' }));
+    expect(done).toMatchObject({ outcome: 'applied', ids: ['board'], shown: ['board', 'agenda'], restartNeeded: true });
+    expect(claims).toBe(1);
+    expect(w.fs.snapshot().get(PLUGINS)).toContain('work: on');
+  });
+
+  test("Gate's refusal is the answer, and nothing is read or written", async () => {
+    const w = world({ judge: () => ({ allowed: false, response: errorResponse(403, 'not yours', 'forbidden') }) });
+    const answer = await w.post({ id: 'streaming', to: 'off' });
+    expect([answer.status, json(answer).code]).toEqual([403, 'forbidden']);
+    expect(w.fs.snapshot().has(PLUGINS)).toBe(false);
+  });
+
+  test('a plugins.yaml the person has broken is refused with the way to fix it; nothing is changed', async () => {
+    const w = world();
+    w.fs.seed(PLUGINS, 'plugins: [not, a, map\n');
+    await w.files.reload();
+    const broken = await refusal(() => w.post({ id: 'streaming', to: 'off' }));
+    expect([broken.status, broken.code]).toEqual([422, 'config_invalid']);
+    expect(w.fs.snapshot().get(PLUGINS)).toBe('plugins: [not, a, map\n');
+  });
+
+  test('a file that moved during the write is a 409 to try again; a file the writer refuses is a 422', async () => {
+    const conflicted = world({
+      writer: real => ({ ...wrap(real), write: async () => ({ kind: 'conflict' as const }) }),
+    });
+    const stale = await refusal(() => conflicted.post({ id: 'streaming', to: 'off' }));
+    expect([stale.status, stale.code]).toEqual([409, 'config_conflict']);
+    const refused = world({
+      writer: real => ({
+        ...wrap(real),
+        write: async () => ({ kind: 'refused' as const, reason: 'schema' as const, issues: [] }),
+      }),
+    });
+    const bad = await refusal(() => refused.post({ id: 'streaming', to: 'off' }));
+    expect([bad.status, bad.code]).toEqual([422, 'config_invalid']);
+  });
+
+  test('a daemon with no plugins.yaml declared, or no writer, says so instead of guessing', async () => {
+    const none = world({ writer: real => ({ ...wrap(real), declarations: () => [] }) });
+    expect((await refusal(() => none.post({ id: 'streaming', to: 'off' }))).status).toBe(503);
+    const nowriter = pluginSwitchRoute({
+      writer: () => undefined,
+      admission: () => undefined,
+      home: HOME,
+      binary: 'fy',
+      manifests: () => MANIFESTS,
+      running: () => true,
+    })['POST /v1/plugins/switch'];
+    const call = { request: { text: async () => '{"id":"streaming","to":"off"}' }, params: new Map() } as never;
+    expect((await refusal(() => nowriter(call))).status).toBe(503);
+  });
+});
+
+/** The real writer's members as plain functions, so a test can replace one. */
+function wrap(real: ConfigFilesWriter): ConfigFilesWriter {
+  return {
+    declarations: () => real.declarations(),
+    read: target => real.read(target),
+    write: (target, edit, options) => real.write(target, edit, options),
+    remove: (target, options) => real.remove(target, options),
+    held: () => real.held(),
+    confirm: id => real.confirm(id),
+    discard: id => real.discard(id),
+  };
+}

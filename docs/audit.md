@@ -143,7 +143,10 @@ actor phrases (`this computer`, `a supervising agent`, …).
 Starting a daemon update (`POST /v1/daemon/update`, subject `daemon-update`) and changing the
 automatic-install setting (`PATCH /v1/daemon/update/settings`, subject `daemon-update-settings`, with
 `autoInstall` in `detail`), and updating an agent CLI (`POST /v1/harnesses/update`, subject `harness-update`),
-are also `security.changed`: each lets new code run on the machine ([updating.md](updating.md)).
+are also `security.changed`: each lets new code run on the machine ([updating.md](updating.md)). So is restarting the daemon
+(`POST /v1/daemon/restart`, the "Restart now" of Settings › Plugins): it changes what runs. Switching a plugin on or off
+(`POST /v1/plugins/switch`) is `fleet.configured`, as every other write of `plugins.yaml` is
+([design](design/plugin-system.md#44-switching-a-plugin-on-or-off-from-a-screen-built)).
 
 **A plugin's own key on a request** (`kernel.secrets.send`, [secrets.md](secrets.md#a-plugins-own-key-placed-by-the-kernel))
 writes `secrets.used` itself, once for every send that put the key on a request. The subject is the secret's name
