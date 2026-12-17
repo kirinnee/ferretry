@@ -1,0 +1,68 @@
+import { expect, test } from 'bun:test';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseWeights, splitByWeight, weightsFromReports } from './perf-split.ts';
+
+const REPO = join(import.meta.dir, '..', '..');
+
+const weightsOf = (rows: Record<string, number>) => new Map(Object.entries(rows));
+const load = (shares: string[][], weights: ReadonlyMap<string, number>, fallback = 0) =>
+  shares.map(share => share.reduce((sum, file) => sum + (weights.get(file) ?? fallback), 0));
+
+test('the heaviest files are spread: the longest-first split ends the processes together', () => {
+  const weights = weightsOf({ a: 120, b: 90, c: 60, d: 30, e: 20, f: 10 });
+  const shares = splitByWeight(['a', 'b', 'c', 'd', 'e', 'f'], weights, 2);
+  const [first, second] = load(shares, weights) as [number, number];
+  expect(Math.abs(first - second)).toBeLessThanOrEqual(10);
+  expect(shares.flat().sort()).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+});
+
+test('the real run that was 708 s against 354 s by file count would be even', () => {
+  const weights = weightsOf({ big1: 354, big2: 300, s1: 100, s2: 100, s3: 100, s4: 108 });
+  const [first, second] = load(splitByWeight(Object.keys(weights), weights, 2), weights) as [number, number];
+  expect(Math.max(first, second) - Math.min(first, second)).toBeLessThan(60);
+});
+
+test('a file with no row weighs the median row, and with no rows at all the files alternate', () => {
+  const shares = splitByWeight(['x', 'y', 'z', 'w'], new Map(), 2);
+  expect(shares.map(share => share.length)).toEqual([2, 2]);
+  const withNew = splitByWeight(['a', 'b', 'new'], weightsOf({ a: 10, b: 10 }), 2);
+  expect(withNew.flat().sort()).toEqual(['a', 'b', 'new']);
+});
+
+test('every process gets a file when there are as many files as processes, even at weight 0', () => {
+  const shares = splitByWeight(['a', 'b', 'c'], weightsOf({ a: 0, b: 0, c: 0 }), 3);
+  expect(shares.map(share => share.length)).toEqual([1, 1, 1]);
+});
+
+test('the same files split the same way every time', () => {
+  const weights = weightsOf({ a: 5, b: 5, c: 5, d: 5 });
+  expect(splitByWeight(['d', 'c', 'b', 'a'], weights, 2)).toEqual(splitByWeight(['a', 'b', 'c', 'd'], weights, 2));
+});
+
+test('a malformed or repeated weights row throws, never skips', () => {
+  expect(parseWeights('# comment\n\na/b.test.ts\t1.5\n').get('a/b.test.ts')).toBe(1.5);
+  expect(() => parseWeights('a\tnot-a-number\n')).toThrow('line 1');
+  expect(() => parseWeights('only-a-path\n')).toThrow('line 1');
+  expect(() => parseWeights('a\t1\na\t2\n')).toThrow('twice');
+});
+
+test('refresh sums each file`s test seconds from JUnit reports, sorted', () => {
+  const xml = `<testsuites>
+  <testcase name="one" time="1.25" file="./packages/b/tests/perf/b.test.ts" />
+  <testcase name="two" time="0.75" file="./packages/b/tests/perf/b.test.ts" />
+  <testcase name="three" time="3" file="./packages/a/tests/perf/a.test.ts" />
+</testsuites>`;
+  const table = weightsFromReports([xml]);
+  expect(table).toContain('packages/a/tests/perf/a.test.ts\t3.0\npackages/b/tests/perf/b.test.ts\t2.0\n');
+  expect(parseWeights(table).size).toBe(2);
+});
+
+test('every row of config/perf-seconds.tsv names a perf file that exists', () => {
+  const path = join(REPO, 'config/perf-seconds.tsv');
+  expect(existsSync(path)).toBe(true);
+  const weights = parseWeights(readFileSync(path, 'utf8'));
+  expect(weights.size).toBeGreaterThan(50);
+  const missing = [...weights.keys()].filter(file => !existsSync(join(REPO, file)) || !file.includes('/tests/perf/'));
+  expect(missing).toEqual([]);
+});
