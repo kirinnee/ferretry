@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { homedir, hostname, userInfo } from 'node:os';
 import {
   type CodexEvent,
   type CodexMessage,
@@ -135,6 +136,28 @@ describe('every line the pinned 0.174.0 server wrote parses to what it is', () =
     const [started, turn] = [reply(2), reply(3)];
     expect(parseThreadReply(started)).toMatchObject({ type: 'thread-snapshot', status: 'idle', flags: [] });
     expect(parseTurnStartReply(turn)).toMatchObject({ type: 'turn-accepted', status: 'inProgress' });
+  });
+});
+
+describe('a recording carries nothing of the machine that made it', () => {
+  test('no hostname, installation id, home folder or user name is left in any fixture', () => {
+    const own = [hostname(), userInfo().username, homedir()];
+    for (const name of ['stream', 'interrupt', 'approval-decline'] as const) {
+      const text = fixtureLines(name).join('\n');
+      for (const secret of own) expect(text).not.toContain(secret);
+      expect(text).not.toMatch(/\bip-\d+-\d+-\d+-\d+\b/u);
+      for (const line of fixtureLines(name)) {
+        const message = JSON.parse(line) as {
+          method?: string;
+          params?: { serverName?: string; installationId?: string };
+        };
+        if (message.method === 'remoteControl/status/changed')
+          expect(message.params).toMatchObject({
+            serverName: 'fixture-host',
+            installationId: '00000000-0000-4000-8000-000000000000',
+          });
+      }
+    }
   });
 });
 

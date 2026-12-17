@@ -41,6 +41,13 @@ test("only that folder: the generator's own barrels and a half's generated folde
   expect(edge('app/index.ts', '../daemon/generated/features.ts').toArea).toBe('generated');
 });
 
+test('contract/testing is not a place a half may import generated files from', () => {
+  expect(edge('daemon/lib/app-server/events.ts', '../../../contract/testing/generated/x.ts').toArea).toBe('generated');
+  expect(refusal(edge('daemon/lib/app-server/events.ts', '../../../contract/testing/generated/x.ts'))).toContain(
+    'imports its own',
+  );
+});
+
 test("the daemon half may import the wire types, and another half's generated folder is still refused", () => {
   expect(refusal(edge('daemon/lib/app-server/events.ts', wire))).toBeUndefined();
   expect(refusal(edge('app/index.ts', '../daemon/generated/features.ts'))).toContain('imports its own');

@@ -2,7 +2,8 @@
  * Opt-in: RE-RECORD the app-server fixtures (`tests/fixtures/app-server-0.174.0/*.jsonl`) from a real `codex` binary.
  * Nothing but a loopback model stub is involved: the binary's `CODEX_HOME` is a temp folder, its model is a fake
  * Responses endpoint on 127.0.0.1, no login exists, every word is synthetic, and the binary's own telemetry and update
- * check are off. Host paths are rewritten to `/fixture` so a recording carries nothing of this machine.
+ * check are off. Host paths are rewritten to `/fixture`, and the hostname and installation id the server announces
+ * (`remoteControl/status/changed`) are replaced, so a recording carries nothing of this machine.
  *
  *   CODEX_RECORD_BINARY=/path/to/codex-0.174.0 CODEX_RECORD_OUT=/path/to/out bun test tests/realworld/record-app-server-fixtures.test.ts
  *
@@ -20,6 +21,16 @@ const PORT = 7493;
 const WORDS = 'The quick brown fox jumps over the lazy dog'.split(' ');
 
 type Json = Record<string, unknown>;
+
+/** What a recording must not carry of this machine: its paths, its hostname and its installation id. */
+const FIXTURE_HOST = 'fixture-host';
+const FIXTURE_INSTALLATION = '00000000-0000-4000-8000-000000000000';
+const scrub = (home: string, root: string) => (line: string) =>
+  line
+    .replaceAll(home, '/fixture/home')
+    .replaceAll(root, '/fixture')
+    .replace(/"serverName":"[^"]*"/gu, `"serverName":"${FIXTURE_HOST}"`)
+    .replace(/"installationId":"[^"]*"/gu, `"installationId":"${FIXTURE_INSTALLATION}"`);
 
 const USAGE = (output: number) => ({
   input_tokens: 20,
@@ -234,7 +245,7 @@ trust_level = "trusted"
       } finally {
         child.kill();
       }
-      const scrubbed = lines.map(line => line.replaceAll(home, '/fixture/home').replaceAll(root, '/fixture'));
+      const scrubbed = lines.map(scrub(home, root));
       await writeFile(join(out as string, `${name}.jsonl`), `${scrubbed.join('\n')}\n`);
       return scrubbed;
     }

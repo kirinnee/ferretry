@@ -152,7 +152,7 @@ function externalName(specifier: string): string {
 
 /**
  * The area an IMPORT of `file` lands in. It is `areaOf` except for the types a plugin's contract keeps in its own
- * generated folder (`contract/<folder>/generated/<version>/…`, written by a script from a pinned release, e.g. the Codex
+ * generated folder (`contract/<folder>/generated/<version>/…`, never `contract/testing/`, written by a script from a pinned release, e.g. the Codex
  * app-server wire): importing those is importing the contract. The files themselves stay generated output for every
  * other check (`areaOf` still says `generated`), so nothing judges the generator's bytes.
  */
@@ -160,7 +160,7 @@ function importedAreaOf(pkg: WorkspacePackage, file: string): Area {
   const area = areaOf(pkg, file);
   return area === 'generated' &&
     pkg.id !== 'kernel' &&
-    /^contract\/[^/]+\/generated\//.test(posix(relative(pkg.dir, file)))
+    /^contract\/(?!testing\/)[^/]+\/generated\//.test(posix(relative(pkg.dir, file)))
     ? 'contract'
     : area;
 }
