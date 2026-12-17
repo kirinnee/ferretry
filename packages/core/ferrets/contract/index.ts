@@ -65,6 +65,7 @@ export {
   FerretLiveActivitySchema,
   applyDraftPiece,
   SESSION_DRAFT_MAX_CHARS,
+  SESSION_DRAFT_PIECE_MAX_CHARS,
   SESSION_DRAFT_STREAM_FLAG,
   type SessionReplyDraft,
   SessionReplyDraftSchema,

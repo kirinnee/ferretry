@@ -32,14 +32,28 @@ It is only ever shown until the real message replaces it.
   holds means it missed one, and it waits for the next `from: 0`.
 - `{ kind: 'draft', draft: { sessionId, id, at, end: true } }` — that draft is over.
 
-A draft frame is not a journal event: nothing is stored and nothing replays. At most one frame per 150 ms per socket.
-A draft longer than `SESSION_DRAFT_MAX_CHARS` (64 KiB) is ended and the final message lands as before. Every draft is
-masked by the daemon's redaction before it leaves, like the live readout.
+A draft frame is not a journal event: nothing is stored and nothing replays. At most one burst of frames per 150 ms per
+socket. Characters are UTF-16 code units (JavaScript `length`) everywhere:
+
+- **One frame carries at most `SESSION_DRAFT_PIECE_MAX_CHARS` (8 000).** A session stream sends a text frame as one sealed
+  record and closes the whole stream on an oversize one, so the daemon splits a longer piece into consecutive pieces.
+- **A whole draft holds at most `SESSION_DRAFT_MAX_CHARS` (65 536).** Past it the daemon ends the draft and the final
+  message lands as before.
+- **`end` goes out once** for the id the socket last got, when the harness has no draft, the id changes or the turn
+  stops working.
+- **Mask before you cut.** The daemon masks the whole draft with its redaction, then holds back any trailing run that
+  could be the start of a secret value until it is complete; at the end it is never sent, because the final message
+  carries it, masked. Sending the cut first would hand a reader a secret's prefix before the mask could cover it.
+- **Only the reply.** A pane draft carries the reply block the transcript will hold, never other pane content, so a
+  device that may read the chat learns nothing it would not read there.
 
 A harness offers drafts through the optional `Harness.replyDraft(ferret, signal)`: the whole draft so far and a stable id,
 asked only while a `?draft=1` reader watches a working turn.
 
 ## The chat
+
+The app applies pieces where the socket is (one held text per draft id) and hands the whole text to whatever draws or
+reads it, so a reader that joins mid-draft never needs a `from: 0` of its own.
 
 The draft is drawn as the last assistant message until the transcript holds a message that **covers** it: an assistant
 message after the turn's last user message whose text, reduced to lowercase letters and digits, starts with the draft's

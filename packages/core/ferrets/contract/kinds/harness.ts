@@ -235,8 +235,8 @@ export interface HarnessTranscriptStamp {
 
 /**
  * The assistant reply a harness is writing right now that its transcript does not hold yet (`docs/reply-streaming.md`).
- * `id` is stable for one reply block while it grows; `text` is the whole draft so far, already masked where the harness
- * read it off a screen.
+ * `id` is stable for one reply block while it grows; `text` is the whole draft so far (masked where the harness read it
+ * off a screen). The daemon masks it again and holds back a trailing run that could start a secret before it leaves.
  */
 export interface HarnessReplyDraft {
   readonly id: string;

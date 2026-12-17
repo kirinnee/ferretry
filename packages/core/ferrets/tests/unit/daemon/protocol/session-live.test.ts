@@ -192,6 +192,7 @@ describe('the reply draft frame', () => {
     // Assert
     should(live.SESSION_DRAFT_STREAM_FLAG).equal('1');
     should(live.SESSION_DRAFT_MAX_CHARS).equal(65_536);
+    should(live.SESSION_DRAFT_PIECE_MAX_CHARS).equal(8_000);
   });
 
   it('should take an end that carries no text', () => {
@@ -205,7 +206,7 @@ describe('the reply draft frame', () => {
     should(live.SessionReplyDraftSchema.safeParse({ ...base, from: 0, text: 'a', end: true }).success).be.false();
     should(live.SessionReplyDraftSchema.safeParse({ ...base, text: 'a' }).success).be.false();
     should(live.SessionReplyDraftSchema.safeParse({ ...base, from: 0 }).success).be.false();
-    should(live.SessionReplyDraftSchema.safeParse({ ...base, from: 0, text: 'x'.repeat(65_537) }).success).be.false();
+    should(live.SessionReplyDraftSchema.safeParse({ ...base, from: 0, text: 'x'.repeat(8_001) }).success).be.false();
   });
 
   it('should apply a piece over what the reader holds, and refuse one past its end', () => {
