@@ -105,6 +105,7 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },
         clock: { nowMs: () => 0 },
+        lifecycle: { onStop: () => undefined },
         roots: { root: () => ({ resolve: () => ({ ok: false }) }) },
       } as unknown as DaemonContext<typeof manifest>['kernel'],
     } as DaemonContext<typeof manifest>);

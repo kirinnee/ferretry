@@ -236,6 +236,7 @@ async function setup(
       identity: { binaries: { client: 'fy' } },
       config: { collection: () => new Map() },
       clock: { nowMs: () => w.clock.at + 60_000 },
+      lifecycle: { onStop: () => undefined },
       state,
       fetch: {
         request: async (url: string | URL, init?: RequestInit) => {

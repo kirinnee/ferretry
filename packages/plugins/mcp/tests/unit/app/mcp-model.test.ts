@@ -25,6 +25,68 @@ const project = (approval: 'approved' | 'pending' | 'disabled', extra: Partial<M
   mcpServer({ name: 'docs', scope: 'project', runtimes: [{ runtime: 'claude-work', approval }], ...extra });
 
 describe('mcpRowStatus', () => {
+  it('says a parked wrapper stopped, with its reason, and offers Sign in again to try once more', () => {
+    const status = mcpRowStatus(
+      mcpServer({
+        name: 'linear',
+        scope: 'component',
+        signIn: { subject: 'linear', required: true },
+        connection: {
+          component: 'linear',
+          state: 'signed-in',
+          renewable: true,
+          secrets: [],
+          signedInAt: '2026-10-16T09:00:00.000Z',
+          wrapper: { state: 'parked', reason: 'It stopped 3 times in 10 minutes.' },
+        },
+      }),
+      result({ outcome: 'connected', toolCount: 4 }),
+      NOW,
+    );
+    expect(status).toMatchObject({
+      label: 'Wrapper stopped',
+      tone: 'err',
+      detail: 'It stopped 3 times in 10 minutes.',
+      signIn: 'Sign in again',
+      attention: true,
+    });
+  });
+
+  it('gives a parked wrapper with no reason a plain sentence, and leaves a running one unremarked', () => {
+    const parked = mcpRowStatus(
+      mcpServer({
+        name: 'linear',
+        scope: 'component',
+        connection: {
+          component: 'linear',
+          state: 'signed-in',
+          renewable: true,
+          secrets: [],
+          wrapper: { state: 'parked' },
+        },
+      }),
+      undefined,
+      NOW,
+    );
+    expect(parked.detail).toContain('kept stopping');
+    const running = mcpRowStatus(
+      mcpServer({
+        name: 'linear',
+        scope: 'component',
+        connection: {
+          component: 'linear',
+          state: 'signed-in',
+          renewable: true,
+          secrets: [],
+          wrapper: { state: 'running' },
+        },
+      }),
+      undefined,
+      NOW,
+    );
+    expect(running.label).not.toBe('Wrapper stopped');
+  });
+
   it('reads Ferretry’s own server as built in, with nothing to check', () => {
     expect(mcpRowStatus(mcpServer({ name: 'ferretry', scope: 'ferretry' }), undefined, NOW)).toEqual({
       label: 'Built in',

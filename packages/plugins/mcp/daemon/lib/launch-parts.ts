@@ -81,6 +81,29 @@ function signedInConfig(url: string, variable: string, format: McpDocumentFormat
   };
 }
 
+/**
+ * The per-server wrapper (docs/mcp-oauth.md › One wrapper per server): the launch asks it for the address ONE ferret
+ * reaches a signed-in server at. The address carries a credential that is the ferret's own for that server and is not the
+ * server's token, which the wrapper holds and adds to each call.
+ */
+export interface McpLaunchWrappers {
+  /** `undefined` when the wrapper is parked or cannot start: the server is then left out, never written with a token. */
+  endpoint(request: {
+    readonly server: string;
+    readonly url: string;
+    readonly access: SecretName;
+    readonly ferret: string;
+  }): Promise<string | undefined>;
+}
+
+/**
+ * A wrapped server as the harness reads it: the entry a plain server gets (so every harness writer reads it as it reads any
+ * address), at the wrapper's address, and with no sign-in of any kind.
+ */
+function wrappedConfig(config: JsonValue, address: string): JsonValue {
+  return typeof config === 'object' && config !== null && !Array.isArray(config) ? { ...config, url: address } : config;
+}
+
 /** The launch's share of the sign-in service: make due tokens current. Never throws (`McpOAuthService.refreshForLaunch`). */
 interface McpLaunchRenewal {
   refreshForLaunch(names: readonly SecretName[]): Promise<void>;
@@ -106,6 +129,11 @@ export interface McpLaunchPartsDeps {
   project(spec: McpLaunchSubject, options?: { readonly renew: boolean }): Promise<ProjectMcpLaunchShare>;
   /** The product's client binary name (`kernel.identity.binaries.client`): the command a `headersHelper` runs. */
   readonly client: string;
+  /**
+   * Where a signed-in server with a streamable-HTTP address is reached: through its wrapper, which holds the token. A
+   * server with no wrapper here (an `/sse` address) keeps the token variable and header of {@link signedInConfig}.
+   */
+  readonly wrappers?: McpLaunchWrappers;
 }
 
 /**
@@ -160,6 +188,11 @@ export class McpLaunchParts implements LaunchPartSource {
     return bound;
   }
 
+  /** Whether a signed-in server at this address goes through a wrapper: it speaks streamable HTTP (a legacy `/sse` address does not). */
+  private wrapped(url: string): boolean {
+    return this.deps.wrappers !== undefined && !isSseAddress(url);
+  }
+
   private async compose(spec: McpLaunchSubject, renew: boolean): Promise<readonly LaunchPart[]> {
     // Only the items this runtime's profile stack names, as a v4 runtime home held only its profile's components.
     const layered = await this.deps.layered(spec.runtime);
@@ -183,7 +216,7 @@ export class McpLaunchParts implements LaunchPartSource {
     for (const part of servers) {
       const item = items.get(part.name);
       if (item === undefined) continue;
-      if (bindsSignIn && item.auth === 'oauth' && item.url !== undefined) {
+      if (item.auth === 'oauth' && item.url !== undefined && (bindsSignIn || this.wrapped(item.url))) {
         const names = mcpOAuthSecretNames(part.name, item.url);
         signedIn.set(part.name, { names, url: item.url });
         named.add(names.access);
@@ -196,22 +229,40 @@ export class McpLaunchParts implements LaunchPartSource {
     ]);
     const held = signedIn.size === 0 ? new Set<SecretName>() : await this.deps.held();
     const env: Record<string, string> = { ...project.env };
-    const parts: LaunchPart[] = servers.flatMap(plain => {
+    const parts: LaunchPart[] = [];
+    for (const plain of servers) {
       const part = envVariables ? withEnvVariables(plain, env) : plain;
       const server = signedIn.get(part.name);
-      if (server === undefined) return [part];
+      if (server === undefined) {
+        parts.push(part);
+        continue;
+      }
       // A server that signs in through Ferretry and holds no token yet is LEFT OUT: written as a plain address the
       // harness would meet a 401 and start its own login (a localhost redirect a phone cannot finish). It reads as
       // "Needs sign-in" in the app until somebody signs in, and the next start carries it.
-      if (!held.has(server.names.access)) return [];
+      if (!held.has(server.names.access)) continue;
+      if (this.wrapped(server.url)) {
+        // Through its wrapper: the entry is the plain address of the wrapper, whatever the harness reads, with no token,
+        // header, helper or variable. The token-route read (`renew: false`) binds no variable for it, so it starts nothing.
+        const address = renew
+          ? await this.deps.wrappers?.endpoint({
+              server: part.name,
+              url: server.url,
+              access: server.names.access,
+              ferret: spec.ferret,
+            })
+          : undefined;
+        if (address !== undefined) parts.push({ ...part, config: wrappedConfig(part.config, address) });
+        continue;
+      }
       env[server.names.variable] = optionalSecretReference(server.names.access);
       // A harness with no MCP format on record is written no sign-in it could not read: the entry stays as configured.
-      return [
+      parts.push(
         format === undefined
           ? part
           : { ...part, config: signedInConfig(server.url, server.names.variable, format, this.deps.client) },
-      ];
-    });
+      );
+    }
     for (const [name, server] of Object.entries(project.servers))
       parts.push({
         kind: 'mcp',

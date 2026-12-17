@@ -239,6 +239,7 @@ async function launchSource(): Promise<LaunchPartSource> {
       identity: { binaries: { client: 'fy' } },
       config: { collection: () => new Map(Object.entries(ITEMS)) },
       clock: { nowMs: () => 0 },
+      lifecycle: { onStop: () => undefined },
       roots: { root: () => ({ resolve: () => ({ ok: false }) }) },
     },
   } as never);

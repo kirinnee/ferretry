@@ -867,6 +867,40 @@ export class McpOAuthService {
   }
 
   /**
+   * Renew the sign-in that filed this ACCESS secret NOW, whatever its expiry says (a wrapper asks at 80% of its token's
+   * life, long before {@link refreshForLaunch}'s one-minute margin, and after a 401). Single flight with every other
+   * refresh of that sign-in. Never throws: a refresh that fails leaves the old token, and one the provider rejects marks
+   * the sign-in as needing a new one, which {@link signInRequired} then says.
+   */
+  async renewAhead(name: SecretName): Promise<void> {
+    try {
+      const component = await this.componentOf(name);
+      if (component !== undefined) await this.refreshOnce(component, true);
+    } catch {
+      // A wrapper is never refused for this; it asks again.
+    }
+  }
+
+  /** When the access token filed under this name stops working (epoch milliseconds), when the provider said. Never throws. */
+  async accessExpiry(name: SecretName): Promise<number | undefined> {
+    try {
+      const component = await this.componentOf(name);
+      const expiresAt =
+        component === undefined ? undefined : (await this.deps.state.read()).connections[component]?.expiresAt;
+      const at = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
+      return Number.isNaN(at) ? undefined : at;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async componentOf(name: SecretName): Promise<string | undefined> {
+    return Object.entries((await this.deps.state.read()).connections).find(
+      ([component, record]) => mcpOAuthSecretNames(component, record.serverUrl).access === name,
+    )?.[0];
+  }
+
+  /**
    * The component (or project-server subject) whose sign-in filed this ACCESS secret and has been marked as needing a
    * new one: its refresh was rejected, so what the store holds can never be renewed. `undefined` for a sign-in that is
    * fine, for a name no sign-in filed, and for any fault: a caller treats "unknown" as "go ahead", as
@@ -892,23 +926,23 @@ export class McpOAuthService {
   }
 
   /** Single flight per component: concurrent launches share one refresh and spend the token once. */
-  private async refreshOnce(component: string): Promise<void> {
+  private async refreshOnce(component: string, force = false): Promise<void> {
     const running = this.refreshing.get(component);
     if (running !== undefined) return await running;
-    const work = this.refresh(component)
+    const work = this.refresh(component, force)
       .catch(() => undefined)
       .finally(() => this.refreshing.delete(component));
     this.refreshing.set(component, work);
     return await work;
   }
 
-  private async refresh(component: string): Promise<void> {
+  private async refresh(component: string, force: boolean): Promise<void> {
     // Re-read: an earlier launch may have refreshed it between the survey and now.
     const record = (await this.deps.state.read()).connections[component];
     if (record === undefined) return;
     const names = mcpOAuthSecretNames(component, record.serverUrl);
     const missing = !(await this.deps.secrets.list()).some(summary => summary.name === names.access);
-    if (!this.due(record, missing)) return;
+    if (force ? !record.renewable || record.needsSignIn === true : !this.due(record, missing)) return;
     // Defence in depth: the endpoint on disk is re-checked before a refresh token is sent to it.
     if (!endpointAllowed(record.tokenEndpoint, record.serverUrl)) return await this.markNeedsSignIn(component);
     const refreshToken = await this.deps.internal.value(names.refresh);
