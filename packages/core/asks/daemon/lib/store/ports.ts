@@ -40,5 +40,7 @@ export interface AsksStorePort {
   keyed(raiser: string, raiseKey: string): Promise<AskDb | undefined>;
   rows<Row>(plan: Plan): Promise<readonly Row[]>;
   one<Row>(plan: Plan): Promise<Row | undefined>;
+  /** Several point reads in ONE transaction on the worker: the rows of one moment, in the order asked (see {@link AsksStorePort.ask}). */
+  together(plans: readonly Plan[]): Promise<readonly (readonly unknown[])[]>;
   commit(mutation: Mutation): Promise<DbResult<MutationAnswer>>;
 }

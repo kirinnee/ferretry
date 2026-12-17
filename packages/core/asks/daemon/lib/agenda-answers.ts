@@ -2,23 +2,28 @@ import { createHash } from 'node:crypto';
 import { type AnswerId, type AnswerInput, AskRefusedError } from '../../contract/v2/index.ts';
 
 /**
- * ONE ANSWER PER ROUND (the Work model: an agenda is answered once per round, whatever the requests that try).
+ * ONE ATTEMPT AT A TIME (the Work model: an agenda is answered once per round, whatever the requests that try).
  *
- * The answer id an agenda's raiser receives is made from the agenda and the round, never from the request: a raiser that applies an
- * answer by its id can therefore apply AT MOST ONE to a round, across restarts and across fresh request ids. The answer being applied
- * is written on the round (`ask_objects.answering`) BEFORE the raiser hears of it, with who gave it, when, the words and the request
- * id it arrived under, so a restart finds it and settles it with the raiser by that same id before anything else writes the agenda.
+ * The answer id an agenda's raiser receives is made from the agenda and the round, never from the request. The attempt being applied is
+ * written on the round (`ask_objects.answering`) BEFORE the raiser hears of it, with who gave it, when, the words, the etag it was read
+ * at and the request id it arrived under, so a restart finds it and settles it with the raiser by that same id before anything else
+ * writes the agenda. While it is out EVERY reply to the agenda is refused (no retry joins or replaces it): it ends answered, with
+ * its own reply, or open again, and a client reads the agenda to learn which.
  */
 export const agendaAnswerId = (agenda: string, round: number): AnswerId =>
   `an_${createHash('sha256').update(`agenda\u0000${agenda}\u0000${round}`).digest('hex').slice(0, 24)}` as AnswerId;
 
-/** The answer a round is applying (see above): its id, its giver, its time, the request it came under, and its words. */
+/** The attempt a round is applying (see above): its id, its giver, its time, the request it came under, its words and the etag read. */
 export interface PendingAnswer {
   readonly answerId: AnswerId;
+  /** This ATTEMPT (the answer id is the round's, so a second attempt on the same round has the same one): only it may settle the round. */
+  readonly attempt: string;
   readonly by: string;
   readonly at: string;
   readonly requestId: string;
   readonly answer: AnswerInput;
+  /** The WHOLE etag the reply was read at (the agenda's id and its version). */
+  readonly etag: string;
 }
 
 export const pendingOf = (stored: string | null): PendingAnswer | undefined =>
@@ -27,6 +32,24 @@ export const pendingOf = (stored: string | null): PendingAnswer | undefined =>
 /** The rounds of an agenda's stored document, counted: the index of the round now being answered is one less. */
 export const roundsIn = (bodyJson: string): number =>
   (JSON.parse(bodyJson) as { rounds: readonly unknown[] }).rounds.length;
+
+/** The idempotency key of an agenda's reply: the agenda AND the request id, so one id on two agendas is two requests. */
+export const receiptKey = (agenda: string, requestId: string): string => `${agenda}/${requestId}`;
+
+/** What a reply's receipt is the identity of: the words AND the whole etag (the target's id and the version read). */
+export const replyPayload = (
+  answer: AnswerInput,
+  etag: string,
+): { readonly answer: AnswerInput; readonly etag: string } => ({
+  answer,
+  etag,
+});
+
+/** The id an etag names (`A7.v3` is `A7`'s third version), or `undefined` for text that is not an etag. */
+export const etagTarget = (etag: string): string | undefined => {
+  const at = etag.indexOf('.v');
+  return at < 0 ? undefined : etag.slice(0, at);
+};
 
 /** What a reply says, without the version it was read at: two requests that say the same thing are the same reply. */
 const replyKey = (answer: AnswerInput): string =>
@@ -41,12 +64,9 @@ export const sameReply = (a: AnswerInput, b: AnswerInput): boolean => replyKey(a
 
 const wordsOf = (answer: AnswerInput): string => `"${answer.choice ?? answer.text ?? answer.effect}"`;
 
-/** A reply or a close that arrives while the round's answer is out: refused, naming that answer. */
-export const pendingRefusal = (pending: PendingAnswer): AskRefusedError =>
-  new AskRefusedError(
-    `this round is being answered (${pending.answerId}: ${wordsOf(pending.answer)} by ${pending.by}): it takes no different reply and no close until that answer is recorded or refused`,
-    'busy',
-  );
+/** Any reply, `later` or close that arrives while the round's attempt is out: refused, whatever its request id or words. */
+export const pendingRefusal = (): AskRefusedError =>
+  new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
 
 /** A different reply to a round already answered: refused, naming the recorded answer. */
 export const recordedRefusal = (answerId: AnswerId, answer: AnswerInput, by: string | null): AskRefusedError =>

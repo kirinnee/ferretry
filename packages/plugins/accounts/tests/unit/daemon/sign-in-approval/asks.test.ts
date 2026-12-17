@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import type { AsksApiV2, CloseReason } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, type CloseReason, oneOffKey } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import { signInApprovalKey, signInApprovalRefOfKey } from '../../../../contract/index.ts';
@@ -203,6 +203,116 @@ describe('the accounts asks', () => {
 
     should(closed.map(each => each.reason)).eql(['source-gone', 'withdrawn']);
     should(closed.every(each => (each.note ?? '') !== '')).be.true();
+  });
+
+  describe('the approval’s own small topic (D19, like a Vault input)', () => {
+    const KEY = `accounts.phone-approval:${APPROVAL}`;
+    /** Asks as Accounts holds it, with a one-off port that remembers what it was given and the agendas it closes. */
+    function oneOffWorld(options: { oneOff?: 'absent' | 'fails' } = {}) {
+      const base = world();
+      const made: unknown[] = [];
+      const closedAgendas: { id: string; reason: string; note: string | undefined; requestId: string }[] = [];
+      const agendas = new Map<string, string>();
+      const asks = {
+        ...base.asks,
+        ...(options.oneOff === 'absent'
+          ? {}
+          : {
+              oneOff: async (input: { key: string }) => {
+                made.push(input);
+                if (options.oneOff === 'fails') throw new Error('no topics');
+                agendas.set(oneOffKey(input.key), 'A900');
+                return { topic: 'A899', agenda: 'A900' } as never;
+              },
+            }),
+        find: async (query: Parameters<AsksApiV2['find']>[0]) =>
+          query.key !== undefined && agendas.has(query.key)
+            ? ({ rows: [{ id: agendas.get(query.key) }], next: null } as never)
+            : await base.asks.find(query),
+        close: async (...args: Parameters<AsksApiV2['close']>) => {
+          if (args[0] === 'A900') {
+            closedAgendas.push({
+              id: args[0],
+              reason: args[1].reason,
+              note: args[1].note,
+              requestId: args[2].requestId,
+            });
+            return;
+          }
+          await base.asks.close(...args);
+        },
+      };
+      return { ...base, asks, made, closedAgendas };
+    }
+
+    it('should make the approval its own one-off topic and agenda by the same key, once the notice is raised', async () => {
+      const { asks, made } = oneOffWorld();
+
+      const raised = await new PhoneApprovalAsksAdapter(asks).raise('s1', approvalCard(APPROVAL));
+
+      should(raised).match({ ok: true });
+      should(made).eql([
+        {
+          key: KEY,
+          title: 'Approve the sign-in on your phone',
+          premise: 'a sign-in waits',
+          context: 'c',
+          after: 'Nothing happens until you approve on your phone; Ferretry closes this when the approval ends.',
+        },
+      ]);
+    });
+
+    it('should raise the notice even when a topic cannot be made, and make no topic for a refused raise', async () => {
+      const failing = oneOffWorld({ oneOff: 'fails' });
+      should(await new PhoneApprovalAsksAdapter(failing.asks).raise('s1', approvalCard(APPROVAL))).match({ ok: true });
+      const refused = oneOffWorld();
+      should(await new PhoneApprovalAsksAdapter(refused.asks).raise('s1', approvalCard('pa_1'))).match({ ok: false });
+      should(refused.made).eql([]);
+    });
+
+    it('should close the approval’s own agenda with the notice, with the same reason and words', async () => {
+      const { asks, closed, closedAgendas } = oneOffWorld();
+      const adapter = new PhoneApprovalAsksAdapter(asks);
+      const raised = await adapter.raise('s1', approvalCard(APPROVAL));
+      if (!raised.ok) throw new Error('not raised');
+
+      await adapter.close('s1', raised.id, 'expired');
+
+      should(closed.map(each => each.reason)).eql(['expired']);
+      should(closedAgendas).eql([
+        {
+          id: 'A900',
+          reason: 'expired',
+          note: 'The approval ran out of time.',
+          requestId: `accounts.close:${raised.id}:agenda`,
+        },
+      ]);
+    });
+
+    it('should close nothing more when the build has no topics, when the notice is gone, or when its agenda is already closed', async () => {
+      const bare = oneOffWorld({ oneOff: 'absent' });
+      const adapter = new PhoneApprovalAsksAdapter(bare.asks);
+      const raised = await adapter.raise('s1', approvalCard(APPROVAL));
+      if (!raised.ok) throw new Error('not raised');
+      await adapter.close('s1', raised.id, 'answered');
+      should(bare.closedAgendas).eql([]);
+      // an id that is no ask id: nothing is looked up, nothing thrown
+      await adapter.close('s1', 'nonsense', 'answered');
+      // a notice Asks does not know: its key is unknown, so no agenda is looked for
+      await adapter.close('s1', 'A404', 'answered');
+      should(bare.closedAgendas).eql([]);
+      // a topic build whose agenda was closed already: nothing open is found, so nothing is closed again
+      const done = oneOffWorld();
+      const again = new PhoneApprovalAsksAdapter({
+        ...done.asks,
+        find: async (query: Parameters<AsksApiV2['find']>[0]) =>
+          query.key === oneOffKey(KEY) ? ({ rows: [], next: null } as never) : await done.asks.find(query),
+      });
+      const second = await again.raise('s1', approvalCard(APPROVAL));
+      if (!second.ok) throw new Error('not raised');
+      await again.close('s1', second.id, 'withdrawn');
+      should(done.closedAgendas).eql([]);
+    });
   });
 
   it('should list only the open approval cards, so a restart can close each one', async () => {

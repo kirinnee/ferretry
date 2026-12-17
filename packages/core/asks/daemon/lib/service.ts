@@ -92,9 +92,12 @@ import { clearAnswering, markAnswering, planObject, type ObjectDb } from './topi
 import {
   type PendingAnswer,
   agendaAnswerId,
+  etagTarget,
   pendingOf,
   pendingRefusal,
+  receiptKey,
   recordedRefusal,
+  replyPayload,
   roundsIn,
   sameReply,
 } from './agenda-answers.ts';
@@ -170,10 +173,7 @@ const TOPIC_REFUSES: ReadonlySet<string> = new Set([
   'owner-unsnooze',
 ]);
 /** What a round says to a reply (see {@link AsksService.#roundGate}). */
-type RoundGate =
-  | { readonly kind: 'fresh'; readonly answerId: AnswerId }
-  | { readonly kind: 'retry'; readonly pending: PendingAnswer }
-  | { readonly kind: 'recorded' };
+type RoundGate = { readonly kind: 'fresh'; readonly answerId: AnswerId } | { readonly kind: 'recorded' };
 
 const AGENDA_REFUSES: ReadonlySet<string> = new Set(['answer', 'snooze', 'patch', 'owner-resolve', 'owner-snooze']);
 
@@ -342,8 +342,7 @@ export class AsksService {
     const by = actorOf(caller, meta.by, 'answer');
     await this.#act(by, requestId, 'answer', ref, answer, {
       authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering'),
-      decide: async (row, digest) =>
-        await this.#decideAnswer(by, requestId, row, answer, { digest, ref, durable: false }),
+      decide: async row => await this.#decideAnswer(by, requestId, row, answer, { ref, durable: false }),
     });
   }
 
@@ -356,6 +355,7 @@ export class AsksService {
     caller: string,
     ref: AskRef,
     input: AnswerInput,
+    etag: string,
     meta: RequestMeta,
     check: (row: AskDb) => void | Promise<void>,
   ): Promise<void> {
@@ -363,24 +363,23 @@ export class AsksService {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
     let round: RoundGate = { kind: 'fresh', answerId: agendaAnswerId(ref, 0) };
-    await this.#act(by, requestId, 'answer', ref, answer, {
+    await this.#act(by, requestId, 'answer', ref, replyPayload(answer, etag), {
       via: 'agenda',
       authorize: async row => {
         await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering');
-        // ONE ANSWER PER ROUND: the round's own state decides before the reply is looked at (see agenda-answers.ts).
-        round = await this.#roundGate(row, answer);
+        // ONE ATTEMPT AT A TIME: the whole etag and the round's own state decide before the reply is looked at (see agenda-answers.ts).
+        round = await this.#roundGate(row, etag, answer);
         if (round.kind !== 'recorded') await check(row);
       },
-      // An agenda's round holds its answer (open, answering, answered) in the same document the rewrite reads.
-      decide: async (row, digest) =>
+      // An agenda's round holds its attempt (open, answering, answered) in the same document the rewrite reads.
+      decide: async row =>
         round.kind === 'recorded'
           ? { statements: [] }
           : await this.#decideAnswer(by, requestId, row, answer, {
-              digest,
               ref,
+              etag,
               durable: true,
-              answerId: round.kind === 'fresh' ? round.answerId : round.pending.answerId,
-              ...(round.kind === 'retry' ? { pending: round.pending } : {}),
+              answerId: round.answerId,
             }),
     });
   }
@@ -390,6 +389,7 @@ export class AsksService {
     caller: string,
     ref: AskRef,
     input: { readonly until?: string; readonly version?: number },
+    etag: string,
     meta: RequestMeta,
     check: (row: AskDb) => void | Promise<void>,
   ): Promise<{ readonly until: string }> {
@@ -400,21 +400,28 @@ export class AsksService {
     }).parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'snooze');
-    return (await this.#act(by, requestId, 'snooze', ref, snoozing, {
-      via: 'agenda',
-      authorize: async row => {
-        await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'snoozing');
-        await this.#roundGate(row, undefined);
-        await check(row);
+    return (await this.#act(
+      by,
+      requestId,
+      'snooze',
+      ref,
+      { snoozing, etag },
+      {
+        via: 'agenda',
+        authorize: async row => {
+          await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'snoozing');
+          await this.#roundGate(row, etag, undefined);
+          await check(row);
+        },
+        // No time given: the agenda returns after LATER_DEFAULT_DAYS, counted from this clock at the moment it is parked
+        // (decided here, not before the queue, so a retry of the same request is the same request and the recorded time is the first).
+        decide: row => {
+          const until = snoozing.until ?? this.#laterDefault();
+          // The time recorded is the answer: a replay of this request returns it from the receipt, whatever the ask says later.
+          return { ...this.#decideSnooze(row, until), result: { until } };
+        },
       },
-      // No time given: the agenda returns after LATER_DEFAULT_DAYS, counted from this clock at the moment it is parked
-      // (decided here, not before the queue, so a retry of the same request is the same request and the recorded time is the first).
-      decide: row => {
-        const until = snoozing.until ?? this.#laterDefault();
-        // The time recorded is the answer: a replay of this request returns it from the receipt, whatever the ask says later.
-        return { ...this.#decideSnooze(row, until), result: { until } };
-      },
-    })) as { readonly until: string };
+    )) as { readonly until: string };
   }
 
   #laterDefault(): string {
@@ -488,10 +495,11 @@ export class AsksService {
    * (`requireOwnerOrRaiser`): a Vault value in a tab is the raiser's own and is never masked into a file that is written back.
    */
   async document(by: string, ref: AskRef): Promise<AskDocumentRead | undefined> {
-    const row = await this.row(ref);
-    if (row === undefined) return undefined;
-    requireOwnerOrRaiser(by, row.raiser);
-    return await readDocument(this.#deps.store, row);
+    const parsed = AskIdSchema.safeParse(ref);
+    const found = parsed.success ? await readDocument(this.#deps.store, idNumber(parsed.data)) : undefined;
+    if (found === undefined) return undefined;
+    requireOwnerOrRaiser(by, found.row.raiser);
+    return found.read;
   }
 
   /**
@@ -680,19 +688,21 @@ export class AsksService {
       /** `ask` (default): the verb of the ask API, which an agenda or a topic does not take; `agenda`: the agenda's own reply path. */
       readonly via?: 'agenda';
       readonly authorize: (row: AskDb) => void | Promise<void>;
-      readonly decide: (row: AskDb, digest: string) => Promise<Decision> | Decision;
+      readonly decide: (row: AskDb) => Promise<Decision> | Decision;
     },
   ): Promise<unknown> {
     const digest = digestOf(verb, [ref, payload]);
-    return await this.#once(by, requestId, digest, async () => {
+    // An agenda's reply is keyed by the agenda AND the request id: one id on two agendas is two requests.
+    const key = step.via === 'agenda' ? receiptKey(ref, requestId) : requestId;
+    const run = async (): Promise<unknown> => {
       const { store } = this.#deps;
-      const first = await this.#replayed(by, requestId, digest);
+      const first = await this.#replayed(by, key, digest);
       if (first !== undefined) return first;
       const id = askNumber(ref);
       // One act at a time per ask: the second act reads the ask AFTER the first has committed, so a loser is refused before `apply`.
       return await this.#single(id, async () => {
         // A copy of this very request may have finished while this one waited its turn.
-        const again = await this.#replayed(by, requestId, digest);
+        const again = await this.#replayed(by, key, digest);
         if (again !== undefined) return again;
         for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
           const found = await store.ask(id);
@@ -703,12 +713,12 @@ export class AsksService {
           // A withdrawal or a dismissal never takes an answer that is out with the raiser.
           if (row.kind === 'agenda' && (verb === 'close' || verb === 'owner-dismiss')) {
             const pending = await this.#pendingAnswer(row.id);
-            if (pending !== undefined) throw pendingRefusal(pending);
+            if (pending !== undefined) throw pendingRefusal();
           }
           await step.authorize(row);
-          const decision = await step.decide(row, digest);
+          const decision = await step.decide(row);
           const done = await store.commit({
-            request: { caller: by, requestId, digest, result: JSON.stringify(decision.result ?? {}) },
+            request: { caller: by, requestId: key, digest, result: JSON.stringify(decision.result ?? {}) },
             statements: decision.statements,
             ...(decision.changes === undefined ? {} : { changes: decision.changes }),
             ...(decision.outbox === undefined ? {} : { outbox: decision.outbox }),
@@ -724,7 +734,9 @@ export class AsksService {
         }
         throw new AskRefusedError('the ask kept changing while you acted on it; read it again', 'busy');
       });
-    });
+    };
+    // An agenda's reply never shares a run with another copy of itself: the ask's queue and the stamp already make a repeat a replay.
+    return step.via === 'agenda' ? await run() : await this.#once(by, requestId, digest, run);
   }
 
   /**
@@ -787,27 +799,27 @@ export class AsksService {
     row: AskDb,
     answer: AnswerInput,
     options: {
-      readonly digest: string;
       readonly ref: AskRef;
       readonly durable: boolean;
       /** An agenda's answer id: made from the round (agenda-answers.ts). */
       readonly answerId?: AnswerId;
-      /** The answer this round is already applying: the reply is ITS retry, and it is applied under its own identity. */
-      readonly pending?: PendingAnswer;
+      /** The whole etag an agenda's reply was read at. */
+      readonly etag?: string;
     },
   ): Promise<Decision> {
     if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
     if (answer.version !== undefined && answer.version !== row.version)
       throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
-    // What is applied and recorded: this request's answer, or (a retry of the round's pending one) that one, whoever retried it.
-    const given: PendingAnswer = options.pending ?? {
+    // What is applied and recorded: this request's own attempt (a reply that arrives while another is out never gets here).
+    const given: PendingAnswer = {
       answerId: options.answerId ?? answerIdOf(by, requestId),
+      attempt: randomUUID(),
       by,
       at: this.#deps.clock.now(),
       requestId,
       answer,
+      etag: options.etag ?? `${options.ref}.v${row.version}`,
     };
-    ({ by, requestId, answer } = given);
     const at = given.at;
     const act = { ...this.#act0(by, requestId, row, answer, at), answerId: given.answerId };
     const message = answer.text ?? answer.choice;
@@ -854,7 +866,7 @@ export class AsksService {
     // An AGENDA's round says it is answering BEFORE the raiser hears of the answer, durably and under this queue: no rewrite of the
     // agenda lands while it is, and a reply that outlives its deadline is recorded on this round whenever it lands.
     const holding = options.durable && source?.apply !== undefined;
-    if (holding && options.pending === undefined) await this.#markAnswering(row, given);
+    if (holding) await this.#markAnswering(row, given);
     const settled = holding
       ? (running: Promise<'applied' | { readonly refused: string }>): void =>
           this.#lands(row.id, options.ref, given, running)
@@ -865,12 +877,12 @@ export class AsksService {
     } catch (error) {
       // A timeout leaves the round answering (the raiser may still land it); a failure of the raiser's is a refusal: the round is open again.
       if (holding && !(error instanceof AskRefusedError && error.code === 'source_timeout'))
-        await this.#unmark(row.id, act.answerId);
+        await this.#unmark(row.id, given.attempt);
       throw error;
     }
     this.#warned.delete(act.answerId);
     if (applied !== undefined && applied !== 'applied') {
-      if (holding) await this.#unmark(row.id, act.answerId);
+      if (holding) await this.#unmark(row.id, given.attempt);
       throw new AskRefusedError(applied.refused, 'source_refused');
     }
     return this.#answered(row, by, answer, act, talk, options.durable);
@@ -920,17 +932,17 @@ export class AsksService {
     unwrap(done);
   }
 
-  /** The round is not answering this answer any more (the raiser refused it or failed): it is open again. */
-  async #unmark(id: number, answerId: string): Promise<void> {
+  /** The round is not answering this ATTEMPT any more (the raiser refused it or failed): it is open again. */
+  async #unmark(id: number, attempt: string): Promise<void> {
     unwrap(
       await this.#deps.store.commit({
         request: {
           caller: SELF_CALLER,
-          requestId: `unmark:${answerId}:${randomUUID()}`,
+          requestId: `unmark:${attempt}`,
           digest: requestDigest('unmark'),
           result: '{}',
         },
-        statements: [clearAnswering(id, answerId)],
+        statements: [clearAnswering(id, attempt)],
       }),
     );
   }
@@ -941,21 +953,24 @@ export class AsksService {
   }
 
   /**
-   * What a round says to a reply (or a `later`, `answer` undefined): OPEN, so its answer is the round's (an id made from the agenda and
-   * the round); answering and the reply is the pending answer's own words, so it is that answer's retry; the same words on a round
-   * already answered, so there is nothing to do; or any other reply, refused here naming the answer the round holds. Never a second answer.
+   * What a round says to a reply (or a `later`, `answer` undefined) read at `etag`, in this order. The WHOLE etag first: it must name THIS
+   * agenda (another agenda's etag is another agenda's reply, whatever the round holds). Then ONE ATTEMPT AT A TIME: while the round is
+   * answering EVERY reply is refused, whatever its request id or words. Then OPEN, so its answer is the round's (an id made from the agenda
+   * and the round); or the same words on a round already answered AT THAT VERSION, so there is nothing to do; any other reply is refused,
+   * naming the answer the round holds. Never a second answer.
    */
-  async #roundGate(row: AskDb, answer: AnswerInput | undefined): Promise<RoundGate> {
+  async #roundGate(row: AskDb, etag: string, answer: AnswerInput | undefined): Promise<RoundGate> {
+    const ref = idText(row.id);
+    if (etagTarget(etag) !== ref)
+      throw new AskRefusedError('the agenda changed since you read it: read it again, then reply', 'ask_changed');
     const object = (await this.#deps.store.one<ObjectDb>(planObject(row.id))) as ObjectDb;
-    const answerId = agendaAnswerId(idText(row.id), roundsIn(object.body_json) - 1);
-    const pending = pendingOf(object.answering);
-    if (pending !== undefined) {
-      if (answer !== undefined && sameReply(pending.answer, answer)) return { kind: 'retry', pending };
-      throw pendingRefusal(pending);
-    }
+    const answerId = agendaAnswerId(ref, roundsIn(object.body_json) - 1);
+    if (pendingOf(object.answering) !== undefined) throw pendingRefusal();
     if (row.state !== 'answered') return { kind: 'fresh', answerId };
     const recorded = JSON.parse(row.answer_json as string) as AnswerInput;
-    if (answer !== undefined && sameReply(recorded, answer)) return { kind: 'recorded' };
+    // The recorded round was read at `recorded.version`: a same-reply retry that names another version is not that round's reply.
+    if (answer !== undefined && sameReply(recorded, answer) && etag === `${ref}.v${recorded.version}`)
+      return { kind: 'recorded' };
     throw recordedRefusal(answerId, recorded, row.answered_by);
   }
 
@@ -970,7 +985,7 @@ export class AsksService {
     if (pending === undefined || this.#late.get(row.id)?.answerId === pending.answerId) return false;
     const ref = idText(row.id);
     const source = this.#sources.get(row.raiser);
-    if (source?.apply === undefined) throw pendingRefusal(pending);
+    if (source?.apply === undefined) throw pendingRefusal();
     const applying: ApplyingAnswer = {
       answerId: pending.answerId,
       ask: ref,
@@ -1027,8 +1042,9 @@ export class AsksService {
    * the same reply landed it) is left as it is.
    */
   async #resolve(row: AskDb, ref: AskRef, pending: PendingAnswer, outcome: 'applied' | 'refused'): Promise<void> {
-    if ((await this.#pendingAnswer(row.id))?.answerId !== pending.answerId) return;
-    if (outcome === 'refused') return await this.#unmark(row.id, pending.answerId);
+    // Only the attempt that was written settles the round: not another with the round's answer id, not one that settled already.
+    if ((await this.#pendingAnswer(row.id))?.attempt !== pending.attempt) return;
+    if (outcome === 'refused') return await this.#unmark(row.id, pending.attempt);
     const act = {
       ...this.#act0(pending.by, pending.requestId, row, pending.answer, pending.at),
       answerId: pending.answerId,
@@ -1040,8 +1056,8 @@ export class AsksService {
       await this.#deps.store.commit({
         request: {
           caller: pending.by,
-          requestId: pending.requestId,
-          digest: digestOf('answer', [ref, pending.answer]),
+          requestId: receiptKey(ref, pending.requestId),
+          digest: digestOf('answer', [ref, replyPayload(pending.answer, pending.etag)]),
           result: '{}',
         },
         statements: decision.statements,

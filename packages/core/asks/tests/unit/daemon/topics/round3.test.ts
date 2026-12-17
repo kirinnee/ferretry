@@ -137,7 +137,7 @@ describe('an agenda round takes ONE answer (r3 class A)', () => {
     expect(first.applied.size).toBe(1);
   });
 
-  test('after a restart a raiser that is still slow keeps the round pending: another choice is refused naming the pending answer', async () => {
+  test('after a restart a raiser that is still slow keeps the round pending: every reply is refused until it settles', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id);
     const slow = raiser();
@@ -150,9 +150,9 @@ describe('an agenda round takes ONE answer (r3 class A)', () => {
     // the first act after the restart asks the raiser again, by the same id, and gives up on it at the deadline
     expect((await choose(made.id, made.etag, 'monday')).status).toBe(503);
     const refused = await choose(made.id, made.etag, 'monday');
-    expect([refused.status, refused.body]).toEqual([409, expect.stringContaining(agendaAnswerId(made.id, 0))]);
-    // the same reply is the pending answer's own retry: it waits for the same raiser and is not a second answer
-    expect((await choose(made.id, made.etag, 'now')).status).toBe(503);
+    expect([refused.status, refused.body]).toEqual([409, expect.stringContaining('an answer is being applied')]);
+    // the same reply is refused too: no retry joins the attempt that is out
+    expect((await choose(made.id, made.etag, 'now')).status).toBe(409);
     slow.release();
     await until(async () => (await readAgenda(made.id)).state === 'answered');
     expect([...slow.applied.values()]).toEqual(['now']);
@@ -169,7 +169,7 @@ describe('an agenda round takes ONE answer (r3 class A)', () => {
     await rig.restart();
     wire();
     const refused = await choose(made.id, made.etag, 'monday');
-    expect([refused.status, refused.body]).toEqual([409, expect.stringContaining('being answered')]);
+    expect([refused.status, refused.body]).toEqual([409, expect.stringContaining('an answer is being applied')]);
     expect((await readAgenda(made.id)).answering).toBe(true);
     gone.release();
   });
@@ -232,7 +232,7 @@ describe('an agenda round takes ONE answer (r3 class A)', () => {
     const closed = await view
       .close(made.id as never, { reason: 'dismissed' }, { requestId: 'dismiss-r3', by: 'host' })
       .catch((caught: unknown) => caught);
-    expect(closed).toMatchObject({ code: 'busy', message: expect.stringContaining(agendaAnswerId(made.id, 0)) });
+    expect(closed).toMatchObject({ code: 'busy', message: expect.stringContaining('an answer is being applied') });
     const dismissed = await view
       .ownerAction({ action: 'dismiss', ask: made.id as never }, { requestId: 'owner-dismiss-r3', by: 'host' })
       .catch((caught: unknown) => caught);
@@ -243,16 +243,19 @@ describe('an agenda round takes ONE answer (r3 class A)', () => {
     expect([...slow.applied.values()]).toEqual(['now']);
   });
 
-  test('a fresh request id with the SAME reply joins the pending answer: one answer id, one application', async () => {
+  test('a fresh request id with the SAME reply never joins the attempt that is out: it is refused, and the one attempt is the answer', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id);
     const slow = raiser();
     slow.holdOn();
     rig.service().view(LEAD).registerSource(slow.source);
     expect((await choose(made.id, made.etag, 'now', 'first')).status).toBe(503);
-    const joining = choose(made.id, made.etag, 'now', 'second');
+    const retry = await choose(made.id, made.etag, 'now', 'second');
+    expect([retry.status, retry.body]).toEqual([
+      409,
+      expect.stringContaining('an answer is being applied; read it again shortly'),
+    ]);
     slow.release();
-    expect((await joining).status).toBe(200);
     await until(async () => (await readAgenda(made.id)).answering === undefined);
     expect(slow.applied.size).toBe(1);
     expect(new Set(slow.calls)).toEqual(new Set([agendaAnswerId(made.id, 0)]));
@@ -303,25 +306,23 @@ describe('an agenda round takes ONE answer (r3 class A)', () => {
   });
 });
 
-describe('a topic or agenda is read as one moment (r3 class B #4)', () => {
-  /** A store whose first read of an ask is followed by `between` (a writer that got in), so the read is split. */
+describe('a topic or agenda is read as one moment (r3 class B #4, r4 #4)', () => {
+  /** A store whose first read transaction is preceded by `between` (a writer that got in): one transaction sees one moment. */
   const splitRead = (between: () => Promise<void>) => {
     const real = rig.store();
     let armed = true;
     return new TopicsService({
       store: {
-        ask: async (id: number) => {
-          const row = await real.ask(id);
-          return row;
-        },
-        one: async (plan: never) => {
+        ask: (id: number) => real.ask(id),
+        one: (plan: never) => real.one(plan),
+        rows: (plan: never) => real.rows(plan),
+        together: async (plans: never) => {
           if (armed) {
             armed = false;
             await between();
           }
-          return await real.one(plan);
+          return await real.together(plans);
         },
-        rows: (plan: never) => real.rows(plan),
       } as never,
       asks: rig.service(),
       clock: { now: NOW },
@@ -330,7 +331,7 @@ describe('a topic or agenda is read as one moment (r3 class B #4)', () => {
     });
   };
 
-  test('the reviewer probe: the row is answered, a round is appended, the document is read: the pair is read again, never combined', async () => {
+  test('the reviewer probe: the row is answered, a round is appended, the document is read: the pair is one moment', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id, [{ action: GOT_IT.action, after: 'Closed.' }]);
     expect(
@@ -369,26 +370,30 @@ describe('a topic or agenda is read as one moment (r3 class B #4)', () => {
     expect(seen?.topic.tabs).toHaveLength(1);
   });
 
-  test('a read that a writer keeps splitting is refused busy, never combined', async () => {
+  test('a topic, an agenda and an absent id are each read in ONE transaction: the row and its document in the one call', async () => {
     const topic = await makeTopic();
+    const made = await makeAgenda(topic.id);
     const real = rig.store();
-    let version = 0;
+    const calls: string[] = [];
     const reader = new TopicsService({
       store: {
-        ask: async (id: number) => {
-          version += 1;
-          return { ...(await real.ask(id)), version };
-        },
+        ask: (id: number) => real.ask(id),
         one: (plan: never) => real.one(plan),
         rows: (plan: never) => real.rows(plan),
+        together: (plans: never) => {
+          calls.push('together');
+          return real.together(plans);
+        },
       } as never,
       asks: rig.service(),
       clock: { now: NOW },
       publish: { changed: () => undefined },
       activity: (() => 'unavailable') as never,
     });
-    const failure = await reader.readTopic(topic.id as never, { existing: true }).catch((caught: unknown) => caught);
-    expect(failure).toMatchObject({ code: 'busy' });
+    expect(await reader.readAgenda(made.id as never, { existing: true })).toMatchObject({ id: made.id });
+    expect(await reader.readTopic(topic.id as never, { existing: true })).toMatchObject({ id: topic.id });
+    expect(await reader.readTopic('A999999' as never, { existing: true })).toBeUndefined();
+    expect(calls).toEqual(['together', 'together', 'together']);
   });
 });
 

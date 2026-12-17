@@ -562,6 +562,7 @@ describe('an answer that finds the round moved as it starts is refused (class A)
         'asks',
         made.id as never,
         { effect: 'choose', choice: 'now' },
+        `${made.id}.v1`,
         { requestId: 'moved-1', by: 'host' },
         () => undefined,
       )

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { type DbFailure, StoreDamagedError, type WorkerDb, requestDigest } from '@ferretry/kernel/worker-db';
+import { type DbFailure, StoreDamagedError, type SnapshotWorkerDb, requestDigest } from '@ferretry/kernel/worker-db';
 import { err } from '@ferretry/std';
 import { AskConflictError } from '../../../../contract/v2/index.ts';
 import { AsksStore } from '../../../../daemon/adapters/store/asks-store.ts';
@@ -91,6 +91,13 @@ describe('the lazy database a half builds over the open that is still running', 
     await store.nextId();
     expect((await lazy.page('SELECT value FROM counters LIMIT ?', [2])).ok).toBe(true);
     expect((await lazy.read('SELECT 1 AS one')).ok).toBe(true);
+    expect((await lazy.readTx([{ sql: 'SELECT 1 AS one', params: [], shape: 'point' }])).ok).toBe(true);
+    expect(
+      await store.together([
+        { sql: 'SELECT 2 AS two', params: [] },
+        { sql: 'SELECT 3 AS three', params: [] },
+      ]),
+    ).toEqual([[{ two: 2 }], [{ three: 3 }]]);
     expect((await lazy.claim(5, 1_000)).ok).toBe(true);
     expect((await lazy.changesSince(0, 5)).ok).toBe(true);
     expect((await lazy.sweep()).ok).toBe(true);
@@ -129,7 +136,7 @@ describe('the lazy database a half builds over the open that is still running', 
       close: async () => {
         closed += 1;
       },
-    } as WorkerDb;
+    } as SnapshotWorkerDb;
     await lazyDb(Promise.resolve(spy)).close();
     expect(closed).toBe(1);
   });

@@ -18,6 +18,7 @@ import {
   type AsksApiV2,
   type CloseReason,
   RaiseKeySchema,
+  oneOffKey,
 } from '@ferretry/core-asks/contract/v2';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { LoginRecipeProposalIdSchema, PhoneApprovalIdSchema, SignInIdSchema } from '../../../contract/routes/index.ts';
@@ -185,26 +186,64 @@ const MAX_OPEN_NOTICE_PAGES = 25;
 export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
   private readonly base: SignInApprovalAsks;
 
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'>) {
+  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {
     this.base = new SignInApprovalAsks(asks);
   }
 
   async raise(ferret: string, card: PhoneApprovalCard): Promise<Raised> {
     const id = PhoneApprovalIdSchema.safeParse(card.approvalId);
     if (!id.success) return { ok: false, message: 'this approval has no id an ask can name' };
-    return await this.base.raise(ferret, {
-      key: signInApprovalKey({ kind: 'phone-approval', id: id.data }),
+    const key = signInApprovalKey({ kind: 'phone-approval', id: id.data });
+    const raised = await this.base.raise(ferret, {
+      key,
       kind: 'notice',
       subject: card.subject,
       why: card.why,
       context: card.context,
       howToResolve: card.howToResolve,
     });
+    if (raised.ok) await this.oneOff(key, card);
+    return raised;
+  }
+
+  /**
+   * The approval's own small topic and agenda (D19), once per key, like a Vault input: the owner's Topics see "approve on your phone" with
+   * the other work, and the topic is pruned after the approval ends. The approval itself is unchanged (the notice above, "Not me" on its
+   * own route); a failure to make the topic never fails the notice.
+   */
+  private async oneOff(key: string, card: PhoneApprovalCard): Promise<void> {
+    await this.asks
+      .oneOff?.({
+        key,
+        title: card.subject,
+        premise: card.why,
+        context: card.context,
+        after: 'Nothing happens until you approve on your phone; Ferretry closes this when the approval ends.',
+      })
+      .catch(() => undefined);
   }
 
   async close(_ferret: string, id: string, reason: PhoneApprovalClose): Promise<void> {
     const words = PHONE_CLOSE[reason];
+    const parsed = AskIdSchema.safeParse(id);
+    const key = parsed.success ? (await this.asks.show(parsed.data).catch(() => undefined))?.raiseKey : undefined;
     await this.base.close(id, words.reason, words.note);
+    // The approval's own agenda ends with it (its topic is then pruned like any other).
+    if (parsed.success && key !== undefined) await this.closeOneOff(parsed.data, key, words);
+  }
+
+  private async closeOneOff(
+    ask: string,
+    key: string,
+    words: { readonly reason: CloseReason; readonly note: string },
+  ): Promise<void> {
+    if (this.asks.oneOff === undefined) return;
+    const page = await this.asks.find({ key: oneOffKey(key), state: ['open'], limit: 1 }).catch(() => undefined);
+    const [agenda] = page?.rows ?? [];
+    if (agenda !== undefined)
+      await this.asks
+        .close(agenda.id, { reason: words.reason, note: words.note }, { requestId: `accounts.close:${ask}:agenda` })
+        .catch(() => undefined);
   }
 
   /**

@@ -21,6 +21,9 @@ export const searchedId = (search: string | undefined): number | undefined => {
 export const isWordSearch = (query: AskFindParsed): boolean =>
   query.search !== undefined && searchedId(query.search) === undefined;
 
+/** One ask's whole row by its number (the read `AsksStorePort.ask` makes, as a plan a transaction of reads can carry). */
+export const planAskRow = (id: number): Plan => ({ sql: 'SELECT * FROM asks WHERE id = ? LIMIT 1', params: [id] });
+
 export interface FeedScope {
   readonly ask?: number;
   readonly raiseKey?: string;
@@ -85,4 +88,16 @@ export const planCloseNotes = (ids: readonly number[]): Plan => ({
         JOIN ask_messages m ON m.ask_id = a.id AND m.seq = (SELECT MAX(seq) FROM ask_messages WHERE ask_id = a.id)
         WHERE a.id IN (${ids.map(() => '?').join(', ')}) AND a.close_reason IS NOT NULL AND m.at = a.closed_at LIMIT ?`,
   params: [...ids, ids.length],
+});
+
+/** The tabs of one ask, in order, WITHOUT their bodies (name and length in characters): a body is read in parts, see {@link planTabPart}. */
+export const planTabHeads = (id: number, limit: number): Plan => ({
+  sql: 'SELECT tab, ord, length(body) AS len FROM ask_tabs WHERE ask_id = ? ORDER BY ord LIMIT ?',
+  params: [id, limit],
+});
+
+/** `size` characters from the 1-based character `from` of the body of the tab at position `at` (0 is the first) of one ask. */
+export const planTabPart = (id: number, at: number, from: number, size: number): Plan => ({
+  sql: 'SELECT substr(body, ?, ?) AS part FROM ask_tabs WHERE ask_id = ? ORDER BY ord LIMIT 1 OFFSET ?',
+  params: [from, size, id, at],
 });

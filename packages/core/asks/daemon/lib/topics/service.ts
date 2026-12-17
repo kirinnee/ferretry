@@ -46,6 +46,7 @@ import {
 import { readDocument } from '../document.ts';
 import type { AsksService } from '../service.ts';
 import { type AsksStorePort, unwrap } from '../store/ports.ts';
+import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
 import {
   existingAgenda,
@@ -92,8 +93,8 @@ const reused = (requestId: string): AskRefusedError =>
 /** How many OPEN agendas, and then how many closed ones, one topic read lists; a list of agendas pages at most this many too. */
 const AGENDAS_LISTED = 50;
 const CLOSED_LISTED = 20;
-/** How many times a read that a writer split is made again before it is refused. */
-const SNAPSHOT_ATTEMPTS = 5;
+const noDocument = (id: number): AskRefusedError =>
+  new AskRefusedError(`ask A${id} has no document: it is not one of the two objects`, 'invalid');
 const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
 
 const numberOf = (ref: string): number => {
@@ -357,7 +358,7 @@ export class TopicsService {
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
     };
     if (parsed.reply.type !== 'later') {
-      await this.deps.asks.answerAgenda(caller, ref, answerOfReply(parsed.reply, version), meta, check);
+      await this.deps.asks.answerAgenda(caller, ref, answerOfReply(parsed.reply, version), parsed.etag, meta, check);
       return {};
     }
     // A later with no time returns after LATER_DEFAULT_DAYS (the asks service sets it); the time recorded is what comes back.
@@ -365,6 +366,7 @@ export class TopicsService {
       caller,
       ref,
       { version, ...(parsed.reply.until === undefined ? {} : { until: parsed.reply.until }) },
+      parsed.etag,
       meta,
       check,
     );
@@ -380,17 +382,23 @@ export class TopicsService {
   async readTopic(ref: AskRef, options: { readonly existing: boolean }): Promise<TopicRead | undefined> {
     const snapshot = await this.#snapshot(numberOf(ref));
     if (snapshot === undefined) return undefined;
-    const { row, object } = snapshot;
-    if (row.kind === 'agenda') return undefined;
-    const listed = await this.#listed(row);
-    if (row.kind !== 'topic') {
+    const { object } = snapshot;
+    if (snapshot.row.kind === 'agenda') return undefined;
+    if (snapshot.row.kind !== 'topic') {
       if (!options.existing) return undefined;
-      const body = existingTopic(row, (await readDocument(this.deps.store, row)).document);
+      // An old item is read as its one document: its row and its tabs from ONE transaction (the snapshot's row is only the kind).
+      // (An ask is never deleted: the one the snapshot found is there.)
+      const found = (await readDocument(this.deps.store, snapshot.row.id)) as NonNullable<
+        Awaited<ReturnType<typeof readDocument>>
+      >;
+      const listed = await this.#listed(found.row);
       return {
-        ...existingTopicRead(row, body, listed.agendas),
+        ...existingTopicRead(found.row, existingTopic(found.row, found.read.document), listed.agendas),
         ...(listed.moreClosed === undefined ? {} : { moreClosed: listed.moreClosed }),
       };
     }
+    const { row } = snapshot;
+    const listed = await this.#listed(row);
     const stored = JSON.parse((object as ObjectDb).body_json) as { tabs: TopicBody['tabs'] };
     return {
       id: idText(row.id),
@@ -646,20 +654,21 @@ export class TopicsService {
    * `object` is undefined for an ask that is neither of the two objects (an old item).
    */
   async #snapshot(id: number): Promise<{ readonly row: AskDb; readonly object: ObjectDb | undefined } | undefined> {
-    for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt += 1) {
-      const row = await this.deps.store.ask(id);
-      if (row === undefined) return undefined;
-      const object = row.kind === 'topic' || row.kind === 'agenda' ? await this.#object(id) : undefined;
-      const after = await this.deps.store.ask(id);
-      if (after?.version === row.version && after.state === row.state) return { row, object };
-    }
-    throw new AskRefusedError(`${idText(id)} kept changing while it was read: read it again`, 'busy');
+    // The row and its document are ONE read transaction on the worker: one moment, so no retry is needed.
+    const [rows, objects] = (await this.deps.store.together([planAskRow(id), planObject(id)])) as [
+      readonly AskDb[],
+      readonly ObjectDb[],
+    ];
+    const row = rows[0];
+    if (row === undefined) return undefined;
+    const object = objects[0];
+    if ((row.kind === 'topic' || row.kind === 'agenda') && object === undefined) throw noDocument(id);
+    return { row, object };
   }
 
   async #object(id: number): Promise<ObjectDb> {
     const found = await this.deps.store.one<ObjectDb>(planObject(id));
-    if (found === undefined)
-      throw new AskRefusedError(`ask A${id} has no document: it is not one of the two objects`, 'invalid');
+    if (found === undefined) throw noDocument(id);
     return found;
   }
 

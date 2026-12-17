@@ -335,7 +335,8 @@ function formProblem(fields: readonly AgendaFormField[], values: FormValues): st
   const stray = Object.keys(values).find(key => !known.has(key));
   if (stray !== undefined) return `the form has no field ${stray}`;
   for (const field of fields) {
-    const value = values[field.id];
+    // Own properties only: a field named `constructor`, `toString` or `__proto__` is an ordinary field, absent when not sent.
+    const value = Object.hasOwn(values, field.id) ? values[field.id] : undefined;
     const picked = typeof value === 'string' ? [value] : (value ?? []);
     const empty = picked.every(each => each.trim() === '');
     if (empty) {

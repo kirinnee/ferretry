@@ -19,6 +19,8 @@ export const DB_LIMITS = {
   pointCapBytes: 1024 * 1024,
   /** A page read's answer, in JSON bytes. */
   pageCapBytes: 256 * 1024,
+  /** The most reads one `readTx` carries: each is capped as its own read, so the whole is bounded by this many of them. */
+  readTxSteps: 32,
   /** The most JSON bytes ANY answer carries back to the main thread (reads have their own, lower caps). */
   answerCapBytes: 1024 * 1024,
   /** A stored request `result` and an outbox `payload`, in bytes: refused (`too-large`) at write. */
@@ -193,8 +195,16 @@ export interface SweepAnswer {
   readonly more: boolean;
 }
 
+/** One read of a {@link DbRequest} `readTx`: its statement, its parameters and the cap it answers under. */
+export interface ReadStep {
+  readonly sql: string;
+  readonly params: readonly unknown[];
+  readonly shape: 'point' | 'page';
+}
+
 export type DbRequest =
   | { readonly op: 'read'; readonly sql: string; readonly params: readonly unknown[]; readonly shape: 'point' | 'page' }
+  | { readonly op: 'readTx'; readonly steps: readonly ReadStep[] }
   | { readonly op: 'mutate'; readonly mutation: Mutation }
   | { readonly op: 'claim'; readonly limit: number; readonly leaseMs: number; readonly maxAttempts: number }
   | { readonly op: 'complete'; readonly effectId: string; readonly leaseToken: number }

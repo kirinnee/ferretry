@@ -34,6 +34,7 @@ import {
   type DbResult,
   type Mutation,
   type MutationAnswer,
+  type ReadStep,
   type ReleaseAnswer,
   type SweepAnswer,
   type TailAnswer,
@@ -109,11 +110,20 @@ export interface WorkerDb {
 }
 
 /**
+ * A `WorkerDb` that can also read several rows in ONE transaction (what `openWorkerDb` returns, so a plugin's fake of
+ * `WorkerDb` need not know it): the rows of one moment of the file, never a row of one version beside a row of another.
+ */
+export interface SnapshotWorkerDb extends WorkerDb {
+  /** Several point or page reads in ONE transaction: one moment of the file, answered in the order asked. */
+  readTx(steps: readonly ReadStep[], options?: CallOptions): Promise<DbResult<readonly (readonly unknown[])[]>>;
+}
+
+/**
  * A `WorkerDb` that can also end a request row on its own: what the kernel's receipts use (`openWorkerDb` returns it, so a
  * plugin's fake of `WorkerDb` need not know it). `result` rewrites what a repeat answers, `null` forgets the row; `digest`
  * guards it to that request; the answer is the rows changed.
  */
-export interface SettlingWorkerDb extends WorkerDb {
+export interface SettlingWorkerDb extends SnapshotWorkerDb {
   settle(
     caller: string,
     requestId: string,
@@ -479,6 +489,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
   return {
     read: (sql, params = [], o) => call({ op: 'read', sql, params, shape: 'point' }, o),
     page: (sql, params = [], o) => call({ op: 'read', sql, params, shape: 'page' }, o),
+    readTx: (steps, o) => call({ op: 'readTx', steps }, o),
     mutate: (mutation, o) => call({ op: 'mutate', mutation }, o),
     claim: async (limit, leaseMs, o) => {
       const answer = await call<ClaimAnswer>({ op: 'claim', limit, leaseMs, maxAttempts }, o);

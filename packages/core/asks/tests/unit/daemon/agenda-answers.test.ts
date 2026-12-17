@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { agendaAnswerId, pendingOf, roundsIn, sameReply } from '../../../daemon/lib/agenda-answers.ts';
+import {
+  agendaAnswerId,
+  etagTarget,
+  pendingOf,
+  pendingRefusal,
+  receiptKey,
+  replyPayload,
+  roundsIn,
+  sameReply,
+} from '../../../daemon/lib/agenda-answers.ts';
 
 describe('one answer per round', () => {
   test('the answer id is made from the agenda and the round, never from a request', () => {
@@ -25,6 +34,24 @@ describe('one answer per round', () => {
       sameReply({ effect: 'done', values: { a: '1', b: '2' } }, { effect: 'done', values: { a: '1', b: '3' } }),
     ).toBe(false);
     expect(sameReply({ effect: 'done', values: { a: '1' } }, { effect: 'done' })).toBe(false);
+  });
+
+  test('the receipt of a reply is the agenda AND the request id, and its payload the words AND the whole etag', () => {
+    expect(receiptKey('A1', 'r')).not.toBe(receiptKey('A2', 'r'));
+    expect(receiptKey('A1', 'r')).toBe('A1/r');
+    expect(replyPayload({ effect: 'choose', choice: 'now' }, 'A1.v2')).toEqual({
+      answer: { effect: 'choose', choice: 'now' },
+      etag: 'A1.v2',
+    });
+    expect(etagTarget('A7.v3')).toBe('A7');
+    expect(etagTarget('nonsense')).toBeUndefined();
+  });
+
+  test('a reply that meets an attempt in flight is refused with one sentence, whoever it is', () => {
+    expect(pendingRefusal()).toMatchObject({
+      code: 'busy',
+      message: 'an answer is being applied; read it again shortly',
+    });
   });
 
   test('a stored mark reads back, and a round count reads a document', () => {

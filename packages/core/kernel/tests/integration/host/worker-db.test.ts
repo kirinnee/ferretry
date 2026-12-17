@@ -211,6 +211,18 @@ describe('worker-db on a real worker thread: exactly once and the standard table
     expect(await db.read('SELECT id FROM cards WHERE id = 1')).toEqual({ ok: true, value: [{ id: 1 }] });
   });
 
+  test('readTx answers several reads of one moment through the worker, in the order asked', async () => {
+    const r = await start();
+    const db = await r.open();
+    await db.mutate({ request: own(), statements: [{ sql: 'INSERT INTO cards VALUES (1, ?)', params: ['x'] }] });
+    expect(
+      await db.readTx([
+        { sql: 'SELECT id FROM cards WHERE id = ?', params: [1], shape: 'point' },
+        { sql: 'SELECT title FROM cards LIMIT 5', params: [], shape: 'page' },
+      ]),
+    ).toEqual({ ok: true, value: [[{ id: 1 }], [{ title: 'x' }]] });
+  });
+
   test('the sweep runs chunked through the worker and reports every row it removed', async () => {
     const r = await start();
     const db = await r.open();

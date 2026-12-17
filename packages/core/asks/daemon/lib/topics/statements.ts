@@ -182,13 +182,13 @@ export const markAnswering = (id: number, version: number, mark: string): Statem
   expectChanges: 1,
 });
 
-/** The answer was recorded or refused: the round is not answering any more. `answerId` limits it to the answer that set it. */
-export const clearAnswering = (id: number, answerId?: string): Statement => ({
+/** The answer was recorded or refused: the round is not answering any more. `attempt` limits it to the attempt that set it. */
+export const clearAnswering = (id: number, attempt?: string): Statement => ({
   sql:
-    answerId === undefined
+    attempt === undefined
       ? 'UPDATE ask_objects SET answering = NULL WHERE ask_id = ?'
-      : "UPDATE ask_objects SET answering = NULL WHERE ask_id = ? AND json_extract(answering, '$.answerId') = ?",
-  params: answerId === undefined ? [id] : [id, answerId],
+      : "UPDATE ask_objects SET answering = NULL WHERE ask_id = ? AND json_extract(answering, '$.attempt') = ?",
+  params: attempt === undefined ? [id] : [id, attempt],
 });
 
 /** The last time anything happened on a topic: its last agenda to close (else its own last write), or when it was last brought back. */
