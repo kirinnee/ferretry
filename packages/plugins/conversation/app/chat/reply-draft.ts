@@ -60,8 +60,13 @@ export const reduceDraft = (held: HeldDraft | null, frame: SessionReplyDraft, no
 /** Lowercase letters and digits only: what two renderings of one message have in common (markdown marks, wraps, spacing go). */
 export const normalizeForCover = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/gu, '');
 
-/** The rows that open a turn: the person's message, or a send of theirs still landing (its ledger row). */
-const opensTurn = (entry: TranscriptEntry): boolean => entry.kind === 'user' || entry.kind === 'ledger';
+/**
+ * The rows that open a turn: the person's message, or a send of theirs still landing (its ledger row) that the chat
+ * already held when it first held the draft (`before`). A send made WHILE the reply grows is not the turn's opener: the
+ * reply's own message lands before it, and it must still cover the draft.
+ */
+const opensTurn = (entry: TranscriptEntry, before: ReadonlySet<string>): boolean =>
+  entry.kind === 'user' || (entry.kind === 'ledger' && before.has(entry.id));
 
 /** What the chat knows of ONE draft besides its text: which rows it may never be covered by, and what covered it. */
 export interface DraftNote {
@@ -80,7 +85,7 @@ const idsOf = (entries: readonly TranscriptEntry[]): ReadonlySet<string> => new 
 
 /**
  * Does the transcript hold the message this draft was growing into? An assistant row AFTER the turn's last opening row
- * (the person's message, or a send of theirs still landing) whose normalised text starts with the draft's first
+ * (the person's message, or a send of theirs still landing that the chat held before the draft) whose normalised text starts with the draft's first
  * `min(60, n)` normalised characters — and that is NOT a row the chat already held when it first held the draft
  * (`before`: a draft's first frame is short, so an older answer would match it) and NOT a row another draft took
  * (`taken`). A draft with nothing to match (no letter or digit yet) is covered by nothing.
@@ -93,7 +98,7 @@ export const draftCovers = (
 ): TranscriptEntry | undefined => {
   const prefix = normalizeForCover(draft.text).slice(0, COVER_PREFIX_CHARS);
   if (prefix === '') return undefined;
-  const lastOpening = entries.findLastIndex(opensTurn);
+  const lastOpening = entries.findLastIndex(entry => opensTurn(entry, before));
   return entries
     .slice(lastOpening + 1)
     .find(
@@ -111,7 +116,10 @@ const drawable = (entries: readonly TranscriptEntry[], draft: HeldDraft, note: D
   // An ended draft that no message covered is dropped when a newer turn-opening row appears: the turn moved on. The rows
   // are compared by id against what the chat held when the draft ended — never the daemon's clock against this device's.
   const atEnd = note.rowsAtEnd;
-  return atEnd === undefined || !entries.some(entry => opensTurn(entry) && !atEnd.has(entry.id));
+  return (
+    atEnd === undefined ||
+    !entries.some(entry => (entry.kind === 'user' || entry.kind === 'ledger') && !atEnd.has(entry.id))
+  );
 };
 
 export interface DrawnRows {

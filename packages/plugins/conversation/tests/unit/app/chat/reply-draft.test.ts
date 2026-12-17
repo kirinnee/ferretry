@@ -240,8 +240,8 @@ describe('a row never covers a draft it was already there before', () => {
       ['draft:d9', undefined],
       ['L1', undefined],
     ]);
-    // Even handed to the rule directly (no snapshot), nothing before the ledger row can cover it.
-    expect(draftCovers(rows, tiny)).toBeUndefined();
+    // Handed to the rule directly, a ledger row the chat held before the draft opens the turn: nothing before it can cover.
+    expect(draftCovers(rows, tiny, new Set(['u0', 'a0', 'L1']))).toBeUndefined();
     // The send lands as the person's row; the reply's own message covers the draft.
     const landed = [user('u0'), old, user('u1'), assistant('a1', '<voice>I looked at it again.</voice>')];
     const second = withDraft(landed, tiny, first.memory, 0);
@@ -251,6 +251,41 @@ describe('a row never covers a draft it was already there before', () => {
       ['u1', undefined],
       ['a1', 'draft:d9'],
     ]);
+  });
+
+  it("a send made WHILE the reply grows does not open the turn: the reply's own message still covers the draft", () => {
+    const turn = [user('u0'), user('u1')];
+    const growing: HeldDraft = { id: 'd5', text: '<voice>On it.</voice>\n\nLooking' };
+    const first = withDraft(turn, growing, none, 0);
+    // The person queues another send; its ledger row was NOT held when the draft was first held.
+    const queued = [...turn, ledger('send:q1')];
+    const second = withDraft(queued, growing, first.memory, 0);
+    expect(second.entries.map(e => e.id)).toEqual(['u0', 'u1', 'draft:d5', 'send:q1']);
+    // The reply's real message lands BEFORE the queued row: it covers the draft (no duplicate, stamped for Voice).
+    const landed = [...turn, assistant('a5', `${growing.text} at it.`), ledger('send:q1')];
+    const third = withDraft(landed, growing, second.memory, 0);
+    expect(third.entries.map(e => [e.id, e.speechId])).toEqual([
+      ['u0', undefined],
+      ['u1', undefined],
+      ['a5', 'draft:d5'],
+      ['send:q1', undefined],
+    ]);
+    // Voice keys a row by `speechId ?? id` and speaks a key once: the draft row and the real message share one key.
+    const keyOf = (rows: readonly TranscriptEntry[]) =>
+      rows.filter(e => e.kind === 'assistant').map(e => e.speechId ?? e.id);
+    expect(keyOf(second.entries)).toEqual(['draft:d5']);
+    expect(keyOf(third.entries)).toEqual(['draft:d5']);
+    // Ended and covered: nothing lingers.
+    const ended: HeldDraft = { ...growing, ended: true, endedAt: 0 };
+    expect(withDraft(landed, ended, third.memory, 20_000).entries.map(e => e.id)).toEqual([
+      'u0',
+      'u1',
+      'a5',
+      'send:q1',
+    ]);
+    // Handed to the rule directly: only a ledger row in `before` opens the turn.
+    expect(draftCovers(landed, growing, new Set(['u0', 'u1']))?.id).toBe('a5');
+    expect(draftCovers(landed, growing, new Set(['u0', 'u1', 'send:q1']))).toBeUndefined();
   });
 
   it('a row covers at most one draft and a stamp already set is never overwritten', () => {
