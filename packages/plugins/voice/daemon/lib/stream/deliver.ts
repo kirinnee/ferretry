@@ -148,11 +148,7 @@ export class Deliverer {
     this.stop.turnOver();
   }
 
-  /**
-   * Turn `turn` was a bare stop over the reply (see {@link StopNote.stopped}); `callers`: the lock vouches it is the caller's, or has no verdict to give.
-   * Cutting the reply's AUDIO is always safe (the page does it on no verdict), but stopping the ferret's WORK needs the lock to vouch:
-   * a stop it does not vouch for (another voice, or unsure and under the bar) leaves only a plain cut note.
-   */
+  /** Turn `turn` was a bare stop over the reply: any stop may cut the AUDIO, only one the lock vouches for (`callers`) stops the WORK ({@link StopNote.stopped}). */
   bareStopped(turn: number, callers: boolean): void {
     this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined);
     if (callers) this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
