@@ -2314,12 +2314,13 @@
       "id": "zai-glm",
       "origin": "built-in",
       "label": "GLM / Z.ai",
-      "summary": "Claude Code and GitHub Copilot on GLM models with a Z.ai Coding Plan key.",
+      "summary": "Claude Code, GitHub Copilot and OpenCode on GLM models with a Z.ai Coding Plan key.",
       "group": "popular",
       "docs": "https://docs.z.ai/devpack/tool/claude",
       "verified": "2026-10-16",
       "unverified": [
         "GitHub Copilot CLI's bring-your-own-provider (type anthropic, Z.ai's Anthropic-compatible address, one Z.ai key) follows GitHub's documentation and Z.ai's Claude Code guide; no live ferret was run against it.",
+        "OpenCode's `zai-coding-plan` provider (key variable ZHIPU_API_KEY, the same Z.ai key) follows models.dev and OpenCode's documentation; no live ferret was run through this half.",
         "The quota endpoint the Test and usage read is described by community tools, not by Z.ai's own documentation."
       ],
       "halves": {
@@ -2383,6 +2384,17 @@
           },
           "COPILOT_MODEL": {
             "value": "glm-5.4",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
+      },
+      "opencode": {
+        "docs": "https://opencode.ai/docs/providers/",
+        "env": {
+          "ZHIPU_API_KEY": {
+            "secretName": "ZAI_API_KEY",
             "required": true,
             "allowEmpty": false
           }

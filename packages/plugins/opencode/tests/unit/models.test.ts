@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
 import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
-import { opencodeModels } from '../../daemon/lib/models.ts';
+import { opencodeModels, opencodeProviderEnvironment } from '../../daemon/lib/models.ts';
 
 const now = Date.parse('2026-11-26T00:00:00Z');
 function fixture(options: { preferred?: string; preset?: boolean; provider?: string } = {}) {
@@ -140,4 +140,59 @@ test('Qwen Coding Plan uses its login preset provider rather than the shared Qwe
   expect(await opencodeModels(f.logins, 'key', now)).toEqual({
     choices: [{ id: 'alibaba-coding-plan/qwen3.7-plus', label: 'Qwen Coding' }],
   });
+});
+
+const zaiProviders = {
+  zai: { name: 'Z.AI', env: ['ZHIPU_API_KEY'], models: { 'glm-4.5': { name: 'GLM 4.5', tool_call: true } } },
+  'zai-coding-plan': {
+    name: 'Z.AI Coding Plan',
+    env: ['ZHIPU_API_KEY'],
+    models: {
+      'glm-5.4': { name: 'GLM-5.4', tool_call: true },
+      'glm-5.3-flash': { name: 'GLM-5.3-Flash', tool_call: true },
+    },
+  },
+};
+
+test('a z.ai login on its own provider key lists the Coding Plan provider’s models, not the pay-as-you-go ones', async () => {
+  const f = fixture();
+  f.logins.setTemplates([
+    {
+      id: 'zai',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('claude-code'),
+      preset: 'zai-glm',
+      opencode: { env: { ZHIPU_API_KEY: '${secret:ZAI_API_KEY}' } },
+    },
+  ]);
+  f.sources.presets = [{ id: 'zai-glm', catalog: 'zai', variables: {} }];
+  f.sources.discovery!.providers = zaiProviders;
+  expect(await opencodeModels(f.logins, 'zai', now)).toEqual({
+    choices: [
+      { id: 'zai-coding-plan/glm-5.4', label: 'GLM-5.4' },
+      { id: 'zai-coding-plan/glm-5.3-flash', label: 'GLM-5.3-Flash' },
+    ],
+  });
+});
+
+test('a login with an opencode half and no preset is matched by that half’s variable name', async () => {
+  const f = fixture();
+  f.logins.setTemplates([
+    {
+      id: 'own',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('claude-code'),
+      opencode: { env: { DEEPSEEK_API_KEY: '${secret:MY_DEEPSEEK}' } },
+    },
+  ]);
+  expect((await opencodeModels(f.logins, 'own', now)).choices[0]?.id).toBe('deepseek/deepseek-flash');
+});
+
+test('the provider key variables the catalog lists are the names a launch strips', async () => {
+  const f = fixture();
+  f.sources.discovery!.providers = { ...zaiProviders, noenv: { name: 'No env', models: {} } };
+  expect(await opencodeProviderEnvironment(f.logins)).toEqual(['ZHIPU_API_KEY']);
+  expect(await opencodeProviderEnvironment(undefined)).toEqual([]);
+  delete f.sources.discovery;
+  expect(await opencodeProviderEnvironment(f.logins)).toEqual([]);
 });

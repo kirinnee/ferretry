@@ -19,6 +19,7 @@ import type { Credential } from '../shared/credential.ts';
 import { type HarnessKind, harnessKey } from '../shared/harness.ts';
 import { harnessName } from '../../../contract/harness-words.ts';
 import { COPILOT_NAME } from '../shared/copilot-half.ts';
+import { OPENCODE_NAME } from '../shared/opencode-half.ts';
 import { type PresetVariable, type ProviderPreset, presetHarnesses } from './schema.ts';
 
 /** What a person sends to add a login from a preset. */
@@ -42,6 +43,12 @@ export interface PresetLoginInput {
    * left out too, else not at all. `with`: beside the halves asked for. `only`: no CLI half at all, Copilot alone.
    */
   readonly copilot?: 'with' | 'only';
+  /**
+   * OpenCode on the owner's own provider, for a preset with an `opencode:` half. Left out: with the other halves when `halves` is
+   * left out too (and Copilot was not asked for alone), else not at all. `with`: beside the halves asked for. OpenCode is never
+   * alone: a login for it keeps a CLI half too.
+   */
+  readonly opencode?: 'with';
 }
 
 /** Whether the login gets the preset's copilot half: it has one, is offered, and the input did not leave it out. */
@@ -50,16 +57,26 @@ const wantsCopilot = (preset: ProviderPreset, input: Pick<PresetLoginInput, 'hal
   preset.unavailable === undefined &&
   (input.copilot !== undefined || input.halves === undefined);
 
+/** Whether the login gets the preset's opencode half: it has one, is offered, and the input did not leave it out. */
+const wantsOpencode = (
+  preset: ProviderPreset,
+  input: Pick<PresetLoginInput, 'halves' | 'copilot' | 'opencode'>,
+): boolean =>
+  preset.opencode !== undefined &&
+  preset.unavailable === undefined &&
+  (input.opencode !== undefined || (input.halves === undefined && input.copilot === undefined));
+
 /**
- * What the copilot half sets: each variable as the person gave it, else the preset's plain value, else — for the key — the
+ * What a tool half (copilot, opencode) sets: each variable as the person gave it, else the preset's plain value, else — for the key — the
  * reference the person gave for the provider's other variable that spends the same secret (one provider, one key). `missing` is the
  * variable the person still has to fill in.
  */
-function copilotEnv(
+function toolHalfEnv(
   preset: ProviderPreset,
+  tool: 'copilot' | 'opencode',
   given: Readonly<Record<string, string>>,
 ): { readonly env: Record<string, string>; readonly missing?: string; readonly raw?: string } {
-  const half = preset.copilot?.env ?? {};
+  const half = preset[tool]?.env ?? {};
   const spenders = Object.values(preset.halves).flatMap(other => Object.entries(other?.env ?? {}));
   const env: Record<string, string> = {};
   for (const [name, variable] of Object.entries(half)) {
@@ -104,6 +121,8 @@ export function presetLoginRefusal(preset: ProviderPreset, input: PresetLoginInp
   if (preset.unavailable !== undefined) return `${preset.label} is not offered here: ${preset.unavailable}`;
   if (input.copilot !== undefined && !wantsCopilot(preset, input))
     return `${preset.label} does not drive ${COPILOT_NAME}`;
+  if (input.opencode !== undefined && !wantsOpencode(preset, input))
+    return `${preset.label} does not drive ${OPENCODE_NAME}`;
   const halves = loginHalves(preset, input.halves);
   const wanted = input.copilot === 'only' ? undefined : (input.harness ?? input.halves?.[0]);
   if (wanted !== undefined && !halves.includes(wanted)) {
@@ -121,8 +140,9 @@ export function presetLoginRefusal(preset: ProviderPreset, input: PresetLoginInp
       return `${name} is a secret: store it in the secret store and write \${secret:NAME} here, never the value`;
     }
   }
-  if (wantsCopilot(preset, input)) {
-    const found = copilotEnv(preset, input.env);
+  for (const tool of ['copilot', 'opencode'] as const) {
+    if (!(tool === 'copilot' ? wantsCopilot(preset, input) : wantsOpencode(preset, input))) continue;
+    const found = toolHalfEnv(preset, tool, input.env);
     if (found.raw !== undefined)
       return `${found.raw} is a secret: store it in the secret store and write \${secret:NAME} here, never the value`;
     if (found.missing !== undefined) return `${found.missing} is needed for ${preset.label} — fill it in`;
@@ -163,12 +183,16 @@ export function credentialFromPreset(preset: ProviderPreset, input: PresetLoginI
   const harnesses = loginHalves(preset, input.copilot === 'only' ? [] : input.halves);
   // A Copilot-only login keeps none of the CLI halves' variables, so every one the preset declares is the person's to leave out.
   const declared = loginVariables(preset, input.copilot === 'only' ? undefined : input.halves);
-  const copilot = wantsCopilot(preset, input) ? { env: copilotEnv(preset, input.env).env } : undefined;
-  const copilotNames = new Set(Object.keys(preset.copilot?.env ?? {}));
+  const copilot = wantsCopilot(preset, input) ? { env: toolHalfEnv(preset, 'copilot', input.env).env } : undefined;
+  const opencode = wantsOpencode(preset, input) ? { env: toolHalfEnv(preset, 'opencode', input.env).env } : undefined;
+  // A variable one of the tool halves declares is that half's, not a shared one.
+  const toolNames = new Set([
+    ...(copilot === undefined ? [] : Object.keys(preset.copilot?.env ?? {})),
+    ...(opencode === undefined ? [] : Object.keys(preset.opencode?.env ?? {})),
+  ]);
   const extra = Object.fromEntries(
     Object.entries(input.env).filter(
-      ([name, value]) =>
-        declared[name] === undefined && value.length > 0 && !(copilot !== undefined && copilotNames.has(name)),
+      ([name, value]) => declared[name] === undefined && value.length > 0 && !toolNames.has(name),
     ),
   );
   const harness = input.harness ?? harnesses[0] ?? preset.harness;
@@ -186,7 +210,7 @@ export function credentialFromPreset(preset: ProviderPreset, input: PresetLoginI
       ...(copilot === undefined ? {} : { copilot }),
     };
   }
-  if (harnesses.length === 1 && copilot === undefined) {
+  if (harnesses.length === 1 && copilot === undefined && opencode === undefined) {
     const env = { ...halfEnv(declared, input.env), ...extra };
     const provider = preset.halves[harness]?.codexProvider;
     return {
@@ -213,5 +237,6 @@ export function credentialFromPreset(preset: ProviderPreset, input: PresetLoginI
     ...(Object.keys(extra).length === 0 ? {} : { env: extra }),
     ...halves,
     ...(copilot === undefined ? {} : { copilot }),
+    ...(opencode === undefined ? {} : { opencode }),
   };
 }

@@ -10,6 +10,7 @@ import { catalogModelValue, type ModelCatalog } from '../catalog/schema.ts';
 import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.ts';
 import { variableSpender } from '../shared/halves.ts';
 import { COPILOT_TOOL } from '../shared/copilot-half.ts';
+import { OPENCODE_TOOL } from '../shared/opencode-half.ts';
 import { KEY_TOOLS } from '../shared/key-tools.ts';
 import { type PresetTest, type ProviderPreset, presetHarnesses } from '../presets/schema.ts';
 import { presetCatalog } from '../presets/catalog.ts';
@@ -109,7 +110,23 @@ function halvesView(preset: ProviderPreset, catalogs: CatalogsById): NonNullable
             ],
           },
         ];
-  return [...own, ...tools, ...copilot];
+  // OpenCode on the owner's own provider is one more half, drawn from the preset's `opencode:` half and its catalog's OpenCode models.
+  const opencode =
+    preset.opencode === undefined
+      ? []
+      : [
+          {
+            harness: OPENCODE_TOOL,
+            offered: offered(preset),
+            ...(preset.opencode.docs === undefined ? {} : { docs: preset.opencode.docs }),
+            models: [
+              ...((preset.catalog === undefined ? undefined : catalogs[preset.catalog]?.opencode)?.models.map(
+                catalogModelValue,
+              ) ?? preset.opencode.models),
+            ],
+          },
+        ];
+  return [...own, ...tools, ...copilot, ...opencode];
 }
 
 /** One preset as the wire carries it. */

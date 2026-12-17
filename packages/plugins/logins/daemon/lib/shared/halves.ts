@@ -37,6 +37,8 @@ export interface HalvedCredential {
   readonly codex?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
   /** What GitHub Copilot is given on the owner's own provider (`./copilot-half.ts`). Not a CLI half: Copilot is a tool of the login. */
   readonly copilot?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
+  /** What OpenCode is given on the owner's own provider (`./opencode-half.ts`). Not a CLI half: OpenCode is a tool of the login. */
+  readonly opencode?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
 }
 
 const ORDER: readonly HarnessKind[] = supportedKinds();
@@ -186,6 +188,7 @@ export function credentialVariables(credential: HalvedCredential): Readonly<Reco
   // The copilot half last: a CLI's own variable of the same name wins, and Copilot's are all COPILOT_… so none clashes.
   return Object.assign(
     {},
+    credential.store === 'environment' ? (credential.opencode?.env ?? {}) : {},
     credential.store === 'environment' ? (credential.copilot?.env ?? {}) : {},
     ...ORDER.toReversed().map(harness => halves[harness]?.env ?? {}),
   );

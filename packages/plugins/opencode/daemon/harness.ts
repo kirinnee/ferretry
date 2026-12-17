@@ -32,6 +32,8 @@ export function opencodeHarness(
   config: () => HarnessConfig,
   models: HarnessRuntimeDescriptor['models'],
   install: typeof installPinnedProgram = installPinnedProgram,
+  /** The provider key variables the model catalog knows (models.dev's `env` lists), so a launch can strip the ones its login does not give. */
+  providerEnvironment: () => Promise<readonly string[]> = async () => [],
 ): Harness {
   const homes = opencodeHomes(kernel);
   /** The version `binary --version` prints, or `undefined` when it is not a working OpenCode V2. */
@@ -101,7 +103,7 @@ export function opencodeHarness(
     const args = ['--session', session, ...(config().permissionMode === 'skip' ? ['--auto'] : [])];
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: isolatedCommand(spec.home, installed.binary, args),
+      command: isolatedCommand(spec.home, installed.binary, args, env.names, await providerEnvironment()),
       cwd: spec.folder,
       env,
       harness: 'opencode',

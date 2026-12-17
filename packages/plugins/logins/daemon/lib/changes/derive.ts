@@ -13,6 +13,7 @@ import { LOGIN_NAME, LoginFileSchema, type LoginChange, type LoginFile } from '.
 import { credentialIssues, credentialOf, type Credential } from '../shared/credential.ts';
 import { credentialHarnesses, credentialVariables, exclusiveLabel, hasHalves, loginOwner } from '../shared/halves.ts';
 import { COPILOT_NAME, COPILOT_TOOL } from '../shared/copilot-half.ts';
+import { OPENCODE_NAME, OPENCODE_TOOL } from '../shared/opencode-half.ts';
 import { type HarnessKind, harnessKey, harnessKind } from '../shared/harness.ts';
 import { harnessName, harnessWords } from '../../../contract/harness-words.ts';
 import { storedEnvironmentIssue } from '../../../contract/secret-shape.ts';
@@ -156,6 +157,7 @@ function toolWords(credential: Credential): readonly string[] {
   return [
     ...credentialHarnesses(credential).map(name => harnessWord(name)),
     ...(credential.copilot === undefined ? [] : [COPILOT_NAME]),
+    ...(credential.opencode === undefined ? [] : [OPENCODE_NAME]),
   ];
 }
 
@@ -199,13 +201,22 @@ function addLogin(
       const preset = facts.presets.find(candidateId => candidateId.id === change.preset);
       if (preset === undefined) return refuse(`there is no preset ${change.preset} on ${facts.machineName}`);
       // `copilot` among the halves is the tool, not a CLI: it comes beside the CLIs asked for, or alone.
-      const cliHalves = (change.halves ?? []).filter(key => key !== COPILOT_TOOL).map(harnessKind);
+      const cliHalves = (change.halves ?? [])
+        .filter(key => key !== COPILOT_TOOL && key !== OPENCODE_TOOL)
+        .map(harnessKind);
       const withCopilot = change.halves?.includes(COPILOT_TOOL) === true;
+      // OpenCode is a tool of the login too, but never alone: it comes beside a CLI half.
+      const withOpencode = change.halves?.includes(OPENCODE_TOOL) === true;
+      if (withOpencode && cliHalves.length === 0)
+        return refuse(
+          `An ${OPENCODE_NAME} login is made together with a CLI half: ask for halves claude-code and opencode`,
+        );
       const input = {
         env,
         harness,
         ...(cliHalves.length === 0 ? {} : { halves: cliHalves }),
         ...(withCopilot ? { copilot: cliHalves.length === 0 ? ('only' as const) : ('with' as const) } : {}),
+        ...(withOpencode ? { opencode: 'with' as const } : {}),
         ...(change.cloudCredential === undefined ? {} : { cloudCredential: change.cloudCredential }),
         ...(change.label === undefined ? {} : { label: change.label }),
       };

@@ -372,7 +372,7 @@ describe('the add-login change', () => {
       { kind: 'login.add', id: 'zai', harness: 'claude-code', store: 'environment', preset: 'zai-glm', env: ZAI_ENV },
       facts,
     );
-    expect(edit.summary).toBe('Add a Claude Code + GitHub Copilot login zai from GLM / Z.ai');
+    expect(edit.summary).toBe('Add a Claude Code + GitHub Copilot + OpenCode login zai from GLM / Z.ai');
     expect((patchOf(edit).copilot as { env: Record<string, string> }).env).toEqual(COPILOT_HALF);
     expect(edit.consequences.join(' ')).toContain('Claude Code or GitHub Copilot');
   });

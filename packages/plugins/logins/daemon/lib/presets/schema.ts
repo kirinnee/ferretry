@@ -30,6 +30,7 @@ import { CodexProviderSchema } from '../shared/environment.ts';
 import { EnvNameSchema } from '../shared/config.ts';
 import { type HarnessKind, HarnessKindSchema, isKind, supportedKinds } from '../shared/harness.ts';
 import { COPILOT_TYPE, copilotHalfIssues } from '../shared/copilot-half.ts';
+import { opencodeHalfIssues } from '../shared/opencode-half.ts';
 
 const Text = z.string().min(1).max(600);
 
@@ -154,6 +155,12 @@ const PresetHalfSchema = z.strictObject({
  */
 const PresetCopilotHalfSchema = PresetHalfSchema.omit({ codexProvider: true });
 
+/**
+ * OpenCode's half of a preset: the provider variables OpenCode reads (models.dev's `env` names) with the key as the SAME secret the
+ * provider's other halves spend. OpenCode has no Codex provider, so that field is refused.
+ */
+const PresetOpencodeHalfSchema = PresetHalfSchema.omit({ codexProvider: true });
+
 /** The CLIs a preset can have a half for, Claude Code first. */
 const HARNESSES = supportedKinds();
 
@@ -191,6 +198,8 @@ export const ProviderPresetFileSchema = z
     codex: PresetHalfSchema.optional(),
     /** What a login made from it gives GitHub Copilot on the owner's own provider (docs/provider-presets.md). */
     copilot: PresetCopilotHalfSchema.optional(),
+    /** What a login made from it gives OpenCode on the owner's own provider (docs/provider-presets.md). */
+    opencode: PresetOpencodeHalfSchema.optional(),
     /** The cloud credential references a login made from it takes, and the one it suggests. */
     cloudCredential: z
       .strictObject({ kinds: z.array(CloudCredentialKindSchema).min(1), suggested: z.string().min(1) })
@@ -250,18 +259,25 @@ export const ProviderPresetFileSchema = z
         test.keyVariable,
       );
     }
-    if (preset.copilot !== undefined) {
-      const env = preset.copilot.env;
-      for (const message of copilotHalfIssues(Object.keys(env), env[COPILOT_TYPE]?.value))
-        push(message, ['copilot', 'env'], env);
+    // The tools of the provider's one key (GitHub Copilot, OpenCode): each half keeps to its tool's own variables and spends a
+    // secret another half of the preset spends.
+    for (const tool of ['copilot', 'opencode'] as const) {
+      const toolHalf = preset[tool];
+      if (toolHalf === undefined) continue;
+      const env = toolHalf.env;
+      const messages =
+        tool === 'copilot'
+          ? copilotHalfIssues(Object.keys(env), env[COPILOT_TYPE]?.value)
+          : opencodeHalfIssues(Object.keys(env));
+      for (const message of messages) push(message, [tool, 'env'], env);
       const spent = new Set(
         Object.values(halves).flatMap(half => Object.values(half?.env ?? {}).flatMap(item => item.secretName ?? [])),
       );
       for (const [name, variable] of Object.entries(env)) {
         if (variable.secretName !== undefined && !spent.has(variable.secretName)) {
           push(
-            `${name} in "copilot:" is the secret ${variable.secretName}, which no other half of this preset spends: a provider has one key`,
-            ['copilot', 'env', name],
+            `${name} in "${tool}:" is the secret ${variable.secretName}, which no other half of this preset spends: a provider has one key`,
+            [tool, 'env', name],
             variable.secretName,
           );
         }
@@ -328,6 +344,8 @@ export interface ProviderPreset {
   readonly halves: Readonly<Partial<Record<HarnessKind, PresetHalf>>>;
   /** What GitHub Copilot is given on the owner's own provider: a tool of the provider's one key, not a CLI half. */
   readonly copilot?: PresetHalf;
+  /** What OpenCode is given on the owner's own provider: a tool of the provider's one key, not a CLI half. */
+  readonly opencode?: PresetHalf;
   readonly harness: HarnessKind;
   readonly env: Readonly<Record<string, PresetVariable>>;
   readonly codexProvider?: z.infer<typeof CodexProviderSchema>;
@@ -376,6 +394,7 @@ export function presetFromFile(id: string, file: ProviderPresetFile, origin: Pro
     unverified: file.unverified,
     halves,
     ...(file.copilot === undefined ? {} : { copilot: file.copilot }),
+    ...(file.opencode === undefined ? {} : { opencode: file.opencode }),
     harness,
     env,
     ...(codexProvider === undefined ? {} : { codexProvider }),

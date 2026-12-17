@@ -1306,6 +1306,8 @@ export const LoginFileSchema = z.strictObject({
   codex: LoginHalfSchema.optional(),
   /** What GitHub Copilot is given on the owner's own provider: `COPILOT_PROVIDER_*` and `COPILOT_MODEL`, the key a `${secret:NAME}`. */
   copilot: LoginHalfSchema.optional(),
+  /** What OpenCode is given on the owner's own provider: the provider's variables (models.dev's `env` names), the key a `${secret:NAME}`. */
+  opencode: LoginHalfSchema.optional(),
 });
 export type LoginFile = z.infer<typeof LoginFileSchema>;
 
@@ -1327,6 +1329,7 @@ export const EnvironmentLoginTemplateSchema = z.discriminatedUnion('kind', [
     claude: LoginHalfSchema.optional(),
     codex: LoginHalfSchema.optional(),
     copilot: LoginHalfSchema.optional(),
+    opencode: LoginHalfSchema.optional(),
   }),
   /**
    * A login whose file is not a clean, checked version in effect (it is invalid, a loosening edit of it is held, or a

@@ -51,9 +51,8 @@ describe('Add a login: the other tools on this machine', () => {
     expect(note.textContent).toContain('Signs in on this machine, with its own program');
     expect(note.textContent).toContain('no login to add here');
     expect(note.textContent).not.toContain('then sign in with its program');
-    expect(view.container.querySelector('[data-other-tool-note="opencode"]')?.textContent).toContain(
-      'add one from the providers below',
-    );
+    // OpenCode spends the provider logins that carry an `opencode:` half (z.ai), so its tile names them.
+    expect(view.container.querySelector('[data-other-tool-note="opencode"]')?.textContent).toContain('GLM / Z.ai');
     // The page says in one line what a login is and what a tool is, above every way to add one.
     expect(view.container.querySelector('[data-add-login-explainer]')?.textContent).toContain(
       'A login is how a tool proves who is paying',

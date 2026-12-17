@@ -31,6 +31,7 @@ import {
 } from './shared/halves.ts';
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
 import { COPILOT_TOOL, isCopilotName } from './shared/copilot-half.ts';
+import { OPENCODE_TOOL, isOpencodeSelector } from './shared/opencode-half.ts';
 import {
   ANTHROPIC_SUBSCRIPTION_SENTENCE,
   ferretryHarnessKeys,
@@ -341,6 +342,15 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
         const own: Record<string, string> = {};
         for (const [name, value] of Object.entries(file.copilot.env)) {
           if (isCopilotName(name) && !looksLikeRawSecret(name, value)) own[name] = value;
+        }
+        return own;
+      }
+      // OpenCode on the owner's own provider is handed its `opencode:` half alone: the provider's variables and the key as a
+      // reference, and nothing of the other halves. A login without that half keeps the shared variables it always had.
+      if (harness === OPENCODE_TOOL && file.opencode !== undefined) {
+        const own: Record<string, string> = {};
+        for (const [name, value] of Object.entries(file.opencode.env)) {
+          if (!isOpencodeSelector(name) && !looksLikeRawSecret(name, value)) own[name] = value;
         }
         return own;
       }
