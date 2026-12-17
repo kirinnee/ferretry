@@ -713,6 +713,16 @@ describe('plan: money is exact', () => {
   });
 });
 
+describe('plan: a ferret on a stage no plan starts', () => {
+  it("holds its slot, but its deadline is not this plan's to judge", () => {
+    const cards = [card('lead', { state: 'spec', deadline: at(-1), age: 5 }), card('next', { age: 1 })];
+    const p = plan(input(cards, { projects: { p: cap(1) }, running: [{ card: 'lead', as: 'helper' }] }), NOW);
+    should(p.failed).eql([]);
+    should(assigned(p)).eql([]);
+    should(p.stalled.map(s => s.card)).eql(['next']);
+  });
+});
+
 describe('plan: a failed card whose ferret still runs', () => {
   it('holds its slot, so the next card waits, and cannot be chosen to pause', () => {
     const cards = [

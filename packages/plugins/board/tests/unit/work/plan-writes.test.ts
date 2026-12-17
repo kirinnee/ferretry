@@ -122,7 +122,7 @@ describe('releasing a stalled task', () => {
 describe('whether a task still stands as the plan saw it', () => {
   const planned = task({ deadline: NOW });
 
-  test('is true for the same stage, way back, deadline and drop state', () => {
+  test('is true for the same stage, way back, deadline, assignee and drop state', () => {
     expect(standsAsPlanned(planned, task({ deadline: NOW }))).toBe(true);
   });
 
@@ -132,6 +132,7 @@ describe('whether a task still stands as the plan saw it', () => {
     ['its stage moved', task({ deadline: NOW, stage: 'built' })],
     ['its way back moved', task({ deadline: NOW, stage: 'stalled', resumeTo: 'spec' })],
     ['it was dropped', { ...task({ deadline: NOW }), dropped: { reason: 'no', at: NOW } as never } as WorkTask],
+    ['a ferret was started on it', { ...task({ deadline: NOW }), assignee: 'ferret-b' } as WorkTask],
   ])('is false when %s', (_what, current) => {
     expect(standsAsPlanned(planned, current)).toBe(false);
   });

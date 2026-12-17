@@ -59,6 +59,11 @@ describe('the state of a Work task, derived from its stage and never stored', ()
     expect(state({ stage: 'work' }, true)).toBe('running');
   });
 
+  test('a stalled task that returns to work with a live ferret on it is running; one that returns elsewhere is not', () => {
+    expect(state({ stage: 'stalled', resumeTo: 'work' }, true)).toBe('running');
+    expect(state({ stage: 'stalled', resumeTo: 'spec' }, true)).toBe('parked');
+  });
+
   test('a built task with a live proof is proving', () => {
     expect(state({ stage: 'built', proof: { via: 'watch', since: NOW } })).toBe('proving');
   });
@@ -188,9 +193,23 @@ describe('what runs now', () => {
     expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1 }]);
   });
 
-  test('a live ferret on a task that is not at work holds no slot', () => {
-    const tasks = [make('F1', { stage: 'built' }, { assignee: 'ferret-1' })];
-    expect(input(tasks, { live: new Set(['ferret-1']) }).running).toEqual([]);
+  test.each(['triage', 'discovery', 'spec', 'plans', 'built', 'proven', 'parked', 'done'] as const)(
+    'a live ferret on a task at %s holds a slot too: the slot follows the ferret, never the stage',
+    stage => {
+      const tasks = [make('F1', { stage }, { assignee: 'ferret-1' })];
+      expect(input(tasks, { live: new Set(['ferret-1']) }).running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1 }]);
+      expect(input(tasks, { live: new Set() }).running).toEqual([]);
+    },
+  );
+
+  test('a stalled task whose ferret is live is running and holds a slot, and one with no live ferret still waits', () => {
+    const tasks = [make('F1', { stage: 'stalled', resumeTo: 'work' }, { assignee: 'ferret-1' })];
+    const live = input(tasks, { live: new Set(['ferret-1']) });
+    expect(live.cards[0]!.state).toBe('running');
+    expect(live.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1 }]);
+    const gone = input(tasks, { live: new Set() });
+    expect(gone.cards[0]!.state).toBe('stalled');
+    expect(gone.running).toEqual([]);
   });
 
   test('the weight is the live round ferrets of the task, at least one', () => {

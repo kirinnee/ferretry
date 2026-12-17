@@ -1,4 +1,4 @@
-/** What was spent today, read from Usage (Work wiring E5): one query per scope with a limit, the day read in the owner's zone. */
+/** What was spent today, read from Usage (Work wiring E5): the day read in the owner's zone, two plain sums per project folder. */
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { BoardProjectId } from '../../../contract/index.ts';
@@ -6,23 +6,43 @@ import { dayIn, isUnder, UsageSpend } from '../../../daemon/adapters/usage-spend
 
 const P = 'p1' as BoardProjectId;
 const Q = 'q1' as BoardProjectId;
-const row = (value: number | null, knownSum?: number, cwd?: string) => ({
-  labels: cwd === undefined ? {} : { cwd },
-  equivalentApiCostUsdMicros: { value, known: 1, total: 2, ...(knownSum === undefined ? {} : { knownSum }) },
-  sessions: 2,
+const DAY = '[2026-12-16..2026-12-16]';
+const total = (value: number | null, knownSum?: number) => ({
+  kind: 'aggregate',
+  results: [
+    {
+      labels: {},
+      equivalentApiCostUsdMicros: { value, known: 1, total: 2, ...(knownSum === undefined ? {} : { knownSum }) },
+      sessions: 2,
+    },
+  ],
 });
+const byCwd = (rows: readonly (readonly [string, number])[]) => ({
+  kind: 'aggregate',
+  results: rows.map(([cwd, value]) => ({
+    labels: { cwd },
+    equivalentApiCostUsdMicros: { value, known: 1, total: 1 },
+    sessions: 1,
+  })),
+});
+const nothing = { kind: 'aggregate', results: [] };
 
-const adapter = (answers: readonly unknown[], folders: Record<string, string | undefined> = {}) => {
+/** An adapter whose Usage answers each query from `answers` (by its exact text); a query it has no answer for throws. */
+const adapter = (answers: Readonly<Record<string, unknown>>, folders: Record<string, string | undefined> = {}) => {
   const queries: { query?: string; timeZone?: string }[] = [];
-  let next = 0;
   const spend = new UsageSpend({
     usage: {
       insights: async request => {
         queries.push(request);
-        return answers[next++] as never;
+        const answer = answers[request.query ?? ''];
+        if (answer === undefined) throw new Error(`refused: ${request.query}`);
+        return answer as never;
       },
     },
-    folderOf: async project => folders[project],
+    folderOf: async project => {
+      if (project === 'broken') throw new Error('the project list is down');
+      return folders[project];
+    },
     nowMs: () => Date.parse('2026-12-17T06:30:00.000Z'),
     zone: 'America/Los_Angeles',
   });
@@ -37,43 +57,51 @@ describe('the day', () => {
 });
 
 describe('what was spent today', () => {
-  it('should read the machine with one query over the day, and a project by its folder', async () => {
+  it('should read the machine with one query over the day, and a project by two plain sums of its folder', async () => {
     // Arrange
     const { spend, queries } = adapter(
-      [
-        { kind: 'aggregate', results: [row(3_000_000, undefined, '/work/p')] },
-        { kind: 'aggregate', results: [row(12_500_000)] },
-      ],
+      {
+        [`sum(cost_usd) {cwd=="/work/p"} ${DAY}`]: total(3_000_000),
+        [`sum(cost_usd) {cwd="/work/p/*"} ${DAY}`]: total(4_000_000),
+        [`sum(cost_usd)  ${DAY}`]: total(12_500_000),
+      },
       { [P]: '/work/p' },
     );
 
     // Act
     const spent = await spend.spent({ machine: true, projects: [P] });
 
-    // Assert: whole micros, no float
-    should(spent.byProjectMicros.get(P)).equal(3_000_000);
+    // Assert: whole micros, no float, and never a grouped query (Usage refuses one of over 100 groups)
+    should(spent.byProjectMicros.get(P)).equal(7_000_000);
     should(spent.machineMicros).equal(12_500_000);
-    should(queries).deepEqual([
-      { query: 'sum(cost_usd) by (cwd) {cwd="/work/p*"} [2026-12-16..2026-12-16]', timeZone: 'America/Los_Angeles' },
-      { query: 'sum(cost_usd)  [2026-12-16..2026-12-16]', timeZone: 'America/Los_Angeles' },
+    should(spent.unread).deepEqual({ machine: false, projects: new Set() });
+    should(queries.map(each => each.query)).deepEqual([
+      `sum(cost_usd) {cwd=="/work/p"} ${DAY}`,
+      `sum(cost_usd) {cwd="/work/p/*"} ${DAY}`,
+      `sum(cost_usd)  ${DAY}`,
     ]);
+    should(queries.every(each => each.timeZone === 'America/Los_Angeles')).be.true();
   });
 
   it('should read nothing for a scope with no limit', async () => {
     // Arrange
-    const { spend, queries } = adapter([]);
+    const { spend, queries } = adapter({});
 
     // Act
     const spent = await spend.spent({ machine: false, projects: [] });
 
     // Assert
-    should(spent).deepEqual({ machineMicros: undefined, byProjectMicros: new Map() });
+    should(spent).deepEqual({
+      machineMicros: undefined,
+      byProjectMicros: new Map(),
+      unread: { machine: false, projects: new Set() },
+    });
     should(queries).deepEqual([]);
   });
 
   it('should count a project with no folder as nothing spent, without asking', async () => {
     // Arrange
-    const { spend, queries } = adapter([]);
+    const { spend, queries } = adapter({});
 
     // Act
     const spent = await spend.spent({ machine: false, projects: [Q] });
@@ -86,10 +114,12 @@ describe('what was spent today', () => {
   it('should count no sessions as nothing, and an answer that is not a total as nothing', async () => {
     // Arrange
     const { spend } = adapter(
-      [
-        { kind: 'aggregate', results: [] },
-        { kind: 'raw', results: [] },
-      ],
+      {
+        [`sum(cost_usd) {cwd=="/w"} ${DAY}`]: nothing,
+        [`sum(cost_usd) {cwd="/w/*"} ${DAY}`]: nothing,
+        [`sum(cost_usd) {cwd=="/x"} ${DAY}`]: { kind: 'raw', results: [] },
+        [`sum(cost_usd) {cwd="/x/*"} ${DAY}`]: { kind: 'raw', results: [] },
+      },
       { [P]: '/w', [Q]: '/x' },
     );
 
@@ -105,14 +135,11 @@ describe('what was spent today', () => {
 
   it('should use what the priced sessions add up to when the total is unknown, and zero when none is priced', async () => {
     // Arrange
-    const { spend } = adapter([
-      { kind: 'aggregate', results: [row(null, 2_000_000)] },
-      { kind: 'aggregate', results: [row(null)] },
-    ]);
+    const spendWith = (answer: unknown) => adapter({ [`sum(cost_usd)  ${DAY}`]: answer }).spend;
 
     // Act
-    const spent = await spend.spent({ machine: true, projects: [] });
-    const none = await spend.spent({ machine: true, projects: [] });
+    const spent = await spendWith(total(null, 2_000_000)).spent({ machine: true, projects: [] });
+    const none = await spendWith(total(null)).spent({ machine: true, projects: [] });
 
     // Assert
     should(spent.machineMicros).equal(2_000_000);
@@ -121,51 +148,77 @@ describe('what was spent today', () => {
 
   it('should quote a folder with spaces and quotes in it as one value', async () => {
     // Arrange
-    const { spend, queries } = adapter([{ kind: 'aggregate', results: [] }], { [P]: '/my "work"/p q' });
+    const { spend, queries } = adapter(
+      {
+        [`sum(cost_usd) {cwd=="/my \\"work\\"/p q"} ${DAY}`]: nothing,
+        [`sum(cost_usd) {cwd="/my \\"work\\"/p q/*"} ${DAY}`]: nothing,
+      },
+      { [P]: '/my "work"/p q' },
+    );
 
     // Act
     await spend.spent({ machine: false, projects: [P] });
 
     // Assert
-    should(queries[0]?.query).equal('sum(cost_usd) by (cwd) {cwd="/my \\"work\\"/p q*"} [2026-12-16..2026-12-16]');
+    should(queries.map(each => each.query)).deepEqual([
+      `sum(cost_usd) {cwd=="/my \\"work\\"/p q"} ${DAY}`,
+      `sum(cost_usd) {cwd="/my \\"work\\"/p q/*"} ${DAY}`,
+    ]);
   });
 
-  it('should count the folder and what is under it, and never a sibling that shares its prefix', async () => {
-    // Arrange: the glob `/work/p*` also reaches /work/project2 ($4); only /work/p ($0) and its worktree ($2) are the project's
+  it('should ask for the folder itself by a literal match and what is under it by `<folder>/`, so a sibling is never reached', async () => {
+    // Arrange: neither query can name /work/project2
+    const { spend, queries } = adapter(
+      {
+        [`sum(cost_usd) {cwd=="/work/p"} ${DAY}`]: total(1_000_000),
+        [`sum(cost_usd) {cwd="/work/p/*"} ${DAY}`]: total(2_000_000),
+      },
+      { [P]: '/work/p/' },
+    );
+
+    // Act: a trailing slash is the same folder
+    const spent = await spend.spent({ machine: false, projects: [P] });
+
+    // Assert
+    should(spent.byProjectMicros.get(P)).equal(3_000_000);
+    should(queries.map(each => each.query)).deepEqual([
+      `sum(cost_usd) {cwd=="/work/p"} ${DAY}`,
+      `sum(cost_usd) {cwd="/work/p/*"} ${DAY}`,
+    ]);
+  });
+
+  it('should read the root folder as the folder and everything below it', async () => {
+    // Arrange
     const { spend } = adapter(
-      [
-        {
-          kind: 'aggregate',
-          results: [
-            row(0, undefined, '/work/p'),
-            row(2_000_000, undefined, '/work/p/.worktrees/x'),
-            row(4_000_000, undefined, '/work/project2'),
-          ],
-        },
-      ],
-      { [P]: '/work/p' },
+      {
+        [`sum(cost_usd) {cwd=="/"} ${DAY}`]: total(1_000_000),
+        [`sum(cost_usd) {cwd="/*"} ${DAY}`]: total(2_000_000),
+      },
+      { [P]: '/' },
     );
 
     // Act
     const spent = await spend.spent({ machine: false, projects: [P] });
 
     // Assert
-    should(spent.byProjectMicros.get(P)).equal(2_000_000);
+    should(spent.byProjectMicros.get(P)).equal(3_000_000);
   });
 
-  it('should read a * or ? in a folder name as the letter it is, not a wildcard', async () => {
-    // Arrange: the glob `/work/q**` would also reach /work/qa; $3 is the project's, $4 is a stranger's
+  it('should read a * or ? in a folder name as the letter it is, picking the rows under it here', async () => {
+    // Arrange: `/work/q*/*` also reaches /work/qa/x ($4); only $3 is under /work/q*. /work/r? likewise ($8 is /work/rx/y)
     const { spend } = adapter(
-      [
-        {
-          kind: 'aggregate',
-          results: [row(3_000_000, undefined, '/work/q*/sub'), row(4_000_000, undefined, '/work/qa')],
-        },
-        {
-          kind: 'aggregate',
-          results: [row(1_000_000, undefined, '/work/r?'), row(8_000_000, undefined, '/work/rx')],
-        },
-      ],
+      {
+        [`sum(cost_usd) {cwd=="/work/q*"} ${DAY}`]: total(1_000_000),
+        [`sum(cost_usd) by (cwd) {cwd="/work/q*/*"} ${DAY}`]: byCwd([
+          ['/work/q*/sub', 3_000_000],
+          ['/work/qa/x', 4_000_000],
+        ]),
+        [`sum(cost_usd) {cwd=="/work/r?"} ${DAY}`]: nothing,
+        [`sum(cost_usd) by (cwd) {cwd="/work/r?/*"} ${DAY}`]: byCwd([
+          ['/work/r?/a', 1_000_000],
+          ['/work/rx/y', 8_000_000],
+        ]),
+      },
       { [P]: '/work/q*', [Q]: '/work/r?' },
     );
 
@@ -173,23 +226,17 @@ describe('what was spent today', () => {
     const spent = await spend.spent({ machine: false, projects: [P, Q] });
 
     // Assert
-    should(spent.byProjectMicros.get(P)).equal(3_000_000);
+    should(spent.byProjectMicros.get(P)).equal(4_000_000);
     should(spent.byProjectMicros.get(Q)).equal(1_000_000);
   });
 
   it('should add whole micros, so three tenths are exactly three tenths', async () => {
     // Arrange: 0.1 + 0.1 + 0.1 is 0.30000000000000004 as floats
     const { spend } = adapter(
-      [
-        {
-          kind: 'aggregate',
-          results: [
-            row(100_000, undefined, '/work/p'),
-            row(100_000, undefined, '/work/p/a'),
-            row(100_000, undefined, '/work/p/b'),
-          ],
-        },
-      ],
+      {
+        [`sum(cost_usd) {cwd=="/work/p"} ${DAY}`]: total(100_000),
+        [`sum(cost_usd) {cwd="/work/p/*"} ${DAY}`]: total(200_000),
+      },
       { [P]: '/work/p' },
     );
 
@@ -199,11 +246,48 @@ describe('what was spent today', () => {
     // Assert
     should(spent.byProjectMicros.get(P)).equal(300_000);
   });
+});
 
-  it('should count a session with no folder for no project', async () => {
-    const { spend } = adapter([{ kind: 'aggregate', results: [row(5_000_000)] }], { [P]: '/work/p' });
-    const spent = await spend.spent({ machine: false, projects: [P] });
-    should(spent.byProjectMicros.get(P)).equal(0);
+describe('a scope that cannot be read', () => {
+  it('should be named unread and cost the other scopes nothing: the machine limit survives a project read error', async () => {
+    // Arrange: the project's below-folder read is refused, the machine's and the other project's are answered
+    const { spend } = adapter(
+      {
+        [`sum(cost_usd) {cwd=="/work/p"} ${DAY}`]: total(1_000_000),
+        [`sum(cost_usd) {cwd=="/work/q"} ${DAY}`]: total(5_000_000),
+        [`sum(cost_usd) {cwd="/work/q/*"} ${DAY}`]: total(6_000_000),
+        [`sum(cost_usd)  ${DAY}`]: total(20_000_000),
+      },
+      { [P]: '/work/p', [Q]: '/work/q' },
+    );
+
+    // Act
+    const spent = await spend.spent({ machine: true, projects: [P, Q] });
+
+    // Assert
+    should(spent.machineMicros).equal(20_000_000);
+    should(spent.byProjectMicros.has(P)).be.false();
+    should(spent.byProjectMicros.get(Q)).equal(11_000_000);
+    should(spent.unread).deepEqual({ machine: false, projects: new Set([P]) });
+  });
+
+  it('should leave the machine unread without losing the projects, and a failed folder lookup is the project unread', async () => {
+    // Arrange: the machine query is refused
+    const { spend } = adapter(
+      {
+        [`sum(cost_usd) {cwd=="/work/p"} ${DAY}`]: total(1_000_000),
+        [`sum(cost_usd) {cwd="/work/p/*"} ${DAY}`]: total(1_000_000),
+      },
+      { [P]: '/work/p' },
+    );
+
+    // Act
+    const spent = await spend.spent({ machine: true, projects: [P, 'broken' as BoardProjectId] });
+
+    // Assert
+    should(spent.machineMicros).be.undefined();
+    should(spent.byProjectMicros.get(P)).equal(2_000_000);
+    should(spent.unread).deepEqual({ machine: true, projects: new Set(['broken']) });
   });
 });
 

@@ -8,10 +8,12 @@
  * equivalent API cost (not a bill), kept in whole USD MICROS from Usage's own integer figure to the scheduler: no float is summed.
  * A cost Usage could not price is left out (it stays unknown, never a guess).
  *
- * WHY the folder is matched here and not in the query: Usage's only way to say "under a folder" is a glob, and a glob of
- * `<folder>*` also matches a sibling that shares the prefix (`/work/p` and `/work/project2`), while a folder that itself holds a
- * `*` or `?` would widen it again. So the query only NARROWS (the glob is always a superset of the folder and what is below
- * it) and groups by `cwd`; the sessions that count are then picked here: `cwd` is the folder, or is under `folder + '/'`.
+ * HOW the folder is matched: Usage's only way to say "under a folder" is a glob, and `<folder>*` also matches a sibling that
+ * shares the prefix (`/work/p` and `/work/project2`). So a folder is asked as two ungrouped sums, `{cwd=="<folder>"}` (a
+ * literal match) and `{cwd="<folder>/*"}`. Never grouped: Usage refuses an answer of over 100 groups and every ferret works in
+ * its own worktree. Each scope (the machine, each project) is read on its own and fails on its own (`unread`), so one
+ * refused read never loses the others. A folder whose own name holds `*` or `?` is the one declared exception (see
+ * `inFolder`).
  */
 import type { AnalyticsAggregateResult, UsageApi } from '@ferretry/plugin-usage/contract';
 import type { BoardProjectId } from '../../contract/index.ts';
@@ -39,6 +41,9 @@ const costOf = (row: AnalyticsAggregateResult): number => {
   return Math.round(cost.value ?? cost.knownSum ?? 0);
 };
 
+/** The cost of an ungrouped answer: its one row, or nothing when no session matched. */
+const costOfAll = (rows: readonly AnalyticsAggregateResult[]): number => (rows[0] === undefined ? 0 : costOf(rows[0]));
+
 /** Whether a session's folder is the project's folder or lies under it (never a sibling that merely shares the prefix). */
 export const isUnder = (cwd: string, folder: string): boolean => {
   const root = folder.length > 1 && folder.endsWith('/') ? folder.slice(0, -1) : folder;
@@ -48,6 +53,11 @@ export const isUnder = (cwd: string, folder: string): boolean => {
 export class UsageSpend {
   constructor(private readonly ports: UsageSpendPorts) {}
 
+  /**
+   * What was spent today in each scope asked for. EVERY scope is read on its own: one that cannot be read (Usage refused the
+   * query, the folder lookup threw) is named in `unread` and left out of the figures, and the others are still answered, so a
+   * busy project never costs the machine's limit its figure.
+   */
   async spent(scopes: SpendScopes): Promise<SpentToday> {
     const day = dayIn(this.ports.zone, this.ports.nowMs());
     const range = `[${day}..${day}]`;
@@ -58,22 +68,47 @@ export class UsageSpend {
       });
       return answer.kind === 'aggregate' ? answer.results : [];
     };
+    const total = async (selector: string): Promise<number> => costOfAll(await read(selector, false));
     const byProjectMicros = new Map<string, number>();
+    const unreadProjects = new Set<string>();
     for (const project of scopes.projects) {
-      const folder = await this.ports.folderOf(project);
-      // A project with no folder has no sessions to count: it has spent nothing Usage can see.
-      const rows = folder === undefined ? [] : await read(`{cwd=${JSON.stringify(`${folder}*`)}}`, true);
-      byProjectMicros.set(
-        project,
-        rows
-          .filter(row => folder !== undefined && isUnder(row.labels['cwd'] ?? '', folder))
-          .reduce((total, row) => total + costOf(row), 0),
-      );
+      try {
+        const folder = await this.ports.folderOf(project);
+        // A project with no folder has no sessions to count: it has spent nothing Usage can see.
+        byProjectMicros.set(project, folder === undefined ? 0 : await this.inFolder(folder, total, read));
+      } catch {
+        unreadProjects.add(project);
+      }
     }
-    const everything = scopes.machine ? await read('', false) : undefined;
-    return {
-      machineMicros: everything === undefined ? undefined : everything[0] === undefined ? 0 : costOf(everything[0]),
-      byProjectMicros,
-    };
+    let machineMicros: number | undefined;
+    let unreadMachine = false;
+    if (scopes.machine) {
+      try {
+        machineMicros = await total('');
+      } catch {
+        unreadMachine = true;
+      }
+    }
+    return { machineMicros, byProjectMicros, unread: { machine: unreadMachine, projects: unreadProjects } };
+  }
+
+  /**
+   * One folder's spend: the folder itself (`==` is a literal match) plus what is below it (`<folder>/*`). Both are plain sums,
+   * never grouped, because Usage refuses a grouped answer of more than 100 groups and every ferret works in its own worktree.
+   * A folder whose own name holds `*` or `?` cannot be said as one glob (Usage's glob has no escape), so only that folder's
+   * below-part is read grouped by `cwd` and picked here; it can still be refused when it holds over 100 folders, and that
+   * costs this project's figure only.
+   */
+  private async inFolder(
+    folder: string,
+    total: (selector: string) => Promise<number>,
+    read: (selector: string, grouped: boolean) => Promise<readonly AnalyticsAggregateResult[]>,
+  ): Promise<number> {
+    const root = folder.length > 1 && folder.endsWith('/') ? folder.slice(0, -1) : folder;
+    const below = `${root === '/' ? '' : root}/*`;
+    const self = await total(`{cwd==${JSON.stringify(root)}}`);
+    if (!/[*?]/.test(root)) return self + (await total(`{cwd=${JSON.stringify(below)}}`));
+    const rows = await read(`{cwd=${JSON.stringify(below)}}`, true);
+    return rows.filter(row => isUnder(row.labels['cwd'] ?? '', root)).reduce((sum, row) => sum + costOf(row), self);
   }
 }

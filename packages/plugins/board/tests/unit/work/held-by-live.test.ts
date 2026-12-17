@@ -23,7 +23,7 @@ const storeOf = (pages: readonly Page[]) => {
 const none = new Set<TaskId>();
 
 describe('the tasks a live ferret still holds after the open board dropped them', () => {
-  test('keeps a failed, superseded or dropped task assigned to a live ferret, and nothing else', async () => {
+  test('keeps every Work task assigned to a live ferret, whatever its stage, and nothing else', async () => {
     const { store } = storeOf([
       {
         cards: [
@@ -41,7 +41,8 @@ describe('the tasks a live ferret still holds after the open board dropped them'
       },
     ]);
     const result = await heldByLive(store, new Set(['a']), none);
-    expect(result.tasks.map(task => task.id)).toEqual(['F1', 'F2', 'F3']);
+    // F4 (done) counts: a ferret still running on a finished task is still a running ferret
+    expect(result.tasks.map(task => task.id)).toEqual(['F1', 'F2', 'F3', 'F4', 'F7']);
     expect(result.truncated).toBe(false);
   });
 

@@ -92,12 +92,22 @@ interface Computed {
   readonly input: ScheduleInput;
   readonly plan: Plan;
   readonly byId: ReadonlyMap<TaskId, Task>;
-  readonly spendUnread: boolean;
+  readonly unread: Unread;
 }
 
-/** Whether a spend limit (the machine's or the project's) applies to tasks of this project. */
-const limited = (work: WorkConfig, project: string): boolean =>
-  work.capacity.machine.usdPerDay !== undefined || projectUsdPerDay(work, project) !== undefined;
+/** Whether any scope's spend went unread. */
+const anyUnread = (unread: Unread): boolean => unread.machine || unread.projects.size > 0;
+
+/** Which scopes' spend could not be read, each on its own: a machine limit and a project limit fail separately. */
+interface Unread {
+  readonly machine: boolean;
+  readonly projects: ReadonlySet<string>;
+}
+
+/** Whether a spend limit that applies to tasks of this project is one whose figure could not be read. */
+const limitUnread = (work: WorkConfig, project: string, unread: Unread): boolean =>
+  (unread.machine && work.capacity.machine.usdPerDay !== undefined) ||
+  (unread.projects.has(project) && projectUsdPerDay(work, project) !== undefined);
 
 export class WorkPlanner {
   constructor(private readonly ports: PlannerPorts) {}
@@ -108,7 +118,7 @@ export class WorkPlanner {
     const computed = await this.compute(at);
     return 'problem' in computed
       ? { at, plan: null, problem: computed.problem, ...EMPTY }
-      : { at, plan: computed.plan, ...(computed.spendUnread ? { spendUnread: true as const } : {}), ...EMPTY };
+      : { at, plan: computed.plan, ...(anyUnread(computed.unread) ? { spendUnread: true as const } : {}), ...EMPTY };
   }
 
   /** The plan for the board as it stands now, with its waiting and failing written onto the tasks. */
@@ -136,13 +146,13 @@ export class WorkPlanner {
       // Only a stall this job wrote (it returns to `work`) is this job's to clear; another phase's stall is theirs.
       if (task.work?.stage !== 'stalled' || task.work.resumeTo !== 'work' || waiting.has(id)) continue;
       // A spend limit that applies to this task and cannot be read keeps the LAST stall: an outage never clears a spend stall.
-      if (computed.spendUnread && limited(work, task.projectId)) kept.push(id);
+      if (limitUnread(work, task.projectId, computed.unread)) kept.push(id);
       else await tried(resumed, id, resumeWrite);
     }
     return {
       at,
       plan: made,
-      ...(computed.spendUnread ? { spendUnread: true as const } : {}),
+      ...(anyUnread(computed.unread) ? { spendUnread: true as const } : {}),
       kept,
       failed,
       stalled,
@@ -173,7 +183,7 @@ export class WorkPlanner {
       input: input.value,
       plan: plan(input.value, InstantSchema.parse(at)),
       byId: new Map(workTasks.map(task => [task.id, task])),
-      spendUnread: spent.unread,
+      unread: spent.unread,
     };
   }
 
@@ -182,16 +192,24 @@ export class WorkPlanner {
    * report says so (`spendUnread`): a tick that only waits and fails must not stop because a ledger is down, and this pass
    * starts nothing, so no money is spent on the guess. A pass that starts ferrets (E6) must refuse to start on it.
    */
-  private async spentIn(scopes: SpendScopes): Promise<{ readonly spent: SpentToday; readonly unread: boolean }> {
+  private async spentIn(scopes: SpendScopes): Promise<{ readonly spent: SpentToday; readonly unread: Unread }> {
     const none: SpentToday = { machineMicros: undefined, byProjectMicros: new Map() };
-    if (!scopes.machine && scopes.projects.length === 0) return { spent: none, unread: false };
+    const nothing: Unread = { machine: false, projects: new Set() };
+    if (!scopes.machine && scopes.projects.length === 0) return { spent: none, unread: nothing };
     try {
-      return { spent: await this.ports.spent(scopes), unread: false };
+      const spent = await this.ports.spent(scopes);
+      const unread = spent.unread ?? nothing;
+      if (anyUnread(unread)) {
+        const named = [...(unread.machine ? ['the machine'] : []), ...unread.projects];
+        this.ports.diagnostics.warn(`the planner could not read today's spend for: ${named.join(', ')}`);
+      }
+      return { spent, unread };
     } catch (error) {
       this.ports.diagnostics.warn(
         `the planner could not read today's spend: ${String(error instanceof Error ? error.message : error)}`,
       );
-      return { spent: none, unread: true };
+      // The whole read failed (Usage is off): every scope asked for is unread.
+      return { spent: none, unread: { machine: scopes.machine, projects: new Set(scopes.projects) } };
     }
   }
 

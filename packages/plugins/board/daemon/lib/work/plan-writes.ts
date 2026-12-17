@@ -63,14 +63,16 @@ const written = (task: WorkTask, work: WorkBlock, note: string, now: string): Pl
 });
 
 /**
- * Whether the task still stands as the plan SAW it: same stage, same way back, same deadline, still not dropped. A plan is made
- * from a snapshot and written a moment later; between the two a person may have postponed the deadline, moved the stage or
- * dropped the task. A write that fails the check stores nothing: the next tick plans from the new row.
+ * Whether the task still stands as the plan SAW it: same stage, same way back, same deadline, same assignee, still not dropped.
+ * A plan is made from a snapshot and written a moment later; between the two a person may have postponed the deadline, moved
+ * the stage, dropped the task or started a ferret on it (a task a ferret now holds is no longer waiting for a slot). A write
+ * that fails the check stores nothing: the next tick plans from the new row.
  */
 export const standsAsPlanned = (planned: WorkTask, current: WorkTask): boolean =>
   planned.work.stage === current.work.stage &&
   planned.work.resumeTo === current.work.resumeTo &&
   planned.work.deadline === current.work.deadline &&
+  planned.assignee === current.assignee &&
   (planned.dropped === null) === (current.dropped === null);
 
 const without = ({ resumeTo: _resumeTo, ...rest }: WorkBlock): WorkBlock => rest;

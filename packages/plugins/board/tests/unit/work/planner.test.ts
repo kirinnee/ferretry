@@ -511,3 +511,162 @@ describe('what cannot be planned or written is said, never thrown', () => {
     expect((await legacy.planner.tick()).failed).toEqual([]);
   });
 });
+
+describe('ONE RULE for capacity: a slot is held by every live ferret on a task of the project, whatever its stage', () => {
+  const capOne = { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } };
+
+  test('a ferret started on a stalled task keeps its slot: the other task is not assigned (the tick-2 probe)', async () => {
+    const r = rig([named('F1'), named('F2')], capOne);
+    const first = await r.planner.tick();
+    expect(first.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+    expect(first.stalled).toEqual(['F2']);
+    // a person starts ferret b on the stalled F2: nothing in E5 stops that
+    r.tasks.set('F2', { ...(r.tasks.get('F2') as Task), assignee: 'b' });
+    r.set.live.add('b');
+    const second = await r.planner.tick();
+    expect(second.plan?.assign).toEqual([]);
+    expect(second.plan?.stalled.map(each => each.card)).toEqual(['F1']);
+    // F2 is running, not waiting: it goes back to work in the same tick, and F1 is the one that waits
+    expect(second.resumed).toEqual(['F2']);
+    expect(stageOf(r, 'F2')).toBe('work');
+    expect(second.stalled).toEqual(['F1']);
+    expect(stageOf(r, 'F1')).toBe('stalled');
+  });
+
+  test('a ferret started between the plan and the write stops a stall from landing on its task', async () => {
+    const seen = [named('F1', {}, { assignee: 'a' }), named('F2')];
+    const r = rig([seen[0]!, { ...seen[1]!, assignee: 'b' }], capOne, {
+      board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE) }),
+    });
+    r.set.live.add('a');
+    r.set.live.add('b');
+    const report = await r.planner.tick();
+    expect(report.plan?.stalled.map(each => each.card)).toEqual(['F2']);
+    expect(report.stalled).toEqual([]);
+    expect(stageOf(r, 'F2')).toBe('work');
+  });
+
+  test('nor does a fail land on a task whose ferret started after the plan', async () => {
+    const seen = [named('F1', { deadline: NOW })];
+    const r = rig(
+      [{ ...seen[0]!, assignee: 'b' }],
+      {},
+      {
+        board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE) }),
+      },
+    );
+    r.set.live.add('b');
+    const report = await r.planner.tick();
+    expect(report.plan?.failed.map(each => each.card)).toEqual(['F1']);
+    expect(report.failed).toEqual([]);
+    expect(stageOf(r, 'F1')).toBe('work');
+  });
+
+  test('a live ferret on a spec, a built task or a finished one holds its slot too', async () => {
+    for (const stage of ['spec', 'built', 'done', 'failed', 'superseded'] as const) {
+      const r = rig([named('H', { stage }, { assignee: 'a' }), named('F2')], capOne);
+      r.set.live.add('a');
+      const report = await r.planner.tick();
+      expect({ stage, assign: report.plan?.assign }).toEqual({ stage, assign: [] });
+      expect(report.stalled).toEqual(['F2']);
+    }
+  });
+
+  test('assigned plus live never exceeds a cap, whatever the stages and who is live', async () => {
+    // A small deterministic generator: the same boards every run, no clock.
+    let seed = 7;
+    const next = (to: number): number => {
+      seed = (seed * 48271) % 2_147_483_647;
+      return seed % to;
+    };
+    const stages: readonly Partial<WorkBlock>[] = [
+      { stage: 'work' },
+      { stage: 'stalled', resumeTo: 'work' },
+      { stage: 'failed' },
+      { stage: 'superseded' },
+      { stage: 'spec' },
+      { stage: 'built' },
+      { stage: 'done' },
+    ];
+    for (let round = 0; round < 150; round += 1) {
+      const cap = 1 + next(3);
+      const count = 2 + next(7);
+      const live = new Set<string>();
+      const tasks = Array.from({ length: count }, (_, index) => {
+        const ferret = `f${index}`;
+        const held = next(3) === 0;
+        if (held) live.add(ferret);
+        const dropped = next(8) === 0 ? { dropped: { reason: 'no', at: NOW } as never } : {};
+        return named(`T${index}`, stages[next(stages.length)]!, { assignee: held ? ferret : null, ...dropped });
+      });
+      const r = rig(tasks, { capacity: { defaultProject: { maxRunning: cap }, machine: { maxRunning: cap } } });
+      for (const ferret of live) r.set.live.add(ferret);
+      const holding = tasks.filter(task => task.assignee !== null && live.has(task.assignee)).length;
+      const report = await r.planner.tick();
+      const assigned = report.plan?.assign.length ?? 0;
+      // every live ferret counts; a plan may add only up to what is left (and nothing when it is already full)
+      expect({ round, over: assigned > 0 && holding + assigned > cap }).toEqual({ round, over: false });
+    }
+  });
+});
+
+describe('a spend scope that cannot be read is judged on its own', () => {
+  const both = { capacity: { machine: { usdPerDay: 1 }, projects: { [PROJECT]: { usdPerDay: 1 } } } };
+  const stalled = (project: string) =>
+    named(project === PROJECT ? 'F1' : 'F2', { stage: 'stalled', resumeTo: 'work' }, { projectId: project });
+  const read =
+    (unread: { machine: boolean; projects: Set<string> }): PlannerPorts['spent'] =>
+    async () => ({
+      machineMicros: unread.machine ? undefined : 0,
+      byProjectMicros: new Map(),
+      unread,
+    });
+
+  test('only the machine unread keeps the stalls the machine limit applies to, and the project one reads its own figure', async () => {
+    const r = rig([stalled(PROJECT)], both, { spent: read({ machine: true, projects: new Set() }) });
+    const report = await r.planner.tick();
+    expect(report).toMatchObject({ spendUnread: true, kept: ['F1'], resumed: [] });
+    expect(r.warnings).toEqual(["the planner could not read today's spend for: the machine"]);
+  });
+
+  test('only a project unread keeps that project, and a task the machine limit alone applies to goes back', async () => {
+    const r = rig(
+      [stalled(PROJECT), stalled(OTHER_PROJECT)],
+      { capacity: { projects: { [PROJECT]: { usdPerDay: 1 } } } },
+      { spent: read({ machine: false, projects: new Set([PROJECT]) }) },
+    );
+    const report = await r.planner.tick();
+    expect(report.kept).toEqual(['F1']);
+    expect(report.resumed).toEqual(['F2']);
+    expect(r.warnings).toEqual([`the planner could not read today's spend for: ${PROJECT}`]);
+  });
+
+  test('a machine unread keeps no task of a project when no machine limit is set (only projects ask)', async () => {
+    const r = rig(
+      [stalled(PROJECT)],
+      { capacity: { projects: { [PROJECT]: { usdPerDay: 1 } } } },
+      {
+        spent: read({ machine: true, projects: new Set() }),
+      },
+    );
+    const report = await r.planner.tick();
+    expect(report.kept).toEqual([]);
+    expect(report.resumed).toEqual(['F1']);
+  });
+
+  test('a read that fails whole leaves every scope asked for unread', async () => {
+    const r = rig([stalled(PROJECT)], both, {
+      spent: async () => {
+        throw new Error('Usage is off');
+      },
+    });
+    expect(await r.planner.tick()).toMatchObject({ spendUnread: true, kept: ['F1'] });
+  });
+
+  test('a read that names no scope unread is a clean read', async () => {
+    const r = rig([stalled(PROJECT)], both, { spent: read({ machine: false, projects: new Set() }) });
+    const report = await r.planner.tick();
+    expect(report.spendUnread).toBeUndefined();
+    expect(r.warnings).toEqual([]);
+  });
+});

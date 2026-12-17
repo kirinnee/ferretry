@@ -294,7 +294,13 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   const failedIds = new Set(
     input.cards
       .filter(card => !isFinished(card) && isPastDeadline(card.deadline, now))
-      .filter(card => runningIds.has(card.id) || (isWaitingForSlot(card) && openBlocks(card).length === 0))
+      // A running card fails when it is one a plan started or cut off (`running`, `failed`); a ferret on any other stage (a lead
+      // writing a spec) holds a slot but has no deadline this plan judges.
+      .filter(
+        card =>
+          (runningIds.has(card.id) && (card.state === 'running' || card.state === 'failed')) ||
+          (isWaitingForSlot(card) && openBlocks(card).length === 0),
+      )
       .map(card => card.id),
   );
 

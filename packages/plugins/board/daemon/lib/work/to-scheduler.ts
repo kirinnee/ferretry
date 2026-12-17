@@ -19,7 +19,6 @@ import {
   type Task,
   type TaskId,
   type WorkConfig,
-  UNBUILT_ENDS,
   kindOfUntil,
   openNonCardBlocks,
   projectMaxRunning,
@@ -39,6 +38,8 @@ const toMicros = (usd: number): number => Math.round(usd * 1_000_000);
 export interface SpentToday {
   readonly machineMicros: number | undefined;
   readonly byProjectMicros: ReadonlyMap<string, number>;
+  /** The scopes a read was asked for and could not answer, each on its own; absent when every scope asked was read. */
+  readonly unread?: { readonly machine: boolean; readonly projects: ReadonlySet<string> };
 }
 
 /** Every fact besides the tasks that the mapping reads. */
@@ -62,6 +63,8 @@ export const isWorkTask = (task: Task): task is WorkTask => task.work !== undefi
 /**
  * The state of a Work task as the scheduler reads it. `stalled` counts only on a task that returns to `work` (the one
  * stage a plan starts); one that would return elsewhere is somebody else's phase, as is every stage but `work` and `stalled`.
+ * A task in `work`, or `stalled` on its way back to it, whose ferret is live is `running`: a stalled task a ferret already
+ * works is not waiting for a slot, it holds one (the plan's resume rule then moves it back to `work`).
  */
 export const stateOfTask = (task: WorkTask, running: boolean): SchedulerState => {
   const work = task.work;
@@ -85,19 +88,11 @@ export const stateOfTask = (task: WorkTask, running: boolean): SchedulerState =>
     case 'proven':
       return 'built';
     case 'stalled':
-      return work.resumeTo === 'work' ? 'stalled' : 'parked';
+      return work.resumeTo === 'work' ? (running ? 'running' : 'stalled') : 'parked';
   }
 };
 
 const FINISHED: readonly SchedulerState[] = ['done', 'superseded', 'dropped'];
-
-/**
- * Whether a task's live ferret OCCUPIES a slot. It does while the task is in `work`, and also after the task was cut off
- * from work (failed, superseded, dropped) until that ferret stops: the slot belongs to the ferret, not to the stage. A ferret
- * on any other stage (a lead on a spec, a finished build) is not a runner the scheduler counts.
- */
-const occupies = (task: WorkTask, held: boolean): boolean =>
-  held && (task.work.stage === 'work' || UNBUILT_ENDS.has(task.work.stage) || task.dropped !== null);
 
 /** The scheduler's blocks of a task: its dependencies (open unless freed), and the world's open blocks. */
 const blocksOf = (task: WorkTask, facts: PlanFacts): ScheduleInput['cards'][number]['blocks'] => {
@@ -138,9 +133,11 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
   const running: { card: TaskId; as: 'helper' | 'lead'; ferrets: number }[] = [];
   const cards = workTasks.map(task => {
     const held = task.assignee !== null && facts.live.has(task.assignee);
-    const state = stateOfTask(task, held && task.work.stage === 'work');
+    const state = stateOfTask(task, held);
     const leaf = !parents.has(task.id);
-    if (occupies(task, held)) {
+    // ONE RULE: a slot is held by every live ferret assigned to a task of the project, whatever the task's stage (work,
+    // stalled, failed, dropped, superseded, a spec, a build): the slot belongs to the ferret, never to the stage.
+    if (held) {
       running.push({
         card: task.id,
         as: leaf ? 'helper' : 'lead',
