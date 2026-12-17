@@ -60,6 +60,33 @@ from a `acp.agentEngine` setting and the folder is trusted, Kiro's documented AC
 pinned 3.8.1. Without the opt-in Kiro stays a pane with no readable conversation, so it cannot stream; a pane draft for it would
 need a working Kiro TUI to fixture, which is out of scope.
 
+## Live or Normal, per runtime
+
+**A runtime's `channel` says whether its ferrets are talked to over the harness's own streaming protocol (Live) or by typing into the pane (Normal).** It is one key in `config/runtimes/<name>.yaml`: `default` (left out), `typed` or `protocol`. The Replies control on Settings › Runtimes › the runtime writes it (`fy runtime set <name> --channel <way>` does the same).
+
+Only a protocol that was **measured to stream** is ever offered. A harness declares that as data (`HarnessFacts.protocol`: kind, `streams`, `typedRoute`, one evidence line); `resolveChannel` (`packages/plugins/runtimes/contract/channel.ts`) is the one place that decides:
+
+| Asked      | The harness's protocol             | Live replies | Runs on                                             |
+| ---------- | ---------------------------------- | ------------ | --------------------------------------------------- |
+| `typed`    | has a normal route                 | any          | typed                                               |
+| `default`  | streams, has a normal route        | on           | protocol                                            |
+| `default`  | streams, has a normal route        | off          | typed (nothing would stream)                        |
+| `protocol` | streams, has a normal route        | any          | protocol (an explicit ask beats the global switch)  |
+| any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked |
+| any        | the protocol is its **only** route | any          | protocol, never typed                               |
+
+| Harness                              | Protocol            | Streams (measured 2026-12-17)                 | Control shown                                                    |
+| ------------------------------------ | ------------------- | --------------------------------------------- | ---------------------------------------------------------------- |
+| Codex                                | app-server          | yes: 628 deltas over 16.6 s, first at 126 ms  | Live (default) / Normal                                          |
+| Claude Code                          | none                | n/a                                           | one line: shows live text from its screen, nothing to switch     |
+| Ferretry harness                     | ACP, the only route | yes: 139 chunks over 14.7 s                   | one line: replies always stream live                             |
+| dsh                                  | ACP, the only route | **no**: one chunk, the whole reply at the end | one line: sends its reply when it is finished                    |
+| Antigravity, Kiro, OpenCode, Copilot | none declared yet   | not declared                                  | one line: has no live route in Ferretry yet, so it runs normally |
+
+A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. With the machine's Live replies switch off, Live is held on a Codex runtime that follows the default (and says why); an explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
+
+**Declared GAP:** the resolver and the control are built; no launch reads the resolved channel yet (the Codex app-server route and the ACP runner choice are later changes), and Live replies reads as on until the streaming plugin provides it to Runtimes. A Codex ferret follows its runtime's channel at every launch; an ACP harness at creation only.
+
 ## The wire
 
 `GET /v1/events?sessionId=<id>&draft=1` adds `draft` frames to a session's own stream

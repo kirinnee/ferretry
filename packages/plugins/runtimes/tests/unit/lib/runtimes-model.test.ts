@@ -200,6 +200,20 @@ describe('the edits that move Runtimes’ own files to another model', () => {
     expect(edits).toEqual([{ path: 'runtimes/claude-default.yaml', patch: { compactAt: 'auto' } }]);
   });
 
+  it('writes the Replies control as ONE key: channel on, and off again for default', () => {
+    const typed = changed(files({ runtimes: new Map([['claude-default', runtime({ channel: 'typed' })]]) }));
+    expect(typed).toEqual([{ path: 'runtimes/claude-default.yaml', patch: { channel: 'typed' } }]);
+
+    const withTyped = assembleRuntimesModel(
+      files({ runtimes: new Map([['claude-default', runtime({ channel: 'typed' })]]) }),
+    ).model;
+    expect(ownedFileEdits(withTyped, before)).toEqual([
+      { path: 'runtimes/claude-default.yaml', patch: { channel: undefined } },
+    ]);
+    expect(ownedFileBodies(withTyped).get('runtimes/claude-default.yaml')).toMatchObject({ channel: 'typed' });
+    expect(ownedFileBodies(before).get('runtimes/claude-default.yaml')).not.toHaveProperty('channel');
+  });
+
   it('removes a key the next model no longer has, with an undefined patch value', () => {
     const withShell = assembleRuntimesModel(
       files({ runtimes: new Map([['claude-default', runtime({ shell: 'nix' })]]) }),
