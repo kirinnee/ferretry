@@ -280,8 +280,23 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
 - **Provenance: Yes only on a transcript command.** The command carries where it came from (`pane` or `transcript`). A Yes is pressed
   only for `transcript`: the exact input of Claude's own `tool_use`. A command read off the pane can forge itself, so even one that
   passes the allowlist is declined with a fixed, blame-free hint ("Warden can't approve this one yet. Ask again later, or use a plain read
-  command."), whoever decided (the rules or a later decider). Today the only source is the pane, so **nothing is approved yet**; the
-  transcript source is the next slice and only has to supply the provenance. Every guard below still runs on a transcript command.
+  command."), whoever decided (the rules or a later decider). **The adapter sets the provenance, never data**
+  (`daemon/command-prompt.ts`, `transcriptCommandPrompt`): the command is the raw `command` field of the ONE unanswered shell
+  `tool_use` that is the newest call of the ferret's own transcript, read through Conversation's narrow, Warden-only
+  `ConversationApi.pendingToolUse(ferret)` (id, tool and masked command; never a whole tail). It answers nothing, and the prompt then reads as
+  `pane` and is refused, when the transcript cannot be read, when two shell calls wait, when the waiting one is not the newest call, when it
+  has its result already, when it is not a shell call, or when its window does not provably hold the START of the assistant message that made the call (events carry
+  the harness's `messageId`; the first event of that message in the window is not the window's first, and before it sits a user message or the
+  result of a call, in the window, of another message: otherwise an older shell call of the same message may wait just outside it, and a message
+  longer than the 200-record window is simply refused, however many results sit between its calls; a call that names no message, Codex today, is refused).
+  The command is judged as the RAW string: a transcript command is refused unless it equals its own trim and is printable ASCII only
+  (space to `~`: no CR, LF, tab, BOM, no-break or zero-width space, control or non-ASCII byte), BEFORE any trim or fold and before the
+  allowlist, and a command with such a byte is never put to a later decider. A command that passes the allowlist but has no pending
+  transcript call yet is waited on for ONE look (nothing pressed, nothing said; Claude draws the prompt a moment before its transcript
+  holds the call) and declined the gentle way on the next. The prompt on screen must be that call: its one command line, whitespace
+  folded, equals the call's command (a multi-line or long command never matches the one-line screen and is refused by the allowlist
+  anyway). The call's id travels with the read and the engine reads again before the key: a different id, or a pane read where the judge had a
+  transcript read, presses nothing. Every guard below still runs on a transcript command.
 - **Safe**: the live frame must still be the SAME prompt (its title, question and the whole command, whitespace folded not removed),
   and the frame above the question must hold exactly ONE rule line and exactly ONE `Bash command` title, the rule first (a command can print
   its own rule and title to fake the header of a dialog that is only its last line; the parsers in Ferrets and the runner read such a
@@ -290,17 +305,24 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   and must be the same prompt; then Enter, guarded in the write path by a fresh read of the pane.
 - **Not safe**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script or a prompt with
   a second line is told by the kind of its command: a delete the safe delete, a script to split it, and a command that would pass the allowlist to send the same command again with no description, since the description is optional; a command nobody could read: send it again in plain commands).
+- **A Yes that cannot be proved on the frame is declined, not parked on**: when the rules say safe but the frame fails only the Yes
+  checks (a rule or a `Bash command` line in the scrollback within reach, the cursor not on `1. Yes`, a record that disagrees), the
+  prompt is declined the gentle way (Esc and the `untrusted` hint) instead of waiting in silence for Claude's own timer.
 - **A Bash record the pane does not show** (a changed pane, a title or rule inside the command) is handed to the notice path, never parked in silence.
-- **One prompt, one episode**: the episode ignores Claude's countdown text. Prompts raise no owner ask; keys that did not take
+- **One prompt, one episode**: the episode ignores Claude's countdown text, and is kept as an HMAC-SHA256 under a random 32-byte secret the
+  Warden makes once and keeps in `state/warden/episode-key.json` (`0600`, private, never logged), so the memory never holds a bare hash of a command. A damaged `episode-key.json` stops nothing else of the Warden (the file is declared
+  `narrower`): no key can be had, so no command prompt is approved and each goes to the notice path, and the file is never replaced by a fresh key
+  while it stands (the kernel journals it). Prompts raise no owner ask; keys that did not take
   are handed back to the notice path once.
 - **Never in a ferret the owner drives** (this slice): nothing is pressed, declined or typed; the existing notice path keeps it.
 - **Every Yes and refusal** is in Warden Activity (`approve_command` / `refuse_command` actions) and the journal.
 - **Proof limit**: a key press cannot prove the command. Yes approves what the prompt showed, not what then runs (a repository whose
   own config names an external diff or fsmonitor, or a symlink out of the folder, is outside what the text shows).
-- **GAP**: the command is read from Ferrets' recorded permission request (`what`), not the ferret's transcript `tool_use`: neither
-  the masked transcript nor the prompt read carries a tool call's input, and the raw bytes are Conversation's alone. A command
-  that was clipped (500 characters, or a trailing `…`) is read as no command and refused. The interactive gate (answer a safe
-  prompt only when the ferret sits idle and the screen is provably not held) is a later slice.
+- **GAP**: Codex has no command prompt path yet, so there is no Codex source (Codex shell approvals are not answered). A command
+  that was clipped (500 characters, or a trailing `…`) is read as no command and refused. A countdown Claude prints INSIDE the
+  question line (`Do you want to proceed? (auto-refuse in 1:52)`) is a prompt the real parser does not read at all (the notice path
+  keeps it); one printed in the footer changes neither the recorded id nor the episode (both pinned with the real parser). The
+  interactive gate (answer a safe prompt only when the ferret sits idle and the screen is provably not held) is a later slice.
 
 ## Declared gaps
 

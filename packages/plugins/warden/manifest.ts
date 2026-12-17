@@ -21,6 +21,7 @@ import {
   WardenPort,
   WARDEN_CONFIG,
   WARDEN_DIALOG_FRAMES,
+  WARDEN_EPISODE_KEY,
   WARDEN_DIALOG_RULES,
   WardenDialogRulesClaude,
   WardenDialogRulesCodex,
@@ -236,14 +237,21 @@ export default definePlugin({
   },
 
   data: {
-    state: [WARDEN_STATE, WARDEN_REPORTS, WARDEN_JEV_CHECKS, WARDEN_REMEMBERED, WARDEN_DIALOG_FRAMES],
+    state: [
+      WARDEN_STATE,
+      WARDEN_REPORTS,
+      WARDEN_JEV_CHECKS,
+      WARDEN_REMEMBERED,
+      WARDEN_DIALOG_FRAMES,
+      WARDEN_EPISODE_KEY,
+    ],
     config: [WARDEN_CONFIG, WARDEN_DIALOG_RULES],
     readModels: ['flags', 'verdicts', 'agenda', 'config'],
     publishes: [WardenFlagged, WardenActed, WardenConfigChanged],
   },
 
   // A screen a person taught Ferretry is a screen of their work: its frame is owner-only and pinned by identity.
-  privacy: { private: ['dialog-frames'] },
+  privacy: { private: ['dialog-frames', 'episode-key.json'] },
 
   // The built-in dialog rules are the harness plugins' (`warden.dialog-rules.<harness>`): each takes its hook, this plugin
   // OFFERS them and reads what is provided (the Runtimes' component sources are the same shape).

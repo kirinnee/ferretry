@@ -55,4 +55,9 @@ describe('warden manifest', () => {
       narrower: 'reads as no blessings: the warden judges every ferret again',
     });
   });
+  test('a damaged episode key stops only the command prompts: its file fails narrower, never the whole Warden', () => {
+    const key = manifest.data.state.find(file => file.name === 'episode-key');
+    expect(key?.onDamaged).not.toBe('subsystem');
+    expect(key?.onDamaged).toHaveProperty('narrower');
+  });
 });

@@ -679,6 +679,11 @@ export const WardenAgendaViewSchema = z.strictObject({
 // ─── stored files ────────────────────────────────────────────────────────────────────────────────────────────────
 /** `state/warden/state.json`: sweep memory (fingerprint, last spawn, liveness ledgers). Condensed. */
 export const WardenStateFileSchema = z.looseObject({ format: z.literal(1) });
+/**
+ * `state/warden/episode-key.json` (`0600`): the random secret the command prompts' episodes are keyed with (HMAC-SHA256), so
+ * the memory kept of a prompt is never a bare hash of its command. Never logged, never in a route or an Activity line.
+ */
+export const EpisodeKeyFileSchema = z.strictObject({ format: z.literal(1), key: z.string().regex(/^[0-9a-f]{64}$/u) });
 /** `state/warden/remembered.json`: the blessings ("leave it alone"). Damaged reads as none: the warden judges again. */
 export const RememberedFileSchema = z.strictObject({
   format: z.literal(1),

@@ -92,10 +92,20 @@ function refusalKindOf(text: string): RefusalKind {
   return 'other';
 }
 
+/**
+ * Whether the RAW string is the bytes that were allowlisted: printable ASCII only (space to `~`), nothing at either end. Every
+ * other byte (CR, LF, tab, vertical tab, form feed, BOM, NBSP, zero-width, any control or non-ASCII character) is something a
+ * trim, a fold of whitespace or a terminal can hide or reinterpret, so a transcript command holding one is never approved.
+ */
+export const isPlainCommand = (raw: string): boolean => raw === raw.trim() && /^[\x20-\x7e]+$/u.test(raw);
+
 /** Where a command came from: the pane's own words (a screen reading, never proof) or the ferret's transcript tool call (Claude's own record). */
 export type CommandProvenance = 'pane' | 'transcript';
 
 const refused = (kind: RefusalKind): CommandJudgement => ({ safe: false, kind, hint: REFUSAL_HINTS[kind] });
+
+/** The gentle refusal for a command the rules would allow but a Yes cannot be proved for on this frame. */
+export const UNTRUSTED: CommandJudgement = refused('untrusted');
 
 /**
  * Judges one command. `command` is what the ferret's own record says it asked to run (`undefined`: nothing could be read);
@@ -111,6 +121,10 @@ export function judgeCommand(
   // A command that fills the shown limit (or ends in the clip mark) was cut: what is left proves nothing.
   if (text === '' || text.length >= COMMAND_SHOWN_LIMIT || text.endsWith('…')) return refused('unreadable');
   const allowed = isAllowedRun(text);
+  // The transcript's raw string is judged BEFORE any trim: bytes the trim dropped are not the bytes that were allowlisted.
+  // A command the rules would allow is refused without blame; any other keeps the hint of its own kind.
+  if (provenance === 'transcript' && !isPlainCommand(command ?? ''))
+    return refused(allowed ? 'untrusted' : refusalKindOf(text));
   // Only the transcript's own record may be approved; a pane command that passes the allowlist is refused without blame.
   if (allowed && provenance !== 'transcript') return refused('untrusted');
   // A second line could be command text, so it is never approved; the hint follows the command itself: one that passes the
