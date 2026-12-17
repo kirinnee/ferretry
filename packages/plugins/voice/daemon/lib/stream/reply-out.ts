@@ -220,6 +220,11 @@ export class ReplyOut {
     return atMs !== undefined && this.runs.some(run => atMs >= run.start && atMs <= run.end + ECHO_TAIL_MS);
   }
 
+  /** The words the reply's own sound said around `atMs` (the echo window): what a keyword heard there may be only the reply coming back. */
+  echoWords(atMs: number | undefined): readonly string[] {
+    return this.echo.recent(atMs);
+  }
+
   /**
    * Whether a finished turn that began at `onset` (the stream clock) is no message: noise or a bare "Stop." said over the reply, or
    * the reply's own words coming back through the microphone, over it or in its tail. Only a chat turn is ever dropped.

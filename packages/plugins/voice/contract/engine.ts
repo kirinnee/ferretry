@@ -181,7 +181,7 @@ export class VoiceEngineError extends Error {
 /**
  * The hosts Install reaches (the manifest's `permissions.network`): the file hosts, the CDN Hugging Face redirects to, PyPI's file host
  * (Google's library, inside the `mediapipe` wheel), and GitHub's release download with the host it redirects to (the small Google model,
- * a published release of our litert-torch fork).
+ * a published release of our litert-torch fork), and ModelScope (the keyword spotter's model files, by commit).
  */
 export const ENGINE_HOSTS = [
   'huggingface.co',
@@ -190,4 +190,5 @@ export const ENGINE_HOSTS = [
   'files.pythonhosted.org',
   'github.com',
   'release-assets.githubusercontent.com',
+  'www.modelscope.cn',
 ] as const;
