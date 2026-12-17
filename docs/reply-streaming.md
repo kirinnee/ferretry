@@ -72,5 +72,6 @@ While the chat is open, the phone path above speaks the draft.
 
 ## Status
 
-Built: the wire contract and the `Harness.replyDraft` member. In flight under &F10067: the daemon's `draft` frames, the
-ACP, Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
+Built: the wire contract and the `Harness.replyDraft` member; the chat's draft row, the `covered` rule and `speechId` on the covering
+message (Conversation `app/chat/reply-draft.ts`); Voice keying every row by `speechId ?? id` (reader and reply picker). In flight
+under &F10067: the daemon's `draft` frames, and the ACP, Copilot and pane sources. Each piece corrects this line when it lands.

@@ -45,6 +45,7 @@ import { logSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
 import { chatReadApi, readQuestion } from './chat-reads.ts';
 import { ChatTurnContext } from './chat-turn-context.ts';
 import { useLiveFerretStream } from './live-ferret-stream.ts';
+import { DRAFT_LINGER_MS, type DraftMemory, type HeldDraft, withDraft } from './reply-draft.ts';
 import { type ChatSession, unreadChatSession } from './chat-session.ts';
 import {
   type ChatRefreshControl,
@@ -221,7 +222,16 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   }, [client, ferretId]);
 
   /** The ferret's live stream: `live` frames feed the page, `transcript` frames nudge the refresh like any wake-up. */
-  const liveActivity = useLiveFerretStream(client, ferretId, () => refreshControl.current?.nudge());
+  const [draft, setDraft] = useState<HeldDraft | null>(null);
+  const liveActivity = useLiveFerretStream(client, ferretId, () => refreshControl.current?.nudge(), setDraft);
+  // An ended draft that nothing covered (an interrupted turn) leaves after its linger: a clock tick draws the page again then.
+  const [draftClock, setDraftClock] = useState(() => Date.now());
+  const endedAt = draft?.endedAt;
+  useEffect(() => {
+    if (endedAt === undefined) return;
+    const timer = setTimeout(() => setDraftClock(Date.now()), Math.max(0, endedAt + DRAFT_LINGER_MS - Date.now()) + 1);
+    return () => clearTimeout(timer);
+  }, [endedAt]);
 
   /**
    * THE WAKE-UPS. A send landing, the queue moving, a question asked or answered, the ferret changing state: each
@@ -320,6 +330,23 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => placeLedgerRows(heldEntries ?? entries, joinedSends, Date.now(), sendViewState),
     [heldEntries, entries, joinedSends, sendViewState, settledTick],
   );
+  /**
+   * THE GROWING REPLY: the transcript's rows with the reply draft as the last assistant row while the transcript does not
+   * cover it, and the message that covered it stamped with the draft's row id (`reply-draft.ts`). One call decides both, so the
+   * draft is gone in the very render its message appears. What covered which draft is remembered per ferret, so the stamp
+   * survives every re-read.
+   */
+  const draftMemory = useRef<{ readonly ferret: string; readonly memory: DraftMemory }>({
+    ferret: ferretId,
+    memory: new Map(),
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the clock only says when an ended draft's linger is over.
+  const drawnEntries = useMemo(() => {
+    const known = draftMemory.current.ferret === ferretId ? draftMemory.current.memory : new Map<string, string>();
+    const drawn = withDraft(placedEntries, draft, known, Date.now());
+    draftMemory.current = { ferret: ferretId, memory: drawn.memory };
+    return drawn.entries;
+  }, [placedEntries, draft, draftClock, ferretId]);
   /** A row's × — puts one undelivered send away on this device; the daemon's ledger is never told. */
   const dismissSend = useCallback<SendDismiss>(record => dismissSends([record.sendId]), [dismissSends]);
   const toggleSend = useCallback<SendExpand>((record, open) => expandSend(record.sendId, open), [expandSend]);
@@ -395,7 +422,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
               daemonId={daemonId}
               embedded={embedded}
               {...(ask === undefined ? {} : { ask })}
-              entries={placedEntries}
+              entries={drawnEntries}
               history={history}
               liveActivity={liveActivity}
               onCancel={cancelSend}
