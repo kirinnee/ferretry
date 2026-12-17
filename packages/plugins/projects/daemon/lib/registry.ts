@@ -12,6 +12,7 @@ import {
   MAX_CONTAINED_PROJECTS,
   MAX_PROJECT_REPOS,
   ProjectCloneUrlSchema,
+  ProjectPathMustBeAbsoluteMessage,
   ProjectCloneUrlUnsupportedMessage,
   type ProjectId,
   type ProjectInfo,
@@ -106,6 +107,8 @@ export interface RegistryDeps {
   readonly accountsChanged?: (id: ProjectId) => void;
   /** Said after a project record was really rewritten (a rename, repositories, accounts). */
   readonly changed?: (id: ProjectId) => void;
+  /** Said after a project’s folder really changed (what is held about the old folder is stale). */
+  readonly moved?: (id: ProjectId) => void;
 }
 
 /**
@@ -240,6 +243,89 @@ export class ProjectRegistry {
    */
   async rename(id: ProjectId, name: string): Promise<Result<ProjectInfo, ProjectRefusal>> {
     return await this.change(id, project => ({ ...project, name }));
+  }
+
+  /**
+   * Moves a project to another folder (Projects design, "Folder moved"): the person moved it on disk and says where it is now.
+   * The id, name, accounts, repositories from elsewhere and everything else kept by id stay; the folder changes, and the git
+   * attachment follows the new folder. The same folder answers the project as it is (no write). Refused, naming the project
+   * where one is involved: a folder that does not exist or is Ferretry's own, the home folder without a person's
+   * confirmation, another project's folder, a folder inside a project, one that holds a project, a repository another
+   * project already owns, or one that overlaps a repository from elsewhere this project holds. Everything is judged in
+   * the same serial step that writes, so two moves at once cannot both land on one folder.
+   */
+  async move(
+    id: ProjectId,
+    requested: string,
+    options: RegisterOptions = {},
+  ): Promise<Result<ProjectInfo, ProjectRefusal>> {
+    const parsed = ProjectPathSchema.safeParse(requested);
+    if (!parsed.success) return err(failure(ProjectPathMustBeAbsoluteMessage));
+    const { folders } = this.deps;
+    const confirmedHome = options.confirmedHome === true;
+    const named = resolve(parsed.data);
+    const home = await folders.home();
+    if (!confirmedHome && isHomeOrAbove(named, home)) return err(homeConfirmRefusal());
+    let root: string;
+    let git: ProjectInfo['git'] | undefined;
+    try {
+      if (!(await folders.isDirectory(named))) return err(failure('That folder does not exist.'));
+      if (!(await folders.mayName(named))) return err(failure('That folder is one Ferretry keeps for itself.'));
+      root = await folders.canonical(named);
+      const commonDirectory = await folders.gitCommonDirectory(root);
+      git = commonDirectory === undefined ? undefined : { commonDirectory };
+    } catch (error) {
+      return err(refusal(error));
+    }
+    if (!confirmedHome && isHomeOrAbove(root, home)) return err(homeConfirmRefusal());
+    let refused: ProjectRefusal | undefined;
+    let answer: ProjectInfo | undefined;
+    let wrote = false;
+    await this.deps.store.update(current => {
+      const project = current.projects.find(each => each.id === id);
+      if (project === undefined) {
+        refused = { code: 'not_found', message: `no project ${id}` };
+        return current;
+      }
+      if (project.path === root) {
+        answer = project;
+        return current;
+      }
+      const others = current.projects.filter(each => each.id !== id);
+      const name = basename(root) || root;
+      const same = others.find(other => other.path === root);
+      const holder = projectHolding(others, root, home);
+      const holds = others.find(other => other.path !== root && isAtOrUnder(other.path, root));
+      const shares = others.find(
+        other =>
+          (other.extraRepos ?? []).some(extra => overlaps(extra.path, root)) ||
+          (git !== undefined && commonDirectoriesOf(other).includes(git.commonDirectory)),
+      );
+      if (same !== undefined)
+        refused = clashRefusal(`${name} is already the folder of the project ${same.name}.`, same);
+      else if (holder !== undefined) refused = insideRefusal(root, holder);
+      else if (holds !== undefined)
+        refused = clashRefusal(`${name} holds the project ${holds.name}, which is already a project.`, holds);
+      else if (shares !== undefined)
+        refused = clashRefusal(`${name} already belongs to the project ${shares.name}. Remove it there first.`, shares);
+      else if ((project.extraRepos ?? []).some(extra => overlaps(extra.path, root)))
+        refused = failure(
+          `${name} overlaps a repository from elsewhere that ${project.name} holds. Take that repository off the project first.`,
+        );
+      if (refused !== undefined) return current;
+      const { git: _before, ...rest } = project;
+      const next: ProjectInfo = { ...rest, path: root, ...(git === undefined ? {} : { git }) };
+      answer = next;
+      wrote = true;
+      return { ...current, projects: current.projects.map(each => (each.id === id ? next : each)) };
+    });
+    if (refused !== undefined) return err(refused);
+    if (answer === undefined) return err({ code: 'not_found', message: `no project ${id}` });
+    if (wrote) {
+      this.deps.changed?.(id);
+      this.deps.moved?.(id);
+    }
+    return ok(answer);
   }
 
   /**

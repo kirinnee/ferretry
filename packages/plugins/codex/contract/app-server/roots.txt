@@ -1,0 +1,34 @@
+# The wire types our app-server client uses: the import closure of these paths (below the generated tree, no extension)
+# is kept; everything else `generate-ts` writes is dropped. Sorted, one per line; add a path here, then run
+#   bun scripts/local/codex-wire.ts generate
+InitializeParams
+InitializeResponse
+v2/AccountRateLimitsUpdatedNotification
+v2/AgentMessageDeltaNotification
+v2/CommandExecutionRequestApprovalParams
+v2/CommandExecutionRequestApprovalResponse
+v2/ErrorNotification
+v2/FileChangeRequestApprovalParams
+v2/FileChangeRequestApprovalResponse
+v2/GetAccountRateLimitsResponse
+v2/ItemCompletedNotification
+v2/ItemStartedNotification
+v2/PermissionsRequestApprovalParams
+v2/PermissionsRequestApprovalResponse
+v2/ServerRequestResolvedNotification
+v2/ThreadResumeParams
+v2/ThreadResumeResponse
+v2/ThreadStartParams
+v2/ThreadStartResponse
+v2/ThreadStatusChangedNotification
+v2/ThreadTokenUsageUpdatedNotification
+v2/ToolRequestUserInputParams
+v2/ToolRequestUserInputResponse
+v2/TurnCompletedNotification
+v2/TurnInterruptParams
+v2/TurnInterruptResponse
+v2/TurnStartParams
+v2/TurnStartResponse
+v2/TurnStartedNotification
+v2/TurnSteerParams
+v2/TurnSteerResponse

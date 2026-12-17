@@ -29,3 +29,25 @@ describe('fy project add (the CLI gateway)', () => {
     expect(answer.name).toBe('nitroso');
   });
 });
+
+describe('fy project move (the CLI gateway)', () => {
+  it('posts the folder to the project and answers the record', async () => {
+    const calls: { route: string; init?: unknown }[] = [];
+    const gateway = new ClientProjectGateway({
+      call: (route: string, init?: unknown) => {
+        calls.push({ route, init });
+        return Promise.resolve({ ...RECORD, path: '/moved/nitroso' });
+      },
+    } as unknown as PluginClient);
+    const answer = await gateway.move(RECORD.id, { folder: '/moved/nitroso' });
+    expect(answer.path).toBe('/moved/nitroso');
+    expect(calls).toEqual([
+      { route: 'POST /v1/projects/:id/move', init: { params: { id: RECORD.id }, body: { folder: '/moved/nitroso' } } },
+    ]);
+  });
+
+  it('refuses a relative folder before calling the daemon', async () => {
+    const gateway = gatewayAnswering(RECORD);
+    await expect(gateway.move(RECORD.id, { folder: 'moved' })).rejects.toThrow();
+  });
+});

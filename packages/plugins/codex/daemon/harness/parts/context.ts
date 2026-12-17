@@ -4,7 +4,13 @@
  * in exactly one part, and `index.ts` composes the parts.
  */
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
-import type { Harness, HarnessRuntimeSwitch, LaunchSpec, RuntimeSwitchPane } from '@ferretry/core-ferrets/contract';
+import type {
+  Harness,
+  HarnessRuntimeSwitch,
+  LaunchSpec,
+  RunnerReplyPane,
+  RuntimeSwitchPane,
+} from '@ferretry/core-ferrets/contract';
 import { LaunchRefusal, poolHomeHistory } from '@ferretry/core-ferrets/contract';
 import type { SelectedComponents } from '@ferretry/plugin-runtimes/contract';
 import { seconds } from '@ferretry/std';
@@ -42,6 +48,11 @@ export interface CodexHarnessOptions {
   readonly locate: () => Promise<HarnessLocation>;
   readonly probe: HarnessProbe;
   readonly update: HarnessUpdateSubsystem & { settled(): Promise<void> };
+  /**
+   * ONE masked capture of the ferret's pane for a pane draft (`docs/reply-streaming.md`), through Ferrets' harness seam so
+   * the runner's own read guards apply; `undefined` when the ferret has no live pane to read. Absent: no draft is offered.
+   */
+  readonly replyPane?: (ferret: FerretId) => Promise<RunnerReplyPane | undefined>;
   /** Changing a running ferret's model, effort or fast mode (`Harness.runtimeSwitch`); absent: it cannot be switched live. */
   readonly runtimeSwitch?: (pane: RuntimeSwitchPane) => HarnessRuntimeSwitch;
   /**

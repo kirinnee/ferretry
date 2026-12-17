@@ -20,6 +20,7 @@ import {
 } from '../google/catalog.ts';
 import { installLibrary } from '../google/install.ts';
 import { GoogleTurns, type GoogleThread } from '../google/turns.ts';
+import type { KeywordPort } from '../stream/keyword-spotter.ts';
 import { OfflineTurn } from './offline-turn.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
@@ -70,6 +71,8 @@ export interface EngineParts {
   readonly google?: GoogleParts;
   /** Starts Google's speech child (a process of its own, so a fault in its library ends it and not the daemon). */
   readonly startGoogle?: () => GoogleThread;
+  /** The keyword spotter of a playing reply (`keyword-engine.ts`), when this machine has one: it never touches the speech engine's own state. */
+  readonly keywords?: { open(): Promise<KeywordPort | undefined> };
   /** Called after an Install that ended without a failure (best effort: it never delays or fails the Install). Used to fetch the speaker model beside the engine. */
   readonly afterInstall?: () => void;
   /** Which Google model the person picked, read at each use (a pick in Settings is heard from the next load). Absent or `google`: the larger one, today's. */
@@ -786,6 +789,11 @@ export class SpeechEngine implements VoiceEngineApi {
     this.googleFailure = undefined;
     this.stops.clear();
     return await this.view();
+  }
+
+  /** A port for one stream's keyword spotting, or `undefined` when there is none (no model, no native library, a host that will not start). */
+  async spotter(): Promise<KeywordPort | undefined> {
+    return await this.parts.keywords?.open();
   }
 
   async transcribe(samples: Float32Array): Promise<VoiceTranscription> {

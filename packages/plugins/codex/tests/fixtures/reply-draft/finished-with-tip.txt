@@ -1,0 +1,45 @@
+› second try
+  Things to know:
+
+  • first list item that is also fairly long so that it wraps around the edge of the pane when it is drawn
+  • second item
+  • third item
+
+  const answer = 42;
+  console.log(answer);
+
+  Closing paragraph with a final thought that again is long enough to wrap at least once in the terminal pane.
+  <voice>And this is the last spoken line.</voice>
+
+  Worked for 2s • 01:43
+
+
+› run ls then summarize
+
+
+• <voice>Here is the first spoken line.</voice>
+
+  Here is the opening paragraph of the reply, which is long enough that the terminal has to wrap it onto more
+  than one row of the screen, so we can prove that the wraps are joined again into one paragraph.
+
+  Things to know:
+
+  • first list item that is also fairly long so that it wraps around the edge of the pane when it is drawn
+  • second item
+  • third item
+
+  const answer = 42;
+  console.log(answer);
+
+  Closing paragraph with a final thought that again is long enough to wrap at least once in the terminal pane.
+  <voice>And this is the last spoken line.</voice>
+  └ Tip: Use /init to create an AGENTS.md with project-specific guidance.
+
+  Worked for 2s • 01:43
+
+
+› Ask Codex to do anything
+
+  fake-model default · /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/a52aee2d-510b-46be-a654-
+  7fb849e2bb90/scratchpad/rig/work · please list the files and then summarize
+  ← for agents · ? for shortcuts                                                    ⚠ 2 warnings · f2 to view

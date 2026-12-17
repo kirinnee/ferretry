@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'bun:test';
+import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { FolderMissing } from '../../../app/features/move-folder/folder-missing.tsx';
+import { type Call, clickEvent, PROJECT, refusal, scripted } from './support/client.ts';
+
+const LIST = 'GET /v1/projects/folders';
+const MOVE = 'POST /v1/projects/:id/move';
+const NEW_FOLDER = '/work/moved/ferretry';
+const listing = { path: NEW_FOLDER, crumbs: [{ name: 'ferretry', path: NEW_FOLDER }], entries: [], truncated: false };
+
+const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
+const find = (mounted: Mounted, selector: string): Element => must(mounted.container.querySelector(selector), selector);
+const button = (mounted: Mounted, text: string): HTMLButtonElement =>
+  must(
+    [...mounted.container.querySelectorAll<HTMLButtonElement>('button')].find(
+      node => (node.textContent ?? '').trim() === text,
+    ),
+    `the "${text}" button`,
+  );
+
+const opened = async (client: ReturnType<typeof scripted>, onMoved: () => void = () => {}) => {
+  const mounted = await mount(<FolderMissing client={client} project={PROJECT} onMoved={onMoved} />);
+  await press(find(mounted, '[data-folder-missing-move]'));
+  await settleUntil(
+    () => mounted.container.querySelector('[data-explorer-state="ready"]') !== null,
+    'the explorer',
+    interact,
+  );
+  return mounted;
+};
+
+describe('FolderMissing (Folder not found)', () => {
+  it('says the folder is not found, answer first, with the one way out', async () => {
+    const mounted = await mount(<FolderMissing client={scripted({})} project={PROJECT} onMoved={() => {}} />);
+    const text = find(mounted, '[data-folder-missing]').textContent ?? '';
+    expect(text).toContain('Folder not found');
+    expect(text).toContain(PROJECT.path);
+    expect(text).toContain('Moved it? Point to the new folder');
+    await mounted.unmount();
+  });
+
+  it('opens the folder picker, and choosing a folder sends the move and tells the page', async () => {
+    const calls: Call[] = [];
+    let moved = 0;
+    const client = scripted({ [LIST]: listing, [MOVE]: { ...PROJECT, path: NEW_FOLDER } }, calls);
+    const mounted = await opened(client, () => (moved += 1));
+    await press(button(mounted, 'Use this folder'));
+    await settleUntil(() => moved === 1, 'the page told', interact);
+    expect(calls.find(call => call.route === MOVE)).toMatchObject({
+      params: { id: PROJECT.id },
+      body: { folder: NEW_FOLDER },
+    });
+    expect(mounted.container.querySelector('[data-folder-missing-picker]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('Cancel closes the picker without sending anything', async () => {
+    const calls: Call[] = [];
+    const mounted = await opened(scripted({ [LIST]: listing }, calls));
+    await press(button(mounted, 'Cancel'));
+    expect(mounted.container.querySelector('[data-folder-missing-picker]')).toBeNull();
+    expect(calls.some(call => call.route === MOVE)).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('quotes the daemon’s refusal in its own words and keeps the picker open', async () => {
+    const client = scripted({
+      [LIST]: listing,
+      [MOVE]: refusal(422, 'ferretry is inside Other, which is already a project.', 'inside_project'),
+    });
+    const mounted = await opened(client);
+    await press(button(mounted, 'Use this folder'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-folder-missing-refusal]') !== null,
+      'the refusal',
+      interact,
+    );
+    expect(find(mounted, '[data-folder-missing-refusal]').textContent).toContain('is inside Other');
+    expect(mounted.container.querySelector('[data-folder-missing-picker]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('asks about the home folder with its two choices; "use it anyway" sends the person’s yes', async () => {
+    const calls: Call[] = [];
+    let moved = 0;
+    let attempts = 0;
+    const client = scripted(
+      {
+        [LIST]: listing,
+        [MOVE]: () => {
+          attempts += 1;
+          return attempts === 1
+            ? refusal(422, 'This is your whole home folder.', 'home_folder')
+            : { ...PROJECT, path: NEW_FOLDER };
+        },
+      },
+      calls,
+    );
+    const mounted = await opened(client, () => (moved += 1));
+    await press(button(mounted, 'Use this folder'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-home-folder-warning]') !== null,
+      'the home-folder question',
+      interact,
+    );
+    await press(find(mounted, '[data-home-use-anyway]'));
+    await settleUntil(() => moved === 1, 'the page told', interact);
+    expect(calls.filter(call => call.route === MOVE).map(call => call.body)).toEqual([
+      { folder: NEW_FOLDER },
+      { folder: NEW_FOLDER, confirmHome: true },
+    ]);
+    await mounted.unmount();
+  });
+
+  it('"Pick a folder inside" drops the question and keeps the picker', async () => {
+    const client = scripted({
+      [LIST]: listing,
+      [MOVE]: refusal(422, 'This is your whole home folder.', 'home_folder'),
+    });
+    const mounted = await opened(client);
+    await press(button(mounted, 'Use this folder'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-home-folder-warning]') !== null,
+      'the home-folder question',
+      interact,
+    );
+    await press(find(mounted, '[data-home-pick-inside]'));
+    expect(mounted.container.querySelector('[data-home-folder-warning]')).toBeNull();
+    expect(mounted.container.querySelector('[data-folder-missing-picker]')).not.toBeNull();
+    await mounted.unmount();
+  });
+});
