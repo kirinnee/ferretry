@@ -155,6 +155,10 @@ export function dshHarness(kernel: KernelPorts, config: () => HarnessConfig, acp
     },
     // A message is a `session/prompt`: held in the runner's own queue while a turn runs.
     inject: async (ferret, text) => (await acp()?.send(ferret, text)) ?? 'unavailable',
+    // The reply the agent is writing now, straight from the ACP runner's memory (reply streaming).
+    async replyDraft(ferret) {
+      return acp()?.draft(ferret);
+    },
     transcript: {
       async read(ferret, after, limit) {
         const entries = await entriesOf(ferret);
