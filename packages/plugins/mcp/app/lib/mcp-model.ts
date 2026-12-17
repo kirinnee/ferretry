@@ -5,7 +5,7 @@
  */
 
 import { chipsFor, type ContextChip, matchesQuery, type PlainFailure } from '@ferretry/app/ui';
-import type { McpCheckResult, McpInventoryServer, McpScope } from '../../contract/index.ts';
+import type { McpCheckResult, McpInventoryServer, McpOrigin, McpScope } from '../../contract/index.ts';
 import { mcpSignInStatus } from './sign-in-model.ts';
 
 // ── Scope ────────────────────────────────────────────────────────────────────────────────────────
@@ -29,6 +29,18 @@ export const MCP_SCOPE_TITLE: Readonly<Record<McpScope, string>> = {
   project: 'The repo’s own file (.mcp.json, or .codex/config.toml), shared with everyone on the repo',
   local: 'This runtime’s own setting for this project only (Claude’s local scope)',
 };
+
+/** Where a catalog row comes from, as it is shown: `global`, `personal` or `repo: <name>`. */
+export const mcpOriginLabel = (origin: McpOrigin): string =>
+  origin.layer === 'repo' ? `repo: ${origin.repo ?? ''}` : origin.layer;
+
+/** What the two on/off switches of a catalog row say now: its own ferret's wins over its project's; nobody set one means on. */
+export const mcpSwitchState = (
+  server: McpInventoryServer,
+): { readonly ferret: boolean; readonly project: boolean } => ({
+  ferret: server.switches?.ferret ?? server.switches?.project ?? true,
+  project: server.switches?.project ?? true,
+});
 
 // ── MCP status ───────────────────────────────────────────────────────────────────────────────────
 
@@ -64,7 +76,10 @@ const approvalOf = (server: McpInventoryServer): 'approved' | 'pending' | 'trust
 };
 
 const NOT_APPROVED =
-  'This project’s .mcp.json lists this server, but Claude Code only starts project servers you approve. Not approved yet.';
+  'A repository of this project lists this server, but Ferretry starts a repository’s servers only once you approve them. Not approved yet.';
+/** The catalog's own reasons a row is not started. */
+const HIDDEN = 'Another entry takes its place for this ferret, so it is not started.';
+const SWITCHED_OFF = 'Somebody switched this server off for this ferret or its project, so it is not started.';
 /** Approved in the project's settings, but Claude Code has not been told to trust the folder yet. */
 const AWAITING_TRUST = 'Approved. Claude Code still asks you to trust this folder the first time a ferret opens it.';
 const DISABLED = 'Somebody turned this server off for this project, so the ferret never starts it.';
@@ -125,6 +140,12 @@ export function mcpRowStatus(
       : unsupported === undefined
         ? { signIn: again }
         : { signInUnsupported: unsupported };
+
+  // A catalog row (REG-W1): why this ferret does not get it, said by the catalog itself.
+  if (server.hidden !== undefined)
+    return { label: server.hidden, tone: 'none', detail: HIDDEN, canCheck: true, attention: false };
+  if (server.enabled === false && approval !== 'pending')
+    return { label: 'Switched off', tone: 'none', detail: SWITCHED_OFF, canCheck: true, attention: false };
 
   if (server.shadowedBy !== undefined)
     return {
@@ -246,7 +267,12 @@ const MCP_CHIPS: readonly McpChip[] = ['all', 'attention'];
 const MCP_CHIP_LABEL: Readonly<Record<McpChip, string>> = { all: 'All', attention: 'Needs attention' };
 
 const mcpMatches = (server: McpInventoryServer, query: string): boolean =>
-  matchesQuery(query, server.name, MCP_SCOPE_LABEL[server.scope], server.target);
+  matchesQuery(
+    query,
+    server.name,
+    server.origin === undefined ? MCP_SCOPE_LABEL[server.scope] : mcpOriginLabel(server.origin),
+    server.target,
+  );
 
 const needsAttention = (
   server: McpInventoryServer,

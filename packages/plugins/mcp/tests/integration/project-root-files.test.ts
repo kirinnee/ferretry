@@ -131,7 +131,18 @@ const documentsOver = (root: RootHandle) =>
     text => JSON.parse(text) as unknown,
   );
 
-describe('mcpFileOnly: a kernel root narrowed to the one .mcp.json', () => {
+describe('mcpFileOnly: a kernel root narrowed to a repository’s two MCP files', () => {
+  test('answers Codex’s .codex/config.toml too, and still no other name under .codex', async () => {
+    const calls: string[] = [];
+    const root = mcpFileOnly(kernelRoot(REPO, { '.codex/config.toml': '[mcp_servers.x]' }, calls));
+
+    const allowed = root.resolve('.codex/config.toml');
+    const others = ['.codex/other.toml', '.codex', 'sub/.codex/config.toml'].map(name => root.resolve(name));
+
+    expect(allowed.ok && (await root.readText(allowed.value))).toBe('[mcp_servers.x]');
+    expect(others.every(result => !result.ok)).toBe(true);
+  });
+
   test('answers .mcp.json, and refuses every other name before the kernel is asked', async () => {
     // Arrange
     const calls: string[] = [];
@@ -157,11 +168,11 @@ describe('mcpFileOnly: a kernel root narrowed to the one .mcp.json', () => {
     const forged = `${REPO}/secret.json` as FencedPath;
 
     // Act / Assert
-    await expect(root.readText(forged)).rejects.toThrow(/reads only \.mcp\.json/u);
-    await expect(root.readBytes(forged)).rejects.toThrow(/reads only \.mcp\.json/u);
-    await expect(root.readTail(forged, 10)).rejects.toThrow(/reads only \.mcp\.json/u);
-    await expect(root.stat(forged)).rejects.toThrow(/reads only \.mcp\.json/u);
-    await expect(root.lstat(forged)).rejects.toThrow(/reads only \.mcp\.json/u);
+    await expect(root.readText(forged)).rejects.toThrow(/reads only \.mcp\.json and \.codex/u);
+    await expect(root.readBytes(forged)).rejects.toThrow(/reads only \.mcp\.json and \.codex/u);
+    await expect(root.readTail(forged, 10)).rejects.toThrow(/reads only \.mcp\.json and \.codex/u);
+    await expect(root.stat(forged)).rejects.toThrow(/reads only \.mcp\.json and \.codex/u);
+    await expect(root.lstat(forged)).rejects.toThrow(/reads only \.mcp\.json and \.codex/u);
     expect(calls).toEqual(['resolve:.mcp.json']);
   });
 
@@ -202,6 +213,9 @@ describe('projectRootMcpFile: which reads go to a known root', () => {
 
     // Act
     const hits = [`${REPO}/.mcp.json`, '/fy-home-worktrees/repo-feature/.mcp.json'].map(path => pick(path, known));
+    // Codex's own repository file is the second name a repository's top may be read for.
+    expect(pick(`${REPO}/.codex/config.toml`, known)?.base).toBe(REPO);
+    opened.pop();
     const misses = [
       `${REPO}/secret.json`,
       `${REPO}/sub/.mcp.json`,
@@ -322,7 +336,8 @@ describe('GAP (declared): the imports narrowing is MCP-adapter-enforced, not ker
       expect(rawPath.ok && (await raw.readText(rawPath.value))).toBe('{"fake":"not-for-mcp"}');
       // … MCP's adapter refuses the name, and a forged path to it, before the kernel is asked …
       expect(narrowedPath.ok).toBe(false);
-      if (rawPath.ok) await expect(narrowed.readText(rawPath.value)).rejects.toThrow(/reads only \.mcp\.json/u);
+      if (rawPath.ok)
+        await expect(narrowed.readText(rawPath.value)).rejects.toThrow(/reads only \.mcp\.json and \.codex/u);
       // … and still reads the one file it is for.
       expect(allowed.ok && (await narrowed.readText(allowed.value))).toBe(FILES['.mcp.json']);
     } finally {
@@ -361,8 +376,8 @@ describe('the narrowed root hands the one .mcp.json out as bytes and as a tail, 
       expect(new TextDecoder().decode(bytes)).toBe(FILES['.mcp.json']);
       expect(new TextDecoder().decode(tail.bytes)).toBe(FILES['.mcp.json']);
       expect(tail.size).toBe(FILES['.mcp.json'].length);
-      await expect(narrowed.readBytes(otherPath.value)).rejects.toThrow(/reads only \.mcp\.json/u);
-      await expect(narrowed.readTail(otherPath.value, 1024)).rejects.toThrow(/reads only \.mcp\.json/u);
+      await expect(narrowed.readBytes(otherPath.value)).rejects.toThrow(/reads only \.mcp\.json and \.codex/u);
+      await expect(narrowed.readTail(otherPath.value, 1024)).rejects.toThrow(/reads only \.mcp\.json and \.codex/u);
     } finally {
       await rm(disk, { recursive: true, force: true });
     }

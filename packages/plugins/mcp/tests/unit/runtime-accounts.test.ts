@@ -121,7 +121,7 @@ describe('MCP accounts and components, by runtime profile', () => {
     expect(inventory.problems).toEqual([]);
   });
 
-  test('R-0162 a ferret on runtime A sees ferretry, the component, A’s user server and a local server scoped to its project', async () => {
+  test('R-0162 a ferret on runtime A sees ferretry and the catalog: the component, and none of the harness’s own lists (user, local)', async () => {
     const { h } = await world();
     const response = await h.request('GET', '/v1/ferrets/on-a/mcp/servers', { as: as('filesystem.use') });
     expect(response.status).toBe(200);
@@ -130,11 +130,11 @@ describe('MCP accounts and components, by runtime profile', () => {
     expect(view(inventory)).toEqual([
       ['ferretry', 'ferretry', [A]],
       ['docs', 'component', [A]],
-      ['tool', 'user', [A]],
-      ['scratch', 'local', [A]],
     ]);
-    const local = inventory.servers.find(server => server.scope === 'local');
-    expect(local?.project?.root).toBe('/work/app');
+    expect(inventory.servers.find(server => server.name === 'docs')).toMatchObject({
+      origin: { layer: 'personal' },
+      enabled: true,
+    });
     expect(response.body).not.toContain('--secret-arg');
     expect(response.body).not.toContain('sk-not-a-real-value');
   });
@@ -187,7 +187,7 @@ describe('MCP accounts and components, by runtime profile', () => {
 
   test('a home is read only by the three document names, through its reader', async () => {
     const { h, asked } = await world();
-    await h.request('GET', '/v1/ferrets/on-a/mcp/servers', { as: as('filesystem.use') });
+    await h.request('GET', '/v1/mcp', { as: as('fleet.use') });
     expect(asked.length).toBeGreaterThan(0);
     expect(new Set(asked)).toEqual(new Set(['.claude.json']));
   });
@@ -239,6 +239,7 @@ async function launchSource(): Promise<LaunchPartSource> {
       identity: { binaries: { client: 'fy' } },
       config: { collection: () => new Map(Object.entries(ITEMS)) },
       clock: { nowMs: () => 0 },
+      state: { read: async () => ({ ok: true, value: undefined }), write: async () => undefined },
       roots: { root: () => ({ resolve: () => ({ ok: false }) }) },
     },
   } as never);

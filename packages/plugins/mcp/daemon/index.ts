@@ -17,7 +17,6 @@ import {
 import manifest from '../manifest.ts';
 import { CatalogMcpProjectFile } from './adapters/catalog-project-file.ts';
 import { ConfigMcpServers } from './adapters/config-servers.ts';
-import { harnessProjectApprovals } from './adapters/harness-approvals.ts';
 import { RootMcpHarnessDocuments } from './adapters/harness-documents.ts';
 import { FetchMcpOAuthHttp } from './adapters/oauth-http.ts';
 import { webCryptoMcpOAuth } from './adapters/oauth-crypto.ts';
@@ -26,7 +25,9 @@ import { StateMcpOAuthStateStore } from './adapters/oauth-state-store.ts';
 import { TransportMcpProbe } from './adapters/probe.ts';
 import { type FerretRoot, RootMcpProjectFiles } from './adapters/project-files.ts';
 import { McpProjectApproval } from './lib/inventory/approve.ts';
-import { PROJECT_MCP_FILE, projectRootMcpFile } from './adapters/project-root-files.ts';
+import { StateMcpCatalogStore } from './adapters/catalog-store.ts';
+import { McpCatalog } from './lib/catalog/service.ts';
+import { REPO_MCP_FILE_SUFFIXES, projectRootMcpFile } from './adapters/project-root-files.ts';
 import { McpCheckService, mcpCheckBaseEnvironment } from './lib/inventory/check.ts';
 import {
   KnownAndFerretFolders,
@@ -37,7 +38,7 @@ import {
 import { McpDocumentUnreadable, type McpInventoryAccount, McpInventoryService } from './lib/inventory/service.ts';
 import { CheckSpawnReach, ReachedProbe } from './lib/check-reach.ts';
 import { SignInReach } from './lib/reach.ts';
-import { combinedMcpOAuthServers, ProjectMcpLaunch, ProjectMcpOAuthServers } from './lib/inventory/project-sign-in.ts';
+import { combinedMcpOAuthServers, ProjectMcpOAuthServers } from './lib/inventory/project-sign-in.ts';
 import { PublishedHomeDocuments, type PublishedHomes } from './lib/inventory/home-documents.ts';
 import { parseHarnessDocument } from './lib/inventory/parse-document.ts';
 import { accountsOf, componentsOf, layeredMcp } from './lib/inventory/runtime-wiring.ts';
@@ -108,7 +109,7 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { ferrets, vault, sealed } = ctx.needs;
-    const { claudeCode, projects, runtimes } = ctx.uses;
+    const { projects, runtimes } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
 
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
@@ -156,14 +157,25 @@ export default implementDaemon(manifest, {
     // A known root's `.mcp.json` — and nothing else there — is read through the kernel's `imports` root scoped to that
     // folder (lead ruling (B)), so a ferret in a subfolder reads it with no ferret in the project root. Every other
     // document is read through the ferret folder that holds it, as before.
+    // The repositories of every registered project (and its repositories from elsewhere) are read-roots too: the merged
+    // catalog reads their MCP files, which a ferret in the project's folder is not in (`lib/catalog/repos.ts`).
+    const repoRoots = async (): Promise<readonly string[]> => {
+      const registered = (await projects.current()?.list()) ?? [];
+      return [
+        ...(await known()).map(folder => folder.root),
+        ...registered.flatMap(project => [
+          ...(project.repos ?? []).map(repo =>
+            repo.path === '.' ? project.path : `${project.path.replace(/\/+$/u, '')}/${repo.path}`,
+          ),
+          ...(project.extraRepos ?? []).map(repo => repo.path),
+        ]),
+      ];
+    };
     const projectFile = projectRootMcpFile((root, within) => kernel.roots.root('imports', { subfolder: root, within }));
     // A runtime home Runtimes published is read through its bounded reader, by exact document name; the rest as before.
     const rootDocuments = new RootMcpHarnessDocuments(async path => {
-      if (path.endsWith(`/${PROJECT_MCP_FILE}`)) {
-        const held = projectFile(
-          path,
-          (await known()).map(folder => folder.root),
-        );
+      if (REPO_MCP_FILE_SUFFIXES.some(suffix => path.endsWith(suffix))) {
+        const held = projectFile(path, await repoRoots());
         if (held !== undefined) return held;
       }
       return workRootFor(path);
@@ -196,7 +208,39 @@ export default implementDaemon(manifest, {
     // ── every launch: renew the sign-ins it uses, then name them (today's launch environment, `modules/mcp.ts`) ──
     const accounts = async (): Promise<readonly McpInventoryAccount[]> =>
       accountsOf((await runtimes.current()?.homes()) ?? []);
+    // ── the merged catalog: every repository of the ferret's project, merged with this machine's servers ──────────────
+    const catalog = new McpCatalog({
+      folders,
+      project: async root =>
+        (await projects.current()?.list())?.find(
+          project => project.path.replace(/\/+$/u, '') === root.replace(/\/+$/u, ''),
+        ),
+      documents,
+      store: new StateMcpCatalogStore(kernel.state),
+      items,
+      layered: async runtime => await layeredMcp(runtimes.current(), runtime),
+      ferrets: {
+        get: async id => {
+          const ferret = await ferrets.get(id as FerretId);
+          return ferret === undefined
+            ? undefined
+            : {
+                id: ferret.id,
+                harness: ferret.harness,
+                folder: ferret.folder,
+                ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
+              };
+        },
+      },
+    });
     const launch = new McpLaunchParts({
+      catalog: {
+        live: async subject => {
+          // The ferret folders are the read roots, so they are read fresh before the launch's own folder is.
+          await refreshOwners();
+          return await catalog.live(subject);
+        },
+      },
       items,
       held,
       renewal: oauth,
@@ -205,32 +249,11 @@ export default implementDaemon(manifest, {
       mcpAcp: harness => ferrets.harnessFacts(harness)?.mcp.acp === true,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       client: kernel.identity.binaries.client,
-      project: async (spec, options) => {
-        // The ferret folders are the read roots, so they are read fresh before the launch's own folder is.
-        await refreshOwners();
-        // The launch is its runtime's account when Runtimes published one (its home, as a v4 launch read it); else its
-        // own, from the runtime, harness and home the spec carries. Whether the runtime declined a server is its
-        // harness's answer, never a read of its home here (GAP above).
-        const agent = spec.runtime ?? spec.ferret;
-        const own = (await accounts()).find(account => account.runtime === spec.runtime);
-        return await new ProjectMcpLaunch({
-          accounts: async () =>
-            own !== undefined
-              ? [own]
-              : isRecordedHarnessKey(spec.harness)
-                ? [{ runtime: agent, wrapper: agent, harness: spec.harness, home: spec.home ?? '' }]
-                : [],
-          folders,
-          documents,
-          approvals: harnessProjectApprovals({ 'claude-code': () => claudeCode.current() }, spec.harness, spec.ferret),
-          secrets: { held },
-          renewal: oauth,
-        }).share(agent, spec.folder, options);
-      },
     });
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
     const inventory = new McpInventoryService({
+      catalog: { servers: async (ferret, harness) => await catalog.servers(ferret, harness) },
       accounts,
       components: async () => await componentsOf(items(), runtimes.current()),
       folders,
@@ -325,10 +348,10 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.nowMs(),
     });
 
-    // ── approving one project server (the write is Claude Code's own: its settings file) ──────────────────────────────
+    // ── approving one repository server (kept in this plugin's own catalog.json; no harness file is written) ──────────
     const approval = new McpProjectApproval({
       inventory,
-      claude: () => claudeCode.current(),
+      trust: catalog,
       redact: maskedText(kernel.redaction),
     });
 
@@ -482,6 +505,7 @@ export default implementDaemon(manifest, {
           check: (id, ferret) => check.check(id, ferret),
           approvePreview: (ferret, id) => approval.preview(ferret, id),
           approve: (ferret, id, digest) => approval.approve(ferret, id, digest),
+          switchRow: (ferret, request) => catalog.switch(ferret, request.id, request.scope, request.on),
         }),
         ...oauthRoutes({
           connections: () => oauth.connections(),

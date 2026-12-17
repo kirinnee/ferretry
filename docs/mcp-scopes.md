@@ -5,6 +5,41 @@ places, how Ferretry lists what a ferret actually sees, how it **checks** a serv
 **project's** `.mcp.json` server is signed in to. Signing in itself is [mcp-oauth.md](mcp-oauth.md);
 read its threat model — everything it says about a token in the agent's environment holds here too.
 
+## The merged catalog (what a ferret gets)
+
+Design: ferretry-registry.pages.dev (MCP, Use). **One merged list of servers is written for the ferret in ITS harness's own
+format, and the harness's own lists are switched off.** A Claude `.mcp.json` server in a repository reaches a Codex ferret as
+`[mcp_servers.*]`, and a Codex `.codex/config.toml` server reaches a Claude ferret as a `.mcp.json` entry. The sections below
+describe what each harness reads _natively_ (what the machine list shows and what the owner may find in a home); a ferret only
+runs the catalog.
+
+**Three layers**, shown on every row as its origin: `global` (a `config/mcp/<name>.yaml` item marked `everywhere`),
+`personal` (an item a runtime's profile carries) and `repo: <name>` (a server declared in `.mcp.json` or
+`.codex/config.toml` of ANY repository of the ferret's project: the project's folder, its repositories and its repositories
+from elsewhere; a ferret outside a project reads its own folder). Repository files are read, never edited
+(`daemon/lib/catalog/`).
+
+- **Trust.** A repository server runs only once a person approved it (one tap, `mcp/servers/approve`), for every harness. The
+  approval is kept with the SHA-256 of the whole definition (`state/mcp/catalog.json`), so an entry that reads differently
+  later asks again. An entry that names a `${secret:NAME}` is refused (a repository may not reach into the Vault).
+- **Same name: repo > personal > global** (recommended pick, the Registry lead's proposal — not yet ruled by the owner). The
+  loser stays listed, with the reason ("hidden by repo: infra"). Two repositories of one project that name different servers
+  the same keep both, prefixed by the repository (`infra-grafana`, `app-grafana`).
+- **Same server** (same address, or same command and arguments) is one entry whatever it is called; the narrowest layer wins and
+  the rest read "same server as repo: infra".
+- **On/off**, per project and per ferret (`POST /v1/ferrets/:id/mcp/servers/switch`, kept in `catalog.json`): the ferret's own
+  switch outranks its project's; nobody set one means on. An entry that is off, or a repository server not yet approved,
+  hides nothing.
+- **Sign-in** of a repository server that is reached at an address works as before (the project's subject; renewed on use), and
+  is written in each harness's own way (`signedInConfig`).
+
+**The harness's own lists, off:**
+
+| Harness     | How                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude Code | `--strict-mcp-config`: only the `--mcp-config` file (the catalog).                                                                                                                                                                                                                                                                                                                                     |
+| Codex       | No flag turns a repository's `.codex/config.toml` off (`untrusted` makes it stop on a "Folder access" screen). Each server of it the catalog does not carry under its own name is written into the ferret's home as a server with `enabled = false`, which wins over the project layer. **GAP:** a machine server with the same name as a repository Codex server that is not approved merges with it. |
+
 ## Where a ferret's servers come from
 
 "The home" is the **runtime's** config directory under the fleet (`<FY_HOME>/fleet/homes/<id>`, the

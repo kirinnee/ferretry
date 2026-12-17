@@ -1,7 +1,8 @@
 /**
- * The ONE file MCP may read at a registered project root or a live managed worktree that no ferret works in: its
- * `.mcp.json` (lead ruling (B)). Read-only, that name only, no listing, through the kernel's `imports` root scoped to
- * that folder — never the file system directly.
+ * The TWO files MCP may read at the top of a repository (a registered project, a repository of one, or a live managed
+ * worktree) that no ferret works in: Claude's `.mcp.json` and Codex's `.codex/config.toml` (lead ruling (B), widened by
+ * REG-W1 for the merged catalog's repo layer). Read-only, those two names only, no listing, through the kernel's `imports`
+ * root scoped to that folder — never the file system directly.
  *
  * What the kernel's scoped root refuses, every call: `..`, a path that resolves out of the project root
  * (`link_escape`), anything inside the fence (the live home, every `-before-` folder), a device or other special file,
@@ -33,17 +34,22 @@ import { err, type Result } from '@ferretry/std';
 import { McpDocumentUnreadable } from '../lib/inventory/service.ts';
 import type { FerretRoot } from './project-files.ts';
 
-/** The only name read at a project root. */
-export const PROJECT_MCP_FILE = '.mcp.json';
+/** The only names read at a repository's top. */
+const REPO_MCP_FILE_NAMES = ['.mcp.json', '.codex/config.toml'] as const;
+const FILES_SAID = REPO_MCP_FILE_NAMES.join(' and ');
+
+/** What a path to one of them ends with. */
+export const REPO_MCP_FILE_SUFFIXES: readonly string[] = REPO_MCP_FILE_NAMES.map(name => `/${name}`);
 
 const withoutTrailingSlash = (path: string): string => path.replace(/(?<=.)\/+$/u, '');
 
-/** The project-root `.mcp.json` path for a folder, as MCP names it everywhere (`<root>/.mcp.json`). */
-const projectMcpFilePath = (root: string): string => `${root.replace(/\/+$/u, '')}/${PROJECT_MCP_FILE}`;
+/** The paths of a folder's two MCP files, as MCP names them everywhere (`<root>/.mcp.json`). */
+const repoMcpFilePaths = (root: string): readonly string[] =>
+  REPO_MCP_FILE_NAMES.map(name => `${root.replace(/\/+$/u, '')}/${name}`);
 
 class McpFileOnlyRefusal extends Error {
   constructor(what: string) {
-    super(`MCP reads only ${PROJECT_MCP_FILE} at a project root; it does not ${what}.`);
+    super(`MCP reads only ${FILES_SAID} at a repository's top; it does not ${what}.`);
     this.name = 'McpFileOnlyRefusal';
   }
 }
@@ -63,7 +69,7 @@ const throughLinkRule = async <T>(path: FencedPath, call: () => Promise<T>): Pro
   } catch (error) {
     if (!isLinkRefusal(error)) throw error;
     throw new McpDocumentUnreadable(
-      `${path} is a link, or sits under one, that leaves the project; Ferretry reads a project's ${PROJECT_MCP_FILE} only as a file inside it.`,
+      `${path} is a link, or sits under one, that leaves the project; Ferretry reads a project's ${FILES_SAID} only as a file inside it.`,
     );
   }
 };
@@ -75,16 +81,14 @@ const throughLinkRule = async <T>(path: FencedPath, call: () => Promise<T>): Pro
  * no earlier check here for a folder swap to slip past.
  */
 export function mcpFileOnly(handle: RootHandle): RootHandle {
-  let allowed: FencedPath | undefined;
+  const allowed = new Set<FencedPath>();
   /** The leaf as it is (`undefined` when there is none), once the path and the leaf have both checked. */
   const checked = async (path: FencedPath) => {
-    if (allowed === undefined || path !== allowed) throw new McpFileOnlyRefusal('read any other file');
+    if (!allowed.has(path)) throw new McpFileOnlyRefusal('read any other file');
     const leaf = await throughLinkRule(path, () => handle.lstat(path));
     if (leaf === undefined) return undefined;
     if (leaf.kind === 'symlink')
-      throw new McpDocumentUnreadable(
-        `${path} is a link; Ferretry reads a project's ${PROJECT_MCP_FILE} only as a file.`,
-      );
+      throw new McpDocumentUnreadable(`${path} is a link; Ferretry reads a project's ${FILES_SAID} only as a file.`);
     if (leaf.kind !== 'file') throw new McpDocumentUnreadable(`${path} is not a regular file.`);
     return leaf;
   };
@@ -96,9 +100,9 @@ export function mcpFileOnly(handle: RootHandle): RootHandle {
     name: handle.name,
     internal: handle.internal,
     resolve: (relative: string): Result<FencedPath, FolderRefusal> => {
-      if (relative !== PROJECT_MCP_FILE) return err('outside');
-      const resolved = handle.resolve(PROJECT_MCP_FILE);
-      if (resolved.ok) allowed = resolved.value;
+      if (!(REPO_MCP_FILE_NAMES as readonly string[]).includes(relative)) return err('outside');
+      const resolved = handle.resolve(relative);
+      if (resolved.ok) allowed.add(resolved.value);
       return resolved;
     },
     stat: async path =>
@@ -152,7 +156,7 @@ export const projectRootMcpFile =
   (path: string, knownRoots: readonly string[]): FerretRoot | undefined => {
     for (const known of knownRoots) {
       const root = withoutTrailingSlash(known);
-      if (!root.startsWith('/') || root === '/' || projectMcpFilePath(root) !== path) continue;
+      if (!root.startsWith('/') || root === '/' || !repoMcpFilePaths(root).includes(path)) continue;
       return { root: mcpFileOnly(open(root, root)), base: root };
     }
     return undefined;
