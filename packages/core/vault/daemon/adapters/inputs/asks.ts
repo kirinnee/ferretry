@@ -5,7 +5,10 @@ import {
   type RaiseInput,
   RaiseKeySchema,
   RequestIdSchema,
+  SweepLine,
+  closeRequest,
   oneOffKey,
+  openRequests,
 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { InputAgendaPort, InputAgentNotifier, InputCard, InputCardResult } from '../../lib/inputs/ports.ts';
@@ -75,10 +78,15 @@ export async function openInputCard(asks: Pick<AsksApiV2, 'find'>, requestId: st
  * and the "Part of" link to the closest open agenda (an Agenda feature).
  */
 export class InputAsksAdapter implements InputAgendaPort {
+  /** Drawn when the adapter is built, before it raises anything: what a restart sweep may close is only what existed then. */
+  readonly #line: SweepLine;
+
   constructor(
     private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find' | 'oneOff'>,
     private readonly records: InputPromptSource,
-  ) {}
+  ) {
+    this.#line = new SweepLine(asks);
+  }
 
   async raise(sessionId: string, card: InputCard): Promise<InputCardResult> {
     const generation = card.generation ?? 0;
@@ -132,6 +140,21 @@ export class InputAsksAdapter implements InputAgendaPort {
     await this.asks.close(ask, { reason: 'withdrawn' }, { requestId: `vault.close:${ask}` }).catch(() => undefined);
     // The request's own agenda ends with it (its topic is then pruned like any other).
     if (this.asks.oneOff !== undefined && raiseKey !== undefined) await this.#closeOneOff(ask, raiseKey);
+  }
+
+  /**
+   * Every request still open under `vault.input:` (its card, or the agenda made for it, whichever is left) that no pending request
+   * waits on is closed: one that expired or ended while the daemon was down, or whose close a crash stopped between its two halves.
+   * A request raised since this adapter was built is never one of them.
+   */
+  async sweep(live: (id: AgendaId) => boolean): Promise<void> {
+    try {
+      for (const open of await openRequests(this.asks, INPUT_KEY_PREFIX, ['input'], await this.#line.cutoff()))
+        if (!live(open.id as string as AgendaId))
+          await closeRequest(this.asks, open.key, { reason: 'withdrawn' }, `vault.sweep:${open.id}`);
+    } catch {
+      // A sweep that cannot read Asks leaves the requests for the next restart; the owner's cards are never put at risk by it.
+    }
   }
 
   async #closeOneOff(ask: AskId, raiseKey: string): Promise<void> {

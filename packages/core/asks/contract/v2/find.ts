@@ -179,7 +179,16 @@ export interface AskVersion {
  */
 export const queryHash = (query: AskFindParsed): string =>
   sha256Hex(
-    JSON.stringify([query.type, query.state, query.in, query.key, query.search, query.sort, query.limit]),
+    JSON.stringify([
+      query.type,
+      query.state,
+      query.in,
+      query.key,
+      query.keyPrefix,
+      query.search,
+      query.sort,
+      query.limit,
+    ]),
   ).slice(0, 16);
 
 /** The keyset a cursor holds: the last row's sort value and id, bound to the query hash (F3). */

@@ -112,14 +112,14 @@ function existingAction(row: AskDb): AgendaAction {
 }
 
 /** The old ask as an agenda: itself its own topic, one round, its words as the premise. */
-export function existingAgenda(row: AskDb): AgendaRead {
+export function existingAgenda(row: AskDb, now: string): AgendaRead {
   const id: AskId = idText(row.id);
   const round: AgendaRound = { action: existingAction(row), after: AFTER };
   return {
     id,
     etag: etagOf(id, row.version),
     state: row.state,
-    waiting: row.waiting,
+    waiting: waitingOf(row, now),
     ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
     topic: id,
     agenda: {

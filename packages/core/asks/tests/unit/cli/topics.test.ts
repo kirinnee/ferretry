@@ -209,7 +209,14 @@ describe('fy topic agenda', () => {
       { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'open', action: 'got-it' }], next: 'A9' } },
     );
     await open.verb('topic agenda ls', [], { topic: 'A1' });
-    expect(open.out[0]).toContain('more: --state closed --before A9');
+    // a walk with no state goes on with no state: a state added here would skip every agenda that is not in it
+    expect(open.out[0]).toBe('A9  [open, got-it]  Old\nmore: --before A9');
+    const named = run(
+      {},
+      { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'open', action: 'got-it' }], next: 'A9' } },
+    );
+    await named.verb('topic agenda ls', [], { topic: 'A1', state: 'open' });
+    expect(named.out[0]).toContain('more: --state open --before A9');
   });
 
   test('a later reply takes a time or none: with none the daemon sets it and the answer says when it is back', async () => {

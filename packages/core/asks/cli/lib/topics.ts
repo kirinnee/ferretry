@@ -109,7 +109,9 @@ export class TopicsController {
         ? 'no agendas'
         : [
             ...rows,
-            ...(read.next === undefined ? [] : [`more: --state ${state ?? 'closed'} --before ${read.next}`]),
+            ...(read.next === undefined
+              ? []
+              : [`more: ${state === undefined ? '' : `--state ${state} `}--before ${read.next}`]),
           ].join('\n'),
     );
   }

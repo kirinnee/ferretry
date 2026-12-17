@@ -1273,6 +1273,42 @@ describe('TaskPlanService: a sign-in plan is a one-off request (E7a)', () => {
     should(await one(kept.id)).be.undefined();
   });
 
+  it('should leave a plan proposed while the restart is still listing, and close only the plan of the daemon that stopped', async () => {
+    const store = new StubAsksV2Store();
+    const asks = withOneOff(store.view('accounts'));
+    const w = world();
+    await w.rules.load();
+    const before = new TaskPlanService({ ...w.ports, agenda: new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)) });
+    const gone = await before.propose(SESSION, { lines: [WORK_LINE] });
+
+    // the daemon restarts: its listing of what is open is held up while a ferret proposes a plan
+    let release = (): void => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const slow = {
+      ...asks,
+      raise: asks.raise.bind(asks),
+      show: asks.show.bind(asks),
+      close: asks.close.bind(asks),
+      oneOff: asks.oneOff as NonNullable<AsksApiV2['oneOff']>,
+      find: async (query: Parameters<AsksApiV2['find']>[0]) => {
+        if (query.keyPrefix !== undefined) await held;
+        return await asks.find(query);
+      },
+    };
+    const after = new TaskPlanService({ ...w.ports, agenda: new TaskPlanAsksAdapter(new SignInApprovalAsks(slow)) });
+    const restoring = after.restore();
+    const live = await after.propose(SESSION, { lines: [SITE_LINE] });
+    release();
+    await restoring;
+
+    should(await open(asks, planKey(live.id))).not.be.undefined();
+    should(await open(asks, oneOffKey(planKey(live.id)))).not.be.undefined();
+    should(await open(asks, planKey(gone.id))).be.undefined();
+    should(await open(asks, oneOffKey(planKey(gone.id)))).be.undefined();
+  });
+
   it('should find a plan request by its request when its ask is already closed, and swallow what cannot be closed', async () => {
     const store = new StubAsksV2Store();
     const asks = withOneOff(store.view('accounts'));

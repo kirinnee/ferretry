@@ -24,6 +24,7 @@ import {
   RequestMetaSchema,
   oneOffHash,
   oneOffKey,
+  oneOffTopicKey,
   type TopicActivitySource,
   type WatchActivitySource,
   type TopicBody,
@@ -158,6 +159,7 @@ export class TopicsService {
     caller: string,
     input: TopicCreate,
     meta: RequestMeta,
+    raiseKey?: string,
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
     const parsed = TopicCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -174,7 +176,7 @@ export class TopicsService {
       urgency: parsed.urgency,
     };
     this.#fits(write);
-    return await this.#created(by, requestId, digestOf('topic.create', parsed), write, who);
+    return await this.#created(by, requestId, digestOf('topic.create', parsed), write, who, { raiseKey });
   }
 
   /** Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser. */
@@ -214,7 +216,9 @@ export class TopicsService {
    * A one-off request's OWN small topic and its agenda, made once per `key` (a code, a sign-in, a full disk: D19): the same two ids
    * come back however often it is raised, even after a crash between the two writes. The agenda carries the raise key
    * {@link oneOffKey}, so its producer finds it again (`find({ key })`) to close it when the request ends; the request itself stays
-   * with the producer.
+   * with the producer. The topic is made under a key of its own too ({@link oneOffTopicKey}), so a create that stopped after the topic
+   * is finished by the next call for the same key: the topic found, its words written whole again when the retry words it differently
+   * (never a second topic), and the agenda made on it.
    */
   async oneOff(caller: string, input: OneOffInput, meta: { readonly by?: string } = {}): Promise<OneOffRef> {
     const parsed = OneOffSchema.parse(input);
@@ -227,14 +231,7 @@ export class TopicsService {
       return { topic: idText(found.topic_id as number), agenda: idText(known.id) };
     }
     const by = meta.by === undefined ? {} : { by: meta.by };
-    const topic = await this.createTopic(
-      caller,
-      {
-        topic: { title: parsed.title, premise: parsed.premise, context: parsed.context, tabs: [] },
-        urgency: parsed.urgency,
-      },
-      { requestId: `oneoff:${hash}:topic`, ...by },
-    );
+    const topic = await this.#oneOffTopic(caller, parsed, hash, by);
     const agenda = await this.createAgenda(
       caller,
       {
@@ -253,6 +250,36 @@ export class TopicsService {
       key,
     );
     return { topic: topic.id, agenda: agenda.id };
+  }
+
+  /** The one-off's own topic: made once per key; one a stopped create left alone is found, and takes the retry's words (whole write). */
+  async #oneOffTopic(
+    caller: string,
+    parsed: ReturnType<typeof OneOffSchema.parse>,
+    hash: string,
+    by: { readonly by?: string },
+  ): Promise<{ readonly id: AskId }> {
+    const words = { title: parsed.title, premise: parsed.premise, context: parsed.context };
+    const key = oneOffTopicKey(parsed.key);
+    const left = await this.deps.store.keyed(caller, key);
+    if (left === undefined)
+      return await this.createTopic(
+        caller,
+        { topic: { ...words, tabs: [] }, urgency: parsed.urgency },
+        { requestId: `oneoff:${hash}:topic`, ...by },
+        key,
+      );
+    const id = idText(left.id);
+    if (left.title !== words.title || left.why !== words.premise || (left.context ?? '') !== words.context) {
+      const stored = JSON.parse((await this.#object(left.id)).body_json) as { tabs: TopicBody['tabs'] };
+      await this.replaceTopic(
+        caller,
+        id,
+        { etag: etagOf(id, left.version), topic: { ...words, tabs: stored.tabs } },
+        { requestId: `oneoff:${hash}:topic:v${left.version}`, ...by },
+      );
+    }
+    return { id };
   }
 
   async replaceTopic(
@@ -442,7 +469,8 @@ export class TopicsService {
     const snapshot = await this.#snapshot(numberOf(ref));
     if (snapshot === undefined) return undefined;
     const { row } = snapshot;
-    if (row.kind !== 'agenda') return options.existing && row.kind !== 'topic' ? existingAgenda(row) : undefined;
+    if (row.kind !== 'agenda')
+      return options.existing && row.kind !== 'topic' ? existingAgenda(row, this.deps.clock.now()) : undefined;
     const object = snapshot.object as ObjectDb;
     const stored = JSON.parse(object.body_json) as StoredAgenda;
     // The owner's reply is stamped on the round it answered, and stays there once the agenda is archived: only a real answer is a
@@ -496,13 +524,17 @@ export class TopicsService {
     page: { readonly limit?: number; readonly before?: number } = {},
   ): Promise<{ readonly agendas: readonly AgendaSummary[]; readonly next?: AskId }> {
     const limit = Math.min(page.limit ?? AGENDAS_LISTED, AGENDAS_LISTED);
-    const withOwn = page.before === undefined && state !== 'closed';
+    const withOwn = page.before === undefined;
     // The page and (for the first page of an old item) the item itself are one read: one moment.
     const [rows, ownRows] = await this.deps.store.together([
       planAgendasOf(topic, state, limit + 1, page.before),
       ...(withOwn ? [planAskRow(topic)] : []),
     ]);
-    return this.#page(rows as readonly SummaryRow[], limit, (ownRows?.[0] as AskDb | undefined) ?? undefined);
+    const own = (ownRows?.[0] as AskDb | undefined) ?? undefined;
+    // An old item's own ask is a row of this list only when its state is the one asked for (`closed` is every state but open).
+    const asked =
+      own !== undefined && (state === undefined || (state === 'closed' ? own.state !== 'open' : own.state === state));
+    return this.#page(rows as readonly SummaryRow[], limit, asked ? own : undefined);
   }
 
   /** One page of summaries from its rows (one more than `limit` says there is a next); an old item's own pending ask leads the open ones. */
@@ -526,7 +558,7 @@ export class TopicsService {
         at: row.raised_at,
       }),
     );
-    const own = old !== undefined && isExisting(old) && old.state === 'open' ? [existingSummary(old, now)] : [];
+    const own = old !== undefined && isExisting(old) ? [existingSummary(old, now)] : [];
     const last = agendas.at(-1);
     return { agendas: [...own, ...agendas], ...(rows.length > limit && last !== undefined ? { next: last.id } : {}) };
   }
@@ -551,7 +583,7 @@ export class TopicsService {
     row: AskDb,
     read: readonly (readonly unknown[])[],
   ): { readonly agendas: readonly AgendaSummary[]; readonly moreClosed?: AskId } {
-    const open = this.#page(read[0] as readonly SummaryRow[], AGENDAS_LISTED, row);
+    const open = this.#page(read[0] as readonly SummaryRow[], AGENDAS_LISTED, row.state === 'open' ? row : undefined);
     const closed = this.#page(read[1] as readonly SummaryRow[], CLOSED_LISTED, undefined);
     return {
       agendas: [...open.agendas, ...closed.agendas],

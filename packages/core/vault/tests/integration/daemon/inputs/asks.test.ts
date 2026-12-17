@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import {
   InputAgentNotifierAdapter,
   InputAsksAdapter,
@@ -228,6 +228,52 @@ describe('InputAsksAdapter: the request’s own small topic and agenda (D19)', (
       'Ended',
     );
     expect(unknown.closed).toEqual(['A5']);
+  });
+});
+
+describe('InputAsksAdapter.sweep: a restart closes the requests that ended while the daemon was down', () => {
+  const states = async (asks: AsksApiV2, ids: readonly string[]) =>
+    await Promise.all(ids.map(async id => (await asks.show(id as never))?.state));
+  const raised = async () => {
+    const store = new StubAsksV2Store();
+    const asks = withOneOff(store.view('vault'));
+    const first = new InputAsksAdapter(asks, { promptOf: async () => undefined });
+    // A1/A2: a request that expired while the daemon was down; A3/A4: one still pending; A5/A6: a card whose ask was closed
+    await first.raise('f1', card('gone'));
+    await first.raise('f1', card('waiting'));
+    await first.raise('f1', card('half'));
+    await asks.close('A5' as never, { reason: 'dismissed' }, { requestId: 'half-ask' });
+    return { store, asks };
+  };
+
+  it('closes the card and the agenda of a request nothing waits on, and finishes a close that stopped half way', async () => {
+    const { asks } = await raised();
+    // the daemon restarts: its adapter is built over what is on the machine
+    const restarted = new InputAsksAdapter(asks, { promptOf: async () => undefined });
+    await restarted.sweep(id => id === 'A3');
+    // A1 and A2 (ended while down) and A6 (the agenda whose ask a crash closed first) are closed; the pending request's two stay open
+    expect(await states(asks, ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'])).toEqual([
+      'dismissed',
+      'dismissed',
+      'open',
+      'open',
+      'dismissed',
+      'dismissed',
+    ]);
+  });
+
+  it('leaves a request raised since the adapter was built, and one the sweep cannot read', async () => {
+    const store = new StubAsksV2Store();
+    const asks = withOneOff(store.view('vault'));
+    const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });
+    await adapter.raise('f1', card('fresh'));
+    await adapter.sweep(() => false);
+    expect(await states(asks, ['A1', 'A2'])).toEqual(['open', 'open']);
+    const broken = new InputAsksAdapter({ ...asks, find: () => Promise.reject(new Error('down')) } as never, {
+      promptOf: async () => undefined,
+    });
+    await broken.sweep(() => false);
+    expect(await states(asks, ['A1', 'A2'])).toEqual(['open', 'open']);
   });
 });
 

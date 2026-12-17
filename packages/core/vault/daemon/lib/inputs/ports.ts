@@ -230,6 +230,12 @@ export interface InputAgendaPort {
    * restart reads it). A daemon edit, so the card buzzes as any raise does once it is the owner's to answer. Total.
    */
   note?(sessionId: string, id: AgendaId, card: Pick<InputCard, 'prompt' | 'chain'>, line: string): Promise<void>;
+  /**
+   * After a restart's replay: ends every request this port still has open (the card, and the small topic's agenda made for it) whose
+   * card `live` does not name, whether it ended while the daemon was down, expired, or lost one half to a crash. `live` says whether a
+   * card is the one a pending request is waiting on. Requests raised since the port was built are left alone. Total.
+   */
+  sweep?(live: (id: AgendaId) => boolean): Promise<void>;
 }
 
 /** Tells the raising agent its request ended, in plain words with no value. Total: never rejects. */

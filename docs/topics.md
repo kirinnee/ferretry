@@ -133,23 +133,28 @@ No row is rewritten. A topic operation on an existing item works under its exist
 
 A GitHub code, a sign-in, a full disk each get their OWN small topic and one agenda, pruned like any other (there is no standing machine
 topic): `AsksApiV2.oneOff({key, title, premise, context, after, urgency})` makes both once per `key` and answers the same two ids on a
-repeat, even after a crash between the two writes. The `key` is the PRODUCER's durable key for its thing (at most 185 characters). The agenda
+repeat, even after a crash between the two writes: the topic is made under its own key `oneoft:<key>` (`oneOffTopicKey`, which does not start
+with `oneoff:`), so a retry after a crash finds the topic a stopped create left alone, writes the retry's words onto it whole when it words
+the request differently (never a second topic, never a refusal), and makes the agenda on it. The `key` is the PRODUCER's durable key for its thing (at most 185 characters). The agenda
 carries the raise key `oneoff:<key>` (`oneOffKey`), which spells the key out; its request ids are made from a hash of the key, so a key with
 a slash, or a long one, fits every limit. The producer closes the agenda when its thing ends, and **finds its own again by the start of the key**
-(`find({keyPrefix})`, per raiser, like `key`): `openRequests(asks, prefix, kinds)` lists the requests still open, whether their ask or
+(`find({keyPrefix})`, per raiser, like `key`): `openRequests(asks, prefix, kinds, cutoff?)` lists the requests still open, whether their ask or
 only their agenda is left, and `closeRequest(asks, key, close, requestId)` ends the ask and the agenda by their keys, each only when open.
 So a restart reconciles by KEY, never through the notice: a notice the owner dismissed, or an agenda closed first, leaves a half that is
-still found and closed (either interrupted close order finishes on the next call). The request itself stays with its owner (a Vault input
+still found and closed (either interrupted close order finishes on the next call). A restart sweep closes only requests that EXISTED BEFORE
+it began: a producer draws a **line** when it is built (`SweepLine`, the highest ask number on the machine, over every state), before it can
+raise anything, and `openRequests` leaves out every request with a half numbered above it. A request raised while the restart is still
+listing is the live one and is never closed. The request itself stays with its owner (a Vault input
 is typed on its own form; a phone approval ends on the phone); the agenda is only the owner's "this is waiting" on the topic list.
 
 Every producer of a one-off request, its key and how it ends:
 
-| Producer                        | Key                                    | Closed by                                                               | After a restart                                                                                  |
-| ------------------------------- | -------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Vault input request             | `vault.input:<request>:<n>`            | the input adapter's `close` (the request ending)                        | the request is raised again under the same key; none is closed by a sweep (declared gap)         |
-| Accounts phone approval         | `accounts.phone-approval:<id>`         | `PhoneApprovalAsksAdapter.close` (answered, expired, withdrawn)         | `accounts.phone-approvals-restore` closes every one still open (no approval outlives a restart)  |
-| Accounts sign-in plan           | `accounts.task-plan:<id>`              | `TaskPlanAsksAdapter.close` (answered, revoked, expired, session ended) | `accounts.task-plans-restore` closes every one still open (plans live in memory)                 |
-| Logins "needs signing in again" | `logins.login-ended:<login>:<sign-in>` | the notice pass, when that sign-in is no longer the login's ended one   | every pass sweeps the open requests by `logins.login-ended:`; a login not read keeps its request |
+| Producer                        | Key                                    | Closed by                                                               | After a restart                                                                                                                             |
+| ------------------------------- | -------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vault input request             | `vault.input:<request>:<n>`            | the input adapter's `close` (the request ending)                        | the inputs restore, after its replay, closes every one no pending request waits on (expired or ended while down, or a half left by a crash) |
+| Accounts phone approval         | `accounts.phone-approval:<id>`         | `PhoneApprovalAsksAdapter.close` (answered, expired, withdrawn)         | `accounts.phone-approvals-restore` closes every one still open (no approval outlives a restart)                                             |
+| Accounts sign-in plan           | `accounts.task-plan:<id>`              | `TaskPlanAsksAdapter.close` (answered, revoked, expired, session ended) | `accounts.task-plans-restore` closes every one still open (plans live in memory)                                                            |
+| Logins "needs signing in again" | `logins.login-ended:<login>:<sign-in>` | the notice pass, when that sign-in is no longer the login's ended one   | every pass sweeps the open requests by `logins.login-ended:`; a login not read keeps its request                                            |
 
 Not one-off requests, so plain asks (no topic): Accounts rule suggestions, recipe proposals, identity re-link questions and the 2FA seed
 stage (standing proposals and decisions of the owner's, each with its own lifecycle), Logins reminders, the Warden's escalations and the
@@ -164,6 +169,10 @@ cannot be made never fails the ask.
 ## Declared gaps
 
 - No UI (E16, E21), no search (E22), no writing prompt (E19).
+- A login deleted from config keeps its open "needs signing in again" notice and its agenda (a login not read keeps its request), so that
+  topic is not pruned.
+- A walk of `GET /v1/agendas` goes on with the filter it began with: the CLI prints `--before <id>` alone for an unfiltered walk and
+  `--state <state> --before <id>` for a filtered one. An old item's own ask is a row of the list only under the state it is in.
 - A topic rewritten while an old agenda of it is closed does not restart the topic's retention age (it is keyed to the last agenda close).
 - A topic has no lead when the owner wrote it: no ferret can post an agenda on it until a lead is assigned (the Work model's lead is not set by E7a).
 - A topic or agenda read is ONE worker transaction: the row, the document and (a topic) the pages of its agendas, so a read is never a row

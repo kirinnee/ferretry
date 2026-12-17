@@ -268,6 +268,13 @@ const ONE_OFF_KEY_PREFIX = 'oneoff:';
 /** The raise key an agenda of a one-off request is found by (`find` with `key`, by the producer that raised it). */
 export const oneOffKey = (key: string): string => `${ONE_OFF_KEY_PREFIX}${key}`;
 
+/**
+ * The raise key the TOPIC of a one-off request is made under. It spells the producer's key out like {@link oneOffKey} but does not start
+ * with `oneoff:`, so a producer's sweep (which reads the agendas by that start) never meets a topic. A create that stopped after the
+ * topic finds it again by this key.
+ */
+export const oneOffTopicKey = (key: string): string => `oneoft:${key}`;
+
 /** The producer's own key an agenda's raise key was made from, or `undefined` when that raise key is not a one-off's. */
 export const oneOffProducerKey = (raiseKey: string | undefined): string | undefined =>
   raiseKey?.startsWith(ONE_OFF_KEY_PREFIX) === true ? raiseKey.slice(ONE_OFF_KEY_PREFIX.length) : undefined;

@@ -303,16 +303,16 @@ describe('the accounts asks', () => {
 
   it('should list the approvals still presented, by their notice or by their agenda, so a restart can close each one', async () => {
     const { store, asks } = world();
-    const adapter = new PhoneApprovalAsksAdapter(asks);
+    const first = new PhoneApprovalAsksAdapter(asks);
     const KEY = (id: string) => `accounts.phone-approval:${id}`;
     const ids = [APPROVAL, `pa_${'1'.repeat(24)}`, `pa_${'2'.repeat(24)}`, `pa_${'3'.repeat(24)}`];
-    const raised = await Promise.all(ids.map((id, at) => adapter.raise(`s${at}`, approvalCard(id))));
+    const raised = await Promise.all(ids.map((id, at) => first.raise(`s${at}`, approvalCard(id))));
     if (!raised.every(each => each.ok)) throw new Error('not raised');
     const at = async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0]?.id as never;
     // [1]: its notice was dismissed (only the agenda is left); [2]: its agenda closed (only the notice is left); [3]: ended whole
     await asks.close(await at(KEY(ids[1] as string)), { reason: 'dismissed' }, { requestId: 'd1' });
     await asks.close(await at(oneOffKey(KEY(ids[2] as string))), { reason: 'withdrawn' }, { requestId: 'd2' });
-    await adapter.close('s3', (raised[3] as { id: string }).id, 'withdrawn');
+    await first.close('s3', (raised[3] as { id: string }).id, 'withdrawn');
     // An open notice of this plugin that is not an approval, and one that is another plugin's, are never listed.
     await new SignInApprovalAsks(asks).raise('s1', {
       key: `accounts.rule-suggestion:${SUGGESTION}`,
@@ -328,6 +328,8 @@ describe('the accounts asks', () => {
         { requestId: 'board.raise:1', raiseKey: 'board.gate:9' },
       );
 
+    // the daemon restarted: its adapter is built again, over what is on the machine now
+    const adapter = new PhoneApprovalAsksAdapter(asks);
     const open = await adapter.open();
 
     should(open.map(each => each.ferret).sort()).eql(['', 's0', 's2']);
@@ -338,6 +340,35 @@ describe('the accounts asks', () => {
       should(await asks.find({ key: KEY(id), state: ['open'], limit: 1 }).then(page => page.rows)).eql([]);
       should(await asks.find({ key: oneOffKey(KEY(id)), state: ['open'], limit: 1 }).then(page => page.rows)).eql([]);
     }
+  });
+
+  it('should list only the approvals that were open when the daemon started, never one raised since', async () => {
+    const { asks } = world();
+    await new PhoneApprovalAsksAdapter(asks).raise('s1', approvalCard(APPROVAL));
+    const restarted = new PhoneApprovalAsksAdapter(asks);
+    await restarted.raise('s2', approvalCard(`pa_${'1'.repeat(24)}`));
+
+    // the one raised after the adapter was built is the live one: a restart sweep that reads late never sees it
+    should((await restarted.open()).map(each => each.ferret)).eql(['s1']);
+  });
+
+  it('should list the approvals again with a line drawn at the sweep when it could not be drawn at the start', async () => {
+    const { asks } = world();
+    await new PhoneApprovalAsksAdapter(asks).raise('s1', approvalCard(APPROVAL));
+    let ready = false;
+    const late = new PhoneApprovalAsksAdapter({
+      ...asks,
+      raise: asks.raise,
+      close: asks.close,
+      show: asks.show,
+      oneOff: asks.oneOff,
+      find: async query => {
+        if (!ready) throw new Error('asks is starting');
+        return await asks.find(query);
+      },
+    });
+    ready = true;
+    should((await late.open()).map(each => each.ferret)).eql(['s1']);
   });
 
   it('should drain every page of a request kind and read each hit for its key', async () => {
@@ -355,6 +386,8 @@ describe('the accounts asks', () => {
       raise: async () => 'A1' as never,
       close: async () => undefined,
       find: async query => {
+        // the line the sweep draws before it lists anything: nothing is on the machine yet raised after it
+        if (query.keyPrefix === undefined) return { rows: [{ id: 'A9' }], next: null } as never;
         seen.push(query.cursor);
         return pages[seen.length - 1] as never;
       },

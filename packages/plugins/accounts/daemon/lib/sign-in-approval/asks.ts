@@ -18,6 +18,7 @@ import {
   type AsksApiV2,
   type CloseReason,
   RaiseKeySchema,
+  SweepLine,
   closeRequest,
   oneOffProducerKey,
   openRequests,
@@ -49,7 +50,12 @@ const raiseRequestId = (key: string): string =>
 
 /** The raise and close every adapter below shares. */
 export class SignInApprovalAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {}
+  /** Drawn when this is built, before it raises anything: a restart sweep closes only what existed then, never a request made since. */
+  readonly #line: SweepLine;
+
+  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {
+    this.#line = new SweepLine(asks);
+  }
 
   /**
    * Raises the ask. A ONE-OFF request (a sign-in: its approval, its plan) also gets its own small topic and agenda, made once per
@@ -84,12 +90,18 @@ export class SignInApprovalAsks {
       await closeRequest(this.asks, key, { reason, note }, `accounts.close:${parsed.data}:${reason}`);
   }
 
-  /** The requests of one kind this plugin still has open, found by the start of their keys (an ask or its agenda, one entry each). */
+  /**
+   * The requests of one kind this plugin still has open, found by the start of their keys (an ask or its agenda, one entry each): the
+   * ones that existed before this was built. A request raised since is a live one, and is not listed.
+   */
   async openRequests(
     prefix: string,
     kinds: Parameters<typeof openRequests>[2],
   ): Promise<readonly { readonly ferret: string; readonly id: string }[]> {
-    return (await openRequests(this.asks, prefix, kinds)).map(({ ferret, id }) => ({ ferret, id }));
+    return (await openRequests(this.asks, prefix, kinds, await this.#line.cutoff())).map(({ ferret, id }) => ({
+      ferret,
+      id,
+    }));
   }
 
   async #raise(ferret: string, raise: Raise): Promise<Raised> {
