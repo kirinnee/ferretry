@@ -56,6 +56,9 @@ import { safeUnitPart } from './scope.ts';
  *   the pane still starts (a ferret is never refused for this). The failure is believed for {@link FAILURE_BACKOFF_MS},
  *   so a wedged manager is waited on once a minute, not once per open; the tick tries again on its own. A server that
  *   exits between two reads of one look is such a failure too, so a pane born in the next minute may be unguarded.
+ * - During that 60 s backoff {@link TmuxServerPlacement.secure} returns the believed failure at once and does NOT call
+ *   `startEmptyServer`, so a pane opened while no server runs starts the server INSIDE the daemon's unit, and the pane is
+ *   `PartOf=` that unit until the next tick moves the server (the doctor row keeps warning meanwhile).
  * - No bus (a container: neither DBUS_SESSION_BUS_ADDRESS nor XDG_RUNTIME_DIR): nothing can be moved, so the empty server
  *   is not started and the doctor does not claim a daemon stop would stop the panes.
  * - The server now outlives its last pane (`exit-empty off`): an idle empty server is the price of never having a
