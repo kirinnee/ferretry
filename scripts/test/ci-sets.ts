@@ -14,6 +14,7 @@ type Job = {
   env?: Record<string, string>;
   'continue-on-error'?: boolean;
   outputs?: Record<string, string>;
+  strategy?: { matrix?: Record<string, unknown> };
   steps?: { id?: string; if?: string; name?: string; env?: Record<string, string> }[];
 };
 type Workflow = {
@@ -263,6 +264,28 @@ assert.ok(
   runsOnOf('int-shards').includes('nscloud-ubuntu-24.04-amd64-8x16-with-cache'),
   'the integration parts stay on the 8x16',
 );
+// THE INTEGRATION SCOPE JOB. The matrix of `int-shards` is the scope job's output (one job for a scoped set that fits one, the
+// full set's two jobs otherwise), the shards and the judge read the one decision it uploaded, and the verdict reads its mode.
+assert.equal(
+  need(jobOf(ci, 'int-shards').strategy?.matrix, "matrix of 'int-shards'").part,
+  '${{ fromJSON(needs.int-scope.outputs.parts) }}',
+  'the shard matrix is the int-scope output',
+);
+for (const name of ['int-shards', 'int', 'strict-guarantees']) {
+  assert.ok(needsList(jobOf(ci, name)).includes('int-scope'), `${name} must read the integration scope`);
+}
+for (const name of ['int-shards', 'int'])
+  assert.ok(
+    conditionOf(ci, name).includes("needs.int-scope.result == 'success'"),
+    `${name} must not start without a successful integration scope`,
+  );
+assert.ok(needsOf('full').includes('int-scope'), 'Full CI must judge the integration scope job');
+// It runs exactly where the integration set does (the same events, label and proof guards as the shards), no more.
+assert.equal(
+  conditionOf(ci, 'int-scope'),
+  conditionOf(ci, 'int-shards').replace("needs.int-scope.result == 'success' && ", ''),
+  'the integration scope job runs on exactly the events the integration shards do',
+);
 const prRunner = (name: string) =>
   evaluate(runsOnExpression(name), event('pull_request', 'synchronize', ['full-ci']), {}, {});
 assert.ok(prRunner('full-gates').includes('nscloud-ubuntu-24.04-amd64-4x8-with-cache'), 'Knip needs the 4x8');
@@ -371,9 +394,12 @@ const guard =
   "(github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)";
 const legacy: Record<string, { needs: string[]; if: string }> = {
   quick: { needs: [], if: guard },
-  'int-shards': { needs: [], if: A },
-  int: { needs: ['int-shards'], if: `!cancelled() && ${A}` },
-  'strict-guarantees': { needs: ['quick', 'int'], if: `!cancelled() && ${A}` },
+  // The integration scope (scripts/ci/int-scope.sh) is the job the shards, the judge and the strict count read: it runs where
+  // the integration set does, the shards and the judge start only when it succeeded, and the strict count only waits for it.
+  'int-scope': { needs: [], if: A },
+  'int-shards': { needs: ['int-scope'], if: `!cancelled() && needs.int-scope.result == 'success' && ${A}` },
+  int: { needs: ['int-shards', 'int-scope'], if: `!cancelled() && needs.int-scope.result == 'success' && ${A}` },
+  'strict-guarantees': { needs: ['quick', 'int', 'int-scope'], if: `!cancelled() && ${A}` },
   'full-gates': { needs: [], if: A },
   compile: { needs: [], if: A },
   smoke: { needs: ['compile'], if: A },
@@ -700,7 +726,14 @@ esac
   );
   chmodSync(gh, 0o755);
   const failed = { ...successful, int: { result: 'failure' } };
-  const statusCalls = (needs: object, currentHead = 'tested-head', eventName = 'pull_request', newerRun = false) => {
+  const statusCalls = (
+    needs: object,
+    currentHead = 'tested-head',
+    eventName = 'pull_request',
+    newerRun = false,
+    // What `int-scope` decided (its `mode` output). The default is the FULL decision every unscoped run has.
+    intScopeMode = 'full',
+  ) => {
     const calls = join(temporary, 'gh-calls');
     writeFileSync(calls, '');
     const result = Bun.spawnSync(['./scripts/ci/full-status.sh', 'verdict'], {
@@ -709,6 +742,7 @@ esac
         PATH: `${temporary}:${process.env.PATH}`,
         NEEDS: JSON.stringify(needs),
         EVENT_NAME: eventName,
+        INT_SCOPE_MODE: intScopeMode,
         CI_NEWER_RUN: String(newerRun),
         GITHUB_WORKFLOW: 'CI',
         PR_NUMBER: '42',
@@ -769,6 +803,32 @@ esac
     assert.equal(
       description(statusCalls({ ...successful, int: { result: 'skipped' } }).calls),
       'one or more checks in the full set did not succeed',
+    );
+  }
+  // THE INTEGRATION SCOPE (scripts/ci/int-scope.sh). A SCOPED integration run proved only part of the integration set, so its
+  // success must never carry the "tree <hex>" claim main reads to skip its own run (proof-reuse.sh); an unknown or empty mode is
+  // no claim either, and a failed scope job fails the verdict. The status itself is still success: the scoped set did pass.
+  {
+    const description = (calls: string) => calls.match(/description=(.*?) -f target_url/)?.[1] ?? '';
+    const scopedSuccess = statusCalls(successful, 'tested-head', 'pull_request', false, 'scoped');
+    assert.ok(scopedSuccess.calls.includes('-f state=success'), 'a scoped integration run that passed is a success');
+    assert.ok(!/tree [0-9a-f]{40}/.test(description(scopedSuccess.calls)), 'a scoped run must claim no tree');
+    assert.ok(description(scopedSuccess.calls).includes('integration scope scoped'), 'the status says it was scoped');
+    for (const unknown of ['', 'unknown', 'SCOPED'])
+      assert.ok(
+        !/tree [0-9a-f]{40}/.test(
+          description(statusCalls(successful, 'tested-head', 'pull_request', false, unknown).calls),
+        ),
+        `INT_SCOPE_MODE='${unknown}' must claim no tree`,
+      );
+    assert.ok(/tree [0-9a-f]{40}/.test(description(statusCalls(successful).calls)), 'a FULL run still claims its tree');
+    assert.ok(
+      statusCalls({ ...successful, 'int-scope': { result: 'failure' } }).calls.includes('-f state=failure'),
+      'a failed integration scope job fails the verdict',
+    );
+    assert.ok(
+      statusCalls({ ...successful, 'int-scope': { result: 'skipped' } }).calls.includes('-f state=failure'),
+      'a skipped integration scope job is no proof',
     );
   }
   // Skipped jobs alone are not a failure of this proof.

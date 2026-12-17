@@ -11,9 +11,14 @@
  * It was a report until the count reached 0 and is blocking now. `FY_STRICT_GUARANTEES_BLOCKING=true` (the one switch,
  * the workflow-level `env` of `.github/workflows/ci.yaml`) makes a miss exit 1; anything else exits 0 and only reports.
  *
+ * SCOPED: with `FY_INT_SCOPE_FILE` naming a SCOPED integration decision (scripts/ci/int-scope.sh) the integration tests of the
+ * skipped plugins did not run, so a row tested only there cannot show a passing run. The count is then `--existence-only` (a test
+ * must exist, none must pass) and says SCOPED, never the complete count. A named file that cannot be read is NOT a scoped run
+ * and no row is excused: the count stays the strict one (the fail-closed side).
+ *
  * Usage: bun scripts/ci/strict-guarantees.ts --results <junit.xml|folder> [--results …] [--root <dir>]
  */
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { check, ownerCheck } from '../validate/guarantees.ts';
 import { type CheckContext, contextFor, parseArgs } from '../gen/lib/check.ts';
 import type { Finding } from '../gen/lib/graph.ts';
@@ -43,7 +48,7 @@ export function byOwner(findings: readonly Finding[]): Map<string, string[]> {
 }
 
 /** The `$GITHUB_STEP_SUMMARY` markdown: the count first, then one line per owner. */
-export function summary(findings: readonly Finding[], blocking: boolean): string {
+export function summary(findings: readonly Finding[], blocking: boolean, scoped = false): string {
   // "No JUnit report found" is not a missing row: the count would be unknowable, so say that instead of a number.
   const noReport = findings.some(finding => finding.where === 'results');
   const groups = byOwner(findings.filter(finding => finding.where !== 'results'));
@@ -55,7 +60,14 @@ export function summary(findings: readonly Finding[], blocking: boolean): string
     `### Strict Appendix D guarantees: ${noReport ? 'unknown, no JUnit report found' : `${count} missing`} (${mode})`,
     '',
   ];
+  if (scoped)
+    lines.push(
+      'SCOPED integration run: its rows are proved by test EXISTENCE only (--existence-only); the integration tests of skipped plugins did not run, so their PASS is not proved here. This is NOT the complete strict count; int-after on the base is.',
+      '',
+    );
   if (noReport) lines.push('No JUnit report was downloaded, so no test is proven to pass.');
+  else if (count === 0 && scoped)
+    lines.push('Every kept row has an id-named test (SCOPED: existence only, see above).');
   else if (count === 0)
     lines.push('Every kept row has an id-named test that passed in the unit, scripts or integration reports.');
   else {
@@ -77,13 +89,28 @@ export async function strictFindings(ctx: CheckContext): Promise<readonly Findin
   return [...(await check.run(ctx)), ...(await ownerCheck.run(ctx))];
 }
 
+/** Whether `file` is a readable SCOPED integration decision. Anything else - unset, missing, FULL, malformed - is not. */
+export function scopedIntegration(file: string | undefined): boolean {
+  if (file === undefined || file === '') return false;
+  try {
+    return (JSON.parse(readFileSync(file, 'utf8')) as { mode?: unknown }).mode === 'scoped';
+  } catch {
+    return false;
+  }
+}
+
 if (import.meta.main) {
   const args = parseArgs(process.argv.slice(2));
+  const scoped = scopedIntegration(process.env.FY_INT_SCOPE_FILE);
   const findings = await strictFindings(
-    contextFor(args.root, { strict: true, ...(args.results === undefined ? {} : { results: args.results }) }),
+    contextFor(args.root, {
+      strict: true,
+      ...(scoped ? { existenceOnly: true } : {}),
+      ...(args.results === undefined ? {} : { results: args.results }),
+    }),
   );
   const blocking = process.env.FY_STRICT_GUARANTEES_BLOCKING === 'true';
-  const text = summary(findings, blocking);
+  const text = summary(findings, blocking, scoped);
   console.log(text);
   for (const finding of findings) console.log(`${finding.where}: ${finding.message}`);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY ?? '/dev/null', text);
