@@ -25,7 +25,8 @@ export interface SpeakerThresholds {
   readonly shortStrongScore: number;
   /**
    * A BARE STOP the lock is unsure of (or one dropped over the reply) is the caller's only when its best window scores at least this. Measured:
-   * the owner's lost stop scored 0.43; other voices topped at 0.35 and a TV at 0.32. Its own number, so it retunes alone (`voice.stream.bare_stop`).
+   * the enrolled voice's short stops scored 0.42-0.45 (6 of 8 on the 574b rig; the first lost stop scored 0.43); other voices topped at 0.35 and a TV at 0.32.
+   * Its own number, so it retunes alone (`voice.stream.bare_stop` logs every score).
    */
   readonly bareStopScore: number;
   /** A short turn within this long after the last accepted turn ended is accepted (a "yeah" in the middle of talking). */

@@ -214,7 +214,9 @@ describe("B1/B2: only the caller's bare stop goes to the ferret, over the reply 
   );
 
   test.each([
+    [0.45, true],
     [0.43, true],
+    [0.42, true],
     [0.4, true],
     [0.399, false],
     [0.35, false],
@@ -227,7 +229,9 @@ describe("B1/B2: only the caller's bare stop goes to the ferret, over the reply 
   });
 
   test.each([
+    [0.45, true],
     [0.43, true],
+    [0.42, true],
     [0.4, true],
     [0.399, false],
     [0.35, false],
