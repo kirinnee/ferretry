@@ -138,6 +138,16 @@ export const ferretPageSql = (count: number, keyed: boolean, limit: number): str
   return `${SELECT_CARD} WHERE id IN (SELECT id FROM tasks WHERE owner IN (${list}) AND archived_at IS NULL${step} UNION SELECT id FROM tasks WHERE assignee IN (${list}) AND archived_at IS NULL${step}) ORDER BY id LIMIT ${limit}`;
 };
 
+/**
+ * One Work task per named ferret that holds one (its lowest id), archived or closed ones included: the ids from
+ * `tasks_work_assignee`, a bounded probe per ferret. `count` ferrets, one mark each.
+ */
+export const workHeldSql = (count: number): string =>
+  Array.from(
+    { length: count },
+    () => 'SELECT id FROM (SELECT id FROM tasks WHERE assignee = ? AND stage IS NOT NULL ORDER BY id LIMIT 1)',
+  ).join(' UNION ALL ');
+
 /** A lane's count: the project's range of `tasks_lane` (public, unarchived); dropped cards are not in a lane's number. */
 export const LANE_COUNTS_SQL =
   "SELECT lane, count(*) AS n FROM tasks WHERE project = ? AND visibility = 'public' AND archived_at IS NULL AND dropped = 0 GROUP BY lane LIMIT 500";
@@ -568,6 +578,28 @@ export class SqliteTaskStore implements BoardStore {
       }),
     );
     return await this.idPage(rows, limit, page.tail);
+  }
+
+  /**
+   * One Work task for each of these ferrets that is assigned any, whatever became of it: closed, dropped or ARCHIVED. This is
+   * the planner's roster read (who holds a slot), so it is ASSIGNEE-only (never what a ferret merely owns), costs one index
+   * probe per ferret however many cards a ferret has held, and never answers part of the roster: a card that cannot be read
+   * is refused, not skipped.
+   */
+  async workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]> {
+    const names = [...new Set(ferrets)];
+    const found: Task[] = [];
+    for (let at = 0; at < names.length; at += IN_CHUNK) {
+      const chunk = names.slice(at, at + IN_CHUNK);
+      const ids = this.unwrap(await this.db.read<{ id: string }>(workHeldSql(chunk.length), chunk)).map(row => row.id);
+      const { tasks, unreadable } = await this.joinRows(await this.rowsOf([...new Set(ids)]), OPEN_WINDOW);
+      if (unreadable.length > 0)
+        throw new BoardUnavailableError(
+          `a task a live ferret holds could not be read: ${unreadable.map(each => each.id).join(', ')}`,
+        );
+      found.push(...tasks);
+    }
+    return found;
   }
 
   private async idPage(

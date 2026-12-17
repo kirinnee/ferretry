@@ -191,6 +191,11 @@ export interface BoardStore {
     ferrets: readonly string[],
     page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
   ): Promise<TaskPage<TaskId>>;
+  /**
+   * One Work task per named ferret that is ASSIGNED any, closed, dropped or archived ones included (the roster read: a ferret holds
+   * its slot until it stops, whatever became of its task). Assignee-only, one probe per ferret, and never a partial answer.
+   */
+  workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]>;
   /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
   laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
   /** How many of those cards are snoozed (and so read as Parked) as of `nowMs`, by the lane each is stored in. */

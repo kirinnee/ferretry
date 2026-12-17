@@ -737,3 +737,145 @@ describe('plan: a failed card whose ferret still runs', () => {
     should(p.stalled[0]!.code).eql('capacity');
   });
 });
+
+describe('plan: capacity counts FERRETS, from the live roster (D6)', () => {
+  const held = (ferret: string, id: string, as: 'helper' | 'lead' = 'helper', ferrets?: number) => ({
+    card: id,
+    as,
+    ferret,
+    ...(ferrets === undefined ? {} : { ferrets }),
+  });
+
+  it('one ferret on two cards holds ONE slot: a done card and a working card under cap 2 leave a slot', () => {
+    const cards = [card('d', { state: 'done' }), card('w', { state: 'running' }), card('next')];
+    const p = plan(
+      input(cards, { projects: { p: cap(2) }, machine: cap(2), running: [held('a', 'd'), held('a', 'w')] }),
+      NOW,
+    );
+    should(assigned(p)).eql(['next']);
+  });
+
+  it('one ferret on two DONE cards holds one slot too, and two different ferrets hold two', () => {
+    const cards = [card('d1', { state: 'done' }), card('d2', { state: 'done' }), card('next')];
+    const one = plan(
+      input(cards, { projects: { p: cap(2) }, machine: cap(2), running: [held('a', 'd1'), held('a', 'd2')] }),
+      NOW,
+    );
+    const two = plan(
+      input(cards, { projects: { p: cap(2) }, machine: cap(2), running: [held('a', 'd1'), held('b', 'd2')] }),
+      NOW,
+    );
+    should(assigned(one)).eql(['next']);
+    should(assigned(two)).eql([]);
+    should(two.stalled.map(s => s.card)).eql(['next']);
+  });
+
+  it('a ferret on a failed, a superseded and a dropped card is still one slot until it stops', () => {
+    const cards = [
+      card('f', { state: 'failed' }),
+      card('s', { state: 'superseded' }),
+      card('x', { state: 'dropped' }),
+      card('next'),
+    ];
+    const running = [held('a', 'f'), held('a', 's'), held('a', 'x')];
+    should(assigned(plan(input(cards, { projects: { p: cap(2) }, running }), NOW))).eql(['next']);
+    should(assigned(plan(input(cards, { projects: { p: cap(1) }, running }), NOW))).eql([]);
+  });
+
+  it('the weight of a ferret is its heaviest helper card, counted once', () => {
+    const cards = [card('r1', { state: 'running' }), card('r2', { state: 'running' }), card('next')];
+    const running = [held('a', 'r1', 'helper', 2), held('a', 'r2', 'helper', 3)];
+    should(assigned(plan(input(cards, { projects: { p: cap(4) }, running }), NOW))).eql(['next']);
+    should(assigned(plan(input(cards, { projects: { p: cap(3) }, running }), NOW))).eql([]);
+  });
+
+  it('a ferret holding a lead card and a leaf is one slot, the helper one', () => {
+    const cards = [card('P', { leaf: false, state: 'running' }), card('L', { state: 'running' }), card('next')];
+    const running = [held('a', 'P', 'lead'), held('a', 'L')];
+    should(assigned(plan(input(cards, { projects: { p: cap(2) }, running }), NOW))).eql(['next']);
+  });
+
+  it('a ferret in two projects is one slot on the machine and one in each project', () => {
+    const cards = [
+      card('x', { state: 'running', project: 'p' }),
+      card('y', { state: 'running', project: 'q' }),
+      card('next', { project: 'p' }),
+    ];
+    const running = [held('a', 'x'), held('a', 'y')];
+    const p = plan(input(cards, { projects: { p: cap(5), q: cap(5) }, machine: cap(2), running }), NOW);
+    should(assigned(p)).eql(['next']);
+    const full = plan(input(cards, { projects: { p: cap(5), q: cap(5) }, machine: cap(1), running }), NOW);
+    should(assigned(full)).eql([]);
+  });
+
+  it('two parents of one topic held by two DIFFERENT ferrets are two working leads: an unrelated card stalls under cap 2', () => {
+    const cards = [
+      card('F1', { leaf: false, state: 'spec', topic: 't' }),
+      card('F2', { leaf: false, state: 'spec', topic: 't' }),
+      card('F3', { parent: 'F1', topic: 't', state: 'parked' }),
+      card('F4', { parent: 'F2', topic: 't', state: 'parked' }),
+      card('F5', { age: -1 }),
+    ];
+    const running = [held('a', 'F1', 'lead'), held('b', 'F2', 'lead')];
+    const p = plan(input(cards, { projects: { p: cap(2) }, machine: cap(2), running }), NOW);
+    should(assigned(p)).eql([]);
+    should(p.stalled.map(s => s.card)).eql(['F5']);
+  });
+
+  it('the same two parents held by ONE ferret are one lead, so the unrelated card fits', () => {
+    const cards = [
+      card('F1', { leaf: false, state: 'spec', topic: 't' }),
+      card('F2', { leaf: false, state: 'spec', topic: 't' }),
+      card('F3', { parent: 'F1', topic: 't', state: 'parked' }),
+      card('F4', { parent: 'F2', topic: 't', state: 'parked' }),
+      card('F5', { age: -1 }),
+    ];
+    const running = [held('a', 'F1', 'lead'), held('a', 'F2', 'lead')];
+    const p = plan(input(cards, { projects: { p: cap(2) }, machine: cap(2), running }), NOW);
+    should(assigned(p)).eql(['F5']);
+  });
+
+  it('two waiting leads of different ferrets each lend a slot to a helper of their own topic', () => {
+    const cards = [
+      card('F1', { leaf: false, state: 'spec', topic: 't' }),
+      card('F2', { leaf: false, state: 'spec', topic: 't' }),
+      card('F3', { parent: 'F1', topic: 't' }),
+      card('F4', { parent: 'F2', topic: 't' }),
+      card('F5', { age: -1 }),
+    ];
+    const running = [held('a', 'F1', 'lead'), held('b', 'F2', 'lead')];
+    const p = plan(input(cards, { projects: { p: cap(2) }, machine: cap(2), running }), NOW);
+    should(assigned(p)).eql(['F3', 'F4']);
+    should(p.stalled.map(s => s.card)).eql(['F5']);
+  });
+
+  it('a ferret holding a working parent and a waiting one is working, whichever card is read first', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running', topic: 't' }),
+      card('A1', { parent: 'A', topic: 't' }),
+      card('C', { leaf: false, state: 'running', topic: 't' }),
+    ];
+    for (const order of [
+      ['A', 'C'],
+      ['C', 'A'],
+    ]) {
+      const running = order.map(id => held('a', id, 'lead'));
+      const p = plan(input(cards, { projects: { p: cap(1) }, machine: cap(1), running }), NOW);
+      should(p.stalled.map(s => s.card)).eql(['A1']);
+    }
+  });
+
+  it('a lead card this plan assigns joins a running named lead of its tree, and turns a waiting one into a working one', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running', topic: 't' }),
+      card('A1', { parent: 'A', topic: 't', state: 'running' }),
+      card('B', { leaf: false, topic: 't' }),
+      card('other'),
+    ];
+    const running = [held('a', 'A', 'lead'), held('h', 'A1')];
+    const joined = plan(input(cards, { projects: { p: cap(2) }, machine: cap(2), running }), NOW);
+    // A waits on A1 (one slot between lead and helper); B joins that tree's lead and has no child in flight, so it works: 2 used
+    should(joined.assign).eql([{ card: 'B', to: 'lead' }]);
+    should(joined.stalled.map(s => s.card)).eql(['other']);
+  });
+});

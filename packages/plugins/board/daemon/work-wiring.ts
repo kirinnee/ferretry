@@ -11,7 +11,7 @@ import { UsageSpend } from './adapters/usage-spend.ts';
 import type { BoardService, BoardStore, TaskObligations } from './lib/board/index.ts';
 import { openWorking } from './lib/board/working-index.ts';
 import { BoardIndex } from './lib/board/graph.ts';
-import { heldByLive } from './lib/work/held-by-live.ts';
+import { rosterHolds } from './lib/work/roster-holds.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
 
 export interface WorkPlannerNeeds {
@@ -22,7 +22,7 @@ export interface WorkPlannerNeeds {
   readonly ferrets: Pick<FerretsApi, 'list'>;
   readonly machineId: () => string | undefined;
   readonly config: () => BoardConfig | undefined;
-  readonly usage: () => Pick<UsageApi, 'insights'> | undefined;
+  readonly usage: () => Pick<UsageApi, 'spentToday'> | undefined;
   readonly projects: () => Pick<ProjectsApi, 'find'> | undefined;
   /** Who says how many ferrets each task's rounds run (the round runner, once it exists), asked afresh each time. */
   readonly roundRoles: () => readonly RoundRolesSource[];
@@ -36,13 +36,11 @@ export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanner => {
   return new WorkPlanner({
     board: async () => {
       const snapshot = await openWorking(needs.store);
-      // A task that ended (failed, superseded, dropped) leaves the open board while its ferret may still run, and that ferret
-      // still holds a slot until it stops: read those tasks by ferret so the slot is not handed on early.
+      // Capacity counts the LIVE ROSTER: a ferret keeps its slot until it stops, whatever became of its task (failed, dropped,
+      // finished, archived). A live ferret the open board does not show stands in by one Work task it is assigned, read by
+      // assignee alone. A read that cannot answer for the whole roster throws, and the planner then plans nothing.
       const live = new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string));
-      const held = await heldByLive(needs.store, live, new Set(snapshot.cards.map(task => task.id)));
-      if (held.truncated)
-        diagnostics.warn('the planner read only part of what live ferrets still hold: some slots may be counted free');
-      const cards = [...snapshot.cards, ...held.tasks];
+      const cards = [...snapshot.cards, ...(await rosterHolds(needs.store, live, snapshot.cards))];
       return { tasks: cards, index: new BoardIndex(cards, needs.machineId() ?? '') };
     },
     laneSets: async projects => await needs.service.laneSetsFor(projects),
@@ -72,11 +70,11 @@ export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanner => {
       if (usage === undefined) throw new Error('Usage is off, so what was spent today is unknown');
       return await new UsageSpend({
         usage,
+        // A folder the lookup cannot give (Projects is absent, the project is not registered) is UNKNOWN spend, never zero.
         folderOf: async project => {
           const id = ProjectIdSchema.safeParse(project);
           return id.success ? (await needs.projects()?.find(id.data))?.path : undefined;
         },
-        nowMs: () => kernel.clock.nowMs(),
         zone: needs.zone,
       }).spent(scopes);
     },

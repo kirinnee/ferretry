@@ -101,6 +101,12 @@ const RunningEntrySchema = z.object({
    * lead is one ferret whatever it holds, so the weight is read for a helper only.
    */
   ferrets: z.number().int().min(1).optional(),
+  /**
+   * The live ferret that works this card. Capacity counts FERRETS (D6): entries that name the same ferret are ONE ferret, one
+   * slot, however many cards it holds, and a card whose ferret is named here is still counted after its task closed. Absent: an
+   * anonymous ferret of its own (a hand-built input, or a card this plan has just assigned).
+   */
+  ferret: z.string().min(1).optional(),
 });
 export type RunningEntry = z.infer<typeof RunningEntrySchema>;
 

@@ -418,6 +418,15 @@ export class MemoryBoardStore implements BoardStore {
     );
   }
 
+  async workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]> {
+    return [...new Set(ferrets)].flatMap(ferret => {
+      const held = [...this.cards.values()]
+        .filter(task => task.assignee === ferret && task.work !== undefined)
+        .sort((left, right) => left.id.localeCompare(right.id))[0];
+      return held === undefined ? [] : [held];
+    });
+  }
+
   private byId(tasks: readonly Task[], page: { readonly limit: number; readonly after?: TaskId }): TaskPage<TaskId> {
     const ordered = [...tasks].sort((left, right) => left.id.localeCompare(right.id));
     const rest =

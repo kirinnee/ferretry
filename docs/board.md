@@ -1578,8 +1578,9 @@ piece). Two things ARE written onto the tasks, both only by this job:
 
 - **`failed`** when a deadline has passed, on a task that is ready, stalled or running. A note says `failed: deadline passed (it was due
 <time>)`. Only the scheduler writes `failed`; the stage route refuses it, so one reader of the clock judges a deadline. The decision and
-  the write are ONE step on the task's current row: the write asks again whether the deadline has passed on the row as it is now, and stores
-  nothing if the deadline, the stage or the drop state changed since the plan was read (a postponed deadline is never failed from the old picture).
+  the write are ONE step on the task's current row: inside the write the planner maps the CURRENT row with the same mapper and runs the same pure
+  plan again for that task, and stores nothing unless the decision is unchanged (a postponed deadline, a block committed after the plan was read, a
+  moved stage, a started ferret or a dropped task each change it; nothing is ever failed from the old picture).
 - **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
   why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
   it fits again, or is blocked or late (a stalled task is never held by anything but a slot). Waiting is not a fault. Only a stall that returns to
@@ -1593,19 +1594,24 @@ unmarked legacy task) is not in the plan.
 never `blocked` (the blocks themselves decide, so a stored flag cannot drift); an emergency flag on a finished task counts for nothing;
 a decision block waits on its ask (`ask:<ferret>/<id>`), so one question that gates several tasks is one decision; its topic is the one
 stored on the top task; its project has a capacity of its own or the default. A task is a parent only when a task of THIS machine names it
-(a parent reference to another machine's task, which may share the id, makes nothing here a parent). **ONE RULE: a slot belongs to the ferret, not the
-stage.** A slot is held by every LIVE ferret assigned to a task of the project, whatever the task's stage (work, stalled, failed, dropped,
-superseded, a spec, a build, finished) and counts until that ferret stops. A task that ended is closed, so the open-board scan drops it; the
-planner reads those tasks by their live ferret instead. A stalled task whose ferret is live reads as running (not waiting), and the resume
-rule moves it back to `work` in the same tick; a stall or fail write is stored only if the task still has the same assignee, so it never
-lands on a task whose ferret started after the plan. A running task is never one an emergency may pause unless it is really running, and a
+(a parent reference to another machine's task, which may share the id, makes nothing here a parent). **ONE RULE: capacity is the LIVE FERRET ROSTER.** A slot is one live ferret (a session) working in the project. It
+counts from the roster of live ferrets, mapped to tasks to learn the project, never from tasks to assignees: a ferret assigned to two tasks
+holds ONE slot, and a ferret whose task was closed, failed, dropped, finished or even ARCHIVED still holds its slot until it stops. The open
+board shows every ferret assigned an open task; a live ferret it does not show stands in by one Work task it is assigned, read by assignee alone
+(`tasks_work_assignee`, one index probe per ferret, archived rows included), so a ferret that owns thousands of finished tasks costs nothing and
+cannot hide another's slot. A roster that cannot be read whole plans nothing (`problem`: who holds a slot could not be read) and writes
+nothing. The stage LABEL is separate: a task with a live assigned ferret reads as running whatever else is true, a spend outage included, so a
+stalled task a ferret was started on returns to `work` in the same tick. A long-lived lead assigned a finished task is a live ferret and holds one
+slot until it stops. A running task is never one an emergency may pause unless it is really running, and a
 deadline is judged only on a task at `work` or one a plan cut off (`failed`), never on a ferret on another stage (a lead writing a spec). A topic shared across projects counts as a new lead in each project (accepted,
 B14). A dependency cycle is refused when it is written (E4), so the plan has no cycle badge to show.
 
-**Capacity counts every ferret.** `usage(tree) = max(L, H + W)`: L is 1 when the tree's lead runs, H the **ferrets** its helpers run, W is 1 when
-the lead is working. A running task carries a weight `ferrets` (an integer of at least 1, 1 when absent): a make task in a round weighs
-its builder or fixer and its reviewers, read from a source the round runner will hand the planner (Board never imports Loops; until the runner exists
-every task weighs 1). A lead is one ferret whatever it holds. Loops' own `concurrentRuns` stays an extra ceiling.
+**Capacity counts every ferret.** Each live ferret is one entry per scope (`oneEntryPerFerret`; a helper task outranks a lead task, the heaviest
+round weight wins, a working parent outranks a waiting one). Then `usage(tree) = max(L, H + W)`: L the leads in the tree (two different ferrets are two
+leads; one ferret holding several parents is one), H the **ferrets** its helpers run, W the leads that are working. A running task carries a weight
+`ferrets` (an integer of at least 1, 1 when absent): a make task in a round weighs its builder or fixer and its reviewers, read from a source the
+round runner will hand the planner (Board never imports Loops; until the runner exists every task weighs 1). A ferret in two projects counts once on
+the machine and once in each project. Loops' own `concurrentRuns` stays an extra ceiling.
 
 ```yaml
 # config/board.yaml
@@ -1630,12 +1636,15 @@ is `minCostUsd` while no per-task estimate exists. When Usage cannot say what wa
 **spend unknown** (`spendUnread`): a stall under a limit that applies is KEPT, never cleared on a guess (`kept` in the report), while
 deadlines and capacity are still decided. Dispatch must refuse to start on it.
 
-**How the spend is read.** Each project folder is two plain sums, `{cwd=="<folder>"}` (a literal match) and `{cwd="<folder>/*"}`, never grouped:
-Usage refuses a grouped answer of over 100 groups and every ferret works in its own worktree, so a busy project would read "unknown" all day.
-Every scope (the machine, each project) is read and fails on its own, and the report's `spendUnread` and `kept` follow the scope a task's limit
-applies to, so one refused read never loses the others (the machine limit survives a project read error). **Declared gap:** a folder whose own
-name holds `*` or `?` cannot be said literally (Usage's glob has no escape), so only that folder's below-part is read grouped and picked
-here; with over 100 session folders under it that one project reads as unknown.
+**How the spend is read.** Board writes no Usage query. It asks ONE typed question per scope, `UsageApi.spentToday({ folders?, tz })`, and Usage
+answers whole micros (`{ micros, unpriced }`, `unpriced` the matched sessions with no cost, so `micros` is then a lower bound) or `{ unknown: reason }`
+(`packages/plugins/usage/contract/spend.ts`). **Usage owns the match**, in code and bounded (at most 64 folders, one pass over the rows, no grouped
+read and so no group cap): a session counts when its folder's path SEGMENTS start with the project's, so a sibling that shares a prefix, a folder
+holding `*`, `?` or a line break, and a hundred worktrees below it are all read exactly. **Unknown is never zero**: a Usage that is off, an answer of
+`unknown`, a project whose folder the Projects lookup cannot give (the port is absent or the project is not registered) are each `unread` for that
+scope, keep the last spend stall and say **spend unknown**. Zero is reserved for the Unfiled board, which deliberately has no folder. Every scope (the
+machine, each project) is read and fails on its own, and the report's `spendUnread` and `kept` follow the scope a task's limit applies to (the machine
+limit survives a project read error). A task a live ferret works is never kept: it runs.
 
 **Declared gap: Usage undercounts today's spend.** Usage's Insights hold one row per STOPPED ferret and put a session's whole cost on the day it
 was created, so `spentUsdToday` leaves out every running lead and helper, spend after midnight in an older session, and sessions it could not

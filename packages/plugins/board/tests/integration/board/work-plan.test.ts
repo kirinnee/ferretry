@@ -176,24 +176,15 @@ describe('the planning tick on board.sqlite', () => {
 
   it('should ask Usage for the scopes with a limit and stall over it', async () => {
     // Arrange
-    const asked: string[] = [];
+    const asked: unknown[] = [];
     const { planner } = await world(
       [named('F1')],
       { capacity: { machine: { usdPerDay: 5 }, projects: { [PROJECT]: { usdPerDay: 5 } } } },
       {
         usage: () => ({
-          insights: async ({ query }: { query?: string }) => {
-            asked.push(query ?? '');
-            return {
-              kind: 'aggregate',
-              results: [
-                {
-                  labels: { cwd: '/work/p' },
-                  equivalentApiCostUsdMicros: { value: 5_000_000, known: 1, total: 1 },
-                  sessions: 1,
-                },
-              ],
-            } as never;
+          spentToday: async (request: unknown) => {
+            asked.push(request);
+            return { micros: 5_000_000, unpriced: 0 };
           },
         }),
         projects: () => ({ find: async () => ({ path: '/work/p' }) }) as never,
@@ -203,8 +194,8 @@ describe('the planning tick on board.sqlite', () => {
     // Act
     const report = await planner.preview();
 
-    // Assert
-    should(asked).have.length(2);
+    // Assert: ONE typed question per scope, the folder and the zone, and never a query string
+    should(asked).deepEqual([{ folders: ['/work/p'], tz: 'UTC' }, { tz: 'UTC' }]);
     should(report.plan?.stalled[0]?.code).equal('spend');
   });
 
@@ -262,14 +253,9 @@ describe('the planning tick on board.sqlite', () => {
       { capacity: { machine: { usdPerDay: 1 } } },
       {
         usage: () => ({
-          insights: async () => {
+          spentToday: async () => {
             if (state.down) throw new Error('usage is down');
-            return {
-              kind: 'aggregate',
-              results: [
-                { labels: {}, equivalentApiCostUsdMicros: { value: 1_000_000, known: 1, total: 1 }, sessions: 1 },
-              ],
-            } as never;
+            return { micros: 1_000_000, unpriced: 0 };
           },
         }),
       },

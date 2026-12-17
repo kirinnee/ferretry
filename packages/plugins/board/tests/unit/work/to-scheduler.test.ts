@@ -162,12 +162,14 @@ describe('what runs now', () => {
     const tasks = [make('F1', {}, { assignee: 'ferret-1' })];
     const result = input(tasks, { live: new Set(['ferret-1']) });
     expect(result.cards[0]!.state).toBe('running');
-    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1 }]);
+    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1, ferret: 'ferret-1' }]);
   });
 
   test('a parent that is running is a lead', () => {
     const tasks = [make('F1', {}, { assignee: 'lead-1' }), make('F2', {}, { parent: { id: 'F1' } })];
-    expect(input(tasks, { live: new Set(['lead-1']) }).running).toEqual([{ card: 'F1', as: 'lead', ferrets: 1 }]);
+    expect(input(tasks, { live: new Set(['lead-1']) }).running).toEqual([
+      { card: 'F1', as: 'lead', ferrets: 1, ferret: 'lead-1' },
+    ]);
   });
 
   test('a stopped ferret, or none, holds nothing', () => {
@@ -181,7 +183,7 @@ describe('what runs now', () => {
       const tasks = [make('F1', { stage }, { assignee: 'ferret-1' })];
       const result = input(tasks, { live: new Set(['ferret-1']) });
       expect(result.cards[0]!.state).toBe(stage);
-      expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1 }]);
+      expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1, ferret: 'ferret-1' }]);
       expect(input(tasks, { live: new Set() }).running).toEqual([]);
     },
   );
@@ -190,14 +192,16 @@ describe('what runs now', () => {
     const tasks = [make('F1', {}, { assignee: 'ferret-1', dropped: { reason: 'no', at: NOW } as never })];
     const result = input(tasks, { live: new Set(['ferret-1']) });
     expect(result.cards[0]!.state).toBe('dropped');
-    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1 }]);
+    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1, ferret: 'ferret-1' }]);
   });
 
   test.each(['triage', 'discovery', 'spec', 'plans', 'built', 'proven', 'parked', 'done'] as const)(
     'a live ferret on a task at %s holds a slot too: the slot follows the ferret, never the stage',
     stage => {
       const tasks = [make('F1', { stage }, { assignee: 'ferret-1' })];
-      expect(input(tasks, { live: new Set(['ferret-1']) }).running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1 }]);
+      expect(input(tasks, { live: new Set(['ferret-1']) }).running).toEqual([
+        { card: 'F1', as: 'helper', ferrets: 1, ferret: 'ferret-1' },
+      ]);
       expect(input(tasks, { live: new Set() }).running).toEqual([]);
     },
   );
@@ -206,7 +210,7 @@ describe('what runs now', () => {
     const tasks = [make('F1', { stage: 'stalled', resumeTo: 'work' }, { assignee: 'ferret-1' })];
     const live = input(tasks, { live: new Set(['ferret-1']) });
     expect(live.cards[0]!.state).toBe('running');
-    expect(live.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1 }]);
+    expect(live.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1, ferret: 'ferret-1' }]);
     const gone = input(tasks, { live: new Set() });
     expect(gone.cards[0]!.state).toBe('stalled');
     expect(gone.running).toEqual([]);

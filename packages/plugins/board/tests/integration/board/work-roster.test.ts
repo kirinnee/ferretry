@@ -1,0 +1,293 @@
+/**
+ * Work wiring E5 on the real store: capacity is the LIVE FERRET ROSTER. A ferret holds one slot until it stops, whatever became
+ * of its tasks (closed, failed, archived), and one ferret on many tasks is one slot. Mapped roster -> tasks, never tasks ->
+ * assignees; a roster that cannot be read whole plans nothing. Spend: unknown is never zero.
+ */
+import { afterEach, describe, it } from 'bun:test';
+import should from 'should';
+import {
+  type BoardConfig,
+  BoardConfigSchema,
+  type Task,
+  type TaskId,
+  type WorkBlock,
+} from '../../../contract/index.ts';
+import { workHeldSql } from '../../../daemon/adapters/store/sqlite-task-store.ts';
+import { workPlanner, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
+import { lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
+import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
+import { workTask } from '../../support/work.ts';
+import { triage } from '../../unit/work/fixtures.ts';
+
+const LATER = '2026-10-30T10:01:00.000Z';
+const rigs: BoardDbRig[] = [];
+afterEach(async () => {
+  for (const rig of rigs.splice(0)) await rig.dispose();
+});
+
+const named = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task => ({
+  ...workTask({ triage: triage(), discovery: { outcome: null, assumptions: [] }, ...work }, over),
+  id,
+});
+
+const caps = (cap: number, more: Record<string, unknown> = {}) => ({
+  capacity: { defaultProject: { maxRunning: cap }, machine: { maxRunning: cap }, ...more },
+});
+
+const world = async (
+  tasks: readonly Task[],
+  config: unknown,
+  live: Set<string>,
+  over: Partial<WorkPlannerNeeds> = {},
+) => {
+  const rig = await boardDbRig();
+  rigs.push(rig);
+  const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
+  for (const task of tasks) await seed(task);
+  const archive = async (id: string) => {
+    const done = await rig.db.mutate({
+      request: { caller: 'self', requestId: `archive:${id}`, digest: `archive:${id}`, result: 'null' },
+      statements: [{ sql: 'UPDATE tasks SET archived_at = ? WHERE id = ?', params: ['2026-10-01T00:00:00.000Z', id] }],
+    });
+    should(done.ok).be.true();
+  };
+  const warnings: string[] = [];
+  const needs: WorkPlannerNeeds = {
+    kernel: {
+      log: { warn: (message: string) => warnings.push(message) },
+      clock: { now: () => LATER, nowMs: () => Date.parse(LATER) },
+      events: { publish: () => undefined },
+    } as never,
+    store: rig.store,
+    service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) } as never,
+    obligations: { openAll: async () => new Map() },
+    ferrets: { list: async () => [...live].map(id => ({ id })) as never },
+    machineId: () => MACHINE,
+    config: (): BoardConfig => BoardConfigSchema.parse({ work: config }),
+    usage: () => undefined,
+    projects: () => undefined,
+    roundRoles: () => [],
+    zone: 'UTC',
+    ...over,
+  };
+  return { rig, seed, archive, warnings, needs, planner: workPlanner(needs) };
+};
+
+describe('one live ferret holds one slot', () => {
+  it('should leave a slot for F3 when ferret a is assigned a done task and a working one (caps 2/2)', async () => {
+    const { planner } = await world(
+      [named('F1', { stage: 'done' }, { assignee: 'a' }), named('F2', {}, { assignee: 'a' }), named('F3')],
+      caps(2),
+      new Set(['a']),
+    );
+
+    const report = await planner.tick();
+
+    should(report.plan?.assign).deepEqual([{ card: 'F3', to: 'helper' }]);
+    should(report.stalled).deepEqual([]);
+  });
+
+  it('should count two live ferrets on two parents of one topic as two leads: F5 stalls under caps 2/2', async () => {
+    const topic = { ferret: 'lead', id: 'A7' } as never;
+    const { planner } = await world(
+      [
+        named('F1', { stage: 'spec', topic }, { assignee: 'a' }),
+        named('F2', { stage: 'spec', topic }, { assignee: 'b' }),
+        named('F3', {}, { parent: { id: 'F1' } as never }),
+        named('F4', {}, { parent: { id: 'F2' } as never }),
+        named('F5'),
+      ],
+      caps(2),
+      new Set(['a', 'b']),
+    );
+
+    const report = await planner.tick();
+
+    should(report.plan?.assign.map(each => each.card)).deepEqual(['F3', 'F4']);
+    should(report.stalled).deepEqual(['F5']);
+  });
+});
+
+describe('a ferret keeps its slot until it stops, whatever became of its task', () => {
+  it('should keep the slot of a failed task whose row was ARCHIVED: F2 stalls, then runs once the ferret stops', async () => {
+    const live = new Set(['a']);
+    const { planner, archive } = await world(
+      [named('F1', { stage: 'failed' }, { assignee: 'a' }), named('F2')],
+      caps(1),
+      live,
+    );
+    await archive('F1');
+
+    const held = await planner.tick();
+    live.delete('a');
+    const freed = await planner.tick();
+
+    should(held.plan?.assign).deepEqual([]);
+    should(held.stalled).deepEqual(['F2']);
+    should(freed.resumed).deepEqual(['F2']);
+  });
+
+  it('should find the ferret whose task is closed among 1,000 closed tasks it OWNS: F99999 is not assigned', async () => {
+    const live = new Set(['a']);
+    const owned = Array.from({ length: 1_020 }, (_, n) => named(`F${n + 1}`, { stage: 'done' }, { owner: 'a' }));
+    const { planner } = await world(
+      [...owned, named('F99000', { stage: 'failed' }, { assignee: 'a' }), named('F99999')],
+      caps(1),
+      live,
+    );
+
+    const report = await planner.tick();
+
+    should(report.problem).equal(undefined);
+    should(report.plan?.assign).deepEqual([]);
+    should(report.stalled).deepEqual(['F99999']);
+  });
+
+  it('should plan nothing when a live ferret holds a task that cannot be read: the roster is not whole', async () => {
+    const { planner, rig, warnings } = await world(
+      [named('F1', { stage: 'failed' }, { assignee: 'a' }), named('F2')],
+      caps(1),
+      new Set(['a']),
+    );
+    const damaged = await rig.db.mutate({
+      request: { caller: 'self', requestId: 'damage', digest: 'damage', result: 'null' },
+      statements: [{ sql: "UPDATE tasks SET body = 'not json' WHERE id = 'F1'", params: [] }],
+    });
+    should(damaged.ok).be.true();
+
+    const report = await planner.tick();
+
+    should(report.plan).equal(null);
+    should(report.problem).containEql('who holds a slot could not be read');
+    should(report.stalled).deepEqual([]);
+    should(warnings.join(' ')).containEql('could not read who holds a slot');
+  });
+});
+
+describe('the roster read by assignee', () => {
+  it('should answer one Work task per assigned ferret, skip legacy and unassigned tasks, and ignore what a ferret only owns', async () => {
+    const { rig } = await world(
+      [
+        named('F1', { stage: 'done' }, { assignee: 'a' }),
+        named('F2', {}, { assignee: 'a' }),
+        named('F3', {}, { owner: 'b' }),
+        named('F4', {}, { assignee: 'c' }),
+        { ...named('F5'), work: undefined, assignee: 'd' } as Task,
+      ],
+      {},
+      new Set(),
+    );
+
+    const held = await rig.store.workHeldBy(['a', 'b', 'c', 'd', 'a']);
+
+    should(held.map(task => task.id)).deepEqual(['F1', 'F4']);
+    should(await rig.store.workHeldBy([])).deepEqual([]);
+  });
+
+  it('should answer a roster of more than one chunk of ferrets, one task each', async () => {
+    const tasks = Array.from({ length: 60 }, (_, n) => named(`F${n + 1}`, {}, { assignee: `f${n % 30}` }));
+    const { rig } = await world(tasks, {}, new Set());
+
+    const held = await rig.store.workHeldBy(Array.from({ length: 30 }, (_, n) => `f${n}`));
+
+    should(held).have.length(30);
+    should(new Set(held.map(task => task.assignee)).size).equal(30);
+  });
+
+  it('should probe the index for each ferret: no scan, archived rows included', async () => {
+    const { rig } = await world([], {}, new Set());
+
+    const rows = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${workHeldSql(2)}`, ['a', 'b']);
+
+    if (!rows.ok) throw new Error(JSON.stringify(rows.error));
+    const text = rows.value.map(row => row.detail).join('\n');
+    should({ text, scan: /\bSCAN tasks\b/u.test(text) }).containDeep({ scan: false });
+    should(text).containEql('tasks_work_assignee');
+  });
+});
+
+describe('spend that cannot be read is unknown, never zero', () => {
+  const limited = { capacity: { projects: { [PROJECT]: { usdPerDay: 1 } } } };
+  const spent = { spentToday: async () => ({ micros: 1_000_000, unpriced: 0 }) };
+
+  it('should keep a project spend stall when the Projects lookup is unavailable, as it does with the lookup working', async () => {
+    const working = await world([named('F1')], limited, new Set(), {
+      usage: () => spent,
+      projects: () => ({ find: async () => ({ path: '/work/p' }) }) as never,
+    });
+    const first = await working.planner.tick();
+    should(first.stalled).deepEqual(['F1']);
+
+    // the same board, Usage and config; only the optional Projects port is absent
+    const absent = workPlanner({ ...working.needs, projects: () => undefined });
+    const second = await absent.tick();
+
+    should(second.spendUnread).equal(true);
+    should(second.kept).deepEqual(['F1']);
+    should(second.resumed).deepEqual([]);
+    // the stall stays in the store: the plan, made without the figure, never wrote its way back to work
+    should((await working.rig.store.get('F1' as TaskId))?.work?.stage).equal('stalled');
+  });
+
+  it('should keep the stall when a project has no registered folder, and when Usage says unknown', async () => {
+    const { planner, needs } = await world([named('F1')], limited, new Set(), {
+      usage: () => spent,
+      projects: () => ({ find: async () => ({ path: '/work/p' }) }) as never,
+    });
+    await planner.tick();
+
+    const noFolder = await workPlanner({ ...needs, projects: () => ({ find: async () => undefined }) as never }).tick();
+    const unknown = await workPlanner({
+      ...needs,
+      usage: () => ({ spentToday: async () => ({ unknown: 'more than 64 folders were named' }) }),
+      projects: () => ({ find: async () => ({ path: '/work/p' }) }) as never,
+    }).tick();
+
+    should(noFolder).containDeep({ spendUnread: true, kept: ['F1'], resumed: [] });
+    should(unknown).containDeep({ spendUnread: true, kept: ['F1'], resumed: [] });
+  });
+
+  it('should mark a task a live ferret works as running through an outage, and keep the ones that wait', async () => {
+    const live = new Set(['a']);
+    const { planner, rig } = await world(
+      [named('F1', {}, { assignee: 'a' }), named('F2')],
+      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1, usdPerDay: 5 } } },
+      live,
+    );
+    // F1 was stalled while it waited, then a person started ferret a on it
+    await rig.store.write('F1' as TaskId, async current => ({
+      task: { ...current!, work: { ...current!.work!, stage: 'stalled', resumeTo: 'work' } } as Task,
+      result: null,
+    }));
+
+    const report = await planner.tick();
+
+    should(report).containDeep({ spendUnread: true, resumed: ['F1'], kept: [] });
+    should(report.stalled).deepEqual(['F2']);
+  });
+});
+
+describe('a stall or a fail is decided again from the current row, inside its write', () => {
+  it('should not fail a late task whose open block was committed after the plan was read', async () => {
+    const { rig, needs } = await world([named('F1', { deadline: NOW })], {}, new Set());
+    const block = { kind: 'someone-else', on: null, freedBy: 'outside-reply', since: NOW, note: 'vendor' } as never;
+    const store = Object.create(rig.store, {
+      write: {
+        value: async (id: TaskId, decide: Parameters<typeof rig.store.write>[1]) => {
+          await rig.store.write(id, async current => ({
+            task: { ...current!, worldBlocks: [block] } as Task,
+            result: null,
+          }));
+          return await rig.store.write(id, decide);
+        },
+      },
+    }) as typeof rig.store;
+
+    const report = await workPlanner({ ...needs, store }).tick();
+
+    should(report.plan?.failed).deepEqual([{ card: 'F1', why: 'deadline passed' }]);
+    should(report.failed).deepEqual([]);
+    const after = await rig.store.get('F1' as TaskId);
+    should(after?.work?.stage).equal('work');
+  });
+});

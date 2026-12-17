@@ -8,9 +8,11 @@
  * - NEXT = highest effective priority, then the card that frees the most cards behind it, then the oldest. The
  *   order is a total order (ties end on the id), so two runs cannot disagree.
  * - LEAF cards go to helpers, parents stay with the lead. A ferret never picks its own card; the plan does.
- * - CAPACITY counts FERRETS per TREE (the card's topic, else the top of its tree), per project and for the machine,
- *   plus an optional USD per day. usage(tree) = max(L, H + W): L is 1 when the tree's lead runs (working or
- *   waiting), H the FERRETS the tree's helpers run (a helper task in a round counts its builder or fixer and its reviewers: `RunningEntry.ferrets`, at least 1), W is 1 when the lead is WORKING. A lead is WAITING only when every
+ * - CAPACITY counts FERRETS from the LIVE ROSTER: a running entry names the live ferret that holds the card, and a ferret
+ *   holds ONE slot in a scope however many cards it is assigned (and until it stops, whatever became of the cards). It
+ *   is counted per TREE (the card's topic, else the top of its tree), per project and for the machine, plus an optional USD
+ *   per day. usage(tree) = max(L, H + W): L is the number of leads in the tree that run (working or waiting; two
+ *   different ferrets are two leads, one ferret holding several parents is one), H the FERRETS the tree's helpers run (a helper task in a round counts its builder or fixer and its reviewers: `RunningEntry.ferrets`, at least 1), W is the number of those leads that are WORKING. A lead is WAITING only when every
  *   parent it holds has a descendant IN FLIGHT (a running helper, or ready or stalled with no open block); a
  *   failed, parked, new, spec, blocked, built or proving child is held by nobody, so it is not waited on. A waiting
  *   lead lends its one slot to the FIRST helper of its own tree, never across trees (otherwise a tree would starve
@@ -67,6 +69,8 @@ const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 /** One card a ferret holds: a running one from the input, or one this plan has just assigned. */
 interface Held {
   readonly card: SchedulerCard;
+  /** The live ferret that holds it; absent for a card this plan assigns and for an input that names none (each its own ferret). */
+  readonly ferret?: string;
   readonly as: 'helper' | 'lead';
   /** The ferrets this card holds: a helper's `RunningEntry.ferrets`; 1 for a lead and for a card this plan assigns. */
   readonly ferrets: number;
@@ -142,31 +146,64 @@ interface Usage {
 }
 
 /**
- * Slots in use in `scope` (one project, or the whole machine when `null`), minus the paused. A slot belongs to a
- * TREE (see `treeKeyOf`), and usage(tree) = max(L, H + W): L is 1 when the tree's lead runs, H the helpers
- * running in it, W is 1 when that lead is WORKING. A lead is WAITING only when every parent it holds has a
- * descendant in flight; a waiting lead then lends its one slot to the first helper of its own tree, never to
- * another tree. Project and machine totals are the sum over trees.
+ * The ONE entry that stands for each named ferret in a scope: a ferret holds ONE slot however many cards it is assigned.
+ * Its helper card wins (the one with the most ferrets in its round, the lowest id on a tie), because that carries the round's
+ * weight; failing that, a lead card that is WORKING (nothing below it in flight) wins over a waiting one, because a lead
+ * holding any parent that is not waiting is working. Anonymous entries stand for themselves.
+ */
+function oneEntryPerFerret(entries: readonly Held[], helpers: ReadonlySet<CardId>, at: UsageContext): Held[] {
+  const named = new Map<string, Held[]>();
+  const anonymous: Held[] = [];
+  for (const entry of entries) {
+    if (entry.ferret === undefined) anonymous.push(entry);
+    else named.set(entry.ferret, [...(named.get(entry.ferret) ?? []), entry]);
+  }
+  const chosen = [...named.values()].map(group => {
+    const ordered = [...group].sort((a, b) => byId(a.card.id, b.card.id));
+    const helper = ordered.filter(entry => entry.as === 'helper').sort((a, b) => b.ferrets - a.ferrets)[0];
+    if (helper !== undefined) return helper;
+    return ordered.find(entry => !hasInFlightBelow(entry.card, helpers, at)) ?? (ordered[0] as Held);
+  });
+  return [...chosen, ...anonymous];
+}
+
+/**
+ * Slots in use in `scope` (one project, or the whole machine when `null`), minus the paused. FERRETS are counted (D6): each
+ * named ferret once in the scope (`oneEntryPerFerret`). A slot belongs to a TREE (see `treeKeyOf`), and
+ * usage(tree) = max(L, H + W): L the leads in it, H the helpers' ferrets running in it, W the leads that are WORKING. A lead is
+ * WAITING only when every parent it holds has a descendant in flight; a waiting lead lends its slot to the helpers of its own
+ * tree, never to another tree. Two leads with different ferrets are two leads. Leads that name no ferret (a hand-built input,
+ * a card this plan assigns) are ONE lead per tree, and join a named one rather than add to it. Project and machine totals are
+ * the sum over trees.
  */
 function usageIn(scope: string | null, held: readonly Held[], paused: ReadonlySet<CardId>, at: UsageContext): Usage {
   const live = held.filter(entry => !paused.has(entry.card.id));
   const helpers = new Set(live.filter(entry => entry.as === 'helper').map(entry => entry.card.id));
-  const trees = new Map<string, { leads: SchedulerCard[]; helpers: number }>();
-  for (const entry of live) {
-    if (scope !== null && entry.card.project !== scope) continue;
+  const here = live.filter(entry => scope === null || entry.card.project === scope);
+  const trees = new Map<string, { named: Held[]; anonymous: Held[]; helpers: number }>();
+  for (const entry of oneEntryPerFerret(here, helpers, at)) {
     const key = treeKeyOf(entry.card, at.tree);
-    const found = trees.get(key) ?? { leads: [], helpers: 0 };
-    if (entry.as === 'lead') found.leads.push(entry.card);
-    else found.helpers += entry.ferrets;
+    const found = trees.get(key) ?? { named: [], anonymous: [], helpers: 0 };
+    if (entry.as === 'helper') found.helpers += entry.ferrets;
+    else if (entry.ferret === undefined) found.anonymous.push(entry);
+    else found.named.push(entry);
     trees.set(key, found);
   }
   let total = 0;
   const leadTrees = new Set<string>();
   for (const [key, found] of trees) {
-    const lead = found.leads.length > 0 ? 1 : 0;
-    if (lead === 1) leadTrees.add(key);
-    const waiting = lead === 1 && found.leads.every(card => hasInFlightBelow(card, helpers, at));
-    total += Math.max(lead, found.helpers + (lead === 1 && !waiting ? 1 : 0));
+    const waiting = (entry: Held): boolean => hasInFlightBelow(entry.card, helpers, at);
+    const leads = found.named.map(entry => ({ working: !waiting(entry) }));
+    if (found.anonymous.length > 0) {
+      const anonymousWorking = !found.anonymous.every(waiting);
+      if (leads.length === 0) leads.push({ working: anonymousWorking });
+      else if (anonymousWorking) {
+        const idle = leads.find(lead => !lead.working);
+        if (idle !== undefined) idle.working = true;
+      }
+    }
+    if (leads.length > 0) leadTrees.add(key);
+    total += Math.max(leads.length, found.helpers + leads.filter(lead => lead.working).length);
   }
   return { total, leadTrees };
 }
@@ -326,7 +363,14 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
     const card = index.get(entry.card);
     return card === undefined
       ? []
-      : [{ card, as: entry.as, ferrets: entry.as === 'helper' ? (entry.ferrets ?? 1) : 1 }];
+      : [
+          {
+            card,
+            as: entry.as,
+            ferrets: entry.as === 'helper' ? (entry.ferrets ?? 1) : 1,
+            ...(entry.ferret === undefined ? {} : { ferret: entry.ferret }),
+          },
+        ];
   });
   const reserved = new Map<string | null, number>();
 

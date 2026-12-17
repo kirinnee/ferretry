@@ -130,18 +130,20 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
   const parents = new Set(
     workTasks.flatMap(task => (task.parent !== null && index.isLocal(task.parent) ? [task.parent.id] : [])),
   );
-  const running: { card: TaskId; as: 'helper' | 'lead'; ferrets: number }[] = [];
+  const running: { card: TaskId; as: 'helper' | 'lead'; ferrets: number; ferret: string }[] = [];
   const cards = workTasks.map(task => {
     const held = task.assignee !== null && facts.live.has(task.assignee);
     const state = stateOfTask(task, held);
     const leaf = !parents.has(task.id);
-    // ONE RULE: a slot is held by every live ferret assigned to a task of the project, whatever the task's stage (work,
-    // stalled, failed, dropped, superseded, a spec, a build): the slot belongs to the ferret, never to the stage.
-    if (held) {
+    // ONE RULE: every card a LIVE ferret is assigned is listed with that ferret's name, whatever its stage (work, stalled,
+    // failed, dropped, superseded, a spec, a build). The scheduler counts FERRETS, not cards: a ferret on two cards is one
+    // slot, and the slot belongs to the ferret until it stops, never to the stage of its task.
+    if (held && task.assignee !== null) {
       running.push({
         card: task.id,
         as: leaf ? 'helper' : 'lead',
         ferrets: Math.max(1, facts.roles.get(task.id) ?? 1),
+        ferret: task.assignee,
       });
     }
     const topic = effectiveTopicOf(task, index);
