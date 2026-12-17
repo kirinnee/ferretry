@@ -6,7 +6,8 @@ Later, background jobs and terminals will too.
 
 - **Fixed now (CORE-30a):** the frames, ids, versions, limits, grants and error sentences.
   They are types in `packages/core/kernel/contract/bus/`, imported as `@ferretry/kernel/contract/bus`.
-- **Not built yet:** the engine. CORE-30 builds it: launch, slices, transports and restarts.
+- **Built (FT-2):** the engine, in `packages/core/kernel/bus/` (imported as `@ferretry/kernel/bus`): [what the engine does](#what-the-engine-does).
+- **Not built yet:** launch, slices, hello checks and the crash supervisor's restarts (FT-3), the host link (FT-4), and the byte transports.
 - **Build on it now:** CP-3 (`@ferretry/plugin-sdk`) can write against these types today.
 
 ## The rules
@@ -233,6 +234,27 @@ The beat is per **kind**, not one number for every process.
   The host copies the answer into `heartbeatMs` and `missedBeats` of that process's `welcome` limits.
 - A plugin host may get a looser beat. It stays inside `BUS_HEARTBEAT_RANGE` (250 ms to 10 s, 2 to 10 misses).
 - A kind changes nothing else in the limits.
+
+## What the engine does
+
+The engine is library code. Nothing boots it yet. It implements the frames above as written: **no new frame**.
+
+- **Answers.** The memory is per caller: 1,024 answers or 60 s, at most 64 KiB per answer and 1 MiB per caller.
+  A bigger answer is not kept, so a repeat of it runs again (allowed for `none`; a ledgered method's store row answers).
+  A `timeout`, `busy` or `closed` is never kept: the same id may be sent again and must run.
+  A repeat of a request that is still running adds nothing; its one answer is on its way.
+  A repeat is looked up **before** the fence is checked, so it gets the first answer even if the target has moved since.
+- **Caps.** 16 in flight and 128 streams per caller, 64 and 512 in all. The key is the caller and the id together,
+  and the host refuses a process that names another owner, so no caller can fill another caller's slots.
+- **Lanes.** A method may name a `lane` (`send`, `stop`, …) in the engine's method table. Each lane has its own cap.
+  A full `send` lane answers `busy` and never delays `stop`.
+- **Credit.** A stream holds no buffer. The source is read by version, and an item the transport could not take is read again.
+  A follower that grants no credit stalls its own stream only.
+- **Beats and crashes.** The host counts a beat only when its number rises; `missedBeats` looks in a row without one
+  closes the bus `missed-beats`. `CrashBudget` is the 3-in-10-minutes rule; `parkedPeer` answers `parked`.
+- **Nothing blocks.** A transport that is `full` gets an outbox of 256 frames, then the bus is closed. Events, beats and stream items are
+  never held.
+- **Ids are matched by caller and id.** Over the host link a forwarder prefixes its own name onto an id (FT-4); the engine reads an id as opaque text.
 
 ## What CORE-30 builds
 
