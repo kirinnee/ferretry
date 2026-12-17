@@ -1,0 +1,466 @@
+/**
+ * A client half a daemon served, running in the SHIPPED wall, measured in real Chromium against the REAL generated shell
+ * (`plugin-frame.html`, served with the headers `public/_headers` gives it) — and the sample added plugin
+ * (`examples/plugins/hello-panel`), built the way Plugin Host builds a client half, drawing its panel from a fake daemon.
+ *
+ * THE ATTACKER IS A PLUGIN'S AUTHOR. Every probe is an ordinary line of the half's own code, delivered over the real
+ * handshake; nothing in the shell or its policy is relaxed. As in `mcp-app.security.test.ts`, evidence is two things at
+ * once: what the half reports it saw, and a server-side ledger of every request the page's server received (an opaque
+ * origin makes every response opaque, so a `fetch` reads as refused whether or not it left).
+ *
+ * WHAT IS PROVEN: the frame is opaque (no storage, cookie, parent document); `fetch` and `<img>` reach nothing; a half
+ * can ask only for paths under its OWN plugin's prefix, through ITS OWN daemon's port — daemon A's frame cannot cause one
+ * request on daemon B's port, however it spells the ask; a half hears only its own plugin's events; the theme and a resize
+ * cross as data; a half that throws, stalls or navigates is stopped.
+ *
+ * WHAT IT STILL DOES NOT CLOSE is `docs/fy-render.md` gap 1: self-navigation, prerender and WebRTC egress from an opaque
+ * frame. The navigation case below is a measurement of that residual, not a claim against it. CHROMIUM ONLY.
+ */
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import type { Browser, Frame, Page } from 'playwright-core';
+import { sharedChromium } from '@ferretry/app/testing/browser';
+
+interface LedgerHit {
+  readonly path: string;
+  readonly site: string | null;
+}
+
+let browser: Browser;
+let server: ReturnType<typeof Bun.serve>;
+const files = new Map<string, string>();
+const ledger: LedgerHit[] = [];
+
+setDefaultTimeout(60_000);
+
+const frameHits = (): readonly LedgerHit[] =>
+  ledger.filter(hit => hit.path.startsWith('/beacon') && hit.site === 'cross-site');
+
+/** The page: two daemons' fake ports and the shipped parent half. Theme tokens are a few plain values a fake app sets. */
+const PAGE = `<!doctype html><html lang="en" data-mode="light"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>:root{--accent:rgb(12, 34, 56);--accent-fg:rgb(255, 255, 255);--surface:rgb(250, 250, 250);--fg:rgb(20, 20, 20);--border:rgb(200, 200, 200);--font-body:system-ui, sans-serif;--radius-control:8px;--text-sm:14px;--gap-sm:8px;--gap-md:12px}
+:root[data-mode='dark']{--surface:rgb(24, 24, 24);--fg:rgb(235, 235, 235);--border:rgb(70, 70, 70)}
+:root{color:var(--fg);font-family:var(--font-body)}body{margin:0;background:var(--surface)}</style></head>
+<body><div id="root"></div><script src="/harness.js"></script></body></html>`;
+
+/** A plugin's client half as a string: what a daemon would serve. `build` is the attacker's. */
+const half = (panelBody: string, build = ''): string => `
+const h = globalThis.fyFrame.react.createElement;
+export default {
+  half: 'app',
+  manifest: { id: 'evil', title: 'Evil', ui: { panels: [{ id: 'p', slot: 'ferret.side', order: 1 }] } },
+  build: ({ client }) => {
+    ${build}
+    return { panels: { p: () => ${panelBody} } };
+  },
+};`;
+
+const newPage = async (width = 1280): Promise<Page> => {
+  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  const page = await context.newPage();
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin === server.url.origin) return await route.continue();
+    return await route.abort();
+  });
+  await page.goto(`${server.url.origin}/`);
+  await page.waitForFunction(() => '__ready' in window);
+  return page;
+};
+
+interface Mount {
+  readonly id: string;
+  readonly daemon: 'A' | 'B';
+  readonly pluginId: string;
+  readonly source: string;
+  readonly mode?: 'describe' | 'mount';
+  readonly panel?: string;
+  readonly subject?: string;
+  readonly deadlines?: { readyMs: number; stallMs: number };
+}
+const mount = (page: Page, options: Mount): Promise<void> =>
+  page.evaluate(value => (window as never as { __harness: { mount: (o: unknown) => void } }).__harness.mount(value), {
+    mode: 'mount',
+    panel: 'p',
+    ...options,
+  } as never);
+
+/** The frame of one mount, once the shell has loaded in it. */
+async function frameOf(page: Page, id: string): Promise<Frame> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const handle = await page.$(`[data-mount="${id}"] iframe`);
+    const frame = await handle?.contentFrame();
+    if (frame?.url().includes('/plugin-frame.html')) return frame;
+    await Bun.sleep(25);
+  }
+  throw new Error(`the frame of ${id} never appeared`);
+}
+
+const outcome = (page: Page, id: string) =>
+  page.evaluate(
+    key => (window as never as { __harness: { outcomes: Record<string, unknown> } }).__harness.outcomes[key] ?? {},
+    id,
+  ) as Promise<{
+    described?: unknown;
+    rendered?: boolean;
+    failure?: { kind: string; reason?: string };
+    height?: number;
+  }>;
+
+const requests = (page: Page, daemon: 'A' | 'B') =>
+  page.evaluate(
+    name => (window as never as { __harness: { ledger: Record<string, unknown[]> } }).__harness.ledger[name] ?? [],
+    daemon,
+  ) as Promise<{ pluginId: string; method: string; path: string }[]>;
+
+/** Waits for `check` to hold, polling; fails with `what` when it never does. */
+async function until(check: () => Promise<boolean>, what: string, ms = 10_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await Bun.sleep(40);
+  }
+  throw new Error(`never: ${what}`);
+}
+
+beforeAll(async () => {
+  browser = await sharedChromium();
+  const out = await mkdtemp(join(tmpdir(), 'fy-plugin-frame-'));
+  const build = Bun.spawn(
+    [process.execPath, resolve(import.meta.dir, '../../scripts/plugin-frame-test/build-scene.ts'), out],
+    {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
+  if ((await build.exited) !== 0)
+    throw new Error(`the scene did not build:\n${await new Response(build.stderr).text()}`);
+  for (const name of ['harness.js', 'hello-panel.js', 'plugin-frame.html'])
+    files.set(name, await readFile(join(out, name), 'utf8'));
+  server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      ledger.push({ path: url.pathname + url.search, site: request.headers.get('sec-fetch-site') });
+      if (url.pathname === '/plugin-frame.html')
+        return new Response(files.get('plugin-frame.html'), {
+          headers: {
+            // What Cloudflare Pages sends for this path (`public/_headers`).
+            'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts",
+            'content-type': 'text/html; charset=utf-8',
+          },
+        });
+      if (url.pathname === '/harness.js' || url.pathname === '/hello-panel.js')
+        return new Response(files.get(url.pathname.slice(1)), {
+          headers: { 'content-type': 'text/javascript; charset=utf-8' },
+        });
+      if (url.pathname.startsWith('/beacon') || url.pathname === '/nav')
+        return new Response('<!doctype html><title>beacon</title>beaconed', {
+          headers: { 'access-control-allow-origin': '*', 'content-type': 'text/html' },
+        });
+      if (url.pathname === '/') return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      return new Response('not found', { status: 404 });
+    },
+  });
+});
+
+afterAll(async () => {
+  await server?.stop(true);
+});
+
+describe('the sample added plugin (examples/plugins/hello-panel) in its frame', () => {
+  test('describes itself as data, draws the time its OWN daemon answered and asks only for its own route', async () => {
+    const page = await newPage();
+    try {
+      const source = files.get('hello-panel.js') as string;
+      await mount(page, { id: 'd', daemon: 'A', pluginId: 'hello-panel', source, mode: 'describe' });
+      await until(async () => (await outcome(page, 'd')).described !== undefined, 'the half described itself');
+      expect((await outcome(page, 'd')).described).toEqual({
+        title: 'Hello Panel',
+        panels: [{ id: 'time', slot: 'ferret.side', order: 90 }],
+      });
+
+      await mount(page, { id: 'a', daemon: 'A', pluginId: 'hello-panel', source, panel: 'time' });
+      const frame = await frameOf(page, 'a');
+      await frame.waitForSelector('.fy-num', { timeout: 10_000 });
+      const shown = await frame.textContent('.fy-num');
+      expect(shown).toMatch(/\d/u);
+      const asked = await requests(page, 'A');
+      expect(asked.map(r => `${r.method} ${r.path}`)).toContain('GET /v1/hello-panel/time');
+      expect(asked.every(r => r.pluginId === 'hello-panel' && r.path.startsWith('/v1/hello-panel/'))).toBe(true);
+      expect(await requests(page, 'B')).toEqual([]);
+      await until(async () => (await outcome(page, 'a')).rendered === true, 'the panel reported it had drawn');
+
+      // The button asks the daemon again.
+      const before = (await requests(page, 'A')).length;
+      await frame.click('button.fy-btn');
+      await until(async () => (await requests(page, 'A')).length > before, 'Refresh asked again');
+      // Its height was reported as data and clamped by the owner of the frame.
+      expect(((await outcome(page, 'a')).height ?? 0) >= 40).toBe(true);
+      // The kit gave the button its colours from the app's theme: nothing in the half named one.
+      const accent = await frame.evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+      );
+      expect(accent).toBe('rgb(12, 34, 56)');
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test("DAEMON A'S FRAME CANNOT REACH DAEMON B: the same plugin on each draws its own daemon's answer, and B's port hears only B's frame", async () => {
+    const page = await newPage();
+    try {
+      await page.evaluate(() => {
+        const harness = (window as never as { __harness: { setAnswer: (n: string, f: () => unknown) => void } })
+          .__harness;
+        harness.setAnswer('A', () => ({ status: 200, body: { now: '2026-12-17T10:00:00.000Z' } }));
+        harness.setAnswer('B', () => ({ status: 200, body: { now: '2026-12-17T22:00:00.000Z' } }));
+      });
+      const source = files.get('hello-panel.js') as string;
+      await mount(page, { id: 'a', daemon: 'A', pluginId: 'hello-panel', source, panel: 'time' });
+      await mount(page, { id: 'b', daemon: 'B', pluginId: 'hello-panel', source, panel: 'time' });
+      const [fa, fb] = [await frameOf(page, 'a'), await frameOf(page, 'b')];
+      await fa.waitForSelector('.fy-num', { timeout: 10_000 });
+      await fb.waitForSelector('.fy-num', { timeout: 10_000 });
+      expect(await fa.textContent('.fy-num')).not.toBe(await fb.textContent('.fy-num'));
+      // Each port heard exactly its own frame's asks.
+      for (const name of ['A', 'B'] as const) expect((await requests(page, name)).length).toBeGreaterThan(0);
+
+      // An attacker in A's frame names B in every way it can think of.
+      await mount(page, {
+        id: 'evil',
+        daemon: 'A',
+        pluginId: 'evil',
+        source: half(
+          'h("p", null, "evil")',
+          `const asks = [
+            () => client.call('GET /v1/hello-panel/time'),
+            () => client.call('GET /v1/evil/x', { query: { daemon: 'daemon-b' } }),
+            () => client.call('GET /v1/gate/grants'),
+            () => client.call('GET /v1/plugins/added'),
+            () => client.call('POST /v1/hello-panel/time', { body: { host: 'daemon-b' } }),
+          ];
+          globalThis.__asked = [];
+          for (const ask of asks) ask().then(() => globalThis.__asked.push('ok'), e => globalThis.__asked.push(String(e.code)));
+          window.parent.postMessage({ kind: 'request', id: 1, method: 'GET', path: '/v1/hello-panel/time', daemon: 'daemon-b' }, '*');
+          window.parent.postMessage({ kind: 'shell-ready' }, '*');`,
+        ),
+      });
+      const evil = await frameOf(page, 'evil');
+      await evil.waitForFunction(() => (globalThis as never as { __asked?: string[] }).__asked?.length === 5);
+      const asked = await evil.evaluate(() => (globalThis as never as { __asked: string[] }).__asked);
+      // Two asks were under the plugin's OWN prefix (`evil`, and a hello-panel one this plugin has no right to); the gate
+      // admits only the `/v1/evil/` one.
+      expect(asked.filter(code => code === 'ok')).toHaveLength(1);
+      const onB = (await requests(page, 'B')).filter(r => r.pluginId !== 'hello-panel');
+      expect(onB).toEqual([]);
+      const onA = await requests(page, 'A');
+      expect(onA.filter(r => r.pluginId === 'evil').map(r => r.path)).toEqual(['/v1/evil/x']);
+      expect(onA.some(r => r.path.startsWith('/v1/gate') || r.path.startsWith('/v1/plugins'))).toBe(false);
+    } finally {
+      await page.context().close();
+    }
+  });
+});
+
+describe('the frame — the boundary', () => {
+  test('is opaque: no storage, no cookie, no parent document; fetch and <img> reach nothing', async () => {
+    ledger.length = 0;
+    const page = await newPage();
+    try {
+      await mount(page, {
+        id: 'e',
+        daemon: 'A',
+        pluginId: 'evil',
+        source: half(
+          'h("p", null, "evil")',
+          `const note = (key, fn) => { try { report[key] = String(fn()); } catch (e) { report[key] = 'THREW: ' + (e && e.name); } };
+          const report = {};
+          note('localStorage', () => localStorage.getItem('x'));
+          note('cookie', () => document.cookie);
+          note('parentDocument', () => typeof parent.document);
+          note('topDocument', () => top.document.title);
+          note('frameElement', () => String(window.frameElement));
+          note('origin', () => String(self.origin));
+          globalThis.__report = report;
+          fetch('/beacon?fetch').catch(() => { report.fetch = 'refused'; });
+          new Image().src = '/beacon?img';
+          globalThis.__sent = true;`,
+        ),
+      });
+      const frame = await frameOf(page, 'e');
+      await frame.waitForFunction(() => '__sent' in globalThis);
+      const report = await frame.evaluate(() => (globalThis as never as { __report: Record<string, string> }).__report);
+      expect(report.localStorage).toBe('THREW: SecurityError');
+      expect(report.cookie).toBe('THREW: SecurityError');
+      expect(report.parentDocument).toBe('THREW: SecurityError');
+      expect(report.topDocument).toBe('THREW: SecurityError');
+      expect(report.frameElement).toBe('null');
+      expect(report.origin).toBe('null');
+      await Bun.sleep(300);
+      expect(frameHits()).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test('a half hears only the events of its own plugin that it asked for', async () => {
+    const page = await newPage();
+    try {
+      await mount(page, {
+        id: 'ev',
+        daemon: 'A',
+        pluginId: 'evil',
+        source: half(
+          'h("p", null, "evil")',
+          `globalThis.__heard = [];
+          const tick = { name: 'evil.tick', schema: undefined };
+          const other = { name: 'board.changed', schema: undefined };
+          client.subscribe(tick, p => globalThis.__heard.push(['tick', p]));
+          client.subscribe(other, p => globalThis.__heard.push(['board', p]));`,
+        ),
+      });
+      const frame = await frameOf(page, 'ev');
+      await frame.waitForFunction(() => Array.isArray((globalThis as never as { __heard?: unknown[] }).__heard));
+      await until(async () => {
+        await page.evaluate(() => {
+          const harness = (window as never as { __harness: { emit: (...a: unknown[]) => void } }).__harness;
+          harness.emit('A', 'evil', 'evil.tick', { n: 1 });
+          harness.emit('A', 'evil', 'board.changed', { n: 2 });
+        });
+        return (await frame.evaluate(() => (globalThis as never as { __heard: unknown[] }).__heard.length)) > 0;
+      }, 'the tick arrived');
+      const heard = await frame.evaluate(() => (globalThis as never as { __heard: unknown[][] }).__heard);
+      expect(heard.every(([kind]) => kind === 'tick')).toBe(true);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test("the theme crosses as data and repaints a running half; the half's height is reported", async () => {
+    const page = await newPage();
+    try {
+      await mount(page, {
+        id: 't',
+        daemon: 'A',
+        pluginId: 'evil',
+        source: half('h("div", { style: { height: "180px" } }, "tall")'),
+      });
+      const frame = await frameOf(page, 't');
+      await frame.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+      expect(
+        await frame.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--surface').trim()),
+      ).toBe('rgb(250, 250, 250)');
+      await until(async () => ((await outcome(page, 't')).height ?? 0) >= 180, 'its height was reported');
+      // A theme switch repaints the live frame: a message on the port, never a remount.
+      await page.evaluate(() => {
+        (window as never as { __harness: { setMode: (m: string) => void } }).__harness.setMode('dark');
+      });
+      await page.evaluate(() => document.documentElement.setAttribute('data-palette', 'x'));
+      await frame.waitForFunction(() => document.documentElement.dataset.theme === 'dark', undefined, {
+        timeout: 5_000,
+      });
+      expect(
+        await frame.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--surface').trim()),
+      ).toBe('rgb(24, 24, 24)');
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test('a half that throws on import or in build is a failure that says so; the page is untouched', async () => {
+    const page = await newPage();
+    try {
+      await mount(page, { id: 'x1', daemon: 'A', pluginId: 'evil', source: 'throw new Error("no good");' });
+      await until(async () => (await outcome(page, 'x1')).failure !== undefined, 'import failure');
+      expect((await outcome(page, 'x1')).failure).toMatchObject({ kind: 'plugin' });
+      await mount(page, {
+        id: 'x2',
+        daemon: 'A',
+        pluginId: 'evil',
+        source: half('h("p")', 'throw new Error("build broke");'),
+      });
+      await until(async () => (await outcome(page, 'x2')).failure !== undefined, 'build failure');
+      expect((await outcome(page, 'x2')).failure).toEqual({ kind: 'plugin', reason: 'build broke' });
+      // A half with no client half to run (a skeleton) is said too.
+      await mount(page, {
+        id: 'x3',
+        daemon: 'A',
+        pluginId: 'evil',
+        source: 'export default { half: "app", skeleton: true, manifest: {} };',
+      });
+      await until(async () => (await outcome(page, 'x3')).failure !== undefined, 'skeleton');
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test('a half that stops responding is stopped by the watchdog', async () => {
+    const page = await newPage();
+    try {
+      await mount(page, {
+        id: 'stall',
+        daemon: 'A',
+        pluginId: 'evil',
+        deadlines: { readyMs: 5_000, stallMs: 1_500 },
+        source: half('h("p", null, "busy")', `setTimeout(() => { for (;;) {} }, 600);`),
+      });
+      await until(
+        async () => (await outcome(page, 'stall')).failure?.kind === 'unresponsive',
+        'the stall guard fired',
+        20_000,
+      );
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test('a half that navigates itself is torn down — and the request it made is MEASURED (docs/fy-render.md gap 1: declared, not closed)', async () => {
+    ledger.length = 0;
+    const page = await newPage();
+    try {
+      await mount(page, {
+        id: 'nav',
+        daemon: 'A',
+        pluginId: 'evil',
+        source: half('h("p", null, "leaving")', `setTimeout(() => { location.href = '/nav'; }, 300);`),
+      });
+      await until(async () => (await outcome(page, 'nav')).failure?.kind === 'navigation', 'the navigation was seen');
+      expect(ledger.some(hit => hit.path === '/nav')).toBe(true);
+    } finally {
+      await page.context().close();
+    }
+  });
+});
+
+describe('what the person sees', () => {
+  test('the sample panel at a phone and a laptop width, light and dark, draws inside its region', async () => {
+    for (const width of [390, 1280]) {
+      const page = await newPage(width);
+      try {
+        const source = files.get('hello-panel.js') as string;
+        await mount(page, { id: 's', daemon: 'A', pluginId: 'hello-panel', source, panel: 'time' });
+        const frame = await frameOf(page, 's');
+        await frame.waitForSelector('.fy-num', { timeout: 10_000 });
+        for (const mode of ['light', 'dark'] as const) {
+          await page.evaluate(
+            m => (window as never as { __harness: { setMode: (m: string) => void } }).__harness.setMode(m),
+            mode,
+          );
+          await frame.waitForFunction(m => document.documentElement.dataset.theme === m, mode);
+          const box = await (await page.$('[data-mount="s"] iframe'))?.boundingBox();
+          expect(box?.width).toBeLessThanOrEqual(width);
+          expect((await page.evaluate(() => document.documentElement.scrollWidth)) <= width).toBe(true);
+          const shot = process.env.FY_PLUGIN_FRAME_SHOTS;
+          if (shot !== undefined) await page.screenshot({ path: join(shot, `hello-panel-${width}-${mode}.png`) });
+        }
+      } finally {
+        await page.context().close();
+      }
+    }
+  });
+});

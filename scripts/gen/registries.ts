@@ -45,6 +45,7 @@ import {
   sha256,
   surfaceOf,
 } from './lib/hashes.ts';
+import { clientHalfHash } from './lib/client-hashes.ts';
 import { type ImportEdge, importsOf, scannedImportsOf } from './lib/imports.ts';
 import { clientHalfHash } from './lib/client-hashes.ts';
 import { readPendingApps } from './lib/pending-apps.ts';
@@ -367,7 +368,7 @@ function surfacesRegistry(model: Model): string {
     const appName = ident('app', id);
     if (app !== undefined) imports.push(`import ${appName} from '${importPath(out, app)}';`);
     entries.push(
-      `    { id: ${JSON.stringify(id)}, title: ${manifest}.title, core: ${manifest}.core, contract: ${JSON.stringify(model.hashes.get(id)?.effective ?? 'unhashed')}, consumes: ${JSON.stringify([...(model.consumed.get(id) ?? [])].sort())}, manifest: ${manifest}${app === undefined ? '' : `, app: ${appName}`} },`,
+      `    { id: ${JSON.stringify(id)}, title: ${manifest}.title, core: ${manifest}.core, contract: ${JSON.stringify(model.hashes.get(id)?.effective ?? 'unhashed')}, consumes: ${JSON.stringify([...(model.consumed.get(id) ?? [])].sort())}, manifest: ${manifest}${app === undefined ? '' : `, app: ${appName}, clientHash: ${JSON.stringify(clientHalfHash(pkg))}`} },`,
     );
   }
   const version =

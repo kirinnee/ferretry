@@ -25,6 +25,11 @@ export interface PanelRef {
   readonly id: string;
   readonly slot: string;
   readonly order: number;
+  /**
+   * A panel of a plugin whose client half was FETCHED from this daemon: drawn as a sealed frame (`loading/panels.tsx`), not as
+   * a compiled view. Never set by the layout engine; it comes only from the daemon's own verified plugin list.
+   */
+  readonly walled?: true;
 }
 
 export interface Views {
