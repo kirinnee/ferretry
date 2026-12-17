@@ -64,6 +64,7 @@ import {
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
+import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
 import { type FeedScope, planBoard, planCloseNotes, planDismissers, planFeed, planVersion } from './store/queries.ts';
 import { type AskDb, idNumber, idText, toFull } from './store/rows.ts';
@@ -89,6 +90,8 @@ export interface AsksServiceDeps {
   /** The vault's read-scoped redaction: every title, summary and child text a Find read serves leaves it masked. */
   readonly redaction: Pick<Redaction, 'read'>;
   readonly lineage: AskLineage;
+  /** Who is in whose lineage and who the Warden started: what a ferret's SEARCH is judged by (the per-ferret board reads' rule). Absent: a ferret's search finds nothing. */
+  readonly reach?: FerretReach;
   /** `after` is the kernel clock's timer (a cancel is returned): the apply deadline never reads a global timer. */
   readonly clock: { now(): string; nowMs(): number; after(delayMs: number, fn: () => void): () => void };
   readonly publish: {
@@ -164,7 +167,12 @@ export class AsksService {
   constructor(deps: AsksServiceDeps) {
     this.#deps = deps;
     this.#reader = new FindReader({ store: deps.store, clock: deps.clock, redaction: deps.redaction });
-    this.#search = new AskSearch({ store: deps.store, clock: deps.clock, redaction: deps.redaction });
+    this.#search = new AskSearch({
+      store: deps.store,
+      clock: deps.clock,
+      redaction: deps.redaction,
+      ...(deps.reach === undefined ? {} : { reach: deps.reach }),
+    });
   }
 
   /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
@@ -181,7 +189,7 @@ export class AsksService {
       snooze: (ref, input, meta) => this.snooze(caller, ref, input, meta),
       find: query => this.find(caller, query),
       // read-scoped: none — AskSearch opens the vault's read scope itself and answers masked text only
-      search: query => this.#search.search(query),
+      search: (query, options) => this.#search.search(query, options),
       show: ref => this.show(ref),
       child: ((ref: AskRef, which: AskChild, query?: AskChildQuery) =>
         this.child(ref, which, query)) as AsksApiV2['child'],

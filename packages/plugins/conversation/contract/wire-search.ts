@@ -1,5 +1,5 @@
 /** Searching work and a ferret's own words (today's `work-search.ts`, `session-search.ts`). */
-import { InstantSchema } from '@ferretry/std';
+import { type Deadline, InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
 const NonNegativeInteger = z.number().int().nonnegative();
@@ -25,6 +25,9 @@ export const WorkKindInputSchema = z
   .enum(['card', 'ask', 'task', 'agenda'])
   .transform((kind): WorkKind => (kind === 'task' ? 'card' : kind === 'agenda' ? 'ask' : kind));
 export const WorkStateSchema = z.enum(['open', 'closed', 'dropped']);
+/** Which pieces of work a search is asked for by STATE: the open ones, the closed ones (closed, dropped, addressed) or both. */
+export const WorkStateFilterSchema = z.enum(['open', 'closed', 'all']);
+export type WorkStateFilter = z.infer<typeof WorkStateFilterSchema>;
 export const WorkFieldSchema = z.enum([
   'id',
   'title',
@@ -41,27 +44,99 @@ export const WorkFieldSchema = z.enum([
   'resolution',
 ]);
 
-const TOPIC = /^[\^!&]?(?:[^\s/]+\/)?(A[1-9][0-9]{0,8})$/iu;
+const TOPIC = /^[\^!&]?(?:([^\s/]+)\/)?(A[1-9][0-9]{0,8})$/iu;
 
-/** A topic is one agenda item, named by its id: `A12`, `^A12` or `lead/A12`; it is read as the bare, upper-case id. */
+/**
+ * A topic is one agenda item. Its key is the board's own, `<ferret>/<ask id>` (`lead/A12`), and it is kept whole end to end; a
+ * bare id (`A12`, `^A12`) names the item without its ferret and is resolved against the asks store by the daemon. The id is
+ * read upper-case, the ferret as written.
+ */
 export const WorkTopicSchema = z
   .string()
   .trim()
   .regex(TOPIC, 'a topic is an agenda item: A12, ^A12 or lead/A12')
-  .transform(topic => (TOPIC.exec(topic)?.[1] ?? topic).toUpperCase());
+  .transform(topic => {
+    const found = TOPIC.exec(topic);
+    const id = found?.[2]?.toUpperCase() ?? topic;
+    return found?.[1] === undefined ? id : `${found[1]}/${id}`;
+  });
 
-export const WorkSearchQuerySchema = z.strictObject({
-  q: z.string().trim().min(1).max(MAX_WORK_SEARCH_QUERY_LENGTH),
-  kind: WorkKindInputSchema.optional(),
-  open: z.boolean().default(false),
-  all: z.boolean().optional(),
-  project: z.string().min(1).optional(),
-  /** Only the work of one agenda item: its tasks (and theirs) and the item itself. */
-  topic: WorkTopicSchema.optional(),
-  limit: z.number().int().min(1).max(MAX_WORK_SEARCH_LIMIT).default(DEFAULT_WORK_SEARCH_LIMIT),
-  /** Hits skipped: the next page of the same search starts at `offset + limit`. */
-  offset: z.number().int().min(0).max(MAX_WORK_SEARCH_OFFSET).default(0),
-});
+/**
+ * What a search carries besides its page: the query a cursor belongs to. A continuation is only good for the search that made
+ * it, so a cursor names this and the daemon refuses one that was made for another.
+ */
+const signatureOf = (query: {
+  readonly q: string;
+  readonly kind?: WorkKind | undefined;
+  readonly state: WorkStateFilter;
+  readonly all?: boolean | undefined;
+  readonly project?: string | undefined;
+  readonly topic?: string | undefined;
+}): string =>
+  JSON.stringify([
+    query.q,
+    query.kind ?? null,
+    query.state,
+    query.all ?? null,
+    query.project ?? null,
+    query.topic ?? null,
+  ]);
+
+/** A short, stable digest of a text (cyrb53, base 36): it names a search inside a cursor; it is a consistency check, never a secret. */
+const digest = (text: string): string => {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let at = 0; at < text.length; at += 1) {
+    const code = text.charCodeAt(at);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+};
+
+/** The cursor of the page that starts at `offset`: opaque to a client, verified by the daemon (`<offset>.<digest of the search>`). */
+export const workSearchCursor = (query: Parameters<typeof signatureOf>[0], offset: number): string =>
+  `${String(offset)}.${digest(signatureOf(query))}`;
+
+const CURSOR = /^([0-9]{1,3})\.([0-9a-z]{1,16})$/u;
+
+export const WorkSearchQuerySchema = z
+  .strictObject({
+    q: z.string().trim().min(1).max(MAX_WORK_SEARCH_QUERY_LENGTH),
+    kind: WorkKindInputSchema.optional(),
+    /** `open: true` is the earlier spelling of `state: open`. */
+    open: z.boolean().optional(),
+    state: WorkStateFilterSchema.optional(),
+    all: z.boolean().optional(),
+    project: z.string().min(1).optional(),
+    /** Only the work of one agenda item: its tasks (and theirs) and the item itself. */
+    topic: WorkTopicSchema.optional(),
+    limit: z.number().int().min(1).max(MAX_WORK_SEARCH_LIMIT).default(DEFAULT_WORK_SEARCH_LIMIT),
+    /** Hits skipped: the next page of the same search starts at `offset + limit`. */
+    offset: z.number().int().min(0).max(MAX_WORK_SEARCH_OFFSET).optional(),
+    /** The continuation an answer named (`next`), in place of an offset: it is only good for the search that made it. */
+    cursor: z.string().min(1).max(1_024).optional(),
+  })
+  .transform((input, context) => {
+    const { open, state: asked, cursor, offset: given, ...rest } = input;
+    const refuse = (message: string, path: string): never => {
+      context.addIssue({ code: 'custom', message, path: [path] });
+      return z.NEVER;
+    };
+    if (open === true && asked !== undefined && asked !== 'open') return refuse('open means state=open', 'open');
+    const state: WorkStateFilter = asked ?? (open === true ? 'open' : 'all');
+    const query = { ...rest, state };
+    if (cursor === undefined) return { ...query, offset: given ?? 0 };
+    if (given !== undefined) return refuse('give an offset or a cursor, not both', 'cursor');
+    const found = CURSOR.exec(cursor);
+    const at = Number(found?.[1]);
+    if (found === null || at > MAX_WORK_SEARCH_OFFSET)
+      return refuse('that cursor is not one this daemon made', 'cursor');
+    if (found[2] !== digest(signatureOf(query))) return refuse('that cursor belongs to another search', 'cursor');
+    return { ...query, offset: at };
+  });
 export type WorkSearchQuery = z.infer<typeof WorkSearchQuerySchema>;
 
 const hitBase = {
@@ -91,6 +166,10 @@ export const WorkSearchResponseSchema = z.strictObject({
   olderHidden: NonNegativeInteger.optional(),
   /** There is more than this answer holds: another page, or a search that ran out of its time and answered what it had. */
   more: z.boolean().optional(),
+  /** A store ran out of the search's time (or was busy): the answer holds what was read before, and the rest was not judged. */
+  partial: z.boolean().optional(),
+  /** The page after this one, for the same search (`cursor`): present only while another page exists and may be asked for. */
+  next: z.string().min(1).max(1_024).optional(),
 });
 export type WorkSearchResponse = z.infer<typeof WorkSearchResponseSchema>;
 
@@ -113,6 +192,7 @@ export const SearchWorkToolInputSchema = z.strictObject({
   query: z.string().min(1).max(MAX_WORK_SEARCH_QUERY_LENGTH),
   kind: WorkKindInputSchema.optional(),
   open: z.boolean().optional(),
+  state: WorkStateFilterSchema.optional(),
   all: z.boolean().optional(),
 });
 
@@ -141,23 +221,31 @@ export interface RawWork {
 /** What an INDEXED source is asked: the candidates for one search, best first. The words are the source's to find, never to judge. */
 export interface WorkSourceSearch {
   readonly q: string;
-  readonly open: boolean;
-  /** Closed work last touched before this instant is left out; absent: none is. */
+  readonly state: WorkStateFilter;
+  /** Closed work last touched before this instant is left out of the window; absent: none is. */
   readonly closedSince?: string;
+  /** The other side of the window: ONLY the closed work last touched before `closedSince` (what the window left out). */
+  readonly olderOnly?: boolean;
+  /** An exact id the query names (`F291`, `A3`): found whatever its age, the window never applies. */
+  readonly named?: string;
   readonly project?: string;
-  /** A bare agenda id (`A12`). */
+  /** The qualified key of an agenda item (`lead/A12`), resolved already. */
   readonly topic?: string;
-  /** How many candidates, best first. */
+  /** The FERRET asking, when one is: what it may read of the work applies before anything is matched. Absent for the owner and a device. */
+  readonly caller?: string;
+  /** How many candidates, best first: the same window for every page of a search. */
   readonly limit: number;
+  /** The one budget every read of this search shares. */
+  readonly deadline: Deadline;
 }
 
 /** An indexed source's candidates: the pieces of work whose stored text holds the words (the service judges them on masked text). */
 export interface WorkSourceAnswer {
   readonly works: readonly RawWork[];
-  /** How many pieces of work match (a source may cap the count). */
-  readonly total: number;
-  /** More match than `works` holds, or the source ran out of its time. */
+  /** More match than `works` holds: the window was full. */
   readonly more: boolean;
+  /** A read ran out of the search's time or found the store busy: `works` is what was read before, the rest was not judged. */
+  readonly partial: boolean;
 }
 
 /** Where some of the work comes from (Board hands over its cards through `search.sources`). */

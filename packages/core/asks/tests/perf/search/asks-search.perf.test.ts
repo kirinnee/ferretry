@@ -56,13 +56,14 @@ describe('the agenda search at 2,000 agendas', () => {
       { q: 'word12' },
       { q: 'word12 word33' },
       { q: 'numb' },
-      { q: 'plan word5', open: true },
-      { q: 'notes', closedSince: '2000-01-01T00:00:00.000Z', limit: 50 },
+      { q: 'plan word5', state: 'open' },
+      { q: 'notes', closedSince: '2000-01-01T00:00:00.000Z' },
     ];
     const samples: number[] = [];
     for (let n = 0; n < WARMUP + CALLS; n += 1) {
       const started = performance.now();
-      await search.search(queries[n % queries.length] as never);
+      // The whole window of candidates (300), read, authorized, masked and judged: not only the index statement.
+      await search.search({ ...(queries[n % queries.length] as object), limit: 300 } as never);
       if (n >= WARMUP) samples.push(performance.now() - started);
     }
     const p99 = p99Of(samples);
@@ -71,9 +72,9 @@ describe('the agenda search at 2,000 agendas', () => {
   });
 
   test('plans every statement through the full-text index, never a scan of the asks', async () => {
-    for (const query of [{}, { open: true }, { closedSince: 'x' }, { topic: 'A5' }]) {
-      const plans = searchPlans(AskSearchQuerySchema.parse({ q: 'word1', ...query }), '"word1"*', 400);
-      for (const plan of [plans.page, plans.count]) {
+    for (const query of [{}, { state: 'open' }, { closedSince: 'x' }, { named: 'A5' }, { topic: 'lead/A5' }]) {
+      const plans = searchPlans(AskSearchQuerySchema.parse({ q: 'word1', ...query }), '"word1"*');
+      for (const plan of [plans.page, ...(plans.named === undefined ? [] : [plans.named])]) {
         const answered = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${plan.sql}`, plan.params);
         const text = answered.ok ? answered.value.map(row => row.detail).join('\n') : '';
         expect(text).toContain('VIRTUAL TABLE INDEX');

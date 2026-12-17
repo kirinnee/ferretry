@@ -1,3 +1,4 @@
+import { ferretOf } from '@ferretry/core-gate/contract';
 import { ApiError, jsonResponse, queryValue, type RouteHandler } from '@ferretry/kernel/contract';
 import {
   SearchWorkToolInputSchema,
@@ -10,14 +11,16 @@ import {
 } from '../../contract/index.ts';
 import { parseBody } from '../reader/lib/http.ts';
 import { renderSearch } from './lib/render.ts';
+import type { WorkSearchCaller } from './lib/service.ts';
 
 /** One search over cards and asks (docs/work-search.md). `WorkSearchService` satisfies this structurally. */
 export interface WorkSearchSubsystem {
-  search(query: WorkSearchQuery): Promise<WorkSearchResponse>;
-  related(request: WorkRelatedRequest): Promise<WorkRelatedResponse>;
+  /** `caller` is the ferret asking, when one is: what it may read of the asks applies before anything is matched. */
+  search(query: WorkSearchQuery, caller?: WorkSearchCaller): Promise<WorkSearchResponse>;
+  related(request: WorkRelatedRequest, caller?: WorkSearchCaller): Promise<WorkRelatedResponse>;
 }
 
-const TEXT_FIELDS = ['q', 'kind', 'project', 'topic'] as const;
+const TEXT_FIELDS = ['q', 'kind', 'state', 'project', 'topic', 'cursor'] as const;
 
 /** The search, from the URL's query string. A field given empty is a field not given. */
 // read-scoped: none — reads the query string only; it shows no text
@@ -54,28 +57,33 @@ const searchQueryOf = (call: Parameters<RouteHandler>[0]): WorkSearchQuery => {
  */
 // read-scoped: none — answers what the service already masked; the route shows no text of its own
 export function searchRoute(search: WorkSearchSubsystem): RouteHandler {
-  return async call => jsonResponse(await search.search(searchQueryOf(call)));
+  return async call => jsonResponse(await search.search(searchQueryOf(call), { ferret: ferretOf(call) }));
 }
 
 export function relatedRoute(search: WorkSearchSubsystem): RouteHandler {
-  return async call => jsonResponse(await search.related(await parseBody(call.request, WorkRelatedRequestSchema)));
+  return async call =>
+    jsonResponse(
+      await search.related(await parseBody(call.request, WorkRelatedRequestSchema), { ferret: ferretOf(call) }),
+    );
 }
 
 /** The `search_work` agent tool: the same search, answered as the lines a model reads, with the hits as data. */
 // read-scoped: none — answers what the service already masked; the route shows no text of its own
 export function searchWorkTool(search: WorkSearchSubsystem) {
-  return async (_call: unknown, input: unknown) => {
+  return async (call: Parameters<typeof ferretOf>[0], input: unknown) => {
     const parsed = SearchWorkToolInputSchema.safeParse(input);
     if (!parsed.success) return { text: 'search_work needs a query of 1 to 200 characters', isError: true };
-    const { query, kind, open, all } = parsed.data;
-    const answer = await search.search(
-      WorkSearchQuerySchema.parse({
-        q: query,
-        ...(kind === undefined ? {} : { kind }),
-        ...(open === true ? { open: true } : {}),
-        ...(all === true ? { all: true } : {}),
-      }),
-    );
+    const { query, kind, open, state, all } = parsed.data;
+    const asked = WorkSearchQuerySchema.safeParse({
+      q: query,
+      ...(kind === undefined ? {} : { kind }),
+      ...(open === true ? { open: true } : {}),
+      ...(state === undefined ? {} : { state }),
+      ...(all === true ? { all: true } : {}),
+    });
+    if (!asked.success)
+      return { text: `search_work: ${asked.error.issues[0]?.message ?? 'not usable'}`, isError: true };
+    const answer = await search.search(asked.data, { ferret: ferretOf(call) });
     return { text: renderSearch(query, kind, answer), data: JSON.parse(JSON.stringify(answer)) as never };
   };
 }

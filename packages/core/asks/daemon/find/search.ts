@@ -1,5 +1,6 @@
 import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
-import { ftsMatch, holdsTerms, searchTerms } from '@ferretry/std';
+import { type Deadline, deadlineIn, ftsMatch, holdsTerms, searchTerms } from '@ferretry/std';
+import { FERRET_NOTICE_SENTENCES } from '../../contract/ferret-notice.ts';
 import {
   type AskSearchAnswer,
   type AskSearchHit,
@@ -7,140 +8,206 @@ import {
   AskSearchQuerySchema,
   type AskSearchQuery,
 } from '../../contract/v2/index.ts';
+import { type Cover, coverOf, type FerretReach, onBoard } from '../lib/routes/visibility.ts';
 import { AskUnavailableError, type AsksStorePort } from '../lib/store/ports.ts';
 import type { Plan } from '../lib/store/queries.ts';
 import { toRow } from '../lib/store/rows.ts';
-import { FIND_COLUMNS, LIST_ROWS_PER_READ } from './plans.ts';
+import { FIND_COLUMNS } from './plans.ts';
 import { type FoundDb, maskRow } from './reader.ts';
 
-/** How long one search statement may take before the search answers "more" instead. */
-export const ASK_SEARCH_BUDGET_MS = 400;
-/** The most matches a search counts. */
-const COUNT_CAP = 1000;
-/** Candidate texts one read takes: a text row is at most 16 KiB of characters, six JSON bytes each, against the worker's page cap. */
-const TEXTS_PER_READ = 2;
+/** How long one search may take, from its first read to its last, before it answers what it has and says so. */
+const ASK_SEARCH_BUDGET_MS = 400;
+/** The candidates one read takes at first: a read that comes back too large is halved until it fits the worker's page. */
+const READ_AT_FIRST = 50;
 
 export interface AskSearchDeps {
   readonly store: Pick<AsksStorePort, 'version' | 'rows'>;
   readonly clock: { now(): string };
   /** The vault's read-scoped redaction: every text leaves this search masked. */
   readonly redaction: Pick<Redaction, 'read'>;
+  /** Who is in whose lineage and who the Warden started: what a FERRET caller's visibility is judged by. Absent: a ferret sees nothing. */
+  readonly reach?: FerretReach;
+  /** The budget of a search that is not handed a deadline of its own. */
   readonly budgetMs?: number;
 }
 
-const NONE: AskSearchAnswer = { hits: [], total: 0, more: false };
+const NONE: AskSearchAnswer = { hits: [], more: false, partial: false };
+const LATE: AskSearchAnswer = { hits: [], more: true, partial: true };
 
-interface Text {
-  readonly id: number;
-  readonly title: string;
-  readonly body: string;
-  readonly tabs: string;
-}
+/** A candidate as read: the list columns, when it closed, and the INDEXED text it was found by. */
+type Candidate = FoundDb & { readonly closed_at: string | null; readonly fbody: string; readonly ftabs: string };
 
-/** The statements of a search: the best matches (by rank) and how many there are (capped). Every one names `asks_fts`'s `MATCH`. */
+/** The statements of a search: the best matches by rank (a window), and the one ask a query names by id. Every one names `asks_fts`'s `MATCH`. */
 // read-scoped: none — builds SQL text from the query's words; it reads no row and shows no text
-export function searchPlans(query: AskSearchParsed, match: string, budgetMs: number): { page: Plan; count: Plan } {
+export function searchPlans(query: AskSearchParsed, match: string): { page: Plan; named?: Plan } {
   const where = ['asks_fts MATCH ?'];
   const params: unknown[] = [match];
-  if (query.open) where.push('open = 1');
-  else if (query.closedSince !== undefined) {
-    where.push('(open = 1 OR updated >= ?)');
+  if (query.state === 'open') where.push('open = 1');
+  else if (query.state === 'closed') where.push('open = 0');
+  const topicNumber = query.topic === undefined ? undefined : Number(query.topic.slice(query.topic.indexOf('/') + 2));
+  if (topicNumber !== undefined) {
+    where.push('rowid = ?');
+    params.push(topicNumber);
+  }
+  const fixed = [...params];
+  const window: string[] = [];
+  if (query.closedSince !== undefined) {
+    window.push(query.olderOnly ? '(open = 0 AND updated < ?)' : '(open = 1 OR updated >= ?)');
     params.push(query.closedSince);
   }
-  if (query.topic !== undefined) {
-    where.push('rowid = ?');
-    params.push(Number(query.topic.slice(1)));
-  }
-  const from = `FROM asks_fts WHERE ${where.join(' AND ')}`;
+  const from = (conditions: readonly string[]): string => `FROM asks_fts WHERE ${conditions.join(' AND ')}`;
   return {
     page: {
-      sql: `SELECT rowid AS id ${from} ORDER BY bm25(asks_fts, 20, 10, 3, 2, 0, 0) LIMIT ?`,
+      sql: `SELECT rowid AS id ${from([...where, ...window])} ORDER BY bm25(asks_fts, 20, 10, 3, 2, 0, 0), rowid DESC LIMIT ?`,
       params: [...params, query.limit + 1],
-      deadlineMs: budgetMs,
     },
-    count: {
-      sql: `SELECT count(*) AS n FROM (SELECT 1 ${from} LIMIT ${COUNT_CAP + 1}) LIMIT 1`,
-      params,
-      deadlineMs: budgetMs,
-    },
+    ...(query.named === undefined
+      ? {}
+      : {
+          // The window never applies to an id: it names one ask, whatever its age.
+          named: {
+            sql: `SELECT rowid AS id ${from([...where, 'rowid = ?'])} LIMIT 1`,
+            params: [...fixed, Number(query.named.slice(1))],
+          },
+        }),
   };
 }
 
 /** The ask rows and the indexed texts of these ids (by primary key and rowid). */
-const rowsOf = (ids: readonly number[]): Plan => ({
-  sql: `SELECT ${FIND_COLUMNS} FROM asks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
-  params: ids,
-});
-const textsOf = (ids: readonly number[]): Plan => ({
-  sql: `SELECT rowid AS id, title, body, tabs FROM asks_fts WHERE rowid IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
+const candidatesOf = (ids: readonly number[]): Plan => ({
+  sql: `SELECT ${FIND_COLUMNS}, closed_at, (SELECT body FROM asks_fts WHERE rowid = asks.id) AS fbody, (SELECT tabs FROM asks_fts WHERE rowid = asks.id) AS ftabs FROM asks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
   params: ids,
 });
 
-const chunks = <T>(items: readonly T[], size: number): T[][] => {
-  const out: T[][] = [];
-  for (let at = 0; at < items.length; at += size) out.push(items.slice(at, at + size));
-  return out;
-};
+const isLate = (error: unknown): boolean =>
+  error instanceof AskUnavailableError && (error.failure.kind === 'timeout' || error.failure.kind === 'busy');
+const isTooLarge = (error: unknown): boolean =>
+  error instanceof AskUnavailableError && error.failure.kind === 'too-large';
 
 /**
  * Searching the agenda (Work wiring E22): the CANDIDATES of a word search, from `asks_fts`, in a bounded read.
  *
- * - The index finds asks whose STORED text holds the words; it is never the answer. Each candidate's text is read, masked
- *   by the vault inside one read-scoped redaction, and kept only while its MASKED text still holds every word, so a search is
- *   no way to ask a secret one character at a time (the rule of every read of this store).
- * - Bounded: a candidate cap, and a deadline on the index statements. A read that is late or finds the worker busy answers
- *   no hits and `more`, never an error. Anything else the store says is the store's own `unavailable`.
+ * - **Who may read it comes first.** The index finds asks whose STORED text holds the words; before anything is matched, counted or
+ *   shown, each candidate is read through the caller's visibility and projection (the rule of the per-ferret board reads): a FERRET
+ *   caller finds only asks on a board it may read, a Warden notice it may know of reads as the three fixed sentences and nothing else,
+ *   and every other Warden ask is not there. The owner and a device (no `caller`) read every ask whole.
+ * - Each candidate's text is then masked by the vault inside one read-scoped redaction, and kept only while its MASKED text still
+ *   holds every word, so a search is no way to ask a secret one character at a time (the rule of every read of this store).
+ * - Bounded: a candidate window, and ONE deadline every read shares. A read that is late or finds the worker busy keeps what the
+ *   earlier reads gave and answers `partial`, never an error. Anything else the store says is the store's own `unavailable`.
  */
 export class AskSearch {
   constructor(private readonly deps: AskSearchDeps) {}
 
   // read-scoped: none — the scope is opened inside (#masked): every title, body and tab leaves this search masked and judged on the masked text
-  async search(input: AskSearchQuery): Promise<AskSearchAnswer> {
+  async search(input: AskSearchQuery, options: { readonly deadline?: Deadline } = {}): Promise<AskSearchAnswer> {
     const query = AskSearchQuerySchema.parse(input);
-    const match = ftsMatch(searchTerms(query.q));
+    const terms = searchTerms(query.q);
+    const match = ftsMatch(terms);
     if (match === undefined) return NONE;
-    const { store, clock } = this.deps;
-    const plans = searchPlans(query, match, this.deps.budgetMs ?? ASK_SEARCH_BUDGET_MS);
-    let found: readonly { id: number }[];
-    let counted: readonly { n: number }[];
-    try {
-      [found, counted] = await Promise.all([
-        store.rows<{ id: number }>(plans.page),
-        store.rows<{ n: number }>(plans.count),
-      ]);
-    } catch (error) {
-      if (error instanceof AskUnavailableError && (error.failure.kind === 'timeout' || error.failure.kind === 'busy'))
-        return { hits: [], total: 0, more: true };
-      throw error;
-    }
-    const ids = found.slice(0, query.limit).map(row => row.id);
-    const matches = counted[0]?.n ?? 0;
-    const more = found.length > query.limit || matches > COUNT_CAP;
-    const total = Math.min(matches, COUNT_CAP);
-    const now = clock.now();
+    const deadline = options.deadline ?? deadlineIn(this.deps.budgetMs ?? ASK_SEARCH_BUDGET_MS);
+    const plans = searchPlans(query, match);
+    const [page, named] = await Promise.all([
+      this.#ids(plans.page, deadline),
+      plans.named === undefined ? Promise.resolve({ ids: [], late: false }) : this.#ids(plans.named, deadline),
+    ]);
+    const more = page.ids.length > query.limit;
+    const ids = [...new Set([...named.ids, ...page.ids.slice(0, query.limit)])];
+    if (ids.length === 0) return page.late || named.late ? LATE : { hits: [], more, partial: false };
+    const read = await this.#read(ids, deadline);
+    const now = this.deps.clock.now();
     const hits = await this.#masked(async scope => {
-      const rows = new Map<number, FoundDb>();
-      for (const chunk of chunks(ids, LIST_ROWS_PER_READ))
-        for (const row of await store.rows<FoundDb>(rowsOf(chunk))) rows.set(row.id, row);
-      const texts = new Map<number, Text>();
-      for (const chunk of chunks(ids, TEXTS_PER_READ))
-        for (const text of await store.rows<Text>(textsOf(chunk))) texts.set(text.id, text);
-      const terms = searchTerms(query.q);
+      const cache = new Map<string, Promise<boolean>>();
       const kept: AskSearchHit[] = [];
       for (const id of ids) {
-        const row = rows.get(id);
-        const text = texts.get(id);
-        if (row === undefined || text === undefined) continue;
-        const masked = maskRow(row, scope);
-        const body = scope.text(text.body);
-        const tabs = scope.text(text.tabs);
-        // The words are judged on what the owner may read, never on the stored text that found the ask.
-        if (!holdsTerms(`A${id} ${masked.title} ${body} ${tabs}`, terms)) continue;
-        kept.push({ ask: toRow(masked, now), body, tabs });
+        const row = read.rows.get(id);
+        if (row === undefined) continue;
+        if (query.topic !== undefined && !onBoard(row, query.topic.slice(0, query.topic.indexOf('/')))) continue;
+        const cover = await this.#cover(query.caller, row, cache);
+        if (cover === 'omit') continue;
+        const shown = cover === 'project' ? projected(row) : row;
+        const masked = maskRow(shown, scope);
+        const body = scope.text(shown.fbody);
+        const tabs = scope.text(shown.ftabs);
+        // The words are judged on what the reader may read, never on the stored text that found the ask. Text the vault left
+        // exactly as stored is what the index matched, so only text the mask changed (or a projection replaced) is judged again.
+        const unchanged = cover === 'plain' && masked.title === row.title && body === row.fbody && tabs === row.ftabs;
+        if (!unchanged && !holdsTerms(`A${id} ${masked.title} ${body} ${tabs}`, terms)) continue;
+        kept.push({ ask: toRow(masked, now), body, tabs, updatedAt: row.closed_at ?? row.raised_at });
       }
       return kept;
     });
-    return { hits, total, more };
+    return { hits, more: more && hits.length > 0, partial: page.late || named.late || read.late };
+  }
+
+  /** The ids a statement names, in its order; a statement that is late or finds the worker busy names none and says so. */
+  async #ids(plan: Plan, deadline: Deadline): Promise<{ readonly ids: readonly number[]; readonly late: boolean }> {
+    const left = deadline.remainingMs();
+    if (left <= 0) return { ids: [], late: true };
+    try {
+      const rows = await this.deps.store.rows<{ id: number }>({ ...plan, deadlineMs: left });
+      return { ids: rows.map(row => row.id), late: false };
+    } catch (error) {
+      if (isLate(error)) return { ids: [], late: true };
+      throw error;
+    }
+  }
+
+  /**
+   * The candidates, by id, read in parallel chunks that are halved while one comes back too large for the worker's page. A chunk
+   * that is late is skipped and the search says `late`; the chunks that answered are kept.
+   */
+  async #read(
+    ids: readonly number[],
+    deadline: Deadline,
+  ): Promise<{ readonly rows: ReadonlyMap<number, Candidate>; readonly late: boolean }> {
+    const rows = new Map<number, Candidate>();
+    let late = false;
+    const take = async (chunk: readonly number[]): Promise<void> => {
+      const left = deadline.remainingMs();
+      if (left <= 0) {
+        late = true;
+        return;
+      }
+      try {
+        for (const row of await this.deps.store.rows<Candidate>({ ...candidatesOf(chunk), deadlineMs: left }))
+          rows.set(row.id, row);
+      } catch (error) {
+        if (isTooLarge(error) && chunk.length > 1) {
+          const half = Math.ceil(chunk.length / 2);
+          await Promise.all([take(chunk.slice(0, half)), take(chunk.slice(half))]);
+        } else if (isLate(error) || isTooLarge(error)) late = true;
+        else throw error;
+      }
+    };
+    const chunks: number[][] = [];
+    for (let at = 0; at < ids.length; at += READ_AT_FIRST) chunks.push(ids.slice(at, at + READ_AT_FIRST));
+    await Promise.all(chunks.map(take));
+    return { rows, late };
+  }
+
+  /**
+   * What the caller may read of this ask. The owner and a device read it whole. A ferret reads it when the ask stands on a board it
+   * may read (raised by, or about, a ferret in its lineage); a Warden ask then reads as three sentences or not at all. A machine ask,
+   * and a caller without a reach to judge by, are not there for a ferret.
+   */
+  async #cover(caller: string | undefined, row: Candidate, cache: Map<string, Promise<boolean>>): Promise<Cover> {
+    if (caller === undefined) return 'plain';
+    const reach = this.deps.reach;
+    if (reach === undefined) return 'omit';
+    const boards = [row.from_ferret, row.about_kind === 'ferret' ? row.about_ref : null].filter(
+      (board): board is string => board !== null,
+    );
+    for (const board of boards) {
+      const key = `${caller}\n${board}`;
+      let readable = cache.get(key);
+      if (readable === undefined) {
+        readable = reach.mayTouch(caller, board).catch(() => false);
+        cache.set(key, readable);
+      }
+      if (await readable) return await coverOf(reach, caller, board, row);
+    }
+    return 'omit';
   }
 
   /** Runs `body` inside one redaction read; a vault that cannot open fails the search closed as `unavailable`. */
@@ -163,3 +230,13 @@ export class AskSearch {
     return inner.value;
   }
 }
+
+/** A Warden ask as a ferret in the target's lineage reads it: three fixed sentences, none of the ask's own words. */
+const projected = (row: Candidate): Candidate => ({
+  ...row,
+  kind: 'notice',
+  title: FERRET_NOTICE_SENTENCES.subject,
+  why_head: FERRET_NOTICE_SENTENCES.why,
+  fbody: `${FERRET_NOTICE_SENTENCES.why} ${FERRET_NOTICE_SENTENCES.howToResolve}`,
+  ftabs: '',
+});

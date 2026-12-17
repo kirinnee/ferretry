@@ -18,22 +18,40 @@
  *
  * The first search waits for the first full build; {@link warm} starts it at boot so it rarely has to.
  */
+import { type Deadline, deadlineIn, raceDeadline } from '@ferretry/std';
 import {
   MAX_WORK_RELATED_HITS,
+  MAX_WORK_SEARCH_OFFSET,
+  workSearchCursor,
   type WorkRelatedRequest,
   type WorkRelatedResponse,
   type WorkSearchQuery,
   type WorkSearchResponse,
   type WorkSource,
   type WorkSourceAnswer,
+  type WorkSourceSearch,
   WORK_SEARCH_CLOSED_WINDOW_DAYS,
 } from '../../../contract/index.ts';
 import { type RawWork, type ScrubText, type WorkDocument, scrubbedWorkDocument } from './documents.ts';
 import { type UnaskedRarity, WorkIndex } from './work-index.ts';
 
-/** The most candidates one indexed source is asked for in one search, whatever the page. */
+/** The candidates one indexed source is asked for in one search: the same window for every page, so a page never changes what is ranked. */
 const MAX_CANDIDATES = 300;
-const NO_ANSWER: WorkSourceAnswer = { works: [], total: 0, more: true };
+/** How long one search may take, from its first read to its last: every read of every store shares it. */
+const WORK_SEARCH_BUDGET_MS = 400;
+/** A source that failed or could not answer: nothing was judged, and the answer says so. */
+const NO_ANSWER: WorkSourceAnswer = { works: [], more: true, partial: true };
+
+const TASK_ID = /^[bfic][1-9][0-9]{0,8}$/iu;
+const AGENDA_ID = /^a[1-9][0-9]{0,8}$/iu;
+const SIGILS = /^[&#@^!]+/u;
+/** The id a query names (`F291`, `&F291`, `^A3`), upper-case, and which kind of work it belongs to; `undefined` for words. */
+const namedBy = (q: string): { readonly id: string; readonly kind: 'card' | 'ask' } | undefined => {
+  const id = q.trim().replace(SIGILS, '');
+  if (TASK_ID.test(id)) return { id: id.toUpperCase(), kind: 'card' };
+  if (AGENDA_ID.test(id)) return { id: id.toUpperCase(), kind: 'ask' };
+  return undefined;
+};
 
 /** How stale a sweep of every source may grow before a search starts the next. */
 export const WORK_SEARCH_SWEEP_MS = 5_000;
@@ -71,12 +89,26 @@ export interface WorkRedaction {
   readonly epochTracksValues: boolean;
 }
 
+/** Who is asking: a ferret's own searches read what that ferret may read (the Asks visibility and projection rule). Absent: the owner or a device. */
+export interface WorkSearchCaller {
+  readonly ferret?: string | undefined;
+}
+
 export interface WorkSearchDependencies {
+  /**
+   * The qualified key (`lead/A12`) of the agenda item a bare id names, read as the caller may read it; `undefined` when there is no
+   * such item the caller may know of. Absent: only a qualified topic can be searched.
+   */
+  /** Whether this ferret reads the ask whole (its title as stored): a related check offers a ferret no other ask. Absent: no ask is offered to a ferret. */
+  readonly readsAskWhole?: (id: string, title: string, ferret: string) => Promise<boolean>;
+  readonly resolveTopic?: (id: string, caller: string | undefined, deadline: Deadline) => Promise<string | undefined>;
   /** Every source of work; a function is asked again on each use (the sources other plugins contribute). */
   readonly sources: readonly WorkSource[] | (() => readonly WorkSource[]);
   readonly redaction: WorkRedaction;
   readonly now: () => number;
   readonly warn: (message: string) => void;
+  /** How long one search may take, in milliseconds; default {@link WORK_SEARCH_BUDGET_MS}. */
+  readonly budgetMs?: number;
 }
 
 export class WorkSearchService {
@@ -107,19 +139,43 @@ export class WorkSearchService {
   }
 
   /**
-   * A search asks every INDEXED source (one with `search`) for its candidates, in parallel, each in a bounded read of its own
-   * index: a search never lists the work it searches. Sources without one are read through the in-memory index as before.
-   * Every candidate is then masked now and judged again on the masked text, and ranked, whichever way it was found.
+   * A search asks every INDEXED source (one with `search`) for its candidates, in parallel, each in bounded reads of its own
+   * index and ALL under one deadline: a search never lists the work it searches. The source applies what the caller may read
+   * before it matches anything. Sources without one are read through the in-memory index as before. Every candidate is then
+   * masked now and judged again on the masked text, and ranked in one order (score, then recency, then key) whichever way it was
+   * found, so the page is a slice of one ranking and the count and the continuation come from what survived.
    */
   // read-scoped: none — the scope is opened inside: every hit is re-judged in one redaction read, on text scrubbed now
-  async search(query: WorkSearchQuery): Promise<WorkSearchResponse> {
+  async search(query: WorkSearchQuery, caller: WorkSearchCaller = {}): Promise<WorkSearchResponse> {
     const nowMs = this.ports.now();
+    const deadline = deadlineIn(this.ports.budgetMs ?? WORK_SEARCH_BUDGET_MS);
     const reachable = this.sources().filter(
       source => source.holds === undefined || query.kind === undefined || source.holds === query.kind,
     );
     const asked = reachable.filter(source => source.search !== undefined);
     const listed = this.sources().filter(source => source.search === undefined);
-    const answers = await Promise.all(asked.map(async source => await this.candidates(source, query, nowMs)));
+    const topic = await this.topicKey(query, caller, deadline);
+    const topicKey = topic.kind === 'key' ? topic.key : undefined;
+    // A topic nothing names (or that could not be read in time) filters everything out: no store is asked, never the unfiltered work.
+    const unfiltered = topic.kind === 'any' || topic.kind === 'key';
+    const answers = !unfiltered
+      ? []
+      : await Promise.all(
+          asked.map(
+            async source =>
+              await this.candidates(this.requestOf(source, query, caller, nowMs, topicKey, deadline, false)),
+          ),
+        );
+    // What the window left out: only a query that said `all: false` is told, so the older closed matches are judged too.
+    const older =
+      !unfiltered || query.all !== false
+        ? []
+        : await Promise.all(
+            asked.map(
+              async source =>
+                await this.candidates(this.requestOf(source, query, caller, nowMs, topicKey, deadline, true)),
+            ),
+          );
     let keys: readonly string[] = [];
     if (listed.length > 0) {
       await this.current();
@@ -128,43 +184,112 @@ export class WorkSearchService {
       keys = this.index.matchingKeys(query).filter(key => held.has(key));
     }
     // The read opens for every query, matched or not, so a redaction that fails refuses them all the same way.
-    const { hits, total, olderHidden } = await this.ports.redaction.batch(async scrub => {
+    const { found, hidden } = await this.ports.redaction.batch(async scrub => {
       const now = new WorkIndex();
       for (const document of (await this.rescrubbed(keys, scrub)).values()) now.put(document);
-      for (const { works } of answers) for (const work of works) now.put(await scrubbedWorkDocument(work, scrub));
-      return now.search(query, nowMs);
+      // What a store found for THIS search is scored where it stands: it is never put into an index.
+      const direct = await masked(answers, scrub);
+      const before = await masked(older, scrub);
+      return {
+        found: now.search(query, nowMs, direct),
+        // The older matches are counted as they stand now (masked, and under the query's own filters), never by the window.
+        hidden: new WorkIndex().search({ ...query, all: true, offset: 0, limit: 1 }, nowMs, before).total,
+      };
     });
-    const counted = answers.reduce((sum, answer) => sum + answer.total, 0);
-    const more = answers.some(answer => answer.more) || total > query.offset + query.limit;
+    const partial = [...answers, ...older].some(answer => answer.partial) || topic.kind === 'late';
+    // A window that was full says "more" only when something survived the masking, so a redacted word reads like an absent one.
+    const windowFull = answers.some(answer => answer.more) && found.total > 0;
+    const end = query.offset + query.limit;
+    const more = found.total > end || windowFull || partial;
+    const next = found.total > end && end <= MAX_WORK_SEARCH_OFFSET ? workSearchCursor(query, end) : undefined;
     return {
-      hits: [...hits],
-      total: answers.length === 0 ? total : Math.max(total, counted),
+      hits: [...found.hits],
+      total: found.total,
       indexed: this.index.size,
-      ...(query.all === undefined ? {} : { olderHidden }),
+      ...(query.all === undefined ? {} : { olderHidden: found.olderHidden + hidden }),
       ...(more ? { more } : {}),
+      ...(partial ? { partial } : {}),
+      ...(next === undefined ? {} : { next }),
     };
   }
 
-  /** One indexed source's candidates for a search; a source that fails is said once and counts as "there is more". */
-  private async candidates(source: WorkSource, query: WorkSearchQuery, nowMs: number): Promise<WorkSourceAnswer> {
+  /** The topic a search is filtered by, as a qualified key: a bare id is resolved against the asks store, as the caller may read it. */
+  private async topicKey(
+    query: WorkSearchQuery,
+    caller: WorkSearchCaller,
+    deadline: Deadline,
+  ): Promise<
+    { readonly kind: 'any' } | { readonly kind: 'key'; readonly key: string } | { readonly kind: 'none' | 'late' }
+  > {
+    if (query.topic === undefined) return { kind: 'any' };
+    if (query.topic.includes('/')) return { kind: 'key', key: query.topic };
+    const { resolveTopic } = this.ports;
+    if (resolveTopic === undefined) return { kind: 'none' };
+    const LATE = Symbol('late');
     try {
-      return await (source.search?.({
+      const found = await raceDeadline<string | undefined | typeof LATE>(
+        resolveTopic(query.topic, caller.ferret, deadline),
+        deadline,
+        LATE,
+      );
+      if (found === LATE) return { kind: 'late' };
+      return found === undefined ? { kind: 'none' } : { kind: 'key', key: found };
+    } catch (error) {
+      this.ports.warn(`work search could not resolve topic ${query.topic}: ${message(error)}`);
+      return { kind: 'late' };
+    }
+  }
+
+  /** What one indexed source is asked: the same window for every page, the window of closed work, and the id a query names. */
+  private requestOf(
+    source: WorkSource,
+    query: WorkSearchQuery,
+    caller: WorkSearchCaller,
+    nowMs: number,
+    topic: string | undefined,
+    deadline: Deadline,
+    olderOnly: boolean,
+  ): { readonly source: WorkSource; readonly request: WorkSourceSearch } {
+    const named = namedBy(query.q);
+    return {
+      source,
+      request: {
         q: query.q,
-        open: query.open,
+        state: query.state,
         ...(query.all === true
           ? {}
           : { closedSince: new Date(nowMs - WORK_SEARCH_CLOSED_WINDOW_DAYS * 86_400_000).toISOString() }),
+        ...(olderOnly ? { olderOnly: true } : {}),
+        // An id is asked only of the store that holds that kind of work (and of one that says nothing about its kind).
+        ...(named !== undefined && (source.holds === undefined || source.holds === named.kind) && !olderOnly
+          ? { named: named.id }
+          : {}),
         ...(query.project === undefined ? {} : { project: query.project }),
-        ...(query.topic === undefined ? {} : { topic: query.topic }),
-        limit: Math.min(query.offset + query.limit + 1, MAX_CANDIDATES),
-      }) ?? Promise.resolve(NO_ANSWER));
+        ...(topic === undefined ? {} : { topic }),
+        ...(caller.ferret === undefined ? {} : { caller: caller.ferret }),
+        limit: MAX_CANDIDATES,
+        deadline,
+      },
+    };
+  }
+
+  /** One indexed source's candidates for a search; a source that fails is said once and its answer is partial. */
+  private async candidates({
+    source,
+    request,
+  }: {
+    readonly source: WorkSource;
+    readonly request: WorkSourceSearch;
+  }): Promise<WorkSourceAnswer> {
+    try {
+      return await (source.search?.(request) ?? Promise.resolve(NO_ANSWER));
     } catch (error) {
       this.ports.warn(`work search could not search ${source.id}: ${message(error)}`);
       return NO_ANSWER;
     }
   }
 
-  async related(request: WorkRelatedRequest): Promise<WorkRelatedResponse> {
+  async related(request: WorkRelatedRequest, caller: WorkSearchCaller = {}): Promise<WorkRelatedResponse> {
     await this.current();
     const nowMs = this.ports.now();
     const ask = request.ask ?? '';
@@ -181,7 +306,18 @@ export class WorkSearchService {
         this.unaskedRarity(),
       ),
     );
-    return { matches: [...matches] };
+    if (caller.ferret === undefined) return { matches: [...matches] };
+    // The related check weighs the machine's whole agenda, which a ferret may not read: it keeps an ask only when the caller reads
+    // it whole (an ask it may not read, or reads as a fixed notice, is not offered), and none when nothing can say so.
+    const { readsAskWhole } = this.ports;
+    const kept: WorkRelatedResponse['matches'] = [];
+    for (const match of matches)
+      if (
+        match.hit.kind === 'card' ||
+        (readsAskWhole !== undefined && (await readsAskWhole(match.hit.id, match.hit.title, caller.ferret)))
+      )
+        kept.push(match);
+    return { matches: kept };
   }
 
   /** How a related check may weigh the words it did not re-scrub: by the index only when the index tracks the values. */
@@ -339,5 +475,12 @@ export class WorkSearchService {
     await this.tail;
   }
 }
+
+/** Every candidate the stores found, masked with the values known now. */
+const masked = async (answers: readonly WorkSourceAnswer[], scrub: ScrubText): Promise<WorkDocument[]> => {
+  const documents: WorkDocument[] = [];
+  for (const { works } of answers) for (const work of works) documents.push(await scrubbedWorkDocument(work, scrub));
+  return documents;
+};
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));

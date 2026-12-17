@@ -112,9 +112,11 @@ describe('a Work task on board.sqlite', () => {
 });
 
 describe('the appended columns on a file that already holds tasks', () => {
-  const TAIL = 4;
-  // The statements E22 appended after E1's: they are not part of the tail this test applies.
+  // The statements E22 appended last: they are not part of the tail this test applies.
   const SEARCH = TASK_SEARCH_SCHEMA.length;
+  // The statements E1 appended start at the stage column (later ones, the lane-count indexes, follow it).
+  const TAIL =
+    BOARD_DB_SCHEMA.length - SEARCH - BOARD_DB_SCHEMA.findIndex(statement => statement.includes('ADD COLUMN stage'));
   const OLD_COLUMNS = COLUMN_LIST.split(', ').filter(column => column !== 'stage' && column !== 'topic');
 
   it('should apply to the existing rows without touching them, and index new ones', () => {

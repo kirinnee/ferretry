@@ -53,6 +53,7 @@ export default implementDaemon(manifest, {
     const v2 = new AsksService({
       store,
       redaction: kernel.redaction,
+      reach: context.reach,
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
       clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
       publish: {

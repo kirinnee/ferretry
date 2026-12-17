@@ -1,11 +1,12 @@
 /**
  * Work wiring E22, the agenda's full-text index on a real `asks.sqlite`: the index follows every write of an ask and its tabs,
- * a search finds by words in the title, body and tabs with its filters, judges every candidate on MASKED text, and answers
- * "more" instead of an error when its read is late.
+ * a search reads what the CALLER may read first, finds by words in the title, body and tabs with its filters, judges every
+ * candidate on MASKED text, and answers `partial` instead of an error when a read is late.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
+import { deadlineIn } from '@ferretry/std';
 import { AskUnavailableError } from '../../../../daemon/lib/store/ports.ts';
-import { AskSearch, ASK_SEARCH_BUDGET_MS } from '../../../../daemon/find/search.ts';
+import { AskSearch } from '../../../../daemon/find/search.ts';
 import { searchPlans } from '../../../../daemon/find/search.ts';
 import { AskSearchQuerySchema } from '../../../../contract/v2/index.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -16,10 +17,16 @@ const rig = await asksRig();
 afterAll(async () => await rig.dispose());
 
 const NOW = '2030-01-01T00:00:00.000Z';
-const searcher = (secrets: readonly string[] = [SECRET], store = rig.store(), budgetMs?: number): AskSearch =>
-  new AskSearch({ store, clock: { now: () => NOW }, redaction: vaultLikeRedaction(secrets), budgetMs });
+const searcher = (secrets: readonly string[] = [SECRET], store = rig.store(), reach?: never): AskSearch =>
+  new AskSearch({
+    store,
+    clock: { now: () => NOW },
+    redaction: vaultLikeRedaction(secrets),
+    ...(reach === undefined ? {} : { reach }),
+  });
 const idsOf = async (q: string, more: Record<string, unknown> = {}): Promise<string[]> =>
-  (await searcher().search({ q, ...more } as never)).hits.map(hit => hit.ask.id);
+  (await searcher().search({ q, ...more } as never)).hits.map(hit => hit.ask.id as string);
+const idNumber = (ref: string): number => Number(ref.slice(1));
 
 describe('the agenda search', () => {
   test('finds an ask by its title, its why, its tabs and its id, and not by what it never said', async () => {
@@ -35,9 +42,15 @@ describe('the agenda search', () => {
     expect(await idsOf('wallaby')).toEqual([]);
   });
 
+  test('folds a plural the way the final ranking does: "alert staging" finds "Alerts staging"', async () => {
+    const [ref] = await seed(rig, 1, () => ({ title: 'Alerts staging', why: 'plain' }));
+    expect(await idsOf('alert staging')).toEqual([ref as string]);
+    expect(await idsOf('alerts staging')).toEqual([ref as string]);
+  });
+
   test('follows an update of an ask, a change of one of its tabs, and its deletion', async () => {
     const [ref] = await seed(rig, 1, () => ({ title: 'pangolin', tabs: [{ name: 'T', body: 'ibex' }] }));
-    const id = Number(String(ref).slice(1));
+    const id = idNumber(ref as string);
     expect(await idsOf('pangolin')).toEqual([ref as string]);
     await write(rig, [{ sql: "UPDATE asks SET title = 'aardvark' WHERE id = ?", params: [id] }]);
     expect(await idsOf('pangolin')).toEqual([]);
@@ -55,17 +68,67 @@ describe('the agenda search', () => {
     expect(await idsOf('aardvark')).toEqual([]);
   });
 
-  test('keeps open asks first-class: the open flag, the closed window and the topic filter', async () => {
+  test('filters by state: open, closed or both', async () => {
     const [openRef, closedRef] = await seed(rig, 2, () => ({ title: 'lemur shared' }));
     await setState(rig, closedRef as string, 'answered');
     expect((await idsOf('lemur')).sort()).toEqual([openRef, closedRef].sort() as string[]);
-    expect(await idsOf('lemur', { open: true })).toEqual([openRef as string]);
-    expect(await idsOf('lemur', { closedSince: '2999-01-01T00:00:00.000Z' })).toEqual([openRef as string]);
-    expect(await idsOf('lemur', { topic: String(closedRef) })).toEqual([closedRef as string]);
-    expect(await idsOf('lemur', { topic: 'A999999' })).toEqual([]);
+    expect(await idsOf('lemur', { state: 'open' })).toEqual([openRef as string]);
+    expect(await idsOf('lemur', { state: 'closed' })).toEqual([closedRef as string]);
   });
 
-  test('ranks a title match above a match in the body, counts matches, and pages by limit', async () => {
+  test('keeps the window of closed asks, its other side, and the one instant both use', async () => {
+    const [recent, old, open] = await seed(rig, 3, () => ({ title: 'dugong window' }));
+    const at = (days: number): string => new Date(Date.parse(NOW) - days * 86_400_000).toISOString();
+    const close = (ref: string, raised: string, closed: string) =>
+      write(rig, [
+        {
+          sql: "UPDATE asks SET state = 'answered', raised_at = ?, closed_at = ? WHERE id = ?",
+          params: [raised, closed, idNumber(ref)],
+        },
+      ]);
+    // Raised long ago, answered two days ago: the window counts the answer, not the raising.
+    await close(recent as string, at(90), at(2));
+    await close(old as string, at(90), at(60));
+    const since = at(30);
+    expect((await idsOf('dugong', { closedSince: since })).sort()).toEqual([recent, open].sort() as string[]);
+    expect(await idsOf('dugong', { closedSince: since, olderOnly: true })).toEqual([old as string]);
+    const hit = (await searcher().search({ q: 'dugong', closedSince: since })).hits.find(
+      found => found.ask.id === recent,
+    );
+    expect(hit?.updatedAt).toBe(at(2));
+  });
+
+  test('finds an ask by its id whatever its age, state or window, and by nothing else outside the window', async () => {
+    const [ref] = await seed(rig, 1, () => ({ title: 'quagga ancient' }));
+    const longAgo = new Date(Date.parse(NOW) - 400 * 86_400_000).toISOString();
+    await write(rig, [
+      {
+        sql: "UPDATE asks SET state = 'answered', raised_at = ?, closed_at = ? WHERE id = ?",
+        params: [longAgo, longAgo, idNumber(ref as string)],
+      },
+    ]);
+    const since = new Date(Date.parse(NOW) - 30 * 86_400_000).toISOString();
+    expect(await idsOf('quagga', { closedSince: since })).toEqual([]);
+    expect(await idsOf(String(ref), { closedSince: since, named: ref })).toEqual([ref as string]);
+    expect(await idsOf(`^${String(ref)}`, { closedSince: since, named: ref })).toEqual([ref as string]);
+    // The id names an item, not a state: a filter that excludes it still does.
+    expect(await idsOf(String(ref), { closedSince: since, named: ref, state: 'open' })).toEqual([]);
+  });
+
+  test('filters by a qualified topic: the ask, standing on that ferret’s board', async () => {
+    const [mine, theirs] = await seed(rig, 2, n => ({
+      title: 'okapi board',
+      kind: 'yesno',
+      raisedBy: 'agent',
+      from: n === 1 ? 'lead' : 'other',
+    }));
+    expect(await idsOf('okapi', { topic: `lead/${String(mine)}` })).toEqual([mine as string]);
+    expect(await idsOf('okapi', { topic: `other/${String(mine)}` })).toEqual([]);
+    expect(await idsOf('okapi', { topic: `other/${String(theirs)}` })).toEqual([theirs as string]);
+    expect(await idsOf('okapi', { topic: 'lead/A999999' })).toEqual([]);
+  });
+
+  test('ranks a title match above a match in the body, in one order for every window size', async () => {
     const refs = await seed(rig, 3, n => ({
       title: n === 3 ? 'marmot first' : 'unrelated',
       why: n === 3 ? 'plain' : 'a marmot is mentioned',
@@ -73,7 +136,12 @@ describe('the agenda search', () => {
     const page = await searcher().search({ q: 'marmot', limit: 2 });
     expect(page.hits[0]?.ask.id as string).toBe(refs[2] as string);
     expect(page.hits).toHaveLength(2);
-    expect(page).toMatchObject({ total: 3, more: true });
+    expect(page.more).toBe(true);
+    // A bigger window only appends: the first hit is the same, and equal hits keep one order (the newest id first).
+    expect((await idsOf('marmot', { limit: 1 }))[0]).toBe(refs[2] as string);
+    expect(await idsOf('marmot', { limit: 3 })).toEqual([refs[2], refs[1], refs[0]] as string[]);
+    expect(await idsOf('marmot', { limit: 3 })).toEqual(await idsOf('marmot', { limit: 3 }));
+    expect((await searcher().search({ q: 'marmot', limit: 3 })).more).toBe(false);
   });
 
   test('judges every candidate on MASKED text: a secret is no way to find an ask, a word beside it still is', async () => {
@@ -85,20 +153,239 @@ describe('the agenda search', () => {
     expect(hit?.body).toContain('[masked]');
   });
 
-  test('answers nothing, without reading, for a query with no words', async () => {
-    expect(await searcher().search({ q: ' -- ' })).toEqual({ hits: [], total: 0, more: false });
+  test('says "more" only when something survived the masking: a redacted word reads like an absent one', async () => {
+    await seed(rig, 3, () => ({ title: 'rare', why: `${SECRET} marker` }));
+    const redacted = await searcher().search({ q: SECRET, limit: 1 });
+    const absent = await searcher().search({ q: 'zzzzabsent', limit: 1 });
+    expect(redacted).toEqual(absent);
   });
 
-  test('answers "more" and nothing else when the read is late or the worker busy, and fails closed on the rest', async () => {
-    const fails = (kind: 'timeout' | 'busy' | 'failed') =>
-      searcher(undefined, {
-        rows: async () => {
-          throw new AskUnavailableError(kind === 'failed' ? { kind, message: 'disk' } : { kind });
-        },
-      } as never);
-    expect(await fails('timeout').search({ q: 'x' })).toEqual({ hits: [], total: 0, more: true });
-    expect(await fails('busy').search({ q: 'x' })).toEqual({ hits: [], total: 0, more: true });
-    await expect(fails('failed').search({ q: 'x' })).rejects.toBeInstanceOf(AskUnavailableError);
+  test('answers nothing, without reading, for a query with no words', async () => {
+    expect(await searcher().search({ q: ' -- ' })).toEqual({ hits: [], more: false, partial: false });
+  });
+
+  test('refuses a query that is not usable', async () => {
+    await expect(searcher().search({ q: '' })).rejects.toThrow();
+    await expect(searcher().search({ q: 'x', topic: 'A1' } as never)).rejects.toThrow();
+    await expect(searcher().search({ q: 'x', named: 'F1' } as never)).rejects.toThrow();
+  });
+
+  test('names the full-text index in every statement, and never scans the asks table', async () => {
+    for (const query of [
+      {},
+      { state: 'open' },
+      { closedSince: NOW },
+      { closedSince: NOW, olderOnly: true },
+      { named: 'A3' },
+      { topic: 'lead/A3' },
+    ]) {
+      const plans = searchPlans(AskSearchQuerySchema.parse({ q: 'x', ...query }), '"x"*');
+      for (const plan of [plans.page, ...(plans.named === undefined ? [] : [plans.named])]) {
+        const rows = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${plan.sql}`, plan.params);
+        const text = rows.ok ? rows.value.map(row => row.detail).join('\n') : '';
+        expect(text).toContain('VIRTUAL TABLE INDEX');
+        expect(text).not.toMatch(/SCAN asks\b/u);
+      }
+    }
+  });
+});
+
+describe('who may read an ask before anything is matched', () => {
+  const reach = {
+    // The ferret itself, or its lead: the rule of `mayTouch` in the agenda context.
+    mayTouch: async (caller: string, target: string) => caller === target || (caller === 'lead' && target === 'sub'),
+    startedByWarden: async () => false,
+  } as never;
+  const WARDEN_SECRET = 'FIXTURE investigator says the stranger spent $987.654';
+  let flag: string;
+  let plain: string;
+  let machine: string;
+
+  test('is arranged: a Warden flag about `sub`, an ask of its own, and a machine ask', async () => {
+    const warden = rig.service().view('warden');
+    flag = await warden.raise(
+      {
+        kind: 'notice',
+        title: 'Warden flag for sub',
+        why: `${WARDEN_SECRET} narwhal`,
+        howToResolve: 'FIXTURE remedy narwhal',
+        context: 'FIXTURE context narwhal',
+        about: { kind: 'ferret', ref: 'sub' },
+        raisedBy: 'daemon',
+      },
+      { requestId: 'visibility-w1' },
+    );
+    [plain, machine] = (await seed(rig, 2, n => ({
+      title: 'narwhal own',
+      ...(n === 1 ? { raisedBy: 'agent', from: 'sub' } : {}),
+    }))) as [string, string];
+    expect(flag).toMatch(/^A/u);
+  });
+
+  const as = async (caller: string | undefined, q = 'narwhal') =>
+    (await searcher(undefined, rig.store(), reach).search({ q, ...(caller === undefined ? {} : { caller }) })).hits;
+
+  test('the owner and a device (no caller) read every ask whole, the machine ask and the Warden flag included', async () => {
+    const hits = await as(undefined);
+    expect(hits.map(hit => hit.ask.id as string).sort()).toEqual([flag, plain, machine].sort());
+    expect(hits.find(hit => hit.ask.id === flag)?.body).toContain('987.654');
+  });
+
+  test('the ferret itself reads its own ask, and the Warden flag about it as three sentences: the Warden’s own words find nothing', async () => {
+    expect((await as('sub')).map(hit => hit.ask.id as string)).toEqual([plain]);
+    const flagged = await as('sub', 'warden');
+    expect(flagged.map(hit => hit.ask.id as string)).toEqual([flag]);
+    expect(flagged[0]?.ask.title).toBe('The Warden has a flag on your work.');
+    expect(JSON.stringify(flagged)).not.toMatch(/987\.654|FIXTURE|Warden flag for sub|narwhal/u);
+    expect(await as('sub', 'FIXTURE')).toEqual([]);
+    expect(await as('sub', 'investigator')).toEqual([]);
+  });
+
+  test('its lead reads the same; a stranger reads neither, and nothing says there was something to read', async () => {
+    expect((await as('lead')).map(hit => hit.ask.id as string)).toEqual([plain]);
+    expect((await as('lead', 'warden')).map(hit => hit.ask.id as string)).toEqual([flag]);
+    const stranger = await searcher(undefined, rig.store(), reach).search({ q: 'narwhal', caller: 'other' });
+    const absent = await searcher(undefined, rig.store(), reach).search({ q: 'zzzzabsent', caller: 'other' });
+    expect(stranger).toEqual(absent);
+  });
+
+  test('a ferret with no reach to judge by reads nothing', async () => {
+    const blind = await searcher().search({ q: 'narwhal', caller: 'sub' });
+    expect(blind.hits).toEqual([]);
+  });
+
+  test('a reach that cannot answer is no lineage', async () => {
+    const broken = {
+      mayTouch: async () => {
+        throw new Error('down');
+      },
+      startedByWarden: async () => false,
+    } as never;
+    const answer = await searcher(undefined, rig.store(), broken).search({ q: 'narwhal', caller: 'sub' });
+    expect(answer.hits).toEqual([]);
+  });
+});
+
+describe('a search that runs out of time', () => {
+  const delegating = (over: Partial<ReturnType<typeof rig.store>>): never =>
+    new Proxy(rig.store(), {
+      get: (target, key, receiver) =>
+        key in over ? (over as Record<PropertyKey, unknown>)[key] : Reflect.get(target, key, receiver),
+    }) as never;
+  const late = (kind: 'timeout' | 'busy'): never =>
+    delegating({
+      rows: async () => {
+        throw new AskUnavailableError({ kind });
+      },
+    });
+
+  test('answers partial and nothing else when the first read is late or the worker busy, and fails closed on the rest', async () => {
+    expect(await searcher(undefined, late('timeout')).search({ q: 'x' })).toEqual({
+      hits: [],
+      more: true,
+      partial: true,
+    });
+    expect(await searcher(undefined, late('busy')).search({ q: 'x' })).toEqual({ hits: [], more: true, partial: true });
+    const failing = delegating({
+      rows: async () => {
+        throw new AskUnavailableError({ kind: 'failed', message: 'disk' });
+      },
+    });
+    await expect(searcher(undefined, failing).search({ q: 'x' })).rejects.toBeInstanceOf(AskUnavailableError);
+  });
+
+  test('keeps what an earlier read gave when a later read is late, and says partial', async () => {
+    const refs = await seed(rig, 120, n => ({ title: `gharial batch ${n}` }));
+    const store = rig.store();
+    let reads = 0;
+    const flaky = delegating({
+      rows: async plan => {
+        reads += 1;
+        // The index read answers; of the candidate chunks, only the first one does.
+        if (reads > 2) throw new AskUnavailableError({ kind: 'timeout' });
+        return await store.rows(plan);
+      },
+    });
+    const answer = await searcher(undefined, flaky).search({ q: 'gharial', limit: 120 });
+    expect(answer.partial).toBe(true);
+    expect(answer.hits.length).toBeGreaterThan(0);
+    expect(answer.hits.length).toBeLessThan(refs.length);
+  });
+
+  test('halves a candidate read that comes back too large for the worker, and loses nothing', async () => {
+    const refs = await seed(rig, 6, n => ({ title: `tarsier halves ${n}` }));
+    const store = rig.store();
+    const small = delegating({
+      rows: async plan => {
+        if (plan.params.length > 2 && plan.sql.includes('FROM asks WHERE id IN'))
+          throw new AskUnavailableError({ kind: 'too-large', bytes: 9, cap: 1 });
+        return await store.rows(plan);
+      },
+    });
+    const answer = await searcher(undefined, small).search({ q: 'tarsier' });
+    expect(answer.hits.map(hit => hit.ask.id as string).sort()).toEqual([...refs].sort());
+    expect(answer.partial).toBe(false);
+  });
+
+  test('a candidate read that fails for any other reason fails the search: nothing is guessed', async () => {
+    await seed(rig, 1, () => ({ title: 'dugong failing' }));
+    const store = rig.store();
+    const failing = delegating({
+      rows: async plan => {
+        if (plan.sql.includes('FROM asks WHERE id IN')) throw new Error('disk');
+        return await store.rows(plan);
+      },
+    });
+    const answer = await searcher(undefined, failing)
+      .search({ q: 'dugong' })
+      .catch((error: unknown) => error);
+    expect(answer).toBeInstanceOf(Error);
+    expect((answer as Error).message).toBe('disk');
+  });
+
+  test('a single candidate too large to read is skipped, not an error', async () => {
+    await seed(rig, 1, () => ({ title: 'pika single' }));
+    const store = rig.store();
+    const tooBig = delegating({
+      rows: async plan => {
+        if (plan.sql.includes('FROM asks WHERE id IN'))
+          throw new AskUnavailableError({ kind: 'too-large', bytes: 9, cap: 1 });
+        return await store.rows(plan);
+      },
+    });
+    expect(await searcher(undefined, tooBig).search({ q: 'pika' })).toEqual({ hits: [], more: false, partial: true });
+  });
+
+  test('reads nothing once the shared deadline is spent', async () => {
+    await seed(rig, 1, () => ({ title: 'ocelot spent' }));
+    const spent = { remainingMs: () => 0 };
+    expect(await searcher().search({ q: 'ocelot' }, { deadline: spent })).toEqual({
+      hits: [],
+      more: true,
+      partial: true,
+    });
+    // The index answers, then the budget is gone before the candidates are read.
+    let left = 1;
+    const dying = { remainingMs: () => left-- };
+    const answer = await searcher().search({ q: 'ocelot' }, { deadline: dying });
+    expect(answer.partial).toBe(true);
+    expect(answer.hits).toEqual([]);
+  });
+
+  test('hands the remaining time to every read, not a fresh budget to each', async () => {
+    await seed(rig, 1, () => ({ title: 'dhole shared' }));
+    const store = rig.store();
+    const seen: (number | undefined)[] = [];
+    const spy = delegating({
+      rows: async plan => {
+        seen.push(plan.deadlineMs);
+        return await store.rows(plan);
+      },
+    });
+    await searcher(undefined, spy).search({ q: 'dhole' }, { deadline: deadlineIn(1_000) });
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    for (const ms of seen) expect(ms).toBeLessThanOrEqual(1_000);
+    expect(seen.every(ms => ms !== undefined && ms > 0)).toBe(true);
   });
 
   test('fails closed when the vault cannot open, and passes on an error of its own', async () => {
@@ -133,28 +420,6 @@ describe('the agenda search', () => {
     });
     expect(await broken.search({ q: 'tapir' }).catch((error: unknown) => error)).toBeInstanceOf(RangeError);
   });
-
-  test('refuses a query that is not usable', async () => {
-    await expect(searcher().search({ q: '' })).rejects.toThrow();
-    await expect(searcher().search({ q: 'x', topic: 'F1' } as never)).rejects.toThrow();
-  });
-
-  test('puts its budget on both index statements', () => {
-    const plans = searchPlans(AskSearchQuerySchema.parse({ q: 'x' }), '"x"*', ASK_SEARCH_BUDGET_MS);
-    expect([plans.page.deadlineMs, plans.count.deadlineMs]).toEqual([ASK_SEARCH_BUDGET_MS, ASK_SEARCH_BUDGET_MS]);
-  });
-
-  test('names the full-text index in every statement, and never scans the asks table', async () => {
-    for (const query of [{}, { open: true }, { closedSince: NOW }, { topic: 'A3' }]) {
-      const plans = searchPlans(AskSearchQuerySchema.parse({ q: 'x', ...query }), '"x"*', 400);
-      for (const plan of [plans.page, plans.count]) {
-        const rows = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${plan.sql}`, plan.params);
-        const text = rows.ok ? rows.value.map(row => row.detail).join('\n') : '';
-        expect(text).toContain('VIRTUAL TABLE INDEX');
-        expect(text).not.toMatch(/SCAN asks\b/u);
-      }
-    }
-  });
 });
 
 describe('the agenda search as the service offers it', () => {
@@ -165,6 +430,6 @@ describe('the agenda search as the service offers it', () => {
       { requestId: 'view-search-1' },
     );
     const answer = await view.search?.({ q: 'hyrax' });
-    expect(answer?.hits.map(hit => hit.ask.id)).toEqual([ref]);
+    expect(answer?.hits.map(hit => hit.ask.id as string)).toEqual([ref]);
   });
 });

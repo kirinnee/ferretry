@@ -15,7 +15,7 @@ export const DAY_MS = 86_400_000;
 const at = (ms: number): Instant => new Date(ms).toISOString() as Instant;
 const same = (text: string): string => text;
 
-export const query = (q: string, rest: Partial<WorkSearchQuery> = {}): WorkSearchQuery =>
+export const query = (q: string, rest: Record<string, unknown> = {}): WorkSearchQuery =>
   WorkSearchQuerySchema.parse({ q, ...rest });
 
 interface WorkInput {
@@ -121,7 +121,7 @@ export class IndexedSource extends FakeSource {
     works: readonly RawWork[] = [],
   ) {
     super(id, works);
-    this.found = { works, total: works.length, more: false };
+    this.found = { works, more: false, partial: false };
   }
 
   async search(request: WorkSourceSearch): Promise<WorkSourceAnswer> {

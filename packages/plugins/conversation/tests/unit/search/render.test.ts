@@ -19,6 +19,8 @@ const answer = (hits: WorkHit[], rest: Partial<WorkSearchResponse> = {}): WorkSe
 describe('renderSearch', () => {
   test('says which kind matched nothing, and how many older closed items were left out', () => {
     expect(renderSearch('relay', undefined, answer([]))).toBe('No tasks or asks match “relay”.');
+    expect(renderSearch('relay', 'ask', answer([], { partial: true }))).toContain('No asks found for “relay” yet.');
+    expect(renderSearch('relay', 'ask', answer([hit({})], { partial: true }))).toContain('ran out of time');
     expect(renderSearch('relay', 'card', answer([]))).toBe('No tasks match “relay”.');
     expect(renderSearch('relay', 'ask', answer([], { olderHidden: 1 }))).toBe(
       'No asks match “relay”.\n1 older closed item hidden — search_work again with all: true',

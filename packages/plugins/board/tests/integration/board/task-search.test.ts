@@ -3,8 +3,10 @@
  * delete), a search finds by words with the open, project and topic filters, and its plan names the index.
  */
 import { afterEach, describe, it } from 'bun:test';
+import { deadlineIn, err } from '@ferretry/std';
 import should from 'should';
 import type { Task, TaskId } from '../../../contract/index.ts';
+import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { TaskSearch } from '../../../daemon/adapters/store/task-search.ts';
 import { boardTask } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -23,7 +25,12 @@ const put = async (rig: BoardDbRig, task: Task): Promise<void> => {
   await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
 };
 const find = async (rig: BoardDbRig, q: string, more: Partial<Parameters<TaskSearch['find']>[0]> = {}) =>
-  await new TaskSearch(rig.db).find({ q, open: false, limit: 20, ...more });
+  await new TaskSearch(rig.db).find({ q, state: 'all', limit: 20, deadline: deadlineIn(5_000), ...more });
+const ids = async (
+  rig: BoardDbRig,
+  q: string,
+  more: Partial<Parameters<TaskSearch['find']>[0]> = {},
+): Promise<string[]> => (await find(rig, q, more)).rows.map(row => row.id);
 
 describe('the board task search', () => {
   it('should find a task by a word of its title, ask or brief, and by its id', async () => {
@@ -31,17 +38,17 @@ describe('the board task search', () => {
     await put(rig, boardTask({ id: 'F1', title: 'Speed up file sync', brief: 'the zebra cache' }));
     await put(rig, boardTask({ id: 'F2', title: 'Other thing' }));
 
-    should((await find(rig, 'sync')).ids).deepEqual(['F1']);
-    should((await find(rig, 'zebr')).ids).deepEqual(['F1']);
-    should((await find(rig, 'build board')).ids.toSorted()).deepEqual(['F1', 'F2']);
-    should((await find(rig, '&F2')).ids).deepEqual(['F2']);
-    should((await find(rig, 'nothing here')).ids).deepEqual([]);
+    should(await ids(rig, 'sync')).deepEqual(['F1']);
+    should(await ids(rig, 'zebr')).deepEqual(['F1']);
+    should((await ids(rig, 'build board')).toSorted()).deepEqual(['F1', 'F2']);
+    should(await ids(rig, '&F2')).deepEqual(['F2']);
+    should(await ids(rig, 'nothing here')).deepEqual([]);
   });
 
   it('should answer nothing for a query with no words, without reaching the database', async () => {
     const rig = await open();
     const before = rig.calls.length;
-    should(await find(rig, '  -- ')).deepEqual({ ids: [], total: 0, more: false });
+    should(await find(rig, '  -- ')).deepEqual({ rows: [], more: false, partial: false });
     should(rig.calls.length).equal(before);
   });
 
@@ -52,17 +59,16 @@ describe('the board task search', () => {
       task: { ...(current as Task), title: 'bravo' },
       result: null,
     }));
-    should((await find(rig, 'alpha')).ids).deepEqual([]);
-    should((await find(rig, 'bravo')).ids).deepEqual(['F1']);
+    should(await ids(rig, 'alpha')).deepEqual([]);
+    should(await ids(rig, 'bravo')).deepEqual(['F1']);
   });
 
-  it('should rank a title match above a match in the notes, and count the matches', async () => {
+  it('should rank a title match above a match in the notes', async () => {
     const rig = await open();
     await put(rig, boardTask({ id: 'F1', title: 'Other', brief: 'mentions cache once' }));
     await put(rig, boardTask({ id: 'F2', title: 'cache layer' }));
     const hits = await find(rig, 'cache');
-    should(hits.ids).deepEqual(['F2', 'F1']);
-    should(hits.total).equal(2);
+    should(hits.rows.map(row => row.id)).deepEqual(['F2', 'F1']);
     should(hits.more).equal(false);
   });
 
@@ -70,9 +76,8 @@ describe('the board task search', () => {
     const rig = await open();
     for (const n of [1, 2, 3]) await put(rig, boardTask({ id: `F${n}`, title: 'shared word' }));
     const hits = await find(rig, 'shared', { limit: 2 });
-    should(hits.ids.length).equal(2);
+    should(hits.rows.length).equal(2);
     should(hits.more).equal(true);
-    should(hits.total).equal(3);
   });
 
   it('should filter by project and by the open flag', async () => {
@@ -82,8 +87,9 @@ describe('the board task search', () => {
       rig,
       boardTask({ id: 'F2', title: 'shared two', dropped: { reason: 'no', at: '2026-12-01T00:00:00.000Z' } as never }),
     );
-    should((await find(rig, 'shared', { open: true })).ids).deepEqual(['F1']);
-    should((await find(rig, 'shared', { project: 'elsewhere' })).ids).deepEqual([]);
+    should(await ids(rig, 'shared', { state: 'open' })).deepEqual(['F1']);
+    should(await ids(rig, 'shared', { state: 'closed' })).deepEqual(['F2']);
+    should(await ids(rig, 'shared', { project: 'elsewhere' })).deepEqual([]);
   });
 
   it('should filter by topic: its top tasks and every task under them', async () => {
@@ -94,6 +100,62 @@ describe('the board task search', () => {
       boardTask({ id: 'F2', title: 'shared child', parent: { id: 'F1', machineId: boardTask().machineId } as never }),
     );
     await put(rig, boardTask({ id: 'F3', title: 'shared stranger' }));
-    should((await find(rig, 'shared', { topic: 'A7' })).ids.toSorted()).deepEqual(['F1', 'F2']);
+    should((await ids(rig, 'shared', { topic: 'lead/A7' })).toSorted()).deepEqual(['F1', 'F2']);
+    should(await ids(rig, 'shared', { topic: 'other/A7' })).deepEqual([]);
+  });
+
+  it('should halve, on the real worker, a candidate read it says is too large, and refuse a read that failed otherwise', async () => {
+    const rig = await open();
+    for (const n of [1, 2, 3, 4, 5]) await put(rig, boardTask({ id: `F${n}`, title: 'shared' }));
+    const sizes: number[] = [];
+    const small = new TaskSearch({
+      page: async (sql: string, params?: readonly unknown[], options?: { deadlineMs?: number }) => {
+        if (sql.includes('FROM tasks WHERE id IN')) {
+          sizes.push(params?.length ?? 0);
+          if ((params?.length ?? 0) > 2) return err({ kind: 'too-large', bytes: 9, cap: 1 });
+        }
+        return await rig.db.page(sql, params, options);
+      },
+    } as never);
+    const halved = await small.find({ q: 'shared', state: 'all', limit: 10, deadline: deadlineIn(5_000) });
+    should(halved.rows.map(row => row.id).toSorted()).deepEqual(['F1', 'F2', 'F3', 'F4', 'F5']);
+    should(halved.partial).be.false();
+    should(sizes[0]).equal(5);
+    const broken = new TaskSearch({ page: async () => err({ kind: 'failed', message: 'disk' }) } as never);
+    await should(broken.find({ q: 'shared', state: 'all', limit: 10, deadline: deadlineIn(5_000) })).be.rejectedWith(
+      BoardUnavailableError,
+    );
+  });
+
+  it('should not index, and never fail a write over, a row stored under an id it cannot number', async () => {
+    const rig = await open();
+    await put(rig, boardTask({ id: 'F1', title: 'shared real' }));
+    const insert = (id: string) =>
+      rig.db.mutate({
+        request: { caller: 'test', requestId: `odd-${id}`, digest: 'd', result: 'null' },
+        statements: [
+          {
+            sql: `INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped,
+                  title, summary, created_at, updated_at, closed_at, archived_at, version, body)
+                VALUES (?, ?, 'p', 'active', 'implement', 0, 'public', 'lead', NULL, 'lead', NULL, 0, 'shared odd', '', 'a', 'a', NULL, NULL, 1, '{}')`,
+            params: [id, id],
+            expectChanges: 1,
+          },
+        ],
+      });
+    // Three ids that would all be rowid -1, one that is all digits but starts at 0, one too long, one that is a bare letter.
+    for (const id of ['kept', 'a', 'b', 'F0', 'F12345678901', 'F']) should((await insert(id)).ok).be.true();
+    // A damaged body (not JSON) under a well-formed id.
+    await rig.db.mutate({
+      request: { caller: 'test', requestId: 'broken', digest: 'd', result: 'null' },
+      statements: [
+        {
+          sql: `INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, title, summary, created_at, updated_at, version, body)
+                VALUES ('F77', 'F000000077', 'unfiled', NULL, 'todo', 1, 'private', 'lead', NULL, 'lead', NULL, 0, 'shared broken', '', '', '', 1, '{ not a card')`,
+          expectChanges: 1,
+        },
+      ],
+    });
+    should(await ids(rig, 'shared')).deepEqual(['F1']);
   });
 });

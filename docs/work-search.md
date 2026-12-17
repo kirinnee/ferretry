@@ -5,15 +5,15 @@ finder, `fy search`, the `search_work` agent tool and the related check that `fy
 `fy agenda add` run before filing all ask the same daemon index, so they agree on what matches and what
 counts as a duplicate.
 
-The contract is `packages/protocol/src/lib/work-search.ts`. The daemon side is
-`packages/daemon/src/lib/work-search/`, served by `lib/runtime/mounts/work-search.ts`.
+The contract is `packages/plugins/conversation/contract/wire-search.ts`. The daemon side is
+`packages/plugins/conversation/daemon/search/`; the two stores answer from their own indexes (§ Indexed search).
 
 ## Routes
 
-| Route                     | Does                                                                                |
-| ------------------------- | ----------------------------------------------------------------------------------- |
-| `GET /v1/search`          | `q`, optional `kind` (`task`/`agenda`), `open=true`, `all=true`, `project`, `limit` |
-| `POST /v1/search/related` | `{kind, title, ask?}` → up to 5 matches, each `strong` or `weak`                    |
+| Route                     | Does                                                                                                                                                                                                |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/search`          | `q`, optional `kind` (`task`/`ask`; `agenda` is the old name of `ask`), `state` (`open`/`closed`/`all`; `open=true` is `state=open`), `all=true`, `project`, `topic`, `limit`, `offset` or `cursor` |
+| `POST /v1/search/related` | `{kind, title, ask?}` → up to 5 matches, each `strong` or `weak`                                                                                                                                    |
 
 Both have **the board's grants**: `operator` minimum plus the `fleet` capability for a caller off this host
 ([grants.md](grants.md)). A paired device the owner keeps off the fleet gets `403` from both. A shared-catalog
@@ -71,34 +71,61 @@ flag to retry with.
 **A search never lists what it searches.** Each store keeps its own SQLite full-text index (FTS5), current inside the
 very write that changes a task, an agenda item or one of its tabs, and a search asks that index for candidates:
 
-| Store                  | Index       | What is indexed                                                                                                                    |
-| ---------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Board (`board.sqlite`) | `tasks_fts` | id, title, summary, ask / premise / context / brief / how-to-test / progress, the newest 20 notes. Archived tasks are not indexed. |
-| Asks (`asks.sqlite`)   | `asks_fts`  | id, title, why / recommendation / how-to-resolve / context, and the first 8 tabs (each cut at 2,000 characters).                   |
+| Store                  | Index       | What is indexed                                                                                                                                           |
+| ---------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Board (`board.sqlite`) | `tasks_fts` | id, title, summary, ask **and clarifications** / premise / context / brief / how-to-test / progress, the newest 20 notes. Archived tasks are not indexed. |
+| Asks (`asks.sqlite`)   | `asks_fts`  | id, title, why / recommendation / how-to-resolve / context, and the first 8 tabs (each cut at 2,000 characters).                                          |
 
 Both are **appended schema statements** (the backfill of a file that already holds rows is one statement of the appended
 tail), so there is no format step. Every column is cut, so one huge item cannot make the index or a candidate read huge.
 
-- **Filtered and paged.** `kind` (`task` | `agenda`), `open`, `all` (the 30-day window), `project`, `topic` (an agenda
-  item, `A12`: its top tasks, every task under them, and the item itself) and `offset` (the next page starts at
-  `offset + limit`; at most 250). `fy search <words> [--kind] [--topic] [--open] [--offset]`.
-- **Ranked.** The store ranks candidates by BM25 (title above summary above body above notes); the service then ranks the
-  page's candidates as before (an exact id first, open and recent work lifted).
-- **Bounded.** Every index statement carries a row cap (300 candidates) and a 400 ms deadline on the store's worker. A
-  statement that answers late, or finds the worker busy, answers no hits and `more: true`, never an error and never a
-  wait: narrow the search. A match count stops at 1,000. A statement already inside SQLite cannot be stopped (the
-  worker's declared gap), so the cap, not the clock, is what keeps one query small.
-- **Masked.** The index holds the STORED text. A candidate's text is read, masked by the vault, and kept only while its
-  masked text still holds every word, so a hit never says that a secret appears in an item. `more` and the count come
-  from the index, so they can include candidates the masked judgement drops: declared gap, they say how much matched
-  the stored text, not what the reader may read.
-- **Plan.** Every statement names the FTS table (`MATCH`); the tests fail on a scan of `tasks` or `asks`. At 5,000 tasks
-  and 2,000 agenda items the p99 of a search is under 50 ms (`tests/perf/…/task-search.perf.test.ts`,
-  `asks-search.perf.test.ts`).
+- **Kinds and state.** `kind` is `task` or `ask` (the older kind names still work). `state` is `open`, `closed`
+  (closed, dropped, addressed) or `all`; `open=true` is the older spelling of `state=open`. `project`, `topic`, `all` (the 30-day
+  window) and the paging below are the other filters. The `topic` kind (an agenda item as an object with its tabs) and the
+  `agenda` kind arrive with the topic page (E7a, then E22b): today a topic is only a FILTER.
+  `fy search <words> [--kind] [--state] [--topic] [--open] [--cursor]`.
+- **Who may read it comes first.** The Asks half applies the caller before it matches, counts, ranks or quotes anything
+  (the rule of the per-ferret board reads, [grants.md](grants.md)): the owner and a device read every ask whole; a FERRET reads
+  an ask only when it stands on a board that ferret may read (raised by, or about, itself or a ferret under it), a Warden
+  notice it may know of reads as the three fixed sentences (so the Warden's own words find nothing), and every other
+  Warden ask, and every ask on no ferret's board, is not there at all. Both entry points (`GET /v1/search` and the
+  `search_work` tool) pass the calling ferret; the related check offers a ferret only the asks it reads whole.
+- **One ranking, paged.** Each store answers the SAME window of candidates (300) for every page: the best by BM25 (title above
+  summary above body above notes), then the newest id. The service masks them, scores them by the rules under § Matching, and
+  ranks them in ONE order (score, then the newest, then the key); a page is a slice of that order, so pages are disjoint and
+  complete. An answer names the next page as `next`, a cursor only the search that made it accepts (another search's is a
+  400); `offset` (at most 250) is still taken. The window holds 300 per store, so the last reachable page ends there.
+- **Counted from what the reader may read.** `total`, `more` and `next` come from the authorized, masked matches, never from the
+  index's own count: a word the vault removed answers exactly like a word nobody wrote, hits, count, `more` and `olderHidden` alike.
+  When the window was full, `more` says so only if something survived the masking.
+- **An id names its item whatever its age.** `F291`, `&F291`, `A3`, `^A3` are asked of the store that holds that kind of work by
+  its id (a point read, with no closed window and no word match), and are still subject to the filters.
+- **One timestamp.** A task's and an ask's `updatedAt` is the one instant the window is applied to and the answer names (for an
+  ask: when it closed, else when it was raised). `olderHidden` (when the query sent `all`) is counted from the older closed matches
+  the window left out, each judged like any other hit.
+- **A topic is the board's own key.** `lead/A12` (`<ferret>/<ask id>`) is kept whole to the stores: the board seeks it with an equality on
+  `tasks_topic` and walks the tree under it; Asks matches the item itself on that ferret's board. A bare `A12` / `^A12` is resolved
+  against the asks store AS THE CALLER MAY READ IT; an item nobody visible names finds nothing.
+- **Bounded, under ONE deadline.** A search has one 400 ms budget; every read of every store (the candidate ids, the id lookup, the
+  candidate rows and texts, the topic's resolution) is handed what is LEFT of it. A read that answers late or finds the worker busy
+  keeps what the earlier reads gave and the answer says `partial` (and `more`); the CLI and the agent tool print it, and an empty
+  partial answer reads "not found yet", never "nothing there". A candidate read that comes back too large for the worker's page is
+  halved until it fits. A statement already inside SQLite cannot be stopped (the worker's declared gap), so the window, not the clock,
+  is what keeps one query small.
+- **Same words.** The index's query and the final ranking read words one way: lower case, accents off, a plural `s` folded off
+  (`foldPlural`), every word matched as the start of a word. "alert staging" finds "Alerts staging".
+- **Masked.** The index holds the STORED text. A candidate's text is read, masked by the vault, and kept only while its masked
+  text still holds every word, so a hit never says that a secret appears in an item; the service masks it once more and scores
+  it where it stands (no inverted index is built over a search's candidates).
+- **Plan.** Every statement names the FTS table (`MATCH`); the tests fail on a scan of `tasks` or `asks`. At 5,000 tasks and 2,000 agenda
+  items the p99 of the WHOLE query (both stores, rows read, masked, scored, ranked; a mix that includes an exact id, a topic and a
+  deep page) is under 50 ms (`board/tests/perf/work/work-search.perf.test.ts`, with a bench per store beside it).
 
 The in-memory index below still serves the **related check** (it needs every item's words to say how rare each is) and any
-source that has no index of its own (a test stub). **Declared gaps:** kind `topic` as an object of its own arrives with
-the topic page (E7); messages of an ask, spec text of a task and a task's older notes are not indexed.
+source that has no index of its own (a test stub). **Declared gaps:** the related check lists the whole agenda, so a ferret is offered
+only the asks it reads whole; messages of an ask, spec text of a task and a task's older notes are not indexed; the board's search
+reads a task's stored text, not its hydrated fields, so a hit's matching line names the field `body` or `note` where the in-memory
+index named `ask`, `premise` and the like; `indexed` counts only the in-memory index.
 
 ## Where it is asked
 

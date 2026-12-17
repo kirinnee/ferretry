@@ -7,6 +7,8 @@
  * ways a reader cannot predict, and the last word of a query already matches as a prefix.
  */
 
+import { foldPlural } from '@ferretry/std';
+
 const WORD = /[\p{L}\p{N}]+/gu;
 const MARKS = /\p{M}+/gu;
 
@@ -22,17 +24,26 @@ const STOP_WORDS: ReadonlySet<string> = new Set(
 );
 
 /** One word as both sides compare it. */
+const PLAIN_WORD = /^[A-Za-z0-9]+$/u;
+
 const normalizeToken = (word: string): string => {
+  // The common word needs no Unicode work: lower case letters and digits are already as both sides compare them.
+  if (PLAIN_WORD.test(word)) return foldPlural(word.toLowerCase());
   const plain = word.normalize('NFKD').replace(MARKS, '').toLowerCase();
-  // Plural `s`, but not `ss` ("access") and not a short word ("is", "gas").
-  return plain.length > 3 && plain.endsWith('s') && !plain.endsWith('ss') ? plain.slice(0, -1) : plain;
+  // Plural `s`, one rule with the index's query (`foldPlural`).
+  return foldPlural(plain);
 };
+
+const ASCII = /^\p{ASCII}*$/u;
+
+/** A text as the tokens read it: lower case, accents off (the common ASCII text needs only its case folded). */
+export const foldedText = (text: string): string =>
+  ASCII.test(text) ? text.toLowerCase() : text.normalize('NFKD').replace(MARKS, '').toLowerCase();
 
 /** Every token of a text, in order, repeats kept. */
 export const tokensOf = (text: string): readonly string[] => {
-  const tokens: string[] = [];
-  for (const match of text.matchAll(WORD)) tokens.push(normalizeToken(match[0]));
-  return tokens;
+  // `match` hands back the words themselves, with none of `matchAll`'s per-word match objects: this runs over every candidate.
+  return (text.match(WORD) ?? []).map(normalizeToken);
 };
 
 /** The distinct tokens of a text that carry meaning: no stop words, no single letters. */

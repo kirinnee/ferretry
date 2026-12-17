@@ -24,7 +24,7 @@
 import { ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract/v2';
 import { type WorkHit, type WorkSearchQuery, WORK_SEARCH_CLOSED_WINDOW_DAYS } from '../../../contract/index.ts';
 import type { WorkDocument, WorkField } from './documents.ts';
-import { matchLine, meaningfulTokens, normalizePhrase, tokensOf } from './text.ts';
+import { foldedText, matchLine, meaningfulTokens, normalizePhrase, tokensOf } from './text.ts';
 
 /** How surely a document is the one asked about. */
 type WorkRelatedStrength = 'strong' | 'weak';
@@ -194,28 +194,50 @@ export class WorkIndex {
     });
   }
 
+  /**
+   * The ranked answer to a query over what is indexed here AND over `direct`: documents a store already found for this very
+   * search (its own index named them), scored one by one with the same rules and never put into the index, so a search over
+   * hundreds of candidates builds no postings and no vocabulary. Every document is ranked in ONE order.
+   */
   // read-scoped: none — an index over documents already scrubbed at index time; it holds no unmasked text
-  search(query: WorkSearchQuery, nowMs: number): WorkSearchResult {
-    const { tokens, scores, named } = this.scored(query);
-    const candidates = [...scores]
-      .map(([key, score]) => ({ indexed: this.documents.get(key), score }))
-      .filter((entry): entry is { indexed: Indexed; score: number } => entry.indexed !== undefined)
-      .filter(({ indexed }) => passes(query, indexed.document));
+  search(query: WorkSearchQuery, nowMs: number, direct: readonly WorkDocument[] = []): WorkSearchResult {
+    const { tokens, scores, named: indexedNames } = this.scored(query);
+    const named = new Set(indexedNames);
+    const raw = new Map(scores);
+    const found: { document: WorkDocument; score: number }[] = [];
+    for (const [key, score] of scores) {
+      const indexed = this.documents.get(key);
+      if (indexed !== undefined) found.push({ document: indexed.document, score });
+    }
+    if (direct.length > 0) {
+      const asked = directQuery(query.q, tokens);
+      for (const document of direct) {
+        const score = directScore(document, asked);
+        if (score === undefined) continue;
+        raw.set(document.key, score);
+        if (score >= ID_SCORE) named.add(document.key);
+        found.push({ document, score });
+      }
+    }
+    const candidates = found.filter(({ document }) => passes(query, document));
     const visible = candidates.filter(
-      ({ indexed }) => query.all === true || named.has(indexed.document.key) || withinWindow(indexed.document, nowMs),
+      ({ document }) => query.all === true || named.has(document.key) || withinWindow(document, nowMs),
     );
     const ranked = visible
-      .map(({ indexed, score }) => ({ indexed, score: boosted(score, indexed.document, nowMs) }))
+      .map(({ document, score }) => ({ document, score: boosted(score, document, nowMs) }))
+      // One order: score, then the newest, then the key, so equal hits never swap places between two searches.
       .sort(
         (left, right) =>
-          right.score - left.score || right.indexed.document.updatedAtMs - left.indexed.document.updatedAtMs,
+          right.score - left.score ||
+          right.document.updatedAtMs - left.document.updatedAtMs ||
+          (left.document.key < right.document.key ? -1 : left.document.key > right.document.key ? 1 : 0),
       );
     return {
       total: ranked.length,
       olderHidden: candidates.length - visible.length,
       hits: ranked
         .slice(query.offset, query.offset + query.limit)
-        .map(({ indexed, score }) => hitOf(indexed.document, score, tokens, scores.get(indexed.document.key) ?? 0)),
+        .map(({ document, score }) => hitOf(document, score, tokens, raw.get(document.key) ?? 0)),
     };
   }
 
@@ -426,6 +448,78 @@ export class WorkIndex {
 
 const rank = (strength: WorkRelatedStrength): number => (strength === 'strong' ? 1 : 0);
 
+/**
+ * What a query asks of one document that is scored directly: how each of its words is found in a text, the phrase they make,
+ * and the id it names. A word is found by a pattern made ONCE for the search, so scoring a document is a few native scans of its
+ * folded text and not a tokenization of it (a search scores hundreds of candidates).
+ */
+interface DirectQuery {
+  readonly tokens: readonly string[];
+  /** Per word: it, as a whole word (a plural `s` allowed in the text), and, for the last word, as the start of one. */
+  readonly matchers: readonly { readonly whole: RegExp; readonly start: RegExp | undefined }[];
+  readonly phrase: string;
+  /** The upper-case id the query names (`F303`, `^A3`), if it names one. */
+  readonly id: string | undefined;
+}
+
+const WORD_CHARS = '\\p{L}\\p{N}';
+
+const directQuery = (q: string, tokens: readonly string[]): DirectQuery => {
+  const bare = q.trim().replace(SIGILS, '');
+  const last = tokens.length - 1;
+  return {
+    tokens,
+    matchers: tokens.map((token, at) => ({
+      // `foldPlural` takes one `s` off a word longer than three letters that does not end in `ss`: the text's "alerts" is the word "alert".
+      whole: new RegExp(
+        `(?<![${WORD_CHARS}])${token}${token.length >= 3 && !token.endsWith('s') ? 's?' : ''}(?![${WORD_CHARS}])`,
+        'u',
+      ),
+      start: at === last && token.length >= 2 ? new RegExp(`(?<![${WORD_CHARS}])${token}`, 'u') : undefined,
+    })),
+    phrase: normalizePhrase(q.trim()),
+    id: TASK_ID.test(bare) || AGENDA_ID.test(bare) ? bare.toUpperCase() : undefined,
+  };
+};
+
+/**
+ * One document's score for a query, by the rules of the index (docs/work-search.md § Matching): an exact id beats any text;
+ * every word must be somewhere, the last as a prefix (a prefix counts for less), each by the best field it is in, and the whole
+ * query as a phrase in the title adds more. `undefined` when the document is not an answer at all.
+ */
+const directScore = (document: WorkDocument, asked: DirectQuery): number | undefined => {
+  const { tokens } = asked;
+  const named = asked.id !== undefined && document.identity.id.toUpperCase() === asked.id;
+  let text = 0;
+  let everywhere = tokens.length > 0;
+  if (everywhere) {
+    const best = new Array<number>(tokens.length).fill(0);
+    for (const field of document.fields) {
+      const weight = FIELD_WEIGHT[field.field];
+      const folded = foldedText(field.text);
+      for (let at = 0; at < tokens.length; at += 1) {
+        const matcher = asked.matchers[at] as DirectQuery['matchers'][number];
+        const reach = matcher.whole.test(folded)
+          ? weight
+          : matcher.start?.test(folded) === true
+            ? weight * PREFIX_FACTOR
+            : 0;
+        if (reach > (best[at] as number)) best[at] = reach;
+      }
+    }
+    everywhere = best.every(weight => weight > 0);
+    if (everywhere) {
+      text = best.reduce((sum, weight) => sum + weight, 0);
+      if (tokens.length > 1) {
+        const title = document.fields.find(field => field.field === 'title')?.text ?? '';
+        if (normalizePhrase(title).includes(asked.phrase)) text += PHRASE_BONUS;
+      }
+    }
+  }
+  if (named) return ID_SCORE + text;
+  return everywhere ? text : undefined;
+};
+
 /** What one document contributes: each token's best weight, and the words its title, summary and ask are about. */
 const indexedOf = (document: WorkDocument): Indexed => {
   const weights = new Map<string, number>();
@@ -471,7 +565,8 @@ const withinWindow = (document: WorkDocument, nowMs: number): boolean =>
 
 const passes = (query: WorkSearchQuery, document: WorkDocument): boolean => {
   if (query.kind !== undefined && document.kind !== query.kind) return false;
-  if (query.open && document.identity.state !== 'open') return false;
+  if (query.state === 'open' && document.identity.state !== 'open') return false;
+  if (query.state === 'closed' && document.identity.state === 'open') return false;
   if (query.project !== undefined && document.identity.kind === 'card' && document.identity.project !== query.project)
     return false;
   return true;

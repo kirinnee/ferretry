@@ -11,6 +11,7 @@ import type {
   Page,
 } from './find.ts';
 import type { AnswersScope, AskAnswerV2 } from './answers.ts';
+import type { Deadline } from '@ferretry/std';
 import type { AskSearchAnswer, AskSearchQuery } from './search.ts';
 import type { AskRef, RaiseMeta, RequestMeta } from './ids.ts';
 import type { AskSourceV2 } from './sources.ts';
@@ -106,9 +107,10 @@ export interface AsksApiV2 {
   find(query: AskFindQuery): Promise<Page<AskRow>>;
   /**
    * The candidates of a word search over titles, bodies and tabs, from the store's full-text index, in a bounded read: best
-   * first, masked, and judged again on the masked text. Optional: a view without an index (a stub) has none, and its caller lists.
+   * first, visible to the caller and projected for it, masked, and judged again on the masked text. `options.deadline` is the
+   * one budget every read of the search shares. Optional: a view without an index (a stub) has none, and its caller lists.
    */
-  search?(query: AskSearchQuery): Promise<AskSearchAnswer>;
+  search?(query: AskSearchQuery, options?: { readonly deadline?: Deadline }): Promise<AskSearchAnswer>;
   /** The full ask, or `undefined`. */
   show(ref: AskRef): Promise<AskFull | undefined>;
   /** A child page of one ask; `limit` and `cursor` page it like any other. */

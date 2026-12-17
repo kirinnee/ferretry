@@ -20,10 +20,10 @@ const standing = (ask: AskRow): string =>
   ask.state === 'open' ? 'open' : ask.state === 'answered' ? 'answered' : 'closed';
 
 /** An ask as work: its title and the one-line summary its row carries (the body is a point read, never a list's). */
-const asWork = (ask: AskRow, found: RawWork['fields'] = []): RawWork => ({
+const asWork = (ask: AskRow, found: RawWork['fields'] = [], touchedAt: string = ask.at): RawWork => ({
   key: askKey(ask.id),
   kind: 'ask',
-  updatedAtMs: instantMs(ask.at),
+  updatedAtMs: instantMs(touchedAt),
   identity: {
     kind: 'ask',
     id: ask.id,
@@ -31,7 +31,7 @@ const asWork = (ask: AskRow, found: RawWork['fields'] = []): RawWork => ({
     title: ask.title,
     state: ask.state === 'open' ? 'open' : 'closed',
     standing: standing(ask),
-    updatedAt: InstantSchema.parse(ask.at),
+    updatedAt: InstantSchema.parse(touchedAt),
   },
   fields: [
     ['id', ask.id],
@@ -67,31 +67,43 @@ async function listed(asks: AsksSourcePort): Promise<readonly AskRow[]> {
  */
 export function asksSource(asks: AsksSourcePort): WorkSource {
   const kept = new Map<string, { readonly signature: string; readonly work: RawWork }>();
+  const search = asks.search?.bind(asks);
   return {
     id: 'asks',
     holds: 'ask',
     // The agenda's own full-text index finds the candidates, in a bounded read: a search never lists the asks.
-    ...(asks.search === undefined
+    ...(search === undefined
       ? {}
       : {
           // read-scoped: none — Asks answers masked text; the service masks every candidate again before it shows or ranks it
           search: async (request: WorkSourceSearch): Promise<WorkSourceAnswer> => {
-            const answer = await (asks.search?.({
-              q: request.q,
-              open: request.open,
-              ...(request.closedSince === undefined ? {} : { closedSince: request.closedSince }),
-              ...(request.topic === undefined ? {} : { topic: request.topic }),
-              limit: request.limit,
-            }) ?? Promise.resolve({ hits: [], total: 0, more: false }));
+            const answer = await search(
+              {
+                q: request.q,
+                state: request.state,
+                limit: request.limit,
+                ...(request.closedSince === undefined ? {} : { closedSince: request.closedSince }),
+                ...(request.olderOnly === true ? { olderOnly: true } : {}),
+                ...(request.named === undefined ? {} : { named: request.named }),
+                ...(request.topic === undefined ? {} : { topic: request.topic }),
+                ...(request.caller === undefined ? {} : { caller: request.caller }),
+              },
+              { deadline: request.deadline },
+            );
             return {
               works: answer.hits.map(hit =>
-                asWork(hit.ask, [
-                  ['body', hit.body],
-                  ['note', hit.tabs],
-                ]),
+                asWork(
+                  hit.ask,
+                  [
+                    ['body', hit.body],
+                    ['note', hit.tabs],
+                  ],
+                  // The one instant the window and the answer both use (when the ask closed, else when it was raised).
+                  hit.updatedAt,
+                ),
               ),
-              total: answer.total,
               more: answer.more,
+              partial: answer.partial,
             };
           },
         }),

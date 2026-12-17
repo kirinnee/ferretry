@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { INSERT_TASK_SQL } from '../../../daemon/adapters/store/board-db-sql.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
-import { TaskSearch, taskSearchSql } from '../../../daemon/adapters/store/task-search.ts';
+import { deadlineIn } from '@ferretry/std';
+import { TaskSearch, taskSearchPlans } from '../../../daemon/adapters/store/task-search.ts';
 import { boardDbRig, type BoardDbRig } from '../../support/board-db-rig.ts';
 import { boardTask } from '../../support/board.ts';
 
@@ -64,13 +65,19 @@ describe('the task search at 5,000 tasks', () => {
       { q: 'word12' },
       { q: 'word12 word33' },
       { q: 'numb' },
-      { q: 'brief word5', open: true },
-      { q: 'summary', closedSince: '2000-01-01T00:00:00.000Z', limit: 50 },
+      { q: 'brief word5', state: 'open' as const },
+      { q: 'summary', closedSince: '2000-01-01T00:00:00.000Z' },
     ];
     const samples: number[] = [];
     for (let n = 0; n < WARMUP + CALLS; n += 1) {
       const started = performance.now();
-      await search.find({ open: false, limit: 20, ...(queries[n % queries.length] as { q: string }) });
+      // The answer's own cost: the window of candidates WITH their rows and indexed text, as the search reads them.
+      await search.find({
+        state: 'all',
+        limit: 300,
+        deadline: deadlineIn(400),
+        ...(queries[n % queries.length] as { q: string }),
+      });
       if (n >= WARMUP) samples.push(performance.now() - started);
     }
     const p99 = p99Of(samples);
@@ -79,13 +86,20 @@ describe('the task search at 5,000 tasks', () => {
   });
 
   test('plans every statement through the full-text index, never a scan of the tasks', async () => {
-    for (const request of [{}, { open: true }, { project: 'p' }, { closedSince: 'x' }, { topic: 'A7' }]) {
-      const sql = taskSearchSql({ q: 'word1', open: false, limit: 5, ...request }, '"word1"*');
-      for (const [statement, params] of [
-        [sql.page, [...sql.params, 5]],
-        [sql.count, sql.params],
-      ] as const) {
-        const answered = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${statement}`, params);
+    for (const request of [
+      {},
+      { state: 'open' as const },
+      { project: 'p' },
+      { closedSince: 'x' },
+      { named: 'F1' },
+      { topic: 'lead/A7' },
+    ]) {
+      const sql = taskSearchPlans(
+        { q: 'word1', state: 'all', limit: 5, deadline: deadlineIn(400), ...request },
+        '"word1"*',
+      );
+      for (const statement of [sql.page, ...(sql.named === undefined ? [] : [sql.named])]) {
+        const answered = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${statement.sql}`, statement.params);
         const text = answered.ok ? answered.value.map(row => row.detail).join('\n') : '';
         expect(text).toContain('VIRTUAL TABLE INDEX');
         expect(text).not.toMatch(/SCAN tasks\b(?!_)/u);

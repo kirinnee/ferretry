@@ -74,7 +74,7 @@ describe('the reading verbs', () => {
     const text = out.join('');
     expect(text).toContain('&F303  card  In progress  Search backend');
     expect(text).toContain('^A3    ask   open         Pick one — which backend');
-    expect(text).toContain('Showing 1-2 of 5; the next page is --offset 2');
+    expect(text).toContain('Showing 1-2 of 5+; narrow it with --kind, --open, --topic or --project.');
     expect(text).toContain('2 older closed items hidden');
   });
 
@@ -88,13 +88,57 @@ describe('the reading verbs', () => {
     match: { field: 'title', line: `Task ${id}` },
   });
 
-  test('search sends the topic and the offset, and names the next page when the index says there is more', async () => {
+  test('search sends the topic, the state, the offset and the cursor, and names the next page as the daemon gave it', async () => {
     const { verbs, calls, out } = harness({
-      'GET /v1/search': { hits: [hit('F1'), hit('F2')], total: 2, more: true, indexed: { cards: 2, asks: 0 } },
+      'GET /v1/search': {
+        hits: [hit('F1'), hit('F2')],
+        total: 9,
+        more: true,
+        next: '42.abc',
+        indexed: { cards: 2, asks: 0 },
+      },
     });
-    expect(await run(verbs.search, ['backend'], { topic: 'A12', offset: '40', limit: '2' })).toBe(0);
-    expect(calls[0]?.init).toEqual({ query: { q: 'backend', topic: 'A12', limit: '2', offset: '40' } });
-    expect(out.join('')).toContain('Showing 41-42 of 2+; the next page is --offset 42, or narrow it with');
+    expect(
+      await run(verbs.search, ['backend'], {
+        topic: 'lead/A12',
+        state: 'closed',
+        offset: '40',
+        limit: '2',
+        cursor: '40.abc',
+      }),
+    ).toBe(0);
+    expect(calls[0]?.init).toEqual({
+      query: { q: 'backend', topic: 'lead/A12', state: 'closed', limit: '2', offset: '40', cursor: '40.abc' },
+    });
+    expect(out.join('')).toContain('Showing 41-42 of 9; the next page is --cursor 42.abc');
+  });
+
+  test('search says when a store ran out of time, and an empty answer then is "not found yet", never "nothing there"', async () => {
+    const some = harness({
+      'GET /v1/search': { hits: [hit('F1')], total: 1, more: true, partial: true, indexed: { cards: 1, asks: 0 } },
+    });
+    expect(await run(some.verbs.search, ['backend'])).toBe(0);
+    expect(some.out.join('')).toContain('The search ran out of time before every store answered');
+    const none = harness({
+      'GET /v1/search': { hits: [], total: 0, more: true, partial: true, indexed: { cards: 0, asks: 0 } },
+    });
+    expect(await run(none.verbs.search, ['backend'], { kind: 'agenda' })).toBe(0);
+    expect(none.out.join('')).toContain('No asks found for “backend” yet.');
+    expect(none.out.join('')).not.toContain('match');
+    const gone = harness({ 'GET /v1/search': { hits: [], total: 0, indexed: { cards: 0, asks: 0 } } });
+    expect(await run(gone.verbs.search, ['backend'])).toBe(0);
+    expect(gone.out.join('')).toContain('No tasks or asks match “backend”.');
+  });
+
+  test('search takes ask and its old name agenda, refuses a state that is not one, and an offset the API would refuse', async () => {
+    const { verbs, calls, err } = harness({ 'GET /v1/search': { hits: [], total: 0, indexed: { cards: 0, asks: 0 } } });
+    expect(await run(verbs.search, ['x'], { kind: 'agenda' })).toBe(0);
+    expect(await run(verbs.search, ['x'], { kind: 'ask', state: 'open' })).toBe(0);
+    expect(calls.map(call => (call.init as { query: Record<string, string> }).query.kind)).toEqual(['agenda', 'ask']);
+    expect(await run(verbs.search, ['x'], { state: 'half' })).toBe(2);
+    expect(await run(verbs.search, ['x'], { offset: '251' })).toBe(2);
+    expect(err.join('')).toContain('--offset is at most 250');
+    expect(await run(verbs.search, ['x'], { kind: 'topic' })).toBe(2);
   });
 
   test('search says nothing of paging when everything is shown', async () => {

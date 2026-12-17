@@ -67,10 +67,10 @@ describe('the search routes and tool', () => {
   });
 
   test('the search_work tool answers the lines a model reads, with the hits as data', async () => {
-    const result = await built.tools.search_work(undefined, { query: 'backend' });
+    const result = await built.tools.search_work({}, { query: 'backend' });
     expect(result.text).toContain('^a1 ask [open] (ask of lead) Pick a search backend');
     expect(result.isError).toBeUndefined();
-    expect((await built.tools.search_work(undefined, { query: '' })).isError).toBe(true);
+    expect((await built.tools.search_work({}, { query: '' })).isError).toBe(true);
   });
 });
 
@@ -87,7 +87,7 @@ describe('v4 spellings of the search kind and the text of an agenda item', () =>
   });
 
   test('the search_work tool takes kind task or agenda', async () => {
-    const result = await built.tools.search_work(undefined, { query: 'backend', kind: 'agenda' });
+    const result = await built.tools.search_work({}, { query: 'backend', kind: 'agenda' });
     expect(result.isError).toBeUndefined();
     expect(result.text).toContain('^a1');
   });
@@ -175,38 +175,36 @@ describe('buildSearch', () => {
 });
 
 describe('the search over an agenda with its own index', () => {
-  const seen: unknown[] = [];
+  const seen: { query: Record<string, unknown>; options: unknown }[] = [];
+  const row = {
+    id: 'A12',
+    ref: '^A12',
+    type: 'choice',
+    state: 'open',
+    title: 'Pick a search backend',
+    urgency: 1,
+    waiting: 'owner',
+    about: { kind: 'machine' },
+    from: 'lead',
+    raisedBy: 'agent',
+    at: '2026-10-30T09:00:00.000Z',
+  };
+  const hit = {
+    ask: row,
+    body: 'we need hunter2 to decide',
+    tabs: 'Notes the first draft',
+    updatedAt: '2026-10-30T09:00:00.000Z',
+  };
   const indexed = buildSearch({
     asks: {
       find: async () => {
         throw new Error('a search never lists the asks');
       },
       show: async () => undefined,
-      search: async (request: unknown) => {
-        seen.push(request);
-        return {
-          hits: [
-            {
-              ask: {
-                id: 'A12',
-                ref: '^A12',
-                type: 'choice',
-                state: 'open',
-                title: 'Pick a search backend',
-                urgency: 1,
-                waiting: 'owner',
-                about: { kind: 'machine' },
-                from: 'lead',
-                raisedBy: 'agent',
-                at: '2026-10-30T09:00:00.000Z',
-              },
-              body: 'we need hunter2 to decide',
-              tabs: 'Notes the first draft',
-            },
-          ],
-          total: 3,
-          more: true,
-        };
+      search: async (request: Record<string, unknown>, options: unknown) => {
+        seen.push({ query: request, options });
+        // The named lookup that resolves a bare topic answers the ask itself; the search answers it too.
+        return { hits: [hit], more: false, partial: false };
       },
     } as never,
     redaction: {
@@ -215,16 +213,56 @@ describe('the search over an agenda with its own index', () => {
     now: () => NOW_MS,
     warn: () => undefined,
   });
+  const asFerret = (call: object, ferret = 'sub') =>
+    ({ ...call, credential: { tokenClass: 'ferret', ferret } }) as never;
 
-  test('GET /v1/search asks the agenda for candidates, with the topic as a bare id and the page', async () => {
+  test('GET /v1/search asks the agenda for candidates: ONE window, the qualified topic, the state and the deadline', async () => {
     seen.length = 0;
     const response = await indexed.routes['GET /v1/search'](
-      get({ q: 'backend', kind: 'agenda', topic: '^A12', offset: '0', limit: '5' }),
+      get({ q: 'backend', kind: 'agenda', topic: 'lead/A12', state: 'open', offset: '0', limit: '5' }),
     );
-    const body = JSON.parse(response.body) as { hits: { id: string; kind: string }[]; total: number; more: boolean };
-    expect(body).toMatchObject({ total: 3, more: true });
+    const body = JSON.parse(response.body) as { hits: { id: string }[]; total: number };
+    expect(body).toMatchObject({ total: 1 });
     expect(body.hits.map(hit => hit.id)).toEqual(['A12']);
-    expect(seen[0]).toMatchObject({ q: 'backend', topic: 'A12', open: false, limit: 6 });
+    expect(seen[0]?.query).toMatchObject({ q: 'backend', topic: 'lead/A12', state: 'open', limit: 300 });
+    expect(seen[0]?.options).toMatchObject({ deadline: expect.anything() });
+  });
+
+  test('a bare topic is resolved against the asks store: the item’s own ferret makes the qualified key', async () => {
+    seen.length = 0;
+    await indexed.routes['GET /v1/search'](get({ q: 'backend', topic: '^A12' }));
+    expect(seen[0]?.query).toMatchObject({ q: 'A12', named: 'A12', state: 'all', limit: 1 });
+    expect(seen[1]?.query).toMatchObject({ q: 'backend', topic: 'lead/A12' });
+  });
+
+  test('a ferret’s search carries the ferret to Asks, whose visibility and projection decide what it reads', async () => {
+    seen.length = 0;
+    await indexed.routes['GET /v1/search'](asFerret(get({ q: 'backend' })));
+    expect(seen[0]?.query).toMatchObject({ q: 'backend', caller: 'sub' });
+    seen.length = 0;
+    await indexed.routes['GET /v1/search'](get({ q: 'backend' }));
+    expect(seen[0]?.query).not.toHaveProperty('caller');
+    seen.length = 0;
+    const result = await indexed.tools.search_work(asFerret({}), { query: 'backend' });
+    expect(result.text).toContain('^A12');
+    expect(seen[0]?.query).toMatchObject({ caller: 'sub' });
+  });
+
+  test('a topic no visible ask names finds nothing, asking no store for the work', async () => {
+    const hidden = buildSearch({
+      asks: {
+        find: async () => page([]),
+        show: async () => undefined,
+        search: async () => ({ hits: [], more: false, partial: false }),
+      } as never,
+      redaction: { read: async fn => await fn({ text: s => s, cells: g => g, lines: l => l }) },
+      now: () => NOW_MS,
+      warn: () => undefined,
+    });
+    const body = JSON.parse((await hidden.routes['GET /v1/search'](get({ q: 'backend', topic: 'A99' }))).body) as {
+      hits: unknown[];
+    };
+    expect(body.hits).toEqual([]);
   });
 
   test('finds an ask by the words of its body or its tabs, masked', async () => {
@@ -238,12 +276,18 @@ describe('the search over an agenda with its own index', () => {
     expect(masked.hits[0]?.match.line).toBe('we need [redacted] to decide');
   });
 
-  test('a topic that is not an agenda item, and an offset past the bound, are a 400', async () => {
+  test('a topic that is not an agenda item, an offset past the bound, and a cursor of another search are a 400', async () => {
     await expect(indexed.routes['GET /v1/search'](get({ q: 'x', topic: 'F12' }))).rejects.toMatchObject({
       status: 400,
     });
     await expect(indexed.routes['GET /v1/search'](get({ q: 'x', offset: '9999' }))).rejects.toMatchObject({
       status: 400,
+    });
+    await expect(indexed.routes['GET /v1/search'](get({ q: 'x', cursor: '1.zzzz' }))).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(indexed.tools.search_work({}, { query: 'x', open: true, state: 'closed' })).resolves.toMatchObject({
+      isError: true,
     });
   });
 
@@ -251,5 +295,18 @@ describe('the search over an agenda with its own index', () => {
     seen.length = 0;
     await indexed.routes['GET /v1/search'](get({ q: 'x', kind: 'task' }));
     expect(seen).toEqual([]);
+  });
+
+  test('the related check carries the ferret too', async () => {
+    const response = await indexed.routes['POST /v1/search/related']({
+      request: {
+        query: new Map(),
+        headers: new Map(),
+        text: async () => JSON.stringify({ kind: 'card', title: 'x y z' }),
+      } as never,
+      params: new Map(),
+      credential: { tokenClass: 'ferret', ferret: 'sub' },
+    } as never);
+    expect(JSON.parse(response.body)).toEqual({ matches: [] });
   });
 });

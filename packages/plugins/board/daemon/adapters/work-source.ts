@@ -1,19 +1,27 @@
-import { instantFromEpochMs } from '@ferretry/std';
+import { type Deadline, instantFromEpochMs, raceDeadline } from '@ferretry/std';
 import type { RawWork, WorkSource, WorkSourceAnswer, WorkSourceSearch } from '@ferretry/plugin-conversation/contract';
 import type { Task, LaneSet } from '../../contract/index.ts';
 import type { LaneSets } from '../lib/board/index.ts';
+import type { TaskCandidate } from './store/task-search.ts';
 
 /** What Board reads of itself to hand its tasks over: every task as stored, with the lanes of each board. */
 export interface BoardTasks {
   snapshot(): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }>;
 }
 
-/** What Board's INDEXED search reads: the tasks whose text holds the words, then those tasks and their boards' lanes. */
+/** What Board's INDEXED search reads: the candidates of one search (their rows and indexed text), then their boards' lanes. */
 export interface BoardSearch {
-  find(
-    request: WorkSourceSearch,
-  ): Promise<{ readonly ids: readonly string[]; readonly total: number; readonly more: boolean }>;
-  tasks(ids: readonly string[]): Promise<readonly Task[]>;
+  find(request: {
+    readonly q: string;
+    readonly state: WorkSourceSearch['state'];
+    readonly closedSince?: string;
+    readonly olderOnly?: boolean;
+    readonly named?: string;
+    readonly project?: string;
+    readonly topic?: string;
+    readonly limit: number;
+    readonly deadline: Deadline;
+  }): Promise<{ readonly rows: readonly TaskCandidate[]; readonly more: boolean; readonly partial: boolean }>;
   laneSets(projects: readonly string[]): Promise<LaneSets>;
 }
 
@@ -72,6 +80,38 @@ export const taskWork = (task: Task, laneSet: LaneSet | undefined): RawWork => {
 };
 
 /**
+ * A task the INDEX found, as work: what its row and indexed text say, with nothing hydrated (no history, no event windows). The
+ * state is the row's own (`dropped`, the stored lane category: the very facts the index's `open` flag is made of), and the
+ * update time is the row's `updated_at`: the one instant the search's window and its answer both use.
+ */
+export const candidateWork = (row: TaskCandidate, laneSet: LaneSet | undefined): RawWork => {
+  const state = row.dropped === 1 ? 'dropped' : row.category === 'closed' ? 'closed' : 'open';
+  const updatedAtMs = instantMs(row.updated_at);
+  return {
+    key: `card:${row.id}`,
+    kind: 'card',
+    updatedAtMs,
+    identity: {
+      kind: 'card',
+      id: row.id,
+      project: row.project,
+      ferret: row.owner,
+      title: row.title,
+      state,
+      standing: state === 'dropped' ? 'Dropped' : (laneSet?.lanes.find(lane => lane.id === row.lane)?.name ?? row.lane),
+      updatedAt: instantFromEpochMs(updatedAtMs),
+    },
+    fields: [
+      ['id', row.id],
+      ['title', row.title],
+      ['summary', row.summary],
+      ['body', row.fbody],
+      ['note', row.fnotes],
+    ],
+  };
+};
+
+/**
  * Board's tasks as a work source, handed to Conversation through `search.sources` so `fy search` and `search_work` find
  * them. The store hands back fresh task objects on every read, so a piece of work is kept as the same object while its
  * text and standing read the same: the search re-indexes by identity.
@@ -97,14 +137,28 @@ export class BoardWorkSource implements WorkSource {
       indexed === undefined
         ? undefined
         : async request => {
-            const hits = await indexed.find(request);
-            const found = new Map((await indexed.tasks(hits.ids)).map(task => [task.id, task] as const));
-            const tasks = hits.ids.flatMap(id => found.get(id) ?? []);
-            const laneSets = await indexed.laneSets([...new Set(tasks.map(task => task.projectId))]);
+            const hits = await indexed.find({
+              q: request.q,
+              state: request.state,
+              limit: request.limit,
+              deadline: request.deadline,
+              ...(request.closedSince === undefined ? {} : { closedSince: request.closedSince }),
+              ...(request.olderOnly === true ? { olderOnly: true } : {}),
+              ...(request.named === undefined ? {} : { named: request.named }),
+              ...(request.project === undefined ? {} : { project: request.project }),
+              ...(request.topic === undefined ? {} : { topic: request.topic }),
+            });
+            // The lane names say where a task stands; a board that cannot answer them in time still has its tasks found,
+            // standing under the lane's id (as a task on a board with no lanes does).
+            const laneSets = await raceDeadline(
+              indexed.laneSets([...new Set(hits.rows.map(row => row.project))]),
+              request.deadline,
+              new Map() as LaneSets,
+            );
             return {
-              works: tasks.map(task => taskWork(task, laneSets.get(task.projectId))),
-              total: hits.total,
+              works: hits.rows.map(row => candidateWork(row, laneSets.get(row.project as never))),
               more: hits.more,
+              partial: hits.partial,
             };
           };
   }

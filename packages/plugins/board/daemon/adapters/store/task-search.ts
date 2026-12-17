@@ -1,123 +1,183 @@
 /**
- * Searching the board's tasks (Work wiring E22): one indexed read of `tasks_fts` on the board's database worker.
+ * Searching the board's tasks (Work wiring E22): indexed reads of `tasks_fts` on the board's database worker.
  *
  * - **Indexed.** Every query names the FTS table (`MATCH`) and so costs the tasks that match, never the tasks there are. A
- *   topic filter walks the topic's tree by the `tasks_topic` and `tasks_parent` indexes.
- * - **Bounded.** A query carries a row cap and a deadline. A statement that answers late or finds the worker busy answers what
- *   it has (nothing) with `more`, never an error and never a wait: the caller says "there is more" and a narrower search finds it.
- *   A statement already inside SQLite cannot be stopped (the worker's declared gap), which is why the cap, not the clock, is
- *   what keeps one query small.
- * - **A candidate finder, not the answer.** It finds tasks whose STORED text holds the words. Whether a task still holds them
- *   with secrets masked is the caller's judgement (`WorkSearchService`), so a search is no way to guess a secret.
+ *   topic filter seeks the topic's key with an equality on `tasks_topic` and walks the tree under it by `tasks_parent`.
+ * - **One ranking.** The window is the best {@link MAX_TASK_CANDIDATES} by BM25, then the newest id (ids only grow):
+ *   the same set and the same order for every page of a search.
+ * - **Bounded.** Every read carries ONE deadline the whole search shares. A read that answers late or finds the worker busy keeps
+ *   what the earlier reads gave and says `partial`, never an error and never a wait. A statement already inside SQLite cannot be
+ *   stopped (the worker's declared gap), which is why the window, not the clock, is what keeps one query small.
+ * - **A candidate finder, not the answer.** It reads the STORED text of the tasks whose index holds the words. Whether a task
+ *   still holds them with secrets masked is the caller's judgement (`WorkSearchService`), so a search is no way to guess a secret.
  */
-import { ftsMatch, searchTerms } from '@ferretry/std';
-import { type BoardDb } from './lazy-db.ts';
+import { type Deadline, ftsMatch, searchTerms } from '@ferretry/std';
+import type { BoardDb } from './lazy-db.ts';
+import { rowidOf, rowidSql } from './task-search-schema.ts';
 import { BoardUnavailableError } from '../../lib/board/index.ts';
 
-/** The most candidates one search asks for, whatever the page. */
+/** The most candidates one search judges, whatever the page. */
 export const MAX_TASK_CANDIDATES = 300;
-/** The most matches a search counts (a bigger number says "at least"). */
-export const TASK_COUNT_CAP = 1000;
 /** The tasks of one topic the filter walks at most. */
 const TOPIC_TREE_CAP = 5000;
-/** How long one search statement may take before it answers `more` instead. */
-const TASK_SEARCH_BUDGET_MS = 400;
+/** The candidates one read takes at first: a read that comes back too large for the worker's page is halved until it fits. */
+const READ_AT_FIRST = 50;
 
 export interface TaskSearchRequest {
   readonly q: string;
-  /** Only tasks still in play (not dropped, not in a closed lane). */
-  readonly open: boolean;
-  /** Closed work older than this instant is left out (unless `open` is false and this is undefined). */
+  readonly state: 'open' | 'closed' | 'all';
+  /** Closed work last touched before this instant is left out of the window. */
   readonly closedSince?: string;
+  /** The other side of the window: ONLY closed work last touched before `closedSince`. */
+  readonly olderOnly?: boolean;
+  /** An exact task id: found whatever its age, the window never applies. */
+  readonly named?: string;
   readonly project?: string;
-  /** An agenda item, by its bare id (`A12`): its top tasks and every task under them. */
+  /** An agenda item by its qualified key (`lead/A12`): its top tasks and every task under them. */
   readonly topic?: string;
   /** Candidates wanted, best first. */
   readonly limit: number;
+  readonly deadline: Deadline;
+}
+
+/** A task as the search reads it: the columns the answer needs and the INDEXED text it was found by (nothing is hydrated). */
+export interface TaskCandidate {
+  readonly id: string;
+  readonly project: string;
+  readonly lane: string;
+  readonly category: string | null;
+  readonly dropped: 0 | 1;
+  readonly owner: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly updated_at: string;
+  readonly fbody: string;
+  readonly fnotes: string;
 }
 
 export interface TaskHits {
   /** The best matches first. */
-  readonly ids: readonly string[];
-  /** How many tasks match (at most {@link TASK_COUNT_CAP}). */
-  readonly total: number;
-  /** More matches exist than were returned, or the read ran out of its budget. */
+  readonly rows: readonly TaskCandidate[];
+  /** More tasks match than the window holds. */
   readonly more: boolean;
+  /** A read ran out of the search's time, or found the worker busy: `rows` is what was read before. */
+  readonly partial: boolean;
 }
 
-const NONE: TaskHits = { ids: [], total: 0, more: false };
+const NONE: TaskHits = { rows: [], more: false, partial: false };
 
-interface Where {
-  readonly cte: string;
-  readonly from: string;
+interface Statement {
+  readonly sql: string;
   readonly params: readonly unknown[];
 }
 
-const filterOf = (request: TaskSearchRequest, match: string): Where => {
+/** The statements of a search: the window of best candidates, and the one task a query names by id (no window). Every one names `tasks_fts`'s `MATCH`. */
+export const taskSearchPlans = (request: TaskSearchRequest, match: string): { page: Statement; named?: Statement } => {
   const where = ['tasks_fts MATCH ?'];
-  const params: unknown[] = [];
-  let cte = '';
-  const topicParams: unknown[] = [];
-  if (request.topic !== undefined) {
-    cte = `WITH RECURSIVE tree(id) AS (
-      SELECT id FROM tasks WHERE topic IS NOT NULL AND substr(topic, instr(topic, '/') + 1) = ?
-      UNION SELECT c.id FROM tasks c JOIN tree ON c.parent = tree.id LIMIT ${TOPIC_TREE_CAP}) `;
-    topicParams.push(request.topic);
-    where.push('task_id IN (SELECT id FROM tree)');
-  }
-  params.push(match);
-  if (request.open) where.push('open = 1');
-  else if (request.closedSince !== undefined) {
-    where.push('(open = 1 OR updated >= ?)');
-    params.push(request.closedSince);
-  }
+  const params: unknown[] = [match];
+  if (request.state === 'open') where.push('open = 1');
+  else if (request.state === 'closed') where.push('open = 0');
   if (request.project !== undefined) {
     where.push('project = ?');
     params.push(request.project);
   }
-  return { cte, from: `FROM tasks_fts WHERE ${where.join(' AND ')}`, params: [...topicParams, ...params] };
-};
-
-/** The two statements of a search: the best candidates, and how many tasks match (capped). */
-export const taskSearchSql = (
-  request: TaskSearchRequest,
-  match: string,
-): { page: string; count: string; params: readonly unknown[] } => {
-  const { cte, from, params } = filterOf(request, match);
+  const cte =
+    request.topic === undefined
+      ? ''
+      : `WITH RECURSIVE tree(id) AS (
+      SELECT id FROM tasks WHERE topic = ?
+      UNION SELECT c.id FROM tasks c JOIN tree ON c.parent = tree.id LIMIT ${TOPIC_TREE_CAP}) `;
+  const lead = request.topic === undefined ? [] : [request.topic];
+  if (request.topic !== undefined) where.push('task_id IN (SELECT id FROM tree)');
+  const fixed = [...lead, ...params];
+  const window: string[] = [];
+  if (request.closedSince !== undefined) {
+    window.push(request.olderOnly === true ? '(open = 0 AND updated < ?)' : '(open = 1 OR updated >= ?)');
+    params.push(request.closedSince);
+  }
+  const from = (conditions: readonly string[]): string => `FROM tasks_fts WHERE ${conditions.join(' AND ')}`;
   return {
-    page: `${cte}SELECT task_id AS id, bm25(tasks_fts, 20, 10, 6, 3, 1.5, 0, 0, 0, 0, 0) AS score ${from} ORDER BY score LIMIT ?`,
-    count: `${cte}SELECT count(*) AS n FROM (SELECT 1 ${from} LIMIT ${TASK_COUNT_CAP + 1}) LIMIT 1`,
-    params,
+    page: {
+      sql: `${cte}SELECT task_id AS id ${from([...where, ...window])} ORDER BY bm25(tasks_fts, 20, 10, 6, 3, 1.5, 0, 0, 0, 0, 0), rowid DESC LIMIT ?`,
+      params: [...lead, ...params, request.limit + 1],
+    },
+    ...(request.named === undefined
+      ? {}
+      : {
+          // The window never applies to an id: it names one task, whatever its age.
+          named: {
+            sql: `${cte}SELECT task_id AS id ${from([...where, 'rowid = ?'])} LIMIT 1`,
+            params: [...fixed, rowidOf(request.named)],
+          },
+        }),
   };
 };
 
+/** The task rows and the indexed texts of these ids (by primary key and rowid): no history, no event windows. */
+const candidatesOf = (ids: readonly string[]): Statement => ({
+  sql: `SELECT id, project, lane, category, dropped, owner, title, summary, updated_at,
+       (SELECT body FROM tasks_fts WHERE rowid = ${rowidSql('tasks.id')}) AS fbody,
+       (SELECT notes FROM tasks_fts WHERE rowid = ${rowidSql('tasks.id')}) AS fnotes
+  FROM tasks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
+  params: ids,
+});
+
+type Read<T> = { readonly ok: true; readonly value: readonly T[] } | { readonly ok: false; readonly kind: string };
+
 export class TaskSearch {
-  constructor(
-    private readonly db: Pick<BoardDb, 'page'>,
-    private readonly budgetMs: number = TASK_SEARCH_BUDGET_MS,
-  ) {}
+  constructor(private readonly db: Pick<BoardDb, 'page'>) {}
 
   async find(request: TaskSearchRequest): Promise<TaskHits> {
     const match = ftsMatch(searchTerms(request.q));
     if (match === undefined) return NONE;
-    const wanted = Math.min(request.limit, MAX_TASK_CANDIDATES);
-    const sql = taskSearchSql(request, match);
-    const options = { deadlineMs: this.budgetMs };
-    const [found, counted] = await Promise.all([
-      this.db.page<{ id: string }>(sql.page, [...sql.params, wanted + 1], options),
-      this.db.page<{ n: number }>(sql.count, sql.params, options),
+    const plans = taskSearchPlans(request, match);
+    const [page, named] = await Promise.all([
+      this.#read<{ id: string }>(plans.page, request.deadline),
+      plans.named === undefined
+        ? Promise.resolve<Read<{ id: string }>>({ ok: true, value: [] })
+        : this.#read<{ id: string }>(plans.named, request.deadline),
     ]);
-    // A search that runs out of its budget, or finds the worker busy, answers "more" and nothing else: never an error.
-    const late = (result: { ok: boolean; error?: { kind: string } }): boolean =>
-      !result.ok && (result.error?.kind === 'timeout' || result.error?.kind === 'busy');
-    if (late(found) || late(counted)) return { ids: [], total: 0, more: true };
-    if (!found.ok) throw new BoardUnavailableError(`the task search could not read the board: ${found.error.kind}`);
-    const ids = found.value.slice(0, wanted).map(row => row.id);
-    const total = counted.ok ? Math.min(counted.value[0]?.n ?? 0, TASK_COUNT_CAP) : ids.length;
-    return {
-      ids,
-      total,
-      more: found.value.length > wanted || (counted.ok && (counted.value[0]?.n ?? 0) > TASK_COUNT_CAP),
+    const late = !page.ok || !named.ok;
+    const found = page.ok ? page.value : [];
+    const more = found.length > request.limit;
+    const ids = [...new Set([...(named.ok ? named.value : []), ...found.slice(0, request.limit)].map(row => row.id))];
+    if (ids.length === 0) return { rows: [], more, partial: late };
+    const read = await this.#candidates(ids, request.deadline);
+    // The window's own order, the named task first: the same for every page.
+    const rows = ids.flatMap(id => read.rows.get(id) ?? []);
+    return { rows, more: more && rows.length > 0, partial: late || read.late };
+  }
+
+  /** One statement, with what is left of the search's time; a late or busy worker is a value, never an error. */
+  async #read<T>(statement: Statement, deadline: Deadline): Promise<Read<T>> {
+    const left = deadline.remainingMs();
+    if (left <= 0) return { ok: false, kind: 'timeout' };
+    const result = await this.db.page<T>(statement.sql, statement.params, { deadlineMs: left });
+    if (result.ok) return { ok: true, value: result.value };
+    if (result.error.kind === 'timeout' || result.error.kind === 'busy' || result.error.kind === 'too-large')
+      return { ok: false, kind: result.error.kind };
+    throw new BoardUnavailableError(`the task search could not read the board: ${result.error.kind}`);
+  }
+
+  /** The candidates, by id, in parallel chunks that are halved while one comes back too large; a chunk that is late is skipped. */
+  async #candidates(
+    ids: readonly string[],
+    deadline: Deadline,
+  ): Promise<{ readonly rows: ReadonlyMap<string, TaskCandidate>; readonly late: boolean }> {
+    const rows = new Map<string, TaskCandidate>();
+    let late = false;
+    const take = async (chunk: readonly string[]): Promise<void> => {
+      const read = await this.#read<TaskCandidate>(candidatesOf(chunk), deadline);
+      if (read.ok) {
+        for (const row of read.value) rows.set(row.id, row);
+      } else if (read.kind === 'too-large' && chunk.length > 1) {
+        const half = Math.ceil(chunk.length / 2);
+        await Promise.all([take(chunk.slice(0, half)), take(chunk.slice(half))]);
+      } else late = true;
     };
+    const chunks: string[][] = [];
+    for (let at = 0; at < ids.length; at += READ_AT_FIRST) chunks.push(ids.slice(at, at + READ_AT_FIRST));
+    await Promise.all(chunks.map(take));
+    return { rows, late };
   }
 }
