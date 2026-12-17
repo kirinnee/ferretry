@@ -1,6 +1,7 @@
 /** Test doubles for the catalog's trust seams: what git says about a folder, the organization allowlist and the clock. */
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile } from '../../contract/index.ts';
 import { McpCatalog, type McpCatalogDeps, type McpTrustChoice } from '../../daemon/lib/catalog/service.ts';
+import type { PlaceOnly } from '../../daemon/lib/catalog/repo-files.ts';
 import { type RepoFacts, repoIdentity } from '../../daemon/lib/catalog/repo-identity.ts';
 import { grantIdOf } from '../../daemon/lib/catalog/trust.ts';
 import type { McpTrustOrgs } from '../../daemon/lib/catalog/trust-orgs.ts';
@@ -56,7 +57,13 @@ export const trustDeps = (): Pick<McpCatalogDeps, 'facts' | 'orgs' | 'now'> => (
 
 /** A catalog whose `approve` goes into the repository scope, riding off, unless the test says otherwise. */
 export class RepoApprovingCatalog extends McpCatalog {
-  override async approve(root: string, name: string, digest: string, choice: McpTrustChoice = {}, placeOnly = false) {
+  override async approve(
+    root: string,
+    name: string,
+    digest: string,
+    choice: McpTrustChoice = {},
+    placeOnly: PlaceOnly = () => false,
+  ) {
     return await super.approve(
       root,
       name,

@@ -11,7 +11,7 @@ import { FakeOrgs, NOW } from '../../support/trust.ts';
  * whether an approval covers its servers.
  */
 
-const BUILD = { type: 'stdio', command: 'build-mcp', args: ['--serve'] };
+const BUILD = { type: 'stdio', command: '/usr/bin/build-mcp', args: ['--serve'] };
 const server = (entry: object = BUILD) => ({ mcpServers: { build: entry } });
 
 /** Five folders: a repository and a worktree of it, a second clone of it, a fork, and a repository of the same organization. */
@@ -74,7 +74,7 @@ function world(files: Record<string, unknown> = {}, orgs = new FakeOrgs()) {
     scope: 'branch' | 'repo' | 'org' | undefined,
     rides = true,
     placeOnly = false,
-  ) => await catalog.approve(folder, 'build', await digestOf(folder), { scope, rides }, placeOnly);
+  ) => await catalog.approve(folder, 'build', await digestOf(folder), { scope, rides }, () => placeOnly);
   const setState = async (next: McpCatalogStateFile): Promise<void> => {
     state = next;
   };
@@ -187,7 +187,7 @@ describe('a server that is added or changed', () => {
     const w = world(files);
     await w.approve('/w/app', 'repo', true);
 
-    files['/w/app/.mcp.json'] = { mcpServers: { build: BUILD, lint: { command: 'lint-mcp' } } };
+    files['/w/app/.mcp.json'] = { mcpServers: { build: BUILD, lint: { command: '/usr/bin/lint-mcp' } } };
     expect(await w.runs('/w/app')).toEqual(['build']);
     files['/w/app/.mcp.json'] = { mcpServers: { renamed: BUILD } };
     expect(await w.runs('/w/app')).toEqual([]);
@@ -390,8 +390,8 @@ describe('a server that runs a file of the repository is good only where it was 
 
   test('the ask says so', async () => {
     const w = world();
-    expect(await w.catalog.trustContext('/w/app', true)).toMatchObject({ placeOnly: true });
-    expect(await w.catalog.trustContext('/w/app', false)).not.toHaveProperty('placeOnly');
+    expect(await w.catalog.trustContext('/w/app', () => true)).toMatchObject({ placeOnly: true });
+    expect(await w.catalog.trustContext('/w/app', () => false)).not.toHaveProperty('placeOnly');
   });
 
   test('narrowing keeps what is placed', async () => {
@@ -407,7 +407,7 @@ describe('a server that runs a file of the repository is good only where it was 
 
 describe('narrowing onto an approval that exists', () => {
   test('merges the approved servers of the two instead of overwriting the one that was there', async () => {
-    const both = { mcpServers: { build: BUILD, lint: { type: 'stdio', command: 'lint-mcp' } } };
+    const both = { mcpServers: { build: BUILD, lint: { type: 'stdio', command: '/usr/bin/lint-mcp' } } };
     const w = world(Object.fromEntries(Object.keys(FOLDERS).map(root => [`${root}/.mcp.json`, both])));
     const digests = Object.fromEntries(
       (await w.catalog.servers(subject('/w/app'), 'claude-code')).servers.map(row => [

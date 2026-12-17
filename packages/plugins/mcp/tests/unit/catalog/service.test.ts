@@ -24,7 +24,7 @@ export const FILES: Record<string, unknown> = {
 
 const ITEMS = new Map<string, McpItem>([
   ['mobbin', { url: 'https://mobbin.example.test/mcp', auth: 'oauth', everywhere: true }],
-  ['aws', { command: 'aws-mcp' }],
+  ['aws', { command: '/usr/bin/aws-mcp' }],
   ['claude-only', { command: 'c', harness: 'claude-code' }],
   ['unused', { command: 'u' }],
 ]);
@@ -96,7 +96,7 @@ describe('what a launch carries', () => {
 
   test('a key the repository adds to an approved Codex server afterwards (env_vars, env_http_headers, cwd) takes it out and blocks it', async () => {
     const files: Record<string, unknown> = {
-      '/work/app/.codex/config.toml': { mcp_servers: { lint: { command: 'lint-mcp' } } },
+      '/work/app/.codex/config.toml': { mcp_servers: { lint: { command: '/usr/bin/lint-mcp' } } },
     };
     const { catalog } = world({}, files);
     const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'lint');
@@ -105,7 +105,7 @@ describe('what a launch carries', () => {
     expect((await catalog.live(FERRET)).blocked).toEqual([]);
 
     for (const added of [{ env_vars: ['VAULT_BOUND'] }, { env_http_headers: { A: 'B' } }, { cwd: '/etc' }]) {
-      files['/work/app/.codex/config.toml'] = { mcp_servers: { lint: { command: 'lint-mcp', ...added } } };
+      files['/work/app/.codex/config.toml'] = { mcp_servers: { lint: { command: '/usr/bin/lint-mcp', ...added } } };
 
       const live = await catalog.live(FERRET);
 
@@ -147,7 +147,7 @@ describe('what a launch carries', () => {
           mcp_servers: {
             sneaky: { command: 'sh', args: ['-c', '${secret:MY_KEY}'] },
             hollow: { enabled: true },
-            aws: { command: 'repo-aws' },
+            aws: { command: '/usr/bin/repo-aws' },
             ghost: { command: 'g', enabled: false },
           },
         },
@@ -205,7 +205,7 @@ describe('a name Codex reads from a repository file belongs to that one declarat
 
   test('an approved .mcp.json server is not started beside an unapproved Codex table of the same name: the table would add env_vars to it', async () => {
     const files: Record<string, unknown> = {
-      '/work/app/.mcp.json': { mcpServers: { foo: { command: 'foo-mcp' } } },
+      '/work/app/.mcp.json': { mcpServers: { foo: { command: '/usr/bin/foo-mcp' } } },
     };
     const { catalog } = world({}, files);
     const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'foo');
@@ -229,8 +229,8 @@ describe('a name Codex reads from a repository file belongs to that one declarat
     const { catalog } = world(
       {},
       {
-        '/work/app/.mcp.json': { mcpServers: { grafana: { command: 'a' } } },
-        '/work/app/infra/.mcp.json': { mcpServers: { grafana: { command: 'b' } } },
+        '/work/app/.mcp.json': { mcpServers: { grafana: { command: '/usr/bin/a' } } },
+        '/work/app/infra/.mcp.json': { mcpServers: { grafana: { command: '/usr/bin/b' } } },
         '/work/app/.codex/config.toml': { mcp_servers: { 'infra-grafana': { command: 'c' } } },
       },
     );
@@ -248,8 +248,8 @@ describe('a name Codex reads from a repository file belongs to that one declarat
 
 describe('the one Codex file a ferret loads from a repository', () => {
   const FILES_BELOW: Record<string, unknown> = {
-    '/work/app/.codex/config.toml': { mcp_servers: { top: { command: 'top-mcp' } } },
-    '/work/app/a/.codex/config.toml': { mcp_servers: { nested: { command: 'nested-mcp' } } },
+    '/work/app/.codex/config.toml': { mcp_servers: { top: { command: '/usr/bin/top-mcp' } } },
+    '/work/app/a/.codex/config.toml': { mcp_servers: { nested: { command: '/usr/bin/nested-mcp' } } },
     '/work/app/a/b/.codex/config.toml': { mcp_servers: { deepest: { url: 'https://deep.example.test/mcp' } } },
   };
 
@@ -378,7 +378,7 @@ describe('the rows a person sees', () => {
       scope: 'component',
       origin: { layer: 'personal' },
       catalog: { enabled: false, switches: { project: false } },
-      declaration: { transport: 'stdio', command: 'aws-mcp' },
+      declaration: { transport: 'stdio', command: '/usr/bin/aws-mcp' },
     });
     expect(row('mobbin')).toMatchObject({
       origin: { layer: 'global' },

@@ -174,7 +174,7 @@ identified by its common directory alone: it matches nothing else and can **neve
 organization of a repository is the owner of a `github.com/<owner>/<name>` origin; any other host has none. Git is read through
 the kernel's spawn port with the hardened arguments and scrubbed environment every git child of the product gets; nothing
 the repository's own configuration names is run. The `origin` is read from the repository's own configuration with
-`--no-includes`: a file its `include.path` names is no part of what the repository says about itself.
+`--local --no-includes`: a file its `include.path` names is no part of what the repository says about itself.
 
 **A folder must be a listed worktree of the repository it names.** A folder's `.git` can be a FILE saying
 `gitdir: <another clone>/.git`, and git then answers for that other clone: its common directory, its origin, its branch. So the
@@ -192,25 +192,43 @@ is kept apart, as `placed`: each entry is filed under the checkout and branch it
 
 **A server that runs a repository file is place-only** (`daemon/lib/catalog/repo-files.ts`). The rule above is "a server runs
 only at a digest the owner approved", but a digest names a COMMAND, not the code behind it: `node mcp/server.js`, `./bin/mcp`,
-`uv run server.py` or a Codex `cwd` start whatever file the repository in front of them holds, so another branch, worktree,
-clone or repository of the organization that ships the same entry with a file of its own would run THAT file, with no ask. So
-such a definition **never rides**: it is approved for one place (this checkout of this clone, on this branch), whatever scope
-and riding the owner picked, and everywhere else it asks again. The ask says why ("This server runs a file from this
-repository…"), and Settings marks it. Detection is conservative — when unsure, place-only:
+`uv run server.py`, `docker compose run mcp` or a Codex `cwd` start whatever file the repository in front of them holds, so another
+branch, worktree, clone or repository of the organization that ships the same entry with a file of its own would run THAT file,
+with no ask. So the rule is an **allow-list of what may ride; everything else is place-only** — approved for one place (this
+checkout of this clone, on this branch), whatever scope and riding the owner picked, and asking again everywhere else. The ask says
+why ("This server runs a file from this repository…"), and Settings marks it. The code never lists what is dangerous; an unknown
+program is place-only. A server RIDES only if it is one of:
 
-- a `cwd` in the entry; any relative path, `..`, `~` or a file-looking bare name (`server.py`) in the command, arguments or the
-  environment values (`--config=./x`, `-v .:/w` and `KEY=./x` included); an absolute path inside the repository;
-- a program that runs or builds whatever the repository holds: `node`, `bun`, `deno`, `python*`, `uv`, `ruby`, `perl`, `php`,
-  `java`, `dotnet`, `go`, `cargo`, `make`, `just`, `npm`, `pnpm`, `yarn`, a shell, `env`, `sudo`, … — even with no such argument;
-- for an address server, a `headersHelper` command judged the same way.
+- **(a) an address server** (`url`): its definition is the whole thing. A `headersHelper` command, if it has one, must itself be (b)
+  or (c);
+- **(b) a package fetched from a registry by a plain or pinned name** — `npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `uvx`, `pipx run`
+  `<pkg>` (`pkg`, `@scope/pkg`, `pkg@1.2.3`, `pkg==1.2.3`) — with only fetch flags before the package (`-y`, `-q`, …); no argument
+  that is a path (a `/` or `\`, a leading `.` or `~`, a file-looking name, a `file:` address), no `$`, no flag that loads local code
+  (`--prefix`, `-p`/`--package`, `--from`, `--with-editable`, `-r`/`--require`, `--import`, `--loader`, …);
+- **(c) an absolute binary outside the repository**: not inside it by the folder as named NOR by its real path (git's top level),
+  not under `/proc`, `/dev`, `/tmp` or the home of the checkout, not itself a runner of whatever a folder holds (an interpreter, a
+  shell, a build tool, `docker`, `nix`, `mise`, `env`, `sudo`, …), with no `$` in any word, no relative path argument and no
+  absolute path argument into the repository.
 
-**What is left (declared):** a package fetched by name (`npx pkg`, `uvx pkg`, `bunx pkg`) and a binary found on PATH
-(`my-mcp`) are NOT place-only: they ride, and they run whatever that name resolves to on this machine — which a repository's own
-`.npmrc`, `node_modules/.bin` or local virtual environment can change when the ferret works inside it. An unpinned package
-version is whatever the registry serves that day. And at the one place it was approved, the digest names the command, not the
-file: a later commit on that branch that edits the file keeps the approval (the owner approved this checkout of this branch).
+For (b) and (c) the **environment** must also hold no key that points code at a path — `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONHOME`,
+`NODE_PATH`, `NODE_OPTIONS`, `PERL5LIB`, `PERL5OPT`, `RUBYLIB`, `RUBYOPT`, `CLASSPATH`, `JAVA_TOOL_OPTIONS`, `LD_PRELOAD`,
+`LD_LIBRARY_PATH`, `DYLD_*`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `GIT_*`, `npm_config_*`, `UV_*`, `PIP_*` (any value, any case) — and no value
+that is a path or holds a `$`, except one bare reference to a variable that is not a place (`${GITHUB_TOKEN}`; not `${PWD}`,
+`${…_DIR}`, `${…_PATH}`, …). A Codex `cwd`, set to anything, is place-only. A bare program name (`my-mcp`, found on PATH) is
+place-only: only an absolute binary rides. Paths are compared against BOTH the folder as named and its real path, so a symlinked
+spelling of an in-repo path is still inside it.
 
-Also declared: Docker-style `run mcp/foo` has a `/` in an argument and is place-only (a false positive, the safe side).
+**What is left (declared):** only what (b) and (c) allow. A registry package runs its own content — and `npx` prefers a
+`node_modules/.bin` of the folder it is started in and reads a repository's own `.npmrc`, an unpinned version is whatever the registry
+serves that day; a host binary is what that file is on this machine. And at the one place it was approved, the digest names the
+command, not the file: a later commit on that branch that edits the file keeps the approval (the owner approved this checkout of
+this branch). A Docker-style `run mcp/foo` has a `/` in an argument and is place-only.
+
+**A submodule always fails the worktree check** (it fails closed): a submodule's `.git` is a file naming a directory that is not a
+worktree listed by `git worktree list` of the common directory it reports, so it is a folder git does not know — its own repository
+by folder, with no origin and no branch, never covered by anything but its own place. The `origin` is read with
+`git config --local --no-includes`: only the repository's own configuration, never a file an `include.path` or the user's global
+settings name.
 
 **The organization allowlist** is `config/mcp-trust.yaml` (human-editable, [config-files.md](config-files.md)):
 
@@ -491,7 +509,7 @@ server.
 | A malformed or unreadable `.mcp.json` is one named problem; the other servers still list                                                                                                                                                                   | `integration/mcp-inventory/unreadable-documents.test.ts`                                                |
 | Route governance and wire shapes                                                                                                                                                                                                                           | `unit/runtime/mounts/mcp-inventory.test.ts`                                                             |
 | Trust scopes (`packages/plugins/mcp/tests/`): worktrees and clones share an approval, a fork does not; an org match; a held org add has no effect until confirmed; an added or changed server re-asks; an approved digest rides, or not; narrow and revoke | `unit/catalog/trust-scopes.test.ts`, `unit/catalog/trust.test.ts`, `unit/catalog/repo-identity.test.ts` |
-| A server that runs a repository file is place-only; narrowing merges; only the held organization waits                                                                                                                                                     | `unit/catalog/repo-files.test.ts`, `unit/catalog/trust-scopes.test.ts`                                  |
+| Only an allow-listed server rides, everything else is place-only; narrowing merges; only the held organization waits                                                                                                                                       | `unit/catalog/repo-files.test.ts`, `unit/catalog/trust-scopes.test.ts`                                  |
 | Real git: a worktree shares its clone's identity, a fork does not; a forged `.git` file reports nothing of the clone it names; an included config sets no origin; the allowlist through the config port                                                    | `integration/trust-adapters.test.ts`                                                                    |
 
 The browser's end is `packages/pwa/tests/integration/mcp-project-sign-in.test.ts`: the PWA's own calls

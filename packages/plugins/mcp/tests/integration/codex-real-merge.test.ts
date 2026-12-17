@@ -346,14 +346,14 @@ describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog wr
 
   test('an approved Codex server of the repository itself still runs, exactly as approved', async () => {
     const { listed, ok } = await launch({
-      files: { '.codex/config.toml': `[mcp_servers.lint]\ncommand = "lint-mcp"\n` },
+      files: { '.codex/config.toml': `[mcp_servers.lint]\ncommand = "/usr/bin/lint-mcp"\n` },
       cwd: '',
       approve: ['lint'],
     });
 
     expect(ok).toBe(true);
     expect(listed.map(server => [server.name, server.enabled, server.transport.command])).toEqual([
-      ['lint', true, 'lint-mcp'],
+      ['lint', true, '/usr/bin/lint-mcp'],
     ]);
   });
 });

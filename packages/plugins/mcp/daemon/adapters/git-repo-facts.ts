@@ -7,7 +7,7 @@ import type { RepoFacts } from '../lib/catalog/repo-identity.ts';
  * git child of the product gets (the folder is somebody else's: its own configuration must run nothing). The reads: the common
  * directory (shared by every worktree of a clone), the work tree's top, the `origin` address and the branch.
  *
- * `origin` is read from the repository's own configuration with `--no-includes`: an `include.path` in it names a file the
+ * `origin` is read from the repository's own configuration with `--local --no-includes`: an `include.path` in it names a file the
  * repository does not hold, and that file is no part of what the repository says about itself.
  *
  * A folder only counts as a worktree of that common directory when git LISTS it there (`git worktree list`, both sides real
@@ -41,7 +41,7 @@ export function gitRepoFacts(
       git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
       git(root, ['rev-parse', '--show-toplevel']),
       git(root, ['worktree', 'list', '--porcelain', '-z']),
-      git(root, ['config', '--no-includes', '--get', 'remote.origin.url']),
+      git(root, ['config', '--local', '--no-includes', '--get', 'remote.origin.url']),
       git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
     ]);
     const here = top === undefined ? undefined : await real(top);

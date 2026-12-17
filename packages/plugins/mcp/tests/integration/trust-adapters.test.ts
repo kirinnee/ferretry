@@ -164,7 +164,7 @@ describe('what git says about a folder', () => {
     await run(['init', '-b', 'main'], join(scratch, 'fork'));
     await run(['remote', 'add', 'origin', 'https://github.com/someone/app.git'], join(scratch, 'fork'));
     const roots = ['app', 'app-wt', 'fork'].map(name => join(scratch, name));
-    const entry = { mcpServers: { build: { command: 'build-mcp' } } };
+    const entry = { mcpServers: { build: { command: '/usr/bin/build-mcp' } } };
     let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
     const catalog = new McpCatalog({
       folders: new KnownAndFerretFolders(
