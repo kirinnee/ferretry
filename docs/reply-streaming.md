@@ -125,6 +125,7 @@ Built: the wire contract, the `Harness.replyDraft` member, the daemon's `draft` 
 while a turn works, diffed per socket, split into frames of at most 8 000 characters, `end` once per id), the Live
 replies plugin with its switch, the ACP drafts (`AcpApi.draft`, served by the Ferretry harness and dsh), the pane
 drafts for Claude Code and Codex (the runner's `replyPane` capture, one pure parser per harness, `replyDraft` in both
-harnesses), the chat's draft row, the `covered` rule and `speechId` on the covering message (Conversation
-`app/chat/reply-draft.ts`), and Voice keying every row by `speechId ?? id` (reader and reply picker). In flight under
-&F10067: the Copilot source. Each piece corrects this line when it lands.
+harnesses), the Copilot source (it tail-reads the last 256 KiB of the proved `events.jsonl`, skipped when the file has
+not moved, and drafts nothing when a block began before that window), the chat's draft row, the `covered` rule and
+`speechId` on the covering message (Conversation `app/chat/reply-draft.ts`), and Voice keying every row by
+`speechId ?? id` (reader and reply picker). Each piece corrects this line when it lands.
