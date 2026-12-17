@@ -6,8 +6,8 @@ Later, background jobs and terminals will too.
 
 - **Fixed now (CORE-30a):** the frames, ids, versions, limits, grants and error sentences.
   They are types in `packages/core/kernel/contract/bus/`, imported as `@ferretry/kernel/contract/bus`.
-- **Built (FT-2):** the engine, in `packages/core/kernel/bus/` (imported as `@ferretry/kernel/bus`): [what the engine does](#what-the-engine-does).
-- **Not built yet:** launch, slices, hello checks and the crash supervisor's restarts (FT-3), the host link (FT-4), and the byte transports.
+- **Built (FT-2):** the engine and the byte transports (`MessagePort`, stdio pipes, a socket), in `packages/core/kernel/bus/` (imported as `@ferretry/kernel/bus`): [what the engine does](#what-the-engine-does), [what the transports do](#what-the-transports-do).
+- **Not built yet:** launch, slices, hello checks and the crash supervisor's restarts (FT-3), and the host link (FT-4).
 - **Build on it now:** CP-3 (`@ferretry/plugin-sdk`) can write against these types today.
 
 ## The rules
@@ -267,6 +267,16 @@ The engine is library code. Nothing boots it yet. It implements the frames above
   whichever comes first, then the bus is closed with the `overflow` code. That is a local close, not the other side
   ending it, and the supervisor (FT-3) must not count it as a crash. Events, beats and stream items are never held.
 - **Ids are matched by caller, principal and id.** Over the host link a forwarder prefixes its own name onto an id (FT-4); the engine reads an id as opaque text.
+
+## What the transports do
+
+A transport carries length-prefixed frames as bytes and nothing else; it holds no policy.
+
+- **MessagePort.** A worker's port never waits on a write. **It never reports a close**: a dead worker is noticed only by
+  its missed beats (about 5 s at the default beat), not at once. A port peer is a worker the host launched itself.
+- **Stdio and socket.** The adapters open **no listener** and no TCP. The socket's path, its `0600` file and `0700`
+  directory permissions and any check of who connected are **not here**: the code that creates the socket (FT-3, and
+  FT-4 for a remote host) owns them. The adapter cannot enforce them.
 
 ## What CORE-30 builds
 
