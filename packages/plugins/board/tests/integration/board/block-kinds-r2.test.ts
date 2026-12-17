@@ -27,11 +27,27 @@ const code = async (write: Promise<unknown>): Promise<string> =>
     (error: unknown) => (error as { code?: string }).code ?? String(error),
   );
 
-const open = async () => {
+/** `ticking`: every write is a second later than the last, so claims have an order (the default clock stands still). */
+const open = async (ticking = false) => {
   const rig = await boardDbRig();
   rigs.push(rig);
+  let tick = Date.parse('2026-12-01T00:00:00.000Z');
   const service = new BoardService(
-    world({ store: rig.store as never, lanes: new FakeLanes(), serial: new KeyedSerial() }),
+    world({
+      store: rig.store as never,
+      lanes: new FakeLanes(),
+      serial: new KeyedSerial(),
+      ...(ticking
+        ? {
+            clock: {
+              now: () => {
+                tick += 1000;
+                return new Date(tick).toISOString();
+              },
+            },
+          }
+        : {}),
+    }),
   );
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
   const archive = async (id: string) => {
@@ -222,9 +238,16 @@ describe('a typed unblock never waives a clash that was not there to waive (roun
     // Act
     await service.act('F3', act({ action: 'unblock', kind: 'decision', on: { id: 'F2' } }), owner);
 
-    // Assert: a decision says nothing about the file clash
+    // Assert: a decision says nothing about the file clash, and the freed wait is back as the claim wait
     should((await rig.store.get('F3' as TaskId))?.facts?.released).eql([]);
     should(await gate(service)).eql([['F3', 'F2']]);
+    should((await rig.store.get('F3' as TaskId))?.dependsOn.map(each => [each.task.id, each.until])).eql([
+      ['F2', 'shipped'],
+    ]);
+    should((await service.card('F3' as TaskId)).card.blockedBy.map(ref => ref.id)).eql(['F2']);
+    // ... so the documented waiver finds it, and the gate lets go
+    await service.act('F3', act({ action: 'undepend', task: { id: 'F2' }, reason: 'go' }), owner);
+    should(await gate(service)).eql([]);
   });
 
   it('should waive the clash when a ship wait is freed while the claims clash (the person swapped it on purpose)', async () => {
@@ -240,6 +263,86 @@ describe('a typed unblock never waives a clash that was not there to waive (roun
 
     // Assert
     should((await rig.store.get('F3' as TaskId))?.facts?.released).eql([{ id: 'F2' }]);
+    should(await gate(service)).eql([]);
+  });
+});
+
+// 3487 round 5: every wait the gate holds is a stored row, whatever write ended it (the one invariant).
+describe('a wait the gate holds stays a stored row through every write (round 5)', () => {
+  const PR41 = 'https://github.com/o/r/pull/41';
+  const PR42 = 'https://github.com/o/r/pull/42';
+  const gate = async (service: BoardService) =>
+    (await service.mergeGate(PR42)).waits.map(wait => [wait.card.id, wait.on.id]);
+  const helperClash = async (service: BoardService, seed: (task: Task) => Promise<unknown>) => {
+    await seed(boardTask({ id: 'F1' }));
+    await seed(boardTask({ id: 'F2', parent: { id: 'F1' } }));
+    await seed(boardTask({ id: 'F3' }));
+    await service.act('F1', act({ action: 'link', pr: PR41 }), owner);
+    await service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
+    await service.act('F3', act({ action: 'link', pr: PR42 }), owner);
+    await service.act('F3', act({ action: 'file', path: 'x.ts' }), owner);
+  };
+
+  it('should keep the row, blockedBy and the gate in step when the clash is a helper of the target and a person swaps the wait', async () => {
+    // Arrange: F3 waits on F1 (shipped) because F1's helper F2 holds x.ts first; a person swaps it to released
+    const { service, seed, rig } = await open();
+    await helperClash(service, seed);
+    should(await gate(service)).eql([['F3', 'F1']]);
+    await service.act('F3', act({ action: 'depend', task: { id: 'F1' }, until: 'released' }), owner);
+
+    // Act: the typed unblock of that wait, read against the board the gate reads (the helper is in it)
+    await service.act('F3', act({ action: 'unblock', kind: 'release-after', on: { id: 'F1' } }), owner);
+
+    // Assert: it waived the clash like undepend, so the row, the board and the gate all say nothing waits
+    should((await rig.store.get('F3' as TaskId))?.facts?.released).eql([{ id: 'F1' }]);
+    should((await rig.store.get('F3' as TaskId))?.dependsOn).eql([]);
+    should((await service.card('F3' as TaskId)).card.blockedBy).eql([]);
+    should(await gate(service)).eql([]);
+  });
+
+  it('should write the claim wait back when a person wait freed first and the helper holds the clash', async () => {
+    // Arrange: a decision wait on F1, then the clash comes through F1's helper
+    const { service, seed, rig } = await open();
+    await seed(boardTask({ id: 'F1' }));
+    await seed(boardTask({ id: 'F2', parent: { id: 'F1' } }));
+    await seed(boardTask({ id: 'F3' }));
+    await service.act('F1', act({ action: 'link', pr: PR41 }), owner);
+    await service.act('F3', act({ action: 'block', reason: 'pick', kind: 'decision', on: { id: 'F1' } }), owner);
+    await service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
+    await service.act('F3', act({ action: 'link', pr: PR42 }), owner);
+    await service.act('F3', act({ action: 'file', path: 'x.ts' }), owner);
+
+    // Act
+    await service.act('F3', act({ action: 'unblock', kind: 'decision', on: { id: 'F1' } }), owner);
+
+    // Assert
+    should((await rig.store.get('F3' as TaskId))?.dependsOn.map(each => [each.task.id, each.until])).eql([
+      ['F1', 'shipped'],
+    ]);
+    should((await service.card('F3' as TaskId)).card.blockedBy.map(ref => ref.id)).eql(['F1']);
+    should(await gate(service)).eql([['F3', 'F1']]);
+    should(await code(service.act('F3', act({ action: 'undepend', task: { id: 'F1' }, reason: 'go' }), owner))).equal(
+      'written',
+    );
+    should(await gate(service)).eql([]);
+  });
+
+  it('should queue the task that claimed LATER behind a helper that claimed earlier, whoever wrote last (the helper claims after)', async () => {
+    // Arrange: F3 claims x.ts first; F2 (F1's helper) claims it second, so F1's PR waits on F3's
+    const { service, seed, rig } = await open(true);
+    await seed(boardTask({ id: 'F1' }));
+    await seed(boardTask({ id: 'F2', parent: { id: 'F1' } }));
+    await seed(boardTask({ id: 'F3' }));
+    await service.act('F1', act({ action: 'link', pr: PR41 }), owner);
+    await service.act('F3', act({ action: 'link', pr: PR42 }), owner);
+    await service.act('F3', act({ action: 'file', path: 'x.ts' }), owner);
+
+    // Act
+    await service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
+
+    // Assert: F2 (which ships in F1's PR) waits on F3, and F3 holds nothing
+    should((await rig.store.get('F2' as TaskId))?.dependsOn.map(each => each.task.id)).eql(['F3']);
+    should((await service.mergeGate(PR41)).waits.map(wait => [wait.card.id, wait.on.id])).eql([['F2', 'F3']]);
     should(await gate(service)).eql([]);
   });
 });

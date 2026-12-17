@@ -99,9 +99,10 @@ export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
             : without(facts.claimWaits, event.task),
       };
     case 'undepended':
+      // The daemon taking out its own claim wait (the claims no longer ask for it) is a retirement; only a person's undepend is a waiver.
       return {
         ...facts,
-        released: withRef(facts.released, event.task),
+        released: event.actor.kind === 'daemon' ? facts.released : withRef(facts.released, event.task),
         claimWaits: without(facts.claimWaits, event.task),
       };
     case 'unblocked':

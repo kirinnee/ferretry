@@ -190,6 +190,10 @@ describe('a card’s facts', () => {
     should(waived.claimWaits).eql([]);
     should(waived.released).eql([{ id: 'F2' }]);
     should(factsFromHistory([created, undepended, { ...undepended, seq: 6 }]).released).eql([{ id: 'F2' }]);
+    // The daemon taking out its own claim wait (the claims stopped asking for it) is a retirement, never a waiver
+    const retired = factsFromHistory([created, depended(2, daemon), { ...undepended, actor: daemon }]);
+    should(retired.claimWaits).eql([]);
+    should(retired.released).eql([]);
   });
 
   it('should treat a typed unblock that waives a clash as a wait taken out on purpose, and any other as nothing', () => {

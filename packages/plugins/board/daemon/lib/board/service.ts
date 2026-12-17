@@ -63,7 +63,7 @@ import {
   triggerMove,
   withEvent,
 } from './task-actions.ts';
-import { queueBehindClashes } from './clash-queue.ts';
+import { queueBehindClashes, settleClashes } from './clash-queue.ts';
 import { relocationTarget } from './relocation-target.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { mergeGateOf } from './merge-gate.ts';
@@ -119,6 +119,9 @@ import {
 import { BoardOutbox } from './board-outbox.ts';
 import { BoardReads, type Snapshot } from './board-reads.ts';
 import { holderOnly, subFerretDoing, subFerretMay } from './sub-ferret-rules.ts';
+
+/** The most tasks one write settles after it (a bound on a walk that ends by itself). */
+const MAX_SETTLE_ROUNDS = 1000;
 
 /** Runs work one at a time per key; work under different keys runs together (the kernel's keyed serial). */
 interface BoardSerial {
@@ -822,7 +825,12 @@ export class BoardService {
         stamp,
       );
     const written = writesDependencyGraph(request)
-      ? await this.ports.serial.run(DEPENDENCY_SECTION, write)
+      ? await this.ports.serial.run(DEPENDENCY_SECTION, async () => {
+          const done = await write();
+          // The queue's invariant holds for every task the write reaches, inside the same section.
+          if (!replayed && done.outcome.task !== null && writesDependencyGraph(request)) await this.settleBoard();
+          return done;
+        })
       : request.action === 'adopt'
         ? await this.holdingAdopters(id, caller, write)
         : await write();
@@ -1567,6 +1575,36 @@ export class BoardService {
     await this.ports.gates
       ?.written(task.id)
       .catch((error: unknown) => this.warn(`could not bring the gate item of ${formatTaskRef(task)} in line`, error));
+  }
+
+  /**
+   * THE CLASH QUEUE'S INVARIANT for the whole board (see `settleClashes`): one task's write can change which merges wait on which
+   * anywhere on the board (a claim of a helper, a release, a PR link, a move under another parent, a wait taken out that was
+   * closing a loop), so every open task with claims is settled again, each by its own daemon write, the board read again after each
+   * one so a wait written for one is seen by the next, until none changes (the written task too: a neighbour's wait taken out may free it). Runs inside the board-wide dependency section.
+   */
+  private async settleBoard(): Promise<void> {
+    const machineId = this.requireMachine();
+    // Each write settles one task and adds at most its clash waits, so the walk ends; the bound only guards a rule that never would.
+    for (let rounds = 0; rounds < MAX_SETTLE_ROUNDS; rounds += 1) {
+      const index = new BoardIndex((await this.ports.store.read('open')).cards, machineId);
+      const laneSets = await this.laneSetsOf(index.cards.map(card => card.projectId));
+      const now = this.ports.clock.now();
+      const unsettled = index.cards.find(
+        card =>
+          card.dropped === null && card.files.length > 0 && settleClashes(card, { index, laneSets, now }) !== card,
+      );
+      if (unsettled === undefined) return;
+      const id = unsettled.id;
+      const settled = await this.write<Task | null>(id, async current => {
+        const task = this.requireCard(current, id);
+        const fresh = await workingIndex(this.ports.store, machineId, id, [], true);
+        const next = settleClashes(task, { index: fresh, laneSets, now: this.ports.clock.now() });
+        return next === task ? { task: null, result: null } : { task: requireValidTask(next), result: next };
+      });
+      if (settled === null) return;
+      await this.afterWrite({ kind: 'daemon' }, settled, [settled.projectId]);
+    }
   }
 
   /** A daemon write named by its cause `key`: the same event twice is ONE write (the second answers `ifReplayed`). */

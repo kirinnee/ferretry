@@ -21,7 +21,8 @@ import {
   type TaskRef,
   endedUnbuilt,
 } from '../../../contract/index.ts';
-import { type BoardIndex, blockerDone, dependencyCycle, type LaneSets } from './graph.ts';
+import { BoardIndex, blockerDone, dependencyCycle, dependencyStatus, type LaneSets } from './graph.ts';
+import { ClaimOrder } from './claim-order.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 
 /** How much of each path a note quotes, so two long paths still fit in one note. */
@@ -82,26 +83,22 @@ const inQueue = (task: Task, laneSets: LaneSets): boolean => {
   return !blockerDone(task, 'shipped', laneSets);
 };
 
+/**
+ * Whether the task already waits on the target in a way the board shows: a block still holding (of any kind), or one the owner
+ * overrode on purpose. A row the target's own event already freed does not: the gate still holds the merge until the target
+ * SHIPS, so the claim wait takes its place.
+ */
+const alreadyWaits = (task: Task, target: Task, index: BoardIndex, laneSets: LaneSets): boolean =>
+  task.dependsOn.some(
+    dependency =>
+      dependency.task.id === target.id &&
+      index.isLocal(dependency.task) &&
+      (dependency.override !== undefined || dependencyStatus(dependency, index, laneSets) !== 'freed'),
+  );
+
 /** Whether the task's ferret already took this task out of its queue on purpose (`fy task undepend`). */
 const releasedOnPurpose = (task: Task, other: TaskRef, index: BoardIndex): boolean =>
   factsOf(task).released.some(ref => ref.id === other.id && index.isLocal(ref));
-
-/**
- * Whether the live claims of a task clash NOW with the ones shipped by `target` (the target's own and those of every task that
- * rides its PR): the clash order the merge gate would derive between them. A typed unblock of a ship wait waives it only then.
- */
-export const clashesNow = (task: Task, target: Task, index: BoardIndex): boolean => {
-  if (task.files.length === 0) return false;
-  const units = new ShippingUnits(index);
-  return index.cards.some(
-    other =>
-      other.id !== task.id &&
-      other.dropped === null &&
-      other.projectId === task.projectId &&
-      (other.id === target.id || units.shippingCard(other).id === target.id) &&
-      firstClash(task.files, other.files) !== undefined,
-  );
-};
 
 const firstClash = (claimed: readonly string[], theirs: readonly string[]): Omit<Clash, 'card'> | undefined => {
   for (const ours of claimed) {
@@ -164,6 +161,10 @@ export const planClashes = (
 ): ClashPlan => {
   if (claimed.length === 0) return { waits: [], unqueued: [] };
   const units = new ShippingUnits(index);
+  const ranks = new ClaimOrder(
+    index.cards.filter(card => card.dropped === null),
+    units,
+  );
   const decided = new Set<string>();
   const waits: Clash[] = [];
   const unqueued: (Clash & { why: string })[] = [];
@@ -179,7 +180,9 @@ export const planClashes = (
     const target = units.shippingCard(other);
     if (decided.has(target.id) || target.id === task.id || !inQueue(target, laneSets)) continue;
     decided.add(target.id);
-    if (task.dependsOn.some(dependency => dependency.task.id === target.id && index.isLocal(dependency.task))) continue;
+    // The gate's own order decides who goes first: a unit that claimed AFTER this one is not ahead of it.
+    if (!ranks.wentBefore(units.key(target), units.rides(task))) continue;
+    if (alreadyWaits(task, target, index, laneSets)) continue;
     if (releasedOnPurpose(task, target, index)) continue;
     const clash: Clash = {
       card: { id: target.id },
@@ -250,10 +253,91 @@ export const queueBehindClashes = (task: Task, claimed: readonly string[], conte
   for (const clash of plan.waits) {
     queued = appended(queued, { type: 'depended', task: clash.card, until: 'shipped' }, context.now, DAEMON);
     queued = appended(queued, { type: 'note', text: queuedNote(clash) }, context.now, DAEMON);
-    queued = { ...queued, dependsOn: [...queued.dependsOn, { task: clash.card, until: 'shipped' }] };
+    queued = {
+      ...queued,
+      // A row the target's own event freed (or an older build marked freed) is history: the claim wait replaces it.
+      dependsOn: [
+        ...queued.dependsOn.filter(dependency => dependency.task.id !== clash.card.id),
+        { task: clash.card, until: 'shipped' },
+      ],
+    };
   }
   for (const clash of plan.unqueued) {
-    queued = appended(queued, { type: 'note', text: unqueuedNote(clash) }, context.now, DAEMON);
+    const text = unqueuedNote(clash);
+    // A re-run meets the same clash again: say it once.
+    if (queued.history.some(event => event.type === 'note' && event.text === text)) continue;
+    queued = appended(queued, { type: 'note', text }, context.now, DAEMON);
   }
   return queued;
 };
+
+/** The board with this task as it now stands: a re-run judges the write it follows, not the task as it was read. */
+const withTask = (index: BoardIndex, task: Task): BoardIndex =>
+  new BoardIndex(
+    index.cards.some(card => card.id === task.id)
+      ? index.cards.map(card => (card.id === task.id ? task : card))
+      : [...index.cards, task],
+    index.machineId,
+  );
+
+/**
+ * THE INVARIANT every write that touches a task's waits or claims ends with: every wait the merge gate derives from the
+ * claims is a stored row. The clash queue runs again for the task, over ALL its live claims, on the board as the write leaves
+ * it, in the gate's own order; a wait a person freed (a typed unblock, a link or a reparent that moved the unit) comes back as
+ * the daemon's claim wait, so `blockedBy` shows it and `undepend`, the documented waiver, finds it. A wait waived on
+ * purpose (`released`) stays gone.
+ */
+export const settleClashes = (task: Task, context: ClashContext): Task => {
+  const kept = retireStaleWaits(task, { ...context, index: withTask(context.index, task) });
+  return queueBehindClashes(kept, kept.files, { ...context, index: withTask(context.index, kept) });
+};
+
+/**
+ * Takes out the claim waits the claims no longer ask for (a release or a new order moved the other unit behind this one, or the
+ * claims stopped clashing) while the target is still unshipped: the board must not show a wait the merge gate does not hold, and
+ * a stale one would also refuse the wait the other way round as a loop. The daemon's `undepended` is a retirement, never a
+ * waiver (`applyEvent`), so nothing is recorded as released.
+ */
+const retireStaleWaits = (task: Task, context: ClashContext): Task => {
+  const claimWaits = factsOf(task).claimWaits;
+  const rows = task.dependsOn.filter(
+    dependency =>
+      dependency.until === 'shipped' &&
+      dependency.freedAt === undefined &&
+      dependency.override === undefined &&
+      claimWaits.some(wait => wait.id === dependency.task.id) &&
+      context.index.isLocal(dependency.task),
+  );
+  if (rows.length === 0) return task;
+  const stripped = { ...task, dependsOn: task.dependsOn.filter(dependency => !rows.includes(dependency)) };
+  const wanted = new Set(
+    planClashes(stripped, task.files, withTask(context.index, stripped), context.laneSets).waits.map(
+      wait => wait.card.id,
+    ),
+  );
+  let settled = task;
+  for (const row of rows) {
+    const target = context.index.get(row.task);
+    if (wanted.has(row.task.id) || target === undefined || !inQueue(target, context.laneSets)) continue;
+    settled = appended(
+      settled,
+      { type: 'undepended', task: row.task, reason: 'the claims no longer queue it behind that task' },
+      context.now,
+      DAEMON,
+    );
+    settled = {
+      ...settled,
+      dependsOn: settled.dependsOn.filter(dependency => dependency !== row),
+    };
+  }
+  return settled;
+};
+
+/**
+ * Whether the queue would hold `task` behind `target` as it stands: a ship wait on `target` freed now is waived only then
+ * (the claims clash and the other unit goes first), never for a clash that is not there to waive.
+ */
+export const queueHolds = (task: Task, target: Task, context: ClashContext): boolean =>
+  planClashes(task, task.files, withTask(context.index, task), context.laneSets).waits.some(
+    wait => wait.card.id === target.id,
+  );

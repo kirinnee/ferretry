@@ -215,6 +215,23 @@ describe('mergeGateOf', () => {
         unreadable: [],
       });
 
+    it("should hold nothing for a unit the task's owner overrode the wait on, as for one it took out of its queue", () => {
+      // Arrange — F3 claimed x.ts after F2, and the owner overrode its wait on F2 on purpose
+      const tasks = [
+        claiming('F2', [['x.ts', 1]], linking(prLink(42))),
+        claiming('F3', [['x.ts', 2]], {
+          ...linking(prLink(43)),
+          dependsOn: [{ task: { id: 'F2' }, until: 'shipped', override: { by: 'owner', reason: 'go', at: at(3) } }],
+        }),
+      ];
+
+      // Act / Assert
+      should(gateFor(43, tasks)?.waits).eql([]);
+      should(gateFor(43, [tasks[0] as Task, { ...(tasks[1] as Task), dependsOn: [] }])?.waits).eql([
+        { card: { id: 'F3' }, on: { id: 'F2' }, until: 'shipped' },
+      ]);
+    });
+
     it('should queue siblings that claimed before either had a PR, in claim order', () => {
       // Arrange — F2 and F3 sat under PR-free F1 when they claimed x.ts (F2 first); each opened its own PR later.
       const tasks = [

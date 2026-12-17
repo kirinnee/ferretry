@@ -70,7 +70,8 @@ import {
   OPERATION_STANDINGS,
   refusalMessage,
 } from './authority.ts';
-import { clashesNow, queueBehindClashes } from './clash-queue.ts';
+import { queueHolds, settleClashes } from './clash-queue.ts';
+import { writesDependencyGraph } from './working-index.ts';
 import { BoardError } from './errors.ts';
 import { type BoardIndex, blockedBy, dependencyCycle, type LaneSets, parentLoop } from './graph.ts';
 import {
@@ -707,10 +708,14 @@ const unblockOfKind = (
 ): TaskOutcome => {
   if (action.on !== undefined) {
     const dependsOn = freeDependency(task, action.kind, action.on, context.index.machineId);
-    // The clash order is waived only by a ship wait freed while the claims clash NOW (what the merge gate derives): any other
-    // kind, or no clash yet, never waives a clash that did not exist when the wait was freed.
+    // The clash order is waived only by a ship wait freed while the queue holds the task behind that target NOW (the claims
+    // clash and the other unit goes first, read from the board the gate reads): any other kind, or no clash yet, never waives
+    // a clash that was not there to waive. A wait freed without waiving the clash comes back as the claim wait (`settleClashes`).
     const target = context.index.isLocal(action.on) ? context.index.get(action.on) : undefined;
-    const waives = isShipWait(action.kind) && target !== undefined && clashesNow(task, target, context.index);
+    const waives =
+      isShipWait(action.kind) &&
+      target !== undefined &&
+      queueHolds({ ...task, dependsOn: [...dependsOn] }, target, context);
     return {
       task: {
         ...withEvent(
@@ -952,13 +957,12 @@ const file = (
     };
   }
   if (held) throw new BoardError('invalid', `${ref} already claims ${action.path}`);
-  // A claim that clashes with an open task's queues this one behind it (docs/design/clash-queue.md).
+  // A claim that clashes with an open task's queues this one behind it: `applyAction` settles it (docs/design/clash-queue.md).
   return {
-    task: queueBehindClashes(
-      { ...withEvent(task, { type: 'file-claimed', path: action.path }, context), files: [...task.files, action.path] },
-      [action.path],
-      context,
-    ),
+    task: {
+      ...withEvent(task, { type: 'file-claimed', path: action.path }, context),
+      files: [...task.files, action.path],
+    },
   };
 };
 
@@ -1165,6 +1169,21 @@ export const applyAction = (
   context: TaskContext,
   refileTarget: LaneSet | null = null,
   parentStanding: BoardStanding | null = null,
+): TaskOutcome => {
+  const outcome = applyOne(task, action, context, refileTarget, parentStanding);
+  // ONE invariant, enforced here for every write that touches a task's waits or claims (`writesDependencyGraph`): the clash queue
+  // runs again for the task, so every wait the merge gate holds is a stored row. The service settles the tasks it reaches.
+  return outcome.task === null || !writesDependencyGraph(action)
+    ? outcome
+    : { ...outcome, task: settleClashes(outcome.task, context) };
+};
+
+const applyOne = (
+  task: Task,
+  action: TaskActionRequest,
+  context: TaskContext,
+  refileTarget: LaneSet | null,
+  parentStanding: BoardStanding | null,
 ): TaskOutcome => {
   const ref = formatTaskRef(task);
   switch (action.action) {

@@ -157,14 +157,15 @@ export const readsOpenBoard = (request: TaskActionRequest): boolean => {
     case 'order':
     case 'snooze':
     case 'visibility':
-    case 'unblock':
     case 'drop':
     case 'reopen':
     case 'clarify':
     case 'adopt':
       return false;
     // A block on a task is a dependency of its kind: it walks the graph like `depend`; a block on the world judges the card.
+    // A typed unblock of a wait on a task re-settles the clash queue (`settlesClashes`): it reads the board the gate reads.
     case 'block':
+    case 'unblock':
       return request.on !== undefined;
     default:
       return true;
@@ -172,18 +173,25 @@ export const readsOpenBoard = (request: TaskActionRequest): boolean => {
 };
 
 /**
- * Whether the write adds a wait on another card, so two such writes must not be judged at once (each would be read against a
- * graph without the other and a loop could close). They run one at a time board-wide: a dependency, a block that names a
- * task (the same rules as a dependency), and a file claim.
+ * Whether the write touches the waits or claims of a task: a dependency, a block or unblock that names a task (the same rules
+ * as a dependency), an undepend, a move under another parent, a PR link, a file claim or release. Such a write ends by settling the
+ * clash queue (`settleClashes`: every wait the merge gate holds is a stored row), and two of them must not be judged at once
+ * (each would be read against a graph without the other and a loop could close). They run one at a time board-wide.
  */
 export const writesDependencyGraph = (request: TaskActionRequest): boolean => {
   switch (request.action) {
     case 'depend':
+    case 'undepend':
+    case 'reparent':
       return true;
     case 'block':
+    case 'unblock':
       return request.on !== undefined;
+    // A release too: it moves the unit's place in the claim order, so the waits of the tasks it clashed with change.
     case 'file':
-      return request.release !== true;
+      return true;
+    case 'link':
+      return request.pr !== undefined;
     default:
       return false;
   }
@@ -195,6 +203,7 @@ export const namedByAction = (request: TaskActionRequest): readonly TaskId[] => 
     case 'depend':
       return [request.task.id];
     case 'block':
+    case 'unblock':
       return request.on === undefined ? [] : [request.on.id];
     case 'reparent':
       return request.parent === null ? [] : [request.parent.id];

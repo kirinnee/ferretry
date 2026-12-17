@@ -1489,7 +1489,6 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   still waits). Tasks with no block keep the old lane rule. **A parked or stalled task is where it returns to**
   (`work.resumeTo`): one reading of its effective stage decides _approved_ (a stage from `plans` on), _built_ and _proven_, so
   a task parked after it was built stays shipped. Nothing writes `builtAt` or the approval yet (E2 does), so until then the stage is the only record.
-  Tasks with no block keep the old lane rule.
 - **The existing `drop` on a Work task writes stage `dropped`** (lane Done) beside the old `dropped` reason, so the
   response, the row and every listing agree. A task at a terminal stage (`done`, `superseded`, `dropped`) is finished for
   good and is refused with a sentence; `failed`, `proven`, `parked` and `stalled` may drop. A lane `move` or `reopen` of a Work task is refused: its lane follows its stage.
@@ -1589,6 +1588,17 @@ for that feature to be built before merging."_ (&I38; the design is
   is a separate merge from its lead's) — a task it already depends on, one it took out of its queue with
   `fy task undepend`, and a wait that would close a cycle between tasks or between two PRs' units (that clash leaves
   a note instead). The rule is `ShippingUnits` in `packages/daemon/src/lib/board/shipping-unit.ts`.
+- **One invariant, enforced at the end of every write that touches a task's waits or claims** (a block or unblock that names a
+  task, `depend`, `undepend`, a PR `link`, `reparent`, a file claim or release): every wait the merge gate derives from the claims
+  is a stored row, so `blockedBy` shows it and `undepend` — the documented waiver — takes it out. The write runs the clash
+  queue again (`settleClashes`, called once by `applyAction`) in the gate's own order (`ClaimOrder`, one rank per unit), then the
+  service settles every other open task the same way, one daemon write each, until none changes. So a wait a person freed
+  (`decision`, `legal-review`, any non-ship kind) comes back as the claim wait while the claims still clash; a wait the
+  claims no longer ask for (a released path, a new order) is taken out by the daemon (a retirement, never a waiver); a row the
+  target's own event already freed is replaced by the claim wait while the target has not shipped. The one declared exception
+  is a wait the queue **refuses to store** (it would close a loop between tasks or PRs, or pass the dependency cap): it is
+  not a row and says so in a note. Held by a property test over random sequences on real SQLite
+  (`clash-invariant.property.test.ts`).
 - **Only the merge waits**, as the owner put it: _"wait for that feature to be built before merging"_. Both tasks are built at once; the later one's PR
   merges after the first ships, then rebases. `fy task merge-gate <pr-url>` (over `GET /v1/board/merge-gate?pr=`)
   answers for the merger from ONE read of the board. A PR ships a **merge unit**: every task not dropped that links
@@ -1602,11 +1612,12 @@ shipped)`) when it does; 2 when it cannot tell — the daemon is down or predate
   unit, or one linking the same PR, never holds it; nor does a unit that shipped or was dropped.
 - **To jump the queue**, the task's lead removes the wait on purpose: `fy task undepend <id> <other> --reason
 "<why>"` (when the gate names a wait the board has no depends-on for, `fy task depend` it first). The owner may
-  override instead. Releasing a claim does not remove a dependency. A typed `unblock --on` waives the clash order the same
-  way ONLY when it frees a ship wait (`build-after`, `release-after`, or the older `shipped` / `released`) while the two
-  tasks' live claims clash at that moment; the event records it (`waives`) and the task's released fact follows that flag
-  alone. Freeing any other kind (`legal-review`, `decision`, a custom one), or a ship wait before the claims clash, never
-  waives a clash. An open `dependsOn` wait of any kind on the unit also holds the PR's merge (the gate adds it).
+  override instead (an owner override is a waiver too: the gate honours it). Releasing a claim does not remove a person's dependency. A typed
+  `unblock --on` waives the clash order the same way ONLY when it frees a ship wait (`build-after`, `release-after`, or the older
+  `shipped` / `released`) while the clash queue holds the task behind that target at that moment (the claims clash, the target's
+  unit claimed first, read from the open board, helpers included); the event records it (`waives`) and the task's released fact
+  follows that flag alone. Freeing any other kind (`legal-review`, `decision`, a custom one), a ship wait before the claims
+  clash, or one the queue would not hold, never waives a clash: the claim wait is written back. An open `dependsOn` wait of any kind on the unit also holds the PR's merge (the gate adds it).
 
 ## Agenda and tasks
 

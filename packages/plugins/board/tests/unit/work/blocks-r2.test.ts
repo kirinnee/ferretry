@@ -213,7 +213,8 @@ describe('a block whose target can no longer produce its event (3487 round 2, 6)
 describe('a typed unblock waives a clash only when it frees a ship wait while the claims clash', () => {
   const clashing = (until: string): [Task, Task[]] => [
     f1({ files: ['x.ts'], dependsOn: [{ task: { id: 'F2' }, until }] }),
-    [boardTask({ id: 'F2', files: ['x.ts'] })],
+    // F2 claimed first: the queue holds F1 behind it (a unit that claimed later is not ahead)
+    [boardTask({ id: 'F2', files: ['x.ts'], createdAt: '2026-01-01T00:00:00.000Z' })],
   ];
   const last = (task: Task) => task.history.at(-1) as { waives?: true; on?: unknown };
 
@@ -239,6 +240,27 @@ describe('a typed unblock waives a clash only when it frees a ship wait while th
     const freed = run(task, { action: 'unblock', kind: 'build-after', on: { id: 'F2' } }, [boardTask({ id: 'F2' })]);
     expect(last(freed).waives).toBeUndefined();
     expect(factsOf(freed).released).toEqual([]);
+  });
+
+  test('a ship wait freed when the other task claimed LATER does not waive: the queue never held it', () => {
+    const task = f1({
+      files: ['x.ts'],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      dependsOn: [{ task: { id: 'F2' }, until: 'build-after' }],
+    });
+    const freed = run(task, { action: 'unblock', kind: 'build-after', on: { id: 'F2' } }, [
+      boardTask({ id: 'F2', files: ['x.ts'] }),
+    ]);
+    expect(last(freed).waives).toBeUndefined();
+    expect(factsOf(freed).released).toEqual([]);
+    expect(freed.dependsOn).toEqual([]);
+  });
+
+  test('a freed non-ship wait while the claims clash comes back as the claim wait', () => {
+    const [task, others] = clashing('decision');
+    const freed = run(task, { action: 'unblock', kind: 'decision', on: { id: 'F2' } }, others);
+    expect(freed.dependsOn.map(each => [each.task.id, each.until])).toEqual([['F2', 'shipped']]);
+    expect(factsOf(freed).claimWaits).toEqual([{ id: 'F2' }]);
   });
 
   test('a ship wait on a task of another machine, or one this board does not hold, does not waive', () => {
