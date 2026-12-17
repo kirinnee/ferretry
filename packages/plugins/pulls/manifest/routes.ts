@@ -100,6 +100,17 @@ export const PULLS_ROUTES = [
       none: 'PR numbers, states, times, a head commit id and a CI word for named branches; no title, no text, no token',
     },
   }),
+  // P4: the latest release of each repository of a project, and what waits on the default branch since.
+  route('GET /v1/pulls/:project/releases', {
+    minimum: 'operator',
+    caller: 'any',
+    capability: PULLS_CAPS.read,
+    noStore: true,
+    audit: PULLS_AUDIT_SKIP.read,
+    guard: {
+      none: 'a release tag, name, time and address, and merged PR numbers and titles of repositories the project holds; no token',
+    },
+  }),
   // E6 · review threads of one PR (GraphQL; read when a PR page opens). Private code and strangers' text: not stored.
   route('GET /v1/pulls/:project/:repo/:number/threads', {
     minimum: 'operator',
