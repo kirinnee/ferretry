@@ -384,8 +384,9 @@ export interface AcpApi {
   records(ferret: string, limit: number): Promise<readonly AcpRecord[]>;
   /**
    * The assistant reply the ferret's agent is writing right now, not yet in its transcript (reply streaming,
-   * `docs/reply-streaming.md`): `id` is `<ferret>:<block id>`, fixed while the block grows and new for the next one; `text` is the
-   * whole block so far, masked of what the runner handed the agent. `undefined` when no turn is running, the agent is writing a
+   * `docs/reply-streaming.md`): `id` names the agent's life and the block, fixed while the block grows, new for the next one and never repeated
+   * by a later life; `text` is the whole block so far, masked of what the runner handed the agent, minus a trailing run that may be the
+   * start of such a value. `undefined` when no turn is running, the agent is writing a
    * thought or a tool call, or the ferret has no live agent. A pure read of memory: cheap.
    */
   draft(ferret: string): { readonly id: string; readonly text: string } | undefined;

@@ -36,7 +36,7 @@ describe('the reply being written', () => {
     await w.runner.deliver(handle, { text: 'hi' });
     await until(() => w.runner.draft(FERRET)?.text === 'Hello');
     const first = w.runner.draft(FERRET);
-    expect(first?.id).toMatch(new RegExp(`^${FERRET}:\\d+$`, 'u'));
+    expect(first?.id).toMatch(new RegExp(`^acp:${FERRET}:\\d+:\\d+:\\d+$`, 'u'));
     await w.runner.stopTurn?.(handle, { key: 'Escape', whenIdle: false });
     await until(async () => (await w.runner.look(handle))?.atPrompt === true);
     expect(w.runner.draft(FERRET)).toBeUndefined();
@@ -66,6 +66,9 @@ describe('the reply being written', () => {
     await w.runner.deliver(handle, { text: 'go' });
     await until(() => w.runner.draft(FERRET)?.text === 'second reply');
     clearInterval(watch);
+    // The last sample may not have been taken yet when the wait ended.
+    const last = w.runner.draft(FERRET);
+    if (last !== undefined && JSON.stringify(seen.at(-1)) !== JSON.stringify(last)) seen.push(last);
     const ids = [...new Set(seen.map(draft => draft.id))];
     expect(ids).toHaveLength(2);
     expect(seen.filter(draft => draft.id === ids[0]).at(-1)?.text).toBe('one more');
@@ -101,5 +104,41 @@ describe('the reply being written', () => {
     expect(shown).toBe('the token is [redacted], said twice');
     expect(shown).not.toContain('canary-7f3a');
     await w.runner.stopTurn?.(handle, { key: 'Escape', whenIdle: false });
+  });
+  test('holds back the start of a runner-only value until it is whole, then masks it', async () => {
+    const CANARY = 'canary-7f3a91-do-not-leak';
+    const server = { name: 'tools', command: '/usr/bin/tools', args: [], env: { TOKEN: CANARY } };
+    const w = await open(async servers => ok(servers));
+    const handle = await started(
+      w,
+      { prompts: [[chunk('the token is canary-7f3a91-do-not-le'), { wait: 400 }, chunk('ak, done'), { hang: true }]] },
+      { mcpServers: [server] },
+    );
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(() => w.runner.draft(FERRET) !== undefined);
+    const seen: string[] = [];
+    const watch = setInterval(() => seen.push(w.runner.draft(FERRET)?.text ?? ''), 2);
+    await until(() => (w.runner.draft(FERRET)?.text ?? '').endsWith('done'));
+    clearInterval(watch);
+    expect(seen).toContain('the token is ');
+    expect(seen.some(text => text.includes('canary'))).toBe(false);
+    expect(w.runner.draft(FERRET)?.text).toBe('the token is [redacted], done');
+    await w.runner.stopTurn?.(handle, { key: 'Escape', whenIdle: false });
+  });
+
+  test('a new life never reuses the previous life’s id for its first block', async () => {
+    const ids: string[] = [];
+    const w = await open();
+    for (const life of [1, 2]) {
+      const handle = await started(w, { prompts: [[chunk(`reply ${life}`), { hang: true }]] });
+      await w.runner.deliver(handle, { text: 'go' });
+      await until(() => w.runner.draft(FERRET)?.text === `reply ${life}`);
+      ids.push(w.runner.draft(FERRET)?.id ?? '');
+      await w.runner.stopTurn?.(handle, { key: 'Escape', whenIdle: false });
+      await w.runner.stop(handle, 'now');
+    }
+    // Both lives began their first block at the same generation: only the life tells them apart.
+    expect(ids[0]?.split(':').at(-1)).toBe(ids[1]?.split(':').at(-1));
+    expect(ids[0]).not.toBe(ids[1]);
   });
 });
