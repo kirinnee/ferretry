@@ -145,13 +145,14 @@ export function kiroHarness(
     return ok({ running: running.value, ...(harnessConversation === undefined ? {} : { harnessConversation }) });
   };
   /**
-   * Kiro cannot be told a conversation id and its TUI never reports one, so a start records none; Ferrets then starts a NEW
+   * Which route a launch takes is the ferret's own, never the live setting: the runner its record names (chosen once, at creation).
+   * Kiro cannot be told a conversation id and its TUI never reports one, so a pane start records none; Ferrets then starts a NEW
    * conversation on a relaunch (README: Known gaps). A resume of an id somebody did record is `--resume-id <id>`.
    */
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     if (spec.harness !== 'kiro') throw new LaunchRefusal('This launch is not for Kiro');
     const settings = config();
-    if (settings.acp) return await launchAcp(spec, runner, env, resume);
+    if (runner.key === 'acp') return await launchAcp(spec, runner, env, resume);
     const args = kiroArguments({
       permissionMode: settings.permissionMode,
       trustWorkspace: settings.trustWorkspace,
@@ -176,7 +177,8 @@ export function kiroHarness(
   };
   return {
     key: 'kiro',
-    // A pane, unless the owner chose the ACP route (`acp: true`): then the ferret's record names the ACP runner.
+    // A pane, unless the owner chose the ACP route (`acp: true`): then a NEW ferret's record names the ACP runner. Existing ferrets keep
+    // the runner their record names, and every member below follows that, not this setting.
     get runner() {
       return (config().acp ? 'acp' : undefined) as 'acp';
     },
@@ -201,7 +203,8 @@ export function kiroHarness(
     },
     discover,
     homeFor: homes.homeFor,
-    prepareHome: spec => homes.prepareHome(spec, { acp: config().acp }),
+    // A launch writes the home again for its own route (`launchAcp` asks for the ACP engine setting), so this one is the pane's.
+    prepareHome: spec => homes.prepareHome(spec),
     start: (spec, runner, env) => launch(spec, runner, env),
     resume: (spec, runner, env, conversation) => launch(spec, runner, env, conversation),
     startFailure: kiroStartFailure,
@@ -215,30 +218,22 @@ export function kiroHarness(
         reason: 'Kiro messages are sent through Conversation, which owns the send path',
       };
     },
-    // `session/cancel` over ACP, never a key; a pane keeps naming no safe stop.
+    // `session/cancel` over ACP, never a key; a pane keeps naming no stop. Never safe at an idle prompt, so a Kiro pane (should the
+    // setting be turned on after one started) is pressed only while it shows work.
     get turnStop() {
-      return (config().acp ? { key: 'Escape', safeWhenIdle: true } : undefined) as {
+      return (config().acp ? { key: 'Escape', safeWhenIdle: false } : undefined) as {
         key: 'Escape';
-        safeWhenIdle: true;
+        safeWhenIdle: false;
       };
     },
-    // The reply Kiro is writing now, from the ACP runner's memory; a pane has none (reply streaming).
+    // The members below ask the ACP runner about THIS ferret: it answers only for a ferret it runs, so a pane ferret gets nothing
+    // from them whatever the setting says (a message is typed as always, there is no draft, and its conversation store is a SQLite
+    // database that has not been captured: empty answers, not guesses). Over ACP the transcript is Ferretry's own `acp-v1` record.
     async replyDraft(ferret) {
-      return config().acp ? acp()?.draft(ferret) : undefined;
+      return acp()?.draft(ferret);
     },
-    // A message is a `session/prompt` over ACP; in a pane it is `unavailable`, so Conversation types it as always.
-    inject: async (ferret, text) =>
-      config().acp ? ((await acp()?.send(ferret, text)) ?? 'unavailable') : 'unavailable',
-    // A pane's conversation store is a SQLite database that has not been captured, so nothing is read: empty answers, not guesses.
-    // Over ACP the transcript is Ferretry's own `acp-v1` record of the session.
-    transcript: {
-      read: async (ferret, after, limit) => (config().acp ? await readers.transcript.read(ferret, after, limit) : []),
-      follow: async function* (ferret, signal) {
-        if (config().acp) yield* readers.transcript.follow(ferret, signal);
-      },
-      find: async (ferret, id) => (config().acp ? await readers.transcript.find(ferret, id) : undefined),
-    },
-    usage: { turns: async (ferret, since) => (config().acp ? await readers.usage.turns(ferret, since) : []) },
+    inject: async (ferret, text) => (await acp()?.send(ferret, text)) ?? 'unavailable',
+    ...readers,
     conversations: { list: async () => [] },
   };
 }
