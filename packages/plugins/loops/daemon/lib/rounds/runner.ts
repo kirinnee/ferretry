@@ -517,6 +517,8 @@ export class RoundRunner {
       rankedParams: performance.ok ? performance.value?.ranked : undefined,
       closed: await this.deps.rounds.closedNeeds(run.task),
     });
+    // What the dampener's grouping says of the open needs is kept for the verdicts that address them (see `need_view`).
+    await this.deps.ledger.noteNeeds(run, ledger.view);
     return { ...ledger, missed: rounds.filter(each => each.missed).length };
   }
 

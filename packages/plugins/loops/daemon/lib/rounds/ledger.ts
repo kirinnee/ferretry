@@ -275,6 +275,32 @@ export class Ledger {
     return written.ok && !written.value.replayed;
   }
 
+  // ── the open-needs view ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Stores what the dampener's grouping says of the run's open needs (`need_view`), replacing the last view, only while the run is
+   * active at its generation. A verdict addresses a need of THIS view and closes it with the findings stored as merged into it.
+   * Each write is its own request (a view that comes back to an earlier one must still land).
+   */
+  async noteNeeds(
+    run: { readonly task: string; readonly generation: number },
+    view: readonly { readonly id: string; readonly mergedInto: string | null }[],
+  ): Promise<void> {
+    await this.store.writeSelf(
+      `need-view:${run.task}:${String(run.generation)}:${crypto.randomUUID()}`,
+      { task: run.task, generation: run.generation },
+      [
+        { sql: `DELETE FROM need_view WHERE task = ? AND ${RUN_ACTIVE}`, params: [run.task, ...runActive(run)] },
+        {
+          sql: `INSERT INTO need_view (task, finding_id, merged_into)
+                  SELECT ?, json_extract(value, '$.id'), json_extract(value, '$.mergedInto') FROM json_each(?) WHERE ${RUN_ACTIVE}`,
+          params: [run.task, JSON.stringify(view), ...runActive(run)],
+        },
+      ],
+      { entity: 'round', id: run.task },
+    );
+  }
+
   // ── start intents and roles ─────────────────────────────────────────────────────────────────────────────────────────────
 
   /** Every start intent of a round, oldest first. */

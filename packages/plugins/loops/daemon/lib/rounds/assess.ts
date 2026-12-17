@@ -217,6 +217,18 @@ export interface NeedsLedger {
    * that was resolved and came back as the next case of its issue is a repeat. The last one's needs are the ledger's (closed ones out).
    */
   readonly rounds: readonly (DampenedRound & { readonly n: number })[];
+  /**
+   * What the dampener's own grouping says of the open needs, for the store to keep (`need_view`): each open need once (`mergedInto`
+   * null), and each finding the dampener merged into one (its id, and the open need it was merged into). A verdict that addresses an
+   * open need closes it and exactly those; nothing is matched by key afterwards.
+   */
+  readonly view: readonly NeedViewRow[];
+}
+
+/** One row of the open-needs view: an open need (`mergedInto` null) or a finding merged into one. */
+interface NeedViewRow {
+  readonly id: string;
+  readonly mergedInto: string | null;
 }
 
 export const needsLedger = (input: {
@@ -244,8 +256,17 @@ export const needsLedger = (input: {
   );
   const judged = dampenRounds(input.rounds, input.rulings, input.rankedParams);
   const last = judged.at(-1);
+  const openIds = new Set(open.map(need => need.id));
+  const merged = everything.flatMap(round =>
+    round.dropped.flatMap(drop =>
+      drop.reason === 'duplicate' && drop.mergedInto !== undefined && openIds.has(drop.mergedInto)
+        ? [{ id: drop.finding.id, mergedInto: drop.mergedInto }]
+        : [],
+    ),
+  );
   return {
     open,
+    view: [...open.map(need => ({ id: need.id, mergedInto: null })), ...merged],
     rounds: last === undefined ? [] : [...judged.slice(0, -1), { ...last, needs: open }],
   };
 };

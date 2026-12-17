@@ -24,6 +24,9 @@ export interface RoundsServiceDeps {
   readonly authority: RoundAuthority;
 }
 
+/** Finding ids in number order (fnd-9 before fnd-10). */
+const byNumber = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
+
 const forbidden = (reason: string): ApiError => new ApiError(403, reason, 'forbidden');
 const conflict = (reason: string): ApiError => new ApiError(409, reason, 'conflict');
 
@@ -170,6 +173,8 @@ export class RoundsService {
             );
           // A need is addressed on a LATER visit than the one that recorded it, and only a need of this task: a finding raised on
           // this very visit is the reviewer's own raise, not something to close.
+          const view = await store.needView(task);
+          const closed = await store.closedNeeds(task);
           for (const address of addresses) {
             const place = await store.findingPlace(task, address.finding);
             if (place === undefined)
@@ -180,6 +185,20 @@ export class RoundsService {
                 `${address.finding} was raised on this visit of round ${String(round.n)}: a need is addressed on a later visit`,
                 'invalid',
               );
+            // ...and only a need that is OPEN in the ledger now: not one already closed, not a note, not a duplicate (its need is the one
+            // to address). Closing follows the links the dampener stored; it never guesses a sibling from the finding's key.
+            const into = view.mergedInto.get(address.finding);
+            const why = closed.has(address.finding)
+              ? `${address.finding} is already closed`
+              : into !== undefined
+                ? `${address.finding} was merged into ${into}: address ${into}`
+                : view.open.has(address.finding)
+                  ? undefined
+                  : `${address.finding} is not an open need of ${task} (it is a note, a ruled need or not yet read)`;
+            if (why !== undefined) {
+              const open = [...view.open].filter(id => !closed.has(id)).sort(byNumber);
+              throw new ApiError(422, `${why}; open needs: ${open.length === 0 ? 'none' : open.join(', ')}`, 'invalid');
+            }
           }
           // One guarded write. The same word again is a success that stamps THIS request (so its retry answers it); another word on
           // the commit, or a round that moved on, is refused whole.

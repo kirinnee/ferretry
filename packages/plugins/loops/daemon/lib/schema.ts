@@ -210,4 +210,14 @@ export const LOOPS_SCHEMA: readonly string[] = [
      sha TEXT NOT NULL,
      outcome TEXT NOT NULL CHECK (outcome IN ('resolved','not-reproduced')),
      PRIMARY KEY (task, finding_id)) WITHOUT ROWID`,
+  // E10 fix 6 (appended): THE OPEN-NEEDS VIEW. What the dampener's own grouping said of the run's open needs the last time the
+  // runner read the ledger: a row per open need (`merged_into` NULL) and a row per finding the dampener merged into one. A verdict
+  // may address only an open need of this view that is not closed yet, and it closes that need and the findings merged into it
+  // here, exactly. Nothing is matched by dedupe key at close time.
+  `CREATE TABLE need_view (
+     task TEXT NOT NULL,
+     finding_id TEXT NOT NULL,
+     merged_into TEXT,
+     PRIMARY KEY (task, finding_id)) WITHOUT ROWID`,
+  'CREATE INDEX need_view_into ON need_view (task, merged_into)',
 ];

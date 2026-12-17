@@ -242,7 +242,8 @@ describe('what closes a need, and what does not', () => {
     r.fakes.required = { kind: 'required', names: ['lint'] };
     r.fakes.checks = greenOn(HEAD_B);
     await r.ticks(1);
-    await review(r, reviewer, 1, HEAD_B, 'ready', [], [{ finding: 'fnd-2', outcome: 'not-reproduced' }]);
+    // the need is addressed by its own id (a duplicate's id is not a need: the route refuses it); the dampener's stored link closes fnd-2 with it
+    await review(r, reviewer, 1, HEAD_B, 'ready', [], [{ finding: 'fnd-1', outcome: 'not-reproduced' }]);
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1', 'fnd-2']));
     expect(
       r.w.db.rows<{ finding_id: string; outcome: string }>(
@@ -400,6 +401,8 @@ describe('a verdict addresses open needs by finding id (the route and the store)
       });
     w.as(w.helper);
     expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD_A, findings: [FINDING] })).status).toBe(200);
+    // the runner has read the ledger: fnd-1 is an open need (what the dampener's grouping said)
+    w.db.exec("INSERT INTO need_view (task, finding_id, merged_into) VALUES (?, 'fnd-1', NULL)", [TASK]);
     return { w, store, post };
   };
   const addresses = [{ finding: 'fnd-1', outcome: 'resolved' }];
