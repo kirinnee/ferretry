@@ -1525,17 +1525,23 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   chore keeps its lanes). The task **stays at `triage`**: the answer says where it goes next (`route`: `spec`, `discovery`,
   `scoping-with-owner` or `mitigate-first`, from `routeAfterTriage`), and the move is its own call.
   - **An emergency** (`mitigate-first`) makes an `act` child "Mitigate: …" marked emergency and urgent, and the parent waits
-    on it. The child stores its origin (`work.origin`: a mitigation of the parent): its own triage **keeps the emergency**
-    whatever the record says and routes by clarity alone, so it never makes a mitigation of its own (one child, not a chain). The
-    parent does not leave `triage` for `discovery` or the spec while that mitigation is open (mitigate first, then investigate).
+    on it. The child stores its origin (`work.origin`: a mitigation of the parent): its own triage **keeps the emergency** and
+    **its kind (`act`)** whatever the record says and routes by clarity alone, so it never makes a mitigation of its own (one
+    child, not a chain). The parent does not leave `triage` for `discovery` or the spec until that mitigation is **done**
+    (mitigate first, then investigate): the hold is read from the child's stored origin, so `undepend` and a build cannot release it.
   - **A vague task** (`scoping-with-owner`) makes a `find-out` child "Scope: …" whose brief names the inquiry `scoping`, owned
-    by the same lead; the parent waits on it.
+    by the same lead; the parent waits on it. The child stores its origin (a scoping of the parent) and stays a `find-out`; the
+    parent neither records a `clear` discovery nor reaches the spec until that child is **done**.
+  - **A hold is a recorded fact** (`daemon/lib/work/holds.ts`), never a dependency edge: the mitigation and scoping children by
+    their stored origin, a fanned-out discovery by the task ids stored in its outcome. A child that ended without being done
+    (dropped, failed, superseded) no longer holds; a `make` child that is only built does.
   - **The record, the child and the parent's wait on it are ONE store transaction** (`write(..., { creates })`: the parent's
     row, the new task's row, the id counter and the request row commit together), after every check (the record against what the
     task holds, the lane-move hook, the dependency limit, the schema, the tree depth) has run. A refusal, or a crash, leaves no
     child. The generated title is fitted to the title schema (five words, 200 characters, cut at a word boundary) and the
-    parent's full title is in the child's brief. The parent waits through an ordinary dependency (`until: shipped`), which a
-    Work task of kind `act` or `find-out` satisfies at `done`; the block kinds arrive with their own piece.
+    parent's full title is in the child's brief. The parent also gets an ordinary dependency (`until: shipped`), which a Work task
+    of kind `act` or `find-out` satisfies at `done` and which holds the start of the work; the block kinds (`done-after`) arrive
+    with their own piece.
   - A task triaged once is triaged again only while it is at `triage` and nothing was made under it.
 - **A stage move** is `moveTo` over a context that `phaseContextOf` derives from the stored triage record and the stored
   discovery facts, never from the caller (so the assumptions fed to it are always the full tracked list). It refuses what the
@@ -1546,26 +1552,31 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   done only by `isDone`. A move into `work` or later is refused while a dependency of the task is not done (`blocked-by`): ONE
   rule (`daemon/lib/work/dependencies.ts`), asked inside the write of the task the write holds, shared by this move and the
   GitHub move. A tracked list that was never written starts from triage's assumptions, and a move never drops one; a stored
-  list that lacks one triage raised is refused with a sentence.
+  list that lacks one triage raised, or tracks one with another `blocking` flag than triage raised it with, is refused with a sentence.
 - **Replay is bound to the stamped write.** A retried request id is answered BEFORE any check that can change after the commit
-  (standing, dependencies, children) with the task as it stands and what its first write stored as its answer (a triage's route and
-  children; a stage move has none). Another body under the same id is refused.
+  (standing, dependencies, children) with the response the first write gave, stored beside its request row (`BoardStore.remember`),
+  never a fresh read of a task a later write has moved; a twin that commits between the probe and the checks is answered by
+  probing again. Gap: a crash between the commit and the keeping of the response leaves only the small answer (a triage's
+  route and children), and the replay then reads the task as it stands. Another body under the same id is refused.
 - **Discovery is recorded through the same call.** While a task stands in `discovery`, `fy task stage <id> discovery --clear
 --settle "<assumption>"` (or `--discovery-file`) settles assumptions by their exact text, adds ones it found and records how
   it ended (`clear`, `inconclusive` with what was learned and the options, or `fanned-out` into tasks that exist). `clear` is
   refused while any blocking assumption is open, **triage's included**. The same stage with a discovery record writes the
   record and moves nothing, so a fanned-out discovery stays where it is until the lead records `clear` or `inconclusive`. Each
-  task it fans out into must be one of THIS task's own live children, and the same write adds a wait (`until: shipped`) on each:
-  `clear` and `inconclusive` are refused (`blocked-by`) while any of them is not done. A second fan-out adds to the first.
+  task it fans out into must be one of THIS task's own live children, and the same write adds a wait (`until: shipped`) on each
+  under the board's dependency lock, checking the whole dependency graph for a loop: `clear` and `inconclusive` are refused
+  (`blocked-by`) until every stored child is done (or ended), whatever the edges say. A second fan-out adds to the first.
 - **History.** A triage writes a `triaged` event (kind, size, risk, route, what it made, the lane it landed in) and a move a
   `staged` event (from, to, why, lane). They are their own events because `moved` is a lane move and refuses one that changes
   no lane, while two stages share a lane. Both set the task's landing fact like any move.
 - **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
   (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` section (read by the spec contract: `sectionText`) is **exactly**
   "merged green" (trimmed, any case) and every pull request the task still has (one closed without merging is let go) is
-  merged with its checks passing, and the task waits on nothing (the shared dependency rule). Any other words, a second check or
+  merged with its checks passing **on the head** (the checks rollup is of the PR's head commit, carried as `checksRevision`; a rollup of
+  another commit, or none, is not green), and the task waits on nothing (the shared dependency rule). Any other words, a second check or
   a negation leave the move to a person. The watcher judges a Work task at `work` on a stable cache too, and keeps polling a
-  merged pull request of it until the task leaves `work`. The old lane triggers never move a Work task.
+  merged pull request of a make task until it leaves `work`. A repository with more pull requests than one query holds is
+  asked in turns, round and round, so none is starved. The old lane triggers never move a Work task.
 
 ## Dependencies
 
