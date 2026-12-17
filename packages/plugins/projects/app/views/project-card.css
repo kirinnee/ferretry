@@ -127,3 +127,26 @@
     grid-column: auto;
   }
 }
+/* The machines that hold one project (owner Q3): a wrapping row of badge chips under the meta line. Each chip is its own link above the
+   card's cover, so a tap opens THAT machine's project. This machine's chip is the accent one; one that does not answer is greyed. */
+.fy-pc__machines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  position: relative;
+}
+.kt-badge.fy-pc__chip {
+  pointer-events: auto;
+  position: relative;
+  letter-spacing: normal;
+  text-decoration: none;
+  text-transform: none;
+}
+.kt-badge.fy-pc__chip[data-reachable='false'] {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
