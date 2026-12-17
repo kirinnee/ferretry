@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { BUS_ERROR_SENTENCES, BUS_LIMITS, HELLO_REFUSALS, type BusFrame } from '../../../contract/bus/index.ts';
+import {
+  BUS_CLOSE_SENTENCES,
+  BUS_ERROR_SENTENCES,
+  BUS_LIMITS,
+  HELLO_REFUSALS,
+  type BusFrame,
+} from '../../../contract/bus/index.ts';
 import { BusEngine, type SizedTransport } from '../../../bus/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import {
@@ -123,6 +129,7 @@ describe('the handshake', () => {
       caller: OWNER,
       result: { ok: false, error: { code: 'busy', sentence: '/home/someone/secret leaked' } },
       replayed: false,
+      principal: PRINCIPAL,
     });
     expect(await waiting).toEqual({ ok: false, error: { code: 'busy', sentence: BUS_ERROR_SENTENCES.busy } });
     const refused = loose(rig.ask)(rid('t'), 'send', 0);
@@ -133,6 +140,7 @@ describe('the handshake', () => {
       caller: OWNER,
       result: { ok: false, error: { code: 'refused', sentence: 'no' } },
       replayed: false,
+      principal: PRINCIPAL,
     });
     expect(await refused).toEqual({ ok: false, error: { code: 'refused', reason: 'refused', sentence: 'no' } });
     // an answer nobody waits for is ignored
@@ -308,8 +316,37 @@ describe('events and a transport that is full', () => {
     const callers = ['a', 'b', 'c'].map(name => rig.host.peer({ caller: plugin(name), principal: PRINCIPAL }));
     const waiting = loose(callers[0] as never)(rid('q'), 'read', 0);
     for (const peer of callers) for (let n = 0; n < 100; n += 1) peer.open('tail' as never, 'none', () => undefined);
-    expect(rig.hostT.closedWith?.code).toBe('ended');
+    expect(rig.hostT.closedWith?.code).toBe('overflow');
     expect(errorCode(await waiting)).toBe('closed');
+  });
+
+  test('a peer that reads nothing while 8 MiB are held is closed too, locally, not as the other side ending it', async () => {
+    const rig = await makeRig();
+    rig.hostT.setFull(true);
+    const peer = loose(rig.ask);
+    const body = 'x'.repeat(900 * 1024);
+    const waiting = Array.from({ length: 10 }, (_, n) => peer(rid(`big${n}`), 'read', body));
+    expect(rig.hostT.closedWith?.code).toBe('overflow');
+    expect(rig.hostT.closedWith?.sentence).toBe(BUS_CLOSE_SENTENCES.overflow);
+    expect((await Promise.all(waiting)).every(result => errorCode(result) === 'closed')).toBe(true);
+  });
+
+  test('held frames are released in order when the transport drains, and the byte count follows them', async () => {
+    const rig = await makeRig();
+    rig.hostT.setFull(true);
+    const peer = loose(rig.ask);
+    const body = 'x'.repeat(900 * 1024);
+    const first = Array.from({ length: 5 }, (_, n) => peer(rid(`a${n}`), 'read', body));
+    rig.hostT.setFull(false);
+    await settle();
+    expect((await Promise.all(first)).every(result => result.ok)).toBe(true);
+    // the count went back to zero: another 5 are held without overflowing
+    rig.hostT.setFull(true);
+    const second = Array.from({ length: 5 }, (_, n) => peer(rid(`b${n}`), 'read', body));
+    expect(rig.hostT.closedWith).toBeUndefined();
+    rig.hostT.setFull(false);
+    await settle();
+    expect((await Promise.all(second)).every(result => result.ok)).toBe(true);
   });
 
   test('a transport that is closed under a send leaves the call to its deadline, never a throw', async () => {

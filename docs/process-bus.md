@@ -42,26 +42,26 @@ So an approval covers exactly one hash.
 
 ## Frames
 
-| `t`             | Direction         | Carries                                                                        |
-| --------------- | ----------------- | ------------------------------------------------------------------------------ |
-| `hello`         | process → host    | protocol, build hash, identity                                                 |
-| `welcome`       | host → process    | grants, host methods it may call, limits (beat per kind), crash budget         |
-| `refused`       | host → process    | code + sentence, then close                                                    |
-| `req`           | both              | **id + caller (required)**, method, body, deadline, `fence` on a fenced method |
-| `req` (host)    | host → process    | the same, plus the host-stamped `principal`; a process's `req` has none        |
-| `res`           | both              | **id + caller**, result or error, `replayed`                                   |
-| `cancel`        | both              | **id + caller**                                                                |
-| `evt`           | both              | topic, body. No id and no answer                                               |
-| `stream-open`   | follower → server | stream id, caller, topic, `from`, credit window                                |
-| `stream-item`   | server → follower | version, body                                                                  |
-| `stream-reset`  | server → follower | version, one bounded page, `more`                                              |
-| `stream-credit` | follower → server | `n` more items                                                                 |
-| `stream-end`    | server → follower | done, or an error                                                              |
-| `stream-close`  | follower → server | stop                                                                           |
-| `beat`          | process → host    | a rising number, every second                                                  |
-| `unwell`        | process → host    | "restart me" (counts as a crash)                                               |
-| `drain`         | host → process    | finish in-flight work, take nothing new                                        |
-| `drained`       | process → host    | done, exiting                                                                  |
+| `t`             | Direction         | Carries                                                                                  |
+| --------------- | ----------------- | ---------------------------------------------------------------------------------------- |
+| `hello`         | process → host    | protocol, build hash, identity                                                           |
+| `welcome`       | host → process    | grants, host methods it may call, limits (beat per kind), crash budget                   |
+| `refused`       | host → process    | code + sentence, then close                                                              |
+| `req`           | both              | **id + caller (required)**, method, body, deadline, `fence` on a fenced method           |
+| `req` (host)    | host → process    | the same, plus the host-stamped `principal`; a process's `req` has none                  |
+| `res`           | both              | **id + caller**, result or error, `replayed`; a process echoes the request's `principal` |
+| `cancel`        | both              | **id + caller**; the host adds the request's `principal`                                 |
+| `evt`           | both              | topic, body. No id and no answer                                                         |
+| `stream-open`   | follower → server | stream id, caller, topic, `from`, credit window                                          |
+| `stream-item`   | server → follower | version, body                                                                            |
+| `stream-reset`  | server → follower | version, one bounded page, `more`                                                        |
+| `stream-credit` | follower → server | `n` more items                                                                           |
+| `stream-end`    | server → follower | done, or an error                                                                        |
+| `stream-close`  | follower → server | stop                                                                                     |
+| `beat`          | process → host    | a rising number, every second                                                            |
+| `unwell`        | process → host    | "restart me" (counts as a crash)                                                         |
+| `drain`         | host → process    | finish in-flight work, take nothing new                                                  |
+| `drained`       | process → host    | done, exiting                                                                            |
 
 Nothing else may cross before `welcome`.
 A frame that does not parse closes the bus (`malformed`).
@@ -115,6 +115,7 @@ An act that changes a running thing (input, control, stop, kill) is a **fenced**
 - A type that holds one is branded `Unsendable`.
   An API that could carry one anywhere (request, answer, event, stream item, at any depth) does not type.
   `BusPeer`, `BusHandlers` and `BusEmitter` all refuse it.
+  This is **compile-time only**: a brand cannot be seen at run time, so the engine has no runtime guard.
 - Masks are a port: the process gets Vault's keyed matcher, never a value.
 - A secret is used only by the host, through Vault's `use`. A process gets what a secret does, not what it is.
 - `welcome` has no field for a secret.
@@ -213,6 +214,9 @@ Every host → process request carries a host-stamped `principal`:
 
 - Ids only. No key, no token, no secret, so it is safe on the wire.
 - The process cannot set it. Its own requests have none (`principal?: never`), and the types refuse a forged one.
+- It is part of the id space: ids, answers and cancels are matched by **caller, principal and id**. A process echoes the
+  principal on the `res` it sends, and the host adds it to a `cancel`, so two principals of one plugin may both send `"1"`
+  (an MCP client's ids) and each gets its own answer: no replay across them and no `conflict`. The caps stay per caller.
 - A handler reads it from its request context (`BusRequestContext.principal`).
 - Typed as `HostPrincipal` and `HostRequestFrame`.
 
@@ -245,16 +249,24 @@ The engine is library code. Nothing boots it yet. It implements the frames above
   A repeat of a request that is still running adds nothing; its one answer is on its way.
   A repeat is looked up **before** the fence is checked, so it gets the first answer even if the target has moved since.
 - **Caps.** 16 in flight and 128 streams per caller, 64 and 512 in all. The key is the caller and the id together,
-  and the host refuses a process that names another owner, so no caller can fill another caller's slots.
+  and the host refuses a process that names another owner, so no caller can fill another caller's slots. That holds
+  for a `stream-open` too: one that names another caller than the process's owner is answered `stream-end` `not-granted`
+  and no source is asked, so a host source can trust the `caller` it is handed.
+- **Caps count answers, not work.** On a `timeout` the slot and lane are freed at once. A handler that ignores its
+  `signal` keeps running, and a repeat of the id runs again. **Handlers MUST honour `context.signal`**; otherwise hung
+  handlers can exceed 16 per caller.
 - **Lanes.** A method may name a `lane` (`send`, `stop`, …) in the engine's method table. Each lane has its own cap.
-  A full `send` lane answers `busy` and never delays `stop`.
+  A full `send` lane answers `busy` and never delays `stop`. The 16 per caller is shared across lanes, so **the wiring
+  (FT-3) must size `send` below `maxInFlightPerCaller`**; otherwise 16 hung sends make the caller's own `stop` answer `busy`.
+  A `stop` still queues in order behind frames already held for the one transport.
 - **Credit.** A stream holds no buffer. The source is read by version, and an item the transport could not take is read again.
   A follower that grants no credit stalls its own stream only.
 - **Beats and crashes.** The host counts a beat only when its number rises; `missedBeats` looks in a row without one
   closes the bus `missed-beats`. `CrashBudget` is the 3-in-10-minutes rule; `parkedPeer` answers `parked`.
-- **Nothing blocks.** A transport that is `full` gets an outbox of 256 frames, then the bus is closed. Events, beats and stream items are
-  never held.
-- **Ids are matched by caller and id.** Over the host link a forwarder prefixes its own name onto an id (FT-4); the engine reads an id as opaque text.
+- **Nothing blocks.** A transport that is `full` gets an outbox of 256 frames **or 8 MiB** (eight maximum frames),
+  whichever comes first, then the bus is closed with the `overflow` code. That is a local close, not the other side
+  ending it, and the supervisor (FT-3) must not count it as a crash. Events, beats and stream items are never held.
+- **Ids are matched by caller, principal and id.** Over the host link a forwarder prefixes its own name onto an id (FT-4); the engine reads an id as opaque text.
 
 ## What CORE-30 builds
 

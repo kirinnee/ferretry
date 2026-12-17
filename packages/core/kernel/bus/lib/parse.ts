@@ -62,9 +62,10 @@ const request = {
   deadlineMs: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
 };
 
+const response = { t: z.literal('res'), id: requestId, caller: PluginIdSchema, result, replayed: z.boolean() };
+const cancel = { t: z.literal('cancel'), id: requestId, caller: PluginIdSchema };
+
 const exchange = [
-  z.strictObject({ t: z.literal('res'), id: requestId, caller: PluginIdSchema, result, replayed: z.boolean() }),
-  z.strictObject({ t: z.literal('cancel'), id: requestId, caller: PluginIdSchema }),
   z.strictObject({ t: z.literal('evt'), topic: word(128), body: payload }),
   z.strictObject({
     t: z.literal('stream-open'),
@@ -133,6 +134,9 @@ const toHost = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('unwell'), sentence: z.string().max(500) }),
   z.strictObject({ t: z.literal('drained') }),
   z.strictObject(request),
+  // a process echoes the principal of the host request it answers, never anything else
+  z.strictObject({ ...response, principal: principal.optional() }),
+  z.strictObject(cancel),
   ...exchange,
 ]);
 const toProcess = z.discriminatedUnion('t', [
@@ -140,6 +144,8 @@ const toProcess = z.discriminatedUnion('t', [
   refused,
   z.strictObject({ t: z.literal('drain'), deadlineMs: z.number().int().min(1).max(BUS_LIMITS.drainMs) }),
   z.strictObject({ ...request, principal }),
+  z.strictObject(response),
+  z.strictObject({ ...cancel, principal: principal.optional() }),
   ...exchange,
 ]);
 

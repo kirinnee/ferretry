@@ -50,8 +50,9 @@ import { parseHostFrame, parseProcessFrame } from './parse.ts';
  * It never blocks (rule 3): every cap answers at once, every list is bounded, a transport that is `full` gets one
  * bounded outbox and then the bus is closed, never an ever-growing queue.
  *
- * REQUEST IDS ARE MATCHED BY (CALLER, ID) EVERYWHERE below. The caller is the plugin the host asks for, or a process's
- * own owner. Over the host link (FT-4) a forwarder rewrites an id to `<its own name>/<id>` before it crosses, so the
+ * REQUEST IDS ARE MATCHED BY (CALLER, PRINCIPAL, ID) EVERYWHERE below. The caller is the plugin the host asks for, or a
+ * process's own owner; the principal is who the host acts for (none on a process's own request), so two principals of
+ * one plugin never share an id space: an id a client chose ("1", "2", …) can neither replay nor poison another's. Over the host link (FT-4) a forwarder rewrites an id to `<its own name>/<id>` before it crosses, so the
  * key stays unique when two hosts reuse an id; the engine reads an id as opaque text and never splits it.
  */
 
@@ -130,6 +131,9 @@ interface Waiting {
 
 interface Running {
   readonly caller: PluginId;
+  readonly principal: HostPrincipal | undefined;
+  /** The answer memory's scope: caller and principal together. */
+  readonly scope: string;
   readonly id: string;
   readonly lane: string;
   readonly controller: AbortController;
@@ -138,11 +142,22 @@ interface Running {
 
 /** The held-frame bound: past it the other side is not reading at all, and the bus is closed. */
 const OUTBOX_MAX = 256;
+/** The same bound in bytes (8 MiB: eight maximum frames), because 256 frames of 1 MiB would be 256 MiB per bus. */
+const OUTBOX_MAX_BYTES = 8 * 1024 * 1024;
 /** One answer is kept for a repeat only up to this many bytes (a repeat of a bigger one simply runs again). */
 const MAX_KEPT_ANSWER_BYTES = 64 * 1024;
 const MAX_KEPT_BYTES_PER_CALLER = 1024 * 1024;
 
-const keyOf = (caller: string, id: string): string => `${caller}\u0000${id}`;
+/** Who the host acts for, as text: the kind, the device and the ferret. A process's own request has none (empty). */
+const principalKey = (principal: HostPrincipal | undefined): string =>
+  principal === undefined ? '' : `${principal.kind}\u0001${principal.deviceId ?? ''}\u0001${principal.ferretId ?? ''}`;
+
+/** The answer memory's scope: one id space per caller AND principal. */
+const scopeOf = (caller: string, principal: HostPrincipal | undefined): string =>
+  `${caller}\u0000${principalKey(principal)}`;
+
+const keyOf = (caller: string, principal: HostPrincipal | undefined, id: string): string =>
+  `${scopeOf(caller, principal)}\u0000${id}`;
 
 export class BusEngine {
   readonly side: 'host' | 'process';
@@ -153,6 +168,7 @@ export class BusEngine {
   private phase: Phase = 'hello';
   private peerIdentity: ProcessIdentity | undefined;
   private readonly outbox: BusFrame[] = [];
+  private outboxBytes = 0;
   private readonly waiting = new Map<string, Waiting>();
   private readonly running = new Map<string, Running>();
   private readonly listeners = new Map<string, Set<(body: BusPayload) => void>>();
@@ -216,7 +232,9 @@ export class BusEngine {
     const peer: BusPeer<BusApi> = {
       call: (id, method, body, ...rest) => this.call(caller, principal, id, method, body as BusPayload, rest[0]),
       cancel: id => {
-        if (this.waiting.has(keyOf(caller, id))) this.emit({ t: 'cancel', id, caller }, 'hold');
+        if (this.waiting.has(keyOf(caller, principal, id))) {
+          this.emit({ t: 'cancel', id, caller, ...(principal === undefined ? {} : { principal }) }, 'hold');
+        }
       },
       onEvent: (topic, listener) => this.listen(topic, listener as (body: BusPayload) => void),
       open: (topic, from, listener) =>
@@ -315,6 +333,7 @@ export class BusEngine {
     this.parts.server.closeAll();
     this.parts.follower.closeAll();
     this.outbox.length = 0;
+    this.outboxBytes = 0;
     this.welcomed?.(undefined);
     this.drainSettle?.('timeout');
     for (const listener of this.closedListeners) listener(closed);
@@ -331,23 +350,32 @@ export class BusEngine {
     if (this.phase === 'closed') return 'closed';
     if (this.outbox.length > 0) {
       if (how === 'drop') return 'full';
-      if (this.outbox.length >= OUTBOX_MAX) {
-        this.shut('ended');
+      if (
+        this.outbox.length >= OUTBOX_MAX ||
+        this.outboxBytes + (this.transport.measure(frame) ?? 0) > OUTBOX_MAX_BYTES
+      ) {
+        this.shut('overflow');
         return 'closed';
       }
-      this.outbox.push(frame);
+      this.hold(frame);
       return 'full';
     }
     const sent = this.transport.send(frame);
-    if (sent === 'full' && how === 'hold') this.outbox.push(frame);
+    if (sent === 'full' && how === 'hold') this.hold(frame);
     return sent;
+  }
+
+  private hold(frame: BusFrame): void {
+    this.outbox.push(frame);
+    this.outboxBytes += this.transport.measure(frame) ?? 0;
   }
 
   private flush(): void {
     while (this.outbox[0] !== undefined) {
       const sent = this.transport.send(this.outbox[0]);
       if (sent === 'full') return;
-      this.outbox.shift();
+      const sentFrame = this.outbox.shift() as BusFrame;
+      this.outboxBytes -= this.transport.measure(sentFrame) ?? 0;
     }
     this.parts.server.pumpAll();
   }
@@ -365,7 +393,7 @@ export class BusEngine {
     const { limits, outCaps } = this.parts;
     if (this.phase === 'closed' || (this.side === 'host' && this.phase === 'draining'))
       return Promise.resolve(fail('closed'));
-    const key = keyOf(caller, id);
+    const key = keyOf(caller, principal, id);
     const fence = options?.fence;
     const earlier = this.waiting.get(key);
     // The same id again while the first is unanswered: the same request shares its answer, another one is a conflict.
@@ -440,16 +468,22 @@ export class BusEngine {
         this.onRequest(frame);
         return;
       case 'res': {
-        this.waiting.get(keyOf(frame.caller, frame.id))?.settle(frame.result);
+        this.waiting.get(keyOf(frame.caller, frame.principal, frame.id))?.settle(frame.result);
         return;
       }
       case 'cancel':
-        this.cancelled(frame.caller, frame.id);
+        this.cancelled(frame.caller, frame.principal, frame.id);
         return;
       case 'evt':
         for (const listener of [...(this.listeners.get(frame.topic) ?? [])]) listener(frame.body);
         return;
       case 'stream-open':
+        // Like a request: a process opens streams only as its own owner, so renaming the caller buys neither another
+        // plugin's stream slots nor a `caller` a host source would trust.
+        if (this.side === 'host' && frame.caller !== this.peerIdentity?.owner) {
+          this.emit({ t: 'stream-end', stream: frame.stream, error: fail('not-granted').error }, 'hold');
+          return;
+        }
         this.parts.server.onOpen(frame);
         return;
       case 'stream-credit':
@@ -529,8 +563,12 @@ export class BusEngine {
 
   private onRequest(frame: RequestFrame | HostRequestFrame): void {
     const { caller, id } = frame;
+    const principal = 'principal' in frame ? frame.principal : undefined;
     const reply = (result: Answer, replayed = false): void =>
-      void this.emit({ t: 'res', id, caller, result, replayed }, 'hold');
+      void this.emit(
+        { t: 'res', id, caller, result, replayed, ...(principal === undefined ? {} : { principal }) },
+        'hold',
+      );
     // A process speaks only for its own owner; the host speaks for any plugin it asks for (it stamps the caller).
     if (this.side === 'host' && caller !== this.peerIdentity?.owner) {
       reply(fail('not-granted'));
@@ -545,7 +583,8 @@ export class BusEngine {
     const { answers, inCaps, lanes, limits } = this.parts;
     // Memory first: a repeat of an answered request gets the FIRST answer even if its fence has gone stale since.
     const print = fingerprint(frame.method, frame.body, frame.fence);
-    const seen = answers.lookup(caller, id, print);
+    const scope = scopeOf(caller, principal);
+    const seen = answers.lookup(scope, id, print);
     if (seen.kind === 'conflict') {
       reply(fail('conflict'));
       return;
@@ -579,20 +618,20 @@ export class BusEngine {
       reply(fail('busy'));
       return;
     }
-    answers.start(caller, id, print);
+    answers.start(scope, id, print);
     const deadlineMs = Math.min(frame.deadlineMs, limits.maxDeadlineMs);
     const controller = new AbortController();
-    const key = keyOf(caller, id);
+    const key = keyOf(caller, principal, id);
     const stopTimer = this.clock.after(milliseconds(deadlineMs), () => {
       controller.abort();
       this.answer(key, fail('timeout'), false);
     });
-    this.running.set(key, { caller, id, lane, controller, stopTimer });
+    this.running.set(key, { caller, principal, scope, id, lane, controller, stopTimer });
     const context: BusRequestContext = {
       id,
       caller,
       from: this.side === 'host' ? (this.peerIdentity as ProcessIdentity) : 'host',
-      ...('principal' in frame ? { principal: frame.principal } : {}),
+      ...(principal === undefined ? {} : { principal }),
       ...(frame.fence === undefined ? {} : { fence: frame.fence }),
       signal: controller.signal,
       deadlineAt: this.clock.nowMs() + deadlineMs,
@@ -604,8 +643,8 @@ export class BusEngine {
     );
   }
 
-  private cancelled(caller: PluginId, id: string): void {
-    const key = keyOf(caller, id);
+  private cancelled(caller: PluginId, principal: HostPrincipal | undefined, id: string): void {
+    const key = keyOf(caller, principal, id);
     this.running.get(key)?.controller.abort();
     this.answer(key, fail('cancelled'), true);
   }
@@ -619,14 +658,22 @@ export class BusEngine {
     const { answers, inCaps, lanes, limits } = this.parts;
     inCaps.release(run.caller);
     lanes.release(run.lane);
-    let frame: BusFrame = { t: 'res', id: run.id as BusRequestId, caller: run.caller, result, replayed: false };
+    const echo = run.principal === undefined ? {} : { principal: run.principal };
+    let frame: BusFrame = {
+      t: 'res',
+      id: run.id as BusRequestId,
+      caller: run.caller,
+      result,
+      replayed: false,
+      ...echo,
+    };
     let size = this.transport.measure(frame);
     if (size === undefined || size > limits.maxFrameBytes) {
       result = fail(size === undefined ? 'failed' : 'too-large');
-      frame = { t: 'res', id: run.id as BusRequestId, caller: run.caller, result, replayed: false };
+      frame = { t: 'res', id: run.id as BusRequestId, caller: run.caller, result, replayed: false, ...echo };
       size = 0;
     }
-    answers.finish(run.caller, run.id, result, size, keep);
+    answers.finish(run.scope, run.id, result, size, keep);
     this.emit(frame, 'hold');
     if (this.side === 'process' && this.phase === 'draining') this.drainRequested();
   }

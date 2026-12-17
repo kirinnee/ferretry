@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { BUS_ERROR_SENTENCES, BUS_LIMITS, type BusFrame } from '../../../contract/bus/index.ts';
+import {
+  BUS_ERROR_SENTENCES,
+  BUS_LIMITS,
+  type BusFrame,
+  type BusPayload,
+  type BusResult,
+  type HostPrincipal,
+} from '../../../contract/bus/index.ts';
 import { errorCode, fence, loose, makeRig, ok, OTHER, OWNER, PRINCIPAL, rid, settle } from './rig.ts';
 
 describe('exactly once', () => {
@@ -38,6 +45,49 @@ describe('exactly once', () => {
     expect(await loose(rig.ask)(rid('a'), 'read', 1)).toEqual(ok(1));
     expect(await loose(asOther)(rid('a'), 'read', 2)).toEqual(ok(2));
     expect(rig.ran.read).toBe(2);
+  });
+
+  test('two principals of one plugin never share an id space: each gets its own answer, no conflict, no replay', async () => {
+    const rig = await makeRig();
+    const deviceA: HostPrincipal = { kind: 'device', deviceId: 'A' };
+    const deviceB: HostPrincipal = { kind: 'device', deviceId: 'B' };
+    const asA = loose(rig.host.peer({ caller: OWNER, principal: deviceA }));
+    const asB = loose(rig.host.peer({ caller: OWNER, principal: deviceB }));
+    const principalOf = (result: BusResult<BusPayload>): unknown =>
+      result.ok ? (result.value as { p: unknown }).p : undefined;
+    const first = await asA(rid('1'), 'odd', null);
+    expect(principalOf(first)).toEqual(deviceA);
+    // the same body with the same id from B is B's own request, not A's answer replayed
+    expect(principalOf(await asB(rid('1'), 'odd', null))).toEqual(deviceB);
+    // B reusing its OWN id for another body conflicts, and that never touches A's id
+    expect(errorCode(await asB(rid('1'), 'read', 'other'))).toBe('conflict');
+    expect(principalOf(await asA(rid('1'), 'odd', null))).toEqual(deviceA);
+    expect(rig.procT.sent.filter(sent => sent.t === 'res' && sent.replayed).length).toBe(1);
+    // the answer names the principal it was computed for
+    const answers = rig.procT.sent.flatMap(sent => (sent.t === 'res' ? [sent.principal] : []));
+    expect(answers.slice(0, 2)).toEqual([deviceA, deviceB]);
+  });
+
+  test('two principals calling one id in flight each keep their own pending call, and cancel is theirs alone', async () => {
+    const rig = await makeRig();
+    const asA = rig.host.peer({ caller: OWNER, principal: { kind: 'device', deviceId: 'A' } });
+    const asB = rig.host.peer({ caller: OWNER, principal: { kind: 'device', deviceId: 'B' } });
+    const a = loose(asA)(rid('1'), 'hang', 1);
+    const b = loose(asB)(rid('1'), 'hang', 1);
+    await settle();
+    expect(rig.hostT.sent.filter(sent => sent.t === 'req').length).toBe(2);
+    asA.cancel(rid('1'));
+    expect(errorCode(await a)).toBe('cancelled');
+    await settle();
+    asB.cancel(rid('1'));
+    expect(errorCode(await b)).toBe('cancelled');
+  });
+
+  test('a process cannot answer or cancel as a principal: its own request has none', async () => {
+    const rig = await makeRig({ hostSources: {} });
+    rig.hostT.receive({ t: 'cancel', id: 'x', caller: OWNER, principal: { kind: 'owner' } });
+    await settle();
+    expect(rig.host.state).toBe('closed');
   });
 
   test('an answer older than the memory runs again, and a `timeout` is never kept', async () => {

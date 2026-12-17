@@ -58,7 +58,8 @@ export interface AnswerMemoryLimits {
 }
 
 /**
- * THE ANSWER MEMORY (rule 2 "Exactly once", the receiving half). Ids are PER CALLER: the key is the caller and the id
+ * THE ANSWER MEMORY (rule 2 "Exactly once", the receiving half). Ids are PER SCOPE (the engine passes the caller AND the
+ * host principal as one scope, so two principals of one plugin never share ids): the key is the scope and the id
  * together, so one plugin's ids never meet another's (and, over the host link, a forwarder that prefixes its own name
  * onto an id keeps two hosts apart the same way, FT-4). A `ledgered` method's true ledger is its store's row; this memory only
  * answers a repeat sooner and tells a changed body from a repeat.

@@ -240,6 +240,31 @@ describe('streams', () => {
     expect(bodies(events)).toEqual(['a']);
   });
 
+  test('the host answers a stream-open that names another caller than the process owner `not-granted`, and serves none of them', async () => {
+    const log = new Log();
+    const started: string[] = [];
+    const source: StreamSource = {
+      start: (from, caller) => {
+        started.push(caller);
+        return log.start(from);
+      },
+      read: (after, max) => log.read(after, max),
+      watch: wake => log.watch(wake),
+    };
+    const rig = await makeRig({ hostSources: { tail: source }, welcome: { maxStreamsPerCaller: 1 } });
+    for (const caller of ['chat', 'vault', 'gate', 'work']) {
+      rig.hostT.receive({ t: 'stream-open', stream: `s-${caller}`, caller, topic: 'tail', from: 'none', window: 4 });
+    }
+    await settle();
+    const ends = rig.hostT.sent.flatMap(sent => (sent.t === 'stream-end' ? [sent] : []));
+    expect(ends.map(end => [String(end.stream), end.error?.code])).toEqual([
+      ['s-chat', 'not-granted'],
+      ['s-vault', 'not-granted'],
+      ['s-gate', 'not-granted'],
+    ]);
+    expect(started).toEqual(['work']);
+  });
+
   test('a process can follow a stream the host serves', async () => {
     const log = new Log();
     const rig = await makeRig({ hostSources: { tail: log } });
