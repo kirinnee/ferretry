@@ -962,6 +962,14 @@
         "@types/react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/streaming": {
+      "name": "@ferretry/plugin-streaming",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+      },
+    },
     "packages/plugins/terminals": {
       "name": "@ferretry/plugin-terminals",
       "version": "5.0.0",
@@ -1271,6 +1279,8 @@
     "@ferretry/plugin-shells": ["@ferretry/plugin-shells@workspace:packages/plugins/shells"],
 
     "@ferretry/plugin-skills": ["@ferretry/plugin-skills@workspace:packages/plugins/skills"],
+
+    "@ferretry/plugin-streaming": ["@ferretry/plugin-streaming@workspace:packages/plugins/streaming"],
 
     "@ferretry/plugin-terminals": ["@ferretry/plugin-terminals@workspace:packages/plugins/terminals"],
 
