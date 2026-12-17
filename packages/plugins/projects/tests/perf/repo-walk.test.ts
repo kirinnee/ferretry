@@ -137,7 +137,9 @@ describe('the repository walk is fast on a wide project', () => {
       holdsSignIn: path => (isAtOrUnder(path, parent) ? real.holdsSignIn(path) : Promise.resolve(false)),
     };
     const { durations, last: found } = await timeCalls(() => scanRepos(project, { browser }), CALLS);
-    console.info(`disk walk: ${describeCalls(durations, DISK_BUDGET_MS)}`);
+    console.info(
+      `disk walk: ${describeCalls(durations, DISK_BUDGET_MS)} [${durations.map(d => d.toFixed(0)).join(' ')}]`,
+    );
     expect(found.truncated).toBe(false);
     expect(callProblems(durations, DISK_BUDGET_MS)).toEqual([]);
   }, 120_000);
