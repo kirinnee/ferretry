@@ -319,6 +319,21 @@ export function launchSettingsCases(): void {
       expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
     });
 
+    test('a start also records WHERE Codex keeps its databases as a word (never a path), and a record without it is still current', async () => {
+      const { folder, state } = fresh();
+      const harness = over({ value: 'auto' }, state);
+
+      expect((await harness.start(spec, runner, {} as never)).ok).toBe(true);
+      const raw = folder.raw(CODEX_LAUNCH_SETTINGS, FERRET) ?? '';
+      const record = JSON.parse(raw) as { sqlite?: string; sections: Record<string, string> };
+
+      // No pool in this world: Codex keeps them in the ferret's own home.
+      expect(record.sqlite).toBe('own');
+      const { sqlite: _older, ...before } = record;
+      folder.plant(CODEX_LAUNCH_SETTINGS, JSON.stringify(before), FERRET);
+      expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+    });
+
     test('F-0422 a launch reads the permission mode once, so the argv and the record describe the same setting', async () => {
       const { state } = fresh();
       let reads = 0;

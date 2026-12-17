@@ -201,7 +201,8 @@ describe('the Codex harness', () => {
     const started = await harness.start(specOf({ model: 'gpt-5.6-codex', prompt: 'hello' }), runner, ENV);
     should(started.ok).be.true();
     const command = seen[0]?.spec.command ?? [];
-    should(command.slice(0, 3)).eql(['env', `CODEX_HOME=${HOME}`, '/opt/bin/codex']);
+    // Both named, always: an unpooled ferret's databases are in its own home, said rather than inherited.
+    should(command.slice(0, 4)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`, '/opt/bin/codex']);
     should(command).containEql('gpt-5.6-codex');
     // The task reaches the agent once, as the turn-one pointer Ferrets types: never also on the argv.
     should(command).not.containEql('hello');
@@ -220,16 +221,17 @@ describe('the Codex harness', () => {
     const { runner, seen } = fakeRunner();
     should((await harness.start(specOf(), runner, ENV)).ok).be.true();
     const command = seen[0]?.spec.command ?? [];
-    should(command.slice(0, 7)).eql([
+    should(command.slice(0, 8)).eql([
       'env',
       `CODEX_HOME=${HOME}`,
+      `CODEX_SQLITE_HOME=${HOME}`,
       'sh',
       '-c',
       'PATH="$1${PATH:+:$PATH}"; export PATH; shift; exec "$@"',
       'sh',
       '/downloads/codex/0.174.0/vendor/x86_64-unknown-linux-musl/codex-path',
     ]);
-    should(command[7]).equal(pinned);
+    should(command[8]).equal(pinned);
   });
 
   describe('the start’s fast mode (U0c)', () => {

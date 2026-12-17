@@ -31,7 +31,7 @@ export function protocolSendCases(): void {
   const queued = 'Queued message 0197-aa for thread native-proved\n';
 
   describe('codex-protocol-send: inject hands a message to Codex’s own queue, typing nothing', () => {
-    test('the child is exactly `<codex> queue --thread <id> --message=<text>` with CODEX_HOME=<home> in its env (no `env` program, no --resume), under a ~10 s deadline', async () => {
+    test('the child is exactly `<codex> queue --thread <id> --message=<text>` with CODEX_HOME and CODEX_SQLITE_HOME in its env (no `env` program, no --resume), under a ~10 s deadline', async () => {
       const { box, harness, spec } = await proved();
       box.answerQueue({ exitCode: 0, stdout: queued });
       expect(await harness.inject?.(spec.ferret, 'hello there')).toBe('handed');
@@ -39,7 +39,8 @@ export function protocolSendCases(): void {
         {
           program: '/opt/bin/codex',
           args: ['queue', '--thread', 'native-proved', '--message=hello there'],
-          env: { CODEX_HOME: spec.home },
+          // Always both: the launch names both, so nothing inherited can decide where Codex keeps its queue.
+          env: { CODEX_HOME: spec.home, CODEX_SQLITE_HOME: spec.home },
           timeout: 10_000,
         },
       ]);
@@ -80,9 +81,50 @@ export function protocolSendCases(): void {
       expect(box.queueRuns.map(run => run.env)).toEqual([{ CODEX_HOME: spec.home, CODEX_SQLITE_HOME: box.poolSqlite }]);
     });
 
-    test('a home that cannot be read: unavailable (the message is typed), never queued into a database it may not read', async () => {
-      const { box, harness, spec } = await proved();
-      box.failHomeLook();
+    test('an unpooled launch is recorded as the ferret’s own home, and the launch argv names it', async () => {
+      const { box, spec } = await proved();
+      expect(box.commands[0]?.command).toContain(`CODEX_SQLITE_HOME=${spec.home}`);
+      expect((box.state.get('launchSettings/f1') as { sqlite?: string }).sqlite).toBe('own');
+    });
+
+    test('a pooled launch is recorded as pooled', async () => {
+      const box = registeredCodex();
+      cleanups.push(box.cleanup);
+      box.poolSessions();
+      await box.build().start(box.spec(), box.runner, ENV);
+      expect((box.state.get('launchSettings/f1') as { sqlite?: string }).sqlite).toBe('pooled');
+    });
+
+    for (const [why, break_] of [
+      ['no launch record', (box: ReturnType<typeof registeredCodex>) => box.state.delete('launchSettings/f1')],
+      [
+        'a record written before it named the database',
+        (box: ReturnType<typeof registeredCodex>) => {
+          const { sqlite: _dropped, ...older } = box.state.get('launchSettings/f1') as Record<string, unknown>;
+          box.state.set('launchSettings/f1', older);
+        },
+      ],
+      ['a record that cannot be read', (box: ReturnType<typeof registeredCodex>) => box.breakStateRead('answers')],
+      ['a record read that fails', (box: ReturnType<typeof registeredCodex>) => box.breakStateRead('throws')],
+    ] as const) {
+      test(`${why}: unavailable (the message is typed), never queued into a database it cannot name`, async () => {
+        const { box, harness, spec } = await proved();
+        break_(box);
+        box.answerQueue({ exitCode: 0, stdout: queued });
+        expect(await harness.inject?.(spec.ferret, 'hi')).toBe('unavailable');
+        expect(box.queueRuns).toEqual([]);
+      });
+    }
+
+    test('a pooled record whose pool cannot be placed now: unavailable, nothing queued', async () => {
+      const box = registeredCodex();
+      cleanups.push(box.cleanup);
+      box.poolSessions();
+      const harness = box.build();
+      const spec = box.spec();
+      await harness.start(spec, box.runner, ENV);
+      box.files.set(`${box.pool}/sessions/2026/10/20/rollout-native.jsonl`, header('native-proved', spec.home));
+      box.losePool();
       box.answerQueue({ exitCode: 0, stdout: queued });
       expect(await harness.inject?.(spec.ferret, 'hi')).toBe('unavailable');
       expect(box.queueRuns).toEqual([]);
