@@ -1528,12 +1528,15 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     on it. The child stores its origin (`work.origin`: a mitigation of the parent): its own triage **keeps the emergency** and
     **its kind (`act`)** whatever the record says and routes by clarity alone, so it never makes a mitigation of its own (one
     child, not a chain). The parent does not leave `triage` for `discovery` or the spec until that mitigation is **done**
-    (mitigate first, then investigate): the hold is read from the child's stored origin, so `undepend` and a build cannot release it.
+    (mitigate first, then investigate): the hold is read from the ids stored on the PARENT (below) and the child's stored origin, so `undepend`, `reparent` and a build cannot release it.
   - **A vague task** (`scoping-with-owner`) makes a `find-out` child "Scope: …" whose brief names the inquiry `scoping`, owned
     by the same lead; the parent waits on it. The child stores its origin (a scoping of the parent) and stays a `find-out`; the
     parent neither records a `clear` discovery nor reaches the spec until that child is **done**.
-  - **A hold is a recorded fact** (`daemon/lib/work/holds.ts`), never a dependency edge: the mitigation and scoping children by
-    their stored origin, a fanned-out discovery by the task ids stored in its outcome. A child that ended without being done
+  - **A hold is a recorded fact** (`daemon/lib/work/holds.ts`), never a dependency edge or the child's parent pointer: the
+    mitigation and scoping children by the ids the triage stored on the parent's block (`work.made`, written by the same
+    write that made them, kept only if the child's stored origin names the parent), a fanned-out discovery by the task ids stored
+    in its outcome. Moving the child elsewhere (`reparent`) changes neither. Dropping the mitigation does release the emergency
+    (declared: a dropped child never finishes), so `fy task drop` on it skips "mitigate first". A child that ended without being done
     (dropped, failed, superseded) no longer holds; a `make` child that is only built does.
   - **The record, the child and the parent's wait on it are ONE store transaction** (`write(..., { creates })`: the parent's
     row, the new task's row, the id counter and the request row commit together), after every check (the record against what the
@@ -1542,7 +1545,11 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     parent's full title is in the child's brief. The parent also gets an ordinary dependency (`until: shipped`), which a Work task
     of kind `act` or `find-out` satisfies at `done` and which holds the start of the work; the block kinds (`done-after`) arrive
     with their own piece.
-  - A task triaged once is triaged again only while it is at `triage` and nothing was made under it.
+  - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
+    made counts wherever it sits now).
+  - **One assumption text is one assumption**: a triage that raises the same text twice is refused with a sentence. A stored
+    list that holds one text twice (written before this rule) is read per text, so one blocking entry makes the text blocking
+    and such a task still moves and can still be triaged again.
 - **A stage move** is `moveTo` over a context that `phaseContextOf` derives from the stored triage record and the stored
   discovery facts, never from the caller (so the assumptions fed to it are always the full tracked list). It refuses what the
   table refuses, with the table's code in the sentence (`discovery-required`, `discovery-open`, `plans-required`, …), and these

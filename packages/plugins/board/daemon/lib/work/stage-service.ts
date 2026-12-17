@@ -146,9 +146,13 @@ export class WorkService {
           child === null || reservedId === undefined
             ? []
             : [this.ports.valid(await this.childTask(held, child, reservedId, caller))];
-        const lane = workLaneOfTask({ work: decided.value.work, assignee: held.assignee }) ?? 'new';
+        // The ids a route made are stored on the PARENT's block, the fact its holds are read from: no edit of the child's
+        // parent pointer or of an edge can release them.
+        const work: WorkBlock =
+          born.length === 0 ? decided.value.work : { ...decided.value.work, made: born.map(made => made.id) };
+        const lane = workLaneOfTask({ work, assignee: held.assignee }) ?? 'new';
         let written: Task = withEvent(
-          { ...held, work: decided.value.work, laneId: lane },
+          { ...held, work, laneId: lane },
           {
             type: 'triaged',
             kind: decided.value.work.kind,
@@ -282,12 +286,14 @@ export class WorkService {
     }
   }
 
-  /** The holds on a task, read from what was stored (`holds.ts`): its children's origin and the tasks its discovery fanned into. */
+  /** The holds on a task, read from what was stored (`holds.ts`): the tasks its triage made (ids on its block) and the tasks its discovery fanned into. */
   private async holdsOn(task: Task): Promise<Holds> {
     if (task.work === undefined) return holdsOf(task, [], [], [], () => false);
     const outcome = task.work.discovery?.outcome;
     const fannedOut = outcome?.outcome === 'fanned-out' ? outcome.children : [];
-    const children = await this.ports.store.childrenOf([task.id]);
+    // The tasks triage made for this one, by the ids stored on this block: where they sit in the tree does not matter.
+    const made = task.work.made ?? [];
+    const children = made.length === 0 ? [] : await this.ports.store.many(made);
     const fanned = fannedOut.length === 0 ? [] : await this.ports.store.many(fannedOut);
     // A task with no Work block is finished where the board's ordinary rule says: the lane it sits in is a closed one.
     const old = [...children, ...fanned].filter(each => each.work === undefined);
@@ -346,10 +352,13 @@ export class WorkService {
     const laneSet = task.work === undefined ? await this.ports.lanes.laneSet(task.projectId) : null;
     const category =
       laneSet === null ? undefined : taskCategory(task, new Map<BoardProjectId, LaneSet>([[task.projectId, laneSet]]));
-    return {
-      closedLane: category === 'closed',
-      hasChildren: (await this.ports.store.childrenOf([task.id])).some(child => child.dropped === null),
-    };
+    // Live work under the task, or live work its triage made wherever it sits now (a reparent does not free the route).
+    const made = task.work?.made ?? [];
+    const kept = [
+      ...(await this.ports.store.childrenOf([task.id])),
+      ...(made.length === 0 ? [] : await this.ports.store.many(made)),
+    ];
+    return { closedLane: category === 'closed', hasChildren: kept.some(child => child.dropped === null) };
   }
 
   /**

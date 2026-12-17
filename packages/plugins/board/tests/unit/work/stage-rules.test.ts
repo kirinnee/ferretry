@@ -481,6 +481,57 @@ describe('stagedWork: the moves go through part A', () => {
     should(agreed.ok).equal(true);
   });
 
+  it('should refuse a triage that raises one assumption text twice, with a sentence (O2)', () => {
+    // Arrange
+    const twice = partly({
+      assumptions: [
+        { text: 'the queue is the cause', blocking: true },
+        { text: 'the queue is the cause', blocking: false },
+      ],
+    });
+
+    // Act
+    const refused = triagedWork(boardTask(), twice, FREE);
+
+    // Assert
+    should(!refused.ok && refused.error.message).containEql('"the queue is the cause" is raised twice');
+  });
+
+  it('should read the tracked list per TEXT, so a stored list holding one text twice still moves and one blocking entry blocks (O2)', () => {
+    // Arrange: stored before a text had to be unique: the same text raised blocking and not blocking
+    const raised = partly({
+      assumptions: [
+        { text: 'the queue is the cause', blocking: true },
+        { text: 'the queue is the cause', blocking: false },
+      ],
+    });
+    const twin = (first: boolean, second: boolean): Task =>
+      boardTask({
+        work: {
+          kind: 'make',
+          stage: 'triage',
+          triage: raised,
+          discovery: {
+            outcome: null,
+            assumptions: [
+              { text: 'the queue is the cause', blocking: first, status: 'open' },
+              { text: 'the queue is the cause', blocking: second, status: 'open' },
+            ],
+          },
+        },
+      });
+
+    // Act
+    const moves = staged(twin(true, false), 'discovery');
+    const reversed = staged(twin(false, true), 'discovery');
+    const hidden = staged(twin(false, false), 'discovery');
+
+    // Assert
+    should(moves.ok && moves.value.to).equal('discovery');
+    should(reversed.ok).equal(true);
+    should(!hidden.ok && hidden.error.message).containEql('tracks "the queue is the cause" as not blocking');
+  });
+
   it('should refuse to start the work, or leave it, while a dependency is open, with the one rule for every stage move', () => {
     // Arrange
     const spec = triaged(triage(), 'spec');

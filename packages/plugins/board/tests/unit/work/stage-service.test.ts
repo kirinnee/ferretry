@@ -665,6 +665,158 @@ describe('WorkService: a task made to mitigate an emergency', () => {
   });
 });
 
+describe('WorkService: the holds are read from the ids stored on the parent (O1)', () => {
+  /** What a reparent does to the child: it is no longer under its parent, and nothing else changes. */
+  const reparented = (world: ReturnType<typeof workWorld>, id: TaskId) =>
+    world.store.cards.set(id, { ...stored(world, id), parent: null });
+
+  it('should store the made ids on the parent block, and nothing when triage made nothing', async () => {
+    // Arrange
+    const world = workWorld([boardTask({ id: 'F1' }), boardTask({ id: 'F5' })]);
+
+    // Act
+    await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
+    await world.work.triage('F5' as TaskId, { triage: triage() }, LEAD);
+
+    // Assert
+    should(stored(world, F1).work?.made).deepEqual(['F6']);
+    should(stored(world, 'F5' as TaskId).work?.made).equal(undefined);
+  });
+
+  it('should keep an emergency in triage after its mitigation is reparented away (probe a)', async () => {
+    // Arrange
+    const world = workWorld([boardTask({ id: 'F1' }), boardTask({ id: 'F5' })]);
+    const clear = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
+    const open = await world.work.triage('F5' as TaskId, { triage: { ...partly, emergency: true } }, LEAD);
+    reparented(world, clear.made[0]?.id as TaskId);
+    reparented(world, open.made[0]?.id as TaskId);
+
+    // Act
+    const spec = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
+    const discovery = await refusal(world.work.move('F5' as TaskId, { stage: 'discovery' }, LEAD));
+
+    // Assert
+    should(spec.code).equal('blocked-by');
+    should(spec.message).containEql('until its mitigation');
+    should(discovery.code).equal('blocked-by');
+  });
+
+  it('should keep a vague task out of spec and discovery-clear after its scoping is reparented away (probe b)', async () => {
+    // Arrange
+    const world = workWorld([boardTask()]);
+    const made = await world.work.triage(F1, { triage: vague }, LEAD);
+    const scoping = made.made[0]?.id as TaskId;
+    reparented(world, scoping);
+    await world.work.move(F1, { stage: 'discovery' }, LEAD);
+
+    // Act
+    const cleared = await refusal(
+      world.work.move(
+        F1,
+        {
+          stage: 'discovery',
+          discovery: { settle: ['the goal is not stated'], add: [], outcome: { outcome: 'clear' } },
+        },
+        LEAD,
+      ),
+    );
+    // a discovery recorded clear before (the scoping was open then) is still held out of spec
+    world.store.cards.set(F1, {
+      ...stored(world, F1),
+      work: {
+        ...(stored(world, F1).work as WorkBlock),
+        discovery: {
+          outcome: { outcome: 'clear' },
+          assumptions: [{ text: 'the goal is not stated', blocking: true, status: 'settled' }],
+        },
+      },
+    });
+    const spec = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
+
+    // Assert
+    should(cleared.code).equal('blocked-by');
+    should(cleared.message).containEql('its scoping');
+    should(spec.code).equal('blocked-by');
+    should(spec.message).containEql('reach spec until its scoping');
+  });
+
+  it('should release the hold only when the reparented child is done, and still not triage the parent again while it lives', async () => {
+    // Arrange
+    const world = workWorld([boardTask()]);
+    const made = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
+    const mitigation = made.made[0]?.id as TaskId;
+    reparented(world, mitigation);
+
+    // Act
+    const again = await refusal(world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD));
+    world.store.cards.set(mitigation, {
+      ...stored(world, mitigation),
+      work: { ...(stored(world, mitigation).work as WorkBlock), stage: 'done' },
+    });
+    const moved = await world.work.move(F1, { stage: 'spec' }, LEAD);
+
+    // Assert
+    should(again.message).containEql('work was made under it');
+    should(moved.card.work?.stage).equal('spec');
+  });
+
+  it('should not treat a task as made for another: only a stored id whose origin names the parent holds it', async () => {
+    // Arrange: F1 lists F9, but F9 was made for F3
+    const world = workWorld([
+      workTask({ kind: 'make', stage: 'triage', triage: triage({ emergency: true }), made: ['F9'] }, { id: 'F1' }),
+      workTask({ kind: 'act', stage: 'triage', origin: { kind: 'mitigation', of: 'F3' } }, { id: 'F9' }),
+    ]);
+
+    // Act
+    const moved = await world.work.move(F1, { stage: 'spec' }, LEAD);
+
+    // Assert
+    should(moved.card.work?.stage).equal('spec');
+  });
+
+  it('should let a stored task holding one assumption text twice move and be triaged again, never frozen (O2)', async () => {
+    // Arrange: stored before a text had to be unique
+    const twice = [
+      { text: 'the queue is the cause', blocking: true },
+      { text: 'the queue is the cause', blocking: false },
+    ];
+    const world = workWorld([
+      workTask({
+        kind: 'make',
+        stage: 'triage',
+        triage: { ...partly, assumptions: twice },
+        discovery: { outcome: null, assumptions: twice.map(each => ({ ...each, status: 'open' as const })) },
+      }),
+    ]);
+
+    // Act
+    const refused = await refusal(world.work.triage(F1, { triage: { ...partly, assumptions: twice } }, LEAD));
+    const moved = await world.work.move(F1, { stage: 'discovery' }, LEAD);
+    const again = await world.work.triage(F1, { triage: partly }, LEAD).catch((error: unknown) => error);
+
+    // Assert
+    should(refused.message).containEql('is raised twice');
+    should(moved.card.work?.stage).equal('discovery');
+    should(again instanceof BoardError && again.message).containEql('is at discovery');
+  });
+
+  it('should let a stored duplicate-text task at triage be triaged again with the text once', async () => {
+    // Arrange
+    const twice = [
+      { text: 'the queue is the cause', blocking: true },
+      { text: 'the queue is the cause', blocking: false },
+    ];
+    const world = workWorld([workTask({ kind: 'make', stage: 'triage', triage: { ...partly, assumptions: twice } })]);
+
+    // Act
+    const answer = await world.work.triage(F1, { triage: partly }, LEAD);
+
+    // Assert
+    should(answer.route).equal('discovery');
+    should(stored(world, F1).work?.discovery?.assumptions.length).equal(1);
+  });
+});
+
 describe('WorkService: a replayed request answers the first one', () => {
   it('should answer a triage replay with ITS OWN route and children, not the newest triage’s', async () => {
     // Arrange

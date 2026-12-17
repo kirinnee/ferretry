@@ -4,8 +4,8 @@
  * built, not once it is done). The three holds a triage or a discovery makes are read from what was STORED when they were
  * made, so none of them can be released by editing the edges:
  *
- * - **mitigation**: a child whose `work.origin` is `mitigation of <this task>`. The task leaves triage only when it is done.
- * - **scoping**: a child whose `work.origin` is `scoping of <this task>`. The task reaches spec only when it is done.
+ * - **mitigation**: a task its triage made (the ids are stored on the PARENT's block) whose `work.origin` is `mitigation of <this task>`. The task leaves triage only when it is done.
+ * - **scoping**: a task its triage made whose `work.origin` is `scoping of <this task>`. The task reaches spec only when it is done.
  * - **fan-out**: the task ids stored in the discovery's `fanned-out` outcome. Discovery ends (clear or inconclusive) only
  *   when every one of them is done.
  *
@@ -34,8 +34,8 @@ export const childFinished = (child: Task, closedByLane: boolean): boolean =>
   (child.work === undefined ? closedByLane : child.work.stage === 'done');
 
 /**
- * The holds on `task`, from its children (those whose recorded origin names it) and from the tasks its discovery fanned out
- * into. `closed` says, for a child with no Work block, whether its lane is a closed one.
+ * The holds on `task`, from the tasks its triage made (their ids are stored on its own block and read whatever their parent
+ * now is; only those whose recorded origin names it hold it) and from the tasks its discovery fanned out into. `closed` says, for a child with no Work block, whether its lane is a closed one.
  */
 export const holdsOf = (
   task: Pick<Task, 'id'>,

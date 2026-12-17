@@ -127,6 +127,13 @@ export const WorkBlockSchema = z
      * reaches spec only when its scoping child is done, whatever dependency edges say.
      */
     origin: WorkOriginSchema.optional(),
+    /**
+     * The tasks this task's triage route made for it (its mitigation or its scoping find-out), stored on the PARENT by the
+     * same write that made them. The holds on the parent are read from THESE ids (a child whose `origin.of` names the parent),
+     * never from the child's `parent` pointer or an edge: reparenting or un-depending a child cannot release its parent.
+     * Absent when triage made nothing; written afresh by each triage.
+     */
+    made: z.array(WorkCardIdSchema).max(4).optional(),
     deadline: BoardInstantSchema.optional(),
     /**
      * The agenda item this task belongs to. Stored on a TOP-LEVEL task only: a child reads its top task's (`effectiveTopic`),

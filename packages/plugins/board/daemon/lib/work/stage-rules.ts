@@ -63,7 +63,8 @@ export interface TriageFacts {
 const ORIGIN_KIND: Readonly<Record<WorkOrigin['kind'], WorkKind>> = { mitigation: 'act', scoping: 'find-out' };
 
 /** The facts a new triage replaces; everything else on the block (priority, deadline, topic, spec) is kept. */
-const withoutTriageFacts = ({ resumeTo: _r, emergency: _e, discovery: _d, proof: _p, ...rest }: WorkBlock) => rest;
+const withoutTriageFacts = ({ resumeTo: _r, emergency: _e, discovery: _d, proof: _p, made: _m, ...rest }: WorkBlock) =>
+  rest;
 
 /**
  * The block a triage record gives a task. A task with no `work` block is a legacy task: triage is what gives it one (kind,
@@ -91,6 +92,13 @@ export const triagedWork = (
   if (task.work?.triage !== undefined && facts.hasChildren)
     return refuse(
       `&${task.id} was triaged and work was made under it, so it is not triaged again: change the plan with the lead of that work`,
+    );
+  // One text is one assumption: discovery settles an assumption by its text, so two with the same text would be one settlement
+  // reading two entries (and one could say it blocks while the other says it does not).
+  const repeated = record.assumptions.find((a, at) => record.assumptions.findIndex(b => b.text === a.text) !== at);
+  if (repeated !== undefined)
+    return refuse(
+      `the assumption "${repeated.text}" is raised twice: an assumption is one text, so raise it once (blocking when either says it blocks)`,
     );
   const tracked = trackAssumptions(record.assumptions);
   if (!tracked.ok) return refuse(tracked.error.reason);
@@ -184,7 +192,14 @@ const trackedDiscovery = (
     const started = trackAssumptions(triage.assumptions);
     return started.ok ? boardOk({ outcome: null, assumptions: [...started.value] }) : refuse(started.error.reason);
   }
-  const have = new Map(work.discovery.assumptions.map(assumption => [assumption.text, assumption]));
+  // Per TEXT, not per entry: a stored list may hold one text twice (a triage written before a text had to be unique), and one
+  // blocking entry makes the text blocking, so such a task still moves and can still be triaged again.
+  const have = new Map<string, boolean>();
+  for (const assumption of work.discovery.assumptions)
+    have.set(assumption.text, (have.get(assumption.text) ?? false) || assumption.blocking);
+  const blocks = new Map<string, boolean>();
+  for (const assumption of triage.assumptions)
+    blocks.set(assumption.text, (blocks.get(assumption.text) ?? false) || assumption.blocking);
   const lost = triage.assumptions.find(assumption => !have.has(assumption.text));
   if (lost !== undefined)
     return refuse(
@@ -192,11 +207,11 @@ const trackedDiscovery = (
     );
   // The tracked list is the one discovery settles: an entry that says another thing than triage about whether it BLOCKS
   // would let a blocking unknown be cleared without a settlement.
-  const disagrees = triage.assumptions.find(assumption => have.get(assumption.text)?.blocking !== assumption.blocking);
+  const disagrees = [...blocks].find(([text, blocking]) => have.get(text) !== blocking);
   return disagrees === undefined
     ? boardOk(work.discovery)
     : refuse(
-        `&${task.id} tracks "${disagrees.text}" as ${disagrees.blocking ? 'not blocking' : 'blocking'} but triage raised it as ${disagrees.blocking ? 'blocking' : 'not blocking'}, so it is not moved; ask the owner to repair the task`,
+        `&${task.id} tracks "${disagrees[0]}" as ${disagrees[1] ? 'not blocking' : 'blocking'} but triage raised it as ${disagrees[1] ? 'blocking' : 'not blocking'}, so it is not moved; ask the owner to repair the task`,
       );
 };
 

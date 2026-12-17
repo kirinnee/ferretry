@@ -113,6 +113,95 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
     expect((await store.get(child as never))?.work?.emergency).toBe(true);
   });
 
+  test('reparenting the mitigation to nowhere does not release the emergency: the parent is still refused (probe a)', async () => {
+    const { host, store } = await boot();
+    const made = await makeTask(host);
+    const triaged = await host.request('POST', `/v1/board/tasks/${made.id}/triage`, {
+      body: { triage: { ...CLEAR, emergency: true } },
+      ...owner,
+    });
+    const child = triaged.json<Answer>().made[0]?.id ?? '';
+    expect((await store.get(made.id as never))?.work?.made).toEqual([child]);
+
+    const moved = await host.request('POST', `/v1/board/tasks/${child}`, {
+      body: { action: 'reparent', parent: null },
+      ...owner,
+    });
+    expect(moved.status).toBe(200);
+    expect((await store.get(child as never))?.parent).toBeNull();
+
+    const blocked = await host.request('POST', `/v1/board/tasks/${made.id}/stage`, {
+      body: { stage: 'spec' },
+      ...owner,
+    });
+    expect(blocked.status).toBe(409);
+    expect(blocked.json<{ code: string }>().code).toBe('blocked-by');
+    expect(blocked.json<{ error: string }>().error).toContain('mitigation');
+  });
+
+  test('reparenting the scoping find-out does not let a vague task clear its discovery or reach spec (probe b)', async () => {
+    const { host } = await boot();
+    const made = await makeTask(host);
+    const vague = {
+      ...CLEAR,
+      clarity: {
+        answers: { ...CLEAR.clarity.answers, doneCheckable: false, noBlockingUnknowns: false },
+        goalUnclear: true,
+      },
+      assumptions: [{ text: 'the goal is not stated', blocking: true }],
+      discovery: ['scoping'],
+    };
+    const triaged = await host.request('POST', `/v1/board/tasks/${made.id}/triage`, {
+      body: { triage: vague },
+      ...owner,
+    });
+    const child = triaged.json<Answer>().made[0]?.id ?? '';
+    const stage = (body: unknown) =>
+      host.request('POST', `/v1/board/tasks/${made.id}/stage`, { body: body as never, ...owner });
+
+    const moved = await host.request('POST', `/v1/board/tasks/${child}`, {
+      body: { action: 'reparent', parent: null },
+      ...owner,
+    });
+    expect(moved.status).toBe(200);
+    expect((await stage({ stage: 'discovery' })).status).toBe(200);
+
+    const cleared = await stage({
+      stage: 'discovery',
+      discovery: { outcome: { outcome: 'clear' }, settle: ['the goal is not stated'] },
+    });
+    expect(cleared.status).toBe(409);
+    expect(cleared.json<{ error: string }>().error).toContain('its scoping');
+    expect((await stage({ stage: 'spec' })).status).not.toBe(200);
+  });
+
+  test('a triage that raises one assumption text twice is refused with a sentence and makes nothing', async () => {
+    const { host, store } = await boot();
+    const made = await makeTask(host);
+    const twice = {
+      ...CLEAR,
+      emergency: true,
+      clarity: {
+        answers: { ...CLEAR.clarity.answers, approachKnown: false, noBlockingUnknowns: false },
+        goalUnclear: false,
+      },
+      discovery: ['investigation'],
+      assumptions: [
+        { text: 'the queue is the cause', blocking: true },
+        { text: 'the queue is the cause', blocking: false },
+      ],
+    };
+
+    const refused = await host.request('POST', `/v1/board/tasks/${made.id}/triage`, {
+      body: { triage: twice },
+      ...owner,
+    });
+
+    expect(refused.status).toBe(400);
+    expect(refused.json<{ error: string }>().error).toContain('"the queue is the cause" is raised twice');
+    expect((await store.childrenOf([made.id as never])).length).toBe(0);
+  });
+
   test('refusals are answered with their code: a bad body, a missing task, a stage the table refuses, failed', async () => {
     const { host } = await boot();
     const made = await makeTask(host);
