@@ -6,6 +6,7 @@ import {
 import type { SessionLiveActivity } from '../../protocol/session-live.ts';
 import type { SocketDownstream, SocketFrame, SocketHandler } from '@ferretry/kernel/contract';
 import { sameLiveReading } from '../live/policy.ts';
+import { type DraftMemory, type DraftReading, planDraftFrames } from './draft-frames.ts';
 import { journalEventToFyEvent, type StoredSessionEvent } from '../peers/reads.ts';
 
 /**
@@ -34,6 +35,11 @@ export const EVENT_STREAM_MAX_BUFFER_BYTES = 1_024 * 1_024;
  * capture per half second. A sample that says nothing new sends nothing.
  */
 export const LIVE_SAMPLE_MS = 500;
+/**
+ * How often a `?draft=1` stream asks for the reply being written: about every 150 ms, so a draft grows on screen about as
+ * fast as a pane repaints. One ask at a time per socket: the next is scheduled when the last settles.
+ */
+export const DRAFT_SAMPLE_MS = 150;
 
 const FLEET_EVENT_STREAM_CLOSES = {
   clientFrame: { code: 1008, reason: 'event stream is server-only' },
@@ -55,6 +61,8 @@ export type FleetEventStreamScope =
       readonly live?: boolean;
       /** `?transcript=1`: send a `transcript` frame each time the session's transcript file changes. */
       readonly transcript?: boolean;
+      /** `?draft=1`: send `draft` frames while the harness writes a reply its transcript does not hold yet. */
+      readonly draft?: boolean;
     }
   | {
       readonly kind: 'fleet';
@@ -92,6 +100,22 @@ export interface FleetEventSource {
  */
 export interface LiveActivitySource {
   sample(sessionId: string, signal: AbortSignal): Promise<SessionLiveActivity | undefined>;
+}
+
+/**
+ * The reply a session's harness is writing right now (`docs/reply-streaming.md`), asked on demand. `undefined`: none now.
+ * A throw is read as "none this time", because a draft is a courtesy and never a reason to end a feed.
+ */
+export interface DraftSource {
+  /** Whether anything provides drafts right now (the Live replies plugin is on). When not, no sampler starts. */
+  available(): boolean;
+  draft(sessionId: string, signal: AbortSignal): Promise<DraftAnswer>;
+}
+
+/** One answer of a {@link DraftSource}: when it was read, and the draft then (`undefined`: none). */
+export interface DraftAnswer {
+  readonly at: string;
+  readonly draft: DraftReading | undefined;
 }
 
 /**
@@ -171,6 +195,8 @@ class FleetEventSocketHandler implements SocketHandler {
   private idle: EventStreamTimer | undefined;
   private live: EventStreamTimer | undefined;
   private lastLive: SessionLiveActivity | undefined;
+  private draft: EventStreamTimer | undefined;
+  private draftMemory: DraftMemory | undefined;
   private transcriptWatch: TranscriptChangeWatch | undefined;
   private replaying = true;
   private closed = false;
@@ -182,6 +208,7 @@ class FleetEventSocketHandler implements SocketHandler {
     private readonly downstream: SocketDownstream,
     private readonly liveSource?: LiveActivitySource,
     private readonly transcriptSource?: TranscriptChangeSource,
+    private readonly draftSource?: DraftSource,
   ) {
     if (scope.kind === 'session') {
       this.cursors.set(scope.sessionId, scope.after);
@@ -212,6 +239,7 @@ class FleetEventSocketHandler implements SocketHandler {
       this.armIdle();
       this.armLive(0);
       this.watchTranscript();
+      this.armDraft(0);
     } catch {
       if (!this.closed && !this.abort.signal.aborted) this.fail(FLEET_EVENT_STREAM_CLOSES.evidence);
     }
@@ -489,6 +517,45 @@ class FleetEventSocketHandler implements SocketHandler {
     }
   }
 
+  /**
+   * Ask for the reply being written, send what changed, and come back in {@link DRAFT_SAMPLE_MS}.
+   *
+   * Like the live readout: only a per-session stream that asked (`?draft=1`), only after its replay, one ask in flight at
+   * a time. What this socket was last told is remembered, so a piece carries only what is new ({@link planDraftFrames}).
+   * An ask that throws or finds nothing this tick sends nothing and never ends the feed.
+   */
+  private armDraft(delayMs: number): void {
+    const source = this.draftSource;
+    if (this.closed || source === undefined || this.scope.kind !== 'session' || this.scope.draft !== true) return;
+    // Nothing provides drafts (the plugin is off): no timer, no ask, no frame.
+    if (!source.available()) return;
+    const sessionId = this.scope.sessionId;
+    this.draft = this.scheduler.after(delayMs, () => {
+      this.draft = undefined;
+      void this.sampleDraft(source, sessionId);
+    });
+  }
+
+  private async sampleDraft(source: DraftSource, sessionId: string): Promise<void> {
+    const failed = Symbol('failed');
+    const answer = await source.draft(sessionId, this.abort.signal).catch(() => failed);
+    if (this.closed) return;
+    if (answer !== failed) {
+      const { at, draft } = answer as DraftAnswer;
+      const plan = planDraftFrames(this.draftMemory, draft, sessionId, at);
+      try {
+        for (const draft of plan.frames) {
+          if (!this.send({ kind: 'draft', draft })) return;
+          this.armIdle();
+        }
+        this.draftMemory = plan.memory;
+      } catch {
+        // a frame the schema refuses is dropped and not remembered: the next tick plans again
+      }
+    }
+    this.armDraft(DRAFT_SAMPLE_MS);
+  }
+
   private fail(close: { readonly code: number; readonly reason: string }): void {
     if (this.closed) return;
     this.close();
@@ -507,6 +574,8 @@ class FleetEventSocketHandler implements SocketHandler {
     this.idle = undefined;
     this.live?.cancel();
     this.live = undefined;
+    this.draft?.cancel();
+    this.draft = undefined;
     this.transcriptWatch?.close();
     this.transcriptWatch = undefined;
     this.unsubscribe?.();
@@ -524,6 +593,8 @@ export class FleetEventStreamService {
     private readonly liveSource?: LiveActivitySource,
     /** The transcript signal behind `?transcript=1`. Absent, such a stream carries no `transcript` frames. */
     private readonly transcriptSource?: TranscriptChangeSource,
+    /** The reply being written, behind `?draft=1`. Absent, such a stream carries no `draft` frames. */
+    private readonly draftSource?: DraftSource,
   ) {}
 
   handler(scope: FleetEventStreamScope, downstream: SocketDownstream): SocketHandler {
@@ -534,6 +605,7 @@ export class FleetEventStreamService {
       downstream,
       this.liveSource,
       this.transcriptSource,
+      this.draftSource,
     );
   }
 }

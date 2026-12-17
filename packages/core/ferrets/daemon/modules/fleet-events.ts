@@ -13,12 +13,17 @@ import {
   type EventStreamScheduler,
   type FleetEventBacklog,
   type FleetEventSource,
+  type DraftSource,
   type FleetEventStreamScope,
   type LiveActivitySource,
   type TranscriptChangeSource,
 } from '../lib/session/events/service.ts';
 import { type FleetBacklogPasses, SharedFleetBacklog } from '../lib/session/events/shared-backlog.ts';
-import { SESSION_LIVE_STREAM_FLAG, SESSION_TRANSCRIPT_STREAM_FLAG } from '../lib/protocol/session-live.ts';
+import {
+  SESSION_DRAFT_STREAM_FLAG,
+  SESSION_LIVE_STREAM_FLAG,
+  SESSION_TRANSCRIPT_STREAM_FLAG,
+} from '../lib/protocol/session-live.ts';
 import type { StoredSessionEvent } from '../lib/session/peers/reads.ts';
 
 /** The most of one ferret's journal a fleet backlog pass reads from its end, however large the tail asked for. */
@@ -147,7 +152,7 @@ function sole(call: CallContext, name: string): string | undefined {
 export function eventStreamScope(call: CallContext, exists: (id: string) => boolean): FleetEventStreamScope {
   for (const name of call.request.query.keys()) {
     // `ticket` is tolerated as a leftover. A `token` is not: no credential is read from a URL.
-    if (!['after', 'from', 'sessionId', 'live', 'transcript', 'tail', 'ticket'].includes(name))
+    if (!['after', 'from', 'sessionId', 'live', 'transcript', 'draft', 'tail', 'ticket'].includes(name))
       throw new ApiError(400, `unknown event-stream query parameter "${name}"`, 'invalid_query');
   }
   const givenAfter = sole(call, 'after');
@@ -170,6 +175,9 @@ export function eventStreamScope(call: CallContext, exists: (id: string) => bool
   const rawTranscript = sole(call, 'transcript');
   if (rawTranscript !== undefined && rawTranscript !== SESSION_TRANSCRIPT_STREAM_FLAG)
     throw new ApiError(400, `transcript must be "${SESSION_TRANSCRIPT_STREAM_FLAG}" when given`, 'invalid_query');
+  const rawDraft = sole(call, 'draft');
+  if (rawDraft !== undefined && rawDraft !== SESSION_DRAFT_STREAM_FLAG)
+    throw new ApiError(400, `draft must be "${SESSION_DRAFT_STREAM_FLAG}" when given`, 'invalid_query');
   const rawTail = sole(call, 'tail');
   const sessionId = sole(call, 'sessionId');
   if (sessionId === undefined) {
@@ -189,6 +197,8 @@ export function eventStreamScope(call: CallContext, exists: (id: string) => bool
       throw new ApiError(400, 'a live readout follows one session; add sessionId', 'live_needs_session');
     if (rawTranscript !== undefined)
       throw new ApiError(400, 'a transcript signal follows one session; add sessionId', 'transcript_needs_session');
+    if (rawDraft !== undefined)
+      throw new ApiError(400, 'a reply draft follows one session; add sessionId', 'draft_needs_session');
     if (rawTail === undefined) return { kind: 'fleet' };
     const tail = Number(rawTail);
     if (!/^[0-9]+$/u.test(rawTail) || tail > FLEET_EVENT_BACKLOG_LIMIT)
@@ -207,16 +217,19 @@ export function eventStreamScope(call: CallContext, exists: (id: string) => bool
     ...(rawFrom === undefined ? {} : { from: FROM_NOW }),
     ...(rawLive === undefined ? {} : { live: true }),
     ...(rawTranscript === undefined ? {} : { transcript: true }),
+    ...(rawDraft === undefined ? {} : { draft: true }),
   };
 }
 
-/** What a stream can carry beyond the journal: the `?live=1` readout and the `?transcript=1` signal. Absent, those frames never appear. */
+/** What a stream can carry beyond the journal: the `?live=1` readout, the `?transcript=1` signal and the `?draft=1` reply draft. Absent, those frames never appear. */
 export interface FleetEventExtras {
   readonly live?: LiveActivitySource;
   readonly transcript?: TranscriptChangeSource;
+  /** The reply being written, behind `?draft=1` (`docs/reply-streaming.md`). Absent, such a stream carries no `draft` frames. */
+  readonly draft?: DraftSource;
   /**
-   * G161: whether THIS caller may follow the live readout or the transcript signal of one ferret. Throws the refusal (a
-   * 403) before any frame; asked only for a stream that asked for `live` or `transcript`, so the journal stream is as it was.
+   * G161: whether THIS caller may follow the live readout, the transcript signal or the reply draft of one ferret. Throws the refusal (a
+   * 403) before any frame; asked only for a stream that asked for `live`, `transcript` or `draft`, so the journal stream is as it was.
    */
   readonly mayFollow?: (call: CallContext, sessionId: string) => void;
 }
@@ -228,10 +241,10 @@ export function fleetEventsAccept(
   exists: (id: string) => boolean,
   extras: FleetEventExtras = {},
 ): SocketAccept {
-  const service = new FleetEventStreamService(source, scheduler, extras.live, extras.transcript);
+  const service = new FleetEventStreamService(source, scheduler, extras.live, extras.transcript, extras.draft);
   return async call => {
     const scope = eventStreamScope(call, exists);
-    if (scope.kind === 'session' && (scope.live === true || scope.transcript === true))
+    if (scope.kind === 'session' && (scope.live === true || scope.transcript === true || scope.draft === true))
       extras.mayFollow?.(call, scope.sessionId);
     return async downstream => service.handler(scope, downstream);
   };

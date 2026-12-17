@@ -86,9 +86,42 @@ again. The unclosed answer is said once at turn end, as before (`docs/voice/repl
 The machine-side tail speaker (`startTailSpeak`) is still not connected: it needs a tail host that does not exist yet.
 While the chat is open, the phone path above speaks the draft.
 
+## The switch
+
+Live replies is a plugin: **`streaming`, shown as "Live replies", on by default** (a plugin is on unless
+`config/plugins.yaml` says off). It owns the policy over a draft: masking before cutting, the cap and one shared ask per
+ferret. Ferrets owns the rest: the `?draft=1` flag, the sampler, the per-socket diff and the read of the harness.
+
+- **Where to switch it.** `fy plugin off streaming` / `fy plugin on streaming`, or the line `streaming: off` under
+  `plugins:` in `config/plugins.yaml` (person-only; turning it on again is held for the owner, like any plugin). The daemon
+  picks its plugins at boot, so the change takes a restart (`fy plugin` does it). Settings has no plugin list yet, so
+  there is no toggle in the app today.
+- **Off is today's behaviour exactly.** Ferrets offers the hook `ferrets.reply-drafts` and the plugin fills it; with no
+  provider a `?draft=1` stream starts no sampler and sends no `draft` frame, and no harness's `replyDraft` is ever
+  called, so no pane is captured for a draft. A reply appears when the transcript has it.
+- **Voice follows the switch.** Voice speaks a draft's closed lines early only because the draft row exists; with no
+  draft row the voice reader sees only the transcript's message, as before.
+
+## Mask before you cut
+
+The plugin masks the whole draft with the daemon's redaction, then holds back the trailing characters that could be the
+start of a secret value (`RedactionScope.heldBack`, the Vault's: the last 11 characters, and more when the matcher's
+anchor sees a longer prefix of a value). A prefix shorter than 12 characters cannot be recognised without a hash of it, so
+a draft never shows its last 11 characters until more text arrives; the final message carries them, masked. A redaction
+that cannot say what to hold back sends no draft.
+
+## One ask per ferret
+
+The plugin shares one harness ask per ferret across every reader (within 150 ms). That ask runs under its **own** abort signal,
+handed to `Harness.replyDraft` through `read(signal)`: it is aborted when it is given up (still unanswered after 5 s, so a
+hung pane capture never stacks a second ask behind it) and when no reader still waits on it. One reader's socket closing only
+ends that reader's wait. A ferret nobody has asked about for 60 s is forgotten, so the table follows the ferrets being read.
+
 ## Status
 
-Built: the wire contract and the `Harness.replyDraft` member, the ACP drafts (`AcpApi.draft`, served by the Ferretry
-harness and dsh), and the pane drafts for Claude Code and Codex (the runner's `replyPane` capture, one pure parser per
-harness, `replyDraft` in both harnesses). In flight under &F10067: the daemon's `draft` frames, the Copilot source, the
-chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
+Built: the wire contract, the `Harness.replyDraft` member, the daemon's `draft` frames (`?draft=1`, sampled every 150 ms
+while a turn works, diffed per socket, split into frames of at most 8 000 characters, `end` once per id), the Live
+replies plugin with its switch, the ACP drafts (`AcpApi.draft`, served by the Ferretry harness and dsh), and the pane
+drafts for Claude Code and Codex (the runner's `replyPane` capture, one pure parser per harness, `replyDraft` in both
+harnesses). In flight under &F10067: the Copilot source, the chat's draft row and Voice's `speechId`. Each piece
+corrects this line when it lands.

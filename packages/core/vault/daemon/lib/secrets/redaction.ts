@@ -130,6 +130,14 @@ export interface Scrub {
     additional?: readonly MaskValue[],
     minimumValueLength?: number,
   ): Promise<readonly TextRange[]>;
+  /**
+   * How many trailing characters of `text` could be the START of a known value that a longer text would complete: what a
+   * GROWING text (a reply draft) must keep back until more arrives. The rule is the cut output's: a prefix of 12 or more
+   * characters is found by the matcher's anchor (and a plain value's exact prefix), and a shorter one cannot be known
+   * without a hash of a short prefix, so the last 11 characters are always held. Never less than min(11, length). Synchronous,
+   * so at most 64 KiB (it throws above that, as {@link text} does).
+   */
+  heldBack(text: string, additional?: readonly MaskValue[]): number;
   /** A keyed digest of every value this scrub masks, for keeping a verdict while the set is unchanged. Never a value. */
   fingerprint(additional?: readonly MaskValue[]): string;
 }
@@ -279,6 +287,12 @@ export function scrubValues(opened: () => OpenedMasks): Scrub {
       return redactOutput(text, found, cut);
     },
     textAsync: async (text, cut = false, additional) => await redactOutputAsync(text, masks(additional), cut),
+    heldBack: (text, additional) => {
+      const found = masks(additional);
+      if (text.length > SYNC_MASK_LIMIT)
+        throw new Error(`${text.length} characters are too large for the synchronous heldBack`);
+      return heldBackOf(text, found);
+    },
     data: (value, additional) => data(value, masks(additional)),
     dataAsync: async (value, additional) => await dataAsync(value, masks(additional), pacer()),
     cover: (text, additional, minimumValueLength) =>
@@ -424,6 +438,25 @@ function collect(
     }
   }
   return found.sort((a, b) => a.start - b.start || b.end - a.end);
+}
+
+/**
+ * Where a cut output would be masked from, as a count of trailing characters: the SAME rule {@link collect} applies to a cut
+ * output (the longest plain-value prefix, the matcher's anchor hit, the last 11 characters before any trailing U+FFFD),
+ * answered as a length so a caller can hold those characters back from a text that is still growing.
+ */
+function heldBackOf(text: string, masks: Masks): number {
+  const ordered = masks.plain.filter(entry => entry.value !== '');
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 0xfffd) end--;
+  let start = Math.max(0, end - CUT_BLANK_CHARS);
+  const plain = cutValue(text, ordered);
+  if (plain !== undefined) start = Math.min(start, plain.start);
+  for (const matcher of masks.matchers) {
+    const tail = matcher.cut(text);
+    if (tail !== undefined) start = Math.min(start, tail.start);
+  }
+  return text.length - start;
 }
 
 /** Today's whole-value and cut-prefix rules, with their ranges collected before replacing any bytes. */
