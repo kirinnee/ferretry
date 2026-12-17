@@ -279,7 +279,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   if (isMoveRelayFixtureImport(edge)) return undefined;
   if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
   if (kiroLoginExemption(edge) || acpSeamExemption(edge)) return undefined; // Kiro's launch SIT login; the fy acp slim root's seam
-  if (mcpCodexRealExemption(edge)) return undefined; // MCP's real-Codex proof reads Codex's own launch builders
+  if (mcpCodexRealExemption(edge)) return undefined; // MCP’s real-Codex proof
   if (boardPerfExemption(edge)) return undefined; // Board's perf tests boot Asks' real daemon half, named in its own file
   // Another package.
   switch (to) {
