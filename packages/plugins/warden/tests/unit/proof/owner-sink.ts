@@ -17,9 +17,10 @@ import type { MoveProposal } from '../../../daemon/lib/move-proposal.ts';
  * request. The checker collects every path a Warden act can reach the owner by, so a scenario asserts the answer once
  * instead of listing the ports it remembers:
  *
- *  - `raise`: a card or notice written on a ferret's agenda board (the sweep's `attention.raise`);
- *  - `list`: the machine's standing notices ("these ferrets are stuck…", the orphan list), through `MachineAgendaPort`
- *    or the sweep's orphan port;
+ *  - `raise`: a card or notice written on a ferret's agenda board: the sweep's `attention.raise`, and the plain notices of
+ *    the move and revive services (`asks.ts` `notice()`, key `f.<ferret>.<ref>`, the same family);
+ *  - `list`: the machine's standing items ("these ferrets are stuck…", the orphan list, the failed-move list), through
+ *    `MachineAgendaPort` or the sweep's orphan port;
  *  - `proposal`: a move the owner is asked to approve (`WardenAutoMovePorts.propose`);
  *  - `ask`: an ask standing open in Asks, read back from the store after the act.
  *
@@ -28,9 +29,10 @@ import type { MoveProposal } from '../../../daemon/lib/move-proposal.ts';
  *
  * It wraps the ports the sweep harness already fakes (`sweep-harness.ts`); it is not a second harness. The HARNESS owns
  * the sink (`harness().sink`): its `attention.raise` and `orphans.sync` fakes record into it, so a scenario cannot
- * forget to read it. The ports a test hands the sweep in report through the sink too, and a scenario cannot hand a silent
- * one: {@link OwnerSink.autoMovePorts} and {@link OwnerSink.revivePorts} supply every owner-facing port themselves
- * (`propose`, `notifyOwner`, `failed`), and a notice list reads {@link OwnerSink.machineAgenda}.
+ * forget to read it. The harness also builds the revive and auto-move services itself, over {@link OwnerSink.revivePorts}
+ * and {@link OwnerSink.autoMovePorts} (it takes the BASE ports), and wraps `stuckInput.add` / `stuckInbox.add`, so a
+ * scenario cannot hand it a silent owner-facing port. A ready-built service or a second sink is an error the assertion
+ * names (see {@link expectOwnerHeard}).
  *
  * A sink nothing was ever read into cannot say "nothing": `none()` on one FAILS (see {@link OwnerSink.reads}), because
  * silence from a checker that was not wired in proves nothing.
@@ -77,6 +79,19 @@ const describeAll = (heard: readonly Heard[]): string =>
 export class OwnerSink {
   private readonly seen = new Map<string, Heard>();
   private consulted = 0;
+  private readonly bypassed: string[] = [];
+
+  constructor() {
+    inFlight?.sinks.add(this);
+  }
+
+  /**
+   * A ready-built owner-facing service was handed to the harness past this sink (the non-proof escape hatch of
+   * `sweep-harness.ts`): what it told the owner is not recorded here, so nothing may be asserted on this sink.
+   */
+  handedPast(what: string): void {
+    this.bypassed.push(what);
+  }
 
   /**
    * How many times a sweep ran under the sink, a port it wraps was called, or an Asks board was read into it, whether or
@@ -151,7 +166,7 @@ export class OwnerSink {
 
   /**
    * The auto-move service's owner-facing ports, all three: `propose` (a buzzing approval), `notifyOwner` (a plain
-   * notice on the ferret's board: quiet) and `failed` (the one machine item of ferrets that could not be moved: it
+   * notice on the ferret's board, filed as a `raise`: quiet) and `failed` (the one machine item of ferrets that could not be moved: it
    * buzzes unless `quiet`). The test hands everything else; it cannot hand a silent one of these.
    */
   autoMovePorts(ports: AutoMoveBasePorts): WardenAutoMovePorts {
@@ -161,7 +176,7 @@ export class OwnerSink {
       notifyOwner: async notice => {
         this.touch();
         this.record({
-          path: 'list',
+          path: 'raise',
           key: `warden-auto-move|${notice.sessionId}`,
           kind: 'warden-auto-move',
           buzz: 'quiet',
@@ -181,7 +196,7 @@ export class OwnerSink {
     };
   }
 
-  /** The auto-revive service's owner-facing port: a plain notice on the ferret's board, quiet. */
+  /** The auto-revive service's owner-facing port: a plain notice on the ferret's board (a `raise`), quiet. */
   revivePorts(ports: ReviveBasePorts): WardenRevivePorts {
     return {
       ...ports,
@@ -189,7 +204,7 @@ export class OwnerSink {
         this.touch();
         const kind = notice.kind === 'cap' ? 'warden-revive-cap' : 'warden-revive-breaker';
         this.record({
-          path: 'list',
+          path: 'raise',
           key: `${kind}|${notice.sessionId}`,
           kind,
           buzz: 'quiet',
@@ -197,6 +212,17 @@ export class OwnerSink {
         });
       },
     };
+  }
+
+  /**
+   * The stuck-input or stuck-inbox notice list took a notice (the harness reports it after the port's own `add`
+   * succeeded: the real lists throw when they cannot write, and then nobody hears). Both lists ping. It only fills a
+   * gap: a list that reported through {@link OwnerSink.machineAgenda} has said, in its own `ping`, whether it buzzes.
+   */
+  stuckNoticed(ref: 'warden:input-stuck' | 'warden:inbox-stuck', sessionId: string): void {
+    this.touch();
+    if (this.seen.has(JSON.stringify(['list', ref]))) return;
+    this.record({ path: 'list', key: ref, kind: ref, buzz: 'buzz', text: `${sessionId}: stuck` });
   }
 
   /** The sweep's `attention.raise`: one escalation on a ferret's board. A refused write reaches nobody. */
@@ -247,6 +273,10 @@ export class OwnerSink {
 
   /** Fails, naming everything the owner heard, unless it is what the scenario expected. */
   assertHeard(expectation: OwnerExpectation): void {
+    if (this.bypassed.length > 0)
+      throw new Error(
+        `the owner sink was bypassed (${this.bypassed.join(', ')}): a ready-built service tells the owner through ports the sink never sees, so a proof scenario cannot assert on it`,
+      );
     const heard = this.heard;
     const fail = (wanted: string): never => {
       throw new Error(`the owner should have heard ${wanted}, but heard ${describeAll(heard)}`);
@@ -271,21 +301,44 @@ export class OwnerSink {
   }
 }
 
+/** How many sweeps one harness ran, and how many of them an assertion has already answered for. */
+export interface SweepTally {
+  sweeps: number;
+  asserted: number;
+}
+
 /** Anything that owns a sink: the sweep harness. */
 export interface HasOwnerSink {
   readonly sink: OwnerSink;
+  /** The harness's own sweep count: each assertion needs a sweep since the last one, so a harness that never ran proves nothing. */
+  readonly tally: SweepTally;
 }
 
 /** The test in flight, when it runs inside {@link proofTest}. */
-let inFlight: { asserted: boolean } | undefined;
+let inFlight: { asserted: boolean; readonly sinks: Set<OwnerSink> } | undefined;
 
 /**
  * The scenario's last line: `expectOwnerHeard(subject, none())`. Fails, naming everything the owner heard, when it
- * differs. Inside a {@link proofTest} it also marks the test as having asked the question.
+ * differs. Inside a {@link proofTest} it also marks the test as having asked the question. It fails when the harness ran
+ * no sweep since its last assertion (a sink shared by two harnesses cannot say which one was silent), and when the test
+ * built an OwnerSink the asserted one is not (a second sink hears what this one never sees).
  */
 export const expectOwnerHeard = (subject: HasOwnerSink | OwnerSink, expectation: OwnerExpectation): void => {
   if (inFlight !== undefined) inFlight.asserted = true;
-  (subject instanceof OwnerSink ? subject : subject.sink).assertHeard(expectation);
+  const sink = subject instanceof OwnerSink ? subject : subject.sink;
+  if (!(subject instanceof OwnerSink)) {
+    if (subject.tally.sweeps <= subject.tally.asserted)
+      throw new Error(
+        'this harness ran no sweep since the last assertion, so what the owner heard says nothing about it',
+      );
+    subject.tally.asserted = subject.tally.sweeps;
+  }
+  const others = [...(inFlight?.sinks ?? [])].filter(other => other !== sink);
+  if (others.length > 0)
+    throw new Error(
+      'this test built more than one OwnerSink: share one with harness({ sink }), or what the other one heard is never asserted',
+    );
+  sink.assertHeard(expectation);
 };
 
 /**
@@ -293,7 +346,7 @@ export const expectOwnerHeard = (subject: HasOwnerSink | OwnerSink, expectation:
  * left out of a scenario by deleting or commenting out the line. Registered with the scenario's `proofScenario`.
  */
 export const runProofTest = async (name: string, body: () => Promise<void> | void): Promise<void> => {
-  const run = { asserted: false };
+  const run = { asserted: false, sinks: new Set<OwnerSink>() };
   inFlight = run;
   try {
     await body();

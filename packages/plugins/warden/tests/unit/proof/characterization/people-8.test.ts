@@ -1,9 +1,9 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type WardenFleetSession, WardenAutoMoveService, ownerHoldReason } from '../../../../daemon/lib/index.ts';
+import { type WardenFleetSession, ownerHoldReason } from '../../../../daemon/lib/index.ts';
 import { credential, facts, runtime, tool } from '../../../support/pack.ts';
 import { enabled, harness, session } from '../../sweep-harness.ts';
-import { expectOwnerHeard, none, OwnerSink, runProofTest } from '../owner-sink.ts';
+import { type AutoMoveBasePorts, expectOwnerHeard, none, runProofTest } from '../owner-sink.ts';
 
 /**
  * CHARACTERIZATION of case people-8, "You took a screen" (site-warden people.mdx), NOT a scenario. Test: "a screen in
@@ -14,7 +14,7 @@ import { expectOwnerHeard, none, OwnerSink, runProofTest } from '../owner-sink.t
  * It cannot be a scenario yet: the scene needs the daemon to KNOW the ferret handed a terminal over, and production
  * hard-codes `surfaceAsked: async () => false` (`subsystem.ts`, the declared GAP: no 5.0 port says a terminal or browser
  * was handed to the owner). This test fakes that one fact (`surfaceAsked`) to pin the library's own rule, through the
- * sink's owner-facing ports. The case stays `pending` until the interactive gate (piece 38) puts the fact on a port; its
+ * harness's own owner-facing ports. The case stays `pending` until the interactive gate (piece 38) puts the fact on a port; its
  * scenario then drives the production `ownerHold` wiring and replaces this file.
  * Copied from `owner-hold.test.ts` and `sweep-auto-move.test.ts` (the originals still run there).
  */
@@ -25,43 +25,41 @@ const limited = (): WardenFleetSession => {
 };
 
 /** The move service as the sweep runs it, with the library's owner-hold read over a terminal the ferret handed over. */
-function mover(sink: OwnerSink, moved: string[]): WardenAutoMoveService {
+function mover(moved: string[]): AutoMoveBasePorts {
   let memory: unknown;
-  return new WardenAutoMoveService(
-    sink.autoMovePorts({
-      facts: async () =>
-        facts({
-          runtimes: [runtime('claude-a'), runtime('claude-b')],
-          credentials: [credential('claude-a-login'), credential('claude-b-login')],
-          tools: [tool('claude', true)],
-        }),
-      ownerHold: async sessionId =>
-        await ownerHoldReason(
-          {
-            inputCardOpen: () => false,
-            phoneApprovalOpen: () => false,
-            planAwaitingOwner: () => false,
-            heldSecrets: () => 0,
-            surfaceAsked: async (_id, surface) => surface === 'terminal',
-            state: async () => ({ id: sessionId, status: 'rate_limited', turn: 3 }),
-          },
-          sessionId,
-        ),
-      blockingJobs: async () => [],
-      stopJobs: async () => ({ stopped: [], survivors: [] }),
-      move: async sessionId => void moved.push(sessionId),
-      resume: async () => undefined,
-      agentOf: async () => 'claude-a-wrapper',
-      ledger: {
-        read: async () => memory,
-        write: async next => {
-          memory = next;
+  return {
+    facts: async () =>
+      facts({
+        runtimes: [runtime('claude-a'), runtime('claude-b')],
+        credentials: [credential('claude-a-login'), credential('claude-b-login')],
+        tools: [tool('claude', true)],
+      }),
+    ownerHold: async sessionId =>
+      await ownerHoldReason(
+        {
+          inputCardOpen: () => false,
+          phoneApprovalOpen: () => false,
+          planAwaitingOwner: () => false,
+          heldSecrets: () => 0,
+          surfaceAsked: async (_id, surface) => surface === 'terminal',
+          state: async () => ({ id: sessionId, status: 'rate_limited', turn: 3 }),
         },
+        sessionId,
+      ),
+    blockingJobs: async () => [],
+    stopJobs: async () => ({ stopped: [], survivors: [] }),
+    move: async sessionId => void moved.push(sessionId),
+    resume: async () => undefined,
+    agentOf: async () => 'claude-a-wrapper',
+    ledger: {
+      read: async () => memory,
+      write: async next => {
+        memory = next;
       },
-      emit: async () => undefined,
-      journal: { record: () => undefined },
-    }),
-  );
+    },
+    emit: async () => undefined,
+    journal: { record: () => undefined },
+  };
 }
 
 describe('people-8 today: a screen in the owner’s hands', () => {
@@ -69,8 +67,7 @@ describe('people-8 today: a screen in the owner’s hands', () => {
     await runProofTest('people-8 today', async () => {
       // Arrange
       const moved: string[] = [];
-      const sink = new OwnerSink();
-      const subject = harness({ config: enabled(), fleet: [limited()], autoMove: mover(sink, moved), sink });
+      const subject = harness({ config: enabled(), fleet: [limited()], autoMove: mover(moved) });
 
       // Act
       await subject.service.run({ force: false });

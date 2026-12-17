@@ -9,9 +9,9 @@ import type { WardenBoardPort, WardenBoardRead } from '../../../daemon/lib/index
 import { boardOf, orphanView } from '../board-fixtures.ts';
 import { enabled, harness, no, session, triageable } from '../sweep-harness.ts';
 import type { WardenFleetSession } from '../../../daemon/lib/index.ts';
-import { WardenAutoMoveService } from '../../../daemon/lib/index.ts';
 import { credential, facts, runtime, tool } from '../../support/pack.ts';
 import {
+  type AutoMoveBasePorts,
   exactlyOneRequest,
   expectOwnerHeard,
   type Heard,
@@ -229,42 +229,40 @@ describe('what the owner-path checker sees', () => {
   });
 });
 
-/** The auto-move service over the sink's ports, with NO login to move a limited ferret to: it is held, and the owner told. */
-const moverOver = (sink: OwnerSink, options: { readonly broken?: boolean } = {}) => {
+/** The auto-move base ports, with NO login to move a limited ferret to: it is held, and the owner told. */
+const moverOver = (options: { readonly broken?: boolean } = {}): AutoMoveBasePorts => {
   let memory: unknown;
-  return new WardenAutoMoveService(
-    sink.autoMovePorts({
-      facts: async () => {
-        if (options.broken === true) throw new Error('the fleet could not be read');
-        return facts({
-          runtimes: [runtime('claude-a')],
-          credentials: [credential('claude-a-login')],
-          tools: [tool('claude', true)],
-        });
+  return {
+    facts: async () => {
+      if (options.broken === true) throw new Error('the fleet could not be read');
+      return facts({
+        runtimes: [runtime('claude-a')],
+        credentials: [credential('claude-a-login')],
+        tools: [tool('claude', true)],
+      });
+    },
+    ownerHold: async () => undefined,
+    blockingJobs: async () => [],
+    stopJobs: async () => ({ stopped: [], survivors: [] }),
+    move: async () => undefined,
+    resume: async () => undefined,
+    agentOf: async () => 'claude-a-wrapper',
+    ledger: {
+      read: async () => memory,
+      write: async next => {
+        memory = next;
       },
-      ownerHold: async () => undefined,
-      blockingJobs: async () => [],
-      stopJobs: async () => ({ stopped: [], survivors: [] }),
-      move: async () => undefined,
-      resume: async () => undefined,
-      agentOf: async () => 'claude-a-wrapper',
-      ledger: {
-        read: async () => memory,
-        write: async next => {
-          memory = next;
-        },
-      },
-      emit: async () => undefined,
-      journal: { record: () => undefined },
-    }),
-  );
+    },
+    emit: async () => undefined,
+    journal: { record: () => undefined },
+  };
 };
 
 describe('the ports the sink hands the services', () => {
   it('should hear the quiet notice of a move that was held, where a silent stub heard nothing', async () => {
     // Arrange: no login can take the ferret, so the mover holds it and tells the owner on its notice port.
     const sink = new OwnerSink();
-    const subject = harness({ config: enabled(), fleet: [limited()], autoMove: moverOver(sink), sink });
+    const subject = harness({ config: enabled(), fleet: [limited()], autoMove: moverOver(), sink });
 
     // Act
     await subject.service.run({ force: false });
@@ -279,7 +277,7 @@ describe('the ports the sink hands the services', () => {
     const subject = harness({
       config: enabled(),
       fleet: [limited()],
-      autoMove: moverOver(sink, { broken: true }),
+      autoMove: moverOver({ broken: true }),
       sink,
     });
 
@@ -338,7 +336,9 @@ describe('the owner-path assertions', () => {
 
   it('should refuse none on a sink nothing was read into, because silence from an unwired checker proves nothing', () => {
     should(() => expectOwnerHeard(new OwnerSink(), none())).throw(/never read into/);
-    should(() => expectOwnerHeard({ sink: new OwnerSink() }, none())).throw(/never read into/);
+    should(() => expectOwnerHeard({ sink: new OwnerSink(), tally: { sweeps: 1, asserted: 0 } }, none())).throw(
+      /never read into/,
+    );
   });
 
   it('should accept exactly one request of the named kind, however often it was re-worded', () => {
