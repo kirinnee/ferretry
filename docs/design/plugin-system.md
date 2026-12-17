@@ -362,7 +362,7 @@ the same `fleet.configured` audit line. A tenth capability would be a Gate chang
   says how to restart by hand. With Updates off the route is not there and the screen says the same.
 
 **The screen: Settings › General › Plugins** (`packages/core/kernel/app/plugins/`). One row per plugin this machine has: its title, one plain
-line on what it is for, and a switch. A core piece shows "Always on" and no switch. Each row says who needs it ("Needed by: …", from
+line on what it is for, and a switch. A core piece sits under "Built in", says "Required" and has no switch. Each row says who needs it ("Needed by: …", from
 `buildPluginGraph` over the app's compiled manifests); what the machine runs now is its inventory (`GET /v1/plugins`), joined to the titles the app was
 built with. A manifest carries no summary, so the purpose lines are a table by id (`app/plugins/lib/purposes.ts`).
 

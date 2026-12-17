@@ -195,7 +195,7 @@ export function PluginsSettingsView({
         ))}
       </SettingGroup>
       {core.length === 0 ? null : (
-        <SettingGroup label="Always on">
+        <SettingGroup label="Built in">
           {core.map(row => (
             <PluginRowView key={row.id} row={row} state={state} busy={false} onSwitch={onSwitch} />
           ))}
@@ -229,7 +229,7 @@ function PluginRowView({
       control={labelId =>
         row.core ? (
           <span className="text-cell font-semibold text-muted" data-plugin-always-on="">
-            Always on
+            Required
           </span>
         ) : row.on === undefined ? null : (
           <span className="flex flex-1 justify-end" data-plugin-control="">
