@@ -182,6 +182,12 @@ export interface McpNeeds {
   readonly foundations: McpFoundations;
   /** The session directory the inventory reads a ferret from, and which says where each ferret's folder is. */
   readonly sessions: Pick<SessionDirectorySubsystem, 'get' | 'list'>;
+  /**
+   * The same directory WITHOUT the transcript projection: only a launch's own agent and folder, which the transcript
+   * never changes. The token route a busy ferret's `headersHelper` calls must not wait behind a projection backlog —
+   * a helper that answers late leaves Claude with no headers, and the server reports the credential rejected.
+   */
+  readonly sessionDocuments: Pick<SessionDirectorySubsystem, 'get'>;
   /** The project catalogue: which folders are KNOWN roots a project write may use. */
   readonly catalogs: Pick<CatalogSubsystem, 'projects'>;
   /** The worktree service: a live managed worktree is a known root too. */
@@ -258,7 +264,7 @@ export const mcpModule: DaemonModule<void, McpNeeds, McpProvides> = {
     });
     // The session's own agent and folder say what it was launched with; the launch environment renews and answers.
     const token: McpTokenSubsystem = {
-      tokens: new FerretMcpTokens({ sessions: needs.sessions, tokens: needs.launchEnvironment }),
+      tokens: new FerretMcpTokens({ sessions: needs.sessionDocuments, tokens: needs.launchEnvironment }),
     };
     return {
       id: 'mcp',
