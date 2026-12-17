@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { PluginClient, PluginSocketListeners, VerbInvocation } from '@ferretry/kernel/manifest';
+import type { PluginClient, VerbInvocation } from '@ferretry/kernel/manifest';
 import cli from '../../../../cli/index.ts';
 import { FS_ROUTES } from '../../../../cli/lib/fs/gateway.ts';
 import { PIN_ROUTES } from '../../../../cli/lib/pins/gateway.ts';
@@ -13,32 +13,31 @@ import { sessionView } from '../session/session-fixtures.ts';
 
 interface Call {
   readonly route: string;
-  readonly init?: { params?: Record<string, string>; query?: Record<string, string>; body?: unknown };
+  readonly init?: { params?: Record<string, string>; query?: Record<string, string>; body?: unknown; quiet?: boolean };
 }
 
 interface World {
   readonly answers?: Readonly<Record<string, unknown>>;
-  /** The frames the journal socket plays after it opens, as the daemon's JSON text. */
-  readonly frames?: readonly unknown[];
+  /** The daemon's paged events read: its answer for the query one call carries. */
+  readonly journal?: (query: Record<string, string>) => unknown;
   readonly env?: Readonly<Record<string, string>>;
   /** The session id the daemon resolves a typed reference to (a callsign); a reference not listed is its own id. */
   readonly resolves?: Readonly<Record<string, string>>;
   /** A route the daemon refuses, with the status and sentence it answers. */
   readonly refuses?: Readonly<Record<string, { readonly status: number; readonly message: string }>>;
-  /** How the journal socket ends after its frames: the reason and code a close carries (no code: a failure). */
-  readonly closes?: readonly [reason: string, code?: number];
 }
 
 function run(world: World = {}) {
   const calls: Call[] = [];
   const out: string[] = [];
   const err: string[] = [];
-  const sockets: { key: string; query?: Record<string, string>; closed?: { code?: number; reason?: string } }[] = [];
   const client: PluginClient = {
     call: async (route, init) => {
       calls.push(init === undefined ? { route } : { route, init: init as Call['init'] });
       const refusal = world.refuses?.[route];
       if (refusal !== undefined) throw Object.assign(new Error(refusal.message), { status: refusal.status });
+      if (route === 'GET /v1/ferrets/:ferretId/events' && world.journal !== undefined)
+        return world.journal((init as Call['init'])?.query ?? {}) as never;
       if (route === 'GET /v1/ferrets/:ferretId' && world.answers?.[route] === undefined) {
         const reference = (init as Call['init'])?.params?.ferretId ?? '';
         return sessionView({ id: world.resolves?.[reference] ?? reference, name: reference }) as never;
@@ -46,20 +45,6 @@ function run(world: World = {}) {
       return world.answers?.[route] as never;
     },
     subscribe: () => () => undefined,
-    socket: (key, _params, listeners: PluginSocketListeners, query) => {
-      const record: (typeof sockets)[number] = { key, ...(query === undefined ? {} : { query }) };
-      sockets.push(record);
-      queueMicrotask(() => {
-        for (const frame of world.frames ?? []) listeners.onFrame(JSON.stringify(frame));
-        if (world.closes !== undefined) listeners.onClose(...world.closes);
-      });
-      return {
-        send: () => undefined,
-        close: (code?: number, reason?: string) => {
-          record.closed = { ...(code === undefined ? {} : { code }), ...(reason === undefined ? {} : { reason }) };
-        },
-      } as never;
-    },
   };
   const half = cli.build?.({
     manifest,
@@ -76,7 +61,7 @@ function run(world: World = {}) {
     if (handler === undefined) throw new Error(`no verb ${line}`);
     return await handler({ args, options });
   };
-  return { verb, verbs, calls, out, err, sockets };
+  return { verb, verbs, calls, out, err };
 }
 
 const declared = (line: string) => manifest.actions.cli?.find(decl => decl.verb === line);
@@ -85,67 +70,92 @@ const declared = (line: string) => manifest.actions.cli?.find(decl => decl.verb 
 
 const AT = '2026-11-06T09:00:00.000Z';
 const event = (sequence: number, extra: Record<string, unknown> = {}) => ({
-  kind: 'event',
-  event: {
-    sequence,
-    time: AT,
-    sessionId: 'wren',
-    type: 'turn.started',
-    source: 'daemon',
-    data: { n: sequence },
-    ...extra,
-  },
+  sequence,
+  time: AT,
+  sessionId: 'wren',
+  type: 'turn.started',
+  source: 'daemon',
+  data: { n: sequence },
+  ...extra,
 });
-const opening = { kind: 'idle', idleSeconds: 30, scope: { kind: 'session', sessionId: 'wren', after: 3 } };
+const line = (sequence: number) => `#${sequence} ${AT} turn.started (daemon) {"n":${sequence}}`;
+const EVENTS = 'GET /v1/ferrets/:ferretId/events';
+/** A journal of `total` events (sequences 1…total) read the way the daemon's route reads it: after a cursor, at most a limit. */
+const journalOf =
+  (total: number) =>
+  (query: Record<string, string>): unknown[] => {
+    const after = Number(query.after);
+    const size = Math.min(Number(query.limit), 1_000);
+    return Array.from({ length: Math.max(0, Math.min(size, total - after)) }, (_each, index) =>
+      event(after + index + 1),
+    );
+  };
+const eventCalls = (world: ReturnType<typeof run>) => world.calls.filter(call => call.route === EVENTS);
 
-describe('fy events — one ferret’s journal, read through the stream socket', () => {
-  test('V-0258 reads the replay after --after, prints one line per event, and leaves at the daemon’s opening idle proof', async () => {
-    const world = run({ frames: [event(8), event(9, { turn: 2 }), opening, event(10)] });
+describe('fy events — one ferret’s journal, paged through the daemon’s events read', () => {
+  test('V-0258 reads after --after, prints one line per event, and stops at a short page', async () => {
+    const world = run({ journal: () => [event(8), event(9, { turn: 2 })] });
     expect(await world.verb('events <id>', ['wren'], { after: '7' })).toBe(0);
-    expect(world.sockets).toEqual([
-      {
-        key: 'GET /v1/events',
-        query: { after: '7', sessionId: 'wren' },
-        closed: { code: 1000, reason: 'event stream cancelled' },
-      },
+    expect(world.calls).toEqual([
+      { route: EVENTS, init: { params: { ferretId: 'wren' }, query: { after: '7', limit: '1000' }, quiet: true } },
     ]);
-    expect(world.out).toEqual([
-      `#8 ${AT} turn.started (daemon) {"n":8}`,
-      `#9 ${AT} turn.started turn=2 (daemon) {"n":9}`,
-    ]);
-    // The only thing asked of the daemon besides the socket is who `wren` is.
-    expect(world.calls).toEqual([{ route: 'GET /v1/ferrets/:ferretId', init: { params: { ferretId: 'wren' } } }]);
+    expect(world.out).toEqual([line(8), `#9 ${AT} turn.started turn=2 (daemon) {"n":9}`]);
   });
 
-  test('V-0258 --limit stops after that many events and closes the socket', async () => {
-    const world = run({ frames: [event(1), event(2), event(3), opening] });
-    expect(await world.verb('events <id>', ['wren'], { limit: '2' })).toBe(0);
-    expect(world.out).toEqual([`#1 ${AT} turn.started (daemon) {"n":1}`, `#2 ${AT} turn.started (daemon) {"n":2}`]);
-    expect(world.sockets[0]?.query).toEqual({ after: '0', sessionId: 'wren' });
-    expect(world.sockets[0]?.closed?.code).toBe(1000);
+  test('V-0258 a history longer than one page is read whole, page after page on the last sequence', async () => {
+    const world = run({ journal: journalOf(2_500) });
+    expect(await world.verb('events <id>', ['wren'])).toBe(0);
+    expect(eventCalls(world).map(call => call.init?.query)).toEqual([
+      { after: '0', limit: '1000' },
+      { after: '1000', limit: '1000' },
+      { after: '2000', limit: '1000' },
+    ]);
+    expect(world.out).toHaveLength(2_500);
+    expect(world.out.at(-1)).toBe(line(2_500));
+    expect(world.err).toEqual([]);
+  });
+
+  test('V-0258 a history that ends exactly on a page boundary stops on the empty page after it', async () => {
+    const world = run({ journal: journalOf(1_000) });
+    expect(await world.verb('events <id>', ['wren'])).toBe(0);
+    expect(eventCalls(world).map(call => call.init?.query)).toEqual([
+      { after: '0', limit: '1000' },
+      { after: '1000', limit: '1000' },
+    ]);
+    expect(world.out).toHaveLength(1_000);
+  });
+
+  test('V-0258 --limit asks for no more than it needs, and cuts a multi-page read mid-page', async () => {
+    const small = run({ journal: journalOf(5_000) });
+    expect(await small.verb('events <id>', ['wren'], { limit: '10' })).toBe(0);
+    expect(eventCalls(small).map(call => call.init?.query)).toEqual([{ after: '0', limit: '10' }]);
+    expect(small.out).toHaveLength(10);
+
+    const cut = run({ journal: journalOf(5_000) });
+    expect(await cut.verb('events <id>', ['wren'], { limit: '1500' })).toBe(0);
+    expect(eventCalls(cut).map(call => call.init?.query)).toEqual([
+      { after: '0', limit: '1000' },
+      { after: '1000', limit: '500' },
+    ]);
+    expect(cut.out).toHaveLength(1_500);
+    expect(cut.out.at(-1)).toBe(line(1_500));
   });
 
   test('V-0258 --json prints one protocol event per line', async () => {
-    const world = run({ frames: [event(1), event(2), opening] });
+    const world = run({ journal: journalOf(2) });
     expect(await world.verb('events <id>', ['wren'], { json: true })).toBe(0);
-    expect(world.out.map(line => JSON.parse(line).sequence)).toEqual([1, 2]);
+    expect(world.out.map(text => JSON.parse(text).sequence)).toEqual([1, 2]);
     expect(JSON.parse(world.out[0] as string).sessionId).toBe('wren');
   });
 
-  test('a reset is refused by name: one read never silently returns less history than was asked for', async () => {
-    const world = run({ frames: [{ kind: 'reset', reset: { sessionId: 'wren', after: 900 } }, opening] });
-    expect(await world.verb('events <id>', ['wren'], { after: '7' })).toBe(1);
-    expect(world.err.at(-1)).toContain('wren has more history after #7 than one read returns');
-    expect(world.out).toEqual([]);
-  });
-
   test('V-0258 a ferret with no events prints nothing and exits 0', async () => {
-    const world = run({ frames: [opening] });
+    const world = run({ journal: journalOf(0) });
     expect(await world.verb('events <id>', ['wren'])).toBe(0);
     expect(world.out).toEqual([]);
+    expect(eventCalls(world)).toHaveLength(1);
   });
 
-  test('V-0258 refuses a cursor or a count a caller mistyped before any socket opens (exit 2)', async () => {
+  test('V-0258 refuses a cursor or a count a caller mistyped before asking the daemon anything (exit 2)', async () => {
     const world = run();
     expect(await world.verb('events <id>', ['wren'], { after: '-1' })).toBe(2);
     expect(world.err.at(-1)).toBe('--after must be a non-negative integer');
@@ -153,66 +163,32 @@ describe('fy events — one ferret’s journal, read through the stream socket',
     expect(world.err.at(-1)).toBe('--limit must be a positive integer');
     expect(await world.verb('events <id>', ['wren'], { limit: 'many' })).toBe(2);
     expect(await world.verb('events <id>', [])).toBe(2);
-    expect(world.sockets).toEqual([]);
+    expect(world.calls).toEqual([]);
   });
 
-  test('V-0258 refuses another ferret’s event, and a sequence that does not advance (exit 1)', async () => {
-    const other = run({ frames: [event(1, { sessionId: 'fern' })] });
-    expect(await other.verb('events <id>', ['wren'])).toBe(1);
-    expect(other.err.at(-1)).toContain('an event for fern while reading wren');
-    const stuck = run({ frames: [event(4), event(4)] });
+  test('V-0258 refuses a sequence that does not advance (exit 1)', async () => {
+    const stuck = run({ journal: () => [event(4), event(4)] });
     expect(await stuck.verb('events <id>', ['wren'], { after: '3' })).toBe(1);
     expect(stuck.err.at(-1)).toContain('non-advancing event sequence #4');
   });
 
-  test('V-0258 a callsign is resolved by the daemon and the socket is opened with the ferret’s id, three calls in a row', async () => {
-    for (let call = 1; call <= 3; call += 1) {
-      const world = run({
-        resolves: { kraig: 'mwk8l2ul-d4357aff' },
-        frames: [
-          event(1, { sessionId: 'mwk8l2ul-d4357aff' }),
-          { ...opening, scope: { kind: 'session', sessionId: 'mwk8l2ul-d4357aff', after: 0 } },
-        ],
-      });
-      expect(await world.verb('events <id>', ['kraig'])).toBe(0);
-      expect(world.calls).toEqual([{ route: 'GET /v1/ferrets/:ferretId', init: { params: { ferretId: 'kraig' } } }]);
-      expect(world.sockets[0]?.query).toEqual({ after: '0', sessionId: 'mwk8l2ul-d4357aff' });
-      expect(world.out).toEqual([`#1 ${AT} turn.started (daemon) {"n":1}`]);
-      expect(world.err).toEqual([]);
-    }
+  test('V-0258 a callsign goes straight to the read, which resolves it; the events carry the ferret’s id', async () => {
+    const world = run({ journal: () => [event(1, { sessionId: 'mwk8l2ul-d4357aff' })] });
+    expect(await world.verb('events <id>', ['kraig'])).toBe(0);
+    expect(world.calls.map(call => call.init?.params)).toEqual([{ ferretId: 'kraig' }]);
+    expect(world.out).toEqual([line(1)]);
+    expect(world.err).toEqual([]);
   });
 
-  test('V-0258 a name two ferrets hold is refused with the daemon’s sentence before any socket opens', async () => {
+  test('V-0258 the daemon’s own refusal (a name two ferrets hold, no such ferret) is the whole answer', async () => {
     const message =
       'the name kraig is held by 2 sessions on this machine: a (working), b (working); address one by its session id';
-    const world = run({ refuses: { 'GET /v1/ferrets/:ferretId': { status: 409, message } } });
-    expect(await world.verb('events <id>', ['kraig'])).toBe(1);
-    expect(world.err.at(-1)).toBe(message);
-    expect(world.sockets).toEqual([]);
-  });
-
-  test('V-0258 a reference the daemon does not list is still tried as an id (an archived ferret), and a refusal says no ferret', async () => {
-    const archived = run({
-      refuses: { 'GET /v1/ferrets/:ferretId': { status: 404, message: 'no ferret old-one' } },
-      frames: [
-        event(1, { sessionId: 'old-one' }),
-        { ...opening, scope: { kind: 'session', sessionId: 'old-one', after: 0 } },
-      ],
-    });
-    expect(await archived.verb('events <id>', ['old-one'])).toBe(0);
-    expect(archived.sockets[0]?.query).toEqual({ after: '0', sessionId: 'old-one' });
-    const missing = run({
-      refuses: { 'GET /v1/ferrets/:ferretId': { status: 404, message: 'no ferret nosuch' } },
-      closes: ['WebSocket stream failed: the daemon refused the stream (HTTP 404)'],
-    });
+    const ambiguous = run({ refuses: { [EVENTS]: { status: 409, message } } });
+    expect(await ambiguous.verb('events <id>', ['kraig'])).toBe(1);
+    expect(ambiguous.err).toEqual([message]);
+    const missing = run({ refuses: { [EVENTS]: { status: 404, message: 'no ferret nosuch' } } });
     expect(await missing.verb('events <id>', ['nosuch'])).toBe(1);
     expect(missing.err).toEqual(['no ferret nosuch']);
-  });
-
-  test('V-0258 a stream that fails for another reason shows that reason once, never a doubled sentence', async () => {
-    const world = run({ closes: ['WebSocket stream failed: the daemon refused the stream (HTTP 403)'] });
-    expect(await world.verb('events <id>', ['wren'])).toBe(1);
-    expect(world.err).toEqual(['WebSocket stream failed: the daemon refused the stream (HTTP 403)']);
   });
 
   test('V-0258 declares v4’s flags: --after, --limit and --json (and no view alias: v4 aliases are removed by design)', () => {
