@@ -383,6 +383,14 @@ export interface AcpApi {
   /** The ferret's transcript records, oldest first, newest `limit` of them: for a harness to build its `TranscriptReader` from. */
   records(ferret: string, limit: number): Promise<readonly AcpRecord[]>;
   /**
+   * The assistant reply the ferret's agent is writing right now, not yet in its transcript (reply streaming,
+   * `docs/reply-streaming.md`): `id` names the agent's life and the block, fixed while the block grows, new for the next one and never repeated
+   * by a later life; `text` is the whole block so far, masked of what the runner handed the agent, minus a trailing run that may be the
+   * start of such a value. `undefined` when no turn is running, the agent is writing a
+   * thought or a tool call, or the ferret has no live agent. A pure read of memory: cheap.
+   */
+  draft(ferret: string): { readonly id: string; readonly text: string } | undefined;
+  /**
    * One request to the ferret's live agent in an extension method (`_ferretry/…`), answered within `deadlineMs`. The method
    * namespace is closed: a standard ACP method is never sent through here. Optional until the runner implements it (an agent that
    * does not know the method answers `-32601`); a harness that needs it checks for the member.
