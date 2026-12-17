@@ -3,6 +3,7 @@ import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import {
   CLAUDE_NO_QUESTIONS_FLAG,
+  CLAUDE_STRICT_MCP_FLAG,
   homeText,
   launchCommand,
   settingsDocument,
@@ -260,6 +261,7 @@ describe('launchCommand', () => {
       '--permission-mode',
       'auto',
       CLAUDE_NO_QUESTIONS_FLAG,
+      CLAUDE_STRICT_MCP_FLAG,
       '--session-id',
       'c-1',
     ]);
@@ -277,6 +279,7 @@ describe('launchCommand', () => {
       '--permission-mode',
       'bypassPermissions',
       CLAUDE_NO_QUESTIONS_FLAG,
+      CLAUDE_STRICT_MCP_FLAG,
       '--mcp-config',
       '/state/claude-code/agent-homes/f1/mcp.json',
       '--resume',
@@ -365,6 +368,7 @@ describe('launchCommand with settings flags', () => {
       '--permission-mode',
       'auto',
       CLAUDE_NO_QUESTIONS_FLAG,
+      CLAUDE_STRICT_MCP_FLAG,
       '--mcp-config',
       '/state/claude-code/agent-homes/f1/mcp.json',
       '--resume',

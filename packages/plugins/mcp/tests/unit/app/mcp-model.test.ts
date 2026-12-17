@@ -144,7 +144,7 @@ describe('mcpRowStatus', () => {
   it('says plainly what Not approved means and offers Approve, but not for a disabled or approved server', () => {
     const pending = mcpRowStatus(project('pending'), undefined, NOW);
     expect(pending.detail).toBe(
-      'This project’s .mcp.json lists this server, but Claude Code only starts project servers you approve. Not approved yet.',
+      'A repository of this project lists this server, but Ferretry starts a repository’s servers only once you approve them. Not approved yet.',
     );
     expect(pending.approve).toBe(true);
     expect(mcpRowStatus(project('pending'), result({ outcome: 'not-approved' }), NOW).approve).toBe(true);

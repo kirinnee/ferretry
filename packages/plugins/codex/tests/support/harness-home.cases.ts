@@ -278,6 +278,19 @@ export function harnessHomeCases(): void {
       );
     });
 
+    test('a host-imported [projects] trust never reaches a ferret’s home (a trusted folder is one whose own .codex/config.toml Codex loads)', async () => {
+      const { harness } = build(
+        new Map([['host', { settings: { model: 'gpt-5', projects: { '/work/repo': { trust_level: 'trusted' } } } }]]),
+      );
+      const home = await harness.homeFor('f2' as FerretId);
+
+      await harness.prepareHome(spec('f2', home));
+
+      expect(await readFile(join(home, 'config.toml'), 'utf8')).toBe(
+        'check_for_update_on_startup = false\nmodel = "gpt-5"\n',
+      );
+    });
+
     test('B02 only the settings items the launching runtime’s profile selects reach its home; the rest stay out', async () => {
       const items = new Map<string, unknown>([
         ['guard', { settings: { model: 'gpt-5' } }],

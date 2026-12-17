@@ -16,6 +16,7 @@ import {
   type RuntimesHarnessKit,
   tomlString,
 } from '@ferretry/plugin-runtimes/contract';
+import { codexProjectFolders, codexProjectTrustOverride } from '../fixed-layer.ts';
 
 /**
  * The shell commands no ferret may run (E176, owner): a pattern kill (`pkill -f`) or a kill by name (`killall`) reaches every
@@ -59,8 +60,12 @@ const CODEX_NO_ALT_SCREEN_FLAG = '--no-alt-screen';
 export const codexNoticeOverride = (): string =>
   `notice={${CODEX_HIDDEN_NOTICES.map(key => `${/^[A-Za-z0-9_-]+$/.test(key) ? key : tomlString(key)}=true`).join(',')}}`;
 
-/** The measured Codex trust override for one folder: a TOML inline table, never a dotted key. */
-export const codexTrustOverride = (cwd: string): string => `projects={${tomlString(cwd)}={trust_level="trusted"}}`;
+/**
+ * The measured Codex project override: the folder trusted, each folder above it `untrusted`, so Codex loads one project
+ * `.codex/config.toml` (the folder's) and asks no trust question (one TOML inline table, never a dotted key). See
+ * `codexProjectTrustOverride`.
+ */
+export const codexTrustOverride = codexProjectTrustOverride;
 
 /** Codex's `mcp_servers.ferretry` table for the tools server. */
 export const codexToolsServer = (fyCommand: string): KitSettingsObject => ({
@@ -89,7 +94,9 @@ function fixedLayer(input: KitFixedLayerInput): KitFixedLayerResult {
       entries: [
         entry('permission-mode', 'settings', ['approval_policy'], approvalPolicy),
         entry('permission-mode', 'settings', ['sandbox_mode'], sandboxMode),
-        entry('trust', 'settings', ['projects', cwd, 'trust_level'], 'trusted'),
+        ...codexProjectFolders(cwd).map((folder, at) =>
+          entry('trust', 'settings', ['projects', folder, 'trust_level'], at === 0 ? 'trusted' : 'untrusted'),
+        ),
         entry('no-alt-screen', 'launch', [CODEX_NO_ALT_SCREEN_FLAG], true),
         ...CODEX_HIDDEN_NOTICES.map(key => entry('one-time-prompts', 'settings', ['notice', key], true)),
         entry('tools', 'settings', ['mcp_servers', FERRETRY_MCP_SERVER], codexToolsServer(fyCommand)),
