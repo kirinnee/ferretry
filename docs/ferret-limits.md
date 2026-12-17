@@ -118,7 +118,10 @@ daemon names the manager's bus itself (`busctl --address=…`, from its own `DBU
 `XDG_RUNTIME_DIR`), because a child of the daemon is given neither variable, and Terminals' manifest declares `busctl` for
 exactly this one call (`StartTransientUnit` with `PIDs=`). The limits tick still looks every 30 s as a backstop, and a
 server it cannot move is said in the daemon log and in the doctor (`tmux-scope`) with the reason, because then a daemon stop
-WOULD stop its panes. Declared gaps: the server now outlives its last pane (an idle empty server is the price of never
+WOULD stop its panes. A failed move is believed for 60 s (two ticks): a wedged user manager costs one wait a minute, not the
+10 s `busctl` timeout on every pane, job and ferret open, and the pane still starts meanwhile. The guard is in place from the
+first instant of boot (a command that starts the server before the host's facts are read waits for them). Where the daemon has
+no bus (a container: neither variable), nothing is started or moved and the doctor row says so instead of warning. Declared gaps: the server now outlives its last pane (an idle empty server is the price of never
 having a pane born before the move), and a server reborn by a path that does not go through the terminal port is in the
 daemon's unit until the next tick.
 
