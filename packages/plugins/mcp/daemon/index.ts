@@ -222,7 +222,10 @@ export default implementDaemon(manifest, {
       physical: async folder => {
         const handle = kernel.roots.root('imports', { subfolder: folder, within: folder });
         const at = handle.resolve('');
-        return at.ok ? String(await handle.realPath(at.value).catch(() => folder)) : folder;
+        // Neither a folder that cannot be resolved nor one whose real path cannot be found is answered with the folder as
+        // named: the catalog refuses a Codex launch on a throw.
+        if (!at.ok) throw new Error(`The folder ${folder} cannot be resolved.`);
+        return String(await handle.realPath(at.value));
       },
       items,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),

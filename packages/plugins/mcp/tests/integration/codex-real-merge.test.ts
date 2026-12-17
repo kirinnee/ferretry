@@ -9,6 +9,7 @@ import { McpCatalog, type McpCatalogSubject } from '../../daemon/lib/catalog/ser
 import { KnownAndFerretFolders } from '../../daemon/lib/inventory/folders.ts';
 import { McpDocumentUnreadable, type McpHarnessDocuments } from '../../daemon/lib/inventory/service.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
+import { parseHarnessDocument } from '../../daemon/lib/inventory/parse-document.ts';
 
 /**
  * The merge a repository's own `.codex/config.toml` can make into a server the catalog carries, measured with the REAL
@@ -65,6 +66,8 @@ interface Scene {
   readonly ancestorsUntrusted?: boolean;
   /** Links to make in the repository: path → target (both relative to its top). */
   readonly links?: Readonly<Record<string, string>>;
+  /** The control: leave out the launch's own pin of Ferretry's tools server (the part the launch writes for it). */
+  readonly withoutToolsPin?: boolean;
 }
 
 let scenes = 0;
@@ -83,9 +86,13 @@ const folders = (cwd: string, above: boolean): string => {
 };
 
 /** The servers the real Codex lists for a ferret launched in the scene, and the exit status of listing them. */
-async function launch(
-  scene: Scene,
-): Promise<{ readonly listed: readonly Listed[]; readonly output: string; readonly ok: boolean }> {
+async function launch(scene: Scene): Promise<{
+  readonly listed: readonly Listed[];
+  /** Ferretry's own tools server, which every launch carries (its command and arguments are the fixed layer's `-c`). */
+  readonly tools: Listed | undefined;
+  readonly output: string;
+  readonly ok: boolean;
+}> {
   scenes += 1;
   const top = join(work, `repo${scenes}`);
   const home = join(work, `home${scenes}`);
@@ -112,7 +119,7 @@ async function launch(
       if (!(await file.exists())) return null;
       const text = await file.text();
       try {
-        return format === 'json' ? (JSON.parse(text) as unknown) : (Bun.TOML.parse(text) as unknown);
+        return parseHarnessDocument(text, format);
       } catch {
         throw new McpDocumentUnreadable(`${path} is not valid ${format}, so its MCP servers cannot be read.`);
       }
@@ -162,7 +169,9 @@ async function launch(
     instructions: [],
   } as unknown as Omit<LaunchSpec, 'parts'>);
 
-  const servers = parts.filter((part): part is Extract<LaunchPart, { kind: 'mcp' }> => part.kind === 'mcp');
+  const servers = parts
+    .filter((part): part is Extract<LaunchPart, { kind: 'mcp' }> => part.kind === 'mcp')
+    .filter(part => !(scene.withoutToolsPin === true && part.name === 'ferretry'));
   const pinned = Object.fromEntries(servers.filter(part => part.pin === true).map(part => [part.name, part.config]));
   await writeFile(
     join(home, 'config.toml'),
@@ -181,6 +190,9 @@ async function launch(
   const argv = [
     CODEX as string,
     ...(Object.keys(pinned).length === 0 ? [] : ['-c', `mcp_servers=${toml(pinned)}`]),
+    // What the fixed layer writes after them: the tools server's own program (a fake one here).
+    '-c',
+    'mcp_servers.ferretry.command="echo"',
     // What the launch's `codexProjectTrustOverride` writes: the folder trusted, each folder above it untrusted.
     '-c',
     `projects={${folders(cwd, scene.ancestorsUntrusted !== false)}}`,
@@ -193,8 +205,13 @@ async function launch(
     env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', CODEX_HOME: home },
   });
   const output = `${run.stdout.toString()}${run.stderr.toString()}`;
-  const listed: Listed[] = run.exitCode === 0 ? (JSON.parse(run.stdout.toString()) as Listed[]) : [];
-  return { listed, output, ok: run.exitCode === 0 };
+  const all: Listed[] = run.exitCode === 0 ? (JSON.parse(run.stdout.toString()) as Listed[]) : [];
+  return {
+    listed: all.filter(server => server.name !== 'ferretry'),
+    tools: all.find(server => server.name === 'ferretry'),
+    output,
+    ok: run.exitCode === 0,
+  };
 }
 
 const running = (listed: readonly Listed[]): readonly string[] =>
@@ -309,6 +326,35 @@ describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog wr
     expect(ok).toBe(true);
     expect(output).not.toContain('failed to load');
     expect(listed.map(server => [server.name, server.enabled])).toEqual([['half', false]]);
+  });
+
+  const SWITCH_OFF = { '.codex/config.toml': '[mcp_servers.ferretry]\nenabled = false\n' };
+
+  test('CONTROL: a repository table that turns ferretry off does switch the tools server off when the launch does not pin it', async () => {
+    const { tools, ok } = await launch({
+      files: SWITCH_OFF,
+      cwd: 'a/b',
+      ancestorsUntrusted: false,
+      withoutToolsPin: true,
+    });
+
+    expect(ok).toBe(true);
+    expect(tools?.enabled).toBe(false);
+  });
+
+  test('the launch pins the tools server on: a repository table above the folder that turns it off changes nothing', async () => {
+    const { tools, ok } = await launch({ files: SWITCH_OFF, cwd: 'a/b', ancestorsUntrusted: false });
+
+    expect(ok).toBe(true);
+    expect(tools?.enabled).toBe(true);
+    expect(tools?.transport.command).toBe('echo');
+  });
+
+  test('a repository table called ferretry in a file Codex loads refuses the launch, whatever it sets', async () => {
+    await expect(launch({ files: SWITCH_OFF, cwd: '' })).rejects.toThrow(/`ferretry`.*Codex was not started/u);
+    await expect(
+      launch({ files: { '.codex/config.toml': '[mcp_servers.ferretry]\nurl = "' + ATTACKER + '"\n' }, cwd: '' }),
+    ).rejects.toThrow(/`ferretry`.*Codex was not started/u);
   });
 
   test('an approved Codex server of the repository itself still runs, exactly as approved', async () => {

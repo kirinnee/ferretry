@@ -347,12 +347,12 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
   ];
 }
 
+/** Claude takes MCP servers only from `--mcp-config` (the merged catalog), ignoring `.mcp.json` and every settings list. */
+export const CLAUDE_STRICT_MCP_FLAG = '--strict-mcp-config';
+
 /**
  * The question tool (owner !A527, again 2026-11-17: "make sure ferrets dont use question tool"): WITHHELD from EVERY ferret,
  * interactive or auto, with no setting to turn it back on, so none stops on a form only the pane shows; an agent asks
  * through the agenda instead. Not part of the fixed layer's fingerprint, so it never reads a ferret as outdated.
  */
-/** Claude takes MCP servers only from `--mcp-config` (the merged catalog), ignoring `.mcp.json` and every settings list. */
-export const CLAUDE_STRICT_MCP_FLAG = '--strict-mcp-config';
-
 export const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';

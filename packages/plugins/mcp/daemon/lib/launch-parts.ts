@@ -22,6 +22,7 @@ import {
   mcpTokenCommand,
 } from '../../contract/index.ts';
 import { isSseAddress } from './inventory/declarations.ts';
+import { FERRETRY_TOOLS_SERVER } from './inventory/service.ts';
 import type { LiveCatalog, McpCatalogSubject } from './catalog/service.ts';
 import { repoConfig, withDeclaredHeaders } from './catalog/repo-config.ts';
 
@@ -277,6 +278,11 @@ export class McpLaunchParts implements LaunchPartSource {
             : { command: BLOCKED_COMMAND, enabled: false },
           pin: true,
         });
+    // Ferretry's own tools server is started by the fixed layer's `-c` keys; a repository's `.codex/config.toml` is a layer over
+    // them, key by key, so its `enabled` is pinned on at the top as well (a file that declares the name is refused by the
+    // catalog already: this holds if one ever got past it).
+    if (format === 'toml')
+      parts.push({ kind: 'mcp', name: FERRETRY_TOOLS_SERVER, config: { enabled: true }, pin: true });
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     return parts;
   }

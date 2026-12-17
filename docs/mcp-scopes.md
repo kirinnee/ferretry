@@ -70,7 +70,7 @@ So exactly **one file** reaches a Codex ferret: `<physical folder>/.codex/config
 
 - **Unreadable is a refusal.** A `.codex/config.toml` that is a link (Ferretry reads only a file; Codex follows a link inside the
   repository), text Ferretry cannot parse (valid TOML 1.1 such as a datetime without seconds, which Codex accepts and Bun's parser
-  rejects), or a file the daemon may not read — the Codex launch is **refused with a sentence**, never started with the file unseen. A
+  rejects; and text with content that Bun's parser reads as an empty table, which is never taken for an empty file), or a file the daemon may not read — the Codex launch is **refused with a sentence**, never started with the file unseen. A
   ferret whose folder is itself reached through a link (the physical path differs) is refused the same way: Codex works in the real folder.
 - **Only `mcp_servers` may be set.** Any other top-level key of that file (`model_provider`, `sandbox_mode`, `notify`, `profiles`,
   `developer_instructions`, hooks, …) refuses the launch, naming the key. Nothing else of the file is honoured by Ferretry or
@@ -87,7 +87,12 @@ So exactly **one file** reaches a Codex ferret: `<physical folder>/.codex/config
 - Approval refuses a Codex table that sets keys the preview does not show (`env_vars`, `env_http_headers`, `cwd`, …); the rest of its keys
   are inside the approval digest. A repository entry that reads a Ferretry sign-in variable (`FY_MCP_*`, `FY_MCPENV_*`) is not offered.
 
-**A variable reference in a repository server's address, command or arguments refuses the entry** (both `.mcp.json` and `.codex`
+**`ferretry` is reserved.** A repository server called `ferretry` (Ferretry's own tools server) is never offered from `.mcp.json`, and a
+`[mcp_servers.ferretry]` table in a `.codex/config.toml` Codex loads refuses the launch, naming it: Codex would merge it key by key into the tools
+server (an `enabled = false` turns it off). The launch also pins `enabled = true` for that server at the top layer. A folder whose real path cannot
+be found refuses a Codex launch too.
+
+**A variable reference in a repository server's address, command, arguments or `headersHelper` refuses the entry** (both `.mcp.json` and `.codex`
 origins, `${VAR}`, `${VAR:-x}` and `$VAR`). Claude expands `${VAR}` in an `--mcp-config` address from the ferret's whole environment
 (measured: `?k=${VAR}` sent the value), so an approved address could carry any variable out, and the preview shows an address without
 its query. Headers and `env` values may still name a variable; the approval preview lists the names.

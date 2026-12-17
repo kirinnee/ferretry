@@ -165,8 +165,13 @@ export class McpCatalog {
     });
     const refusals: string[] = [];
     if (this.deps.mcpFormat(subject.harness) === 'toml' && this.deps.physical !== undefined) {
-      const real = await this.deps.physical(subject.folder);
-      if (real.replace(/\/+$/u, '') !== subject.folder.replace(/\/+$/u, ''))
+      // A folder whose real path cannot be found is never taken as the folder as named: Codex works in the real one.
+      const real = await this.deps.physical(subject.folder).catch(() => undefined);
+      if (real === undefined)
+        refusals.push(
+          `Ferretry could not find the real folder of ${subject.folder} (Codex works in the real folder and Ferretry cannot tell which repository files it loads there), so Codex was not started.`,
+        );
+      else if (real.replace(/\/+$/u, '') !== subject.folder.replace(/\/+$/u, ''))
         refusals.push(
           `The ferret's folder ${subject.folder} is reached through a link (it is ${real}): Codex works in the real folder and Ferretry cannot tell which repository files it loads there, so Codex was not started. Open the ferret in ${real}.`,
         );

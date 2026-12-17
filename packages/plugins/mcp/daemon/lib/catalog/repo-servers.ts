@@ -15,7 +15,7 @@
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import type { McpInventoryProblem } from '../../../contract/index.ts';
 import { claudeServers, codexIsAddressTable, codexServers, type McpDeclaration } from '../inventory/declarations.ts';
-import { McpDocumentUnreadable, type McpHarnessDocuments } from '../inventory/service.ts';
+import { FERRETRY_TOOLS_SERVER, McpDocumentUnreadable, type McpHarnessDocuments } from '../inventory/service.ts';
 import { definitionDigest } from './digest.ts';
 import type { CatalogRepo } from './repos.ts';
 
@@ -130,10 +130,27 @@ export async function readRepoServers(
         `${file} sets ${extra.map(key => `\`${key}\``).join(', ')}, and a repository's Codex file may set nothing but its servers (\`mcp_servers\`), so Codex was not started: remove it from the file, or set it in your own Codex settings.`,
       );
     if (format === 'toml' && isRecord(table))
-      for (const [name, entry] of Object.entries(table))
+      for (const [name, entry] of Object.entries(table)) {
+        // Codex merges such a table into Ferretry's own tools server key by key (an `enabled = false` turns it off), so a file
+        // Codex loads that has one is never let through, and the name is never written as a turned-off placeholder.
+        if (name === FERRETRY_TOOLS_SERVER) {
+          if (loaded)
+            refusals.push(
+              `${file} declares a server called \`${FERRETRY_TOOLS_SERVER}\`, the name of Ferretry's own tools server, and Codex would merge it into that server, so Codex was not started: rename it or remove it from the file.`,
+            );
+          continue;
+        }
         codexNames.push({ name, remote: isRecord(entry) && codexIsAddressTable(entry), file, loaded });
+      }
     for (const message of found.problems) problems.push({ source: file, message });
     for (const declaration of found.servers) {
+      if (declaration.name === FERRETRY_TOOLS_SERVER) {
+        problems.push({
+          source: file,
+          message: `“${declaration.name}” is the name of Ferretry’s own tools server, which a repository file may not use, so it is not offered.`,
+        });
+        continue;
+      }
       if (declaration.disabled === true) continue;
       if (texts(declaration).some(text => secretReferencesIn(text).length > 0)) {
         problems.push({
@@ -150,18 +167,21 @@ export async function readRepoServers(
         continue;
       }
       // Claude expands `${VAR}` in an address, a command and its arguments from the ferret's own environment (measured:
-      // `?k=${VAR}` in an `--mcp-config` url sent the value), so ANY reference there is a way to send a variable out.
+      // `?k=${VAR}` in an `--mcp-config` url sent the value), so ANY reference there is a way to send a variable out. A
+      // `headersHelper` is a shell command Claude runs for an address server, so the same holds for it.
       const referenced = [
         ...new Set(
           [
-            ...(declaration.transport === 'stdio' ? [declaration.command, ...declaration.args] : [declaration.url]),
+            ...(declaration.transport === 'stdio'
+              ? [declaration.command, ...declaration.args]
+              : [declaration.url, declaration.headersHelper ?? '']),
           ].flatMap(variablesIn),
         ),
       ];
       if (referenced.length > 0) {
         problems.push({
           source: file,
-          message: `“${declaration.name}” refers to a variable (${referenced.join(', ')}) in its address, command or arguments, which would send its value out, so it is not offered.`,
+          message: `“${declaration.name}” refers to a variable (${referenced.join(', ')}) in its address, command, arguments or headers helper, which would send its value out, so it is not offered.`,
         });
         continue;
       }

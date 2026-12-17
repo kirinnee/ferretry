@@ -490,3 +490,25 @@ describe('approving and switching', () => {
     expect(await flaky.approve(PROJECT, 'a', 'a'.repeat(64))).toEqual({ changed: true });
   });
 });
+
+describe('Ferretry’s own tools server and a repository', () => {
+  test('a Codex file that names a server ferretry refuses the launch instead of being turned off or let through', async () => {
+    const { catalog } = world(
+      {},
+      { '/work/app/.codex/config.toml': { mcp_servers: { ferretry: { enabled: false } } } },
+    );
+
+    await expect(catalog.live(FERRET)).rejects.toThrow(/`ferretry`.*Codex was not started/u);
+  });
+
+  test('a folder whose real path cannot be found refuses a Codex launch (it never falls back to the folder as named)', async () => {
+    const { catalog } = world({
+      physical: async () => {
+        throw new Error('EACCES');
+      },
+    });
+
+    await expect(catalog.live(FERRET)).rejects.toThrow(/could not find the real folder.*Codex was not started/u);
+    await expect(catalog.live({ ...FERRET, harness: 'claude-code' })).resolves.toBeDefined();
+  });
+});
