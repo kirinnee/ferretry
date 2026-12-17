@@ -185,7 +185,7 @@ export type PluginSwitchBody = z.infer<typeof PluginSwitchBodySchema>;
 /**
  * The answer. `applied`: `plugins.yaml` is written; `pending`: the edit loosens and waits for the owner (the file in
  * effect is unchanged); `unchanged`: the file already said it. `restartNeeded`: the daemon picks its plugins at boot, and
- * what it runs now differs from `shown`, so only a restart makes it so (never true while the edit is held).
+ * what it runs now differs from what was written (`ids`), so only a restart makes it so (never true while the edit is held).
  */
 export const PluginSwitchAnswerSchema = z.strictObject({
   outcome: z.enum(['applied', 'pending', 'unchanged']),

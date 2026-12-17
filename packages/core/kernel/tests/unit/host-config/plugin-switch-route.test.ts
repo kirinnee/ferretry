@@ -21,6 +21,9 @@ const MANIFESTS: readonly SwitchableManifest[] = [
   { id: 'streaming', title: 'Live replies', core: false },
   { id: 'speaker', title: 'Speaker', core: false, provides: port('speech') },
   { id: 'voice', title: 'Voice', core: false, needs: port('speech') },
+  { id: 'captions', title: 'Captions', core: false, needs: port('speech') },
+  { id: 'basement', title: 'Basement', core: false, provides: port('base') },
+  { id: 'combo', title: 'Combo', core: false, needs: { ...port('speech'), ...port('base') } },
   { id: 'board', title: 'Board', core: false },
   { id: 'agenda', title: 'Agenda', core: false },
 ];
@@ -135,6 +138,20 @@ describe('what a switch is refused for, before anything is read or written', () 
     expect(w.fs.snapshot().get(PLUGINS)).toContain('voice: off');
   });
 
+  test('two or more dependents are named in a list; two needs that are off are said in the plural', async () => {
+    const w = world({ running: { speaker: true, voice: true, captions: true, combo: true, basement: false } });
+    const many = json(await w.post({ id: 'speaker', to: 'off' }));
+    expect(many).toMatchObject({
+      error: 'Speaker is needed by Captions, Combo and Voice; turning it off stops them too',
+      ids: ['captions', 'combo', 'voice'],
+    });
+    const off = world({ running: { speaker: false, basement: false, combo: false } });
+    expect(json(await off.post({ id: 'combo', to: 'on' }))).toMatchObject({
+      error: 'Combo needs Speaker and Basement, which are off',
+      ids: ['speaker', 'basement'],
+    });
+  });
+
   test('turning one on names what it needs that is off; the confirmation turns them on too', async () => {
     const w = world({ running: { streaming: true, speaker: false, voice: false } });
     const refused = await w.post({ id: 'voice', to: 'on' });
@@ -212,6 +229,36 @@ describe('what a switch writes', () => {
     expect(done).toMatchObject({ outcome: 'applied', ids: ['board'], shown: ['board', 'agenda'], restartNeeded: true });
     expect(claims).toBe(1);
     expect(w.fs.snapshot().get(PLUGINS)).toContain('work: on');
+  });
+
+  test('a repeat switch while the first is HELD for the owner is still pending, never "restart to apply"', async () => {
+    const w = world({
+      judge: input => (input.act === 'write' ? { allowed: true, mayLoosen: false } : { allowed: true }),
+      running: { streaming: false },
+    });
+    await w.files.reload();
+    await w.files.write('kernel', PluginsConfig, undefined, 'plugins:\n  streaming: off\n', {
+      confirmedLoosening: true,
+    });
+    const first = json(await w.post({ id: 'streaming', to: 'on' }));
+    const again = json(await w.post({ id: 'streaming', to: 'on' }));
+    expect(first).toMatchObject({ outcome: 'pending', restartNeeded: false });
+    expect(again).toMatchObject({ outcome: 'pending', restartNeeded: false, changes: ['turns streaming on'] });
+    expect(typeof again.etag).toBe('string');
+    expect(w.files.writer().held()).toHaveLength(1);
+  });
+
+  test('"behind" is judged by what is written: Board on with an agenda: off line starts no Agenda', async () => {
+    const w = world({ running: { board: true, agenda: false } });
+    await w.files.reload();
+    await w.files.write('kernel', PluginsConfig, undefined, 'work: on\nplugins:\n  agenda: off\n', {
+      confirmedLoosening: true,
+    });
+    expect(json(await w.post({ id: 'board', to: 'on' }))).toMatchObject({
+      outcome: 'unchanged',
+      shown: ['board', 'agenda'],
+      restartNeeded: false,
+    });
   });
 
   test("Gate's refusal is the answer, and nothing is read or written", async () => {

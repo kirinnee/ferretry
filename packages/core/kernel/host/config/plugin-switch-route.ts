@@ -95,11 +95,23 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): { readonly 'POS
           'plugins.yaml cannot be read as it is, so nothing was changed; fix it first (fy config check)',
           'config_invalid',
         );
-      // Behind the file: what the daemon runs now is not what the file says (a hand edit, or an earlier switch).
-      const behind = plan.shown.some(id => sources.running(id) !== (request.to === 'on'));
+      // Behind the file: what the daemon runs now is not what the file says (a hand edit, or an earlier switch). Judged
+      // by the plugins written, as `fy plugin on|off` does: Board on with an `agenda: off` line starts no Agenda.
+      const behind = plan.ids.some(id => sources.running(id) !== (request.to === 'on'));
       const base = { to: request.to, ids: [...plan.ids], shown: [...plan.shown] };
-      if (edit.kind === 'same')
+      if (edit.kind === 'same') {
+        // The file already says so because the SAME edit is held for the owner: nothing is in effect, so nothing is
+        // behind and no restart would change a thing (the CLI says it waits for confirmation too).
+        if (file?.status.state === 'held')
+          return jsonResponse({
+            ...base,
+            outcome: 'pending',
+            restartNeeded: false,
+            etag: file.etag,
+            changes: [...file.status.sentences],
+          } satisfies PluginSwitchAnswer);
         return jsonResponse({ ...base, outcome: 'unchanged', restartNeeded: behind } satisfies PluginSwitchAnswer);
+      }
       const claim = verdict.claimLoosening;
       const outcome = await writer.write(target, edit.text, {
         confirmedLoosening: verdict.mayLoosen === true,
