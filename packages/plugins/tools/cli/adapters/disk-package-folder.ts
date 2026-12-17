@@ -27,6 +27,7 @@ export class DiskPackageFolder implements PackageFolder {
       for (const entry of entries.toSorted((left, right) =>
         left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
       )) {
+        if (entry.name.startsWith('.')) continue; // .DS_Store, .git and the like are never part of a skill
         const path = relative === '' ? entry.name : `${relative}/${entry.name}`;
         if (entry.isSymbolicLink()) return `${path} is a link, and a skill holds plain files only`;
         if (entry.isDirectory()) {

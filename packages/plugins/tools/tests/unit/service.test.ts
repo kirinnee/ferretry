@@ -95,6 +95,68 @@ describe('adding an install', () => {
     expect(packages.stored.has('aws')).toBe(true);
   });
 
+  test('a held write keeps the package it brought, so a confirmed install finds its tool, and answers that it waits for the owner', async () => {
+    const { service, packages, installs } = world();
+    installs.holdNext.add(ID_A);
+    const error = await refused(service.add(addRequest()));
+    expect(error).toMatchObject({ status: 409, message: expect.stringContaining('waits for the owner') });
+    expect(packages.stored.has('aws')).toBe(true);
+    expect(installs.files.size).toBe(0);
+  });
+
+  test('a package folder for a tool already added never replaces the stored package, whatever the write comes to', async () => {
+    const { service, packages, installs } = world();
+    await service.add(addRequest());
+    const stored = packages.stored.get('aws');
+    const other = {
+      manifest: manifest({ flake: { ref: 'github:example/aws-login', lock: `sha256-${'B'.repeat(43)}=` } }),
+      skill: skill(),
+    };
+    const message = 'tool aws is already added with a different package; remove its installs first';
+    expect(
+      await refused(service.add(addRequest({ project: 'liftoff-infra', as: 'work', package: other }))),
+    ).toMatchObject({ status: 409, message });
+    installs.holdNext.add(ID_B);
+    expect(
+      (await refused(service.add(addRequest({ project: 'liftoff-infra', as: 'work', package: other })))).message,
+    ).toBe(message);
+    const changedSkill = {
+      manifest: manifest(),
+      skill: [{ path: 'SKILL.md', content: '# changed\n' }, ...skill().slice(1)],
+    };
+    expect((await refused(service.add(addRequest({ as: 'x', package: changedSkill })))).message).toBe(message);
+    expect(packages.stored.get('aws')).toBe(stored);
+    expect(installs.holdNext.has(ID_B)).toBe(true);
+    expect(installs.files.has(ID_B)).toBe(false);
+  });
+
+  test('the same package folder again is accepted and stores nothing; a skill with other files is a different package', async () => {
+    const { service, packages } = world();
+    await service.add(addRequest());
+    const again = await service.add(
+      addRequest({
+        project: 'liftoff-infra',
+        as: 'work',
+        package: { manifest: manifest(), skill: skill().toReversed() },
+      }),
+    );
+    expect(again.packageStored).toBe(false);
+    expect(packages.stored.size).toBe(1);
+    const fewer = { manifest: manifest(), skill: skill().slice(0, 1) };
+    expect((await refused(service.add(addRequest({ as: 'z', package: fewer })))).status).toBe(409);
+  });
+
+  test('a package nothing installs and no held edit waits on may be replaced by a different one', async () => {
+    const { service, packages, installs } = world();
+    installs.holdNext.add(ID_A);
+    await refused(service.add(addRequest()));
+    installs.heldProjects.clear();
+    const other = { manifest: manifest({ title: 'AWS two' }), skill: skill() };
+    const answer = await service.add(addRequest({ package: other }));
+    expect(answer.packageStored).toBe(true);
+    expect(packages.stored.get('aws')?.package.title).toBe('AWS two');
+  });
+
   test('a package that fails to store leaves no install', async () => {
     const { service, packages, installs } = world();
     packages.failPut = true;
@@ -227,6 +289,24 @@ describe('use and remove', () => {
     const gone = await service.remove('aws', 'work');
     expect(gone.packageRemoved).toBe(true);
     expect(packages.stored.size).toBe(0);
+  });
+
+  test('the last install going keeps the package while any project has an edit held, and a held removal or default change is said, not done', async () => {
+    const { service, installs, packages } = world();
+    await service.add(addRequest());
+    installs.heldProjects.add(ID_B);
+    const gone = await service.remove('aws', 'personal');
+    expect(gone.packageRemoved).toBe(false);
+    expect(installs.files.has(ID_A)).toBe(false);
+    expect(packages.stored.has('aws')).toBe(true);
+    installs.heldProjects.clear();
+    await service.add(addRequest({ as: 'one' }));
+    await service.add(addRequest({ as: 'two' }));
+    installs.holdNext.add(ID_A);
+    expect((await refused(service.remove('aws', 'one'))).message).toContain('waits for the owner');
+    installs.holdNext.add(ID_A);
+    expect((await refused(service.use({ tool: 'aws', install: 'two' }))).message).toContain('waits for the owner');
+    expect(Object.keys(installs.files.get(ID_A)?.tools.aws?.installs ?? {})).toEqual(['one', 'two']);
   });
 
   test('a file keeps its other tools when one tool’s last install goes', async () => {

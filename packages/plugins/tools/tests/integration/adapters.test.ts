@@ -15,6 +15,10 @@ const configWith = (outcome: ConfigWriteOutcome) =>
   new ConfigInstallFiles({
     collection: () => new Map(),
     etag: async () => 'absent',
+    fileState: (_def: unknown, name?: string) =>
+      name === 'held-one'
+        ? { state: 'held' as const, inEffect: true, sentences: [] }
+        : { state: 'valid' as const, inEffect: true, sentences: [] },
     writeAsCaller: async () => outcome,
     remove: async () => outcome,
   });
@@ -32,10 +36,6 @@ describe('the install files through the config writer', () => {
       status: 409,
       message: expect.stringContaining('changed while this ran'),
     });
-    expect(await refusal({ kind: 'held', etag: 'e', id: 'h', sentences: ['names a secret'] })).toMatchObject({
-      status: 409,
-      message: expect.stringContaining('waits for the owner'),
-    });
     expect(
       await refusal({ kind: 'refused', reason: 'schema', issues: [{ path: 'tools.aws', message: 'is not usable' }] }),
     ).toMatchObject({
@@ -45,13 +45,21 @@ describe('the install files through the config writer', () => {
     expect((await refusal({ kind: 'refused', reason: 'yaml', issues: [] }, undefined)).message).toBe(
       'the project’s tools file was refused',
     );
-    await expect(
-      configWith({ kind: 'written', etag: 'e', loosened: [] }).write('p', { tools: {} }, 'absent'),
-    ).resolves.toBeUndefined();
-    await expect(
-      configWith({ kind: 'written', etag: 'e', loosened: [] }).write('p', undefined, 'e'),
-    ).resolves.toBeUndefined();
+    const written = configWith({ kind: 'written', etag: 'e', loosened: [] });
+    expect(await written.write('p', { tools: {} }, 'absent')).toEqual({ kind: 'written' });
+    expect(await written.write('p', undefined, 'e')).toEqual({ kind: 'written' });
+    expect(written.held('p')).toBe(false);
+    expect(written.held('held-one')).toBe(true);
     expect(await configWith({ kind: 'conflict' }).etag('p')).toBe('absent');
+  });
+
+  test('a write the kernel holds for the owner is an answer that says so, for a write and for a removal', async () => {
+    const held = configWith({ kind: 'held', etag: 'e', id: 'h', sentences: ['names a secret'] });
+    for (const file of [{ tools: {} }, undefined])
+      expect(await held.write('p', file, 'absent')).toEqual({
+        kind: 'held',
+        sentence: 'the change waits for the owner to confirm it (names a secret)',
+      });
     expect(configWith({ kind: 'conflict' }).all().size).toBe(0);
   });
 });
@@ -114,6 +122,19 @@ describe('the package store', () => {
     expect(await store.read('Not_A_Tool')).toBeUndefined();
     expect(await store.tree('Not_A_Tool')).toBeUndefined();
     await store.remove('Not_A_Tool');
+  });
+
+  test('the stored skill reads back file by file, and a file that is gone or a name that is no tool reads as nothing', async () => {
+    const { state, store } = build();
+    await store.put(manifest(), skill());
+    expect(await store.skill('aws')).toEqual(skill());
+    state.files.delete(`${TOOLS_SKILLS_STATE.name}/aws/references/profiles.md`);
+    expect(await store.skill('aws')).toEqual(skill().slice(0, 1));
+    expect(await store.skill('Not_A_Tool')).toEqual([]);
+    state.port.read = (async () => {
+      throw new Error('io');
+    }) as never;
+    expect(await store.skill('aws')).toEqual([]);
   });
 
   test('a manifest that was damaged, renamed, or written by hand reads as nothing', async () => {
@@ -179,6 +200,15 @@ describe('a package folder on disk', () => {
         { path: 'references/a.md', content: 'a' },
       ],
     });
+  });
+
+  test('hidden files and folders are left out of a skill, never named', async () => {
+    const root = await scratch();
+    await mkdir(join(root, '.git'), { recursive: true });
+    await writeFile(join(root, '.git/config'), 'x');
+    await writeFile(join(root, '.DS_Store'), 'x');
+    await writeFile(join(root, 'SKILL.md'), 'hello');
+    expect(await new DiskPackageFolder().files(root)).toEqual({ files: [{ path: 'SKILL.md', content: 'hello' }] });
   });
 
   test('a link, a file too large, a folder too deep, too many files and a folder that cannot be read are refused by name', async () => {

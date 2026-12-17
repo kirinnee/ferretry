@@ -1,6 +1,12 @@
 import type { Instant } from '@ferretry/std';
 import { type ProjectToolsFile, type SkillFile, type ToolPackage } from '../../contract/index.ts';
-import { type InstallFiles, type KnownProject, type PackageFiles, ToolsRefused } from '../../daemon/lib/ports.ts';
+import {
+  type InstallFiles,
+  type InstallWrite,
+  type KnownProject,
+  type PackageFiles,
+  ToolsRefused,
+} from '../../daemon/lib/ports.ts';
 import { ToolsService } from '../../daemon/lib/service.ts';
 
 export const LOCK = `sha256-${'A'.repeat(43)}=`;
@@ -54,6 +60,9 @@ class FakePackages implements PackageFiles {
   async remove(tool: string) {
     this.stored.delete(tool);
   }
+  async skill(tool: string) {
+    return this.stored.get(tool)?.skill ?? [];
+  }
   async tree(tool: string) {
     this.shared.push(tool);
     return this.stored.has(tool) ? ({ shared: tool } as never) : undefined;
@@ -64,17 +73,29 @@ class FakeInstalls implements InstallFiles {
   files = new Map<string, ProjectToolsFile>();
   writes = 0;
   refuse: ToolsRefused | undefined;
+  /** Projects whose next write is HELD for the owner: the file in effect stays as it was, and the project reads as held. */
+  holdNext = new Set<string>();
+  heldProjects = new Set<string>();
+  held(project: string) {
+    return this.heldProjects.has(project);
+  }
   all() {
     return this.files;
   }
   async etag(project: string) {
     return this.files.has(project) ? `etag-${String(this.writes)}` : 'absent';
   }
-  async write(project: string, file: ProjectToolsFile | undefined) {
+  async write(project: string, file: ProjectToolsFile | undefined): Promise<InstallWrite> {
     if (this.refuse !== undefined) throw this.refuse;
+    if (this.holdNext.has(project)) {
+      this.holdNext.delete(project);
+      this.heldProjects.add(project);
+      return { kind: 'held', sentence: 'the change waits for the owner to confirm it (names a secret)' };
+    }
     this.writes += 1;
     if (file === undefined) this.files.delete(project);
     else this.files.set(project, file);
+    return { kind: 'written' };
   }
 }
 

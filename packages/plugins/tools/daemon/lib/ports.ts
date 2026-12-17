@@ -20,6 +20,8 @@ export interface PackageFiles {
   /** Stores the package; the manifest lands last, so a package exists only once its skill is whole. */
   put(pkg: ToolPackage, skill: readonly SkillFile[]): Promise<void>;
   remove(tool: string): Promise<void>;
+  /** The files of the stored skill (path and text), `[]` when none is stored. */
+  skill(tool: string): Promise<readonly SkillFile[]>;
   /** The skill folder, shared for this launch; `undefined` when the store does not hold it. */
   tree(tool: string): Promise<SharedTree | undefined>;
 }
@@ -29,8 +31,13 @@ export interface InstallFiles {
   /** Every project's file in effect, by project id. */
   all(): ReadonlyMap<string, ProjectToolsFile>;
   etag(project: string): Promise<string>;
-  /** Writes a project's whole file, or removes it (`undefined`). Throws {@link ToolsRefused} when the writer says no. */
-  write(project: string, file: ProjectToolsFile | undefined, ifMatch: string): Promise<void>;
+  /** Whether an edit of a project's file waits for the owner to confirm it (its tightened version is what is in effect). */
+  held(project: string): boolean;
+  /**
+   * Writes a project's whole file, or removes it (`undefined`). A write the writer HOLDS for the owner is an answer, not a fault:
+   * the edit is kept and waits. Throws {@link ToolsRefused} when the writer refuses it or the file moved.
+   */
+  write(project: string, file: ProjectToolsFile | undefined, ifMatch: string): Promise<InstallWrite>;
 }
 
 export interface KnownProject {
@@ -40,3 +47,6 @@ export interface KnownProject {
 }
 /** The registered projects; empty when the Projects plugin is off. */
 export type ProjectDirectory = () => Promise<readonly KnownProject[] | undefined>;
+
+/** What a write to an install file came to: in effect, or kept for the owner to confirm (with the sentence to say so). */
+export type InstallWrite = { readonly kind: 'written' } | { readonly kind: 'held'; readonly sentence: string };

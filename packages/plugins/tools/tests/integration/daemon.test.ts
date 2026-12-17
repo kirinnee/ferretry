@@ -4,7 +4,7 @@
  * would open: `config/tool-installs/<project>.yaml` and the skill folder under the plugin's state.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AdmissionPort } from '@ferretry/core-gate/contract';
@@ -152,7 +152,7 @@ describe('a daemon with tools', () => {
     expect(await readdir(join(home, 'state/tools/packages')).catch(() => [])).toEqual([]);
   }, 60_000);
 
-  test('replacing a package with a smaller skill removes the files it no longer has, and the install file survives a restart', async () => {
+  test('a different package folder for a tool already added is refused and changes nothing; the same one adds another install, across a restart', async () => {
     const home = await newHome();
     let host = await boot(home);
     await call(host, 'POST', '/v1/tools/installs', {
@@ -160,15 +160,22 @@ describe('a daemon with tools', () => {
       as: 'one',
       package: { manifest: manifest(), skill: skill() },
     });
-    await call(host, 'POST', '/v1/tools/installs', {
+    const smaller = await call(host, 'POST', '/v1/tools/installs', {
       project: 'ferretry',
       as: 'two',
       package: { manifest: manifest(), skill: [{ path: 'SKILL.md', content: 'smaller\n' }] },
     });
-    await expect(stat(join(home, 'state/tools/skills/aws/references'))).rejects.toThrow();
-    expect(await readFile(join(home, 'state/tools/skills/aws/SKILL.md'), 'utf8')).toBe('smaller\n');
+    expect(smaller.status).toBe(409);
+    expect(smaller.json.message ?? smaller.json.error).toContain('already added with a different package');
+    expect(await readFile(join(home, 'state/tools/skills/aws/references/profiles.md'), 'utf8')).toBe('profiles\n');
     await host.stop();
     host = await boot(home);
+    const same = await call(host, 'POST', '/v1/tools/installs', {
+      project: 'ferretry',
+      as: 'two',
+      package: { manifest: manifest(), skill: skill() },
+    });
+    expect(same.json).toMatchObject({ packageStored: false });
     expect((await call(host, 'GET', '/v1/tools')).json.installs).toHaveLength(2);
   }, 60_000);
 

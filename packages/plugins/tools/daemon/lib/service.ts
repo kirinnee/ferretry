@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { Instant } from '@ferretry/std';
 import {
   defaultSecretName,
   installLabel,
   type ProjectToolsFile,
   secretReferenceTo,
+  type SkillFile,
   skillRefusal,
   type ToolAddAnswer,
   type ToolAddRequest,
@@ -20,6 +22,7 @@ import {
 } from '../../contract/index.ts';
 import {
   type InstallFiles,
+  type InstallWrite,
   type KnownProject,
   type PackageFiles,
   type ProjectDirectory,
@@ -100,17 +103,28 @@ export class ToolsService {
 
   async add(request: ToolAddRequest): Promise<ToolAddAnswer> {
     const project = await resolveProject(this.deps.projects, request.project);
-    const existing = request.package === undefined ? await this.deps.packages.read(request.tool as string) : undefined;
-    if (request.package === undefined && existing === undefined)
+    const given = request.package;
+    const existing = await this.deps.packages.read(given?.manifest.name ?? (request.tool as string));
+    if (given === undefined && existing === undefined)
       throw new ToolsRefused(
         404,
         `no tool ${String(request.tool)} has been added yet; give its package folder (\`fy tool add <folder> --as …\`)`,
       );
-    const pkg = request.package?.manifest ?? (existing as { package: ToolPackage }).package;
-    if (request.package !== undefined) {
-      const refusal = skillRefusal(request.package.skill);
+    const pkg = given?.manifest ?? (existing as { package: ToolPackage }).package;
+    if (given !== undefined) {
+      const refusal = skillRefusal(given.skill);
       if (refusal !== undefined) throw new ToolsRefused(400, refusal);
     }
+    // The package is shared by every project's installs, so an add never swaps one that is in use: a package folder for a tool
+    // already added must be the package stored (changing it is a later, owner-only act), and only a tool nothing installs
+    // and no held edit waits on may be given a different one.
+    const differs =
+      given !== undefined && existing !== undefined && !(await this.#samePackage(existing.package, given));
+    if (differs && (this.#installed(pkg.name) || (await this.#anyHeld())))
+      throw new ToolsRefused(
+        409,
+        `tool ${pkg.name} is already added with a different package; remove its installs first`,
+      );
     const install = this.#install(pkg, request);
     const file = this.deps.installs.all().get(project.id) ?? { tools: {} };
     const entry = file.tools[pkg.name] ?? { installs: {} };
@@ -120,12 +134,14 @@ export class ToolsService {
         `${installLabel(pkg.name, request.as)} is already installed in ${project.name}; remove it first or choose another name`,
       );
     const etag = await this.deps.installs.etag(project.id);
-    // The package lands first (its manifest last), the install file second; a refused install file takes a NEW package
-    // back out, so a failed add leaves nothing of itself behind.
-    const wasNew = existing === undefined && (await this.deps.packages.read(pkg.name)) === undefined;
-    if (request.package !== undefined) await this.deps.packages.put(pkg, request.package.skill);
+    // The package lands first (its manifest last), the install file second. A REFUSED install file takes a package this add
+    // brought back out, so a failed add leaves nothing of itself behind; a HELD one keeps it, because the kernel keeps the
+    // held edit and on confirm the install must find its tool.
+    const store = given !== undefined && (existing === undefined || differs);
+    if (store) await this.deps.packages.put(pkg, given.skill);
+    let written: InstallWrite;
     try {
-      await this.deps.installs.write(
+      written = await this.deps.installs.write(
         project.id,
         {
           tools: {
@@ -139,11 +155,12 @@ export class ToolsService {
         etag,
       );
     } catch (error) {
-      if (wasNew) await this.deps.packages.remove(pkg.name).catch(() => undefined);
+      if (store && existing === undefined) await this.deps.packages.remove(pkg.name).catch(() => undefined);
       throw error;
     }
+    if (written.kind === 'held') throw new ToolsRefused(409, written.sentence);
     const row = this.#row(project, pkg, request.as, install, (entry.default ?? request.as) === request.as);
-    return { install: row, packageStored: request.package !== undefined };
+    return { install: row, packageStored: store };
   }
 
   async remove(tool: string, install: string, projectRef?: string): Promise<ToolRemoveAnswer> {
@@ -158,13 +175,15 @@ export class ToolsService {
       remaining.length === 0
         ? otherTools
         : { ...otherTools, [tool]: { ...(defaultNow === undefined ? {} : { default: defaultNow }), installs: left } };
-    await this.deps.installs.write(
+    const written = await this.deps.installs.write(
       project.id,
       Object.keys(tools).length === 0 ? undefined : { tools },
       await this.deps.installs.etag(project.id),
     );
+    if (written.kind === 'held') throw new ToolsRefused(409, written.sentence);
+    // A held edit may name this tool (the kernel never shows its text), so while any waits the package stays.
     let packageRemoved = false;
-    if (![...this.deps.installs.all().values()].some(other => other.tools[tool] !== undefined)) {
+    if (!this.#installed(tool) && !(await this.#anyHeld())) {
       await this.deps.packages.remove(tool);
       packageRemoved = true;
     }
@@ -181,16 +200,44 @@ export class ToolsService {
     const project = await this.#holder(request.tool, request.install, request.project);
     const file = this.deps.installs.all().get(project.id) as ProjectToolsFile;
     const entry = file.tools[request.tool] as NonNullable<ProjectToolsFile['tools'][string]>;
-    if (entry.default !== request.install)
-      await this.deps.installs.write(
+    if (entry.default !== request.install) {
+      const written = await this.deps.installs.write(
         project.id,
         { tools: { ...file.tools, [request.tool]: { ...entry, default: request.install } } },
         await this.deps.installs.etag(project.id),
       );
+      if (written.kind === 'held') throw new ToolsRefused(409, written.sentence);
+    }
     return { project: { id: project.id, name: project.name }, tool: request.tool, install: request.install };
   }
 
   // ─── private ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** Whether any project has an install of `tool` in effect. */
+  #installed(tool: string): boolean {
+    return [...this.deps.installs.all().values()].some(file => file.tools[tool] !== undefined);
+  }
+
+  /** Whether any project's tools file has an edit held for the owner. */
+  async #anyHeld(): Promise<boolean> {
+    const ids = new Set([
+      ...this.deps.installs.all().keys(),
+      ...(await knownProjects(this.deps.projects)).map(project => project.id),
+    ]);
+    return [...ids].some(id => this.deps.installs.held(id));
+  }
+
+  /** Whether the package a caller gave is the one stored: the same manifest and the same skill files. */
+  async #samePackage(
+    stored: ToolPackage,
+    given: { readonly manifest: ToolPackage; readonly skill: readonly SkillFile[] },
+  ): Promise<boolean> {
+    const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+    if (!isDeepStrictEqual(plain(stored), plain(given.manifest))) return false;
+    const byPath = (files: readonly SkillFile[]) =>
+      files.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return isDeepStrictEqual(byPath(await this.deps.packages.skill(stored.name)), byPath(given.skill));
+  }
 
   /** The one project that holds `tool`/`install`: the named one, or the only one that has it. */
   async #holder(tool: string, install: string, projectRef: string | undefined): Promise<KnownProject> {

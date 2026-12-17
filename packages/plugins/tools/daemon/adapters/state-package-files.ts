@@ -50,6 +50,17 @@ export class StatePackageFiles implements PackageFiles {
     return { package: parsed.data, skillFiles: (await this.#paths(tool)).length };
   }
 
+  async skill(tool: string): Promise<readonly SkillFile[]> {
+    if (!ToolNameSchema.safeParse(tool).success) return [];
+    const files: SkillFile[] = [];
+    for (const path of await this.#paths(tool)) {
+      const read = await this.state.read(TOOLS_SKILLS_STATE, `${tool}/${path}`).catch(() => undefined);
+      const content = read === undefined || !read.ok ? undefined : textOf(read.value);
+      if (content !== undefined) files.push({ path, content });
+    }
+    return files;
+  }
+
   async list(): Promise<readonly string[]> {
     return (await this.state.list(TOOLS_PACKAGES_STATE))
       .filter(name => ToolNameSchema.safeParse(name).success)
