@@ -329,21 +329,25 @@ export function ProjectsHub({
           </section>
         )}
 
-        <ProjectSuggestions
-          rows={suggestions}
-          unreadReason={suggestionsError}
-          status={status}
-          scanning={scanning}
-          stoppedBy={stoppedBy}
-          onNotNow={onNotNow}
-          onLookAgain={onLookAgain}
-          onConfirm={path => {
-            void onRegister(confirmDiscoveryRequest(path)).then(accepted => {
-              if (accepted) setConfirmed(path);
-            });
-          }}
-          now={now}
-        />
+        {/* Below the registry, so it is drawn only once the registry is: a block already on screen under a loader would be carried
+            up or down by the registry's own late answer. Drawn last, nothing is under it for ITS late answer to move. */}
+        {!(unread && loading) && (
+          <ProjectSuggestions
+            rows={suggestions}
+            unreadReason={suggestionsError}
+            status={status}
+            scanning={scanning}
+            stoppedBy={stoppedBy}
+            onNotNow={onNotNow}
+            onLookAgain={onLookAgain}
+            onConfirm={path => {
+              void onRegister(confirmDiscoveryRequest(path)).then(accepted => {
+                if (accepted) setConfirmed(path);
+              });
+            }}
+            now={now}
+          />
+        )}
       </div>{' '}
     </section>
   );

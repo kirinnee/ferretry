@@ -131,8 +131,15 @@ describe('ProjectsPage', () => {
 
     expect(mounted.container.textContent).toContain('Loading registered projects…');
     expect(mounted.container.querySelector('[data-loading="page"]')).not.toBeNull();
+    // The suggested folders sit below the registry: none is drawn while the registry loads, or its late answer would move them.
+    expect(mounted.container.querySelector('[data-project-suggestions-state], [data-project-suggestions]')).toBeNull();
 
     release([]);
+    await settled(
+      mounted,
+      c => c.querySelector('[data-project-suggestions-state], [data-project-suggestions]') !== null,
+      'the suggested folders, once the registry is read',
+    );
     await settle();
     await mounted.unmount();
   });
