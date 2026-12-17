@@ -4,7 +4,7 @@ import {
   type SpeakerDropCode,
   type SpeakerVerdict,
 } from '../../../contract/speaker.ts';
-import { stopsSpeech } from '../../../contract/backchannel.ts';
+import { hasStopWord, stopsSpeech } from '../../../contract/backchannel.ts';
 import { labelOf, type WindowLabel } from './reading.ts';
 import { SPEAKER_THRESHOLDS, type SpeakerThresholds } from './thresholds.ts';
 import { cosine, median, normalised, weightedMean } from './vectors.ts';
@@ -77,7 +77,12 @@ export interface TurnSummary {
   readonly atMs: number;
   /** The reply was being heard when the turn began. */
   readonly overReply: boolean;
-  /** The turn's final words: only read for a stop word said over the reply. */
+  /**
+   * The turn began over the reply or within the echo tail after its sound ({@link overReply} is the projection of what plays, which a
+   * hush or a page that paused the reply can leave false while the owner is still cutting it).
+   */
+  readonly nearReply?: boolean;
+  /** The turn's final words: only read for a stop word said over the reply or just after its sound. */
   readonly words: string;
   /**
    * The turn carries on an utterance the stream cut short (another voice kept talking): the same run, so not a SECOND dropped
@@ -291,7 +296,11 @@ export class SpeakerLock {
         this.lastAcceptedEnd !== undefined &&
         turn.atMs - this.lastAcceptedEnd <= t.shortGraceMs &&
         turn.best >= t.otherScore;
-      accepted = justAfter || (turn.overReply && stopsSpeech(turn.words));
+      // A stop word is the owner's cut: never dropped while the reply plays, or just after its sound (it may be paused or hushed).
+      accepted =
+        justAfter ||
+        (turn.overReply && stopsSpeech(turn.words)) ||
+        (turn.nearReply === true && hasStopWord(turn.words));
       return accepted ? { verdict: 'me' } : { verdict: 'unsure', code: SPEAKER_DROP_CODES.unsure };
     }
     const asked = this.asking(turn.atMs, !accepted && turn.continues !== true);
