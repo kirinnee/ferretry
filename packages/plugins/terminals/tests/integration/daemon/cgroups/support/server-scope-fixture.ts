@@ -44,6 +44,7 @@ const placement = new TmuxServerPlacement({
   busAddress: () => busAddressOf(process.env),
   startEmptyServer: async () => (await plain.execute(startEmptyServerArguments())).code === 0,
   pause: async ms => await new Promise<void>(resolve => setTimeout(resolve, ms)),
+  now: () => Date.now(),
 });
 slot.bind({ secure: async () => void (await placement.secure()) });
 const port = new ServerScopedTmuxProcess(plain, slot);

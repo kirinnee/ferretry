@@ -77,21 +77,34 @@ describe('stopping the unit the terminal server was born in', () => {
         .at(-1) ?? '';
     const serverScope = unitOf(seen.server);
     const paneScope = unitOf(seen.pane);
-    // What a stop of the unit would reach through the pane's scope: tmux names the unit its SERVER sits in (or none, when the
-    // server's scope is not one it follows). A pane that sits in the server's own scope has nothing to reach.
-    const partOf =
+    // What a stop of the unit would reach through the pane's scope: tmux names the unit its SERVER sits in, or none (measured on
+    // tmux 3.8 / systemd 255: a pane born after the move has an empty `PartOf=`). An empty answer only counts when the manager
+    // really has the scope loaded, so a scope it never read cannot pass for "tied to nothing".
+    const shown =
       paneScope === serverScope
-        ? serverScope
-        : run(['systemctl', '--user', 'show', paneScope, '-p', 'PartOf', '--value']).stdout.toString().trim();
+        ? undefined
+        : run(['systemctl', '--user', 'show', paneScope, '-p', 'LoadState', '-p', 'PartOf'])
+            .stdout.toString()
+            .trim()
+            .split('\n');
+    const loadState = shown === undefined ? 'loaded' : (shown.find(l => l.startsWith('LoadState='))?.slice(10) ?? '');
+    const partOf = shown === undefined ? serverScope : (shown.find(l => l.startsWith('PartOf='))?.slice(7) ?? 'unread');
 
     // Act: the stop a daemon restart does.
-    run(['systemctl', '--user', 'stop', unit]);
+    // The stop itself must have happened: a manager that times out answers non-zero and leaves the unit active, and the
+    // pids below would then be alive for the wrong reason.
+    const stopped = run(['systemctl', '--user', 'stop', unit]);
+    const state = run(['systemctl', '--user', 'is-active', unit]).stdout.toString().trim();
     await Bun.sleep(1500);
 
     // Assert
+    should({ stop: stopped.exitCode, stderr: stopped.stderr.toString().trim() }).deepEqual({ stop: 0, stderr: '' });
+    should(state).equal('inactive');
     should(alive(seen.pane)).be.true();
     should(alive(seen.server)).be.true();
     should(serverScope).match(/-tmux-[0-9a-f]+\.scope$/u);
+    should(loadState).equal('loaded');
+    should([serverScope, '']).containEql(partOf);
     should(partOf).not.equal(unit);
   }, 60_000);
 });

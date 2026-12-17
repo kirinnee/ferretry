@@ -45,6 +45,7 @@ import {
   LimitsService,
   MANAGER_ENVIRONMENT_NAMES,
   busAddressOf,
+  guardAwaiting,
   placementSentence,
   probeEnforcement,
   type SessionSpawnFactsPort,
@@ -305,6 +306,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
           busAddress: () => busAddressOf(hostNamedEnvironment(MANAGER_ENVIRONMENT_NAMES)),
           startEmptyServer: async () => (await deps.plainTmux.execute(startEmptyServerArguments())).code === 0,
           pause: async ms => await new Promise<void>(resolve => void after(ms, resolve)),
+          now: nowMs,
         })
       : undefined,
   );
@@ -316,10 +318,9 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
     if (outcome.kind === 'failed') log.warn(said);
     else log.info(said);
   };
-  void serverPlacement.then(placement => {
-    if (placement === undefined) return;
-    deps.serverScope.bind({ secure: async () => reportPlacement(await placement.secure()) });
-  });
+  // Bound NOW, not once the host's facts have been read: a command that starts the server in that first instant waits
+  // for the facts instead of passing unguarded. Where there is no placement (macOS, no user manager) it does nothing.
+  deps.serverScope.bind(guardAwaiting(serverPlacement, reportPlacement));
   kernel.jobs.add({
     id: 'tmux-server-placement',
     schedule: { every: milliseconds(LIMITS_TICK_MS) },

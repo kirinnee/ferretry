@@ -3,9 +3,12 @@ import should from 'should';
 import {
   adoptIntoScopeCommand,
   busAddressOf,
+  FAILURE_BACKOFF_MS,
+  guardAwaiting,
   type CgroupCommandResult,
   placementSentence,
   sliceOfCgroup,
+  type TmuxServerPlacementOutcome,
   TmuxServerPlacement,
   type TmuxServerPlacementPorts,
   tmuxScopeFinding,
@@ -25,6 +28,7 @@ const MOVED = '/user.slice/user-1000.slice/user@1000.service/app.slice/x-tmux-1.
 function world(
   overrides: Partial<TmuxServerPlacementPorts> & { readonly at?: string; readonly answer?: CgroupCommandResult } = {},
 ) {
+  const clock = { at: 1_000_000 };
   const ran: (readonly string[])[] = [];
   const ports: TmuxServerPlacementPorts = {
     ownCgroup: DAEMON,
@@ -40,9 +44,10 @@ function world(
     busAddress: () => BUS,
     startEmptyServer: async () => true,
     pause: async () => undefined,
+    now: () => clock.at,
     ...overrides,
   };
-  return { ran, placement: new TmuxServerPlacement(ports) };
+  return { ran, clock, placement: new TmuxServerPlacement(ports) };
 }
 
 describe('moving the terminal server out of the daemon unit', () => {
@@ -164,6 +169,7 @@ describe('what the daemon log says about a look', () => {
     should(placementSentence({ kind: 'failed', reason: 'refused' })).match(/would stop its panes: refused$/u);
     should(placementSentence({ kind: 'elsewhere' })).be.undefined();
     should(placementSentence({ kind: 'no-server' })).be.undefined();
+    should(placementSentence({ kind: 'no-bus' })).be.undefined();
   });
 });
 
@@ -189,9 +195,155 @@ describe('the bus of the user manager', () => {
     const outcome = await placement.ensure();
 
     // Assert
-    should(outcome).containDeep({ kind: 'failed' });
-    should(outcome.kind === 'failed' ? outcome.reason : '').match(/cannot be reached/u);
+    should(outcome).deepEqual({ kind: 'no-bus' });
     should(ran).be.empty();
+  });
+
+  it('does not start an empty server when there is no bus to move it with, and says so as the latest look', async () => {
+    // Arrange: no server runs and the daemon (a container) has no bus.
+    let started = 0;
+    const { ran, placement } = world({
+      busAddress: () => undefined,
+      serverPid: async () => undefined,
+      startEmptyServer: async () => {
+        started += 1;
+        return true;
+      },
+    });
+
+    // Act
+    const outcome = await placement.secure();
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'no-bus' });
+    should(started).equal(0);
+    should(ran).be.empty();
+    should(placement.latest()).deepEqual({ kind: 'no-bus' });
+  });
+});
+
+describe('a failure that is believed for a while', () => {
+  it('is not retried by the next opens within the backoff, keeps the doctor saying it, and is retried once it has passed', async () => {
+    // Arrange: the manager refuses (a wedged user manager answers after its whole timeout).
+    let answer: CgroupCommandResult = { code: 1, stdout: '', stderr: 'Call failed: Connection timed out\n' };
+    let asked = 0;
+    let at = DAEMON;
+    const { clock, placement } = world({
+      placement: { placement: async () => `0::${at}\n` },
+      commands: {
+        execute: async () => {
+          asked += 1;
+          if (answer.code === 0) at = MOVED;
+          return answer;
+        },
+      },
+    });
+
+    // Act
+    const first = await placement.secure();
+    clock.at += FAILURE_BACKOFF_MS - 1;
+    const second = await placement.secure();
+    const third = await placement.secure();
+    const duringBackoff = placement.latest();
+    clock.at += 1;
+    answer = { code: 0, stdout: 'o "/job/1"\n', stderr: '' };
+    const after = await placement.secure();
+
+    // Assert
+    should(first).deepEqual({ kind: 'failed', reason: 'Call failed: Connection timed out' });
+    should(second).equal(first);
+    should(third).equal(first);
+    should(asked).equal(2);
+    should(duringBackoff).equal(first);
+    should(tmuxScopeFinding(duringBackoff)?.state).equal('warn');
+    should(after.kind).equal('placed');
+  });
+
+  it('is believed for a minute, a number that is two ticks of the backstop timer', () => {
+    should(FAILURE_BACKOFF_MS).equal(60_000);
+  });
+
+  it('covers a move the manager accepts but never makes, and then asks the manager again rather than trusting the answer', async () => {
+    // Arrange: accepted, but the server never leaves the daemon's unit (a daemon in an SSH session scope).
+    const { ran, clock, placement } = world();
+
+    // Act
+    const stuck = await placement.secure();
+    const held = await placement.secure();
+    clock.at += FAILURE_BACKOFF_MS;
+    const again = await placement.secure();
+
+    // Assert
+    should(stuck.kind).equal('failed');
+    should(held).equal(stuck);
+    should(again.kind).equal('failed');
+    should(ran).have.length(2);
+  });
+
+  it('is forgotten when a later look does not fail, so a recovered server is secured at once', async () => {
+    // Arrange: refused once, then the tick finds the server in a scope (moved by hand).
+    let at = DAEMON;
+    let asked = 0;
+    const { placement } = world({
+      placement: { placement: async () => `0::${at}\n` },
+      commands: {
+        execute: async () => {
+          asked += 1;
+          return { code: 1, stdout: '', stderr: 'no' };
+        },
+      },
+    });
+    const failed = await placement.secure();
+    at = MOVED;
+
+    // Act
+    const looked = await placement.ensure();
+    const next = await placement.secure();
+
+    // Assert: no wait for the backoff to pass, and the doctor no longer warns.
+    should(failed.kind).equal('failed');
+    should(looked).deepEqual({ kind: 'elsewhere' });
+    should(next).deepEqual({ kind: 'elsewhere' });
+    should(asked).equal(1);
+  });
+});
+
+describe('the guard of a placement still being worked out', () => {
+  it('holds a command until the placement is known, then secures through it and reports the outcome', async () => {
+    // Arrange
+    let known: (value: { secure: () => Promise<TmuxServerPlacementOutcome> } | undefined) => void = () => undefined;
+    const pending = new Promise<{ secure: () => Promise<TmuxServerPlacementOutcome> } | undefined>(resolve => {
+      known = resolve;
+    });
+    const events: string[] = [];
+    const guard = guardAwaiting(pending, outcome => events.push(`report ${outcome.kind}`));
+
+    // Act: asked in the instant before the placement exists.
+    const asked = guard.secure().then(() => events.push('released'));
+    await Promise.resolve();
+    await Promise.resolve();
+    events.push('still waiting');
+    known({
+      secure: async () => {
+        events.push('secure');
+        return { kind: 'elsewhere' };
+      },
+    });
+    await asked;
+
+    // Assert
+    should(events).deepEqual(['still waiting', 'secure', 'report elsewhere', 'released']);
+  });
+
+  it('lets a command through, reporting nothing, where there is no placement', async () => {
+    // Arrange
+    const reported: unknown[] = [];
+
+    // Act
+    await guardAwaiting(Promise.resolve(undefined), outcome => reported.push(outcome)).secure();
+
+    // Assert
+    should(reported).be.empty();
   });
 });
 
@@ -310,6 +462,10 @@ describe('what the doctor says of the terminal server scope', () => {
     // Arrange / Act / Assert
     should(tmuxScopeFinding(undefined)).be.undefined();
     should(tmuxScopeFinding({ kind: 'no-server' })).be.undefined();
+    const noBus = tmuxScopeFinding({ kind: 'no-bus' });
+    should(noBus).containDeep({ state: 'ok', requirement: 'capability' });
+    should(noBus?.detail).not.match(/would stop every pane/u);
+    should(noBus?.detail).match(/nothing is moved/u);
     should(tmuxScopeFinding({ kind: 'elsewhere' })).containDeep({ state: 'ok', requirement: 'capability' });
     should(tmuxScopeFinding({ kind: 'placed', scope: 'x-tmux-1.scope' })?.detail).match(/stops no pane/u);
     const failed = tmuxScopeFinding({ kind: 'failed', reason: 'Call failed: refused' });

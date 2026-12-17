@@ -53,7 +53,11 @@ import { safeUnitPart } from './scope.ts';
  * - A server that dies and is reborn by a path that does not go through the terminal port (none is known) is in the
  *   daemon's unit until the next tick, and a pane spawned in that window is `PartOf=` it.
  * - A user manager that does not answer leaves the server where it is, and is said in the daemon log and the doctor;
- *   the pane still starts (a ferret is never refused for this) and a later tick tries again.
+ *   the pane still starts (a ferret is never refused for this). The failure is believed for {@link FAILURE_BACKOFF_MS},
+ *   so a wedged manager is waited on once a minute, not once per open; the tick tries again on its own. A server that
+ *   exits between two reads of one look is such a failure too, so a pane born in the next minute may be unguarded.
+ * - No bus (a container: neither DBUS_SESSION_BUS_ADDRESS nor XDG_RUNTIME_DIR): nothing can be moved, so the empty server
+ *   is not started and the doctor does not claim a daemon stop would stop the panes.
  * - The server now outlives its last pane (`exit-empty off`): an idle empty server is the price of never having a
  *   pane born before the move.
  * - No systemd (macOS, a system without a user manager): nothing to do, and nothing is attempted.
@@ -135,15 +139,29 @@ export interface TmuxServerPlacementPorts {
   readonly startEmptyServer: () => Promise<boolean>;
   /** Waits `ms`: the manager runs the move as a job after it answers. */
   readonly pause: (ms: number) => Promise<void>;
+  /** The clock, in milliseconds, that dates a failure for {@link FAILURE_BACKOFF_MS}. */
+  readonly now: () => number;
 }
 
 /** How long, and how often, {@link TmuxServerPlacement.secure} waits for the manager's job to move the server. */
 const SETTLE_LOOKS = 40;
 const SETTLE_PAUSE_MS = 50;
 
+/**
+ * How long a failed look is believed before {@link TmuxServerPlacement.secure} tries again. Without it every pane, job
+ * and ferret open pays the manager's whole answer time: up to the 10 s busctl timeout when the user manager is wedged,
+ * about 2 s (the settle loop) when it accepts a move it cannot make. 60 s is two ticks of the backstop timer
+ * (`LIMITS_TICK_MS`, 30 s, which keeps trying on its own): a wedged manager costs one wait a minute instead of one per
+ * open, while a manager that comes back is used again within a minute. The pane still starts meanwhile, and the doctor
+ * row keeps saying the failure for as long as it is the latest look.
+ */
+export const FAILURE_BACKOFF_MS = 60_000;
+
 /** What one look did. */
 export type TmuxServerPlacementOutcome =
   | { readonly kind: 'no-server' }
+  /** The daemon has no way to reach a user manager (no bus address): nothing can be moved, and nothing is started. */
+  | { readonly kind: 'no-bus' }
   /** The server is not in the daemon's cgroup: moved before, or never there. */
   | { readonly kind: 'elsewhere' }
   | { readonly kind: 'placed'; readonly scope: string }
@@ -163,6 +181,8 @@ export class TmuxServerPlacement {
   #securing: Promise<TmuxServerPlacementOutcome> | undefined;
   /** What the latest look found, for the doctor ({@link TmuxServerPlacement.latest}). */
   #latest: TmuxServerPlacementOutcome | undefined;
+  /** When {@link #latest} failed, for {@link FAILURE_BACKOFF_MS}; `undefined` while the latest look did not fail. */
+  #failedAt: number | undefined;
 
   constructor(private readonly ports: TmuxServerPlacementPorts) {}
 
@@ -177,13 +197,23 @@ export class TmuxServerPlacement {
    * throws and never refuses a launch: a failure is the outcome, said by the caller.
    */
   async secure(): Promise<TmuxServerPlacementOutcome> {
+    const believed = this.#believedFailure();
+    if (believed !== undefined) return believed;
     this.#securing ??= this.#secure().finally(() => {
       this.#securing = undefined;
     });
     return await this.#securing;
   }
 
+  /** The latest look when it failed less than {@link FAILURE_BACKOFF_MS} ago, else `undefined`: look again. */
+  #believedFailure(): TmuxServerPlacementOutcome | undefined {
+    if (this.#latest?.kind !== 'failed' || this.#failedAt === undefined) return undefined;
+    return this.ports.now() - this.#failedAt < FAILURE_BACKOFF_MS ? this.#latest : undefined;
+  }
+
   async #secure(): Promise<TmuxServerPlacementOutcome> {
+    // No bus, no manager to ask: starting the server empty would only leave one idle server behind for nothing.
+    if (this.ports.busAddress() === undefined) return this.#remember({ kind: 'no-bus' });
     if ((await this.ports.serverPid()) === undefined && !(await this.ports.startEmptyServer())) {
       return this.#remember({ kind: 'failed', reason: 'the terminal server could not be started empty' });
     }
@@ -194,6 +224,8 @@ export class TmuxServerPlacement {
       if ((await this.#cgroupOf(pid)) !== this.ports.ownCgroup) return outcome;
       await this.ports.pause(SETTLE_PAUSE_MS);
     }
+    // Said as failed, and forgotten as accepted: the next look (after the backoff) asks the manager again.
+    this.#accepted = undefined;
     return this.#remember({
       kind: 'failed',
       reason: `the user manager accepted moving terminal server ${String(pid)} but it is still in the daemon's own unit`,
@@ -210,6 +242,7 @@ export class TmuxServerPlacement {
 
   #remember(outcome: TmuxServerPlacementOutcome): TmuxServerPlacementOutcome {
     this.#latest = outcome;
+    this.#failedAt = outcome.kind === 'failed' ? this.ports.now() : undefined;
     return outcome;
   }
 
@@ -240,12 +273,7 @@ export class TmuxServerPlacement {
     const scope = tmuxServerScopeName(this.ports.nonce());
     const slice = sliceOfCgroup(this.ports.ownCgroup) ?? 'app.slice';
     const busAddress = this.ports.busAddress();
-    if (busAddress === undefined)
-      return {
-        kind: 'failed',
-        reason:
-          'the daemon has neither DBUS_SESSION_BUS_ADDRESS nor XDG_RUNTIME_DIR, so the user manager cannot be reached',
-      };
+    if (busAddress === undefined) return { kind: 'no-bus' };
     try {
       const result = await this.ports.commands.execute(adoptIntoScopeCommand({ scope, slice, pid, busAddress }));
       if (result.code !== 0)
@@ -301,6 +329,24 @@ export class TmuxServerScopeSlot {
   }
 }
 
+/**
+ * The guard for a placement that is still being worked out (it needs the host's facts, read once at boot): it waits for
+ * them, so a command that starts the server in the first instant is held until the placement exists, not let through
+ * unguarded. Resolves to nothing where there is no placement to ask (macOS, no user manager). `report` is told each
+ * outcome the placement reaches.
+ */
+export function guardAwaiting(
+  placement: Promise<Pick<TmuxServerPlacement, 'secure'> | undefined>,
+  report: (outcome: TmuxServerPlacementOutcome) => void,
+): TmuxServerScopeGuard {
+  return {
+    secure: async () => {
+      const ready = await placement;
+      if (ready !== undefined) report(await ready.secure());
+    },
+  };
+}
+
 /** The doctor row about the terminal server's scope: the shape of the kernel's `DoctorFinding`, without importing it. */
 export interface TmuxScopeFinding {
   readonly state: 'ok' | 'warn';
@@ -316,6 +362,14 @@ export interface TmuxScopeFinding {
  */
 export function tmuxScopeFinding(outcome: TmuxServerPlacementOutcome | undefined): TmuxScopeFinding | undefined {
   if (outcome === undefined || outcome.kind === 'no-server') return undefined;
+  // Nothing to warn of: with no bus there is no user manager to ask, so nothing is moved and no scope is involved.
+  if (outcome.kind === 'no-bus')
+    return {
+      state: 'ok',
+      detail:
+        'the daemon has no user manager bus (neither DBUS_SESSION_BUS_ADDRESS nor XDG_RUNTIME_DIR), so the terminal server is left where it starts and nothing is moved',
+      requirement: 'capability',
+    };
   if (outcome.kind === 'failed')
     return {
       state: 'warn',
