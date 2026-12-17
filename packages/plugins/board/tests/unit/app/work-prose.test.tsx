@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { provideToShell } from '@ferretry/app';
-import { interact, type Mounted, mount, must, settleUntil, ShellContext, WithViewPlace } from '@ferretry/app/testing';
+import { interact, type Mounted, mount, settleUntil, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
 
@@ -55,8 +55,6 @@ let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
   view = null;
-  // What this device last read of a document never leaks from one test into the next.
-  globalThis.localStorage?.removeItem('fy-work-last-read-v1');
 });
 const show = async (element: ReactElement): Promise<HTMLElement> => {
   view = await mount(element);
@@ -98,34 +96,6 @@ describe('the board draws a task’s text with the one Work prose view', () => {
     expect(root.querySelector('code')?.textContent).toBe('code');
     expect([...root.querySelectorAll('li')].map(item => item.textContent)).toEqual(['one', 'two']);
   });
-
-  it('says what changed since this device last read a spec, when it has a document key', async () => {
-    const host = globalThis as { localStorage?: unknown };
-    const original = Object.getOwnPropertyDescriptor(host, 'localStorage');
-    const data = new Map<string, string>();
-    Object.defineProperty(host, 'localStorage', {
-      configurable: true,
-      value: {
-        getItem: (key: string) => data.get(key) ?? null,
-        setItem: (key: string, value: string) => void data.set(key, value),
-      },
-    });
-    try {
-      await show(shell(<Prose docKey="task:laptop:F1:brief" text="version one" />, false));
-      await view?.unmount();
-      const root = await show(shell(<Prose docKey="task:laptop:F1:brief" text="version two" />, false));
-      expect(root.querySelector('[data-work-changed]')).not.toBeNull();
-      const show2 = must(
-        [...root.querySelectorAll('button')].find(item => item.textContent === 'Show changes'),
-        'the button',
-      );
-      await interact(() => show2.click());
-      expect(root.querySelector('[data-rendered-side="old"]')?.textContent).toContain('version one');
-    } finally {
-      if (original === undefined) delete host.localStorage;
-      else Object.defineProperty(host, 'localStorage', original);
-    }
-  });
 });
 
 describe('TaskReferences', () => {
@@ -162,7 +132,7 @@ describe('TaskReferences', () => {
 });
 
 describe('the task detail and the progress panel', () => {
-  it('draw a task’s brief as a Work document and its progress with the one Work prose view', async () => {
+  it('draw a task’s brief and its progress with the one Work prose view', async () => {
     const withText = boardTask('F1', {
       brief: 'The **brief**',
       progress: { now: 'Doing it', doneSoFar: '', next: 'See &F1' },
@@ -189,10 +159,9 @@ describe('the task detail and the progress panel', () => {
       ),
     );
     await flush();
-    expect(view.container.querySelector('[data-work-document]')?.getAttribute('data-work-document')).toBe(
-      'd1:task:F1:brief',
+    expect(view.container.querySelector('[data-section="brief"] section[data-mark="durian"]')?.textContent).toBe(
+      'The **brief**',
     );
-    expect(view.container.textContent).toContain('The **brief**');
     await view.unmount();
 
     const client = {

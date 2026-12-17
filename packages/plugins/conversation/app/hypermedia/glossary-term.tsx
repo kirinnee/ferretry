@@ -38,7 +38,9 @@ export function placeTip(anchor: DOMRect, frame: DOMRect, tipWidth: number): { l
  * A TIP BELONGS TO THE TEXT IT WAS OPENED ON. Durian draws a term by its place in the document, so React would carry an open tip
  * to whatever term lands in that place after a rewrite. Every term node carries the `epoch` of the document it was made for (its
  * text and the glossary), and a tip that was opened under another epoch is closed: any change of the text closes an open tip, and
- * none moves to another term. The word itself is updated in place, so a focused term stays focused.
+ * none moves to another term. The word itself is updated in place, so Durian's own element would stay focused, now on a DIFFERENT
+ * term, and the next Enter would open it: when the epoch under a focused word (or a focused tip) ends, focus moves to the prose
+ * box, which is never a term.
  *
  * THE MEANING IS WORK TEXT: it is drawn by `WorkProse` (Markdown, our references, the same proof), with no glossary of its own,
  * so a term inside a tip is plain. A block of prose cannot sit inside the sentence, so the tip is drawn into the prose box the
@@ -83,6 +85,23 @@ export function GlossaryTerm({ text, data }: { readonly text: string; readonly d
       document.removeEventListener('keydown', onEscape);
     };
   }, [open, epoch]);
+
+  // The text under a focused term was rewritten: its element now holds whatever term landed in this place, so the reader is moved off it.
+  const seen = useRef(epoch);
+  useLayoutEffect(() => {
+    if (seen.current === epoch) return;
+    seen.current = epoch;
+    const active = document.activeElement;
+    const box = word.current?.closest(BOX);
+    if (
+      !(box instanceof HTMLElement) ||
+      active === null ||
+      !(word.current?.contains(active) || tip.current?.contains(active))
+    )
+      return;
+    if (!box.hasAttribute('tabindex')) box.setAttribute('tabindex', '-1');
+    box.focus({ preventScroll: true });
+  }, [epoch]);
 
   // Placed before the first paint of every opening, from the words and the box as they are now.
   useLayoutEffect(() => {

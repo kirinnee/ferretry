@@ -53,7 +53,7 @@ export type Reading =
   | {
       readonly kind: 'rich';
       readonly read: ReadMessage;
-      /** The text this document was read from: what is on screen when it is drawn (a streaming or rewritten message keeps drawing the last one while the next is read). */
+      /** The text this document was read from: a term's tip belongs to it (`glossary-term.tsx`), so a rewrite ends the tip. */
       readonly source: string;
       /** The id prefix this document was read with: the same for every message of the same text, so the document can be kept. */
       readonly prefix: string;
@@ -126,10 +126,14 @@ class WeightedLru {
 
 /** One message on screen: what it last asked for, and the last document it drew. */
 export interface Slot {
-  /** The ask waiting to be sent: replaced by every newer one. */
-  job: { readonly source: string; readonly arriving: boolean } | undefined;
+  /** The ask waiting to be sent: replaced by every newer one. `order` says which ask it was, counted per slot. */
+  job: { readonly source: string; readonly arriving: boolean; readonly order: number } | undefined;
   /** The last document this message drew, kept while its next one is awaited. */
   drawn: Reading | undefined;
+  /** The order of the ask `drawn` answers. An answer to an older ask never replaces it: the latest ask wins, never the latest answer. */
+  drawnOrder: number;
+  /** How many asks this slot has made. */
+  asks: number;
   /** When this slot's last ask was sent. */
   lastSent: number;
   /** A pending delayed ask (a streaming message asked for again too soon). */
@@ -139,6 +143,7 @@ export interface Slot {
 interface Running {
   readonly id: number;
   readonly slot: Slot;
+  readonly order: number;
   readonly source: string;
   readonly arriving: boolean;
   readonly timer: unknown;
@@ -166,6 +171,8 @@ export interface DurianReader {
   snapshot(slot: Slot, source: string, arriving: boolean): Reading;
   /** Asks for the message to be read (the latest ask of a slot replaces its earlier one). */
   want(slot: Slot, source: string, arriving: boolean): void;
+  /** Starts the worker if there is none and nothing is starting it, so the first text read waits for no load. */
+  warm(): void;
   /** The message is gone from the screen: its waiting ask is dropped. */
   release(slot: Slot): void;
   subscribe(listener: () => void): () => void;
@@ -201,9 +208,13 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
   const notify = (): void => {
     for (const listener of [...listeners]) listener();
   };
-  const keep = (slot: Slot, source: string, arriving: boolean, reading: Reading): void => {
+  const keep = (slot: Slot, order: number, source: string, arriving: boolean, reading: Reading): void => {
     settled[arriving ? 1 : 0].set(source, reading);
-    if (reading.kind === 'rich') slot.drawn = reading;
+    // The answer to an ask the slot has since passed (a later ask was already drawn from the cache) is kept for its text, never drawn over the newer.
+    if (reading.kind === 'rich' && order > slot.drawnOrder) {
+      slot.drawn = reading;
+      slot.drawnOrder = order;
+    }
   };
 
   /** Ends the worker, whatever it was doing. */
@@ -228,7 +239,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     running = undefined;
     if (done === undefined) return;
     timers.clear(done.timer);
-    keep(done.slot, done.source, done.arriving, reading);
+    keep(done.slot, done.order, done.source, done.arriving, reading);
     notify();
   };
 
@@ -310,7 +321,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       if (!starting) start();
       return;
     }
-    const { source, arriving } = next.job;
+    const { source, arriving, order } = next.job;
     next.job = undefined;
     next.lastSent = timers.now();
     const id = nextId++;
@@ -320,6 +331,7 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     running = {
       id,
       slot,
+      order,
       source,
       arriving,
       timer: timers.set(() => {
@@ -339,14 +351,31 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
   };
 
   return {
-    slot: () => ({ job: undefined, drawn: undefined, lastSent: Number.NEGATIVE_INFINITY, timer: undefined }),
+    slot: () => ({
+      job: undefined,
+      drawn: undefined,
+      drawnOrder: 0,
+      asks: 0,
+      lastSent: Number.NEGATIVE_INFINITY,
+      timer: undefined,
+    }),
     snapshot: (slot, source, arriving) => cached(source, arriving) ?? slot.drawn ?? PENDING,
+    warm() {
+      if (worker === undefined && !starting) start();
+    },
     want(slot, source, arriving) {
-      if (cached(source, arriving) !== undefined) {
+      const order = ++slot.asks;
+      const known = cached(source, arriving);
+      if (known !== undefined) {
         slot.job = undefined;
+        // What the message now shows is this ask's answer: nothing older may be drawn over it.
+        if (known.kind === 'rich') {
+          slot.drawn = known;
+          slot.drawnOrder = order;
+        }
         return;
       }
-      slot.job = { source, arriving };
+      slot.job = { source, arriving, order };
       if (slot.timer !== undefined) return;
       const wait = slot.lastSent + streamInterval - timers.now();
       if (!arriving || wait <= 0) {

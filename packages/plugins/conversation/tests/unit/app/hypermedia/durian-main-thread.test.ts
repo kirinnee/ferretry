@@ -12,12 +12,6 @@
  * and one with no literal start at all FAILS (a specifier built at run time is not something this guard can prove anything about).
  * A relative specifier written `.js` is the `.ts` source it names. `durian-worker-bundle.test.ts` holds the other half: in the
  * BUILT bundles, Durian's parser lands only in the worker chunk.
- *
- * THE ONE EXEMPTION (E20, lead ruling): `work-sync-reading.ts` reads a WORK text of at most `WORK_SYNC_PARSE_BYTES` (32 KiB: an
- * agenda tab, a task's spec) on the page's thread, because a worker's answer comes after the first paint and a phone then saw the
- * page move. It is the only module besides the worker's answer function that reaches the parser, it is asked for through the one
- * hook below and only when a surface says `here` (the chat never does), and a text over the bound still goes to the worker.
- * Everything above that module is the page's own and is not walked: the rule below is that nothing ELSE reaches the parser.
  */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -136,15 +130,12 @@ for (const [from, imports] of graph)
 /** Every module that imports `target`, directly. */
 const importersOf = (target: string): string[] => [...new Set(importers.get(target) ?? [])];
 
-/** The one module of the page that reads text with the parser (see the header). */
-const SANCTIONED = `${HYPERMEDIA}/work-sync-reading.ts`;
-
-/** Every module that reaches any of `starts` through imports, and the starts themselves; the sanctioned module is a start's end, never walked past. */
+/** Every module that reaches any of `starts` through imports, and the starts themselves. */
 function reaching(starts: readonly string[]): Set<string> {
   const seen = new Set(starts);
   const pending = [...starts];
   for (let next = pending.pop(); next !== undefined; next = pending.pop())
-    for (const importer of next === SANCTIONED ? [] : importersOf(next))
+    for (const importer of importersOf(next))
       if (!seen.has(importer)) {
         seen.add(importer);
         pending.push(importer);
@@ -174,19 +165,7 @@ describe('the Durian parser and the main thread', () => {
     const above = reaching([`${HYPERMEDIA}/parse-message.ts`, `${HYPERMEDIA}/durian.ts`]);
     above.delete(`${HYPERMEDIA}/parse-message.ts`);
     above.delete(`${HYPERMEDIA}/durian.ts`);
-    expect([...above].sort()).toEqual([`${HYPERMEDIA}/durian-answer.ts`, `${HYPERMEDIA}/durian-worker.ts`, SANCTIONED]);
-    // The exemption is reached by one module, the reading hook, and the hook is used by one component.
-    expect(importersOf(SANCTIONED)).toEqual([`${HYPERMEDIA}/use-durian-reading.ts`]);
-  });
-
-  it('is asked of the page only for a Work text: the chat never says `here`, and a message still arriving is never read on the page', () => {
-    const hook = readFileSync(resolve(root, `${HYPERMEDIA}/use-durian-reading.ts`), 'utf8');
-    expect(hook).toContain('here && !arriving');
-    const chat = readFileSync(resolve(root, 'packages/plugins/conversation/app/chat/transcript-row.tsx'), 'utf8');
-    expect(chat).not.toContain('readHere');
-    // Only the view provided to the shell (`ProvidedProse`) asks for it.
-    const asking = sources.filter(path => /\breadHere\b/u.test(readFileSync(resolve(root, path), 'utf8'))).sort();
-    expect(asking).toEqual([`${HYPERMEDIA}/hypermedia-prose.tsx`, `${HYPERMEDIA}/voice-pieces.tsx`]);
+    expect([...above].sort()).toEqual([`${HYPERMEDIA}/durian-answer.ts`, `${HYPERMEDIA}/durian-worker.ts`]);
   });
 
   it('is not started by any module: the worker is a bundler entry, never an import', () => {
@@ -211,7 +190,6 @@ describe('the Durian parser and the main thread', () => {
 
   it('computes no dynamic import it cannot be read through: a template must start with a folder, and may land on no parser module', () => {
     const reachable = reaching([`${HYPERMEDIA}/parse-message.ts`, `${HYPERMEDIA}/durian.ts`]);
-    // The page's own modules above the sanctioned one are lazily loaded as a chunk; they are not the parser's route (see the header).
     for (const [path, { computed }] of modules)
       for (const each of computed) {
         expect(
@@ -244,7 +222,11 @@ describe('the Durian parser and the main thread', () => {
   });
 
   it('is asked for by the page through one hook, which one component uses: every surface that draws a message (the chat, the agenda and its cards) goes through it', () => {
-    expect(importersOf(`${HYPERMEDIA}/use-durian-reading.ts`)).toEqual([`${HYPERMEDIA}/hypermedia-prose.tsx`]);
+    // The one component that reads text, and the idle warm-up that only starts the worker (`durian-warmup-host.ts`): it reads nothing and imports no parser.
+    expect(importersOf(`${HYPERMEDIA}/use-durian-reading.ts`)).toEqual([
+      `${HYPERMEDIA}/durian-warmup-host.ts`,
+      `${HYPERMEDIA}/hypermedia-prose.tsx`,
+    ]);
     // The surfaces that draw a message reach that component: the transcript row directly, every other one through `shell.prose`.
     const prose = reaching([`${HYPERMEDIA}/hypermedia-prose.tsx`]);
     expect(prose.has('packages/plugins/conversation/app/chat/transcript-row.tsx')).toBe(true);

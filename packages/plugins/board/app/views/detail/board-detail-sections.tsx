@@ -5,7 +5,7 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
-import { type ProseTerm, WorkDocument } from '@ferretry/app';
+import { type ProseTerm, WorkProse } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
@@ -55,7 +55,7 @@ export function Avatar({ name }: { readonly name: string }) {
   );
 }
 
-/** A task text. Given a `docKey` (the brief, the spec) it also says what changed since this device last read it. */
+/** A task text. Given a `docKey` (the brief, the spec) its box keeps the height it had when this device last drew it. */
 export function Prose({
   text,
   docKey,
@@ -71,7 +71,7 @@ export function Prose({
       {docKey === undefined ? (
         taskProse(text)
       ) : (
-        <WorkDocument className="fy-seg" docKey={docKey} text={text} {...(terms === undefined ? {} : { terms })} />
+        <WorkProse className="fy-seg" docKey={docKey} text={text} {...(terms === undefined ? {} : { terms })} />
       )}
     </div>
   );

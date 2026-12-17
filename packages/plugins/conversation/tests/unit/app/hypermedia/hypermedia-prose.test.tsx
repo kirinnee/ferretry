@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { DemotingProse } from '../../../../app/hypermedia/demoting-prose.tsx';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
+import { inProcessReader, withDurianReader } from '../../../support/durian-reader.tsx';
 
 const FENCE = '`'.repeat(3);
 const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${info}`, ...body, FENCE].join('\n');
@@ -463,5 +464,33 @@ describe('headings the surface does not want as headings (demoteHeadings, r12 R3
     // Only a heading changes: the prose around it is drawn as ever.
     expect(container.textContent).toContain('First, the short.');
     await unmount();
+  });
+});
+
+describe('a Work view warms the worker that reads its text', () => {
+  it('starts the reader’s worker when a provided prose view is entered, and hands its terms on', async () => {
+    const f = fixture();
+    const reader = inProcessReader();
+    let warmed = 0;
+    const warm = reader.warm.bind(reader);
+    reader.warm = () => {
+      warmed += 1;
+      warm();
+    };
+    const mounted = await mount(
+      inShell(
+        <ReferenceSurfaceProvider surface={f.surface}>
+          {withDurianReader(
+            <DemotingProse className="x" terms={[{ term: 'cache', meaning: 'saved work' }]} text="Use the cache." />,
+            reader,
+          )}
+        </ReferenceSurfaceProvider>,
+      ) as never,
+    );
+    await interact(() => Promise.resolve());
+    expect(warmed).toBe(1);
+    await interact(() => Promise.resolve());
+    expect(mounted.container.querySelector('.fy-term__word')?.textContent).toBe('cache');
+    await mounted.unmount();
   });
 });

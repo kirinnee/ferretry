@@ -24,8 +24,7 @@ export {
   ListRefresh,
   type ListRefreshEnvironment,
   PanelSlot,
-  WorkDocument,
-  WorkStage,
+  WorkProse,
   type ReferenceSurface,
   ReferenceSurfaceProvider,
   RECORD_FORMAT,
@@ -46,9 +45,9 @@ export {
   daemonSessionKey,
   daemonSessionScope,
 } from './lib/machine.ts';
-export {
-  type FerretConfig as SessionConfig,
-  type FerretStatus as SessionStatus,
+export type {
+  FerretConfig as SessionConfig,
+  FerretStatus as SessionStatus,
 } from './lib/ferret-view.ts';
 
 // ─── small pure helpers, this half's own ─────────────────────────────────────────────────────────────────────────

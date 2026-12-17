@@ -23,7 +23,6 @@ import {
   parseTaskRef,
   writtenProgressParts,
 } from '../../../contract/index.ts';
-import { WorkStage } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft, Link, MessageSquare, X } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from 'react';
@@ -240,8 +239,7 @@ function DetailBody({
   };
 
   return (
-    // Held back until its prose is final (`WorkStage`), so the swap from the stand-in to the document moves nothing visible.
-    <WorkStage className="fy-board-detail__content">
+    <div className="fy-board-detail__content">
       <header className="fy-board-detail__head" data-section="header">
         <div className="fy-board-detail__headline">
           <h2 className="fy-board-detail__title">
@@ -367,6 +365,6 @@ function DetailBody({
       <DetailSection id="history" title="History">
         <HistorySection context={historyContext} now={now} task={task} />
       </DetailSection>
-    </WorkStage>
+    </div>
   );
 }

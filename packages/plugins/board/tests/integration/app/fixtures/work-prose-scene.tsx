@@ -1,14 +1,13 @@
 /**
  * The browser entry for "Work text is Durian hypermedia": the REAL task detail (a spec with a table, a `&F4` reference and a
- * fence) and an agenda tab (`WorkDocument`, a rewritten body with "changed since you last read it", in a surface that lends
- * the chat's fence door) over the registry's real halves, so Conversation's Durian view draws them as it draws the chat.
+ * fence) and an agenda tab (`WorkProse`, in a surface that lends the chat's fence door) over the registry's real halves, so
+ * Conversation's Durian view draws them as it draws the chat.
  *
  *   ?theme=<family>-<mode>
  *   ?scene=task|agenda      what to draw
- *   ?changed=1              the agenda tab was read before and has since been rewritten
  */
 
-import { ReferenceSurfaceProvider, WorkDocument } from '@ferretry/app';
+import { ReferenceSurfaceProvider, WorkProse } from '@ferretry/app';
 import { WithRegisteredSurfaces } from '@ferretry/app/testing/settings-shell';
 import { createRoot } from 'react-dom/client';
 import { DaemonBoardStore } from '../../../../app/lib/board-store.ts';
@@ -39,8 +38,7 @@ const SPEC = [
   '```',
 ].join('\n');
 
-const OLD_TAB = 'The plan is **per-job caches**.\n\n- one cache per job';
-const NEW_TAB = [
+const TAB = [
   'The plan is **one shared cache**.',
   '',
   '| Option | Cost |',
@@ -75,12 +73,6 @@ const store = new DaemonBoardStore(
   fakeEnvironment(),
 );
 
-if (params.get('changed') === '1')
-  window.localStorage.setItem(
-    'fy-work-last-read-v1',
-    JSON.stringify({ 'scene-machine:agenda:A1:why': { text: OLD_TAB, at: 1 } }),
-  );
-
 const phone = window.innerWidth < 700;
 const scene = params.get('scene') ?? 'task';
 
@@ -110,7 +102,7 @@ createRoot(document.getElementById('root') as HTMLElement).render(
             onTaskOpen: () => undefined,
           }}
         >
-          <WorkDocument docKey="agenda:A1:why" text={NEW_TAB} />
+          <WorkProse docKey="agenda:A1:why" text={TAB} />
         </ReferenceSurfaceProvider>
       </main>
     )}

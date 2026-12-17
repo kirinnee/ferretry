@@ -1,16 +1,15 @@
 import type { ProseProps, ProseTerm } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
-import { memo, useEffect, useId, useSyncExternalStore } from 'react';
+import { memo, useId, useSyncExternalStore } from 'react';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { useGlossaryDocument } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
-import { WORK_PENDING_MIN_HEIGHT } from './limits.ts';
 import { PENDING_READING_ATTRIBUTE, PlainFallback } from './plain-fallback.tsx';
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
 import { ReferenceChip } from './reference-chip.tsx';
 import { ReferenceProofProvider } from './reference-proof.tsx';
-import { useDurianReading } from './use-durian-reading.ts';
+import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
 import { hypermediaUrlPolicy } from './url-policy.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
@@ -32,7 +31,7 @@ import { VoicePieces } from './voice-pieces.tsx';
  *    belongs to, and a `:::human` segment draws its body even with `llm=none` (`llm-text.tsx`, decision C7).
  *  - LINKS go through our URL policy (never an image, an app route or a reference envelope) and open through the
  *    shell's one outside link; code carries our colours and references (`slots.tsx`).
- *  - THE PARSE IS NOT ON THIS THREAD (r12 H11), except a small Work text (`work-sync-reading.ts`, `readHere`: an agenda tab or a spec, at most 32 KiB). Durian reads the message in a worker (`durian-reader.ts`, `durian-worker.ts`);
+ *  - THE PARSE IS NOT ON THIS THREAD (r12 H11), for a Work text as for the chat: no text is read on the page. Durian reads the message in a worker (`durian-reader.ts`, `durian-worker.ts`);
  *    a parse that takes longer than its budget is ended and the message is shown as the plain text it is, with a note.
  *    Until the document arrives the plain text is drawn, so a message is readable at once. Over the author's cap a message
  *    is also plain text, never Durian's "too big" error.
@@ -60,8 +59,16 @@ const INLINES: readonly InlineDef[] = [
  * function, because the shell calls it as a view; `copyable` and `demoteHeadings` are Markdown's and a part has its own
  * copy, so they are not read. Headings are the surface's to restyle (`.dh-doc h1…h6`), as the agenda card does.
  */
-export function ProvidedProse(props: ProseProps) {
-  return <HypermediaProse readHere {...props} />;
+export function ProvidedProse({ text, className, terms }: ProseProps) {
+  // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
+  useWarmedDurianReader();
+  return (
+    <HypermediaProse
+      text={text}
+      {...(className === undefined ? {} : { className })}
+      {...(terms === undefined ? {} : { terms })}
+    />
+  );
 }
 
 export interface HypermediaProseProps {
@@ -77,10 +84,6 @@ export interface HypermediaProseProps {
    * (`glossary-term.tsx`). Absent: none. Equal terms are the same glossary, so a task refresh never redraws them.
    */
   readonly terms?: readonly ProseTerm[];
-  /** A Work text: one small enough is read in the render that draws it, with no worker and no stand-in (`work-sync-reading.ts`). */
-  readonly readHere?: boolean;
-  /** Told the text that is ON SCREEN whenever it changes: a document still being read keeps drawing the one before. */
-  readonly onShown?: (text: string) => void;
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
@@ -88,28 +91,21 @@ const HypermediaDocument = memo(function HypermediaDocument({
   className,
   arriving = false,
   terms,
-  readHere = false,
-  onShown,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
   // document arrives, and stays drawn, with a note, when the parse was too slow or failed.
-  const reading = useDurianReading(text, arriving, readHere);
+  const reading = useDurianReading(text, arriving);
   // ONE ID PER MESSAGE: the document is kept by text, so its ids carry a prefix made of the text; each message on screen puts its
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
   const { inlines, rich } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
-  // What is on screen: the document that was read (the last one, while the next is awaited) or, when there is none, this text.
-  const shown = reading.kind === 'rich' ? reading.source : text;
-  useEffect(() => onShown?.(shown), [onShown, shown]);
   return (
     <ReferenceProofProvider text={text}>
       <div
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""
         data-hm-header={header}
-        // A Work text too long to read here is awaited from the worker: its stand-in keeps the height a long text has, so the swap moves little.
-        style={reading.kind === 'pending' && readHere ? { minHeight: WORK_PENDING_MIN_HEIGHT } : undefined}
         {...(reading.kind === 'pending' ? { [PENDING_READING_ATTRIBUTE]: '' } : {})}
       >
         {rich !== null ? (

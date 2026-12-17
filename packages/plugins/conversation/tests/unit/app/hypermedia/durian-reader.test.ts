@@ -551,6 +551,87 @@ describe('one parse at a time, one ask per message', () => {
   });
 });
 
+describe('the latest ask wins: a late answer never draws over a newer reading (E20 round 5, #2)', () => {
+  const sourceOf = (reading: Reading): string => (reading.kind === 'rich' ? reading.source : reading.kind);
+
+  it('draws First, then Second, then Third as they are asked, and a pending Fourth keeps showing the latest one drawn', async () => {
+    const { reader, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'First', false);
+    const worker = await up();
+    worker.answer(1);
+    expect(sourceOf(reader.snapshot(slot, 'First', false))).toBe('First');
+    reader.want(slot, 'Second', false);
+    // Second is still being read: First stays drawn.
+    expect(sourceOf(reader.snapshot(slot, 'Second', false))).toBe('First');
+    reader.want(slot, 'Third', false);
+    worker.answer(2);
+    // Second's answer arrived after Third was asked, but Third was asked later than Second, so it only ever comes after it.
+    expect(sourceOf(reader.snapshot(slot, 'Third', false))).toBe('Second');
+    worker.answer(3);
+    expect(sourceOf(reader.snapshot(slot, 'Third', false))).toBe('Third');
+    expect(sourceOf(reader.snapshot(slot, 'Fourth', false))).toBe('Third');
+  });
+
+  it('keeps Third drawn when Second answers late, after Third was already answered from the cache', async () => {
+    const { reader, up } = rig();
+    const other = reader.slot();
+    reader.want(other, 'Third', false);
+    const worker = await up();
+    worker.answer(1);
+    const slot = reader.slot();
+    reader.want(slot, 'First', false);
+    worker.answer(2);
+    expect(sourceOf(reader.snapshot(slot, 'First', false))).toBe('First');
+    reader.want(slot, 'Second', false);
+    // The text moves on to Third before Second is read: Third is known, and is what the message is now.
+    reader.want(slot, 'Third', false);
+    expect(sourceOf(reader.snapshot(slot, 'Third', false))).toBe('Third');
+    worker.answer(3);
+    // The late answer is kept for its own text, never drawn over Third: a Fourth that is still being read shows Third, not Second or First.
+    expect(sourceOf(reader.snapshot(slot, 'Second', false))).toBe('Second');
+    expect(sourceOf(reader.snapshot(slot, 'Fourth', false))).toBe('Third');
+  });
+
+  it('still draws every streaming answer that is newer than the last drawn, even when it arrives after the next ask was queued', async () => {
+    const { reader, up, clock } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'a', true);
+    const worker = await up();
+    clock.advance(STREAM_INTERVAL_MS);
+    reader.want(slot, 'ab', true);
+    worker.answer(1);
+    expect(sourceOf(reader.snapshot(slot, 'abc', true))).toBe('a');
+    worker.answer(2);
+    expect(sourceOf(reader.snapshot(slot, 'abc', true))).toBe('ab');
+  });
+});
+
+describe('warming the worker', () => {
+  it('starts it once when there is none, so the first message waits for no load, and does nothing the second time', async () => {
+    const { reader, spawns, workers, up } = rig();
+    reader.warm();
+    reader.warm();
+    expect(spawns()).toBe(1);
+    const worker = await up();
+    reader.warm();
+    expect(spawns()).toBe(1);
+    // The message then goes straight to the warm worker.
+    const slot = reader.slot();
+    reader.want(slot, 'hello', false);
+    expect(workers).toHaveLength(1);
+    expect(worker.asked.map(ask => ask.source)).toEqual(['hello']);
+  });
+
+  it('tries again after a worker could not be had', async () => {
+    const { reader, spawns } = rig({ failSpawn: true });
+    reader.warm();
+    await settle();
+    reader.warm();
+    expect(spawns()).toBe(2);
+  });
+});
+
 describe('the cache is bounded by weight', () => {
   it('forgets the least recently used outcome when it is over, and always keeps the newest', async () => {
     const { reader, up } = rig({ cacheWeight: 280 });

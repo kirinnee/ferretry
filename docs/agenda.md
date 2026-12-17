@@ -377,8 +377,7 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
   - **The conversation is only the log.** The ferret answers there briefly and points at the tabs; it never retypes
     a tab into the conversation.
   - **Explainer mode by default, in hypermedia — the parts the agenda draws.** The agenda draws an ask's words with the one
-    Work prose view (`WorkDocument`, [hypermedia.md](hypermedia.md#work-text)), which also says "changed since you last
-    read it" after a rewrite. The agenda reads a tab as Durian
+    Work prose view (`WorkProse`, [hypermedia.md](hypermedia.md#work-text)). The agenda reads a tab as Durian
     hypermedia with **no `fy-render` door** (the surface table in
     [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)): a `fy-render` block written in a tab stays
     a code fence, so a chart, a picture, an interactive `html` page, a `task` or a `board` block does **not** draw

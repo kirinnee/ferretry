@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { PENDING_PROSE_ATTRIBUTE, provideToShell } from '@ferretry/app';
+import { deviceHeights, PENDING_PROSE_ATTRIBUTE, provideToShell } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, must, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { implementApp } from '@ferretry/kernel/manifest';
-import { type ReactElement, type ReactNode, useEffect, useState } from 'react';
+import { type ReactElement, type ReactNode, useState } from 'react';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
@@ -11,9 +11,9 @@ import { boardTask, fakeEnvironment, fakePort, flush, laneSetFor, laptop } from 
 ensureDom();
 
 /**
- * A TASK'S WORDS ON ITS DETAIL: what "changed since you last read it" compares is the brief as the task wrote it, on the
- * machine it was read from; the glossary reaches the prose view as the task's terms (Durian draws them, `glossary-term.test.tsx`)
- * and is never a change to the source.
+ * A TASK'S WORDS ON ITS DETAIL: the glossary reaches the prose view as the task's terms (Durian draws them,
+ * `glossary-term.test.tsx`) and is never a change to the source; a text that is still being read holds the height it had when
+ * this device last drew it, on the machine it was read from.
  */
 
 /** While true, every prose view says it is still being made, as Durian's does while its worker reads. */
@@ -24,15 +24,11 @@ function StandInProse({
   text,
   className,
   terms,
-  onShown,
 }: {
   text: string;
   className?: string;
   terms?: readonly { term: string }[];
-  onShown?: (text: string) => void;
 }) {
-  // Like Durian's view, it says which text it drew.
-  useEffect(() => onShown?.(text), [onShown, text]);
   const [open, setOpen] = useState<string | null>(null);
   const names = terms?.map(entry => entry.term) ?? [];
   const pattern = names.length === 0 ? null : new RegExp(`(${names.join('|')})`, 'giu');
@@ -147,26 +143,27 @@ const reopen = async (task: ReturnType<typeof boardTask>, daemon: string, provid
   return detail(task, daemon, provided);
 };
 
-describe('the brief on a task detail is remembered per machine', () => {
-  it('does not read machine B’s F1 as a rewrite of machine A’s F1', async () => {
-    const data = freshStorage();
-    await detail(boardTask('F1', { brief: 'Task on machine A' }), 'machine-a');
-    const root = await reopen(boardTask('F1', { brief: 'Task on machine B' }), 'machine-b');
-    expect(root.querySelector('[data-work-changed]')).toBeNull();
-    expect(Object.keys(JSON.parse(data.get('fy-work-last-read-v1') ?? '{}')).sort()).toEqual([
-      'machine-a:task:F1:brief',
-      'machine-b:task:F1:brief',
-    ]);
-    // Each machine's own rewrite is a rewrite, and shows ITS previous brief.
-    const again = await reopen(boardTask('F1', { brief: 'Task on machine B, rewritten' }), 'machine-b');
-    expect(again.querySelector('[data-work-changed]')).not.toBeNull();
-    await interact(() =>
-      must(again.querySelector('[data-work-changed] button'), 'show').dispatchEvent(
-        new MouseEvent('click', { bubbles: true }),
-      ),
-    );
-    expect(again.querySelector('[data-rendered-side="old"]')?.textContent).toContain('Task on machine B');
-    expect(again.querySelector('[data-rendered-side="old"]')?.textContent).not.toContain('machine A');
+describe('a text of a task holds the height it had on this device while it is still being read', () => {
+  /** The minimum height the box around the section drawn for `where` holds right now. */
+  const held = (root: ParentNode, where: string): string | undefined =>
+    (root.querySelector(`${where} section[data-mark="durian"]`)?.parentElement as HTMLElement | null)?.style.minHeight;
+
+  it('holds the brief at its remembered height on a revisit, on that machine only', async () => {
+    freshStorage();
+    deviceHeights.remember('held-a\u0000task:F1:brief', 321);
+    gate.held = true;
+    const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.' }), 'held-a', true);
+    expect(held(root, '[data-section="brief"]')).toBe('321px');
+    // Machine B's F1 is another document: nothing is held for it, and a first view may settle once.
+    const other = await reopen(boardTask('F1', { brief: 'Upgrade the cache.' }), 'held-b', true);
+    expect(held(other, '[data-section="brief"]')).toBe('');
+  });
+
+  it('lets go of the height the moment nothing is pending', async () => {
+    freshStorage();
+    deviceHeights.remember('held-c\u0000task:F1:brief', 321);
+    const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.' }), 'held-c', true);
+    expect(held(root, '[data-section="brief"]')).toBe('');
   });
 });
 
@@ -223,46 +220,6 @@ describe('the glossary is the task’s terms handed to its texts, never a change
     // Every term is still listed in the Terms table.
     expect(root.querySelector('[data-section="terms"]')?.textContent).toContain('saved work');
   });
-
-  it('does not call a brief rewritten when only another text of the task moved', async () => {
-    const data = freshStorage();
-    await detail(
-      boardTask('F1', {
-        brief: 'Upgrade the cache.',
-        terms: cache,
-        progress: { now: 'Working', doneSoFar: '', next: '' },
-      }),
-      'm1',
-    );
-    const root = await reopen(
-      boardTask('F1', {
-        brief: 'Upgrade the cache.',
-        terms: cache,
-        progress: { now: 'Working on the cache', doneSoFar: '', next: '' },
-      }),
-      'm1',
-    );
-    expect(root.querySelector('[data-section="brief"] [data-work-changed]')).toBeNull();
-    // What is remembered is the brief's own words.
-    expect(JSON.parse(data.get('fy-work-last-read-v1') ?? '{}')['m1:task:F1:brief'].text).toBe('Upgrade the cache.');
-  });
-
-  it('draws the previous version of a rewritten brief with no terms, and the version now with them (review r3 #3)', async () => {
-    freshStorage();
-    await detail(boardTask('F1', { brief: 'Use the disk.', terms: cache }), 'm1', true);
-    const root = await reopen(boardTask('F1', { brief: 'Use the cache.', terms: cache }), 'm1', true);
-    expect(root.querySelector('[data-work-changed]')).not.toBeNull();
-    // The banner and its labels hold no term: they are not prose of the task.
-    expect(termsOf(root, '[data-work-changed]')).toEqual([]);
-    await interact(() =>
-      must(root.querySelector('[data-work-changed] button'), 'show').dispatchEvent(
-        new MouseEvent('click', { bubbles: true }),
-      ),
-    );
-    expect(termsOf(root, '[data-rendered-side="new"]')).toEqual(['cache']);
-    expect(termsOf(root, '[data-rendered-side="old"]')).toEqual(['none']);
-    expect(root.querySelector('[data-rendered-side="old"] [data-fake-term]')).toBeNull();
-  });
 });
 
 describe('a term the reader is on survives a task refresh', () => {
@@ -315,20 +272,5 @@ describe('a term the reader is on survives a task refresh', () => {
     } finally {
       other.remove();
     }
-  });
-});
-
-describe('the last-read brief is recorded only once it has been shown (review r3 #4)', () => {
-  it('records nothing for a task detail left while its prose was still being made, and the next visit claims no change', async () => {
-    const data = freshStorage();
-    gate.held = true;
-    await detail(boardTask('F1', { brief: 'First words' }), 'm1', true);
-    expect(data.get('fy-work-last-read-v1')).toBeUndefined();
-    await view?.unmount();
-    view = null;
-    gate.held = false;
-    const root = await detail(boardTask('F1', { brief: 'Rewritten words' }), 'm1', true);
-    expect(root.querySelector('[data-work-changed]')).toBeNull();
-    expect(JSON.parse(data.get('fy-work-last-read-v1') ?? '{}')['m1:task:F1:brief'].text).toBe('Rewritten words');
   });
 });

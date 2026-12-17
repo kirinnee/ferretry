@@ -121,9 +121,12 @@
 }
 /* The tip is drawn into the prose box (`glossary-term.tsx` places it from measurements), so the box is what it is placed against. The
    look is `kt-popover`'s (surface, edge, shadow); what is here is its measures. */
-.fy-hm,
 .fy-work-prose {
   position: relative;
+}
+/* A rewrite that ends the term the reader was on leaves them on the prose box, never on another term; the box takes focus only from code. */
+.fy-work-prose[tabindex='-1']:focus {
+  outline: none;
 }
 .fy-term__tip {
   position: absolute;

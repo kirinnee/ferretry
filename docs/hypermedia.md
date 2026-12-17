@@ -420,15 +420,20 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   surface lends none ([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). `WorkProse` sets its OWN
   reference surface: what the reader above it proved and may open, with the chat's fence door removed. That holds in the
   ferret-side drawer too, where a React portal carries the chat's context into the Board.
-- **The body is drawn once, in its final shape.** Work text is small, so a text of at most `WORK_SYNC_PARSE_BYTES`
-  (32 KiB of UTF-8, `limits.ts`) is read with the same Durian parser in the very render that draws it
-  (`work-sync-reading.ts`, asked for only through `ProvidedProse`'s `readHere`), by its text and once: no worker
-  round trip, no stand-in, no stage and no timer, so there is nothing to move. The chat keeps its worker (r12 H11 is about
-  long transcripts) and a message still arriving is never read here; `durian-main-thread.test.ts` holds the page's own
-  thread to that one module. A Work text over the bound goes to the worker like a chat message, with a stand-in that keeps
-  a long text's height (`WORK_PENDING_MIN_HEIGHT`); that is the one case that can still move once, when the document
-  replaces it. `WorkStage` remains for what is genuinely pending (the engine chunk still loading, or a text over the
-  bound): it holds the body back for at most a second.
+- **The text is read in the chat's worker, and its box does not move on a revisit.** No Durian parser is on the page, for Work
+  text as for the chat (r12 H11; `durian-worker-bundle.test.ts` holds it for every built chunk, first-load or lazy). A Work text is
+  read by the same worker as a chat message, so a document arrives after the first paint, and the plain text drawn meanwhile is
+  another height. Three things keep that from moving the page: **the worker is warm** (it is started when a Work view is entered
+  and when the app is idle, `durian-warmup-host.ts`, never for a reader who asked to save data); **a reading is kept by its text**,
+  so a re-render or a revisit never parses again; and **the box holds its last height**: given a `docKey`, `WorkProse` remembers
+  per device how tall the document was last drawn (`fy-work-height-v1`, in memory and in browser storage, key
+  `<daemon>\0<docKey>`, at most 200 documents; a view with no machine remembers nothing) and holds that as the box's minimum height
+  for as long as any prose inside it is pending (the engine chunk loading or the worker reading), with the plain text drawn in the
+  same box. **The declared limit:** a FIRST-EVER view of a document on a cold worker has no height to hold and may settle once;
+  there is none on a revisit. A text that is rewritten keeps drawing the last document while the next is read (the latest ask
+  wins: an answer to an older ask never replaces a newer reading), and the box is released the moment nothing is pending.
+  `WorkDocument` ("changed since you last read it") is NOT here: it returns as a separate part (E20b) on this renderer, comparing with
+  the previous stored version, with no per-device state.
 - **A task's link is an address.** `&F12` links only where the surface proved the task, and its `href` is the task's own
   address on that machine, so a new tab opens it ([reference-standard.md](reference-standard.md)).
 - **The glossary is a Durian host inline, never a mark on the page.** A task's terms reach `WorkProse` as `terms`
@@ -438,26 +443,13 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   prose text becomes a `ref` node that Durian draws with that component. **Every use is marked**, not the first of
   each term: a first-use rule needs a registry shared by the task's separate texts, which are read in a worker and
   answer in no fixed order. A code span, a fence, a link and a heading are not prose text and stay as written; the
-  previous version in "Show changes" gets no terms. React owns every term, so opening a tip, Escape, and focus are the
+  React owns every term, so opening a tip, Escape, and focus are the
   component's own and a re-render or a live rewrite never replaces a term the reader is on. A tip belongs to the text it
   was opened on: every term node carries the epoch of its document (its text and the glossary), and any change of either
-  closes an open tip, so it never moves to another term. The tip is drawn into the prose box and placed from
+  closes an open tip, so it never moves to another term, and a reader who was on a term whose text is rewritten is put on the prose box, never on another term (Durian reuses the element by position). The tip is drawn into the prose box and placed from
   measurements of the words and the box (never from a transform it already wears), in the design system's popover look
   (`kt-popover`, which has no placement of its own); its meaning is drawn by `WorkProse` (Markdown and references, no
   glossary inside it). Nothing is ever written into
   the DOM after Durian drew it, and the source is untouched, so nothing a glossary adds counts as a change. The shell's
   own Markdown (the stand-in while the view loads, or where Conversation may not draw) shows no terms; the Terms table
   lists every term either way.
-
-`WorkDocument` adds **what changed since you last read it** to a body that gets rewritten. It is remembered per device
-AND per machine (`fy-work-last-read-v1`, key `<daemon>:<docKey>`, the daemon being the one the view is drawn for;
-a view with no machine remembers nothing, because a key without one would be ambiguous), at most 30 documents of 32 KB;
-a longer text is not remembered and so never claimed as changed. The baseline moves only on an explicit act and is exactly
-what was on screen: the prose view reports the text it DREW (`onShown`: a view still reading a rewrite keeps drawing the one
-before, so this is never merely the latest text). The first version a reader is SHOWN is recorded as read; after that a
-live rewrite says "changed" but never advances the baseline; "Got it", or closing "Show changes", records the version
-the screen showed at that moment (the comparison's "Now" side when it is open). "First shown" means SHOWN: a body held
-back by `WorkStage` is not yet read (`useStageShown`), so a document left before it was ever visible records nothing. What is compared is the document's own source, never text a surface added for drawing. "Show changes" draws
-the old and new text side by side from tablet width, stacked with the new first on a phone. The pinned engine has no
-`durian-markdown/diff`; when it ships, `RenderedChange` is the one function that changes. A test that renders a
-`WorkDocument` passes it a store of its own (`store`), or clears the key, so one test never reads another's memory.

@@ -169,17 +169,3 @@ export function exceedsDocumentBudget(doc: unknown, source: string): boolean {
   }
   return JSON.stringify(doc).length > DOCUMENT_BYTES_PER_BYTE * bytes + DOCUMENT_BYTES_FLOOR;
 }
-
-/**
- * THE ONE BOUND OF READING WORK TEXT ON THE PAGE'S OWN THREAD: a Work text (an agenda tab, a task's spec) of at most this many
- * UTF-8 bytes is read with Durian's parser in the same render, so there is no worker round trip, no stand-in and nothing to move;
- * a longer one goes to the worker like a chat message. It is the size the device remembers a read document at
- * (`LastReadStore`'s `MAX_TEXT`), a text a person wrote by hand, never a transcript (r12 H11 is about those).
- */
-export const WORK_SYNC_PARSE_BYTES = 32 * 1024;
-
-/** True when a Work text is small enough to be read on this thread ({@link WORK_SYNC_PARSE_BYTES}), counted in UTF-8 bytes. */
-export const readsOnThisThread = (text: string): boolean => !exceedsBytes(text, WORK_SYNC_PARSE_BYTES);
-
-/** The height a Work text too long to read here keeps while the worker reads it: a text over the bound is a long document, taller than this once read. */
-export const WORK_PENDING_MIN_HEIGHT = '60vh';

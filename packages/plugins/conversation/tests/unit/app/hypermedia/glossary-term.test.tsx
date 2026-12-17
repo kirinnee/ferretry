@@ -255,7 +255,7 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
     await m.unmount();
   });
 
-  it('keeps the focused term across a task refresh that hands the same terms in a new array, and closes its tip (the text changed)', async () => {
+  it('puts a reader who was on a term on the prose box, not another term, when the text under it is rewritten; the terms are updated in place (r5 #4)', async () => {
     const m = await draw('# Title\n\nUse the cache today.');
     const word = must(m.container.querySelector('.fy-term__word'), 'the term') as HTMLElement;
     word.focus();
@@ -268,11 +268,13 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
       TERMS.map(entry => ({ ...entry })),
     );
     const after = must(m.container.querySelector('.fy-term__word'), 'the term after') as HTMLElement;
-    // The very node: React updated it in place, so focus never left and the tip is still open.
+    // The very node: React updated it in place, but the text it was focused under is gone, so the reader is on the prose box.
     expect(after).toBe(word);
-    expect(document.activeElement).toBe(word);
+    expect(document.activeElement).toBe(m.container.querySelector('.fy-work-prose'));
     // Any change of the text closes an open tip.
     expect(tip(m.container)).toBeNull();
+    // A term is still one tap away, and Escape leaves the reader on its word again.
+    word.focus();
     await click(word);
     expect(tip(m.container)).not.toBeNull();
     await key(document.activeElement as Element, 'Escape');
@@ -281,13 +283,27 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
     await m.unmount();
   });
 
-  it('keeps the focused term when the words around it are rewritten', async () => {
+  it('leaves the reader on the same term while the text is the same: only a rewrite moves focus', async () => {
+    const m = await draw('Use the cache today.');
+    const word = must(m.container.querySelector('.fy-term__word'), 'the term') as HTMLElement;
+    word.focus();
+    await redraw(
+      m,
+      'Use the cache today.',
+      () => true,
+      TERMS.map(entry => ({ ...entry })),
+    );
+    expect(document.activeElement).toBe(word);
+    await m.unmount();
+  });
+
+  it('moves a reader off a term when the words around it are rewritten, rather than keep them on a node that may now be another term', async () => {
     const m = await draw('Use the cache today.');
     const word = must(m.container.querySelector('.fy-term__word'), 'the term') as HTMLElement;
     word.focus();
     await redraw(m, 'Please use the cache tomorrow.', root => (root.textContent ?? '').includes('tomorrow'));
     expect(must(m.container.querySelector('.fy-term__word'), 'the term after')).toBe(word);
-    expect(document.activeElement).toBe(word);
+    expect(document.activeElement).toBe(m.container.querySelector('.fy-work-prose'));
     await m.unmount();
   });
 
@@ -332,6 +348,26 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
     expect(tip(m.container)).toBeNull();
     // And it stays closed when the text comes back to what it was.
     await redraw(m, 'Open the disk before work.', root => !(root.textContent ?? '').includes('Warm'), BOTH);
+    expect(tip(m.container)).toBeNull();
+    await m.unmount();
+  });
+
+  it('never sends keyboard focus to a different term: a rewrite that puts another term ahead leaves focus on the prose box (r5 #4)', async () => {
+    const m = await draw('Open the disk before work.', BOTH);
+    const disk = must(m.container.querySelector('.fy-term__word'), 'disk') as HTMLElement;
+    disk.focus();
+    await click(disk);
+    expect(tipOf(m.container)).toBe('disk');
+    await redraw(
+      m,
+      'Warm the cache, then open the disk before work.',
+      root => (root.textContent ?? '').includes('Warm'),
+      BOTH,
+    );
+    // Durian drew the first term of the new text into the old node: that is now `cache`, and it must not hold focus.
+    expect(words(m.container)).toEqual(['cache', 'disk']);
+    expect(document.activeElement?.classList.contains('fy-term__word')).toBe(false);
+    expect(document.activeElement).toBe(m.container.querySelector('.fy-work-prose'));
     expect(tip(m.container)).toBeNull();
     await m.unmount();
   });

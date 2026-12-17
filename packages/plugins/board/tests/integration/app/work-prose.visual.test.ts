@@ -1,7 +1,7 @@
 /**
  * WORK TEXT IS DURIAN HYPERMEDIA, in a real browser: a task's spec (table, `&F4` reference, a `terminal` part and a
- * `fy-render` fence) and an agenda tab rewritten since it was read (with its two versions), at phone 390 and laptop 1440,
- * light and dark. Set `FY_BOARD_APP_SHOTS_DIR` to keep `<viewport>-<scheme>-<scene>.png`.
+ * `fy-render` fence) and an agenda tab (table, reference, fence), at phone 390 and laptop 1280 (the owner's render standard),
+ * light and dark, and a revisit that moves nothing while its text is read. Set `FY_BOARD_APP_SHOTS_DIR` to keep `<viewport>-<scheme>-<scene>.png`.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -62,13 +62,13 @@ afterAll(async () => {
 
 const VIEWPORTS = [
   { name: 'phone', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 },
-  { name: 'laptop', viewport: { width: 1_440, height: 900 }, deviceScaleFactor: 1 },
+  { name: 'laptop', viewport: { width: 1_280, height: 900 }, deviceScaleFactor: 1 },
 ] as const;
 
 /**
  * Holds the Durian worker's work until `window.releaseParse()`, so the stand-in is the page for as long as a test likes,
  * and records what a reader could SEE move: every layout shift the browser reports, and the top of the task's "Depends on"
- * section at each frame the task body is visible.
+ * section at each frame it is on the page.
  */
 const HOLD_AND_WATCH = `
   (() => {
@@ -95,9 +95,8 @@ const HOLD_AND_WATCH = `
     }).observe({ type: 'layout-shift', buffered: true });
     window.seenTops = [];
     const tick = () => {
-      const body = document.querySelector('.fy-board-detail__content');
       const next = document.querySelector('[data-section="depends"]');
-      if (body && next && getComputedStyle(body).visibility !== 'hidden') window.seenTops.push(next.getBoundingClientRect().top);
+      if (next) window.seenTops.push(next.getBoundingClientRect().top);
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -109,7 +108,7 @@ const open = async (
   scheme: 'light' | 'dark',
   query: string,
   hold = false,
-): Promise<{ tab: Page; close: () => Promise<void> }> => {
+): Promise<{ tab: Page; revisit: () => Promise<Page>; close: () => Promise<void> }> => {
   const viewport = VIEWPORTS.find(entry => entry.name === name) ?? VIEWPORTS[0];
   const context = await browser.newContext({
     viewport: viewport.viewport,
@@ -123,9 +122,13 @@ const open = async (
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
   if (hold) await context.addInitScript(HOLD_AND_WATCH);
-  const tab = await context.newPage();
-  await tab.goto(`${origin}/?theme=studio-${scheme}${query}`);
-  return { tab, close: async () => await context.close() };
+  const visit = async (): Promise<Page> => {
+    const next = await context.newPage();
+    await next.goto(`${origin}/?theme=studio-${scheme}${query}`);
+    return next;
+  };
+  // A revisit is another page of the SAME browsing context: this device's remembered heights are still there.
+  return { tab: await visit(), revisit: visit, close: async () => await context.close() };
 };
 
 /** Nothing sticks out sideways: the page does not scroll horizontally. */
@@ -138,8 +141,8 @@ describe('Work text drawn by Durian hypermedia', () => {
       it(`draws a task spec with a table, a reference and a fence (${name}, ${scheme})`, async () => {
         const { tab, close } = await open(name, scheme, '&scene=task');
         try {
-          await tab.waitForSelector('[data-work-document] .fy-hm table');
-          const doc = tab.locator('[data-work-document]');
+          await tab.waitForSelector('[data-section="brief"] .fy-hm table');
+          const doc = tab.locator('[data-section="brief"]');
           expect(await doc.innerText()).toContain('Misses');
           // The terminal part draws; the fy-render fence stays code (this surface lends no door).
           expect(await doc.locator('[data-dh-part="terminal"]').count()).toBe(1);
@@ -171,32 +174,16 @@ describe('Work text drawn by Durian hypermedia', () => {
         }
       }, 60_000);
 
-      it(`draws an agenda tab rewritten since it was read, and its two versions (${name}, ${scheme})`, async () => {
-        const { tab, close } = await open(name, scheme, '&scene=agenda&changed=1');
+      it(`draws an agenda tab with a table, a reference and a fence (${name}, ${scheme})`, async () => {
+        const { tab, close } = await open(name, scheme, '&scene=agenda');
         try {
-          await tab.waitForSelector('[data-work-changed]');
-          await tab.getByRole('button', { name: 'Show changes' }).click();
-          await tab.waitForSelector('[data-rendered-side="old"]');
-          await tab.waitForSelector('[data-rendered-side="old"] .dh-doc');
-          await tab.waitForSelector('[data-rendered-side="new"] .dh-doc table');
+          await tab.waitForSelector('main .dh-doc table');
           // The scene lends the chat's fence door; Work text still draws the fence as code, and proves its reference.
           expect(await tab.locator('[data-door-drawn]').count()).toBe(0);
-          expect(await tab.locator('[data-rendered-side="new"] [data-dh-part="fy-render"] pre').count()).toBe(1);
-          expect(await tab.locator('[data-rendered-side="new"] a[data-fy-reference]').count()).toBe(1);
+          expect(await tab.locator('main [data-dh-part="fy-render"] pre').count()).toBe(1);
+          expect(await tab.locator('main a[data-fy-reference]').count()).toBe(1);
           expect(await fitsWidth(tab)).toBe(true);
-          const sides = await tab.$$eval('[data-rendered-side]', items =>
-            items.map(item => ({
-              side: item.getAttribute('data-rendered-side'),
-              top: item.getBoundingClientRect().top,
-              left: item.getBoundingClientRect().left,
-            })),
-          );
-          const newer = sides.find(entry => entry.side === 'new');
-          const older = sides.find(entry => entry.side === 'old');
-          // Phone: stacked, the new text first. Laptop: side by side, the old one on the left.
-          if (name === 'phone') expect((newer?.top ?? 0) < (older?.top ?? 0)).toBe(true);
-          else expect((older?.left ?? 0) < (newer?.left ?? 0)).toBe(true);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-agenda-changed.png`) });
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-agenda-tab.png`) });
         } finally {
           await close();
         }
@@ -204,40 +191,58 @@ describe('Work text drawn by Durian hypermedia', () => {
     }
 
   for (const { name } of VIEWPORTS)
-    it(`shows a task in one step, whatever the worker does: nothing is held back and nothing moves (${name})`, async () => {
-      // The worker is held for ever: a text this small is not read in it, so it has no part in what the reader sees.
-      const { tab, close } = await open(name, 'light', '&scene=task', true);
+    it(`on a revisit the task does not move while its text is read, and a first view may settle once (${name})`, async () => {
+      // The worker is held: the plain text is the page until the test lets the parse go.
+      const { tab, revisit, close } = await open(name, 'light', '&scene=task', true);
       try {
-        await tab.waitForSelector('[data-work-document] .dh-doc table');
-        // No stage, no stand-in, nothing pending: the finished document was the first thing drawn.
-        expect(await tab.locator('[data-work-staged], [data-fy-hm-pending], .fy-hm-plain').count()).toBe(0);
-        await tab.waitForTimeout(1_500);
-        const seen = await tab.evaluate(() => ({
+        await tab.waitForSelector('[data-section="depends"]');
+        // FIRST EVER VIEW, cold worker: the plain text is drawn and the document replaces it when it arrives. This may settle once (docs/hypermedia.md).
+        expect(await tab.locator('[data-section="brief"] [data-fy-hm-pending]').count()).toBe(1);
+        await tab.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
+        await tab.waitForSelector('[data-section="brief"] .dh-doc table');
+        await tab.waitForTimeout(500);
+        const remembered = await tab.evaluate(() => window.localStorage.getItem('fy-work-height-v1'));
+        expect(remembered).toContain('task:F3:brief');
+        await tab.close();
+
+        // REVISIT: the box is held at the height the document had, so the plain text and the document are the same box.
+        const again = await revisit();
+        await again.waitForSelector('[data-section="depends"]');
+        expect(await again.locator('[data-section="brief"] [data-fy-hm-pending]').count()).toBe(1);
+        const held = await again.evaluate(() => {
+          const box = document.querySelector('[data-section="brief"] [style*="min-height"]') as HTMLElement | null;
+          return box?.style.minHeight ?? '';
+        });
+        expect(held).toMatch(/^\d+(\.\d+)?px$/u);
+        await again.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
+        await again.waitForSelector('[data-section="brief"] .dh-doc table');
+        await again.waitForTimeout(1_500);
+        const seen = await again.evaluate(() => ({
           tops: (window as unknown as { seenTops: number[] }).seenTops,
           shifts: (window as unknown as { shifts: number[] }).shifts,
         }));
         expect(seen.tops.length).toBeGreaterThan(5);
-        // "Depends on" never moved, from the first frame it could be seen (after the patience of a stage would have run out too),
-        // and the browser counted no layout shift.
+        // "Depends on" never moved, from the first frame it was on the page to long after the document replaced the stand-in.
         expect(Math.max(...seen.tops) - Math.min(...seen.tops)).toBeLessThanOrEqual(1);
-        expect(seen.shifts.reduce((sum, value) => sum + value, 0)).toBeLessThan(0.001);
-        expect(await fitsWidth(tab)).toBe(true);
+        // The browser's own score of what moved: well inside its "good" bar (0.1), and the top above is held to a pixel.
+        expect(seen.shifts.reduce((sum, value) => sum + value, 0)).toBeLessThan(0.01);
+        expect(await fitsWidth(again)).toBe(true);
       } finally {
         await close();
       }
-    }, 60_000);
+    }, 90_000);
 
   for (const { name, viewport } of VIEWPORTS)
     it(`opens a glossary tip, closes it and opens it again, always inside the screen and the prose (${name})`, async () => {
       const { tab, close } = await open(name, 'light', '&scene=task');
       try {
         await tab.waitForSelector('.fy-term__word');
-        const box = tab.locator('[data-work-document] .fy-hm').first();
+        const box = tab.locator('[data-section="brief"] .fy-hm').first();
         const words = tab.locator('.fy-term__word');
         const edges = async (): Promise<{ right: number; left: number; box: number; boxLeft: number }> =>
           await tab.evaluate(() => {
             const tip = document.querySelector('.fy-term__tip')?.getBoundingClientRect();
-            const prose = document.querySelector('[data-work-document] .fy-hm')?.getBoundingClientRect();
+            const prose = document.querySelector('[data-section="brief"] .fy-hm')?.getBoundingClientRect();
             return {
               right: tip?.right ?? -1,
               left: tip?.left ?? -1,

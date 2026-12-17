@@ -1,11 +1,11 @@
-import { type ComponentType, Suspense, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { type ComponentType, Suspense, useMemo, useSyncExternalStore } from 'react';
 import type { Standing } from '../client/inventory.ts';
 import { registeredProseProvider } from '../connect/provides.ts';
 import { useReferenceSurface } from '../references/reference-surface.tsx';
 import { useOptionalShell } from '../shell/context.tsx';
 import { useViewPlace } from '../shell/view-place.tsx';
 import { Markdown, type MarkdownProps } from './markdown.tsx';
-import { PENDING_PROSE_ATTRIBUTE } from './work-stage.tsx';
+import { PENDING_PROSE_ATTRIBUTE } from './pending-prose.ts';
 
 const noSubscription = (): (() => void) => () => {};
 
@@ -17,12 +17,6 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
    * that view loads or where it may not draw, shows none, and a task's Terms table lists every term either way.
    */
   readonly terms?: readonly ProseTerm[];
-  /**
-   * Told the text that is ON SCREEN, whenever it changes. A view that reads its text apart from the render (Conversation's, for a
-   * text too long to read at once) keeps drawing the version before while the next is read, so this is what the reader has seen,
-   * never merely the latest text handed in. A device that remembers what was read remembers this.
-   */
-  readonly onShown?: (text: string) => void;
 };
 
 /** One term of a task's glossary: the words, and what they mean. */
@@ -61,7 +55,7 @@ export function ProseView(props: ProseProps) {
   return Provided === undefined ? (
     plain
   ) : (
-    // While Conversation's view loads the plain text stands in for it, and says so: a Work body holds itself back until it is gone.
+    // While Conversation's view loads the plain text stands in for it, and says so: a Work text holds its box at its last height until it is gone (`WorkProse`).
     <Suspense
       fallback={
         <div {...{ [PENDING_PROSE_ATTRIBUTE]: '' }} style={{ display: 'contents' }}>
@@ -74,8 +68,7 @@ export function ProseView(props: ProseProps) {
   );
 }
 
-function PlainProse({ text, className, copyable, demoteHeadings, onShown }: ProseProps) {
-  useEffect(() => onShown?.(text), [onShown, text]);
+function PlainProse({ text, className, copyable, demoteHeadings }: ProseProps) {
   return (
     <Markdown
       text={text}

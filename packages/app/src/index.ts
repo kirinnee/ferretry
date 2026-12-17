@@ -362,16 +362,14 @@ export {
 } from './prose/table-view-preference.ts';
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
 export { WorkProse } from './prose/work-prose.tsx';
-export { PENDING_PROSE_ATTRIBUTE, STAGE_PATIENCE_MS, useStageShown, WorkStage } from './prose/work-stage.tsx';
-export { RenderedChange, WorkDocument } from './prose/work-document.tsx';
+export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
 export {
-  browserLastReadStorage,
-  type Change as WorkChange,
-  changeSince,
-  LAST_READ_KEY,
-  LastReadStore,
-  type LastReadStorage,
-} from './prose/last-read.ts';
+  browserHeightStorage,
+  deviceHeights,
+  type HeightStorage,
+  RENDERED_HEIGHT_KEY,
+  RenderedHeights,
+} from './prose/rendered-height.ts';
 export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
 export {
   escapeHtml,
