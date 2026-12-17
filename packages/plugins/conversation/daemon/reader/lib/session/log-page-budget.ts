@@ -69,9 +69,35 @@ function clipText(text: string, cap: number): string {
   return `${text.slice(0, end)}\n[truncated: ${String(text.length - end)} more characters]`;
 }
 
+/** `value` with every string leaf cut to `cap` characters, its structure (keys, arrays, other values) untouched. */
+function clipLeaves(value: unknown, cap: number): { readonly value: unknown; readonly clipped: boolean } {
+  if (typeof value === 'string') {
+    const text = clipText(value, cap);
+    return { value: text, clipped: text !== value };
+  }
+  if (Array.isArray(value)) {
+    const items = value.map(item => clipLeaves(item, cap));
+    return items.some(item => item.clipped)
+      ? { value: items.map(item => item.value), clipped: true }
+      : { value, clipped: false };
+  }
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value).map(([key, item]) => [key, clipLeaves(item, cap)] as const);
+    return entries.some(([, item]) => item.clipped)
+      ? { value: Object.fromEntries(entries.map(([key, item]) => [key, item.value])), clipped: true }
+      : { value, clipped: false };
+  }
+  return { value, clipped: false };
+}
+
 /**
  * The event with the long text bodies of what it renders — a message, reasoning, a tool call's input, a tool's
  * result — cut to `cap` characters each, and whether anything was cut.
+ *
+ * CALL IT ON AN EVENT THAT IS ALREADY MASKED, never before: a cut that fell inside a secret would leave its first
+ * part in the clear, because the masking that follows no longer sees the whole value. A tool call's input is cut leaf
+ * by leaf and keeps its shape; spelling it as one JSON string would turn a secret's newlines and quotes into escapes
+ * that no masking finds.
  */
 export function clipEvent(
   event: TranscriptEvent,
@@ -84,12 +110,20 @@ export function clipEvent(
       return text === event.text ? { event, clipped: false } : { event: { ...event, text }, clipped: true };
     }
     case 'tool-call': {
-      const input = JSON.stringify(event.call.input);
-      if (input.length <= cap) return { event, clipped: false };
-      return { event: { ...event, call: { ...event.call, input: clipText(input, cap) } }, clipped: true };
+      const input = clipLeaves(event.call.input, cap);
+      return input.clipped
+        ? { event: { ...event, call: { ...event.call, input: input.value } as never }, clipped: true }
+        : { event, clipped: false };
     }
     case 'tool-result': {
-      const text = event.result.text === undefined ? undefined : clipText(event.result.text, cap);
+      // The text is what a result prints; its content is printed only when there is no text.
+      if (event.result.text === undefined) {
+        const content = clipLeaves(event.result.content, cap);
+        return content.clipped
+          ? { event: { ...event, result: { ...event.result, content: content.value } as never }, clipped: true }
+          : { event, clipped: false };
+      }
+      const text = clipText(event.result.text, cap);
       if (text === event.result.text) return { event, clipped: false };
       return { event: { ...event, result: { ...event.result, text } }, clipped: true };
     }

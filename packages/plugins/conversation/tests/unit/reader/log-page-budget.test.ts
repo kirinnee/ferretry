@@ -90,13 +90,41 @@ describe('clipEvent', () => {
     should(JSON.stringify(result.event)).containEql('[truncated: 90 more characters]');
   });
 
-  it('cuts a long tool call input, once it is spelled as JSON', () => {
-    const call = clipEvent(
-      { ...base, kind: 'tool-call', call: { id: 'c', name: 'Write', input: { content: 'd'.repeat(100) } } },
-      20,
-    );
+  it('cuts a tool call input leaf by leaf and keeps its shape', () => {
+    const input = {
+      path: '/tmp/x',
+      content: 'd'.repeat(100),
+      nested: [{ line: 'e'.repeat(100) }, 'ok', 7, null],
+      short: ['a', 'b'],
+      flag: true,
+    };
+    const call = clipEvent({ ...base, kind: 'tool-call', call: { id: 'c', name: 'Write', input } }, 20);
     should(call.clipped).be.true();
-    should(JSON.stringify(call.event)).containEql('[truncated:');
+    should((call.event as { call: { input: unknown } }).call.input).deepEqual({
+      path: '/tmp/x',
+      content: `${'d'.repeat(20)}\n[truncated: 80 more characters]`,
+      nested: [{ line: `${'e'.repeat(20)}\n[truncated: 80 more characters]` }, 'ok', 7, null],
+      short: ['a', 'b'],
+      flag: true,
+    });
+  });
+
+  it('cuts the content of a tool result that has no text, and leaves the content of one that has text', () => {
+    const bare = clipEvent(
+      {
+        ...base,
+        kind: 'tool-result',
+        result: { callId: 'c', content: [{ text: 'f'.repeat(50) }, 'g'], isError: false },
+      },
+      10,
+    );
+    should(bare.clipped).be.true();
+    should(JSON.stringify(bare.event)).containEql('[truncated: 40 more characters]');
+    const said = clipEvent(
+      { ...base, kind: 'tool-result', result: { callId: 'c', content: 'h'.repeat(50), text: 'ok', isError: false } },
+      10,
+    );
+    should(said.clipped).be.false();
   });
 
   it('leaves a short body, a tool result with no text and any other kind as it is', () => {
