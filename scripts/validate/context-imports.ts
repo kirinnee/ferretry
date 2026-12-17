@@ -83,6 +83,11 @@ export function refusal(edge: ImportEdge): string | undefined {
       return undefined;
     // The half's own verb list (`cli/generated/verbs.ts`, written by the generator from `cli/verbs/`).
     if (from === 'cli' && to === 'generated' && /^\.\/generated\/verbs\.ts$/.test(edge.specifier)) return undefined;
+    // The TYPES a contract keeps in its own generated folder (`contract/<folder>/generated/<version>/…`, written by a script
+    // from a pinned release, e.g. the Codex app-server wire): the contract owns them, so a half imports them, type-only,
+    // the way it imports the contract.
+    if (to === 'generated' && edge.typeOnly && /^(\.\.\/)+contract\/[a-z0-9-]+\/generated\//u.test(edge.specifier))
+      return undefined;
     if (from === 'app' && (to === 'kernel-plugin' || to === 'kernel-manifest' || to === 'kernel-contract'))
       return undefined;
     return `the ${from} half imports its own ${to} files; halves share only the manifest and the contract`;
