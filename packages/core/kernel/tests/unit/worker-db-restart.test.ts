@@ -237,6 +237,61 @@ describe('a worker that lived long enough', () => {
   });
 });
 
+describe('a worker that stalls but does not exit', () => {
+  test('is restarted by the watchdog again and again, and the store is never down', async () => {
+    const { db, clock, worker } = await open({ dying: false });
+    const rounds = DB_LIMITS.restartQuickDeaths * 3;
+    for (let round = 1; round <= rounds; round++) {
+      void db.read('select 1'); // a call the worker never answers: the watchdog fires after its deadlines
+      clock.advance(DB_LIMITS.watchdogDeadlines * 2_000);
+      await flush();
+      expect(db.health().state).toBe('up'); // reopened at once, never waiting on a backoff, never capped
+      expect(worker.state.starts).toBe(round + 1);
+    }
+    expect(db.health().restarts).toBe(rounds);
+    expect(db.health().lastError).toBe(
+      `the database worker gave no answer for ${DB_LIMITS.watchdogDeadlines * 2_000} ms`,
+    );
+    await db.close();
+  });
+
+  test('a stall after real deaths does not add to them: the cap counts exits only', async () => {
+    const { db, clock, worker } = await open({ dying: false });
+    for (let quick = 0; quick < DB_LIMITS.restartQuickDeaths - 1; quick++) {
+      worker.die();
+      await flush();
+      clock.advance(1_000 /* the longest of the first four waits: every life stays quick */);
+      await flush();
+    }
+    expect(db.health().state).toBe('up');
+    void db.read('select 1');
+    clock.advance(DB_LIMITS.watchdogDeadlines * 2_000);
+    await flush();
+    expect(db.health().state).toBe('up'); // the stall is not a death; one more real death would be the cap
+    await db.close();
+  });
+});
+
+describe('the first death after a long life', () => {
+  test('restarts at once, and the next quick death waits 250 ms (not two restarts at once)', async () => {
+    const { db, clock, worker } = await open({ dying: false });
+    clock.advance(DB_LIMITS.restartStableMs);
+    worker.die();
+    await flush();
+    expect(worker.state.starts).toBe(2); // the first death of a new series: at once
+    worker.die();
+    await flush();
+    expect(worker.state.starts).toBe(2); // the second waits for its 250 ms
+    clock.advance(249);
+    await flush();
+    expect(worker.state.starts).toBe(2);
+    clock.advance(1);
+    await flush();
+    expect(worker.state.starts).toBe(3);
+    await db.close();
+  });
+});
+
 describe('the store reports itself through the port', () => {
   test('a port that tracks sees the health, and a warn is rate-limited', async () => {
     const warns: string[] = [];

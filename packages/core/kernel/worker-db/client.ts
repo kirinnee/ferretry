@@ -306,6 +306,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
         if (mine !== generation || state !== 'up') return; // an open that failed reports itself
         void restart(
           `the database worker ended (code ${exit.code}${exit.reason === undefined ? '' : `: ${exit.reason}`})`,
+          true,
         );
       }),
     );
@@ -329,29 +330,32 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
 
   /**
    * Terminates the worker, fails what it held (`timeout`: the outcome is unknown) and opens a new one with a backoff.
-   * The backoff is kept across restarts: a worker that ended within `restartStableMs` of opening is a failed attempt even
-   * though it opened, so a worker that opens and then dies is never restarted in a tight loop; one that lived long enough
-   * forgives them. After `restartQuickDeaths` quick deaths in a row the store is `down` with a sentence, not restarted again.
+   * A REAL EXIT (`quick`, the `onExit` path only) keeps a backoff across restarts: a worker that ended within
+   * `restartStableMs` of opening is a failed attempt even though it opened, so a worker that opens and then dies is never
+   * restarted in a tight loop; one that lived long enough forgives them. After `restartQuickDeaths` quick deaths in a row
+   * the store is `down` with a sentence, not restarted again. A watchdog restart (a stall, already bounded at several
+   * deadlines each) is not an exit: it neither counts toward the cap nor waits, so a stall that clears recovers.
    */
-  async function restart(reason: string): Promise<void> {
+  async function restart(reason: string, quick = false): Promise<void> {
     if (state !== 'up') return;
     state = 'restarting';
     lastError = reason;
     disarm();
     settleAll(waiting.values(), { kind: 'timeout' });
     waiting.clear();
-    deaths = upSince !== undefined && clock.nowMs() - upSince >= DB_LIMITS.restartStableMs ? 0 : deaths + 1;
+    // A long life forgives the earlier deaths, and this one is then the first of a new series.
+    if (quick) deaths = upSince !== undefined && clock.nowMs() - upSince >= DB_LIMITS.restartStableMs ? 1 : deaths + 1;
     upSince = undefined;
     await teardown(current);
     if (state !== 'restarting') return; // closed meanwhile
-    if (deaths >= DB_LIMITS.restartQuickDeaths) {
+    if (quick && deaths >= DB_LIMITS.restartQuickDeaths) {
       state = 'down';
       lastError = `the database worker keeps dying: it ended ${deaths} times in a row within ${DB_LIMITS.restartStableMs / 1000} s of opening; the last time: ${reason}`;
       say(lastError, true);
       settleAll(parked.splice(0), failed(lastError));
       return;
     }
-    const first = Math.max(0, deaths - 1);
+    const first = quick ? Math.max(0, deaths - 1) : 0;
     const waitFor = (attempt: number): number =>
       attempt === 0 ? 0 : Math.min(DB_LIMITS.restartBackoffMaxMs, 250 * 2 ** (attempt - 1));
     say(`${reason}; opening it again${first === 0 ? ' at once' : ` in ${waitFor(first)} ms`}`, false);

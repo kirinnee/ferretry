@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { StoreHealth, WorkerHandle, WorkersPort } from '../../contract/index.ts';
-import { StoreWatch } from '../../host/store-watch.ts';
+import { StoreWatch } from '../../host/doctor-report.ts';
 
 const base = (): { port: WorkersPort; starts: string[] } => {
   const starts: string[] = [];

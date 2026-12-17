@@ -513,6 +513,9 @@ export function workersFor(
   const live = new Set<() => void>();
   let registered = false;
   return {
+    // A store's own report (`track`, `warn`) is the base port's, passed through as it is.
+    ...(base.track === undefined ? {} : { track: base.track }),
+    ...(base.warn === undefined ? {} : { warn: base.warn }),
     start: (given, options) => {
       // ONE reading of the URL, checked and started: the caller's own URL is mutable, and reading `options` below runs
       // the caller's getters, which could retarget it between the stem check and the start.
