@@ -163,6 +163,17 @@ describe('fy daemon simple', () => {
     should(restarts).eql([]);
   });
 
+  it('turning it off applies at once for the host owner, and says the plugins run again', async () => {
+    const {
+      world: w,
+      io,
+      restarts,
+    } = world({ 'GET /v1/config/file': FILE('simple: on\n'), 'PUT /v1/config/file': APPLIED }, { simpleRunning: true });
+    should(await runFy(['daemon', 'simple', 'off'], w)).equal(0);
+    should(io.stdout()).containEql('Simple mode is off: your plugins run again.');
+    should(restarts.length).equal(1);
+  });
+
   it('an already-turned-off file needs nothing; an already-on file with a stale daemon restarts it', async () => {
     const off = world({ 'GET /v1/config/file': FILE('plugins: {}\n') });
     should(await runFy(['daemon', 'simple', 'off'], off.world)).equal(0);
