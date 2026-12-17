@@ -367,6 +367,7 @@ export {
   browserHeightStorage,
   deviceHeights,
   type HeightStorage,
+  heightKey,
   RENDERED_HEIGHT_KEY,
   RenderedHeights,
 } from './prose/rendered-height.ts';

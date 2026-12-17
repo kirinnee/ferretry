@@ -114,6 +114,9 @@
   color: inherit;
   cursor: help;
   font: inherit;
+  /* A term is any words a person wrote: a long one wraps where it must instead of widening the page. */
+  overflow-wrap: anywhere;
+  text-align: inherit;
 }
 .fy-term__word:focus-visible {
   border-radius: var(--radius-xs);
@@ -125,7 +128,7 @@
   position: relative;
 }
 /* A rewrite that ends the term the reader was on leaves them on the prose box, never on another term; the box takes focus only from code. */
-.fy-work-prose[tabindex='-1']:focus {
+[data-fy-work-prose]:focus {
   outline: none;
 }
 .fy-term__tip {
@@ -139,6 +142,8 @@
   font-weight: normal;
   line-height: 1.45;
   text-align: left;
+  /* The term and its meaning are free text: one long word wraps inside the tip, never past its edge. */
+  overflow-wrap: anywhere;
 }
 .fy-term__tip .fy-work-prose {
   font-size: inherit;

@@ -427,11 +427,17 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   and when the app is idle, `durian-warmup-host.ts`, never for a reader who asked to save data); **a reading is kept by its text**,
   so a re-render or a revisit never parses again; and **the box holds its last height**: given a `docKey`, `WorkProse` remembers
   per device how tall the document was last drawn (`fy-work-height-v1`, in memory and in browser storage, key
-  `<daemon>\0<docKey>`, at most 200 documents; a view with no machine remembers nothing) and holds that as the box's minimum height
-  for as long as any prose inside it is pending (the engine chunk loading or the worker reading), with the plain text drawn in the
-  same box. **The declared limit:** a FIRST-EVER view of a document on a cold worker has no height to hold and may settle once;
-  there is none on a revisit. A text that is rewritten keeps drawing the last document while the next is read (the latest ask
-  wins: an answer to an older ask never replaces a newer reading), and the box is released the moment nothing is pending.
+  `<daemon>\0<docKey>\0<width>`, at most 200 entries; a view with no machine remembers nothing) and, for as long as its OWN prose is
+  pending (the engine chunk loading or the worker reading; a glossary tip's definition inside it is a Work text of its own, with its
+  own box, and never holds the box the tip hangs from), IS that tall: `height: H; overflow: hidden`, never a minimum, so a plain text
+  taller than the document cannot push the page. **The width is part of the key**: the width of the screen area that holds the box (the
+  nearest ancestor that scrolls or clips, else the window), the same with the stand-in as with the document, so a phone turned on its
+  side is a first view at the new width, and each width then keeps its own height. **The declared limit:** a FIRST-EVER view of a
+  document on a cold worker, or at a width it was never drawn at, has no height to hold and may settle once; there is none on a
+  revisit at the same width. A text that is streaming keeps drawing the last document while the next is read (the latest ask wins; an
+  older streamed answer is a prefix of the newer text and may draw until the newer one answers, never after it); a REWRITE draws only
+  a document read from the text it last asked for, and when that text is answered as plain text (over a limit, too slow, failed, no
+  worker) it draws that plain text and never an older reading. The box is released the moment nothing is pending.
   `WorkDocument` ("changed since you last read it") is NOT here: it returns as a separate part (E20b) on this renderer, comparing with
   the previous stored version, with no per-device state.
 - **A task's link is an address.** `&F12` links only where the surface proved the task, and its `href` is the task's own
@@ -447,7 +453,9 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   component's own and a re-render or a live rewrite never replaces a term the reader is on. A tip belongs to the text it
   was opened on: every term node carries the epoch of its document (its text and the glossary), and any change of either
   closes an open tip, so it never moves to another term, and a reader who was on a term whose text is rewritten is put on the prose box, never on another term (Durian reuses the element by position). The tip is drawn into the prose box and placed from
-  measurements of the words and the box (never from a transform it already wears), in the design system's popover look
+  measurements of the words and the box (never from a transform it already wears), and again whenever its own size or its box's
+  changes (its definition is read after it opens); a term, its tip and the Terms table wrap a single long word (a hash, a path)
+  rather than widen the page, in the design system's popover look
   (`kt-popover`, which has no placement of its own); its meaning is drawn by `WorkProse` (Markdown and references, no
   glossary inside it). Nothing is ever written into
   the DOM after Durian drew it, and the source is untouched, so nothing a glossary adds counts as a change. The shell's

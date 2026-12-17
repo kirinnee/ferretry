@@ -248,6 +248,72 @@ describe('a term the reader asks about', () => {
     await m.unmount();
   });
 
+  it('places a tip again whenever its own size or its box changes, so it is never left where the document no longer fits (r7 #5)', async () => {
+    const watching: Array<{ readonly run: () => void; readonly watched: Element[]; disconnected: boolean }> = [];
+    const host = globalThis as { ResizeObserver?: unknown };
+    const original = host.ResizeObserver;
+    host.ResizeObserver = class {
+      readonly entry: { run: () => void; watched: Element[]; disconnected: boolean };
+      constructor(run: () => void) {
+        this.entry = { run, watched: [], disconnected: false };
+        watching.push(this.entry);
+      }
+      observe(element: Element): void {
+        this.entry.watched.push(element);
+      }
+      disconnect(): void {
+        this.entry.disconnected = true;
+      }
+    };
+    const proto = Element.prototype.getBoundingClientRect;
+    let tipWidth = 240;
+    const m = await draw('Warm the cache first.');
+    try {
+      const box = must(m.container.querySelector('.fy-hm'), 'the prose box') as HTMLElement;
+      box.getBoundingClientRect = () => ({ left: 10, right: 310, width: 300, top: 100 }) as DOMRect;
+      const word = must(m.container.querySelector('.fy-term__word'), 'the term');
+      word.getBoundingClientRect = () => ({ left: 250, bottom: 130 }) as DOMRect;
+      Element.prototype.getBoundingClientRect = function (this: Element) {
+        return this.classList.contains('fy-term__tip') ? ({ width: tipWidth } as DOMRect) : proto.call(this);
+      };
+      await click(word);
+      const placed = tip(m.container) as HTMLElement;
+      expect(placed.style.left).toBe('60px');
+      // The tip and its box are both watched, and the watch is the tip's own.
+      const mine = watching.filter(entry => entry.watched.includes(placed));
+      expect(mine).toHaveLength(1);
+      expect(mine[0]?.watched).toContain(box);
+      // The definition arrives and the tip is another size: it is placed again, at once, from what it is now.
+      tipWidth = 200;
+      await interact(async () => mine[0]?.run());
+      expect(placed.style.left).toBe('100px');
+      // The same measurements place it where it already is (nothing is set again).
+      await interact(async () => mine[0]?.run());
+      expect(placed.style.left).toBe('100px');
+      // Closing ends the watch.
+      await click(word);
+      expect(mine[0]?.disconnected).toBe(true);
+    } finally {
+      Element.prototype.getBoundingClientRect = proto;
+      host.ResizeObserver = original;
+    }
+    await m.unmount();
+  });
+
+  it('opens and places a tip where the browser has no resize observer', async () => {
+    const host = globalThis as { ResizeObserver?: unknown };
+    const original = host.ResizeObserver;
+    delete host.ResizeObserver;
+    try {
+      const m = await draw('Warm the cache first.');
+      await click(must(m.container.querySelector('.fy-term__word'), 'the term'));
+      expect(tip(m.container)).not.toBeNull();
+      await m.unmount();
+    } finally {
+      host.ResizeObserver = original;
+    }
+  });
+
   it('places a tip: left of the words when it fits, never past the box on either side', () => {
     const frame = { left: 10, top: 0, width: 300 } as DOMRect;
     expect(placeTip({ left: 50, bottom: 20 } as DOMRect, frame, 100)).toEqual({ left: 40, top: 24 });

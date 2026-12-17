@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { deviceHeights, PENDING_PROSE_ATTRIBUTE, provideToShell } from '@ferretry/app';
+import { deviceHeights, heightKey, PENDING_PROSE_ATTRIBUTE, provideToShell } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, must, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { type ReactElement, type ReactNode, useState } from 'react';
@@ -144,16 +144,20 @@ const reopen = async (task: ReturnType<typeof boardTask>, daemon: string, provid
 };
 
 describe('a text of a task holds the height it had on this device while it is still being read', () => {
-  /** The minimum height the box around the section drawn for `where` holds right now. */
-  const held = (root: ParentNode, where: string): string | undefined =>
-    (root.querySelector(`${where} section[data-mark="durian"]`)?.parentElement as HTMLElement | null)?.style.minHeight;
+  /** The key a height is kept under here: nothing in this test scrolls, so the room is the window. */
+  const roomKey = (doc: string): string => heightKey(doc, window.innerWidth);
+  /** The height the box around the section drawn for `where` holds right now. */
+  const held = (root: ParentNode, where: string): string | undefined => boxOf(root, where)?.style.height;
+  const boxOf = (root: ParentNode, where: string): HTMLElement | null =>
+    root.querySelector(`${where} section[data-mark="durian"]`)?.parentElement as HTMLElement | null;
 
   it('holds the brief at its remembered height on a revisit, on that machine only', async () => {
     freshStorage();
-    deviceHeights.remember('held-a\u0000task:F1:brief', 321);
+    deviceHeights.remember(roomKey('held-a\u0000task:F1:brief'), 321);
     gate.held = true;
     const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.' }), 'held-a', true);
     expect(held(root, '[data-section="brief"]')).toBe('321px');
+    expect(boxOf(root, '[data-section="brief"]')?.style.overflow).toBe('hidden');
     // Machine B's F1 is another document: nothing is held for it, and a first view may settle once.
     const other = await reopen(boardTask('F1', { brief: 'Upgrade the cache.' }), 'held-b', true);
     expect(held(other, '[data-section="brief"]')).toBe('');
@@ -161,9 +165,10 @@ describe('a text of a task holds the height it had on this device while it is st
 
   it('lets go of the height the moment nothing is pending', async () => {
     freshStorage();
-    deviceHeights.remember('held-c\u0000task:F1:brief', 321);
+    deviceHeights.remember(roomKey('held-c\u0000task:F1:brief'), 321);
     const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.' }), 'held-c', true);
     expect(held(root, '[data-section="brief"]')).toBe('');
+    expect(boxOf(root, '[data-section="brief"]')?.style.overflow).toBe('');
   });
 });
 

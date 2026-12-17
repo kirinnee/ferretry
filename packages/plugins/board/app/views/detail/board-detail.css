@@ -302,12 +302,14 @@
   padding: var(--gap-xs) var(--gap-sm) var(--gap-xs) 0;
   text-align: left;
   vertical-align: top;
+  /* A term or a meaning is any words a person wrote, so ONE long word (a hash, a path, a URL) must wrap rather than widen the table past its
+     column: `anywhere` counts every break point in the cell's minimum width, which `break-word` does not (r7 #7). */
+  overflow-wrap: anywhere;
 }
 .fy-board-detail__terms th {
   font-weight: var(--weight-medium);
-  /* A term is never broken inside its own word on a narrow screen. */
+  /* Short terms keep their own word on a narrow screen: the least width is a few characters, never the whole of a long term. */
   min-width: 7em;
-  overflow-wrap: normal;
 }
 
 /* ---- Dependencies --------------------------------------------------------------------------------- */

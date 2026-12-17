@@ -99,18 +99,30 @@ export function GlossaryTerm({ text, data }: { readonly text: string; readonly d
     focusTarget?.current?.focus({ preventScroll: true });
   }, [epoch, focusTarget]);
 
-  // Placed before the first paint of every opening, from the words and the box as they are now.
+  // Placed before the first paint of every opening, from the words and the box as they are now, and again whenever the tip's own size or the
+  // prose box's changes: the meaning is read after the tip opens (the stand-in text, then the document), and a tip placed once at the
+  // size of the stand-in would sit where the document no longer fits.
   useLayoutEffect(() => {
     const box = tip.current;
     const anchor = word.current;
     if (!open || box === null || anchor === null || frame === null) return undefined;
-    const measure = (): void =>
-      setPlace(
-        placeTip(anchor.getBoundingClientRect(), frame.getBoundingClientRect(), box.getBoundingClientRect().width),
+    const measure = (): void => {
+      const next = placeTip(
+        anchor.getBoundingClientRect(),
+        frame.getBoundingClientRect(),
+        box.getBoundingClientRect().width,
       );
+      setPlace(known => (known.left === next.left && known.top === next.top ? known : next));
+    };
     measure();
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    const resizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    resizes?.observe(box);
+    resizes?.observe(frame);
+    return () => {
+      window.removeEventListener('resize', measure);
+      resizes?.disconnect();
+    };
   }, [open, frame]);
 
   if (node === undefined) return <>{text}</>;

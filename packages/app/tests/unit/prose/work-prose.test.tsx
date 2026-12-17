@@ -1,11 +1,17 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { lazy, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { ReferenceSurfaceProvider, useReferenceSurface } from '../../../src/references/reference-surface.tsx';
 import { PENDING_PROSE_ATTRIBUTE } from '../../../src/prose/pending-prose.ts';
-import { deviceHeights, type HeightStorage, RenderedHeights, textKey } from '../../../src/prose/rendered-height.ts';
+import {
+  deviceHeights,
+  heightKey,
+  type HeightStorage,
+  RenderedHeights,
+  textKey,
+} from '../../../src/prose/rendered-height.ts';
 import { useProseFocusTarget, WorkProse } from '../../../src/prose/work-prose.tsx';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
 import { type ViewPlace, WithViewPlace } from '../../../src/shell/view-place.tsx';
@@ -88,7 +94,14 @@ const inShell = (surfaces: readonly SurfaceEntry[], child: ReactNode, daemon = '
 
 let view: Mounted | null = null;
 let restore: () => void = () => undefined;
+/** The window's own width, as the box's room when nothing around it scrolls or clips: none until a test says (heights are then kept at width 0). */
+const windowWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 0 });
+});
 afterEach(async () => {
+  if (windowWidth === undefined) delete (window as { innerWidth?: number }).innerWidth;
+  else Object.defineProperty(window, 'innerWidth', windowWidth);
   await view?.unmount();
   view = null;
   restore();
@@ -101,8 +114,12 @@ const root = (): HTMLElement => (view as Mounted).container;
 const box = (): HTMLElement => root().firstElementChild as HTMLElement;
 
 /** Every box reports `height` as its drawn height until told otherwise. */
-const measuring = (initial: number): { set: (next: number) => void } => {
+const measuring = (
+  initial: number,
+  initialWidth = 0,
+): { set: (next: number) => void; width: (next: number) => void } => {
   let height = initial;
+  (window as { innerWidth: number }).innerWidth = initialWidth;
   const proto = HTMLElement.prototype;
   // HTMLElement itself has no method of its own (it is inherited from Element): put back exactly what was there, so another file's stub on
   // Element.prototype is not shadowed by a leftover own property.
@@ -118,6 +135,9 @@ const measuring = (initial: number): { set: (next: number) => void } => {
   return {
     set: next => {
       height = next;
+    },
+    width: next => {
+      (window as { innerWidth: number }).innerWidth = next;
     },
   };
 };
@@ -257,7 +277,7 @@ describe('the box is where a reader goes when the word they were on is removed (
 describe('the box holds the height the document had last time while its text is read (r5: no parser on the page, so a revisit must not shift)', () => {
   test('holds the remembered height while the text is pending, lets go when it is read, and remembers what it was drawn at', async () => {
     const heights = new RenderedHeights(memory());
-    heights.remember('d1\u0000task:F1:brief', 300);
+    heights.remember(heightKey('d1\u0000task:F1:brief', 0), 300);
     const screen = measuring(180);
     view = await mount(
       inShell([provider()], <WorkProse docKey="task:F1:brief" heights={heights} text="wait: reading" />),
@@ -271,7 +291,7 @@ describe('the box holds the height the document had last time while its text is 
     await interact(async () => undefined);
     expect(box().style.height).toBe('');
     expect(box().style.overflow).toBe('');
-    expect(heights.get('d1\u0000task:F1:brief')).toBe(180);
+    expect(heights.get(heightKey('d1\u0000task:F1:brief', 0))).toBe(180);
     // A rewrite that is pending again is held at what the document was drawn at.
     screen.set(240);
     await view.render(inShell([provider()], <WorkProse docKey="task:F1:brief" heights={heights} text="wait: again" />));
@@ -284,10 +304,10 @@ describe('the box holds the height the document had last time while its text is 
     measuring(222);
     view = await mount(inShell([provider()], <WorkProse docKey="a" heights={heights} text="wait: first" />));
     expect(box().style.height).toBe('');
-    expect(heights.get('d1\u0000a')).toBeUndefined();
+    expect(heights.get(heightKey('d1\u0000a', 0))).toBeUndefined();
     await view.render(inShell([provider()], <WorkProse docKey="a" heights={heights} text="read" />));
     await interact(async () => undefined);
-    expect(heights.get('d1\u0000a')).toBe(222);
+    expect(heights.get(heightKey('d1\u0000a', 0))).toBe(222);
   });
 
   test('a revisit finds what the last visit drew, through the device’s storage', async () => {
@@ -305,7 +325,7 @@ describe('the box holds the height the document had last time while its text is 
 
   test('two machines holding the same document key never share a height', async () => {
     const heights = new RenderedHeights(memory());
-    heights.remember('m1\u0000task:F1:brief', 300);
+    heights.remember(heightKey('m1\u0000task:F1:brief', 0), 300);
     view = await mount(
       inShell([provider()], <WorkProse docKey="task:F1:brief" heights={heights} text="wait: x" />, 'm2'),
     );
@@ -320,7 +340,7 @@ describe('the box holds the height the document had last time while its text is 
   test('a text with no name is held by its words, wherever it sits, and another text is not held at its height', async () => {
     const heights = new RenderedHeights(memory());
     measuring(100);
-    heights.remember(`d1\u0000${textKey('wait: the words')}`, 260);
+    heights.remember(heightKey(`d1\u0000${textKey('wait: the words')}`, 0), 260);
     view = await mount(inShell([provider()], <WorkProse heights={heights} text="wait: the words" />));
     expect(box().style.height).toBe('260px');
     await view.render(inShell([provider()], <WorkProse heights={heights} text="wait: other words" />));
@@ -331,19 +351,19 @@ describe('the box holds the height the document had last time while its text is 
   test('a view with no machine remembers and holds nothing', async () => {
     const heights = new RenderedHeights(memory());
     measuring(100);
-    heights.remember('d1\u0000a', 300);
+    heights.remember(heightKey('d1\u0000a', 0), 300);
     view = await mount(<WorkProse docKey="a" heights={heights} text="wait: no machine" />);
     expect(box().style.height).toBe('');
     // A view with no machine at all (no view place around it).
     await view.render(<WorkProse docKey="a" heights={heights} text="wait: no machine" />);
     await interact(async () => undefined);
     expect(box().style.height).toBe('');
-    expect(heights.get('d1\u0000a')).toBe(300);
+    expect(heights.get(heightKey('d1\u0000a', 0))).toBe(300);
   });
 
   test('a late renderer chunk is held at the remembered height too: the plain stand-in is the same box as the document (r5 #3)', async () => {
     const heights = new RenderedHeights(memory());
-    heights.remember('d1\u0000task:F1:brief', 410);
+    heights.remember(heightKey('d1\u0000task:F1:brief', 0), 410);
     let arrive: () => void = () => undefined;
     const arrives = new Promise<void>(resolve => {
       arrive = resolve;
@@ -364,7 +384,7 @@ describe('the box holds the height the document had last time while its text is 
     expect(root().querySelector('section[data-mark="durian"]')?.textContent).toBe('a spec');
     expect(root().querySelector(`[${PENDING_PROSE_ATTRIBUTE}]`)).toBeNull();
     expect(box().style.height).toBe('');
-    expect(heights.get('d1\u0000task:F1:brief')).toBe(405);
+    expect(heights.get(heightKey('d1\u0000task:F1:brief', 0))).toBe(405);
   });
 
   test('follows the document as it grows or shrinks once drawn (a wider window, a font arriving), and never while it is pending', async () => {
@@ -385,21 +405,134 @@ describe('the box holds the height the document had last time while its text is 
       const heights = new RenderedHeights(memory());
       const screen = measuring(100);
       view = await mount(inShell([provider()], <WorkProse docKey="a" heights={heights} text="read" />));
-      expect(heights.get('d1\u0000a')).toBe(100);
+      expect(heights.get(heightKey('d1\u0000a', 0))).toBe(100);
       screen.set(160);
       for (const run of callbacks) run();
-      expect(heights.get('d1\u0000a')).toBe(160);
+      expect(heights.get(heightKey('d1\u0000a', 0))).toBe(160);
       await view.render(inShell([provider()], <WorkProse docKey="a" heights={heights} text="wait: again" />));
       await interact(async () => undefined);
       screen.set(999);
       for (const run of callbacks) run();
-      expect(heights.get('d1\u0000a')).toBe(160);
+      expect(heights.get(heightKey('d1\u0000a', 0))).toBe(160);
       await view.unmount();
       view = null;
       expect(disconnected.length).toBeGreaterThan(0);
     } finally {
       host.ResizeObserver = original;
     }
+  });
+
+  test('a height is kept per width: a phone turned on its side is a first view at the new width, and each width keeps its own (r7 #6)', async () => {
+    const heights = new RenderedHeights(memory());
+    const screen = measuring(180, 844);
+    view = await mount(inShell([provider()], <WorkProse docKey="a" heights={heights} text="read" />));
+    expect(heights.get(heightKey('d1\u0000a', 844))).toBe(180);
+    // Reopened at 390 px: the 844 px height is not this document's height here, so nothing is held (a first view).
+    await view.unmount();
+    screen.set(330);
+    screen.width(390);
+    view = await mount(inShell([provider()], <WorkProse docKey="a" heights={heights} text="wait: again" />));
+    expect(box().style.height).toBe('');
+    await view.render(inShell([provider()], <WorkProse docKey="a" heights={heights} text="read" />));
+    await interact(async () => undefined);
+    expect(heights.get(heightKey('d1\u0000a', 390))).toBe(330);
+    // Back at 390 the revisit is held at 390's height, and at 844 at 844's.
+    await view.render(inShell([provider()], <WorkProse docKey="a" heights={heights} text="wait: again" />));
+    await interact(async () => undefined);
+    expect(box().style.height).toBe('330px');
+    await view.unmount();
+    screen.width(844);
+    view = await mount(inShell([provider()], <WorkProse docKey="a" heights={heights} text="wait: again" />));
+    expect(box().style.height).toBe('180px');
+  });
+
+  test('the width a height is kept at is the room of the screen area that holds the box (the nearest ancestor that scrolls), never the box’s own or its container’s (r7 #6)', async () => {
+    const heights = new RenderedHeights(memory());
+    const screen = measuring(120, 0);
+    // The area that holds the box scrolls, and is 320 wide whatever the box inside wraps to; the window is another width.
+    const rects = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function sized(this: HTMLElement) {
+      return { ...rects.call(this), height: 120, width: this.dataset.scroller === undefined ? 77 : 320 } as DOMRect;
+    };
+    try {
+      screen.width(999);
+      view = await mount(
+        inShell(
+          [provider()],
+          <div data-scroller="" style={{ overflowY: 'auto' }}>
+            <div>
+              <WorkProse docKey="a" heights={heights} text="read" />
+            </div>
+          </div>,
+        ),
+      );
+      expect(heights.get(heightKey('d1\u0000a', 320))).toBe(120);
+      expect(heights.get(heightKey('d1\u0000a', 77))).toBeUndefined();
+      expect(heights.get(heightKey('d1\u0000a', 999))).toBeUndefined();
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = rects;
+    }
+  });
+
+  test('a width that changes under a mounted box is held at, or released from, the height of the new width', async () => {
+    const callbacks: Array<() => void> = [];
+    const host = globalThis as { ResizeObserver?: unknown };
+    const original = host.ResizeObserver;
+    host.ResizeObserver = class {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe(): void {}
+      disconnect(): void {}
+    };
+    try {
+      const heights = new RenderedHeights(memory());
+      heights.remember(heightKey('d1\u0000a', 844), 180);
+      const screen = measuring(100, 844);
+      view = await mount(inShell([provider()], <WorkProse docKey="a" heights={heights} text="wait: x" />));
+      expect(box().style.height).toBe('180px');
+      screen.width(390);
+      for (const run of callbacks) run();
+      expect(box().style.height).toBe('');
+      screen.width(844);
+      for (const run of callbacks) run();
+      expect(box().style.height).toBe('180px');
+    } finally {
+      host.ResizeObserver = original;
+    }
+  });
+
+  test('a definition that is still being read inside a glossary tip never holds the box the tip hangs from (r7 #3)', async () => {
+    const heights = new RenderedHeights(memory());
+    heights.remember(heightKey('d1\u0000outer', 0), 300);
+    heights.remember(heightKey('d1\u0000outer:tip', 0), 40);
+    const manifest = manifestOf('conversation', { ui: { screens: [] } });
+    const nested = entryOf(
+      manifest,
+      provideToShell(implementApp(manifest, { build: () => ({}) }), {
+        prose: function Nested({ text }) {
+          // The drawn document of the outer text holds an open tip, whose meaning is a Work text of its own, still being read.
+          return text === 'outer' ? (
+            <section data-mark="outer">
+              <WorkProse docKey="outer:tip" heights={heights} text="wait: meaning" />
+            </section>
+          ) : (
+            <section {...{ [PENDING_PROSE_ATTRIBUTE]: '' }}>{text}</section>
+          );
+        },
+      }),
+    );
+    view = await mount(inShell([nested], <WorkProse docKey="outer" heights={heights} text="outer" />));
+    // The outer box is released: a held box clips, and the tip hangs below its last line.
+    expect(box().style.height).toBe('');
+    expect(box().style.overflow).toBe('');
+    // The definition's own box is held at its own height.
+    const inner = root().querySelector('[data-mark="outer"]')?.firstElementChild as HTMLElement;
+    expect(inner.style.height).toBe('40px');
+    // The outer text being read itself still holds the outer box.
+    await view.render(inShell([nested], <WorkProse docKey="outer" heights={heights} text="wait: outer" />));
+    await interact(async () => undefined);
+    expect(box().style.height).toBe('300px');
   });
 
   test('does without a resize observer where the browser has none', async () => {
@@ -410,7 +543,7 @@ describe('the box holds the height the document had last time while its text is 
       const heights = new RenderedHeights(memory());
       measuring(90);
       view = await mount(inShell([provider()], <WorkProse docKey="a" heights={heights} text="read" />));
-      expect(heights.get('d1\u0000a')).toBe(90);
+      expect(heights.get(heightKey('d1\u0000a', 0))).toBe(90);
     } finally {
       host.ResizeObserver = original;
     }
@@ -418,7 +551,7 @@ describe('the box holds the height the document had last time while its text is 
 
   test('lets go of a held box when the document it belongs to is replaced by another', async () => {
     const heights = new RenderedHeights(memory());
-    heights.remember('d1\u0000a', 300);
+    heights.remember(heightKey('d1\u0000a', 0), 300);
     view = await mount(inShell([provider()], <WorkProse docKey="a" heights={heights} text="wait: x" />));
     expect(box().style.height).toBe('300px');
     await view.render(inShell([provider()], <WorkProse docKey="b" heights={heights} text="wait: x" />));
@@ -428,7 +561,7 @@ describe('the box holds the height the document had last time while its text is 
 
   test('a held box is released when the view goes (nothing is left on the element)', async () => {
     const heights = new RenderedHeights(memory());
-    heights.remember('d1\u0000a', 300);
+    heights.remember(heightKey('d1\u0000a', 0), 300);
     view = await mount(inShell([provider()], <WorkProse docKey="a" heights={heights} text="wait: x" />));
     const held = box();
     expect(held.style.overflow).toBe('hidden');

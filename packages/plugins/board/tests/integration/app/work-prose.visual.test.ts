@@ -103,12 +103,32 @@ const HOLD_AND_WATCH = `
   })();
 `;
 
+/** Holds the reading of a glossary definition (`Saved build output…`) until `window.letMeaningDraw()`; every other reading goes through. */
+const HOLD_MEANING = `
+  (() => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function held(message, ...rest) {
+      if (String(message && message.source).includes('Saved build output')) {
+        window.letMeaningDraw = () => Reflect.apply(send, this, [message, ...rest]);
+        return;
+      }
+      return Reflect.apply(send, this, [message, ...rest]);
+    };
+  })();
+`;
+
 const open = async (
   name: 'phone' | 'laptop',
   scheme: 'light' | 'dark',
   query: string,
   hold = false,
-): Promise<{ tab: Page; revisit: () => Promise<Page>; close: () => Promise<void> }> => {
+  /** A script run in every page before its own, e.g. to hold one reading. */
+  init?: string,
+): Promise<{
+  tab: Page;
+  revisit: (size?: { width: number; height: number }) => Promise<Page>;
+  close: () => Promise<void>;
+}> => {
   const viewport = VIEWPORTS.find(entry => entry.name === name) ?? VIEWPORTS[0];
   const context = await browser.newContext({
     viewport: viewport.viewport,
@@ -122,8 +142,11 @@ const open = async (
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
   if (hold) await context.addInitScript(HOLD_AND_WATCH);
-  const visit = async (): Promise<Page> => {
+  if (init !== undefined) await context.addInitScript(init);
+  const visit = async (size?: { width: number; height: number }): Promise<Page> => {
     const next = await context.newPage();
+    // A device turned on its side: the same browsing context (and so the same remembered heights) at another width.
+    if (size !== undefined) await next.setViewportSize(size);
     await next.goto(`${origin}/?theme=studio-${scheme}${query}`);
     return next;
   };
@@ -244,6 +267,132 @@ describe('Work text drawn by Durian hypermedia', () => {
           await close();
         }
       }, 90_000);
+
+  /** Every ancestor of `inside` that clips what is drawn outside its own box, and whether `inside` is wholly inside each of them. */
+  const clippedBy = async (tab: Page, selector: string): Promise<string[]> =>
+    await tab.evaluate(target => {
+      const element = document.querySelector(target) as HTMLElement;
+      const own = element.getBoundingClientRect();
+      const clipped: string[] = [];
+      for (let up = element.parentElement; up !== null; up = up.parentElement) {
+        const style = getComputedStyle(up);
+        if (style.overflowY === 'visible' && style.overflowX === 'visible') continue;
+        const edge = up.getBoundingClientRect();
+        if (own.bottom > edge.bottom + 1 || own.top < edge.top - 1 || own.right > edge.right + 1)
+          clipped.push(`${up.tagName.toLowerCase()}.${up.className} (${style.overflowY})`);
+      }
+      return clipped;
+    }, selector);
+
+  it('never clips a glossary tip under the last line of a brief while its definition is still being read (r7 #3, #5; phone)', async () => {
+    // The first reading of the DEFINITION is held until the test lets it go; the brief itself is read at once.
+    const { tab, close } = await open('phone', 'light', '&scene=task&brief=wrap', false, HOLD_MEANING);
+    try {
+      await tab.waitForSelector('[data-section="brief"] .fy-term__word');
+      const word = tab.locator('[data-section="brief"] .fy-term__word').last();
+      await word.scrollIntoViewIfNeeded();
+      // Opened and measured in the same turn: the held reading is given up on after the parse budget (500 ms), and the question is what the
+      // page looked like while it was awaited. The tip is wholly inside every edge that clips it, and no box around it is held.
+      const pending = await word.evaluate(async button => {
+        (button as HTMLButtonElement).click();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const tip = document.querySelector('[data-section="brief"] .fy-term__tip') as HTMLElement;
+        const own = tip.getBoundingClientRect();
+        const clipped: string[] = [];
+        for (let up = tip.parentElement; up !== null; up = up.parentElement) {
+          const style = getComputedStyle(up);
+          if (style.overflowY === 'visible' && style.overflowX === 'visible') continue;
+          const edge = up.getBoundingClientRect();
+          if (own.bottom > edge.bottom + 1 || own.top < edge.top - 1 || own.right > edge.right + 1)
+            clipped.push(`${up.tagName.toLowerCase()}.${up.className}`);
+        }
+        return {
+          reading: tip.querySelector('[data-fy-hm-pending]') !== null,
+          held: document.querySelectorAll('[data-section="brief"] [style*="overflow: hidden"]').length,
+          clipped,
+        };
+      });
+      expect(pending).toEqual({ reading: true, held: 0, clipped: [] });
+      // Given up on (shown as plain text) and the tip is another size: placed again, still unclipped.
+      await tab.waitForSelector('[data-section="brief"] .fy-term__tip [data-fy-plain-note]');
+      expect(await clippedBy(tab, '[data-section="brief"] .fy-term__tip')).toEqual([]);
+      expect(await fitsWidth(tab)).toBe(true);
+    } finally {
+      await close();
+    }
+  }, 60_000);
+
+  it('holds a revisit by its own width: turning the phone is a first view, and each width then keeps its own height (r7 #6)', async () => {
+    const landscape = { width: 844, height: 390 };
+    const portrait = { width: 390, height: 844 };
+    const { tab, revisit, close } = await open('phone', 'light', '&scene=task&brief=wrap', true);
+    try {
+      const drawAndLeave = async (page: Page): Promise<void> => {
+        await page.waitForSelector('[data-section="depends"]');
+        await page.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
+        await page.waitForSelector('[data-section="brief"] .dh-doc');
+        await page.waitForTimeout(500);
+        await page.close();
+      };
+      // The device is on its side first: that width is remembered.
+      await tab.setViewportSize(landscape);
+      await tab.reload();
+      await drawAndLeave(tab);
+      // Turned upright and the task reopened: this width was never drawn, so nothing is held at the landscape height (a first view).
+      const upright = await revisit(portrait);
+      await upright.waitForSelector('[data-section="depends"]');
+      expect(await upright.locator('[data-section="brief"] [style*="overflow: hidden"]').count()).toBe(0);
+      await drawAndLeave(upright);
+      // Each width is a revisit of its own now: held at the height it was drawn at, and nothing below the brief moves.
+      for (const size of [portrait, landscape, portrait]) {
+        const again = await revisit(size);
+        await again.waitForSelector('[data-section="depends"]');
+        expect(await again.locator('[data-section="brief"] [style*="overflow: hidden"]').count()).toBe(1);
+        await again.evaluate(() => (window as unknown as { releaseParse: () => void }).releaseParse());
+        await again.waitForSelector('[data-section="brief"] .dh-doc');
+        await again.waitForTimeout(1_000);
+        const tops = await again.evaluate(() => (window as unknown as { seenTops: number[] }).seenTops);
+        expect(tops.length).toBeGreaterThan(5);
+        expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+        await again.close();
+      }
+    } finally {
+      await close();
+    }
+  }, 120_000);
+
+  for (const { name, viewport } of VIEWPORTS)
+    it(`wraps a valid 70-character glossary term in the prose, its tip and the Terms table: no sideways scroll (${name})`, async () => {
+      const { tab, close } = await open(name, 'light', '&scene=task&term=long');
+      try {
+        await tab.waitForSelector('[data-section="terms"] tbody th');
+        await tab.waitForSelector('[data-section="brief"] .dh-doc table');
+        const word = tab.locator('[data-section="brief"] .fy-term__word').last();
+        await word.scrollIntoViewIfNeeded();
+        await word.click();
+        await tab.waitForSelector('[data-section="brief"] .fy-term__tip');
+        const fit = await tab.evaluate(() => {
+          const scroller = document.querySelector('.fy-board-detail__content') as HTMLElement;
+          const table = document.querySelector('[data-section="terms"] table') as HTMLElement;
+          const tip = document.querySelector('.fy-term__tip') as HTMLElement;
+          return {
+            visible: scroller.clientWidth,
+            scrollable: scroller.scrollWidth,
+            table: table.getBoundingClientRect().width,
+            tipRight: tip.getBoundingClientRect().right,
+            tipScroll: tip.scrollWidth - tip.clientWidth,
+            page: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        });
+        expect(fit.scrollable).toBeLessThanOrEqual(fit.visible);
+        expect(fit.table).toBeLessThanOrEqual(fit.visible);
+        expect(fit.tipRight).toBeLessThanOrEqual(viewport.width);
+        expect(fit.tipScroll).toBeLessThanOrEqual(1);
+        expect(fit.page).toBeLessThanOrEqual(1);
+      } finally {
+        await close();
+      }
+    }, 60_000);
 
   for (const { name, viewport } of VIEWPORTS)
     it(`opens a glossary tip, closes it and opens it again, always inside the screen and the prose (${name})`, async () => {

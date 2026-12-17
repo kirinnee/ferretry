@@ -7,7 +7,7 @@ import {
 import { useViewPlace } from '../shell/view-place.tsx';
 import { PENDING_PROSE_ATTRIBUTE } from './pending-prose.ts';
 import { type ProseTerm, ProseView } from './prose-view.tsx';
-import { deviceHeights, type RenderedHeights, textKey } from './rendered-height.ts';
+import { deviceHeights, heightKey, type RenderedHeights, textKey } from './rendered-height.ts';
 
 /**
  * THE ONE PROSE RENDERER FOR WORK TEXT: an agenda item's body and tabs, a topic page's tabs, a task's brief, spec,
@@ -23,10 +23,15 @@ import { deviceHeights, type RenderedHeights, textKey } from './rendered-height.
  *
  * THE BOX HOLDS ITS HEIGHT WHILE THE TEXT IS READ. The text is read in the Durian worker, as the chat's is (no parser on the
  * page), so a document arrives after the first paint and the plain text drawn meanwhile is another height. The box remembers per
- * device how tall the document was last drawn (`rendered-height.ts`; by its `docKey`, else by its words) and, for as long as the
- * text is pending, IS that tall (`height: H; overflow: hidden`, never a minimum: a plain text taller than the document can never
- * push the page), so a REVISIT shifts nothing. It is released to its own height the moment the document draws. A document never
- * drawn on this device has no height to hold: its first view on a cold worker may settle once.
+ * device how tall the document was last drawn AT ITS WIDTH (`rendered-height.ts`; by its `docKey`, else by its words, and by the width of
+ * the area that holds it (`roomOf`): the same words are another height on another width, so a phone turned on its side is a FIRST VIEW at
+ * the new width, never held at the old one) and, for as long as the text is pending, IS that tall (`height: H; overflow: hidden`, never a minimum: a plain text taller than the document can never
+ * push the page), so a REVISIT at the same width shifts nothing. It is released to its own height the moment the document draws. A
+ * document never drawn on this device at this width has no height to hold: its first view on a cold worker may settle once.
+ *
+ * WHAT HOLDS THE BOX IS ITS OWN TEXT. Only a pending prose whose nearest Work text box is this one counts: a glossary tip is drawn into
+ * the box by a Work text of its own (its own box, its own height), and while that definition is read the OUTER box is not held, because
+ * a held box clips, and the tip hangs below the last line.
  *
  * THE BOX IS WHERE FOCUS GOES WHEN ITS TEXT IS REWRITTEN (`tabIndex={-1}`, offered to a term through `useProseFocusTarget`): a reader
  * who was on a word or a tip that a rewrite removed is put on this box, never on the page body and never on another term.
@@ -37,6 +42,8 @@ import { deviceHeights, type RenderedHeights, textKey } from './rendered-height.
  * The wrapper only fixes the box: it may shrink inside a flex row and breaks a long word, so a phone never scrolls the
  * page sideways.
  */
+/** What marks a Work text's box, so a pending prose is known to belong to the nearest one. */
+const WORK_PROSE_ATTRIBUTE = 'data-fy-work-prose';
 const FocusTargetContext = createContext<RefObject<HTMLElement | null> | null>(null);
 
 /** The prose box a reader is put on when the word or tip they were on is gone (a stable ref), or `null` outside a Work text. */
@@ -73,7 +80,7 @@ export function WorkProse({
   useHeldHeight(box, memoryKey, heights);
   useKeptFocus(box);
   return (
-    <div className="flow-root min-w-0 max-w-full" ref={box} tabIndex={-1}>
+    <div className="flow-root min-w-0 max-w-full" {...{ [WORK_PROSE_ATTRIBUTE]: '' }} ref={box} tabIndex={-1}>
       <FocusTargetContext.Provider value={box}>
         <ReferenceSurfaceProvider surface={surface}>
           <ProseView
@@ -86,6 +93,26 @@ export function WorkProse({
     </div>
   );
 }
+
+/**
+ * The width the box is drawn in: the width of the screen area that holds it (the nearest ancestor that scrolls or clips, else the window),
+ * never the box's own or its parent's. A box inside a table cell or a flex row is as wide as its CONTENT makes it, and the stand-in and the
+ * document are not the same words, so such a width would differ between the two and a revisit would look for a height under a width it
+ * was never remembered at. The area is as wide with the stand-in as with the document, whatever either wraps to, and it is the border box
+ * (a scrollbar appearing when the document draws does not change it).
+ */
+const roomOf = (element: HTMLElement): number => {
+  for (let up = element.parentElement; up !== null; up = up.parentElement) {
+    const { overflowY, overflowX } = getComputedStyle(up);
+    if (
+      [overflowY, overflowX].some(
+        value => value === 'auto' || value === 'scroll' || value === 'hidden' || value === 'clip',
+      )
+    )
+      return up.getBoundingClientRect().width;
+  }
+  return window.innerWidth;
+};
 
 /**
  * Keeps the reader's place when the word or tip they were on is removed by a rewrite. React drops a removed node's focus to the page
@@ -142,9 +169,14 @@ function useHeldHeight(box: RefObject<HTMLDivElement | null>, memoryKey: string 
       element.style.height = '';
       element.style.overflow = '';
     };
+    const ownsPending = (): boolean =>
+      [...element.querySelectorAll(`[${PENDING_PROSE_ATTRIBUTE}]`)].some(
+        pending => pending.closest(`[${WORK_PROSE_ATTRIBUTE}]`) === element,
+      );
     const settle = (): void => {
-      if (element.querySelector(`[${PENDING_PROSE_ATTRIBUTE}]`) !== null) {
-        const held = heights.get(memoryKey);
+      const at = heightKey(memoryKey, roomOf(element));
+      if (ownsPending()) {
+        const held = heights.get(at);
         if (held === undefined) release();
         else {
           element.style.height = `${String(held)}px`;
@@ -153,7 +185,7 @@ function useHeldHeight(box: RefObject<HTMLDivElement | null>, memoryKey: string 
         return;
       }
       release();
-      heights.remember(memoryKey, element.getBoundingClientRect().height);
+      heights.remember(at, element.getBoundingClientRect().height);
     };
     settle();
     const changes = new MutationObserver(settle);

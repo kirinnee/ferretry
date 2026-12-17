@@ -593,7 +593,7 @@ describe('the latest ask wins: a late answer never draws over a newer reading (E
     expect(sourceOf(reader.snapshot(slot, 'Fourth', false))).toBe('Third');
   });
 
-  it('draws a streaming answer only while it is still the text the message last asked for: an older one waits for its successor, never drawn over it (r6 #2)', async () => {
+  it('still draws every streaming answer that is newer than the last drawn, even when it arrives after the next ask was queued', async () => {
     const { reader, up, clock } = rig();
     const slot = reader.slot();
     reader.want(slot, 'a', true);
@@ -601,9 +601,42 @@ describe('the latest ask wins: a late answer never draws over a newer reading (E
     clock.advance(STREAM_INTERVAL_MS);
     reader.want(slot, 'ab', true);
     worker.answer(1);
-    expect(sourceOf(reader.snapshot(slot, 'abc', true))).toBe('pending');
+    expect(sourceOf(reader.snapshot(slot, 'abc', true))).toBe('a');
     worker.answer(2);
     expect(sourceOf(reader.snapshot(slot, 'abc', true))).toBe('ab');
+  });
+
+  it('draws a streaming message through a two-second stream: a delta every 50 ms, every parse answered 60 ms after it is sent (rich on most ticks)', async () => {
+    const { reader, up, clock } = rig();
+    const slot = reader.slot();
+    let text = '';
+    reader.warm();
+    const worker = await up();
+    const sentAt: number[] = [];
+    let answered = 0;
+    let rich = 0;
+    const ticks = 200;
+    for (let tick = 0; tick < ticks; tick++) {
+      // A delta every 50 ms (every fifth tick of 10 ms); each parse is answered 60 ms after it was sent.
+      if (tick % 5 === 0) {
+        text += `word${String(tick)} `;
+        reader.want(slot, text, true);
+      }
+      clock.advance(10);
+      while (sentAt.length < worker.asked.length) sentAt.push(clock.now());
+      for (
+        let ask = worker.asked[answered];
+        ask !== undefined && clock.now() - (sentAt[answered] ?? 0) >= 60;
+        ask = worker.asked[answered]
+      ) {
+        worker.answer(ask.id);
+        answered++;
+        while (sentAt.length < worker.asked.length) sentAt.push(clock.now());
+      }
+      if (reader.snapshot(slot, text, true).kind === 'rich') rich++;
+    }
+    expect(answered).toBeGreaterThan(15);
+    expect(rich).toBeGreaterThanOrEqual(ticks * 0.9);
   });
 });
 
@@ -643,6 +676,116 @@ describe('two slots sharing a parse never draw a reading the slot did not last a
     expect(slot.drawn).toBeUndefined();
     worker.answer(2);
     expect(slot.drawn?.kind === 'rich' ? slot.drawn.source : '').toBe('two');
+  });
+});
+
+describe('a rewrite answered as plain text never draws an older reading (E20 round 7, #2)', () => {
+  const over = (): string => `# Plan\n${'\`[x]\` '.repeat(51)}`;
+  const drawnSource = (slot: { drawn: Reading | undefined }): string =>
+    slot.drawn?.kind === 'rich' ? slot.drawn.source : '';
+
+  it('retires the old reading when the rewrite is over a pre-parse limit, and a further rewrite whose reply is held shows no old text', async () => {
+    const { reader, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'Deploy to staging.', false);
+    const worker = await up();
+    worker.answer(1);
+    expect(drawnSource(slot)).toBe('Deploy to staging.');
+    // The reviewer's input: a heading and 51 code spans is refused before the worker, and is plain text.
+    expect(reader.snapshot(slot, over(), false)).toEqual({ kind: 'plain', reason: 'limit' });
+    reader.want(slot, over(), false);
+    expect(slot.drawn).toBeUndefined();
+    reader.want(slot, 'Hold the deploy.', false);
+    expect(reader.snapshot(slot, 'Hold the deploy.', false)).toEqual({ kind: 'pending' });
+    worker.answer(2);
+    expect(drawnSource(slot)).toBe('Hold the deploy.');
+  });
+
+  it('retires it when the worker says the text is plain, from a shared cache hit, on a failure, a timeout, a crash and with no worker', async () => {
+    const { reader, up, clock } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'one', false);
+    const worker = await up();
+    worker.answer(1);
+    expect(drawnSource(slot)).toBe('one');
+    // The worker says: plain text.
+    reader.want(slot, 'two', false);
+    worker.say({ kind: 'text', id: 2 });
+    expect(slot.drawn).toBeUndefined();
+    expect(reader.snapshot(slot, 'three', false)).toEqual({ kind: 'pending' });
+    // A document drawn again, then the failure of the next one.
+    reader.want(slot, 'three', false);
+    worker.answer(3);
+    expect(drawnSource(slot)).toBe('three');
+    reader.want(slot, 'four', false);
+    worker.say({ kind: 'failed', id: 4 });
+    expect(slot.drawn).toBeUndefined();
+    // A shared cache hit: another slot already learned 'five' is plain.
+    reader.want(slot, 'six', false);
+    worker.answer(5);
+    expect(drawnSource(slot)).toBe('six');
+    const other = reader.slot();
+    reader.want(other, 'seven', false);
+    worker.say({ kind: 'text', id: 6 });
+    reader.want(slot, 'seven', false);
+    expect(slot.drawn).toBeUndefined();
+    // A timeout.
+    reader.want(slot, 'eight', false);
+    worker.answer(7);
+    expect(drawnSource(slot)).toBe('eight');
+    reader.want(slot, 'nine', false);
+    clock.advance(PARSE_BUDGET_MS);
+    expect(slot.drawn).toBeUndefined();
+  });
+
+  it('retires it when the worker crashes, and when no worker can be had', async () => {
+    const { reader, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'one', false);
+    const worker = await up();
+    worker.answer(1);
+    reader.want(slot, 'two', false);
+    worker.onerror?.({} as ErrorEvent);
+    expect(slot.drawn).toBeUndefined();
+
+    const missing = rig({ failSpawn: true });
+    const lone = missing.reader.slot();
+    missing.reader.want(lone, 'plain', false);
+    lone.drawn = {
+      kind: 'rich',
+      read: { doc: { blocks: [] }, drawable: new Map() },
+      source: 'old',
+      prefix: 'p',
+    } as never;
+    await settle();
+    expect(lone.drawn).toBeUndefined();
+  });
+
+  it('retires a streamed document too when the latest streamed text is answered as plain, and an older streamed answer never draws after it', async () => {
+    const { reader, up, clock } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'a', true);
+    const worker = await up();
+    clock.advance(STREAM_INTERVAL_MS);
+    reader.want(slot, 'ab', true);
+    clock.advance(STREAM_INTERVAL_MS);
+    worker.say({ kind: 'text', id: 1 });
+    // 'a' answered plain: it is not the latest ask ('ab'), so nothing is retired and 'ab' may still draw.
+    worker.answer(2);
+    expect(drawnSource(slot)).toBe('ab');
+    reader.want(slot, 'abc', true);
+    expect(drawnSource(slot)).toBe('ab');
+  });
+
+  it('does not draw an older document over the plain text of the latest ask when its answer arrives late', async () => {
+    const { reader, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'first', false);
+    const worker = await up();
+    reader.want(slot, '['.repeat(60), false);
+    expect(slot.drawn).toBeUndefined();
+    worker.answer(1);
+    expect(slot.drawn).toBeUndefined();
   });
 });
 

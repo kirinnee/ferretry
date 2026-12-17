@@ -8,10 +8,16 @@
  * storage does; storage that is denied or full is an ordinary browser condition (the memory still serves this visit). BOUNDED:
  * only the `MAX_ENTRIES` most recently drawn documents are kept, and an entry that is not a sane height is ignored.
  *
- * A document never drawn here has no height to hold: its FIRST view on a cold worker may settle once. That is the declared limit
+ * A document never drawn here at this width has no height to hold: its FIRST view on a cold worker may settle once. That is the declared limit
  * (docs/hypermedia.md, "Work text"), not something to paper over with a guess.
  */
 import { z } from 'zod';
+
+/**
+ * The key a document's height is kept under: the document and the WIDTH it was drawn at (whole CSS px). The same words are another
+ * height on another width, so a width never seen before has no height to hold, and one remembered at 844 px is never held at 390.
+ */
+export const heightKey = (document: string, width: number): string => `${document}\u0000${String(Math.round(width))}`;
 
 /** The sole browser-storage key for the remembered heights. */
 export const RENDERED_HEIGHT_KEY = 'fy-work-height-v1';
