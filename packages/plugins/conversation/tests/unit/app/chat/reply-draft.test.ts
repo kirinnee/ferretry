@@ -30,6 +30,14 @@ describe('reduceDraft', () => {
     expect(reduceDraft(first, piece('d1', 5, ', world'), 2)).toEqual({ id: 'd1', text: 'Hello, world' });
   });
 
+  it('a long draft arrives as consecutive pieces and is held whole', () => {
+    const piece8k = 'a'.repeat(8_000);
+    let held = reduceDraft(null, piece('d1', 0, piece8k), 1);
+    held = reduceDraft(held, piece('d1', 8_000, piece8k), 2);
+    held = reduceDraft(held, piece('d1', 16_000, 'tail'), 3);
+    expect(held?.text.length).toBe(16_004);
+  });
+
   it('a rewrite from a smaller offset replaces the tail', () => {
     const held: HeldDraft = { id: 'd1', text: 'Hello, world' };
     expect(reduceDraft(held, piece('d1', 3, 'p!'), 2)).toEqual({ id: 'd1', text: 'Help!' });
