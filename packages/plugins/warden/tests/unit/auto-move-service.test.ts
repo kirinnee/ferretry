@@ -861,7 +861,11 @@ describe('WardenAutoMoveService.failover', () => {
     should(recorded.proposed.map(proposal => [proposal.trigger, proposal.from, proposal.to])).deepEqual([
       ['verdict', 'claude-a-wrapper', 'claude-b-wrapper'],
     ]);
-    should(recorded.ledger).be.undefined();
+    should((recorded.ledger as AutoMoveMemory).sessions.s1?.proposed).deepEqual({
+      at: new Date(NOW).toISOString(),
+      trigger: 'verdict',
+      from: 'claude-a-wrapper',
+    });
   });
 
   it('should refuse a verdict’s move, saying why, when the approval cannot be raised', async () => {
@@ -1680,6 +1684,62 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
     // Assert
     should(ended).be.undefined();
     should(it_.recorded.moves).have.length(1);
+  });
+
+  describe('an investigation’s verdict', () => {
+    const verdict = (it_: ReturnType<typeof asked>) =>
+      it_.service.failover(
+        { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
+        config(),
+        NOW,
+      );
+    const running = (agent: string): WardenSessionView => limited('s1', 'running', agent);
+
+    it('should not move the ferret by itself on a later limit while the approval is open or was turned down', async () => {
+      // Arrange: the owner was asked about a verdict; both logins are marked afterwards; the ferret hits its limit.
+      const it_ = asked();
+      await verdict(it_);
+      it_.world.marked = [...both];
+
+      // Act: the same sweeps run whether the approval is still open or the owner said No (nothing else records it).
+      const first = await it_.sweep(NOW + MINUTE);
+      const second = await it_.sweep(NOW + 2 * MINUTE);
+
+      // Assert: a proposal, never a move, and no second approval.
+      should(it_.recorded.moves).deepEqual([]);
+      should(it_.recorded.proposed).have.length(1);
+      should(first.actions).deepEqual([]);
+      should(second.actions).deepEqual([]);
+    });
+
+    it('should keep the No while the ferret sits on that login without a limit, and drop it once it is on another', async () => {
+      // Arrange
+      const it_ = asked();
+      await verdict(it_);
+
+      // Act
+      await it_.sweep(NOW + MINUTE, config(), [running('claude-a-wrapper')]);
+      const kept = it_.ledger().sessions.s1?.proposed?.trigger;
+      await it_.sweep(NOW + 2 * MINUTE, config(), [running('claude-c-wrapper')]);
+
+      // Assert
+      should(kept).equal('verdict');
+      should(it_.ledger().sessions.s1?.proposed).be.undefined();
+    });
+
+    it('should move it once the owner says Yes, and forget the No', async () => {
+      // Arrange
+      const it_ = asked();
+      await verdict(it_);
+
+      // Act
+      const outcome = await it_.approve();
+
+      // Assert
+      should(outcome).equal('moved');
+      should(it_.recorded.moves).have.length(1);
+      should(it_.ledger().sessions.s1?.proposed).be.undefined();
+    });
   });
 
   it('should forget a No that has nothing else left in the ledger once the ferret is gone', async () => {

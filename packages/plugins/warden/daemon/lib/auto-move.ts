@@ -394,7 +394,8 @@ export interface AutoMoveSessionMemory {
    */
   readonly proposed?: {
     readonly at: string;
-    readonly trigger: WardenAutoMoveTrigger;
+    /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
+    readonly trigger: WardenAutoMoveTrigger | 'verdict';
     readonly from: string;
   };
   /** The limit reset (an ISO instant) this ferret was already resumed at: one automatic resume per reset. */
@@ -527,7 +528,13 @@ const AutoMoveMemorySchema = z.object({
       moves: z.array(Instant).default([]),
       asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
       held: z.string().min(1).optional(),
-      proposed: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
+      proposed: z
+        .object({
+          at: Instant,
+          trigger: z.union([WardenAutoMoveTriggerSchema, z.literal('verdict')]),
+          from: z.string().min(1),
+        })
+        .optional(),
       resumed: z.string().min(1).optional(),
       waiting: z.string().min(1).optional(),
     }),

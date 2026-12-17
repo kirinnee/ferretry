@@ -214,6 +214,9 @@ function episodeOf(subject: AutoMoveSubject, nowMs: number): string {
 const proposedFrom = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
   sessionMemory(memory, subject.id).proposed?.from === subject.agent;
 
+const loginsOf = (fleet: readonly WardenSessionView[]): ReadonlyMap<string, string | undefined> =>
+  new Map(fleet.map(view => [view.config.id, view.config.agent]));
+
 const sameMemory = (left: AutoMoveMemory, right: AutoMoveMemory): boolean =>
   JSON.stringify(left) === JSON.stringify(right);
 
@@ -244,7 +247,7 @@ export class WardenAutoMoveService {
       const ended = opened.wave === undefined ? [] : loginEndedSubjects(fleet, config, opened.wave.facts);
       const endedIds = new Set(ended.map(subject => subject.id));
       const subjects = [...ended, ...limited.filter(subject => !endedIds.has(subject.id))];
-      let memory = pruneAutoMoveMemory(this.settle(read, subjects, opened.unread), live, nowMs);
+      let memory = pruneAutoMoveMemory(this.settle(read, subjects, opened.unread, loginsOf(fleet)), live, nowMs);
       if (opened.wave !== undefined) memory = await this.closeIntents(memory);
       if (!sameMemory(memory, read)) await this.ports.ledger.write(memory);
       const actions: WardenAction[] = [];
@@ -573,6 +576,13 @@ export class WardenAutoMoveService {
         to: target.agent,
         trigger: 'verdict',
       });
+      // The owner was asked, so this ferret is not moved by itself off this login on a later limit, whatever they answer.
+      await this.ports.ledger.write(
+        withSession(memory, sessionId, entry => ({
+          ...entry,
+          proposed: { at: isoFromMs(nowMs), trigger: 'verdict', from: source.agent },
+        })),
+      );
       return { agent: target.agent, ...(target.note === undefined ? {} : { note: target.note }) };
     });
   }
@@ -638,7 +648,12 @@ export class WardenAutoMoveService {
    * A ferret that is no longer a candidate — its limit reset, it was moved, it finished — has no episode left:
    * whatever it was asked or held for is over, so a new limit tomorrow is told about afresh.
    */
-  private settle(memory: AutoMoveMemory, subjects: readonly AutoMoveSubject[], keepEnded: boolean): AutoMoveMemory {
+  private settle(
+    memory: AutoMoveMemory,
+    subjects: readonly AutoMoveSubject[],
+    keepEnded: boolean,
+    loginOf: ReadonlyMap<string, string | undefined>,
+  ): AutoMoveMemory {
     const current = new Map(subjects.map(subject => [subject.id, subject]));
     let next = memory;
     for (const [id, session] of Object.entries(memory.sessions)) {
@@ -653,7 +668,9 @@ export class WardenAutoMoveService {
       const proposedStill =
         session.proposed !== undefined &&
         ((keepEnded && session.proposed.trigger === 'login_ended') ||
-          (subject !== undefined && session.proposed.from === subject.agent));
+          (subject !== undefined && session.proposed.from === subject.agent) ||
+          // A verdict is not tied to a limit, so it stands for as long as the ferret is on that login.
+          (session.proposed.trigger === 'verdict' && loginOf.get(id) === session.proposed.from));
       // Its resume at that reset stands while it still sits on that same reset (a lagging read), and ends with it.
       const resumedStill =
         session.resumed !== undefined &&
