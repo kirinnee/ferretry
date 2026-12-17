@@ -321,6 +321,14 @@ describe('what a Work task face says', () => {
     }
   });
 
+  it('words the dangling badge: a wait that can never end', () => {
+    const task = laned('F1', 'ready', { badges: ['dangling'], ...make('work') });
+    const segment = taskSegments(task, { names, now: NOW, category: 'active', machine: null }).find(
+      each => each.key === 'badge-dangling',
+    );
+    expect(segment).toMatchObject({ text: 'wait can never end', tone: 'err' });
+  });
+
   it('adds nothing to a task with no work block and no badges (an older task reads exactly as before)', () => {
     expect(segmentsOf(boardTask('F1'))).toEqual(['ref', 'activity', 'people']);
     expect(segmentsOf(laned('F1', 'new'))).toEqual(['ref', 'activity', 'people']);
