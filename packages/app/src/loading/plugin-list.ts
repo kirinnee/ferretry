@@ -23,7 +23,7 @@ const ClientHashSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 /** The plugin states the daemon lists. */
 const LIST_STATES = ['running', 'pending-approval', 'parked', 'stopped'] as const;
 
-const PluginListEntrySchema = z.strictObject({
+export const PluginListEntrySchema = z.strictObject({
   id: z
     .string()
     .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u)

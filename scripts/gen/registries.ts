@@ -45,7 +45,6 @@ import {
   sha256,
   surfaceOf,
 } from './lib/hashes.ts';
-import { clientHalfHash } from './lib/client-hashes.ts';
 import { type ImportEdge, importsOf, scannedImportsOf } from './lib/imports.ts';
 import { clientHalfHash } from './lib/client-hashes.ts';
 import { readPendingApps } from './lib/pending-apps.ts';

@@ -19,7 +19,10 @@ side (the folder, the approval, the signed list, the built files) is [code-plugi
 
 1. the key in it hashes to **the daemon this device paired with** (the key the list carries proves nothing by itself);
 2. it names that same daemon, and names no plugin twice;
-3. the signature verifies over the catalog signer's `plugin-list` label, so no other signature of that identity replays as a list.
+3. the signature verifies over the catalog signer's `plugin-list` label, so no other signature of that identity replays as a list;
+4. it is **not older than the newest list that daemon has shown this app** (`signedAt` only moves forward, per daemon; the same instant is the same list read twice). A list that verifies but is older is a replay of one the daemon has since replaced, and is refused like any other.
+
+The app **mirrors** Plugin Host's list entry (`loading/plugin-list.ts`) because a shell reaches a plugin only through a generated registry; `tests/unit/loading/list-parity.test.ts` reads the plugin's own wire schema and fails when the two stop agreeing.
 
 Anything else is a **refused** list: nothing from that daemon runs on its say-so, and one sentence says why. A list that
 could not be **read** (no connection, a timeout) is no verdict: what was loaded stays loaded. The schema is strict: an
@@ -121,6 +124,9 @@ A built-in half's panels are drawn by the app from the compiled manifests. A fet
 3. `PanelSlot` draws a walled panel as a sealed frame in its slot (`mount` mode); the height follows the content, between
    40 and 4 000 px, starting at 240.
 4. The hook is `useSlotPanels(slot, daemon)`. The sample's panel is in `ferret.side`.
+5. **Where a walled panel may be drawn** (`slotOpenToFetched`, `loading/claims.ts`). A shell slot (`ferret.side`, `settings` …) is open. A slot a plugin offers is named `<plugin>.<name>` and is that plugin's own place: it is **closed** when the owner is a security-path plugin (`vault.input-code`, `access.device-note` — the screens that take a code or a passkey) or any plugin this app ships, so sealed code never draws where a person is asked for something that matters. A slot of the fetched plugin's own is open.
+6. **A layout's explicit list wins.** A slot a layout names shows exactly what it lists (`planFrame`). A fetched panel joins a named slot only when the list names it by its **qualified** name (`plugin.id`, never a bare id a built-in panel could share), in the list's order; the built-in layouts name every `ferret.side` panel, so a fetched panel shows there after `fy layout set panels.ferret.side <the list>,hello-panel.time`. `checkLayout` lets a qualified name through (no compiled manifest declares it); it draws nothing where it does not resolve. A slot the layout does not name shows every open panel declared for it.
+7. **A write from a frame is the person's own act only while a person is acting.** A `POST`/`PUT`/`PATCH`/`DELETE` from a walled frame asks the passkey as an `explicit` act while `personActing()` is true; otherwise it is a background request that opens no prompt (its step-up refusal is its answer), so a hidden `describe` frame can never raise one.
 
 Describing runs the half's `build`, so the half's code runs twice per page: once hidden, once per drawn panel.
 
@@ -141,17 +147,18 @@ once the daemon lists it as running.
 
 ## Failure behaviour
 
-| What fails                                                              | What the person sees                                                                            | What runs                |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------ |
-| The list cannot be read                                                 | Nothing new; what was loaded stays                                                              | as before                |
-| The list is refused                                                     | One sentence naming why                                                                         | nothing from that daemon |
-| The half is not the signed hash, too large, not text                    | "The client half the daemon sent is not the one it signed. It was not loaded." (or its sibling) | nothing                  |
-| The security-path or in-tree hash is not the app's                      | "This daemon runs a version of this plugin that this app does not have. Update the app."        | nothing                  |
-| The shell does not announce itself within 10 s                          | "<id> stopped working on this screen."                                                          | frame removed            |
-| The half throws, fails to build, or has no such panel                   | The same line                                                                                   | frame removed            |
-| A drawn panel sends no heartbeat for 30 s **while the page is visible** | The same line                                                                                   | frame removed            |
-| The frame loads a second time (a navigation)                            | The same line                                                                                   | frame removed            |
-| A walled panel is drawn for a plugin not running here                   | "This plugin is not running on this machine."                                                   | nothing                  |
+| What fails                                                                            | What the person sees                                                                                | What runs                   |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------- |
+| The list cannot be read                                                               | Nothing new; what was loaded stays                                                                  | as before                   |
+| The list is refused                                                                   | One sentence naming why                                                                             | nothing from that daemon    |
+| The half is not the signed hash, too large, not text                                  | "The client half the daemon sent is not the one it signed. It was not loaded." (or its sibling)     | nothing                     |
+| The security-path or in-tree hash is not the app's                                    | "This daemon runs a version of this plugin that this app does not have. Update the app."            | nothing                     |
+| The shell does not announce itself within 10 s                                        | "<id> stopped working on this screen."                                                              | frame removed               |
+| A hidden describe frame says nothing about its half within 10 s of the shell being up | The plugin's row: "Its screen could not start: The client half did not say what it offers in time." | frame, gate and port closed |
+| The half throws, fails to build, or has no such panel                                 | The same line                                                                                       | frame removed               |
+| A drawn panel sends no heartbeat for 30 s **while the page is visible**               | The same line                                                                                       | frame removed               |
+| The frame loads a second time (a navigation)                                          | The same line                                                                                       | frame removed               |
+| A walled panel is drawn for a plugin not running here                                 | "This plugin is not running on this machine."                                                       | nothing                     |
 
 A failed frame is not retried until the half's hash changes.
 
@@ -175,5 +182,6 @@ Said plainly, because a frame is a speed bump to some things and a wall to other
    changes them.
 8. **A client half can see everything its view shows.** It reads its own panel's input and every answer its own routes give.
    That is the reason approval, not the frame, is what you rely on.
-9. **The Settings › Plugins page is drawn by Plugin Host's app half.** `PluginsSettings` (`loading/plugins-settings.tsx`) lists id, version, origin, state, the daemon's reason, "Pending your approval" with its agenda ask, and whether a half runs "from this app" or "from the daemon". Until Plugin Host's app half is compiled in, no screen draws it.
-10. **The daemon's `plugin-host.list-changed` event is heard only once Plugin Host's app half is compiled in.** Until then a list is read again after every inventory answer and reconnect, not on the event.
+9. **The Settings › Plugins page is drawn by Plugin Host's app half** (`plugins/plugin-host/app/index.ts`, Settings › This machine › Plugins). `PluginsSettings` (`loading/plugins-settings.tsx`) lists id, version, origin, state, the daemon's reason, "Pending your approval" with its agenda ask, and whether a half runs "from this app" or "from the daemon".
+10. **The newest `signedAt` is kept for the page's life, not across a reload.** A daemon that replayed an old list to a freshly loaded page would be believed once; nothing durable records the newest.
+11. **A frame has no web font.** It is denied every subresource, so it cannot load the app's font files: it draws in the family the parent names if the device has it, else the device's system font.

@@ -21,7 +21,8 @@ const HEIGHT = { min: 40, max: 4000, start: 240 } as const;
 /** The frame's paint, re-read when the page's theme changes (mode, palette or style). */
 const readPaint = (): FramePaint => {
   const root = document.documentElement;
-  return framePaint(root, root.dataset.mode === 'dark' ? 'dark' : 'light');
+  // The ink and the font the page reads in are the BODY's (the root only carries the tokens, which the body inherits).
+  return framePaint(document.body ?? root, root.dataset.mode === 'dark' ? 'dark' : 'light');
 };
 
 export function useFramePaint(): FramePaint {
