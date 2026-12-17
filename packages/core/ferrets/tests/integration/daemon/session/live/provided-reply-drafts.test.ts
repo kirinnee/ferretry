@@ -20,7 +20,7 @@ interface Scene {
 /** A provider that does what the Live replies plugin does at its simplest: read, and answer what it read. */
 const passThrough: ReplyDraftSource = {
   draft: async (_ferret, _signal, read) => {
-    const got = await read();
+    const got = await read(new AbortController().signal);
     return got === undefined ? undefined : { id: got.id, text: got.text };
   },
 };
@@ -80,7 +80,9 @@ describe('ProvidedReplyDrafts', () => {
     const seen: string[] = [];
     scene.replyDraft = async (ferret, signal) => (seen.push(`harness:${ferret}:${String(signal.aborted)}`), undefined);
     scene.provider = {
-      draft: async (ferret, signal, read) => (seen.push(`provider:${ferret}:${String(signal.aborted)}`), await read()),
+      draft: async (ferret, signal, read) => (
+        seen.push(`provider:${ferret}:${String(signal.aborted)}`), await read(new AbortController().signal)
+      ),
     };
 
     // Act

@@ -42,12 +42,12 @@ export class ProvidedReplyDrafts implements DraftSource {
     const ferret = id as unknown as FerretId;
     return {
       at,
-      draft: await provider.draft(ferret, signal, async () => {
+      draft: await provider.draft(ferret, signal, async askSignal => {
         const harness = this.reads.harness(ferret);
         if (harness?.replyDraft === undefined) return undefined;
         const state = SessionStateSchema.safeParse(await this.reads.readState(id).catch(() => undefined));
         if (!state.success || state.data.turnState !== 'working') return undefined;
-        return await harness.replyDraft(ferret, signal);
+        return await harness.replyDraft(ferret, askSignal);
       }),
     };
   }

@@ -7,6 +7,7 @@ import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
+import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
@@ -279,6 +280,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
   if (kiroLoginExemption(edge) || acpSeamExemption(edge)) return undefined; // Kiro's launch SIT login; the fy acp slim root's seam
   if (boardPerfExemption(edge)) return undefined; // Board's perf tests boot Asks' real daemon half, named in its own file
+  if (streamingRealRedactionExemption(edge)) return undefined; // Live replies' real-redaction test, named in its own file
   // Another package.
   switch (to) {
     case 'kernel-contract':

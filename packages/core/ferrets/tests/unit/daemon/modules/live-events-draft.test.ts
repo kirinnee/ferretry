@@ -40,7 +40,7 @@ describe('the reply draft source of the live events', () => {
       ferret => ({ replyDraft: async id => (asked.push(`${ferret}:${id}`), { id: 'r1', text: 'raw' }) }),
       () => ({
         draft: async (_ferret, _signal, read) => {
-          const got = await read();
+          const got = await read(new AbortController().signal);
           return got === undefined ? undefined : { id: got.id, text: `masked ${got.text}` };
         },
       }),

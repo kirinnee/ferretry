@@ -14,8 +14,11 @@ export interface ReplyDraftReading {
   readonly tooLong?: true;
 }
 
-/** Asks the ferret's harness for its draft right now: only while the turn is working, `undefined` otherwise. Ferrets' own. */
-export type ReadHarnessDraft = () => Promise<HarnessReplyDraft | undefined>;
+/**
+ * Asks the ferret's harness for its draft right now: only while the turn is working, `undefined` otherwise. Ferrets' own.
+ * `signal` is the ASK's own: the source aborts it when it gives the ask up, so a hung harness read is told to stop.
+ */
+export type ReadHarnessDraft = (signal: AbortSignal) => Promise<HarnessReplyDraft | undefined>;
 
 /**
  * Live replies' policy over Ferrets' read of a harness draft. `read` is the ONLY way to a harness's `replyDraft` (and so to

@@ -94,6 +94,13 @@ anchor sees a longer prefix of a value). A prefix shorter than 12 characters can
 a draft never shows its last 11 characters until more text arrives; the final message carries them, masked. A redaction
 that cannot say what to hold back sends no draft.
 
+## One ask per ferret
+
+The plugin shares one harness ask per ferret across every reader (within 150 ms). That ask runs under its **own** abort signal,
+handed to `Harness.replyDraft` through `read(signal)`: it is aborted when it is given up (still unanswered after 5 s, so a
+hung pane capture never stacks a second ask behind it) and when no reader still waits on it. One reader's socket closing only
+ends that reader's wait. A ferret nobody has asked about for 60 s is forgotten, so the table follows the ferrets being read.
+
 ## Status
 
 Built: the wire contract, the `Harness.replyDraft` member, the daemon's `draft` frames (`?draft=1`, sampled every 150 ms
