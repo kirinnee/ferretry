@@ -5,6 +5,7 @@ import type { ProjectJobs } from '../jobs/index.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import { kernelBrowser } from '../folders/adapter.ts';
 import { sshHostOf } from './ssh-alias.ts';
+import { moveRoute } from './move.ts';
 import { accountsRoute, addExtraRoute, cloneRoute, removeExtraRoute, reposRoute, scanJobRoute } from './routes.ts';
 import type { ScanDeps } from './scan.ts';
 
@@ -27,7 +28,8 @@ export function reposRoutes(
     | 'POST /v1/projects/:id/repos'
     | 'PUT /v1/projects/:id/accounts'
     | 'POST /v1/projects/:id/repos/extra'
-    | 'DELETE /v1/projects/:id/repos/extra',
+    | 'DELETE /v1/projects/:id/repos/extra'
+    | 'POST /v1/projects/:id/move',
     RouteHandler
   >
 > {
@@ -38,5 +40,6 @@ export function reposRoutes(
     'PUT /v1/projects/:id/accounts': accountsRoute(registry),
     'POST /v1/projects/:id/repos/extra': addExtraRoute(registry, listChanged),
     'DELETE /v1/projects/:id/repos/extra': removeExtraRoute(registry, listChanged),
+    'POST /v1/projects/:id/move': moveRoute(registry, scan, listChanged),
   };
 }
