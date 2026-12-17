@@ -96,6 +96,7 @@ function world(options: Options = {}) {
   const harness = antigravityHarness(
     kernel,
     () => ({ permissionMode: 'skip', ...(options.configured === undefined ? {} : { binary: options.configured }) }),
+    () => undefined,
     install,
   );
   return { harness, files, spawned };

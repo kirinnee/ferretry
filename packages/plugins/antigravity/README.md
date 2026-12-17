@@ -3,7 +3,7 @@
 The Google path for the owner's personal AI Pro/Ultra plan (runtimes plan D1; `agy` replaced `gemini` for subscriptions on
 2026-06-18). Terminal CLI only: this plugin never touches the desktop IDE.
 
-Read from antigravity.google/docs/cli (2026-11-28). **Nothing here was run against a real `agy`**: the CLI needs the owner's own
+Read from antigravity.google/docs/cli (2026-11-28); the ACP route was run against agy 1.5.24 (below). **No ferret has run a real turn on it**: the CLI needs the owner's own
 sign-in, which this PR stops in front of (!A653). Everything below marked _documented_ is the CLI's own docs; everything marked
 _unproven_ waits for that first real run.
 
@@ -29,14 +29,53 @@ _unproven_ waits for that first real run.
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | discover       | `agy --version` (first dotted number); the binary is `harness-antigravity.yaml` `binary`, else the pinned copy Ferretry installed (must print exactly the pinned version), else `which agy`                                                                                                                                                                                                                    |
 | install        | ticking Antigravity downloads the pinned 1.5.26 tarball (`daemon/lib/release.ts`: size + our own SHA-256 checked before `tar` runs) from `storage.googleapis.com`; the vendor install script, `agy install` and any sign-in never run. Bump with `bun scripts/local/pin-agy.ts <x.y.z>`, which refuses unless the vendor manifest's SHA-512 matches. Nothing auto-updates (`AGY_CLI_DISABLE_AUTO_UPDATE=true`) |
-| launch         | `env -u … HOME=<home>/home TMPDIR=<home>/tmp AGY_CLI_DISABLE_AUTO_UPDATE=true agy [--dangerously-skip-permissions] [--model <slug>]`                                                                                                                                                                                                                                                                           |
-| autonomy       | `permissionMode: skip` (default) → `--dangerously-skip-permissions`; `auto` keeps agy's prompts. Loosening is held for the owner                                                                                                                                                                                                                                                                               |
-| model + effort | `--model <slug>`; agy's slugs end in the effort (`gemini-3.8-flash-high`), so a choice + effort compose the slug (`modelSlug`)                                                                                                                                                                                                                                                                                 |
+| launch         | `env -u … HOME=<home>/home TMPDIR=<home>/tmp AGY_CLI_DISABLE_AUTO_UPDATE=true agy acp`: **agy runs as an ACP agent over stdio on the ACP runner (`plugins/acp`), with no tmux pane** — the same route dsh and the Ferretry harness take. The runner accepts only that exact shape and only the program and variables this harness registered                                                                   |
+| autonomy       | `permissionMode: skip` (default) → the runner takes agy's one-time allow for every `session/request_permission`; `auto` holds each request for a person (the ACP permission prompt). `--dangerously-skip-permissions` is no longer used. Loosening is held for the owner                                                                                                                                       |
+| model + effort | agy's own `model` and `thought_level` config options, set with `session/set_config_option` once the session exists (`modelChoice`: a typed full slug such as `gemini-4-neon-high` is split). A name agy does not offer is logged and agy keeps its default                                                                                                                                                     |
 | instructions   | `<home>/home/.gemini/GEMINI.md` (agy's documented global context file)                                                                                                                                                                                                                                                                                                                                         |
 | MCP            | `<home>/home/.gemini/config/mcp_config.json`, `mcpServers`; a remote server is `serverUrl`                                                                                                                                                                                                                                                                                                                     |
 | settings       | `<home>/home/.gemini/antigravity-cli/settings.json`: no tips or survey, this work folder trusted                                                                                                                                                                                                                                                                                                               |
-| resume         | `--conversation <id>` when an id was recorded                                                                                                                                                                                                                                                                                                                                                                  |
+| resume         | the runner records the ACP session id (`harnessConversation`) and a relaunch calls `session/resume` (agy advertises `resume` and `load`; `resume` replays nothing)                                                                                                                                                                                                                                             |
+| transcript     | Ferretry's own `acp-v1` record of the session (prompts, agent messages, tool calls, permissions, usage), read through the ACP port and masked as it leaves — the chat shows the conversation                                                                                                                                                                                                                   |
+| streaming      | the agent's `agent_message_chunk` pieces are merged in memory by the runner; the live draft of a reply is served from them (`docs/reply-streaming.md`, once the ACP draft source lands)                                                                                                                                                                                                                        |
+| not a pane     | there is no terminal to attach to: the Console tab reads "Agent process", as for dsh. See "What the ACP route changes" below                                                                                                                                                                                                                                                                                   |
 | picker         | the registry lists the harness; onboarding's Google "Coming" row hides itself once `antigravity` is installed                                                                                                                                                                                                                                                                                                  |
+
+## What the ACP route changes (F10086)
+
+agy used to run its TUI in a tmux pane and Ferretry read nothing it said. It now runs as `agy acp` on the ACP runner.
+
+**A person gains**
+
+- a real chat: the transcript shows what was asked, what agy said, each tool call and each permission choice;
+- native streaming: the runner holds agy's `agent_message_chunk` pieces in memory, so the reply can grow in the chat
+  (`docs/reply-streaming.md`);
+- permissions as ACP prompts a person answers (`permissionMode: auto`), or the one-time allow taken for them (`skip`);
+- a conversation that resumes after a relaunch (`session/resume`), because the session id is recorded;
+- a model and effort that are agy's own options, not a guessed `--model` slug.
+
+**A person loses**
+
+- the tmux terminal: there is nothing to attach to (agy is a stdio child), so the Console tab reads "Agent process" and a
+  terminal cannot be typed into. This is the same as dsh and the Ferretry harness; the app already draws a ferret with no
+  pane (`packages/app/src/shell/ferret-workspace-model.ts`), and no dialog of the old pane reader applied to ACP.
+- `--disable-telemetry` and `--add-dir`: the runner's launch guard accepts only `<agy> acp`, so no other flag is passed.
+
+**Measured on agy 1.5.24** (a private copy of the host login in a scratch HOME, three short prompts, 2026-12-17):
+
+- `initialize` answers in ~0.16 s with `loadSession: true` and `sessionCapabilities` `resume`, `close`, `load`, `list`,
+  `fork`, `additionalDirectories`; no `mcpCapabilities` (stdio MCP only, so the MCP profile file stays the way servers
+  are handed over);
+- `session/new` answers in ~0.9 s with `models.availableModels`, `modes` (`default`, `accept-edits`, `plan`) and
+  `configOptions`: `model`, `thought_level` (`low`, `medium`, `high`, `xhigh`) and `mode`;
+  `session/set_config_option` took `model`;
+- **first text and chunk cadence were NOT measured**: all three prompts (with and without a model change) were answered
+  in ~0.25 s by one chunk, `⚠ Verification Required`, then `end_turn`. That is this Google account asking to be
+  verified, not an ACP fault; a verified account is needed to see a real reply stream. Until then agy's chunk size and
+  rhythm are unknown, and so is whether it streams within a message or sends one chunk per message.
+- the host login is a file, `~/.gemini/antigravity-cli/antigravity-oauth-token` (a 17-byte `credential-user-scope` stub sits
+  under `~/.config/antigravity`); a ferret's private HOME does not hold it, so **a ferret still starts signed out** (gap 0
+  above, unchanged). This route does not copy it. Now that its name is known, linking it in is the open follow-up.
 
 ## Signing in from the app (F9002)
 
@@ -71,20 +110,15 @@ claims ready. The token file's name and whether a refresh rewrites it in place a
 1. **Private HOME is unproven.** Whether agy honours `$HOME` for `~/.gemini`, and whether the keyring still resolves with a
    changed `HOME` (a keyring that falls back to a file under HOME would look signed out), needs one real run after the owner
    signs in. If it fails the fix is to stop moving HOME and keep one shared agy state for the machine.
-2. **Conversations do not continue across a relaunch.** agy cannot be told a conversation id and a TUI pane documents no way to
-   report one (the id appears only in `-p` JSON/stream events), so a start records none and Ferrets starts a fresh conversation
-   on a restart. `--continue` (newest of this working directory) is documented but is not used: without an id Ferretry cannot
-   prove which conversation it is continuing.
-3. **No transcript, no usage, no conversation list.** agy documents no on-disk conversation format. The readers answer empty
-   rather than guess; `-p --output-format json|stream-json` is documented (envelope with `conversation_id` and `usage`) but a
-   ferret's pane is not a `-p` run. `/usage` (5-hour and weekly limits per model group) is a TUI panel only.
+2. **A conversation continues across a relaunch only inside one ferret's private HOME.** The ACP session id is recorded and resumed with
+   `session/resume`, but agy keeps the session under that HOME; a ferret whose home is gone starts a new conversation (agy answers the
+   resume with an error and the start fails). `hasConversation` is not answered: agy's on-disk layout (`.gemini/antigravity-cli`) is unread.
+3. **Usage and the conversation list.** Usage comes from the `usage` records the runner writes (agy reports context size, not tokens, as
+   measured, so turns carry none); the owner's own agy history is not imported. `/usage` (5-hour and weekly limits) is a TUI panel only.
 4. **Models are a documented fallback.** Only the Gemini rows `agy models` prints in the docs are offered. The Claude and GPT
    groups agy also serves have no documented slug. A live `agy models` read needs the sign-in.
-5. **The screen reader is read from the docs, not from a capture.** It reports ready from agy's _documented_ prompt box (a panel
-   between two horizontal rules whose first row is `> `, with the documented placeholder) so a prompted start can hand a
-   ferret its first task. No real frame was captured, so any other shape (no panel, a permission question, a numbered choice,
-   a cursor outside the box) stays unreadable and Ferrets sends no keys. It cannot tell a streaming turn from an idle one,
-   because agy keeps the panel while it works. It never reports "working"; a message then is queued by agy's own setting.
+5. **No terminal.** The pane, its screen reader and prompt typing are gone: agy's approval prompts arrive as ACP requests, messages are
+   `session/prompt` calls, and a stop is `session/cancel`.
 6. **Remote MCP headers.** `serverUrl` and `env` are documented for `mcp_config.json`; `headers` is not, so a server that needs
    one (the Ferretry MCP server) is unproven.
 7. **Skills** are not written: agy's global skills folder is `~/.gemini/skills/` but the shared skill writer only fills a

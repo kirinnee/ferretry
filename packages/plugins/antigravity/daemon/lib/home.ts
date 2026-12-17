@@ -12,8 +12,8 @@ export const ANTIGRAVITY_FACTS = {
   instructionFile: 'GEMINI.md',
   skillsDir: 'skills',
   mcp: { format: 'json' as const, file: 'mcp_config.json' },
-  // agy documents no transcript file, so no byte parser exists for this id.
-  transcriptFormat: 'antigravity-none',
+  // No byte parser: the transcript is Ferretry's own `acp-v1` record of the ACP session (plugin acp), read through its port.
+  transcriptFormat: 'acp-v1',
   catalogHalf: 'antigravity',
 };
 const SETTINGS_FILE = '.gemini/antigravity-cli/settings.json';
