@@ -3,9 +3,16 @@
 The Google path for the owner's personal AI Pro/Ultra plan (runtimes plan D1; `agy` replaced `gemini` for subscriptions on
 2026-06-18). Terminal CLI only: this plugin never touches the desktop IDE.
 
-Read from antigravity.google/docs/cli (2026-11-28). **Nothing here was run against a real `agy`**: the CLI needs the owner's own
+Read from antigravity.google/docs/cli (2026-11-28). **No ferret has run a real turn on it**: the CLI needs the owner's own
 sign-in, which this PR stops in front of (!A653). Everything below marked _documented_ is the CLI's own docs; everything marked
-_unproven_ waits for that first real run.
+_unproven_ waits for that first real run. The one thing measured is the opt-in ACP route's handshake (`agy acp` on **agy
+1.5.24**; the pinned release is **1.5.26** and was not re-measured), below.
+
+**Two routes, chosen once per ferret.** By default a ferret runs agy in a tmux pane (everything in the table below). `acp: true` in
+`harness-antigravity.yaml` (default `false`; turning it on is held for the owner) makes **new** ferrets run `agy acp` on the ACP runner
+instead — see "The ACP route (opt-in)". The choice is written into each ferret's record when it is created (its `runner`), and every
+launch, resume, message, draft and transcript read follows that record, never the live setting: turning the setting on or off later
+changes ferrets created afterwards only.
 
 ## The isolation answer: ONE machine sign-in, no per-ferret account
 
@@ -38,6 +45,44 @@ _unproven_ waits for that first real run.
 | resume         | `--conversation <id>` when an id was recorded                                                                                                                                                                                                                                                                                                                                                                  |
 | picker         | the registry lists the harness; onboarding's Google "Coming" row hides itself once `antigravity` is installed                                                                                                                                                                                                                                                                                                  |
 
+## The ACP route (opt-in): `acp: true`
+
+`agy acp` runs as an ACP agent over stdio on the ACP runner (`plugins/acp`), with no tmux pane, the way dsh and the Ferretry harness
+run. The runner accepts only `<agy> acp` and only the program and variables this harness registered.
+
+| Part           | How                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| launch         | `env -u … HOME=<home>/home TMPDIR=<home>/tmp AGY_CLI_DISABLE_AUTO_UPDATE=true agy acp`                                                                                                                                                                                                                                                                                                               |
+| autonomy       | `permissionMode: skip` (default) → the runner takes agy's one-time allow for each `session/request_permission`; `auto` holds each for a person. `--dangerously-skip-permissions` is not used                                                                                                                                                                                                         |
+| model + effort | agy's own `model` and `thought_level` options, set with `session/set_config_option` once the session exists (`modelChoice`). A name agy does not offer is logged and agy keeps its default                                                                                                                                                                                                           |
+| resume         | the runner records the ACP session id (`harnessConversation`); a relaunch asks `session/resume` first (replays nothing), then `session/load` (the runner drops the replay), then starts a NEW conversation if agy has lost the session (as the pane route always did). After an attach the runner is asked to `session/cancel`, so a turn agy carried on by itself does not leave the ferret mid-run |
+| transcript     | Ferretry's own `acp-v1` record of the session, read through the ACP port and masked as it leaves: the chat shows the conversation                                                                                                                                                                                                                                                                    |
+| streaming      | the `agent_message_chunk` pieces are merged in memory by the runner and served as the live draft (`docs/reply-streaming.md`)                                                                                                                                                                                                                                                                         |
+| signed out     | a ferret whose private home holds no agy token (`.gemini/antigravity-cli/antigravity-oauth-token`) is **refused at start in one plain sentence**, never left waiting: ACP has no terminal to sign in from                                                                                                                                                                                            |
+
+**Not built (declared gap): restarting agy after a Stop.** After a `session/cancel` the agy process keeps running, as for dsh. A harness's `stop()` returns nothing, so it cannot hand Ferrets a new handle (the ACP handle names the child, `acp:<ferret>:<pid>:<startedMs>`); a restart-after-stop needs the runner to swap the child under a stable handle. Ferrets' own restart (the session restart service, a same-login move with resume) is a possible second route that already records a new handle. Either is a follow-up, to be built only if a live run shows agy needs it.
+
+**A person gains** a real chat (prompts, replies, tool calls, permission choices), native streaming, permissions as ACP prompts, a
+`session/cancel` stop, a resume after a relaunch and a model and effort that are agy's own options.
+**A person loses** the terminal (the Console tab reads "Agent process"; there is nothing to attach to or sign in from), and
+`--add-dir` / `--disable-telemetry` (the runner's launch guard accepts no other flag).
+
+**Measured on agy 1.5.24** (a scratch HOME, three short prompts, 2026-12-17; that scratch copy of the host login has been deleted):
+
+- `initialize` answers in ~0.16 s with `loadSession: true` and `sessionCapabilities` `resume`, `close`, `load`, `list`, `fork`,
+  `additionalDirectories`; no `mcpCapabilities` (stdio MCP only, so the MCP profile file stays the way servers are handed over);
+- `session/new` answers in ~0.9 s with `models.availableModels`, `modes` (`default`, `accept-edits`, `plan`) and `configOptions`:
+  `model`, `thought_level` (`low`, `medium`, `high`, `xhigh`) and `mode`; `session/set_config_option` took `model`;
+- **first text and chunk cadence were NOT measured**: all three prompts were answered in ~0.25 s by one chunk, `⚠ Verification
+Required`, then `end_turn` (this Google account asking to be verified, not an ACP fault). A verified account is needed to see a real
+  reply stream, so agy's chunk size and rhythm are unknown;
+- the host login is a file, `~/.gemini/antigravity-cli/antigravity-oauth-token`; a ferret's private HOME does not hold it.
+
+**Why it is not the default yet.** (a) The app's sign-in lands in ONE machine home and is not shared into a ferret's private HOME
+(gap 0), so an ACP ferret cannot be signed in at all — hence the refusal above; the shared-in-place token link (never a copy) is the
+open follow-up that unblocks it. (b) No verified-account run has shown real chunked streaming. When both are done the default can
+flip and the pane becomes the opt-out.
+
 ## Signing in from the app (F9002)
 
 agy has no `login` command: its sign-in is its first-run screen and needs a terminal. The daemon drives it
@@ -65,18 +110,23 @@ claims ready. The token file's name and whether a refresh rewrites it in place a
 
 - **Signing in from the app is Linux-only for now.** It runs agy under util-linux `script -c`; BSD `script` on macOS has no `-c`, and the platform is not available to this plugin without a wider permission, so on a Mac the flow ends with "Signing in from the app is not ready on macOS yet" and the terminal fallback (`agy`).
 
-0. **A ferret cannot use the app's sign-in yet** (see above). The link from the machine home into each ferret's private home needs the
+0. **A ferret cannot use the app's sign-in yet** (see above; the ACP route is refused for want of it). The link from the machine home into each ferret's private home needs the
    token file's name and whether a refresh replaces it (a replace breaks a file link; then the `.config/antigravity` directory has
    to be linked instead, which the kernel's credential link does not do today).
 1. **Private HOME is unproven.** Whether agy honours `$HOME` for `~/.gemini`, and whether the keyring still resolves with a
    changed `HOME` (a keyring that falls back to a file under HOME would look signed out), needs one real run after the owner
    signs in. If it fails the fix is to stop moving HOME and keep one shared agy state for the machine.
-2. **Conversations do not continue across a relaunch.** agy cannot be told a conversation id and a TUI pane documents no way to
+   **Messages and Stop, per route.** A message to a ferret is sent by Ferrets the way it always was for a pane ferret, and by the ACP runner's own `session/prompt` for an ACP ferret: this harness offers no `inject`, because Ferrets chooses how a message goes by whether the harness has one, and one would change every send to a default pane ferret (answered busy and queued, a Retry at an idle pane refused). **Stop is named for every ferret, not per route**: Ferrets reads `turnStop` as a property with no ferret to ask, so it cannot follow the ferret's own runner. An ACP ferret keeps Stop (`session/cancel`) whatever the setting says; a **default pane ferret now also gets Stop** (Escape, pressed only while its pane shows work, never at an idle prompt), where on base Stop was refused. A per-ferret `turnStop` needs a Ferrets contract change and is not made here.
+
+**The ACP route refuses a keyring sign-in.** `hasToken` (`lib/home.ts`) sees only the token FILE in the private home, so a host whose agy sign-in lives in the OS keyring (macOS) is refused on the ACP route too, even when agy would run. The refusal is fail-closed, the route is opt-in, and the pane route is untouched.
+
+2. **Conversations do not continue across a pane relaunch** (the ACP route records the session id and resumes it, inside one ferret's
+   private HOME; `hasConversation` is not answered: agy's on-disk layout is unread, so a lost session is met by a fresh start). agy cannot be told a conversation id and a TUI pane documents no way to
    report one (the id appears only in `-p` JSON/stream events), so a start records none and Ferrets starts a fresh conversation
    on a restart. `--continue` (newest of this working directory) is documented but is not used: without an id Ferretry cannot
    prove which conversation it is continuing.
-3. **No transcript, no usage, no conversation list.** agy documents no on-disk conversation format. The readers answer empty
-   rather than guess; `-p --output-format json|stream-json` is documented (envelope with `conversation_id` and `usage`) but a
+3. **No transcript, no usage, no conversation list in a pane.** agy documents no on-disk conversation format. The pane's readers
+   answer empty rather than guess (an ACP ferret reads the runner's record); `-p --output-format json|stream-json` is documented (envelope with `conversation_id` and `usage`) but a
    ferret's pane is not a `-p` run. `/usage` (5-hour and weekly limits per model group) is a TUI panel only.
 4. **Models are a documented fallback.** Only the Gemini rows `agy models` prints in the docs are offered. The Claude and GPT
    groups agy also serves have no documented slug. A live `agy models` read needs the sign-in.

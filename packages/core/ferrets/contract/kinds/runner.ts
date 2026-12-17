@@ -93,7 +93,13 @@ export interface AcpLaunch {
   readonly resume: 'session/resume' | 'session/load';
   /** `ask`: a person answers every request. `allow-once`: the runner takes the agent's one-time allow, never an `always`. */
   readonly permissions: 'ask' | 'allow-once';
-  readonly config?: { readonly model?: string; readonly reasoning_effort?: string };
+  /** Config options set once the session exists: `model` and `reasoning_effort` (dsh), `thought_level` (Antigravity) and `effortLevel` (Kiro) are the ids a harness may name. */
+  readonly config?: {
+    readonly model?: string;
+    readonly reasoning_effort?: string;
+    readonly thought_level?: string;
+    readonly effortLevel?: string;
+  };
 }
 
 /** A person's answer to a held permission request: one of the choices its card showed, or a refusal. */
