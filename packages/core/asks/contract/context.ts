@@ -70,15 +70,19 @@ export const AgendaContext = defineHook('agenda.context', {
  * task or watch still runs on it"). Asks cannot know either itself, so each owner provides ONE count under its own key and
  * Asks reads it afresh at each pruning decision:
  *
- * - `board`: the open tasks whose top task names the topic.
+ * - `board`: the open tasks whose EFFECTIVE topic it is (a child holds its top task's topic, whichever ferret wrote it), watch cards
+ *   included while they are open.
  *
  * The watch count (`loops`) joins this key set with the watch store (Work wiring E12), the PR that gives it a taker.
  *
  * SAFE SIDE: a `board` that cannot answer keeps the topic.
  */
 export interface TopicActivitySource {
-  /** How many things of this owner's still run on the topic. `ferret` is the topic's lead (the board's topic key is `<ferret>/<id>`). */
-  runningOn(topic: { readonly ferret: string; readonly id: string }): Promise<number>;
+  /**
+   * How many things of this owner's still run on the topic. Ask ids are unique on a machine, so the id alone names the topic
+   * (no ferret: whoever wrote the topic, a task may name it under another ferret's key).
+   */
+  runningOn(topic: string): Promise<number>;
 }
 
 export const TOPIC_ACTIVITY_KEYS = ['board'] as const;

@@ -211,11 +211,8 @@ describe('an agenda', () => {
   test('refuses a topic that is missing or not a topic, and a write by someone who is not its lead', async () => {
     const topic = await makeTopic();
     expect((await send('POST', '/v1/agendas', human, { agenda: agendaBody('A999999') })).status).toBe(400);
-    const plain = await rig
-      .service()
-      .view('plugin-x')
-      .raise({ kind: 'notice', title: 't', why: 'w', raisedBy: 'daemon' }, { requestId: 'n1' });
-    expect((await send('POST', '/v1/agendas', human, { agenda: agendaBody(plain) })).status).toBe(400);
+    const other = await makeAgenda(topic.id);
+    expect((await send('POST', '/v1/agendas', human, { agenda: agendaBody(other.id) })).status).toBe(400);
     expect((await send('POST', '/v1/agendas', agentIn(OTHER), { agenda: agendaBody(topic.id) })).status).toBe(403);
     expect((await send('POST', '/v1/agendas', human, { agenda: agendaBody(topic.id) })).status).toBe(200);
     // a new agenda has one round, and a choice without advice is not an action
@@ -400,7 +397,7 @@ describe('an agenda', () => {
 });
 
 describe('pruning', () => {
-  const prune = async (id: string) => await topics.archiveTopic(id);
+  const prune = async (id: string) => await topics.archiveTopic(id, '2999-01-01T00:00:00.000Z');
 
   test('lists a topic only when no agenda is open and the last one closed before the cutoff', async () => {
     const topic = await makeTopic();
@@ -428,7 +425,7 @@ describe('pruning', () => {
     expect(await prune(topic.id)).toBe('archived');
   });
 
-  test('archives to the Log: still readable, a new agenda is refused, a write brings it back', async () => {
+  test('archives to the Log: still readable, a new agenda or a write brings it back', async () => {
     activity.clear();
     activity.set('board', counting(0));
     const topic = await makeTopic();
@@ -437,9 +434,6 @@ describe('pruning', () => {
     expect(await readTopic(topic.id)).toMatchObject({ state: 'archived', topic: { title: 'Release 5' } });
     const archived = jsonBody(await send('GET', '/v1/topics?state=archived', human)) as { rows: { id: string }[] };
     expect(archived.rows.map(row => row.id)).toContain(topic.id);
-    const refused = await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agendaBody(topic.id) });
-    expect(refused.status).toBe(409);
-    expect(refused.body).toContain('archived');
     const read = await readTopic(topic.id);
     expect((await send('PUT', `/v1/topics/${topic.id}`, agentIn(LEAD), { etag: read.etag, topic: TOPIC })).status).toBe(
       200,
@@ -448,11 +442,18 @@ describe('pruning', () => {
     expect((await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agendaBody(topic.id) })).status).toBe(200);
   });
 
-  test('a topic the owner wrote has no ferret, so no task can run on it', async () => {
+  test('a topic the owner wrote is kept while a task runs on it: the board is asked by the ask id, whoever wrote it', async () => {
     activity.clear();
-    activity.set('board', counting(9));
+    const asked: string[] = [];
+    activity.set('board', {
+      runningOn: async id => {
+        asked.push(id);
+        return 9;
+      },
+    });
     const topic = await makeTopic(human);
-    expect(await prune(topic.id)).toBe('archived');
+    expect(await prune(topic.id)).toBe('in_use');
+    expect(asked).toEqual([topic.id]);
   });
 
   test('knows what is not a topic', async () => {
@@ -481,7 +482,7 @@ describe('pruning', () => {
     activity.clear();
     activity.set('board', {
       runningOn: async topic => {
-        await makeAgenda(topic.id);
+        await makeAgenda(topic);
         return 0;
       },
     });
@@ -520,7 +521,7 @@ describe('what already exists', () => {
         premise: 'We must pick one.',
         tabs: [{ id: 'where-we-are', title: 'Where we are', type: 'tab', body: 'two regions' }],
       },
-      agendas: [],
+      agendas: [{ id: old, state: 'open', action: 'choice' }],
     });
     // a ferret does not read old items through these routes
     expect((await send('GET', `/v1/agendas/${old}`, agentIn(LEAD))).status).toBe(404);

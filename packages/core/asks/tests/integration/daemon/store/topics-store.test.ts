@@ -22,6 +22,8 @@ test('the two objects’ reads and the pruning walk only indexes', async () => {
     planObject(1),
     planAgendasOf(1, undefined, 50),
     planAgendasOf(1, 'open', 50),
+    planAgendasOf(1, 'closed', 21, 9),
+    planAgendasOf(1, 'answered', 21, 9),
     planDueTopics('2999-01-01T00:00:00.000Z', 100),
     // the guard inside the archive write: is any agenda of this topic open
     {
@@ -75,5 +77,5 @@ test('a topic, its agendas and their thread are on disk: they are all still ther
   ]);
   const read = await after.readAgenda(agenda.id, { existing: false });
   expect(read).toMatchObject({ topic: topic.id, state: 'open', agenda: { links: { tasks: ['F1'] } } });
-  expect(await after.agendas(topic.id, 'open')).toMatchObject([{ id: agenda.id, urgency: 2 }]);
+  expect(await after.agendas(topic.id, 'open')).toMatchObject({ agendas: [{ id: agenda.id, urgency: 2 }] });
 });

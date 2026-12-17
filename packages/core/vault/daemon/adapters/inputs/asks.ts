@@ -5,6 +5,7 @@ import {
   type RaiseInput,
   RaiseKeySchema,
   RequestIdSchema,
+  oneOffKey,
 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { InputAgendaPort, InputAgentNotifier, InputCard, InputCardResult } from '../../lib/inputs/ports.ts';
@@ -75,7 +76,7 @@ export async function openInputCard(asks: Pick<AsksApiV2, 'find'>, requestId: st
  */
 export class InputAsksAdapter implements InputAgendaPort {
   constructor(
-    private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find'>,
+    private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find' | 'oneOff'>,
     private readonly records: InputPromptSource,
   ) {}
 
@@ -99,16 +100,47 @@ export class InputAsksAdapter implements InputAgendaPort {
         requestId: RequestIdSchema.parse(`vault.raise:${raiseKey.slice(INPUT_KEY_PREFIX.length)}`),
         raiseKey,
       });
+      await this.#oneOff(raiseKey, input);
       return { ok: true, id: ask as string as AgendaId };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : 'Asks kept no item for this request' };
     }
   }
 
+  /**
+   * The request's own small topic and agenda (D19), once per raise key: the owner's Topics see "a code is needed" like any other work,
+   * and the topic is pruned when the request ends. The input itself stays here (typed on its own form, never an answer), and a failure
+   * to make the topic never fails the card: the card is what the owner types into.
+   */
+  async #oneOff(raiseKey: string, input: RaiseInput): Promise<void> {
+    await this.asks
+      .oneOff?.({
+        key: raiseKey,
+        title: input.title,
+        premise: input.why,
+        ...(input.context === undefined ? {} : { context: input.context }),
+        after: 'Nothing happens until you type the value in the input; Ferretry closes this when the request ends.',
+        ...(input.urgency === undefined ? {} : { urgency: input.urgency }),
+      })
+      .catch(() => undefined);
+  }
+
   async close(_sessionId: string, id: AgendaId, _note: string): Promise<void> {
     const ask = askOf(id);
-    if (ask !== undefined)
-      await this.asks.close(ask, { reason: 'withdrawn' }, { requestId: `vault.close:${ask}` }).catch(() => undefined);
+    if (ask === undefined) return;
+    const raiseKey = (await this.asks.show(ask).catch(() => undefined))?.raiseKey;
+    await this.asks.close(ask, { reason: 'withdrawn' }, { requestId: `vault.close:${ask}` }).catch(() => undefined);
+    // The request's own agenda ends with it (its topic is then pruned like any other).
+    if (this.asks.oneOff !== undefined && raiseKey !== undefined) await this.#closeOneOff(ask, raiseKey);
+  }
+
+  async #closeOneOff(ask: AskId, raiseKey: string): Promise<void> {
+    const page = await this.asks.find({ key: oneOffKey(raiseKey), state: ['open'], limit: 1 }).catch(() => undefined);
+    const [agenda] = page?.rows ?? [];
+    if (agenda !== undefined)
+      await this.asks
+        .close(agenda.id, { reason: 'withdrawn' }, { requestId: `vault.close:${ask}:agenda` })
+        .catch(() => undefined);
   }
 
   async promptOf(sessionId: string, id: AgendaId): Promise<string | undefined> {

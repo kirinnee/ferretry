@@ -46,7 +46,8 @@ export default manifestFragment({
       args: [],
       options: [
         { flag: '--topic <id>', help: 'the topic, like A12' },
-        { flag: '--state <state>', help: 'only this state, like open' },
+        { flag: '--state <state>', help: 'only this state, like open or closed' },
+        { flag: '--before <id>', help: 'the next page of the closed ones: the id the last page ended with' },
       ],
     }),
     verb('topic agenda answer <id>', {

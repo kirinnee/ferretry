@@ -1,7 +1,7 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { AgendaFormFieldSchema, MAX_AGENDA_FIELDS, type AgendaFormField } from '../snapshot/agenda.ts';
-import { AskIdSchema, type AskId } from './ids.ts';
+import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
 import {
   type AnswerInput,
   AnswerInputSchema,
@@ -215,11 +215,44 @@ export const AgendaReplyInputSchema = z.strictObject({
     }),
     z.strictObject({
       type: z.literal('form'),
-      values: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u), z.string().max(MAX_WHY)),
+      /** One string a field; a pick-many field lists the options it picked, one string each (never a joined string). */
+      values: z.record(
+        z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u),
+        z.union([z.string().max(MAX_WHY), z.array(z.string().max(MAX_OPTION)).max(MAX_OPTIONS)]),
+      ),
     }),
   ]),
 });
 export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
+
+// ─── a one-off request ────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A one-off request that belongs to no work (a GitHub code, a sign-in, a full disk) gets its OWN small topic and one agenda on it,
+ * pruned like any other: `oneOff` makes both, once per `key`. The request itself stays with whoever owns it (a Vault input is
+ * still typed on its own form): the agenda only says it is waiting, and the owner's `got-it` on it is that owner's to apply.
+ */
+export const OneOffSchema = z.strictObject({
+  /** The producer's own key for the request (its request id): one request is one topic and one agenda however often it is raised. */
+  key: RaiseKeySchema,
+  title: oneLine(MAX_TITLE),
+  premise: z.string().trim().min(1).max(MAX_WHY),
+  context: z.string().max(MAX_CONTEXT).default(''),
+  /** What happens after the owner has seen it. */
+  after: z.string().trim().min(1).max(MAX_WHY),
+  urgency: z.number().int().min(0).max(3).default(1),
+});
+export type OneOff = z.infer<typeof OneOffSchema>;
+export type OneOffInput = z.input<typeof OneOffSchema>;
+
+/** The topic and the agenda a one-off request made. */
+export interface OneOffRef {
+  readonly topic: AskId;
+  readonly agenda: AskId;
+}
+
+/** The raise key an agenda of a one-off request is found by (`find` with `key`, by the producer that raised it). */
+export const oneOffKey = (key: string): string => `oneoff:${key}`;
 
 // ─── what a read returns ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -231,9 +264,14 @@ export interface TopicRead {
   readonly state: 'open' | 'archived';
   readonly lead?: string;
   readonly topic: TopicBody;
-  /** The agendas open on it, newest first: "open agendas on top, then the tabs". */
+  /** Its agendas, the open ones first (newest first), then the closed ones: "open agendas on top, then the tabs". */
   readonly agendas: readonly AgendaSummary[];
+  /** Set when more closed agendas exist than `agendas` lists: read them with `GET /v1/agendas?topic=…&state=closed&before=<this>`. */
+  readonly moreClosed?: AskId;
 }
+
+/** How a closed agenda ended: the owner's reply, or no reply (dismissed by the owner, or withdrawn by its writer). */
+export type AgendaClosedAs = 'answered' | 'dismissed';
 
 export interface AgendaSummary {
   readonly id: AskId;
@@ -256,6 +294,8 @@ export interface AgendaRead {
   readonly agenda: Omit<AgendaBody, 'rounds'> & { readonly rounds: readonly AgendaRound[] };
   /** The current round's action, restated so a reader needs no scan. */
   readonly action: AgendaAction;
+  /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
+  readonly closedAs?: AgendaClosedAs;
 }
 
 // ─── rules (pure) ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -275,16 +315,31 @@ export function replyProblem(action: AgendaAction, reply: AgendaReplyInput['repl
   return undefined;
 }
 
-function formProblem(fields: readonly AgendaFormField[], values: Readonly<Record<string, string>>): string | undefined {
+type FormValues = Readonly<Record<string, string | readonly string[]>>;
+
+function formProblem(fields: readonly AgendaFormField[], values: FormValues): string | undefined {
   const known = new Set(fields.map(field => field.id));
   const stray = Object.keys(values).find(key => !known.has(key));
   if (stray !== undefined) return `the form has no field ${stray}`;
   for (const field of fields) {
     const value = values[field.id];
-    if (value === undefined || value.trim() === '') {
+    const picked = typeof value === 'string' ? [value] : (value ?? []);
+    const empty = picked.every(each => each.trim() === '');
+    if (empty) {
       if (field.required !== false) return `field ${field.id} needs an answer`;
       continue;
     }
+    if (field.type === 'many') {
+      // A pick-many names each option it picked, one string each; every one must be an option the field offered.
+      if (typeof value === 'string') return `field ${field.id} takes a list of the options picked`;
+      const allowed = (field.options ?? []).map(option => option.label.trim());
+      const unknown = picked.find(each => !allowed.includes(each.trim()));
+      if (unknown !== undefined) return `${unknown} is not an option of field ${field.id} (${allowed.join(', ')})`;
+      if (new Set(picked.map(each => each.trim())).size !== picked.length)
+        return `field ${field.id} lists an option twice`;
+      continue;
+    }
+    if (typeof value !== 'string') return `field ${field.id} takes one answer, not a list`;
     const allowed =
       field.type === 'yesno'
         ? ['Yes', 'No']
@@ -313,7 +368,17 @@ export function answerOfReply(
         version,
       };
     case 'form':
-      return { effect: 'done', values: reply.values, version };
+      return {
+        effect: 'done',
+        // The answer keeps one string a field, as every form answer does: a pick-many reads as its picks joined, as `formWords` prints them.
+        values: Object.fromEntries(
+          Object.entries(reply.values).map(([key, value]) => [
+            key,
+            typeof value === 'string' ? value : value.join(', '),
+          ]),
+        ),
+        version,
+      };
   }
 }
 
@@ -357,6 +422,3 @@ export function nextThread(
     return reply === undefined ? { action: round.action, after: round.after } : { ...old, reply };
   });
 }
-
-/** How long after its last agenda closes a topic is archived, when nothing runs on it (the Work model: 7 days). */
-export const TOPIC_ARCHIVE_DAYS = 7;

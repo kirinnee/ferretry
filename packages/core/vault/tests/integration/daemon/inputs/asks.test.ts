@@ -158,6 +158,79 @@ describe('InputAsksAdapter', () => {
   });
 });
 
+describe('InputAsksAdapter: the request’s own small topic and agenda (D19)', () => {
+  /** Asks with a one-off path: it records what it was asked, and finds the agenda it made by the key it was given. */
+  const oneOffAsks = (options: { readonly fails?: boolean; readonly agenda?: string } = {}) => {
+    const { asks } = vaultAsks();
+    const made: unknown[] = [];
+    const closed: string[] = [];
+    const view = {
+      raise: asks.raise.bind(asks),
+      show: asks.show.bind(asks),
+      oneOff: async (input: unknown) => {
+        made.push(input);
+        if (options.fails === true) throw new Error('topics are down');
+        return { topic: 'A90' as never, agenda: 'A91' as never };
+      },
+      find: async (query: Parameters<AsksApiV2['find']>[0]) =>
+        query.key?.startsWith('oneoff:') === true
+          ? ({ rows: options.agenda === undefined ? [] : [{ id: options.agenda }], next: null } as never)
+          : await asks.find(query),
+      close: async (ref: string, input: never, meta: never) => {
+        closed.push(ref);
+        await asks.close(ref as never, input, meta);
+      },
+    } as unknown as AsksApiV2;
+    return { asks, view, made, closed };
+  };
+
+  it('makes the request its own topic and agenda, once per raise key, and keeps the input itself as the card', async () => {
+    const { view, made } = oneOffAsks();
+    const adapter = new InputAsksAdapter(view, { promptOf: async () => undefined });
+    expect(await adapter.raise('f1', card('request1', { blocking: false }))).toEqual({ ok: true, id: 'A1' });
+    expect(made).toMatchObject([
+      { key: 'vault.input:request1', title: 'Type the value', premise: 'Type the value', urgency: 1 },
+    ]);
+    expect((made[0] as { context: string }).context).toContain('Value:');
+    expect((made[0] as { after: string }).after).toContain('type the value in the input');
+  });
+
+  it('a topic that cannot be made never fails the card the owner types into', async () => {
+    const { view, made } = oneOffAsks({ fails: true });
+    const adapter = new InputAsksAdapter(view, { promptOf: async () => undefined });
+    expect(await adapter.raise('f1', card('request1'))).toEqual({ ok: true, id: 'A1' });
+    expect(made).toHaveLength(1);
+  });
+
+  it('closing the card closes the request’s agenda, so its topic is pruned like any other', async () => {
+    const { view, closed } = oneOffAsks({ agenda: 'A91' });
+    const adapter = new InputAsksAdapter(view, { promptOf: async () => undefined });
+    await adapter.raise('f1', card('request1'));
+    await adapter.close('f1', 'A1' as AgendaId, 'Ended');
+    expect(closed).toEqual(['A1', 'A91']);
+  });
+
+  it('closing a card whose agenda is already gone, or on an Asks without topics, closes only the card', async () => {
+    const gone = oneOffAsks();
+    const adapter = new InputAsksAdapter(gone.view, { promptOf: async () => undefined });
+    await adapter.raise('f1', card('request1'));
+    await adapter.close('f1', 'A1' as AgendaId, 'Ended');
+    expect(gone.closed).toEqual(['A1']);
+    const plain = vaultAsks();
+    const without = new InputAsksAdapter(plain.asks, { promptOf: async () => undefined });
+    await without.raise('f1', card('request2'));
+    await without.close('f1', 'A1' as AgendaId, 'Ended');
+    expect((await plain.asks.show('A1' as never))?.state).toBe('dismissed');
+    const unknown = oneOffAsks({ agenda: 'A91' });
+    await new InputAsksAdapter(unknown.view, { promptOf: async () => undefined }).close(
+      'f1',
+      'A5' as AgendaId,
+      'Ended',
+    );
+    expect(unknown.closed).toEqual(['A5']);
+  });
+});
+
 describe('InputAgentNotifierAdapter', () => {
   const SESSION_ID = 'mvv6b4qw-49d0158d';
   const HOST: InputCaller = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' };

@@ -1,6 +1,7 @@
 /**
- * What Board tells Asks about a topic (`topic.activity:board`): how many of its tasks are still open, read on the real store
- * through `tasks_topic`. A closed, dropped or archived task no longer runs on it; a read that fails throws, so Asks keeps the topic.
+ * What Board tells Asks about a topic (`topic.activity:board`): how many tasks still run on it, read on the real store by the ask id
+ * alone. A topic is stored on a top task and a child inherits it, so an open child of a closed top task still runs on it; a closed,
+ * dropped or archived task does not; a read that fails throws, so Asks keeps the topic.
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
@@ -19,62 +20,82 @@ const open = async (): Promise<BoardDbRig> => {
   return rig;
 };
 
-const topic = { ferret: 'lead', id: 'A7' } as never;
+const put = async (
+  rig: BoardDbRig,
+  id: string,
+  topic: { ferret: string; id: string } | undefined,
+  parent?: string,
+): Promise<void> => {
+  await rig.store.write(id as TaskId, async () => ({
+    task: {
+      ...workTask({ stage: 'work', ...(topic === undefined ? {} : { topic }) }),
+      id: id as TaskId,
+      ...(parent === undefined ? {} : { parent: { id: parent } }),
+    } as never,
+    result: null,
+  }));
+};
+const sql = async (rig: BoardDbRig, text: string): Promise<void> => {
+  const done = await rig.db.mutate({
+    request: { caller: 'test', requestId: `r-${text}`, digest: 'x', result: '{}' },
+    statements: [{ sql: text, params: [] }],
+  });
+  should(done.ok).equal(true);
+};
 
 describe('what runs on a topic', () => {
   it('should count the open tasks whose top task names it, and no others', async () => {
-    // Arrange
     const rig = await open();
     const activity = boardTopicActivity(rig.db);
-    should(await activity.runningOn(topic)).equal(0);
-    await rig.store.write('F1' as TaskId, async () => ({
-      task: workTask({ stage: 'work', topic: { ferret: 'lead', id: 'A7' } }),
-      result: null,
-    }));
-    await rig.store.write('F2' as TaskId, async () => ({
-      task: { ...workTask({ stage: 'work', topic: { ferret: 'lead', id: 'A7' } }), id: 'F2' as TaskId },
-      result: null,
-    }));
-    await rig.store.write('F3' as TaskId, async () => ({
-      task: { ...workTask({ stage: 'work', topic: { ferret: 'lead', id: 'A8' } }), id: 'F3' as TaskId },
-      result: null,
-    }));
-
-    // Act
-    const here = await activity.runningOn(topic);
-
-    // Assert
-    should(here).equal(2);
-    should(await activity.runningOn({ ferret: 'lead', id: 'A8' } as never)).equal(1);
-    should(await activity.runningOn({ ferret: 'other', id: 'A7' } as never)).equal(0);
+    should(await activity.runningOn('A7')).equal(0);
+    await put(rig, 'F1', { ferret: 'lead', id: 'A7' });
+    await put(rig, 'F2', { ferret: 'lead', id: 'A7' });
+    await put(rig, 'F3', { ferret: 'lead', id: 'A8' });
+    should(await activity.runningOn('A7')).equal(2);
+    should(await activity.runningOn('A8')).equal(1);
+    should(await activity.runningOn('A70')).equal(0);
   });
 
-  it('should not count a task that is closed or dropped', async () => {
-    // Arrange
+  it('should count by the ask id whichever ferret wrote the topic key', async () => {
+    const rig = await open();
+    await put(rig, 'F1', { ferret: 'some/other-ferret', id: 'A7' });
+    should(await boardTopicActivity(rig.db).runningOn('A7')).equal(1);
+  });
+
+  it('should count an open child of a closed top task: the child holds its top task’s topic', async () => {
+    const rig = await open();
+    await put(rig, 'F1', { ferret: 'lead', id: 'A78' });
+    await put(rig, 'F2', undefined, 'F1');
+    await put(rig, 'F3', undefined, 'F2');
+    await sql(rig, "UPDATE tasks SET category = 'closed' WHERE id = 'F1'");
+    should(await boardTopicActivity(rig.db).runningOn('A78')).equal(2);
+    await sql(rig, "UPDATE tasks SET archived_at = '2026-12-01T00:00:00.000Z' WHERE id = 'F1'");
+    should(await boardTopicActivity(rig.db).runningOn('A78')).equal(2);
+  });
+
+  it('should not count a task that is closed, dropped or archived', async () => {
     const rig = await open();
     const activity = boardTopicActivity(rig.db);
-    await rig.store.write('F1' as TaskId, async () => ({
-      task: workTask({ stage: 'work', topic: { ferret: 'lead', id: 'A7' } }),
-      result: null,
-    }));
-    const closed = await rig.db.mutate({
-      request: { caller: 'test', requestId: 'close-1', digest: 'x', result: '{}' },
-      statements: [{ sql: "UPDATE tasks SET category = 'closed' WHERE id = 'F1'", params: [] }],
-    });
-    should(closed.ok).equal(true);
-
-    // Act + Assert
-    should(await activity.runningOn(topic)).equal(0);
+    await put(rig, 'F1', { ferret: 'lead', id: 'A7' });
+    await put(rig, 'F2', { ferret: 'lead', id: 'A7' });
+    await put(rig, 'F3', { ferret: 'lead', id: 'A7' });
+    await sql(rig, "UPDATE tasks SET category = 'closed' WHERE id = 'F1'");
+    await sql(rig, "UPDATE tasks SET dropped = 1 WHERE id = 'F2'");
+    should(await activity.runningOn('A7')).equal(1);
+    await sql(rig, "UPDATE tasks SET archived_at = '2026-12-01T00:00:00.000Z' WHERE id = 'F3'");
+    should(await activity.runningOn('A7')).equal(0);
   });
 
-  it('should use tasks_topic, never walk the table', async () => {
+  it('should find the top tasks by tasks_topic_ask and the children by tasks_parent, never walk the table', async () => {
     const rig = await open();
-    const plan = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_ON_TOPIC_SQL}`, ['lead/A7']);
-    should(plan.ok && plan.value.map(row => row.detail).join('\n')).containEql('tasks_topic');
+    const plan = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_ON_TOPIC_SQL}`, ['A7']);
+    const text = plan.ok ? plan.value.map(row => row.detail).join('\n') : '';
+    should(text).containEql('tasks_topic_ask');
+    should(text).containEql('tasks_parent');
   });
 
   it('should throw when the board cannot answer, so the topic is kept', async () => {
     const failing = boardTopicActivity({ read: async () => ({ ok: false, error: { kind: 'timeout' } }) as never });
-    await should(failing.runningOn(topic)).rejectedWith(/could not count/u);
+    await should(failing.runningOn('A7')).rejectedWith(/could not count the tasks on A7: timeout/u);
   });
 });

@@ -13,6 +13,7 @@ const base: Archivable = {
 const wrap = (outcome: Awaited<ReturnType<TopicPruning['archiveTopic']>>, topic = true) => {
   const published: string[] = [];
   const calls: string[] = [];
+  const archived: string[] = [];
   const pruning: TopicPruning = {
     dueTopics: async (cutoff, limit) => {
       calls.push(`due ${cutoff} ${limit}`);
@@ -22,13 +23,16 @@ const wrap = (outcome: Awaited<ReturnType<TopicPruning['archiveTopic']>>, topic 
       ];
     },
     isTopic: async () => topic,
-    archiveTopic: async () => outcome,
+    archiveTopic: async (id, cutoff) => {
+      archived.push(`${id}@${cutoff}`);
+      return outcome;
+    },
   };
   const archivable = withTopics({ ...base, archive: async () => ({ done: true }) }, pruning, {
     changed: () => undefined,
     archived: ({ ask }) => void published.push(ask),
   });
-  return { archivable, published, calls };
+  return { archivable, published, calls, archived };
 };
 
 describe('the topics the retention runner is offered', () => {
@@ -56,6 +60,14 @@ describe('the topics the retention runner is offered', () => {
     const { archivable, published } = wrap('archived', false);
     expect(await archivable.archive('A2')).toEqual({ done: true });
     expect(published).toEqual([]);
+  });
+
+  test('a topic is archived against the cutoff it was listed by; one this job never listed has none', async () => {
+    const { archivable, archived } = wrap('in_use');
+    await archivable.due('archive', '2026-12-10T00:00:00.000Z' as Instant, 3);
+    await archivable.archive('A1');
+    await archivable.archive('A9');
+    expect(archived).toEqual(['A1@2026-12-10T00:00:00.000Z', 'A9@']);
   });
 
   test('a topic nothing runs on is archived and said so', async () => {

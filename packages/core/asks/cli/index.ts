@@ -53,7 +53,7 @@ export default implementCli(manifest, {
         'topic agenda new': topics((c, v) => c.newAgenda(word(v, 'file'))),
         'topic agenda show <id>': topics((c, v) => c.showAgenda(id(v), v.options.yaml === true)),
         'topic agenda put <id>': topics((c, v) => c.putAgenda(id(v), word(v, 'file'))),
-        'topic agenda ls': topics((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'))),
+        'topic agenda ls': topics((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'), word(v, 'before'))),
         'topic agenda answer <id>': topics((c, v) =>
           c.answerAgenda(id(v), {
             ...(word(v, 'etag') === undefined ? {} : { etag: word(v, 'etag') as string }),

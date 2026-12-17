@@ -63,4 +63,6 @@ export const ASKS_SCHEMA: readonly string[] = [
   'CREATE INDEX ask_objects_topic ON ask_objects (topic_id, ask_id) WHERE topic_id IS NOT NULL',
   // The topics, by state: what the pruning job and a topic list walk (never the whole of `asks`).
   "CREATE INDEX asks_topics ON asks (state, id) WHERE kind = 'topic'",
+  // The type of an agenda's current action, written with its document, so a list of agendas reads rows and never a document.
+  'ALTER TABLE ask_objects ADD COLUMN action TEXT',
 ];

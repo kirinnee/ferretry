@@ -163,6 +163,27 @@ test('a form reply names known fields, answers the required ones and keeps one-o
   expect(reply({ region: 'eu', ok: 'Maybe' })).toContain('field ok is one of: Yes, No');
 });
 
+test('a pick-many reply lists the options it picked, each one an option the field offered', () => {
+  const many: AgendaAction = {
+    type: 'form',
+    fields: [{ id: 'regions', type: 'many', label: 'Regions', options: [{ label: 'eu' }, { label: 'us' }] }] as never,
+  };
+  const reply = (values: Record<string, string | string[]>) => replyProblem(many, { type: 'form', values });
+  expect(reply({ regions: ['eu', 'us'] })).toBeUndefined();
+  expect(reply({ regions: ['eu'] })).toBeUndefined();
+  expect(reply({ regions: ['mars'] })).toContain('mars is not an option of field regions (eu, us)');
+  expect(reply({ regions: ['eu', 'mars'] })).toContain('mars is not an option');
+  expect(reply({ regions: 'eu' })).toContain('takes a list');
+  expect(reply({ regions: ['eu', ' eu '] })).toContain('lists an option twice');
+  expect(reply({ regions: [] })).toContain('needs an answer');
+  expect(reply({ regions: [' '] })).toContain('needs an answer');
+  // a field that takes one answer takes a string, not a list
+  expect(replyProblem(form, { type: 'form', values: { region: ['eu'], ok: 'Yes' } })).toContain('takes one answer');
+  expect(
+    AgendaReplyInputSchema.safeParse({ etag: ETAG, reply: { type: 'form', values: { regions: [1] } } }).success,
+  ).toBe(false);
+});
+
 test('a reply becomes the store’s answer, carrying the version it was read at', () => {
   expect(answerOfReply({ type: 'got-it' }, 3)).toEqual({ effect: 'done', version: 3 });
   expect(answerOfReply({ type: 'choice', choice: 'now' }, 3)).toEqual({ effect: 'choose', choice: 'now', version: 3 });
@@ -170,6 +191,11 @@ test('a reply becomes the store’s answer, carrying the version it was read at'
     effect: 'choose',
     choice: 'now',
     text: 'because',
+    version: 3,
+  });
+  expect(answerOfReply({ type: 'form', values: { a: ['x', 'y'], b: 'c' } }, 3)).toEqual({
+    effect: 'done',
+    values: { a: 'x, y', b: 'c' },
     version: 3,
   });
   expect(answerOfReply({ type: 'form', values: { a: 'b' } }, 3)).toEqual({

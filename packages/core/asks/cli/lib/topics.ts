@@ -95,17 +95,22 @@ export class TopicsController {
     this.#put(id, await this.#send('PUT /v1/agendas/:id', body, { id }));
   }
 
-  async listAgendas(topic: string | undefined, state: string | undefined): Promise<void> {
+  async listAgendas(topic: string | undefined, state: string | undefined, before?: string): Promise<void> {
     if (topic === undefined) throw new Error('say which topic: `fy topic agenda ls --topic A12`');
     const read = (await this.client.call('GET /v1/agendas', {
-      query: { topic, ...(state === undefined ? {} : { state }) },
+      query: { topic, ...(state === undefined ? {} : { state }), ...(before === undefined ? {} : { before }) },
     })) as {
       agendas: readonly { id: string; title: string; state: string; action: string }[];
+      next?: string;
     };
+    const rows = read.agendas.map(row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}`);
     this.io.success(
       read.agendas.length === 0
         ? 'no agendas'
-        : read.agendas.map(row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}`).join('\n'),
+        : [
+            ...rows,
+            ...(read.next === undefined ? [] : [`more: --state ${state ?? 'closed'} --before ${read.next}`]),
+          ].join('\n'),
     );
   }
 

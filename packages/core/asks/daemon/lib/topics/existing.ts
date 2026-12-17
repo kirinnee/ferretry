@@ -4,11 +4,12 @@ import type {
   AgendaAction,
   AgendaRead,
   AgendaRound,
+  AgendaSummary,
   TopicBody,
   TopicRead,
 } from '../../../contract/v2/index.ts';
-import { etagOf } from '../../../contract/v2/index.ts';
-import { type AskDb, idText } from '../store/rows.ts';
+import { AskDocumentSchema, etagOf } from '../../../contract/v2/index.ts';
+import { type AskDb, idText, waitingOf } from '../store/rows.ts';
 
 /**
  * EXISTING ITEMS READ AS THE TWO OBJECTS (no row is rewritten; the old rows are read through these parse steps):
@@ -122,12 +123,52 @@ export function existingAgenda(row: AskDb): AgendaRead {
   };
 }
 
-/** What an old row is read as a topic with: no agendas are listed (its own ask is the one agenda, read at the same id). */
-export const existingTopicRead = (row: AskDb, body: TopicBody): TopicRead => ({
+/** The old ask as one row of its topic's agendas (its own pending ask): the same summary an agenda row is. */
+export const existingSummary = (row: AskDb, now: string): AgendaSummary => ({
+  id: idText(row.id),
+  title: row.title,
+  state: row.state,
+  waiting: waitingOf(row, now),
+  action: existingAction(row).type,
+  urgency: row.urgency,
+  at: row.raised_at,
+});
+
+/** What an old row is read as a topic with: its own pending ask is its one agenda, then the agendas written on it (read at the same id). */
+export const existingTopicRead = (row: AskDb, body: TopicBody, agendas: readonly AgendaSummary[]): TopicRead => ({
   id: idText(row.id),
   etag: etagOf(idText(row.id), row.version),
   state: 'open',
   ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
   topic: body,
-  agendas: [],
+  agendas,
 });
+
+/**
+ * A topic written whole onto an old item, as the document its own patch takes: the words and the tabs are the topic's, and everything
+ * the topic has no place for (its options, its fields, its recommendation) stays what the item already says. Its tab `title` is the
+ * old tab's name; the tab `id` and `type` have no place in an old item and are not kept. `problem` is the sentence when the document
+ * is not one the old item could hold.
+ */
+export function existingPatch(
+  current: AskDocument,
+  topic: TopicBody,
+  etag: string,
+): { readonly document: AskDocument } | { readonly problem: string } {
+  const parsed = AskDocumentSchema.safeParse({
+    ...current,
+    etag,
+    title: topic.title,
+    why: topic.premise,
+    ...(topic.context === '' ? { context: undefined } : { context: topic.context }),
+    tabs: topic.tabs.map(tab => ({ name: tab.title, body: tab.body })),
+  });
+  return parsed.success
+    ? { document: parsed.data }
+    : {
+        problem: `this item cannot hold that topic: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`,
+      };
+}
+
+/** Whether an item is one of the OLD kind (neither of the two objects): it reads as a topic under its own id. */
+export const isExisting = (row: AskDb): boolean => row.kind !== 'topic' && row.kind !== 'agenda';

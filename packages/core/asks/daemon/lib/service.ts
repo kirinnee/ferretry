@@ -136,6 +136,44 @@ const askNumber = (ref: string): number => {
 const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
 
 /**
+ * The verbs of the ask API that do NOT reach the two objects (the Work model): a topic is only ever written WHOLE (`PUT /v1/topics/:id`)
+ * and has no turn, no type and no action, so no verb here moves one; an agenda is replied to only through
+ * `POST /v1/agendas/:id/answer`, which checks the reply against the round it answers, and rewritten only through `PUT /v1/agendas/:id`.
+ * What an agenda may still take here is the raiser's or the owner's clear (`close`, a dismissal), its `say` and the owner's `unsnooze`.
+ */
+const TOPIC_REFUSES: ReadonlySet<string> = new Set([
+  'answer',
+  'close',
+  'snooze',
+  'patch',
+  'say',
+  'owner-dismiss',
+  'owner-resolve',
+  'owner-snooze',
+  'owner-unsnooze',
+]);
+const AGENDA_REFUSES: ReadonlySet<string> = new Set(['answer', 'snooze', 'patch', 'owner-resolve', 'owner-snooze']);
+
+/** Refuses a verb of the ask API on a topic or an agenda (see above); the agenda's own reply path (`via: 'agenda'`) is let through for an agenda only. */
+function refuseObject(row: AskDb, verb: string, via: 'agenda' | undefined): void {
+  const ref = idText(row.id);
+  if (via === 'agenda') {
+    if (row.kind !== 'agenda') throw new AskNotFoundError(ref);
+    return;
+  }
+  if (row.kind === 'topic' && TOPIC_REFUSES.has(verb))
+    throw new AskRefusedError(
+      `${ref} is a topic: it has no answer and no turn, and is written whole (PUT /v1/topics/${ref}, fy topic put)`,
+      'invalid',
+    );
+  if (row.kind === 'agenda' && AGENDA_REFUSES.has(verb))
+    throw new AskRefusedError(
+      `${ref} is an agenda: reply through POST /v1/agendas/${ref}/answer (fy topic agenda answer), which checks the reply against the round`,
+      'invalid',
+    );
+}
+
+/**
  * AsksApiV2 over `asks.sqlite` (PLAN §2.1, §4). One service per machine; {@link AsksService.view} is one caller's AsksApiV2.
  *
  * Exactly once: every write is ONE worker transaction that also stamps `requests(caller, request id, digest)`; a retry
@@ -283,6 +321,60 @@ export class AsksService {
       authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering'),
       decide: async row => await this.#decideAnswer(by, requestId, row, answer),
     });
+  }
+
+  /**
+   * The answer to an AGENDA, the one path an agenda is answered by (`TopicsService.answerAgenda`). It is {@link AsksService.answer}'s
+   * own act, in the ask's own queue, with `check` run on the row AS THE QUEUE HOLDS IT (so the round the reply answers is the
+   * round the answer then applies to); a reply that does not fit is refused before the raiser's `apply` is reached.
+   */
+  async answerAgenda(
+    caller: string,
+    ref: AskRef,
+    input: AnswerInput,
+    meta: RequestMeta,
+    check: (row: AskDb) => void | Promise<void>,
+  ): Promise<void> {
+    const answer = AnswerInputSchema.parse(input);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'answer');
+    await this.#act(by, requestId, 'answer', ref, answer, {
+      via: 'agenda',
+      authorize: async row => {
+        await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering');
+        await check(row);
+      },
+      decide: async row => await this.#decideAnswer(by, requestId, row, answer),
+    });
+  }
+
+  /** An agenda's `later` reply: {@link AsksService.snooze} with the same `check` inside the ask's queue as {@link AsksService.answerAgenda}. */
+  async snoozeAgenda(
+    caller: string,
+    ref: AskRef,
+    input: SnoozeInput,
+    meta: RequestMeta,
+    check: (row: AskDb) => void | Promise<void>,
+  ): Promise<void> {
+    const snoozing = SnoozeInputSchema.parse(input);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'snooze');
+    await this.#act(by, requestId, 'snooze', ref, snoozing, {
+      via: 'agenda',
+      authorize: async row => {
+        await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'snoozing');
+        await check(row);
+      },
+      decide: row => this.#decideSnooze(row, snoozing.until),
+    });
+  }
+
+  /**
+   * Runs `run` alone on one ask: after every act already queued on it and before the next (the queue an answer's `apply` holds).
+   * The agenda's whole writes run here, so a rewrite and a reply to the same agenda are never both half way through.
+   */
+  async exclusive<T>(ref: string, run: () => Promise<T>): Promise<T> {
+    return await this.#single(askNumber(ref), run);
   }
 
   async close(caller: string, ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void> {
@@ -527,6 +619,8 @@ export class AsksService {
     ref: string,
     payload: unknown,
     step: {
+      /** `ask` (default): the verb of the ask API, which an agenda or a topic does not take; `agenda`: the agenda's own reply path. */
+      readonly via?: 'agenda';
       readonly authorize: (row: AskDb) => void | Promise<void>;
       readonly decide: (row: AskDb) => Promise<Decision> | Decision;
     },
@@ -543,6 +637,7 @@ export class AsksService {
         for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
           const row = await store.ask(id);
           if (row === undefined) throw new AskNotFoundError(ref);
+          refuseObject(row, verb, step.via);
           await step.authorize(row);
           const decision = await step.decide(row);
           const done = await store.commit({

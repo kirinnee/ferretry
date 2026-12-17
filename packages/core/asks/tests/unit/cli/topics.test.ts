@@ -196,6 +196,29 @@ describe('fy topic agenda', () => {
     expect(empty.calls[0]?.init?.query).toEqual({ topic: 'A1' });
   });
 
+  test('ls says where the closed ones go on, and takes the id to go on from', async () => {
+    const paged = run(
+      {},
+      { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'answered', action: 'got-it' }], next: 'A9' } },
+    );
+    expect(await paged.verb('topic agenda ls', [], { topic: 'A1', state: 'closed', before: 'A20' })).toBe(0);
+    expect(paged.calls[0]?.init?.query).toEqual({ topic: 'A1', state: 'closed', before: 'A20' });
+    expect(paged.out[0]).toBe('A9  [answered, got-it]  Old\nmore: --state closed --before A9');
+    const open = run(
+      {},
+      { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'open', action: 'got-it' }], next: 'A9' } },
+    );
+    await open.verb('topic agenda ls', [], { topic: 'A1' });
+    expect(open.out[0]).toContain('more: --state closed --before A9');
+  });
+
+  test('a pick-many reply is a list of the options picked, sent as a list', async () => {
+    const r = run({ 'v.yaml': 'regions:\n  - eu\n  - us\n' });
+    expect(await r.verb('topic agenda answer <id>', ['A2'], { etag: 'A2.v1', values: 'v.yaml' })).toBe(0);
+    const reply = (r.calls.at(-1) as { init: { body: { reply: unknown } } }).init.body.reply;
+    expect(reply).toEqual({ type: 'form', values: { regions: ['eu', 'us'] } });
+  });
+
   test('answer sends exactly one reply, with the etag', async () => {
     const r = run({ 'v.yaml': 'region: eu\n' });
     const answer = async (options: VerbInvocation['options']) =>

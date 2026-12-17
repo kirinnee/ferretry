@@ -134,7 +134,8 @@ export default implementDaemon(manifest, {
       provides: {
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
         // ferret something (Vault, when its request ends; Accounts, when the owner says "Not me" to a phone approval).
-        asksV2: perNeeder(needer => v2.view(needer.id)),
+        // A one-off request's own small topic and agenda (D19): the view of every plugin that raises asks.
+        asksV2: perNeeder(needer => ({ ...v2.view(needer.id), oneOff: input => topics.oneOff(needer.id, input) })),
       },
     };
   },

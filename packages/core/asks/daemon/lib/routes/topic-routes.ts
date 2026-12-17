@@ -93,7 +93,19 @@ export function topicRoutes(service: TopicsService) {
       if (topic === undefined) throw new NoEffectError(400, 'name the topic: ?topic=A12', 'invalid');
       const parsed = AskIdSchema.safeParse(topic);
       if (!parsed.success) throw new NoEffectError(400, 'the topic is not an ask id', 'invalid');
-      return jsonResponse({ agendas: await service.agendas(parsed.data, queryValue(call.request, 'state')) });
+      const before = queryValue(call.request, 'before');
+      const parsedBefore = before === undefined ? undefined : AskIdSchema.safeParse(before);
+      if (parsedBefore !== undefined && !parsedBefore.success)
+        throw new NoEffectError(400, 'before is not an ask id', 'invalid');
+      const limit = queryValue(call.request, 'limit');
+      if (limit !== undefined && !/^[1-9][0-9]{0,2}$/u.test(limit))
+        throw new NoEffectError(400, 'limit is a whole number from 1', 'invalid');
+      return jsonResponse(
+        await service.agendas(parsed.data, queryValue(call.request, 'state'), {
+          ...(limit === undefined ? {} : { limit: Number(limit) }),
+          ...(parsedBefore?.success === true ? { before: parsedBefore.data } : {}),
+        }),
+      );
     }),
     'GET /v1/agendas/:id': guarded(async call => {
       const read = await service.readAgenda(pathId(call) as never, { existing: existing(call) });
