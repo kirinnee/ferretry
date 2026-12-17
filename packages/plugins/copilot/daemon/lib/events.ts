@@ -96,17 +96,38 @@ export function eventEntries(events: readonly EventLine[]): readonly TranscriptE
   });
 }
 
-/** One turn per `assistant.usage` event: the tokens the model reported for that call. */
+/** The record of a `session.usage_record` event (the pinned 1.0.121), or `undefined` when it carries none. */
+const usageRecord = (event: EventLine): Record<string, unknown> | undefined => {
+  const usage = event.data.usage;
+  return typeof usage === 'object' && usage !== null && !Array.isArray(usage)
+    ? (usage as Record<string, unknown>)
+    : undefined;
+};
+
+/**
+ * One turn per model call: the tokens the model reported for it. The pinned 1.0.121 writes each call as a
+ * `session.usage_record` event with the figures under `data.usage` (measured: `tests/fixtures/events-1.0.121-usage.jsonl`,
+ * and no `assistant.usage` event at all); an `assistant.usage` event carries them in `data` itself. A file that has any
+ * usage record is read from those alone, so one call is never counted twice.
+ */
 export function eventUsage(events: readonly EventLine[]): readonly TurnUsage[] {
+  const recorded = events.some(event => event.type === 'session.usage_record');
   const turns: TurnUsage[] = [];
   for (const event of events) {
-    if (event.type !== 'assistant.usage') continue;
-    const input = count.safeParse(event.data.inputTokens);
-    const output = count.safeParse(event.data.outputTokens);
+    const data = recorded
+      ? event.type === 'session.usage_record'
+        ? usageRecord(event)
+        : undefined
+      : event.type === 'assistant.usage'
+        ? event.data
+        : undefined;
+    if (data === undefined) continue;
+    const input = count.safeParse(data.inputTokens);
+    const output = count.safeParse(data.outputTokens);
     if (!input.success || !output.success) continue;
-    const cacheRead = count.safeParse(event.data.cacheReadTokens);
-    const cacheWrite = count.safeParse(event.data.cacheWriteTokens);
-    const model = text(event.data.model);
+    const cacheRead = count.safeParse(data.cacheReadTokens);
+    const cacheWrite = count.safeParse(data.cacheWriteTokens);
+    const model = text(data.model);
     turns.push({
       turn: turns.length + 1,
       at: at(event),

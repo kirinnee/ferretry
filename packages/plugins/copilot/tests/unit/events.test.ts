@@ -45,6 +45,46 @@ test('usage is one turn per well-formed assistant.usage event, numbered in order
   expect(turns[1]).not.toHaveProperty('cacheReadTokens');
 });
 
+test('1.0.121: each session.usage_record is one turn (real capture; the file has no assistant.usage event)', async () => {
+  const events = decodeEvents(
+    await readFile(new URL('../fixtures/events-1.0.121-usage.jsonl', import.meta.url), 'utf8'),
+  );
+  expect(eventUsage(events)).toEqual([
+    {
+      turn: 1,
+      at: '2026-12-17T04:36:16.274Z',
+      model: 'glm-4.7',
+      inputTokens: 15843,
+      outputTokens: 49,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+    {
+      turn: 2,
+      at: '2026-12-17T04:36:18.677Z',
+      model: 'glm-4.7',
+      inputTokens: 15910,
+      outputTokens: 8,
+      cacheReadTokens: 15808,
+      cacheWriteTokens: 0,
+    },
+  ] as never);
+});
+
+test('a file with usage records reads only those, never an assistant.usage beside them, and skips a record without usage', () => {
+  const line = (id: string, type: string, data: unknown) =>
+    JSON.stringify({ id, type, timestamp: '2026-12-17T04:36:16.000Z', data });
+  const events = decodeEvents(
+    [
+      line('a', 'assistant.usage', { inputTokens: 5, outputTokens: 1 }),
+      line('b', 'session.usage_record', { usage: { inputTokens: 7, outputTokens: 2 } }),
+      line('c', 'session.usage_record', { usage: ['not', 'a', 'record'] }),
+      line('d', 'session.usage_record', {}),
+    ].join('\n'),
+  );
+  expect(eventUsage(events).map(turn => [turn.inputTokens, turn.outputTokens])).toEqual([[7, 2]]);
+});
+
 test('the session folder and title come from the start and title events, the update time from the last event', async () => {
   expect(eventSession(await fixture())).toEqual({
     folder: '/work/project',
