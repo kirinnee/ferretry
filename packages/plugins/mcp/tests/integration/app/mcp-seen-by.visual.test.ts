@@ -92,7 +92,7 @@ describe('Settings › MCP servers: "Seen by" names runtimes in words (Q8a)', ()
 
 /** The tab on one fake inventory, at one size and theme; hands the page to `check`, then keeps the picture. */
 const withScene = async (
-  viewport: (typeof VIEWPORTS)[number],
+  viewport: { readonly name: string; readonly width: number; readonly height: number; readonly phone: boolean },
   theme: 'studio-light' | 'studio-dark',
   data: 'healthy' | 'builtins' | 'twins' | 'parked',
   name: string,
@@ -162,8 +162,14 @@ describe('Settings › MCP servers: two runtimes on one profile (L231b)', () => 
       });
 });
 
+/** The owner's two sizes: a phone and a laptop. */
+const PARKED_VIEWPORTS = [
+  { name: '1280', width: 1_280, height: 800, phone: false },
+  { name: '390', width: 390, height: 900, phone: true },
+] as const;
+
 describe('Settings › MCP servers: a parked wrapper (REG-W2)', () => {
-  for (const viewport of VIEWPORTS)
+  for (const viewport of PARKED_VIEWPORTS)
     for (const theme of ['studio-light', 'studio-dark'] as const)
       it(`reads "Wrapper stopped" with its reason and Sign in again, inside the screen (${viewport.name}, ${theme})`, async () => {
         await withScene(viewport, theme, 'parked', 'wrapper-stopped', async tab => {
