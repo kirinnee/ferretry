@@ -18,6 +18,7 @@ import { parseCloudCredential } from '../shared/environment.ts';
 import type { Credential } from '../shared/credential.ts';
 import { type HarnessKind, harnessKey } from '../shared/harness.ts';
 import { harnessName } from '../../../contract/harness-words.ts';
+import { COPILOT_NAME } from '../shared/copilot-half.ts';
 import { type PresetVariable, type ProviderPreset, presetHarnesses } from './schema.ts';
 
 /** What a person sends to add a login from a preset. */
@@ -36,6 +37,49 @@ export interface PresetLoginInput {
    * one-CLI login whose preset grew a half). Left out, every half the preset offers.
    */
   readonly halves?: readonly HarnessKind[];
+  /**
+   * GitHub Copilot on the owner's own provider, for a preset with a `copilot:` half. Left out: with the other halves when `halves` is
+   * left out too, else not at all. `with`: beside the halves asked for. `only`: no CLI half at all, Copilot alone.
+   */
+  readonly copilot?: 'with' | 'only';
+}
+
+/** Whether the login gets the preset's copilot half: it has one, is offered, and the input did not leave it out. */
+const wantsCopilot = (preset: ProviderPreset, input: Pick<PresetLoginInput, 'halves' | 'copilot'>): boolean =>
+  preset.copilot !== undefined &&
+  preset.unavailable === undefined &&
+  (input.copilot !== undefined || input.halves === undefined);
+
+/**
+ * What the copilot half sets: each variable as the person gave it, else the preset's plain value, else — for the key — the
+ * reference the person gave for the provider's other variable that spends the same secret (one provider, one key). `missing` is the
+ * variable the person still has to fill in.
+ */
+function copilotEnv(
+  preset: ProviderPreset,
+  given: Readonly<Record<string, string>>,
+): { readonly env: Record<string, string>; readonly missing?: string; readonly raw?: string } {
+  const half = preset.copilot?.env ?? {};
+  const spenders = Object.values(preset.halves).flatMap(other => Object.entries(other?.env ?? {}));
+  const env: Record<string, string> = {};
+  for (const [name, variable] of Object.entries(half)) {
+    const own = given[name];
+    if (own !== undefined && own.length > 0) {
+      if (variable.secretName !== undefined && secretReferencesIn(own).length === 0) return { env, raw: name };
+      env[name] = own;
+      continue;
+    }
+    if (variable.secretName === undefined) {
+      if (variable.value !== undefined && variable.value.length > 0) env[name] = variable.value;
+      else if (variable.required) return { env, missing: name };
+      continue;
+    }
+    const sibling = spenders.find(([, other]) => other.secretName === variable.secretName)?.[0];
+    const reference = sibling === undefined ? undefined : given[sibling];
+    if (reference !== undefined && reference.length > 0) env[name] = reference;
+    else if (variable.required) return { env, missing: sibling ?? name };
+  }
+  return { env };
 }
 
 /** The usable halves a login gets: the ones asked for, else every one the preset offers. */
@@ -58,13 +102,15 @@ function loginVariables(
  */
 export function presetLoginRefusal(preset: ProviderPreset, input: PresetLoginInput): string | undefined {
   if (preset.unavailable !== undefined) return `${preset.label} is not offered here: ${preset.unavailable}`;
+  if (input.copilot !== undefined && !wantsCopilot(preset, input))
+    return `${preset.label} does not drive ${COPILOT_NAME}`;
   const halves = loginHalves(preset, input.halves);
-  const wanted = input.harness ?? input.halves?.[0];
+  const wanted = input.copilot === 'only' ? undefined : (input.harness ?? input.halves?.[0]);
   if (wanted !== undefined && !halves.includes(wanted)) {
     const reason = preset.halves[wanted]?.unavailable;
     return `${preset.label} does not drive ${harnessName(harnessKey(wanted))}${reason === undefined ? '' : `: ${reason}`}`;
   }
-  for (const [name, variable] of Object.entries(loginVariables(preset, input.halves))) {
+  for (const [name, variable] of Object.entries(loginVariables(preset, input.copilot === 'only' ? [] : input.halves))) {
     const value = input.env[name];
     const given = value !== undefined && (value.length > 0 || variable.allowEmpty);
     if (!given) {
@@ -74,6 +120,12 @@ export function presetLoginRefusal(preset: ProviderPreset, input: PresetLoginInp
     if (variable.secretName !== undefined && secretReferencesIn(value).length === 0) {
       return `${name} is a secret: store it in the secret store and write \${secret:NAME} here, never the value`;
     }
+  }
+  if (wantsCopilot(preset, input)) {
+    const found = copilotEnv(preset, input.env);
+    if (found.raw !== undefined)
+      return `${found.raw} is a secret: store it in the secret store and write \${secret:NAME} here, never the value`;
+    if (found.missing !== undefined) return `${found.missing} is needed for ${preset.label} — fill it in`;
   }
   const reference = input.cloudCredential;
   if (preset.cloudCredential === undefined) {
@@ -108,12 +160,18 @@ const halfEnv = (
  * login — because a provider grows variables.
  */
 export function credentialFromPreset(preset: ProviderPreset, input: PresetLoginInput): Credential {
-  const harnesses = loginHalves(preset, input.halves);
-  const declared = loginVariables(preset, input.halves);
+  const harnesses = loginHalves(preset, input.copilot === 'only' ? [] : input.halves);
+  // A Copilot-only login keeps none of the CLI halves' variables, so every one the preset declares is the person's to leave out.
+  const declared = loginVariables(preset, input.copilot === 'only' ? undefined : input.halves);
+  const copilot = wantsCopilot(preset, input) ? { env: copilotEnv(preset, input.env).env } : undefined;
+  const copilotNames = new Set(Object.keys(preset.copilot?.env ?? {}));
   const extra = Object.fromEntries(
-    Object.entries(input.env).filter(([name, value]) => declared[name] === undefined && value.length > 0),
+    Object.entries(input.env).filter(
+      ([name, value]) =>
+        declared[name] === undefined && value.length > 0 && !(copilot !== undefined && copilotNames.has(name)),
+    ),
   );
-  const harness = input.harness ?? (harnesses[0] as HarnessKind);
+  const harness = input.harness ?? harnesses[0] ?? preset.harness;
   const common = {
     harness,
     store: 'environment' as const,
@@ -121,7 +179,14 @@ export function credentialFromPreset(preset: ProviderPreset, input: PresetLoginI
     ...(input.label === undefined ? {} : { label: input.label }),
     ...(input.cloudCredential === undefined ? {} : { cloudCredential: input.cloudCredential }),
   };
-  if (harnesses.length === 1) {
+  if (harnesses.length === 0) {
+    return {
+      ...common,
+      ...(Object.keys(extra).length === 0 ? {} : { env: extra }),
+      ...(copilot === undefined ? {} : { copilot }),
+    };
+  }
+  if (harnesses.length === 1 && copilot === undefined) {
     const env = { ...halfEnv(declared, input.env), ...extra };
     const provider = preset.halves[harness]?.codexProvider;
     return {
@@ -143,5 +208,10 @@ export function credentialFromPreset(preset: ProviderPreset, input: PresetLoginI
       ];
     }),
   );
-  return { ...common, ...(Object.keys(extra).length === 0 ? {} : { env: extra }), ...halves };
+  return {
+    ...common,
+    ...(Object.keys(extra).length === 0 ? {} : { env: extra }),
+    ...halves,
+    ...(copilot === undefined ? {} : { copilot }),
+  };
 }

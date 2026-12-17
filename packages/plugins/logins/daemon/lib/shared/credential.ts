@@ -19,6 +19,7 @@ import {
   hasHalves,
 } from './halves.ts';
 import { type HarnessKind, harnessKey, harnessKind, isKind } from './harness.ts';
+import { COPILOT_TYPE, copilotHalfIssues } from './copilot-half.ts';
 
 export type Credential = Omit<LoginFile, 'harness'> & { readonly harness: HarnessKind };
 
@@ -31,7 +32,7 @@ export function credentialOf(file: LoginFile): Credential {
 export function credentialIssues(credential: Credential): readonly string[] {
   const issues: string[] = [];
   if (credential.store !== 'environment') {
-    for (const field of ['env', 'preset', 'cloudCredential', 'codexProvider', 'claude', 'codex'] as const) {
+    for (const field of ['env', 'preset', 'cloudCredential', 'codexProvider', 'claude', 'codex', 'copilot'] as const) {
       if (credential[field] === undefined) continue;
       issues.push(
         `"${field}" belongs only to a login with store: environment — this one is store: ${credential.store}`,
@@ -56,6 +57,11 @@ export function credentialIssues(credential: Credential): readonly string[] {
     issues.push(
       `"codexProvider" points Codex at a model provider — this login is for ${harnessName(harnessKey(credential.harness))}`,
     );
+  }
+  if (credential.copilot !== undefined) {
+    if (credential.copilot.codexProvider !== undefined)
+      issues.push('"codexProvider" points Codex at a model provider — it goes in "codex:", not "copilot:"');
+    issues.push(...copilotHalfIssues(Object.keys(credential.copilot.env), credential.copilot.env[COPILOT_TYPE]));
   }
   const all = credentialVariables(credential);
   if (

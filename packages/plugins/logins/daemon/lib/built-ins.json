@@ -567,6 +567,34 @@
           }
         ]
       },
+      "copilot": {
+        "models": [
+          {
+            "id": "glm-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": [],
+            "default": true
+          },
+          {
+            "id": "glm-5.3",
+            "label": "GLM-5.3",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": [],
+            "default": false
+          },
+          {
+            "id": "glm-5.3-flash",
+            "label": "GLM-5.3-Flash",
+            "tier": "fast",
+            "context": 1000000,
+            "efforts": [],
+            "default": false
+          }
+        ]
+      },
       "id": "zai",
       "origin": "built-in"
     },
@@ -2286,11 +2314,12 @@
       "id": "zai-glm",
       "origin": "built-in",
       "label": "GLM / Z.ai",
-      "summary": "Claude Code on GLM models with a Z.ai Coding Plan key.",
+      "summary": "Claude Code and GitHub Copilot on GLM models with a Z.ai Coding Plan key.",
       "group": "popular",
       "docs": "https://docs.z.ai/devpack/tool/claude",
       "verified": "2026-10-16",
       "unverified": [
+        "GitHub Copilot CLI's bring-your-own-provider (type anthropic, Z.ai's Anthropic-compatible address, one Z.ai key) follows GitHub's documentation and Z.ai's Claude Code guide; no live ferret was run against it.",
         "The quota endpoint the Test and usage read is described by community tools, not by Z.ai's own documentation."
       ],
       "halves": {
@@ -2333,6 +2362,32 @@
           "models": [],
           "unavailable": "Z.ai serves the Responses API, but Codex only runs GLM with a model catalogue file (model_catalog_json) and this preset has no verified Codex model list yet. Use this login with Claude Code instead."
         }
+      },
+      "copilot": {
+        "docs": "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-byok-models",
+        "env": {
+          "COPILOT_PROVIDER_TYPE": {
+            "value": "anthropic",
+            "required": true,
+            "allowEmpty": false
+          },
+          "COPILOT_PROVIDER_BASE_URL": {
+            "value": "https://api.z.ai/api/anthropic",
+            "required": true,
+            "allowEmpty": false
+          },
+          "COPILOT_PROVIDER_API_KEY": {
+            "secretName": "ZAI_API_KEY",
+            "required": true,
+            "allowEmpty": false
+          },
+          "COPILOT_MODEL": {
+            "value": "glm-5.4",
+            "required": true,
+            "allowEmpty": false
+          }
+        },
+        "models": []
       },
       "harness": "claude",
       "env": {

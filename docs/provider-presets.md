@@ -2,8 +2,9 @@
 
 A **login** is either **sign-in based** (Claude's OAuth, Codex's device code) or **environment based**: a
 named set of environment variables Ferretry puts into the CLI's process when it launches a ferret. That
-is how Claude Code runs against Bedrock, Vertex, GLM or OpenRouter, and how Codex runs against an OpenAI
-API key or any Responses-compatible provider. A provider that serves **both** CLIs is **one** login with
+is how Claude Code runs against Bedrock, Vertex, GLM or OpenRouter, how Codex runs against an OpenAI
+API key or any Responses-compatible provider, and how GitHub Copilot runs on your own provider key
+([below](#github-copilot-on-your-own-provider)). A provider that serves **both** CLIs is **one** login with
 **one** secret that drives either. This page is the design note; the code is `@ferretry/fleet`'s
 `account/environment.ts`, `account/halves.ts` and `presets/`, and the daemon's `lib/provider-probe/`.
 
@@ -21,7 +22,7 @@ env:
 cloudCredential: aws-profile:acme # optional: a credential this machine already has
 ```
 
-`harness:` takes the harness's catalog-half word (`claude`, `codex`: what `harnessFacts(key).catalogHalf` publishes). Any other word is refused as "`<word>` is not supported here", naming the file, and the file's last good version stays in effect.
+`harness:` takes the harness's catalog-half word (`claude`, `codex`: what `harnessFacts(key).catalogHalf` publishes). Any other word is refused as "`<word>` is not supported here", naming the file, and the file's last good version stays in effect. **`copilot` is a half, not a `harness:` word**: GitHub Copilot is a _tool_ of a login (the way dsh is of a DeepSeek login), so a login names a `copilot:` half beside its `claude:` / `codex:` halves, and a login that is only that half keeps one of the two words as the CLI its file is written under — which is never what it is called or spent by ([below](#github-copilot-on-your-own-provider)).
 
 and for one that serves both — one login, one secret, a **half** per CLI:
 
@@ -71,6 +72,55 @@ list: **never put a key or token in `queryParams`** — give it as a login varia
 
 Field names avoid `secret`, `key` and `envKey` on purpose: the raw-secret detector reads a long value
 under a credential-shaped key as a pasted key, and `MOONSHOT_API_KEY` is a long value.
+
+## GitHub Copilot on your own provider
+
+GitHub Copilot's CLI takes its own model provider from four variables (GitHub's [Using your own LLM models in GitHub
+Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-byok-models)): `COPILOT_PROVIDER_TYPE`
+(`openai`, `azure` or `anthropic`), `COPILOT_PROVIDER_BASE_URL`, `COPILOT_PROVIDER_API_KEY` and `COPILOT_MODEL`. With a provider set,
+Copilot needs **no GitHub sign-in or token**. A login keeps them in a `copilot:` half, beside the halves of the CLIs the same
+provider serves:
+
+```yaml
+harness: claude
+store: environment
+preset: zai-glm
+claude:
+  env:
+    ANTHROPIC_BASE_URL: https://api.z.ai/api/anthropic
+    ANTHROPIC_AUTH_TOKEN: ${secret:ZAI_API_KEY}
+copilot: # what GitHub Copilot is given
+  env:
+    COPILOT_PROVIDER_TYPE: anthropic
+    COPILOT_PROVIDER_BASE_URL: https://api.z.ai/api/anthropic
+    COPILOT_PROVIDER_API_KEY: ${secret:ZAI_API_KEY} # the SAME secret, by NAME
+    COPILOT_MODEL: glm-5.4
+```
+
+- **The key is a reference, never a value.** `COPILOT_PROVIDER_API_KEY` is `${secret:NAME}`: the value goes into that one child's
+  environment at launch and nowhere else — not the descriptor, not the argv, not a route, not a log ([secrets.md](secrets.md): use,
+  never read). The launch also asks Copilot to redact it from the shell tools and MCP servers it starts (`--secret-env-vars`).
+- **Only Copilot's own variables.** The half sets `COPILOT_…` names only, must set `COPILOT_PROVIDER_BASE_URL`, and a
+  `COPILOT_PROVIDER_TYPE` must be one of the three. A `codexProvider` in it is refused. Otherwise the file is refused, naming it, and
+  its last good version stays in effect.
+- **Copilot is handed that half alone.** Nothing of the `claude:` or `codex:` half reaches it, and Claude Code and Codex never see a
+  `COPILOT_…` variable. A login without the half is refused for Copilot (the GitHub token login,
+  is the other way in and is unchanged: it hands Copilot `COPILOT_GITHUB_TOKEN` and nothing else).
+- **Inherited provider settings never leak in.** A launch strips `COPILOT_PROVIDER_TYPE`, `COPILOT_PROVIDER_BASE_URL`,
+  `COPILOT_PROVIDER_API_KEY` and `COPILOT_MODEL` from what the daemon inherited — except the ones the login itself sets — and always
+  strips `COPILOT_PROVIDERS_CONFIG` (a `providers.json` outranks the variables), `COPILOT_PROVIDER_API_KEY_COMMAND`,
+  `COPILOT_PROVIDER_HEADERS` and the two `COPILOT_PROVIDER_MAX_*_TOKENS`.
+- **Models.** The runtime lists the `copilot:` half of its preset's model catalog (z.ai's GLM models); a provider no preset knows
+  offers the one model its login names in `COPILOT_MODEL`, and that model is the default when the list holds it.
+- **A preset's `copilot:` half** has the same shape as its other halves (`env` with plain `value`s and `secretName`s, optional
+  `docs`) with no `codexProvider`. Its key must be a secret **another half of the same preset spends** — a provider has one key — so
+  the form asks for it once and the login carries it in both halves. A login made from the preset gets the half unless it is asked
+  for fewer halves (the Claude Code or Codex panel) or for Copilot alone (`halves: ["copilot"]` in the change).
+- **Who a login is named for.** A login for one tool is named for that tool: "Add a GitHub Copilot login …", never the CLI word its file
+  is written under; a login with several is "Claude Code + GitHub Copilot".
+
+The first preset is **GLM / Z.ai** (`zai-glm`): type `anthropic`, Z.ai's Anthropic-compatible address Claude Code already uses, the
+same `ZAI_API_KEY`. It is listed under `unverified` until a live ferret has run on it.
 
 ## One login, both CLIs
 
@@ -202,28 +252,28 @@ marked "Sign in on \_machine*". A runtime keeps the CLI it names.
 Checked against each provider's current documentation. **H** read in the provider's own docs; **M**
 community sources or search results only — and said so in the preset's `unverified`.
 
-| Preset                        | CLIs           | Secret (by its NAME in the store)               | Test                                 | Quota source                                             |
-| ----------------------------- | -------------- | ----------------------------------------------- | ------------------------------------ | -------------------------------------------------------- |
-| Anthropic API key             | Claude         | `ANTHROPIC_API_KEY` (x-api-key)                 | `GET /v1/models` (H)                 | transcript × pricing                                     |
-| Amazon Bedrock (AWS profile)  | Claude         | — (`aws-profile:`)                              | none: SigV4                          | transcript × pricing; Service Quotas are limits only (M) |
-| Amazon Bedrock (API key)      | Claude         | `AWS_BEARER_TOKEN_BEDROCK`                      | none: no free read documented        | transcript × pricing                                     |
-| Bedrock Mantle (AWS profile)  | Claude         | — (`aws-profile:`)                              | none: SigV4                          | transcript × pricing                                     |
-| Google Vertex AI              | Claude         | — (`gcloud-adc`)                                | none: needs a Google token           | transcript × pricing                                     |
-| Microsoft Foundry (API key)   | Claude         | `ANTHROPIC_FOUNDRY_API_KEY`                     | one-token message (no free read, H)  | transcript × pricing                                     |
-| Microsoft Foundry (Azure CLI) | Claude         | — (`azure-cli`)                                 | none: needs an Entra token           | transcript × pricing                                     |
-| GLM / Z.ai                    | Claude (¹)     | `ZAI_API_KEY`                                   | quota read (M)                       | `zai-coding-plan` (M)                                    |
-| Kimi / Moonshot               | Claude + Codex | `MOONSHOT_API_KEY`                              | `GET /v1/models` (H)                 | `moonshot-balance` (H)                                   |
-| MiniMax (Token Plan)          | Claude + Codex | `MINIMAX_API_KEY` (x-api-key for Claude Code)   | `token_plan/remains` (H)             | `minimax-token-plan` — reports REMAINING (M)             |
-| DeepSeek                      | Claude + Codex | `DEEPSEEK_API_KEY`                              | `GET /models` (H)                    | `deepseek-balance` (H)                                   |
-| Qwen (Alibaba Coding Plan)    | Claude         | `DASHSCOPE_API_KEY`                             | one-token message: messages only (H) | transcript × pricing                                     |
-| OpenRouter                    | Claude + Codex | `OPENROUTER_API_KEY` (+ `ANTHROPIC_API_KEY=""`) | `GET /api/v1/key` (H)                | `openrouter-key` (H)                                     |
-| Vercel AI Gateway             | Claude         | `AI_GATEWAY_API_KEY` (+ `ANTHROPIC_API_KEY=""`) | `GET /v1/credits` (M)                | `vercel-credits` (M)                                     |
-| LiteLLM proxy                 | Claude         | `LITELLM_API_KEY`                               | `GET /v1/models` (M)                 | `litellm-key-info` (self-query M)                        |
-| Custom gateway                | Claude         | `GATEWAY_API_KEY` (+ `ANTHROPIC_API_KEY=""`)    | `GET /v1/models`                     | transcript × pricing                                     |
-| OpenAI API key                | Codex          | `OPENAI_API_KEY`                                | `GET /v1/models`                     | transcript × pricing                                     |
-| Azure OpenAI                  | Codex          | `AZURE_OPENAI_API_KEY`                          | `GET …/openai/v1/models` (M)         | transcript × pricing                                     |
-| Mistral                       | Codex          | `MISTRAL_API_KEY`                               | `GET /v1/models` (M)                 | transcript × pricing                                     |
-| Ollama (local)                | Codex          | —                                               | `GET localhost:11434/api/tags`       | none                                                     |
+| Preset                        | CLIs                 | Secret (by its NAME in the store)               | Test                                 | Quota source                                             |
+| ----------------------------- | -------------------- | ----------------------------------------------- | ------------------------------------ | -------------------------------------------------------- |
+| Anthropic API key             | Claude               | `ANTHROPIC_API_KEY` (x-api-key)                 | `GET /v1/models` (H)                 | transcript × pricing                                     |
+| Amazon Bedrock (AWS profile)  | Claude               | — (`aws-profile:`)                              | none: SigV4                          | transcript × pricing; Service Quotas are limits only (M) |
+| Amazon Bedrock (API key)      | Claude               | `AWS_BEARER_TOKEN_BEDROCK`                      | none: no free read documented        | transcript × pricing                                     |
+| Bedrock Mantle (AWS profile)  | Claude               | — (`aws-profile:`)                              | none: SigV4                          | transcript × pricing                                     |
+| Google Vertex AI              | Claude               | — (`gcloud-adc`)                                | none: needs a Google token           | transcript × pricing                                     |
+| Microsoft Foundry (API key)   | Claude               | `ANTHROPIC_FOUNDRY_API_KEY`                     | one-token message (no free read, H)  | transcript × pricing                                     |
+| Microsoft Foundry (Azure CLI) | Claude               | — (`azure-cli`)                                 | none: needs an Entra token           | transcript × pricing                                     |
+| GLM / Z.ai                    | Claude (¹) + Copilot | `ZAI_API_KEY`                                   | quota read (M)                       | `zai-coding-plan` (M)                                    |
+| Kimi / Moonshot               | Claude + Codex       | `MOONSHOT_API_KEY`                              | `GET /v1/models` (H)                 | `moonshot-balance` (H)                                   |
+| MiniMax (Token Plan)          | Claude + Codex       | `MINIMAX_API_KEY` (x-api-key for Claude Code)   | `token_plan/remains` (H)             | `minimax-token-plan` — reports REMAINING (M)             |
+| DeepSeek                      | Claude + Codex       | `DEEPSEEK_API_KEY`                              | `GET /models` (H)                    | `deepseek-balance` (H)                                   |
+| Qwen (Alibaba Coding Plan)    | Claude               | `DASHSCOPE_API_KEY`                             | one-token message: messages only (H) | transcript × pricing                                     |
+| OpenRouter                    | Claude + Codex       | `OPENROUTER_API_KEY` (+ `ANTHROPIC_API_KEY=""`) | `GET /api/v1/key` (H)                | `openrouter-key` (H)                                     |
+| Vercel AI Gateway             | Claude               | `AI_GATEWAY_API_KEY` (+ `ANTHROPIC_API_KEY=""`) | `GET /v1/credits` (M)                | `vercel-credits` (M)                                     |
+| LiteLLM proxy                 | Claude               | `LITELLM_API_KEY`                               | `GET /v1/models` (M)                 | `litellm-key-info` (self-query M)                        |
+| Custom gateway                | Claude               | `GATEWAY_API_KEY` (+ `ANTHROPIC_API_KEY=""`)    | `GET /v1/models`                     | transcript × pricing                                     |
+| OpenAI API key                | Codex                | `OPENAI_API_KEY`                                | `GET /v1/models`                     | transcript × pricing                                     |
+| Azure OpenAI                  | Codex                | `AZURE_OPENAI_API_KEY`                          | `GET …/openai/v1/models` (M)         | transcript × pricing                                     |
+| Mistral                       | Codex                | `MISTRAL_API_KEY`                               | `GET /v1/models` (M)                 | transcript × pricing                                     |
+| Ollama (local)                | Codex                | —                                               | `GET localhost:11434/api/tags`       | none                                                     |
 
 (¹) GLM's Codex half is in the preset but **not offered**: Codex runs GLM only with a
 `model_catalog_json` file. Ferretry now writes one for every third-party Codex login
@@ -247,6 +297,8 @@ verified.
   over Entra an Azure token; Ferretry signs none of them. The preset says which CLI command checks it.
 - **No draft Test.** A login is tested once it is saved, so a key always goes where a saved login sends
   it; the app adds the login first, then offers Test.
+- **Clone does not carry a `copilot:` half yet.** The clone bundle's login descriptor knows `claude:` and `codex:` only, so a z.ai login cloned to another machine arrives without its Copilot half (Claude Code is unaffected); add the half there by editing the file or adding the login again.
+- **GitHub Copilot on your own provider is verified against GitHub's documentation, not a running CLI.** The four variable names and the three provider types (`openai`, `azure`, `anthropic`) are read from GitHub's "Using your own LLM models in GitHub Copilot CLI" and its CLI reference (checked 2026-12-17); Z.ai's preset says it has had no live ferret run. The Test of a z.ai login checks the key against Z.ai, not against Copilot.
 - **Quota adapters are separate.** A preset names its quota source; reading it is the usage subsystem's —
   [provider-quotas.md](provider-quotas.md).
 - **The retired `*-codex` presets are gone.** `deepseek-codex`, `kimi-codex`, `minimax-codex`,

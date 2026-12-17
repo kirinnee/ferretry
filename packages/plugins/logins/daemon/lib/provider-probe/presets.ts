@@ -9,6 +9,7 @@ import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { catalogModelValue, type ModelCatalog } from '../catalog/schema.ts';
 import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.ts';
 import { variableSpender } from '../shared/halves.ts';
+import { COPILOT_TOOL } from '../shared/copilot-half.ts';
 import { KEY_TOOLS } from '../shared/key-tools.ts';
 import { type PresetTest, type ProviderPreset, presetHarnesses } from '../presets/schema.ts';
 import { presetCatalog } from '../presets/catalog.ts';
@@ -92,7 +93,23 @@ function halvesView(preset: ProviderPreset, catalogs: CatalogsById): NonNullable
     offered: offered(preset),
     models: [] as string[],
   }));
-  return [...own, ...tools];
+  // GitHub Copilot on the owner's own provider is one more half, drawn from the preset's `copilot:` half and its catalog's Copilot models.
+  const copilot =
+    preset.copilot === undefined
+      ? []
+      : [
+          {
+            harness: COPILOT_TOOL,
+            offered: offered(preset),
+            ...(preset.copilot.docs === undefined ? {} : { docs: preset.copilot.docs }),
+            models: [
+              ...((preset.catalog === undefined ? undefined : catalogs[preset.catalog]?.copilot)?.models.map(
+                catalogModelValue,
+              ) ?? preset.copilot.models),
+            ],
+          },
+        ];
+  return [...own, ...tools, ...copilot];
 }
 
 /** One preset as the wire carries it. */

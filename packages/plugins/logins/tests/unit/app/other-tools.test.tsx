@@ -67,7 +67,7 @@ describe('Add a login: the other tools on this machine', () => {
     await view.unmount();
   });
 
-  it('opens the one provider a tool can spend, and the Copilot token tile no longer says Codex only', async () => {
+  it('opens the providers a tool can spend (the Copilot token and a z.ai key), and the Copilot token tile no longer says Codex only', async () => {
     const client = scripted({
       'GET /v1/logins/presets': catalog(),
       'GET /v1/logins': loginList(login()),
@@ -84,7 +84,11 @@ describe('Add a login: the other tools on this machine', () => {
       must(view.container.querySelector<HTMLElement>('[data-other-tool-button="copilot"]'), 'tile').click(),
     );
     await settle();
-    expect(view.container.querySelector('[data-add-login-preset="github-copilot-api-key"]')).not.toBeNull();
+    // Two providers spend Copilot now, so the tool opens the list of them instead of one provider's form.
+    expect(view.container.querySelector('[data-add-login-preset]')).toBeNull();
+    expect(view.container.querySelector('[data-provider-tile-cell="github-copilot-api-key"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-provider-tile-cell="zai-glm"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-provider-tile-cell="deepseek"]')).toBeNull();
     await view.unmount();
   });
 

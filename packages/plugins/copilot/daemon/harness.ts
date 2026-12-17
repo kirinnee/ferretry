@@ -82,7 +82,9 @@ export function copilotHarness(
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     if (spec.harness !== 'copilot') throw new LaunchRefusal('This launch is not for GitHub Copilot');
     if (spec.credential !== undefined)
-      throw new LaunchRefusal('GitHub Copilot refuses subscription sign-ins; use a GitHub token login');
+      throw new LaunchRefusal(
+        'GitHub Copilot refuses subscription sign-ins; use a GitHub token or your own provider key',
+      );
     if (spec.effort !== undefined && !(COPILOT_EFFORTS as readonly string[]).includes(spec.effort))
       throw new LaunchRefusal('GitHub Copilot takes the effort levels low, medium, high, xhigh or max');
     if (spec.model !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u.test(spec.model))
@@ -98,8 +100,8 @@ export function copilotHarness(
     const args = [
       resume === undefined ? `--session-id=${session}` : `--resume=${session}`,
       '--no-auto-update',
-      // GitHub's documented child-env filter: shell tools and MCP servers must not inherit the login token.
-      '--secret-env-vars=COPILOT_GITHUB_TOKEN',
+      // GitHub's documented child-env filter: shell tools and MCP servers must not inherit the login token or a provider key.
+      '--secret-env-vars=COPILOT_GITHUB_TOKEN,COPILOT_PROVIDER_API_KEY',
       '--no-ask-user',
       ...(config().permissionMode === 'skip' ? ['--yolo'] : []),
       ...(spec.model === undefined ? [] : ['--model', spec.model]),
@@ -107,7 +109,7 @@ export function copilotHarness(
     ];
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: isolatedCommand(spec.home, installed.binary, args),
+      command: isolatedCommand(spec.home, installed.binary, args, env.names),
       cwd: spec.folder,
       env,
       harness: 'copilot',

@@ -16,7 +16,10 @@ export default implementDaemon(manifest, {
           if (input.harness !== 'copilot') return { allow: true };
           const logins = ctx.uses.logins.current();
           if (input.login === undefined || logins === undefined)
-            return { allow: false, reason: 'Choose a GitHub Copilot token login for Copilot' };
+            return {
+              allow: false,
+              reason: 'Choose a GitHub Copilot login (a GitHub token or your own provider key) for Copilot',
+            };
           const reason = await logins.launchRefusal(input.login, input.harness);
           if (reason !== undefined) return { allow: false, reason };
           if (input.fast === true)

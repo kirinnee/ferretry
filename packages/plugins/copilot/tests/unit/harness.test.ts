@@ -76,6 +76,36 @@ async function fixture(
             preset: 'github-copilot-api-key',
             env: { COPILOT_GITHUB_TOKEN: '${secret:COPILOT_GITHUB_TOKEN}' },
           },
+          {
+            // The owner's own provider: a z.ai login with a `copilot:` half. Its models are its preset's catalog's Copilot models.
+            id: 'zai',
+            kind: 'templates',
+            harness: 'claude-code',
+            preset: 'zai-glm',
+            copilot: { env: { COPILOT_PROVIDER_API_KEY: '${secret:ZAI_API_KEY}' } },
+          },
+          {
+            // The same provider with the owner's own model written in the login: it is the default.
+            id: 'zai-flash',
+            kind: 'templates',
+            harness: 'claude-code',
+            preset: 'zai-glm',
+            copilot: { env: { COPILOT_MODEL: 'glm-5.3-flash' } },
+          },
+          {
+            // A provider no preset knows: the model the login names is the one model it offers.
+            id: 'custom',
+            kind: 'templates',
+            harness: 'claude-code',
+            copilot: { env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example/v1', COPILOT_MODEL: 'my-model' } },
+          },
+          {
+            // …and one that names none offers nothing to choose from.
+            id: 'custom-bare',
+            kind: 'templates',
+            harness: 'claude-code',
+            copilot: { env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example/v1' } },
+          },
         ],
         modelSources: async () =>
           ModelCatalogSourcesSchema.parse({
@@ -99,8 +129,24 @@ async function fixture(
                   ],
                 },
               },
+              zai: {
+                id: 'zai',
+                origin: 'file',
+                label: 'GLM / Z.ai',
+                docs: 'https://docs.z.ai',
+                verified: '2026-12-17',
+                copilot: {
+                  models: [
+                    { id: 'glm-5.4', label: 'GLM-5.4', tier: 'best', default: true },
+                    { id: 'glm-5.3-flash', label: 'GLM-5.3-Flash', tier: 'fast' },
+                  ],
+                },
+              },
             },
-            presets: [{ id: 'github-copilot-api-key', catalog: 'github-copilot', variables: {} }],
+            presets: [
+              { id: 'github-copilot-api-key', catalog: 'github-copilot', variables: {} },
+              { id: 'zai-glm', catalog: 'zai', variables: {} },
+            ],
           }),
         launchRefusal: async () => (options.subscription ? 'Login subscription cannot be spent by copilot' : undefined),
       },
@@ -222,6 +268,28 @@ describe('Copilot private launches', () => {
     await f.host.stop();
   });
 
+  test('a login on the owner’s own provider lists its preset’s models, not “no models available”', async () => {
+    const f = await fixture();
+    const runtime = f.harness.runtime;
+    if (runtime === undefined) throw new Error('the registered Copilot harness has no runtime descriptor');
+    expect(await runtime.models('zai')).toEqual({
+      choices: [
+        { id: 'glm-5.4', label: 'GLM-5.4' },
+        { id: 'glm-5.3-flash', label: 'GLM-5.3-Flash' },
+      ],
+      default: 'glm-5.4',
+    });
+    // The model the login itself names is the default when its catalog lists it.
+    expect((await runtime.models('zai-flash')).default).toBe('glm-5.3-flash');
+    // A provider with no preset offers the one model its login names, and none when it names none.
+    expect(await runtime.models('custom')).toEqual({
+      choices: [{ id: 'my-model', label: 'my-model' }],
+      default: 'my-model',
+    });
+    expect(await runtime.models('custom-bare')).toEqual({ choices: [] });
+    await f.host.stop();
+  });
+
   test('an old or missing CLI is unavailable and nothing starts', async () => {
     const f = await fixture({ version: 'not-a-version' });
     expect(await f.harness.discover()).toMatchObject({ found: false });
@@ -291,6 +359,52 @@ describe('Copilot private launches', () => {
       format: 1,
       session: id,
     });
+  });
+
+  test('a launch with a provider login keeps ITS provider variables, strips every other, and hides the provider key from tools', async () => {
+    const f = await fixture();
+    let run: RunSpec | undefined;
+    const start = f.runner.start.bind(f.runner);
+    f.runner.start = async spec => {
+      run = spec;
+      return start(spec);
+    };
+    // Only NAMES reach the harness (ChildEnvironment.names): the key's value is never here.
+    const provided = Object.freeze({
+      names: ['COPILOT_PROVIDER_TYPE', 'COPILOT_PROVIDER_BASE_URL', 'COPILOT_PROVIDER_API_KEY', 'COPILOT_MODEL'],
+    }) as unknown as Parameters<typeof f.harness.start>[2];
+    expect((await f.harness.start(f.spec, f.runner, provided)).ok).toBe(true);
+    if (run === undefined) throw new Error('launch did not run');
+    const unset = run.command.flatMap((word, index) => (run?.command[index - 1] === '-u' ? [word] : []));
+    for (const name of [
+      'COPILOT_PROVIDER_TYPE',
+      'COPILOT_PROVIDER_BASE_URL',
+      'COPILOT_PROVIDER_API_KEY',
+      'COPILOT_MODEL',
+    ])
+      expect(unset).not.toContain(name);
+    expect(unset).toContain('COPILOT_PROVIDERS_CONFIG');
+    expect(run.command).toContain('--secret-env-vars=COPILOT_GITHUB_TOKEN,COPILOT_PROVIDER_API_KEY');
+    expect(run.env).toBe(provided);
+  });
+
+  test('a launch with no provider login unsets every inherited provider variable', async () => {
+    const f = await fixture();
+    let run: RunSpec | undefined;
+    const start = f.runner.start.bind(f.runner);
+    f.runner.start = async spec => {
+      run = spec;
+      return start(spec);
+    };
+    expect((await f.harness.start(f.spec, f.runner, emptyChildEnvironment())).ok).toBe(true);
+    const unset = (run?.command ?? []).flatMap((word, index) => (run?.command[index - 1] === '-u' ? [word] : []));
+    for (const name of [
+      'COPILOT_PROVIDER_TYPE',
+      'COPILOT_PROVIDER_BASE_URL',
+      'COPILOT_PROVIDER_API_KEY',
+      'COPILOT_MODEL',
+    ])
+      expect(unset).toContain(name);
   });
 
   test('resume names the session with --resume and only a real session id', async () => {
@@ -368,7 +482,7 @@ describe('Copilot private launches', () => {
           by: 'owner',
         })
       ).reason,
-    ).toContain('token login');
+    ).toContain('your own provider key');
     expect(
       (
         await f.probe.decide({
