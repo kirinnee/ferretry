@@ -316,3 +316,60 @@ describe('OpenCode private launches', () => {
     expect(argv).not.toContain('--auto');
   });
 });
+
+describe('OpenCode on the owner’s own provider', () => {
+  const unsetOf = (command: readonly string[]): string[] =>
+    command.flatMap((word, index) => (command[index - 1] === '-u' ? [word] : []));
+
+  test('a launch keeps ITS provider variables, strips every other (built-in and catalog), and never writes the key into argv or the config', async () => {
+    const f = await fixture();
+    let run: RunSpec | undefined;
+    const start = f.runner.start.bind(f.runner);
+    f.runner.start = async spec => {
+      run = spec;
+      return start(spec);
+    };
+    // Only NAMES reach the harness (ChildEnvironment.names): the key's value is never here.
+    const provided = Object.freeze({ names: ['ZHIPU_API_KEY'] }) as unknown as Parameters<typeof f.harness.start>[2];
+    expect((await f.harness.start(f.spec, f.runner, provided)).ok).toBe(true);
+    if (run === undefined) throw new Error('launch did not run');
+    const unset = unsetOf(run.command);
+    expect(unset).not.toContain('ZHIPU_API_KEY');
+    // The catalog's DeepSeek provider is not this login's: its key variable is stripped as well as the built-in ones.
+    expect(unset).toContain('DEEPSEEK_API_KEY');
+    expect(unset).toContain('ANTHROPIC_API_KEY');
+    expect(run.env).toBe(provided);
+    expect(run.command.join(' ')).not.toContain('ZHIPU_API_KEY=');
+    expect(f.host.rootText('agent-homes', 'f1/opencode.json')).not.toContain('ZHIPU_API_KEY');
+  });
+
+  test('a launch with no provider login strips every inherited provider variable', async () => {
+    const f = await fixture();
+    let run: RunSpec | undefined;
+    const start = f.runner.start.bind(f.runner);
+    f.runner.start = async spec => {
+      run = spec;
+      return start(spec);
+    };
+    expect((await f.harness.start(f.spec, f.runner, emptyChildEnvironment())).ok).toBe(true);
+    const unset = unsetOf(run?.command ?? []);
+    for (const name of ['ZHIPU_API_KEY', 'DEEPSEEK_API_KEY']) expect(unset).toContain(name);
+  });
+});
+
+describe('what the OpenCode harness reserves for the login', () => {
+  test('provider key variables and OpenCode’s own selectors are the login’s alone; nothing else is', async () => {
+    const f = await fixture();
+    for (const name of [
+      'ZHIPU_API_KEY',
+      'NEWCO_API_KEY',
+      'ANTHROPIC_AUTH_TOKEN',
+      'AWS_BEARER_TOKEN_BEDROCK',
+      'OPENCODE_CONFIG',
+      'OPENCODE_SERVER',
+    ])
+      expect(f.harness.loginOwnedEnv?.(name)).toBe(true);
+    for (const name of ['PATH', 'HOME', 'AWS_REGION', 'GITHUB_TOKEN', 'COPILOT_PROVIDER_API_KEY'])
+      expect(f.harness.loginOwnedEnv?.(name)).toBe(name === 'COPILOT_PROVIDER_API_KEY');
+  });
+});

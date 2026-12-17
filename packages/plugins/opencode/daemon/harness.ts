@@ -13,7 +13,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
-import { isolatedCommand, isolatedEnvironment, OPENCODE_HOME_ENV } from './lib/environment.ts';
+import { isolatedCommand, isolatedEnvironment, isLoginOwned, OPENCODE_HOME_ENV } from './lib/environment.ts';
 import { OPENCODE_FACTS, opencodeHomes } from './lib/home.ts';
 import { sessionStore } from './adapters/session-store.ts';
 import { OPENCODE_PROGRAM, OPENCODE_VERSION } from './lib/release.ts';
@@ -32,6 +32,8 @@ export function opencodeHarness(
   config: () => HarnessConfig,
   models: HarnessRuntimeDescriptor['models'],
   install: typeof installPinnedProgram = installPinnedProgram,
+  /** The provider key variables the model catalog knows (models.dev's `env` lists), so a launch can strip the ones its login does not give. */
+  providerEnvironment: () => Promise<readonly string[]> = async () => [],
 ): Harness {
   const homes = opencodeHomes(kernel);
   /** The version `binary --version` prints, or `undefined` when it is not a working OpenCode V2. */
@@ -101,7 +103,7 @@ export function opencodeHarness(
     const args = ['--session', session, ...(config().permissionMode === 'skip' ? ['--auto'] : [])];
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: isolatedCommand(spec.home, installed.binary, args),
+      command: isolatedCommand(spec.home, installed.binary, args, env.names, await providerEnvironment()),
       cwd: spec.folder,
       env,
       harness: 'opencode',
@@ -125,6 +127,8 @@ export function opencodeHarness(
     // Both of OpenCode's launch rules: prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
     stagesRelaunch: true,
     subscriptionRefusal: OPENCODE_SUBSCRIPTION_REFUSAL,
+    // OpenCode's provider keys and its own selectors are the LOGIN's alone: no launch part, plugin or shell may add, redirect or outrank one.
+    loginOwnedEnv: isLoginOwned,
     accepts: ['api-key', 'proxy', 'endpoint'],
     runtime: {
       get binary() {

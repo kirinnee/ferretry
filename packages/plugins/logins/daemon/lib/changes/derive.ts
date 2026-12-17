@@ -11,7 +11,9 @@
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { LOGIN_NAME, LoginFileSchema, type LoginChange, type LoginFile } from '../../../contract/index.ts';
 import { credentialIssues, credentialOf, type Credential } from '../shared/credential.ts';
-import { credentialHarnesses, credentialVariables, hasHalves } from '../shared/halves.ts';
+import { credentialHarnesses, credentialVariables, exclusiveLabel, hasHalves, loginOwner } from '../shared/halves.ts';
+import { COPILOT_NAME, COPILOT_TOOL } from '../shared/copilot-half.ts';
+import { OPENCODE_NAME, OPENCODE_TOOL } from '../shared/opencode-half.ts';
 import { type HarnessKind, harnessKey, harnessKind } from '../shared/harness.ts';
 import { harnessName, harnessWords } from '../../../contract/harness-words.ts';
 import { storedEnvironmentIssue } from '../../../contract/secret-shape.ts';
@@ -145,6 +147,20 @@ function checked(id: string, candidate: Record<string, unknown>): void {
   if (issues.length > 0) refuse(`login ${id} would not be a valid login: ${issues.join('; ')}`);
 }
 
+/**
+ * The tools a login is for, as a person reads them: the CLIs it drives and GitHub Copilot when it keeps a `copilot:` half. A login made
+ * for one tool alone (a Copilot token, a Copilot-only provider login) is named for that tool, never for the CLI its file is written under.
+ */
+function toolWords(credential: Credential): readonly string[] {
+  const owner = loginOwner(credential);
+  if (owner.kind === 'tool') return [exclusiveLabel(owner.tool)];
+  return [
+    ...credentialHarnesses(credential).map(name => harnessWord(name)),
+    ...(credential.copilot === undefined ? [] : [COPILOT_NAME]),
+    ...(credential.opencode === undefined ? [] : [OPENCODE_NAME]),
+  ];
+}
+
 function lowered(credential: Credential): Record<string, unknown> {
   return present({ ...credential, harness: harnessKey(credential.harness) });
 }
@@ -184,10 +200,23 @@ function addLogin(
     } else {
       const preset = facts.presets.find(candidateId => candidateId.id === change.preset);
       if (preset === undefined) return refuse(`there is no preset ${change.preset} on ${facts.machineName}`);
+      // `copilot` among the halves is the tool, not a CLI: it comes beside the CLIs asked for, or alone.
+      const cliHalves = (change.halves ?? [])
+        .filter(key => key !== COPILOT_TOOL && key !== OPENCODE_TOOL)
+        .map(harnessKind);
+      const withCopilot = change.halves?.includes(COPILOT_TOOL) === true;
+      // OpenCode is a tool of the login too, but never alone: it comes beside a CLI half.
+      const withOpencode = change.halves?.includes(OPENCODE_TOOL) === true;
+      if (withOpencode && cliHalves.length === 0)
+        return refuse(
+          `An ${OPENCODE_NAME} login is made together with a CLI half: ask for halves claude-code and opencode`,
+        );
       const input = {
         env,
         harness,
-        ...(change.halves === undefined ? {} : { halves: change.halves.map(harnessKind) }),
+        ...(cliHalves.length === 0 ? {} : { halves: cliHalves }),
+        ...(withCopilot ? { copilot: cliHalves.length === 0 ? ('only' as const) : ('with' as const) } : {}),
+        ...(withOpencode ? { opencode: 'with' as const } : {}),
         ...(change.cloudCredential === undefined ? {} : { cloudCredential: change.cloudCredential }),
         ...(change.label === undefined ? {} : { label: change.label }),
       };
@@ -197,14 +226,12 @@ function addLogin(
       assertNoRawSecrets(env, `login ${change.id}`);
       const credential = credentialFromPreset(preset, input);
       candidate = lowered(credential);
-      const harnesses = credentialHarnesses(credential);
+      const words = toolWords(credential);
       consequences.push(ENVIRONMENT_CONSEQUENCE);
-      if (harnesses.length > 1) {
-        consequences.push(
-          `One login, one secret: runtimes on it can run ${harnesses.map(name => harnessWord(name)).join(' or ')}.`,
-        );
+      if (words.length > 1) {
+        consequences.push(`One login, one secret: runtimes on it can run ${words.join(' or ')}.`);
       }
-      summary = `Add a ${harnesses.map(name => harnessWord(name)).join(' + ')} login ${change.id} from ${preset.label}`;
+      summary = `Add a ${words.join(' + ')} login ${change.id} from ${preset.label}`;
     }
   } else {
     if (change.preset !== undefined || change.env !== undefined || change.cloudCredential !== undefined) {
@@ -230,6 +257,10 @@ function addLogin(
     }
   }
   checked(change.id, candidate);
+  // A login for one tool (a Copilot token, a Copilot-only provider login) is named for that tool, never for the CLI its file is written under.
+  if (store === 'environment' && change.preset === undefined) {
+    summary = `Add a ${toolWords(credentialOf(LoginFileSchema.parse(candidate))).join(' + ')} login ${change.id} from its environment`;
+  }
   return { writes: [{ id: change.id, patch: candidate }], summary, consequences, orphanedSecrets: [] };
 }
 

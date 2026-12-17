@@ -133,7 +133,12 @@ test('real Logins and Vault deliver the token only to the fake CLI; its document
     const started = await harness.start(spec, runner, await environment());
     if (!started.ok || run === undefined) throw new Error('start was refused');
     const session = started.value.harnessConversation as string;
-    expect(run.command).toContain('--secret-env-vars=COPILOT_GITHUB_TOKEN');
+    // One argument names both credentials, comma-separated: judge its members, not its whole text.
+    const hidden = run.command.find(word => word.startsWith('--secret-env-vars='));
+    expect(hidden?.slice('--secret-env-vars='.length).split(',')).toEqual([
+      'COPILOT_GITHUB_TOKEN',
+      'COPILOT_PROVIDER_API_KEY',
+    ]);
     for (const name of ['copilot-instructions.md', 'mcp-config.json']) {
       await writeFile(join(real, name), host.rootText('agent-homes', `${spec.ferret}/${name}`) ?? '');
     }

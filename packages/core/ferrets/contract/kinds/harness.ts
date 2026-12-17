@@ -398,6 +398,12 @@ export interface Harness {
    * Its presence is also what tells the Vault to refuse such a credential for this launch. Absent: nothing is refused.
    */
   readonly subscriptionRefusal?: string;
+  /**
+   * The environment variables only the ferret's LOGIN may set for this harness (Copilot's bring-your-own-provider variables).
+   * A launch part, a plugin's pane variable or a shell cannot add, redirect or override one: the child gets the login's value,
+   * or none. Absent: no name is reserved.
+   */
+  readonly loginOwnedEnv?: (name: string) => boolean;
   readonly runtime?: HarnessRuntimeDescriptor;
   /** Binary and version; never reads its sign-in files. */
   discover(): Promise<HarnessInstall | HarnessMissing>;

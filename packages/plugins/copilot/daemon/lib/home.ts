@@ -54,7 +54,9 @@ export function copilotHomes(kernel: Pick<KernelPorts, 'roots'>) {
       if (spec.home !== (await homeFor(spec.ferret)))
         throw new LaunchRefusal('The launch home is not this ferret’s Copilot home');
       if (spec.credential !== undefined)
-        throw new LaunchRefusal('Copilot accepts a GitHub token login only; subscription sign-ins are not supported');
+        throw new LaunchRefusal(
+          'Copilot accepts a GitHub token or provider-key login only; subscription sign-ins are not supported',
+        );
       const home = root(spec.ferret);
       const all = kernel.roots.root('agent-homes');
       await all.ensurePrivateDirectory(resolve(all, spec.ferret));

@@ -17,6 +17,7 @@
 import { type HarnessKind, harnessKey, supportedKinds } from './harness.ts';
 import type { CodexProvider } from './environment.ts';
 import { keyToolsOf } from './key-tools.ts';
+import { COPILOT_TOOL } from './copilot-half.ts';
 
 /** What one CLI is given by a login: its variables, and — Codex — the model provider it points at. */
 export interface CredentialHalf {
@@ -34,6 +35,10 @@ export interface HalvedCredential {
   readonly codexProvider?: CodexProvider;
   readonly claude?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
   readonly codex?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
+  /** What GitHub Copilot is given on the owner's own provider (`./copilot-half.ts`). Not a CLI half: Copilot is a tool of the login. */
+  readonly copilot?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
+  /** What OpenCode is given on the owner's own provider (`./opencode-half.ts`). Not a CLI half: OpenCode is a tool of the login. */
+  readonly opencode?: { readonly env?: Readonly<Record<string, string>>; readonly codexProvider?: CodexProvider };
 }
 
 const ORDER: readonly HarnessKind[] = supportedKinds();
@@ -76,10 +81,19 @@ export const credentialHarnesses = (credential: HalvedCredential): readonly Harn
  * The tools beyond Claude Code and Codex that spend ONE key of their own (GitHub Copilot's token, Kiro's API key): the preset a login
  * for that tool is made from, and the one credential variable the tool is given.
  */
-const EXCLUSIVE: readonly { readonly tool: string; readonly preset: string; readonly variable: string }[] = [
-  { tool: 'copilot', preset: 'github-copilot-api-key', variable: 'COPILOT_GITHUB_TOKEN' },
-  { tool: 'kiro', preset: 'kiro-api-key', variable: 'KIRO_API_KEY' },
+const EXCLUSIVE: readonly {
+  readonly tool: string;
+  readonly preset: string;
+  readonly variable: string;
+  /** What a person reads for the tool: a login made for it is named for it, never for the CLI its file is written under. */
+  readonly label: string;
+}[] = [
+  { tool: 'copilot', preset: 'github-copilot-api-key', variable: 'COPILOT_GITHUB_TOKEN', label: 'GitHub Copilot' },
+  { tool: 'kiro', preset: 'kiro-api-key', variable: 'KIRO_API_KEY', label: 'Kiro' },
 ];
+
+/** What a person reads for an exclusive tool; the tool's own key when it is none. */
+export const exclusiveLabel = (tool: string): string => EXCLUSIVE.find(item => item.tool === tool)?.label ?? tool;
 
 /** The built-in agent's two harness keys (`ferretry-free`, `ferretry-strict`): listed for a login only when `provider-plan` can plan it, never by `credentialHarnessKeys`. */
 export const FERRETRY_HARNESS_KEYS: readonly string[] = ['ferretry-free', 'ferretry-strict'];
@@ -116,6 +130,14 @@ export function loginOwner(
   credential: HalvedCredential,
 ): { readonly kind: 'tool'; readonly tool: string } | { readonly kind: 'shared' | 'ambiguous' } {
   if (credential.store !== 'environment') return { kind: 'shared' };
+  // A login that is ONLY a copilot half (no CLI half, no shared variable) is the tool's own, whatever CLI word its file is written under.
+  if (
+    credential.copilot !== undefined &&
+    credential.claude === undefined &&
+    credential.codex === undefined &&
+    credential.env === undefined
+  )
+    return { kind: 'tool', tool: COPILOT_TOOL };
   if (credential.preset !== undefined) {
     const declared = EXCLUSIVE.find(item => item.preset === credential.preset);
     return declared === undefined ? { kind: 'shared' } : { kind: 'tool', tool: declared.tool };
@@ -142,7 +164,12 @@ export const credentialHarnessKeys = (credential: HalvedCredential): readonly st
         ...credentialHarnesses(credential).map(harnessKey),
         // A tool of a SHARED provider key (dsh, on a DeepSeek login) comes in addition to these, never instead of one (`key-tools.ts`).
         ...(credential.store === 'environment'
-          ? ['opencode', ...(owner.kind === 'shared' ? keyToolsOf(credential) : [])]
+          ? [
+              'opencode',
+              // GitHub Copilot is one more tool of a login that keeps a `copilot:` half, never instead of a CLI.
+              ...(credential.copilot === undefined ? [] : [COPILOT_TOOL]),
+              ...(owner.kind === 'shared' ? keyToolsOf(credential) : []),
+            ]
           : []),
       ];
 };
@@ -158,7 +185,13 @@ export const credentialHalf = (credential: HalvedCredential, harness: HarnessKin
  */
 export function credentialVariables(credential: HalvedCredential): Readonly<Record<string, string>> {
   const halves = credentialHalves(credential);
-  return Object.assign({}, ...ORDER.toReversed().map(harness => halves[harness]?.env ?? {}));
+  // The copilot half last: a CLI's own variable of the same name wins, and Copilot's are all COPILOT_… so none clashes.
+  return Object.assign(
+    {},
+    credential.store === 'environment' ? (credential.opencode?.env ?? {}) : {},
+    credential.store === 'environment' ? (credential.copilot?.env ?? {}) : {},
+    ...ORDER.toReversed().map(harness => halves[harness]?.env ?? {}),
+  );
 }
 
 /** The login's Codex model provider, whichever shape it is written in. */

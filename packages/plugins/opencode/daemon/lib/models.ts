@@ -13,7 +13,21 @@ const PROVIDER_OF_CATALOG: Readonly<Record<string, string>> = {
 /** Endpoint variants are login facts; their shared curated catalog cannot distinguish the plan. */
 const PROVIDER_OF_PRESET: Readonly<Record<string, string>> = {
   'qwen-coding-plan': 'alibaba-coding-plan',
+  // Z.ai's GLM Coding Plan key is models.dev's `zai-coding-plan` provider (not `zai`, the pay-as-you-go one the shared catalog id names).
+  'zai-glm': 'zai-coding-plan',
 };
+
+/**
+ * Every provider key variable models.dev lists (the `env` of each provider): the names a launch strips unless its login gives them.
+ * Metadata only: no status, credential store, provider call or Vault read; empty when the catalog is not read yet.
+ */
+export async function opencodeProviderEnvironment(
+  logins: Pick<LoginsApi, 'modelSources'> | undefined,
+): Promise<readonly string[]> {
+  if (logins === undefined) return [];
+  const providers = (await logins.modelSources()).discovery?.providers ?? {};
+  return [...new Set(Object.values(providers).flatMap(provider => provider.env ?? []))];
+}
 
 /** Metadata only: templates retain secret references; no status, credential store, provider call or Vault read. */
 export async function opencodeModels(
@@ -28,7 +42,7 @@ export async function opencodeModels(
   const catalogId = sources.presets.find(preset => preset.id === template.preset)?.catalog;
   const providers = sources.discovery.providers;
   const matches = Object.entries(providers).filter(([, provider]) =>
-    provider.env?.some(name => Object.hasOwn(template.env ?? {}, name)),
+    provider.env?.some(name => Object.hasOwn(template.opencode?.env ?? template.env ?? {}, name)),
   );
   const providerId =
     (template.preset === undefined ? undefined : PROVIDER_OF_PRESET[template.preset]) ??
