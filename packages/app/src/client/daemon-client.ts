@@ -715,15 +715,19 @@ export class DaemonClient {
           ...(request.query === undefined ? {} : { query: request.query }),
           ...(request.body === undefined ? {} : { body: request.body }),
         };
-        const origin: PromptOrigin = requestOrigin(request.method);
-        const read = origin === 'background';
-        const unasked = read && !this.#personActing();
+        // A frame is sealed code the person did not write, and a hidden describe frame can send a write nobody caused.
+        // A write counts as the person's own act ('explicit') only while a person is acting on the page; otherwise it
+        // is a background request, and no passkey prompt opens for it — its step-up refusal is its answer.
+        const acting = this.#personActing();
+        const origin: PromptOrigin =
+          requestOrigin(request.method) === 'background' || !acting ? 'background' : 'explicit';
+        const unasked = !acting;
         const answer = await this.#confirmed(
           origin,
           await this.#sent(sent),
           async () => await this.#sent(sent),
           undefined,
-          read && unasked,
+          unasked,
           unasked,
         );
         return { status: answer.status, body: answer.body };

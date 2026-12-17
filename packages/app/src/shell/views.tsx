@@ -3,7 +3,7 @@ import { Component, type ErrorInfo, type ReactNode, Suspense, useMemo, useRef, u
 import type { PanelRef, ScreenRef } from '../layout/engine.ts';
 import { useRouter } from '../router/router.tsx';
 import { Loading, useHeldLoading } from '../ui/loading.tsx';
-import { FetchedPanel, useWalledPanels } from '../loading/panels.tsx';
+import { FetchedPanel, invitedBy, useWalledPanels } from '../loading/panels.tsx';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
 import { useDaemonChooser } from './daemon-chooser.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
@@ -372,9 +372,11 @@ export function useSlotPanels(slot: string, daemon?: string): readonly PanelRef[
   return useMemo(() => {
     if (shell === null) return NO_PANELS;
     const placed = shell.plan.panels(slot);
-    return walled.length === 0
-      ? placed
-      : [...placed, ...walled].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin));
+    if (walled.length === 0) return placed;
+    const named = shell.plan.named(slot);
+    return named === undefined
+      ? [...placed, ...walled].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin))
+      : [...placed, ...invitedBy(named, walled)];
   }, [shell, slot, walled]);
 }
 const NO_PANELS: readonly PanelRef[] = [];

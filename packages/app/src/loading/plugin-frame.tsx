@@ -49,11 +49,13 @@ export interface PluginFrameProps {
   readonly onResize?: (height: number) => void;
   readonly onFailed: (failure: PluginFrameFailure) => void;
   /** Shortened deadlines so the watchdog can be proven; the app never passes this. */
-  readonly deadlines?: { readonly readyMs: number; readonly stallMs: number };
+  readonly deadlines?: { readonly readyMs: number; readonly stallMs: number; readonly describeMs?: number };
 }
 
 /** The shell must announce itself within this; a shell that never does is a failed start. */
 const READY_MS = 10_000;
+/** A describe frame whose shell is up must say what its half offers within this, or it has failed. */
+const DESCRIBE_MS = 10_000;
 /** A drawn panel that has not beaten in this long, while visible, is not responding. */
 const STALL_MS = 30_000;
 
@@ -91,9 +93,15 @@ export function PluginFrame(props: PluginFrameProps) {
     let lastBeat = Date.now();
     let stallTimer: number | undefined;
 
+    let describeTimer: number | undefined;
     const settle = (failure: PluginFrameFailure): void => {
       if (done) return;
       done = true;
+      window.clearTimeout(describeTimer);
+      // Torn down at once, not left for the owner to unmount: nothing more is heard from, or sent to, a failed half.
+      gate?.close();
+      port?.close();
+      portRef.current = null;
       latest.current.onFailed(failure);
     };
     const readyTimer = window.setTimeout(() => settle({ kind: 'startup' }), props.deadlines?.readyMs ?? READY_MS);
@@ -107,7 +115,9 @@ export function PluginFrame(props: PluginFrameProps) {
 
     const handlers: FrameHandlers = {
       onDescribed: described => {
-        if (!done) latest.current.onDescribed?.(described);
+        if (done) return;
+        window.clearTimeout(describeTimer);
+        latest.current.onDescribed?.(described);
       },
       onFailed: reason => settle({ kind: 'plugin', reason }),
       onError: message => settle({ kind: 'plugin', reason: message }),
@@ -141,6 +151,13 @@ export function PluginFrame(props: PluginFrameProps) {
       gate = wall.open(pluginId, message => opened.postMessage(message), handlers);
       opened.onmessage = (message: MessageEvent) => gate?.receive(message.data);
       frame.contentWindow?.postMessage({ kind: 'init' }, '*', [channel.port2]);
+      // A DESCRIBE FRAME IS HIDDEN, so nobody would see it hang, and no stall guard watches it (it draws nothing): once its
+      // shell is up it has a deadline to say what its half offers, and a half that never does has failed.
+      if (mode === 'describe')
+        describeTimer = window.setTimeout(
+          () => settle({ kind: 'plugin', reason: 'The client half did not say what it offers in time.' }),
+          latest.current.deadlines?.describeMs ?? DESCRIBE_MS,
+        );
       const now = latest.current;
       opened.postMessage({
         kind: 'load',
@@ -167,6 +184,7 @@ export function PluginFrame(props: PluginFrameProps) {
     return () => {
       done = true;
       window.clearTimeout(readyTimer);
+      window.clearTimeout(describeTimer);
       window.clearInterval(stallTimer);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('message', onGlobalMessage);

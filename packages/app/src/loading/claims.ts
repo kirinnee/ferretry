@@ -1,5 +1,6 @@
 import { Carriers, CORE_IDS, defineEvent, SessionModes } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import { isFrameSlot } from '../layout/slots.ts';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
 
 /**
@@ -33,6 +34,18 @@ export function takenNames(surfaces: readonly SurfaceEntry[]): ReadonlySet<strin
     }
   }
   return taken;
+}
+
+/**
+ * Whether a FETCHED half's panel may fill `slot`. A shell slot (`ferret.side`, `settings`, `card.detail` …) is open. A
+ * slot a plugin offers is named `<plugin>.<name>` and is that plugin's own place: it is closed when the owner is a
+ * security-path plugin (`vault.input-card-codes`, `access.device-note` — the screens that take a code or a passkey) or any
+ * plugin this app ships, so sealed code never draws where a person is asked for something that matters.
+ */
+export function slotOpenToFetched(slot: string, shipped: ReadonlySet<string>): boolean {
+  if (isFrameSlot(slot)) return true;
+  const owner = slot.split('.', 1)[0] ?? slot;
+  return !isSecurityPath(owner) && !shipped.has(owner);
 }
 
 /** The client-half hash of each half compiled into this app, by plugin id. */

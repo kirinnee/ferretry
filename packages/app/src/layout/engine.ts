@@ -106,6 +106,8 @@ export interface FramePlan {
   readonly density: ResolvedLayout['density'];
   /** The panels a slot shows, in order. */
   panels(slot: string): readonly PanelRef[];
+  /** What the layout NAMES for this slot (panel ids, in its order), or `undefined` when it names none: a named slot shows exactly its list. */
+  named(slot: string): readonly string[] | undefined;
 }
 
 /** The shell item the catalog offers: Settings is a place every layout may keep, hide or move. */
@@ -205,5 +207,6 @@ export function planFrame(layout: ResolvedLayout, views: Views): FramePlan {
     side: { show: layout.side.show, holds: side, at: layout.side.at ?? 'right' },
     density: layout.density,
     panels: slot => chosen.get(slot) ?? views.panels.get(slot) ?? [],
+    named: slot => layout.panels[slot],
   };
 }

@@ -1,3 +1,4 @@
+import { slotOpenToFetched } from './claims.ts';
 import { DaemonLoader, type LoadedPlugin } from './daemon-loader.ts';
 import { DaemonWall, type FetchedPluginPort } from './wall.ts';
 import type { ListVerdict, PluginListEntry, VerifiedPluginList } from './plugin-list.ts';
@@ -37,6 +38,8 @@ const NO_PLUGINS: readonly LoadedPlugin[] = [];
 export class LoadingHub {
   readonly #attached = new Map<string, Attached>();
   readonly #listeners = new Set<() => void>();
+  /** The newest `signedAt` each daemon's list has shown this app, kept after a detach so a reconnect cannot roll it back. */
+  readonly #newest = new Map<string, string>();
   #version = 0;
 
   constructor(private readonly options: HubOptions) {}
@@ -53,7 +56,7 @@ export class LoadingHub {
     this.detach(daemon);
     const loader = new DaemonLoader({
       read: ports.readList,
-      verify: body => this.options.verify(daemon, body),
+      verify: async body => this.#current(daemon, await this.options.verify(daemon, body)),
       resolve: (list: VerifiedPluginList) => resolveList(list, { ...this.options.resolver, fetchHalf: ports.readHalf }),
       running: ports.running,
     });
@@ -96,6 +99,24 @@ export class LoadingHub {
   /** The entry of one plugin on `daemon`, whatever became of it. */
   entry(daemon: string, id: string): PluginListEntry | undefined {
     return this.plugins(daemon).find(plugin => plugin.entry.id === id)?.entry;
+  }
+
+  /** Whether a fetched half's panel may fill `slot` (`slotOpenToFetched`). */
+  slotOpen = (slot: string): boolean => slotOpenToFetched(slot, this.options.resolver.shipped);
+
+  /**
+   * A list older than the newest this daemon has shown is a replay of a list the daemon has since replaced (one that still
+   * verifies, as it was once signed), so it is refused: signing time only moves forward, per daemon. The same instant
+   * again is the same list read twice.
+   */
+  #current(daemon: string, verdict: ListVerdict): ListVerdict {
+    if (!verdict.ok) return verdict;
+    const seen = this.#newest.get(daemon);
+    const signed = verdict.list.signedAt;
+    if (seen !== undefined && Date.parse(signed) < Date.parse(seen))
+      return { ok: false, why: 'the plugin list is older than one this daemon already showed this app' };
+    this.#newest.set(daemon, signed);
+    return verdict;
   }
 
   #changed(): void {

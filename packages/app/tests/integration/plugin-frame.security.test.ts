@@ -78,7 +78,7 @@ interface Mount {
   readonly mode?: 'describe' | 'mount';
   readonly panel?: string;
   readonly subject?: string;
-  readonly deadlines?: { readyMs: number; stallMs: number };
+  readonly deadlines?: { readyMs: number; stallMs: number; describeMs?: number };
 }
 const mount = (page: Page, options: Mount): Promise<void> =>
   page.evaluate(value => (window as never as { __harness: { mount: (o: unknown) => void } }).__harness.mount(value), {
@@ -414,6 +414,25 @@ describe('the frame — the boundary', () => {
         'the stall guard fired',
         20_000,
       );
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test('a describe frame whose half never says what it offers fails at its deadline, and its gate is closed', async () => {
+    const page = await newPage();
+    try {
+      await mount(page, {
+        id: 'hang',
+        daemon: 'A',
+        pluginId: 'evil',
+        mode: 'describe',
+        deadlines: { readyMs: 5_000, stallMs: 30_000, describeMs: 800 },
+        source: half('h("p")', 'for (;;) {}'),
+      });
+      await until(async () => (await outcome(page, 'hang')).failure !== undefined, 'the describe deadline fired');
+      expect((await outcome(page, 'hang')).failure).toMatchObject({ kind: 'plugin' });
+      expect((await outcome(page, 'hang')).described).toBeUndefined();
     } finally {
       await page.context().close();
     }

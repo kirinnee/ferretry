@@ -26,7 +26,7 @@ interface MountOptions {
   readonly mode: 'describe' | 'mount';
   readonly panel?: string;
   readonly subject?: string;
-  readonly deadlines?: { readonly readyMs: number; readonly stallMs: number };
+  readonly deadlines?: { readonly readyMs: number; readonly stallMs: number; readonly describeMs?: number };
 }
 
 const ledger: Record<Name, Seen[]> = { A: [], B: [] };

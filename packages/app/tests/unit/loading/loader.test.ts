@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { bundledHashes, isSecurityPath, SECURITY_PATH_IDS, takenNames } from '../../../src/loading/claims.ts';
+import {
+  bundledHashes,
+  isSecurityPath,
+  SECURITY_PATH_IDS,
+  slotOpenToFetched,
+  takenNames,
+} from '../../../src/loading/claims.ts';
+import { invitedBy } from '../../../src/loading/panels.tsx';
 import { DaemonLoader, type DaemonLoaderPorts } from '../../../src/loading/daemon-loader.ts';
 import { LoadingHub } from '../../../src/loading/hub.ts';
 import type { ListVerdict, VerifiedPluginList } from '../../../src/loading/plugin-list.ts';
@@ -247,5 +254,38 @@ describe('what the app knows of itself', () => {
     for (const name of ['board', 'cards', 'quiet', 'plugins', 'plugin-host']) expect(taken.has(name)).toBe(true);
     expect(taken.has('hello')).toBe(false);
     expect(bundledHashes(surfaces)).toEqual(new Map([['board', HASH_A]]));
+  });
+});
+
+describe('where a fetched half may draw', () => {
+  test("a shell slot is open; a slot a security-path or shipped plugin owns is closed; another plugin's own is open", () => {
+    const shipped = new Set(['runtimes', 'board']);
+    for (const slot of ['ferret.side', 'settings', 'card.detail']) expect(slotOpenToFetched(slot, shipped)).toBe(true);
+    for (const slot of [
+      'vault.input-card-codes',
+      'access.device-note',
+      'gate.unlock',
+      'runtimes.sign-in',
+      'board.card',
+    ])
+      expect(slotOpenToFetched(slot, shipped)).toBe(false);
+    expect(slotOpenToFetched('hello.extras', shipped)).toBe(true);
+    expect(slotOpenToFetched('plainslot', shipped)).toBe(true);
+  });
+
+  test("a named slot takes a fetched panel only by its qualified name, in the layout's order", () => {
+    const panel = (plugin: string, id: string) => ({
+      plugin,
+      id,
+      slot: 'ferret.side',
+      order: 1,
+      walled: true as const,
+    });
+    const walled = [panel('hello', 'a'), panel('hello', 'b'), panel('other', 'c'), panel('hello', 'queue')];
+    expect(invitedBy(['queue', 'hello.b', 'x.y', 'hello.a'], walled).map(p => `${p.plugin}.${p.id}`)).toEqual([
+      'hello.b',
+      'hello.a',
+    ]);
+    expect(invitedBy([], walled)).toEqual([]);
   });
 });

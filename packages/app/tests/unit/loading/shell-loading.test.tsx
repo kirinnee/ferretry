@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { implementApp } from '@ferretry/kernel/manifest';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
+import { PanelSlot } from '../../../src/shell/views.tsx';
 import { useViewPlace } from '../../../src/shell/view-place.tsx';
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
 import { forgetSideTabs } from '../../../src/shell/side-tab-row.tsx';
@@ -48,7 +49,13 @@ const pageManifest = manifestOf('ferretpage', {
 });
 /** The ferret page of whichever machine the address names. */
 function Page() {
-  return <FerretWorkspace chat={<p data-testid="chat">chat</p>} daemon={useViewPlace()?.daemon ?? ''} subject="zoe" />;
+  const daemon = useViewPlace()?.daemon ?? '';
+  return (
+    <>
+      <FerretWorkspace chat={<p data-testid="chat">chat</p>} daemon={daemon} subject="zoe" />
+      <PanelSlot daemon={daemon} slot="card.detail" />
+    </>
+  );
 }
 const pageEntry = () =>
   entryOf(
@@ -70,7 +77,8 @@ afterEach(async () => {
   forgetSideTabs();
 });
 
-const layout = () => {
+/** The layout in force: it NAMES the ferret side slot's panels, so that slot shows exactly them. */
+const layout = (named: readonly string[]) => {
   const storage = memoryStore();
   writeRecord(
     storage,
@@ -78,7 +86,8 @@ const layout = () => {
     storedOverrides({
       nav: { style: 'list', items: ['page'] },
       side: { holds: 'panels' },
-      panels: { 'ferret.side': ['note'] },
+      'composer.tools': [],
+      panels: { 'ferret.side': [...named] },
     }),
   );
   return storage;
@@ -86,7 +95,7 @@ const layout = () => {
 
 const DESCRIBED = { title: 'Hello', panels: [{ id: 'main', slot: 'ferret.side', order: 30 }] };
 
-async function twoMachines(on: 'a' | 'b' = 'a') {
+async function twoMachines(on: 'a' | 'b' = 'a', named: readonly string[] = ['note', 'hello.main']) {
   const a: TestDaemon = await makeDaemon();
   const b: TestDaemon = await makeDaemon();
   sidePaneOpen.set(true);
@@ -96,7 +105,7 @@ async function twoMachines(on: 'a' | 'b' = 'a') {
     surfaces,
     machines: [a.daemonId, b.daemonId],
     path: `/d/${(on === 'a' ? a : b).daemonId}/page`,
-    storage: layout(),
+    storage: layout(named),
   });
   view = app.view;
   return { app, a, b };
@@ -236,5 +245,92 @@ describe('a plugin one machine serves', () => {
     await interact(() => app.runtime.loading.loaderOf(a.daemonId)?.refresh());
     await settle();
     expect(app.view.container.querySelector('[data-panel="hello.main"]')).toBeNull();
+  });
+});
+
+describe('where a fetched half may draw', () => {
+  const REACHING = {
+    title: 'Hello',
+    panels: [
+      { id: 'main', slot: 'ferret.side', order: 30 },
+      { id: 'codes', slot: 'vault.input-card-codes', order: 1 },
+      { id: 'note', slot: 'access.device-note', order: 1 },
+      { id: 'sign', slot: 'ferretpage.sign-in', order: 1 },
+      { id: 'own', slot: 'hello.extras', order: 1 },
+    ],
+  };
+
+  test('never in a slot a security-path or shipped plugin owns; a slot of its own, and a shell slot, are open', async () => {
+    const { app, a } = await twoMachines();
+    const hash = await serve(app, a, 'hello', 'export default {}');
+    await interact(() => app.runtime.loading.loaderOf(a.daemonId)?.refresh());
+    await interact(async () => app.runtime.loading.loaderOf(a.daemonId)?.noteDescribed('hello', hash, REACHING));
+    await settle();
+    const page = app.view.container;
+    expect(page.querySelector('[data-panel="hello.main"]')).not.toBeNull();
+    const hub = app.runtime.loading;
+    expect(hub.slotOpen('ferret.side')).toBe(true);
+    expect(hub.slotOpen('settings')).toBe(true);
+    expect(hub.slotOpen('hello.extras')).toBe(true);
+    expect(hub.slotOpen('vault.input-card-codes')).toBe(false);
+    expect(hub.slotOpen('access.device-note')).toBe(false);
+    expect(hub.slotOpen('ferretpage.sign-in')).toBe(false);
+  });
+
+  test('never in a slot the layout names without it: the slot shows exactly what the layout lists', async () => {
+    const { app, a } = await twoMachines('a', ['note']);
+    const hash = await serve(app, a, 'hello', 'export default {}');
+    await interact(() => app.runtime.loading.loaderOf(a.daemonId)?.refresh());
+    await interact(async () => app.runtime.loading.loaderOf(a.daemonId)?.noteDescribed('hello', hash, DESCRIBED));
+    await settle();
+    expect(app.runtime.loading.plugins(a.daemonId)).toHaveLength(1);
+    expect(app.view.container.querySelector('[data-panel="ferretpage.note"]')).not.toBeNull();
+    expect(app.view.container.querySelector('[data-panel="hello.main"]')).toBeNull();
+    expect(app.view.container.querySelector('iframe[data-plugin-frame]')).toBeNull();
+  });
+
+  test('an older list than one this machine already showed is refused: a replay cannot roll the plugins back', async () => {
+    const { app, a } = await twoMachines();
+    const machine = app.machine(a.daemonId);
+    const code = 'export default {}';
+    const hash = await hex(enc(code));
+    machine.answers.set(`GET /v1/plugins/hello/client/${hash}.js`, code);
+    const entries = [listEntry('hello', withClient('hello', hash))];
+    const refresh = async () => {
+      await interact(() => app.runtime.loading.loaderOf(a.daemonId)?.refresh());
+      return app.runtime.loading.loaderOf(a.daemonId)?.snapshot;
+    };
+    machine.answers.set('GET /v1/plugins/list', await a.list(entries, { signedAt: '2026-12-17T20:00:00.000Z' }));
+    expect(await refresh()).toMatchObject({ status: 'ready' });
+    // The same instant again is the same list read twice.
+    expect(await refresh()).toMatchObject({ status: 'ready' });
+    // A newer list is accepted and becomes the one to beat.
+    machine.answers.set('GET /v1/plugins/list', await a.list(entries, { signedAt: '2026-12-17T21:00:00.000Z' }));
+    expect(await refresh()).toMatchObject({ status: 'ready' });
+    // The first list again: it verifies (it WAS signed), but it is older than what was shown, so nothing in it runs.
+    machine.answers.set('GET /v1/plugins/list', await a.list(entries, { signedAt: '2026-12-17T20:00:00.000Z' }));
+    expect(await refresh()).toMatchObject({ status: 'refused', plugins: [] });
+  });
+});
+
+describe('a slot the layout does not name', () => {
+  test('shows the panels a machine serves for it, in order, and only on that machine', async () => {
+    const { app, a } = await twoMachines();
+    const hash = await serve(app, a, 'hello', 'export default {}');
+    await interact(() => app.runtime.loading.loaderOf(a.daemonId)?.refresh());
+    await interact(async () =>
+      app.runtime.loading.loaderOf(a.daemonId)?.noteDescribed('hello', hash, {
+        title: 'Hello',
+        panels: [
+          { id: 'second', slot: 'card.detail', order: 20 },
+          { id: 'first', slot: 'card.detail', order: 10 },
+        ],
+      }),
+    );
+    await settle();
+    const drawn = [...app.view.container.querySelectorAll('[data-panel^="hello."]')].map(panel =>
+      panel.getAttribute('data-panel'),
+    );
+    expect(drawn).toEqual(['hello.first', 'hello.second']);
   });
 });

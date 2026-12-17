@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
+import type { PasskeyHandler, PromptOrigin } from '../../../src/passkey/passkey.ts';
 import type { TransportRequest } from '../../../src/client/transport.ts';
 import { CORE, FakeTransport, inventoryOf, json } from './fixtures.ts';
 
@@ -99,5 +100,76 @@ describe('fetchedPort', () => {
     transport.emit({ name: 'hello.tick', payload: { n: 3 } });
     expect(heard).toHaveLength(1);
     stop();
+  });
+});
+
+describe('fetchedPort and the passkey prompt', () => {
+  const STEP_UP = json({ error: 'Confirm with a passkey.', code: 'grant_step_up_required' }, 403);
+  const DAEMON_RECORD = {
+    daemon: 'd1',
+    machine: 'laptop',
+    deviceId: 'device-1',
+    address: 'http://127.0.0.1:40245',
+    carriers: [],
+    pairedAt: 1,
+    lastSelectedAt: 1,
+  };
+
+  /** A daemon whose added plugin's write is refused for want of a step-up until it is sent again after one. */
+  function guarded(personActing: boolean) {
+    const asked: PromptOrigin[] = [];
+    let refusals = 1;
+    const handler: PasskeyHandler = {
+      need: refusal => (refusal.status === 403 ? { kind: 'step-up', act: 'change it' } : undefined),
+      confirm: async (_daemon, _need, origin) => {
+        asked.push(origin);
+        return true;
+      },
+      ask: async () => false,
+      focus: () => {},
+      locked: () => [],
+      subscribe: () => () => {},
+    };
+    const transport = new FakeTransport((request: TransportRequest) => {
+      if (request.path === '/v1/plugins') return json(inventoryOf(CORE));
+      if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
+      if (refusals > 0) {
+        refusals -= 1;
+        return STEP_UP;
+      }
+      return json({ ok: true });
+    });
+    const client = new DaemonClient({
+      transport,
+      surfaces: CORE,
+      passkey: { daemon: DAEMON_RECORD, handler },
+      personActing: () => personActing,
+    });
+    client.setFetched(['hello']);
+    return { asked, client };
+  }
+
+  test('a write from a frame asks as the person own act only while a person is acting', async () => {
+    const acting = guarded(true);
+    await acting.client.start();
+    const sent = await acting.client.fetchedPort().request('hello', { method: 'POST', path: '/v1/hello/say' });
+    expect(sent.status).toBe(200);
+    expect(acting.asked).toEqual(['explicit']);
+  });
+
+  test('a write from a frame nobody caused opens no prompt: its refusal is its answer', async () => {
+    const hidden = guarded(false);
+    await hidden.client.start();
+    const sent = await hidden.client.fetchedPort().request('hello', { method: 'POST', path: '/v1/hello/say' });
+    expect(sent.status).toBe(403);
+    expect(hidden.asked).toEqual([]);
+  });
+
+  test('a read from a frame is background, acting or not', async () => {
+    const acting = guarded(true);
+    await acting.client.start();
+    const sent = await acting.client.fetchedPort().request('hello', { method: 'GET', path: '/v1/hello/time' });
+    expect(sent.status).toBe(200);
+    expect(acting.asked).toEqual(['background']);
   });
 });

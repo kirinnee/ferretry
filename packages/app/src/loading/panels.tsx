@@ -50,12 +50,24 @@ function walledPanelsOf(plugins: readonly LoadedPlugin[], slot: string): readonl
     .sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin));
 }
 
+/**
+ * A slot the layout NAMES shows exactly what it lists, so a fetched half's panel joins it only when the list names it by its
+ * QUALIFIED name (`plugin.id`, never a bare id a built-in panel could also have) and in the list's order; one the list does
+ * not name never joins uninvited.
+ */
+export function invitedBy(named: readonly string[], walled: readonly PanelRef[]): readonly PanelRef[] {
+  const at = (panel: PanelRef): number => named.indexOf(`${panel.plugin}.${panel.id}`);
+  return walled.filter(panel => at(panel) >= 0).sort((a, b) => at(a) - at(b));
+}
+
 /** The walled panels of `slot` on `daemon`, re-read whenever the daemon's list or a half's description changes. */
 export function useWalledPanels(daemon: string | undefined, slot: string): readonly PanelRef[] {
   const hub = useOptionalShell()?.runtime.loading;
   useSyncExternalStore(hub?.subscribe ?? NEVER, hub?.version ?? ZERO);
   const plugins = daemon === undefined ? undefined : hub?.plugins(daemon);
-  return useMemo(() => (plugins === undefined ? NONE : walledPanelsOf(plugins, slot)), [plugins, slot]);
+  // A slot a security-path (or shipped) plugin owns is never filled by sealed code, whatever a half's manifest says.
+  const open = hub?.slotOpen(slot) ?? false;
+  return useMemo(() => (plugins === undefined || !open ? NONE : walledPanelsOf(plugins, slot)), [plugins, slot, open]);
 }
 const NEVER = () => () => undefined;
 const ZERO = () => 0;
