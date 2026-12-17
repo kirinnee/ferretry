@@ -17,7 +17,7 @@ import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import { replyNativeThreads, REPLY_FILES } from '../../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import { nativeTargetFor, type NativeParts } from '../../../daemon/lib/native/catalog.ts';
-import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
+import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { DiskFiles, nativeFor, nativeHost } from '../disk-files.ts';
 import type { RigLog } from './scene.tsx';
 
@@ -170,6 +170,8 @@ export function startBridge(
   scene: { css: string; js: string },
   onLoopEvent?: () => void,
   streamLog?: StreamLog,
+  /** Parts of the stream a rig adds or replaces (the speaker lock's embedder): none for the rigs that do not measure it. */
+  extraParts?: Partial<StreamParts>,
 ): Bridge {
   let stamps = freshStamps();
   let streamId = 'rig';
@@ -235,6 +237,7 @@ export function startBridge(
           claimFerret: () => () => undefined,
           onEnd: () => undefined,
           log: { info: (message, fields) => streamLog?.(message, fields) },
+          ...extraParts,
         });
         streams.set(ws, stream);
         // A speak frame arms the next reply sound to be stamped as the first one out.
