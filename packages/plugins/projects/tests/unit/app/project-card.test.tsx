@@ -88,13 +88,14 @@ const machines = (over: Partial<MachineProjects> = {}): readonly MachineProjects
 ];
 
 describe('chipLabel', () => {
-  const chip = (reachable: boolean, lastSeenAt: number | null) =>
-    ({ machine: 'box', reachable, lastSeenAt, daemon: 'box', here: false, project: project() }) as never;
+  const chip = (reachable: boolean, lastSeenAt: number | null, over: Record<string, unknown> = {}) =>
+    ({ machine: 'box', reachable, lastSeenAt, daemon: 'box', here: false, project: project(over) }) as never;
 
   it('is the machine’s name, and for one that does not answer, when it was last heard from', () => {
     expect(chipLabel(chip(true, 1), 0)).toBe('box');
     expect(chipLabel(chip(false, 1000), 1000 + 5 * 60_000)).toBe('box · seen 5m ago');
     expect(chipLabel(chip(false, null), 0)).toBe('box · offline');
+    expect(chipLabel(chip(true, 1, { archivedAt: '2026-09-01T10:00:00.000Z' }), 0)).toBe('box · archived');
   });
 });
 

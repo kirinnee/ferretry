@@ -1,14 +1,25 @@
 import { isAbsolute, resolve } from 'node:path';
-import type {
-  MoveProjectRequest,
-  ProjectInfo,
-  ProjectList,
-  ProjectRemovalPreview,
-  RegisterProjectRequest,
-  RemovalWorktree,
-  RemoveProjectAnswer,
-  RemoveProjectRequest,
+import {
+  type MoveProjectRequest,
+  TOMBSTONE_MATCH_CODE,
+  TombstoneRefSchema,
+  type ProjectInfo,
+  type ProjectList,
+  type ProjectRemovalPreview,
+  type RegisterProjectRequest,
+  type RemovalWorktree,
+  type RemoveProjectAnswer,
+  type RemoveProjectRequest,
 } from '../../contract/index.ts';
+
+/** The deleted project a refused registration names, or `undefined` when the refusal was anything else. */
+const tombstoneOf = (cause: unknown) => {
+  if (typeof cause !== 'object' || cause === null) return undefined;
+  const { code, body } = cause as { code?: unknown; body?: unknown };
+  if (code !== TOMBSTONE_MATCH_CODE || typeof body !== 'object' || body === null) return undefined;
+  const parsed = TombstoneRefSchema.safeParse((body as { tombstone?: unknown }).tombstone);
+  return parsed.success ? parsed.data : undefined;
+};
 
 /** A refusal the user caused: a missing path, a name nobody has. The verb prints it and exits 1. */
 export class ProjectInputError extends Error {
@@ -29,6 +40,8 @@ export interface ProjectGateway {
   register(request: RegisterProjectRequest): Promise<ProjectInfo>;
   /** Points the project at the folder it was moved to; it keeps its id. */
   move(id: string, request: MoveProjectRequest): Promise<ProjectInfo>;
+  archive(id: string): Promise<ProjectInfo>;
+  unarchive(id: string): Promise<ProjectInfo>;
   removalPreview(id: string): Promise<ProjectRemovalPreview>;
   remove(id: string, request: RemoveProjectRequest): Promise<RemoveProjectAnswer>;
 }
@@ -47,7 +60,9 @@ export const renderProjects = (projects: ProjectList, binary: string): string =>
     ? `no projects yet; register one with: ${binary} project add <path>`
     : [...projects]
         .sort((left, right) => left.name.localeCompare(right.name))
-        .map(renderProject)
+        .map(project =>
+          project.archivedAt === undefined ? renderProject(project) : `${renderProject(project)}  (archived)`,
+        )
         .join('\n');
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -112,6 +127,10 @@ export interface ProjectMoveOptions {
 export interface ProjectAddOptions {
   readonly name?: string | undefined;
   readonly json?: boolean | undefined;
+  /** The folder was a deleted project's: bring its board (and id) back. */
+  readonly bringBack?: boolean | undefined;
+  /** The folder was a deleted project's: start a new project instead. */
+  readonly fresh?: boolean | undefined;
 }
 
 /**
@@ -132,12 +151,26 @@ export class ProjectController {
     const name = options.name?.trim();
     if (options.name !== undefined && name === '') refuse('--name must not be blank');
     const absolute = isAbsolute(folder) ? folder : resolve(this.cwd, folder);
+    if (options.bringBack === true && options.fresh === true) refuse('choose one: --bring-back or --fresh');
     const before = new Set((await this.gateway.projects()).map(project => project.id));
-    const project = await this.gateway.register({
+    const request = {
       kind: 'existing-folder',
       path: absolute,
       ...(name === undefined ? {} : { name }),
-    } as RegisterProjectRequest);
+    } as RegisterProjectRequest;
+    let project: ProjectInfo;
+    try {
+      project = await this.gateway.register(options.fresh === true ? { ...request, restore: 'fresh' } : request);
+    } catch (cause) {
+      const deleted = tombstoneOf(cause);
+      if (deleted === undefined) throw cause;
+      // The folder was a deleted project's: ask in words, then do exactly what the flag says.
+      if (options.bringBack !== true)
+        return refuse(
+          `this is where ${deleted.name} was before it was deleted. Nothing was added. To get its board back: ${this.binary} project add ${folder} --bring-back. For a new project: ${this.binary} project add ${folder} --fresh`,
+        );
+      project = await this.gateway.register({ ...request, restore: deleted.id });
+    }
     const existed = before.has(project.id);
     if (options.json === true) return this.output.success(asJson({ project, created: !existed }));
     this.output.success(`${existed ? 'already registered' : 'registered'}: ${renderProject(project)}`);
@@ -179,6 +212,20 @@ export class ProjectController {
     });
     if (options.json === true) return this.output.success(asJson(moved));
     this.output.success(`${moved.path === found.path ? 'already there' : 'moved'}: ${renderProject(moved)}`);
+  }
+
+  /** `fy project archive|unarchive <project>`: hide a project (nothing is deleted) or put it back. */
+  async archive(typed: string, archive: boolean, options: { readonly json?: boolean | undefined }): Promise<void> {
+    const wanted = typed.trim();
+    const verb = archive ? 'archive' : 'unarchive';
+    if (wanted === '') refuse(`say which project: ${this.binary} project ${verb} <name|id|path>`);
+    const found = this.lookup(await this.gateway.projects(), wanted);
+    const answer = await (archive ? this.gateway.archive(found.id) : this.gateway.unarchive(found.id));
+    if (options.json === true) return this.output.success(asJson(answer));
+    const already = (found.archivedAt !== undefined) === archive;
+    this.output.success(
+      `${already ? (archive ? 'already archived' : 'not archived') : archive ? 'archived' : 'unarchived'}: ${renderProject(answer)}`,
+    );
   }
 
   /**

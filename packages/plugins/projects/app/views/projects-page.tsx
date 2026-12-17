@@ -30,6 +30,7 @@ import { type ProjectsClient, reasonOf } from '../lib/client.ts';
 import { suggestedRows } from '../lib/suggestions-model.ts';
 import { type FerretRow, readFerrets } from '../lib/ferrets.ts';
 import { projectPath } from '../lib/paths.ts';
+import { tombstoneOf } from '../features/archive/archive-api.ts';
 import { alreadyRegistered, insideProjectOf, isHomeFolderRefusal, registerProject } from '../lib/projects-api.ts';
 import type { ProjectRegistrationStatus } from '../lib/registration-model.ts';
 import { projectsStoreFor } from './context.ts';
@@ -122,11 +123,13 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
     } catch (reason) {
       if (onScreen.current !== issued) return false;
       const inside = insideProjectOf(reason);
+      const bringBack = tombstoneOf(reason);
       setStatus({
         phase: 'refused',
         request,
         message: reasonOf(reason),
         ...(inside === undefined ? {} : { inside }),
+        ...(bringBack === undefined ? {} : { bringBack }),
         ...(isHomeFolderRefusal(reason) ? { home: true as const } : {}),
       });
       return false;

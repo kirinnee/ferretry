@@ -43,6 +43,8 @@ import { CreateProjectFlow } from '../features/create-project/create-project-flo
 import type { CreateDraft } from '../features/create-project/create-project-model.ts';
 import type { ProjectsClient } from '../lib/client.ts';
 import { activeProjectFerrets, type FerretRow, projectFerrets } from '../lib/ferrets.ts';
+import { archivedCount, inView, type ProjectsView } from '../features/archive/archive-model.ts';
+import { BringBackOffer } from '../features/archive/bring-back-offer.tsx';
 import { AddProjectForm } from './add-project-form.tsx';
 import { ProjectCard } from './project-card.tsx';
 import { ProjectSuggestions } from './project-suggestions.tsx';
@@ -205,6 +207,8 @@ export function ProjectsHub({
   const [draft, setDraft] = useState<ProjectRegistrationDraft>(emptyProjectRegistrationDraft);
   const [open, setOpen] = useState(initiallyOpen);
   const [source, setSource] = useState<CreateDraft['source']>('folder');
+  // The main list holds what is in use; the Archived filter holds what was set aside (Projects design, "Archived").
+  const [view, setView] = useState<ProjectsView>('active');
   // A confirmed discovery is a project that already exists but has not been through its steps: once the daemon accepts it,
   // the steps open at Repos for it (B5-19 S11). `confirmed` is the folder just sent; the registered status names the record.
   const [confirmed, setConfirmed] = useState<string | null>(null);
@@ -222,6 +226,10 @@ export function ProjectsHub({
       ? groups.map(group => ({ key: group.key, project: group.primary.project, group, here: group.primary.here }))
       : (projects ?? []).map(project => ({ key: project.id, project, group: undefined, here: true }));
   const unread = projects === null && rows.length === 0;
+  const archivedN = archivedCount(rows);
+  // The filter is gone once nothing is archived, so a reader is never left looking at an empty Archived view.
+  const showing: ProjectsView = archivedN === 0 ? 'active' : view;
+  const listed = inView(rows, showing);
   const loading = slice.status === 'idle' || slice.status === 'loading';
 
   const submit = (request: RegisterProjectRequest): void => {
@@ -308,6 +316,20 @@ export function ProjectsHub({
 
         <RegisteredNotice status={status} onDismiss={onDismiss} />
 
+        {/* A suggested folder that a deleted project had: nothing was made; the board comes back or a new project starts. */}
+        {status?.phase === 'refused' &&
+          status.bringBack !== undefined &&
+          status.request.kind === 'confirmed-discovery' && (
+            <BringBackOffer
+              deleted={status.bringBack}
+              onChoose={restore => {
+                void onRegister({ ...status.request, restore }).then(accepted => {
+                  if (accepted) setConfirmed(status.request.path);
+                });
+              }}
+            />
+          )}
+
         {slice.status === 'error' && (
           <p className="m-0 flex items-start gap-sm text-ui text-err" role="alert">
             <TriangleAlert className="mt-0.5 shrink-0" size={16} aria-hidden="true" />
@@ -324,13 +346,36 @@ export function ProjectsHub({
               id="registered-projects-heading"
             >
               <FolderOpen className="text-muted" size={16} aria-hidden="true" />
-              Registered
+              {showing === 'archived' ? 'Archived' : 'Registered'}
               {!unread && rows.length > 0 && (
                 <span className="rounded-control bg-surface-2 px-1.5 py-0.5 text-meta font-medium text-muted">
-                  {rows.length}
+                  {listed.length}
                 </span>
               )}
             </h2>
+            {archivedN > 0 && (
+              <fieldset className="m-0 flex flex-wrap items-center gap-xs border-0 p-0" data-projects-filter="">
+                <legend className="sr-only">Which projects to show</legend>
+                <button
+                  type="button"
+                  className="kt-tab"
+                  aria-pressed={showing === 'active'}
+                  data-projects-filter-active=""
+                  onClick={() => setView('active')}
+                >
+                  In use
+                </button>
+                <button
+                  type="button"
+                  className="kt-tab"
+                  aria-pressed={showing === 'archived'}
+                  data-projects-filter-archived=""
+                  onClick={() => setView('archived')}
+                >
+                  Archived ({archivedN})
+                </button>
+              </fieldset>
+            )}
             {unread ? (
               <p className="m-0 text-meta leading-base text-faint" data-registered-state="unread">
                 Ferretry has not read this registry, so it cannot say what is in it.
@@ -347,9 +392,13 @@ export function ProjectsHub({
                   />
                 )}
               </div>
+            ) : listed.length === 0 ? (
+              <p className="m-0 text-meta leading-base text-faint" data-registered-state="all-archived">
+                Every project is archived. Open the Archived filter to bring one back.
+              </p>
             ) : (
               <ul className="fy-pcards" data-project-cards="">
-                {rows.map(({ key, project, group, here }) => (
+                {listed.map(({ key, project, group, here }) => (
                   <ProjectCard
                     activeFerrets={
                       // Ferrets were read from THIS machine: a copy on another machine claims no count.
