@@ -178,6 +178,8 @@ describe('the agenda search', () => {
       { closedSince: NOW, olderOnly: true },
       { named: 'A3' },
       { topic: 'lead/A3' },
+      { caller: 'sub' },
+      { caller: 'sub', named: 'A3', closedSince: NOW },
     ]) {
       const plans = searchPlans(AskSearchQuerySchema.parse({ q: 'x', ...query }), '"x"*');
       for (const plan of [plans.page, ...(plans.named === undefined ? [] : [plans.named])]) {
@@ -263,6 +265,85 @@ describe('who may read an ask before anything is matched', () => {
     } as never;
     const answer = await searcher(undefined, rig.store(), broken).search({ q: 'narwhal', caller: 'sub' });
     expect(answer.hits).toEqual([]);
+  });
+});
+
+describe('a ferret finds its own ask however many asks it may not read rank above it', () => {
+  // The ferret itself reads its own board; nobody else's.
+  const reach = {
+    mayTouch: async (caller: string, target: string) => caller === target,
+    startedByWarden: async () => false,
+  } as never;
+  const as = (caller: string | undefined, more: Record<string, unknown> = {}) =>
+    searcher(undefined, rig.store(), reach).search({
+      q: 'zibeline',
+      ...(caller === undefined ? {} : { caller }),
+      ...more,
+    });
+  const ids = (answer: { hits: readonly { ask: { id: unknown } }[] }): string[] =>
+    answer.hits.map(hit => hit.ask.id as string);
+  const own: string[] = [];
+
+  test('is arranged: 305 machine asks and 305 asks of other ferrets (20 open each at most) that rank first, three asks of `sub` that rank last', async () => {
+    await seed(rig, 305, () => ({ title: 'zibeline zibeline zibeline' }));
+    await seed(rig, 305, n => ({
+      title: 'zibeline zibeline zibeline',
+      raisedBy: 'agent',
+      from: `crowd${Math.floor(n / 10)}`,
+    }));
+    own.push(
+      ...(await seed(rig, 3, n => ({
+        title: `other words ${n}`,
+        why: 'the zibeline of mine and many more words here to pad it',
+        raisedBy: 'agent',
+        from: 'sub',
+      }))),
+    );
+    expect(own).toHaveLength(3);
+  });
+
+  test('finds its own asks past a full window of asks it may not read, at the limit the service sends', async () => {
+    const answer = await as('sub', { limit: 300 });
+    expect(ids(answer).sort()).toEqual([...own].sort());
+    expect(answer).toMatchObject({ more: false, partial: false });
+    // The owner reads the whole agenda: the window is full and says there is more.
+    const owner = await as(undefined, { limit: 300 });
+    expect(owner.hits).toHaveLength(300);
+    expect(owner.more).toBe(true);
+  });
+
+  test('a small page walks the windows until it holds the asks the ferret reads, and says more only when there is more', async () => {
+    const two = await as('sub', { limit: 2 });
+    expect(two.hits).toHaveLength(2);
+    expect(two).toMatchObject({ more: true, partial: false });
+    expect(ids(await as('sub', { limit: 3 }))).toHaveLength(3);
+    expect((await as('sub', { limit: 3 })).more).toBe(false);
+    // A stranger reads none of them and is told exactly what an absent word is told.
+    expect(await as('stranger', { limit: 2 })).toEqual(await searcher().search({ q: 'zzzzabsent' }));
+  });
+
+  test('an ask the query names is read first and once, whichever window holds it', async () => {
+    const last = own[2] as string;
+    const answer = await as('sub', { limit: 5, named: last });
+    expect(ids(answer)[0]).toBe(last);
+    expect(ids(answer).sort()).toEqual([...own].sort());
+  });
+
+  test('keeps what the earlier windows gave when a later window is late, and says partial and more', async () => {
+    const store = rig.store();
+    let pages = 0;
+    const flaky = new Proxy(store, {
+      get: (target, key, receiver) =>
+        key === 'rows'
+          ? async (plan: { sql: string; params: readonly unknown[]; deadlineMs?: number }) => {
+              if (plan.sql.includes('OFFSET')) pages += 1;
+              if (pages > 1) throw new AskUnavailableError({ kind: 'timeout' });
+              return await target.rows(plan as never);
+            }
+          : Reflect.get(target, key, receiver),
+    }) as never;
+    const answer = await searcher(undefined, flaky, reach).search({ q: 'zibeline', caller: 'sub', limit: 2 });
+    expect(answer).toMatchObject({ hits: [], more: true, partial: true });
   });
 });
 

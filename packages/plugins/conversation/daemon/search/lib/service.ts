@@ -158,24 +158,18 @@ export class WorkSearchService {
     const topicKey = topic.kind === 'key' ? topic.key : undefined;
     // A topic nothing names (or that could not be read in time) filters everything out: no store is asked, never the unfiltered work.
     const unfiltered = topic.kind === 'any' || topic.kind === 'key';
-    const answers = !unfiltered
-      ? []
-      : await Promise.all(
-          asked.map(
-            async source =>
-              await this.candidates(this.requestOf(source, query, caller, nowMs, topicKey, deadline, false)),
-          ),
-        );
-    // What the window left out: only a query that said `all: false` is told, so the older closed matches are judged too.
-    const older =
-      !unfiltered || query.all !== false
-        ? []
-        : await Promise.all(
-            asked.map(
-              async source =>
-                await this.candidates(this.requestOf(source, query, caller, nowMs, topicKey, deadline, true)),
-            ),
-          );
+    const ask = async (olderOnly: boolean): Promise<WorkSourceAnswer[]> =>
+      await Promise.all(
+        asked.map(
+          async source =>
+            await this.candidates(this.requestOf(source, query, caller, nowMs, topicKey, deadline, olderOnly)),
+        ),
+      );
+    // What the window left out is asked ALONGSIDE the answer (the two share the one deadline): only a query that said
+    // `all: false` is told, so the older closed matches are judged too.
+    const [answers, older] = !unfiltered
+      ? [[], []]
+      : await Promise.all([ask(false), query.all === false ? ask(true) : Promise.resolve([])]);
     let keys: readonly string[] = [];
     if (listed.length > 0) {
       await this.current();

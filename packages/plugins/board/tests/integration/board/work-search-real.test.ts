@@ -444,3 +444,40 @@ describe('one deadline carries every read, and what was read before is kept', ()
     expect(answer).not.toHaveProperty('partial');
   });
 });
+
+describe('a ferret finds its own ask when hundreds it may not read rank above it (WorkSearchService, with a caller)', () => {
+  const refs: { own: string[] } = { own: [] };
+
+  test('is arranged: 305 machine asks and 305 asks of other ferrets that rank first, and two asks of `sub` that rank last', async () => {
+    await seed(rig, 305, () => ({ title: 'zibelline zibelline zibelline' }));
+    await seed(rig, 305, n => ({
+      title: 'zibelline zibelline zibelline',
+      raisedBy: 'agent',
+      from: `crowd${Math.floor(n / 10)}`,
+    }));
+    refs.own = await seed(rig, 2, n => ({
+      title: `other words ${n}`,
+      why: 'the zibelline of mine and many more words here to pad it',
+      raisedBy: 'agent',
+      from: 'sub',
+    }));
+    expect(refs.own).toHaveLength(2);
+  });
+
+  test('the ferret and its lead find both; the owner finds the first 300 and is told there is more; a stranger finds none', async () => {
+    const service = serviceOf(boardDb());
+    const find = async (ferret?: string) =>
+      await service.search(query('zibelline', { limit: 50 }), ferret === undefined ? {} : { ferret });
+    expect((await find('sub')).hits.map(hit => hit.id).sort()).toEqual([...refs.own].sort());
+    expect((await find('lead')).hits.map(hit => hit.id).sort()).toEqual([...refs.own].sort());
+    const sub = await find('sub');
+    expect(sub).toMatchObject({ total: 2 });
+    expect(sub.more).toBeUndefined();
+    const owner = await find();
+    expect(owner.total).toBe(300);
+    expect(owner.more).toBe(true);
+    const stranger = await find('other');
+    expect(stranger).toMatchObject({ hits: [], total: 0 });
+    expect(stranger.more).toBeUndefined();
+  });
+});

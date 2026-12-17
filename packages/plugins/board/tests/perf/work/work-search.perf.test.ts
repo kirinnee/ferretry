@@ -75,12 +75,14 @@ beforeAll(async () => {
   const api = asks.service().view('plugin-a');
   for (let n = 1; n <= AGENDAS; n += 1) {
     const pick = (offset: number): string => WORDS[(n * 7 + offset * 13) % WORDS.length] as string;
-    await api.raise(
+    // One in four stands on a ferret's board (sixty ferrets, a few dozen asks each), so a ferret's search has asks to judge.
+    const ferret = n % 4 === 0 ? `f${Math.floor(n / 4) % 60}` : undefined;
+    await (ferret === undefined ? api : asks.service().view(ferret)).raise(
       {
         kind: 'yesno',
         title: `Agenda ${pick(0)} ${pick(1)} number${n}`,
         why: `why ${pick(2)} ${pick(3)} ${pick(4)} and some more words to make it a real body`.repeat(5),
-        raisedBy: 'daemon',
+        ...(ferret === undefined ? { raisedBy: 'daemon' } : { raisedBy: 'agent', from: ferret }),
         tabs: [
           { name: 'Plan', body: `the plan ${pick(5)} ${pick(6)} `.repeat(40) },
           { name: 'Notes', body: `notes ${pick(7)} `.repeat(40) },
@@ -93,6 +95,10 @@ beforeAll(async () => {
     store: asks.store(),
     clock: { now: () => '2030-01-01T00:00:00.000Z' },
     redaction: vaultLikeRedaction(['sk-live-0123456789abcdef']),
+    reach: {
+      mayTouch: async (caller: string, target: string) => caller === target,
+      startedByWarden: async () => false,
+    },
   });
   const taskSearch = new TaskSearch(board.db);
   const redaction = new FakeRedaction();
@@ -138,10 +144,17 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
       ask('F1000'),
       ask('notes', { kind: 'ask', all: false }),
     ];
+    // A ferret asking: only the asks on its own board read, so most candidates of a common word are judged and left out.
+    const asFerret = [
+      { query: ask('numb'), ferret: 'f4' },
+      { query: ask('word12 word33'), ferret: 'f8' },
+    ];
+    const mix = [...queries.map(query => ({ query, ferret: undefined as string | undefined })), ...asFerret];
     const samples: number[] = [];
     for (let n = 0; n < WARMUP + CALLS; n += 1) {
       const started = performance.now();
-      await service.search(queries[n % queries.length] as never);
+      const probe = mix[n % mix.length] as (typeof mix)[number];
+      await service.search(probe.query as never, probe.ferret === undefined ? {} : { ferret: probe.ferret });
       if (n >= WARMUP) samples.push(performance.now() - started);
     }
     const p99 = p99Of(samples);

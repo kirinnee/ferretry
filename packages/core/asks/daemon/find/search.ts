@@ -17,6 +17,11 @@ import { type FoundDb, maskRow } from './reader.ts';
 
 /** How long one search may take, from its first read to its last, before it answers what it has and says so. */
 const ASK_SEARCH_BUDGET_MS = 400;
+/** An ask stands on a ferret's board when it was raised by a ferret or is about one (the two boards `#cover` judges). */
+const ON_A_BOARD =
+  "EXISTS (SELECT 1 FROM asks WHERE asks.id = asks_fts.rowid AND (from_ferret IS NOT NULL OR (about_kind = 'ferret' AND about_ref IS NOT NULL)))";
+/** The candidates one window takes at least when a FERRET asks: most of the agenda is not its own, so a small page would walk many windows. */
+const FERRET_WINDOW = 100;
 /** The candidates one read takes at first: a read that comes back too large is halved until it fits the worker's page. */
 const READ_AT_FIRST = 50;
 
@@ -37,29 +42,39 @@ const LATE: AskSearchAnswer = { hits: [], more: true, partial: true };
 /** A candidate as read: the list columns, when it closed, and the INDEXED text it was found by. */
 type Candidate = FoundDb & { readonly closed_at: string | null; readonly fbody: string; readonly ftabs: string };
 
-/** The statements of a search: the best matches by rank (a window), and the one ask a query names by id. Every one names `asks_fts`'s `MATCH`. */
+/**
+ * The statements of a search: one WINDOW of the matches in rank order (`size` rows from `offset`), and the one ask a query names
+ * by id. The order is total (rank, then the newest id), so the windows of one search are disjoint and read the matches in turn.
+ * Every statement names `asks_fts`'s `MATCH`.
+ */
 // read-scoped: none — builds SQL text from the query's words; it reads no row and shows no text
-export function searchPlans(query: AskSearchParsed, match: string): { page: Plan; named?: Plan } {
+export function searchPlans(
+  query: AskSearchParsed,
+  match: string,
+  window: { readonly offset: number; readonly size: number } = { offset: 0, size: query.limit + 1 },
+): { page: Plan; named?: Plan } {
   const where = ['asks_fts MATCH ?'];
   const params: unknown[] = [match];
   if (query.state === 'open') where.push('open = 1');
   else if (query.state === 'closed') where.push('open = 0');
+  // An ask on no ferret's board is read by no ferret: it is left out in SQL, so the machine's own asks never fill a ferret's window.
+  if (query.caller !== undefined) where.push(ON_A_BOARD);
   const topicNumber = query.topic === undefined ? undefined : Number(query.topic.slice(query.topic.indexOf('/') + 2));
   if (topicNumber !== undefined) {
     where.push('rowid = ?');
     params.push(topicNumber);
   }
   const fixed = [...params];
-  const window: string[] = [];
+  const closed: string[] = [];
   if (query.closedSince !== undefined) {
-    window.push(query.olderOnly ? '(open = 0 AND updated < ?)' : '(open = 1 OR updated >= ?)');
+    closed.push(query.olderOnly ? '(open = 0 AND updated < ?)' : '(open = 1 OR updated >= ?)');
     params.push(query.closedSince);
   }
   const from = (conditions: readonly string[]): string => `FROM asks_fts WHERE ${conditions.join(' AND ')}`;
   return {
     page: {
-      sql: `SELECT rowid AS id ${from([...where, ...window])} ORDER BY bm25(asks_fts, 20, 10, 3, 2, 0, 0), rowid DESC LIMIT ?`,
-      params: [...params, query.limit + 1],
+      sql: `SELECT rowid AS id ${from([...where, ...closed])} ORDER BY bm25(asks_fts, 20, 10, 3, 2, 0, 0), rowid DESC LIMIT ? OFFSET ?`,
+      params: [...params, window.size, window.offset],
     },
     ...(query.named === undefined
       ? {}
@@ -90,7 +105,9 @@ const isTooLarge = (error: unknown): boolean =>
  * - **Who may read it comes first.** The index finds asks whose STORED text holds the words; before anything is matched, counted or
  *   shown, each candidate is read through the caller's visibility and projection (the rule of the per-ferret board reads): a FERRET
  *   caller finds only asks on a board it may read, a Warden notice it may know of reads as the three fixed sentences and nothing else,
- *   and every other Warden ask is not there. The owner and a device (no `caller`) read every ask whole.
+ *   and every other Warden ask is not there. The owner and a device (no `caller`) read every ask whole. This is judged BEFORE the
+ *   page is cut: asks on no ferret's board are left out in SQL, and the windows of the rest are read and judged in turn until the
+ *   page is full or the matches end, so asks a ferret may not read never crowd out the ones it may.
  * - Each candidate's text is then masked by the vault inside one read-scoped redaction, and kept only while its MASKED text still
  *   holds every word, so a search is no way to ask a secret one character at a time (the rule of every read of this store).
  * - Bounded: a candidate window, and ONE deadline every read shares. A read that is late or finds the worker busy keeps what the
@@ -106,21 +123,55 @@ export class AskSearch {
     const match = ftsMatch(terms);
     if (match === undefined) return NONE;
     const deadline = options.deadline ?? deadlineIn(this.deps.budgetMs ?? ASK_SEARCH_BUDGET_MS);
-    const plans = searchPlans(query, match);
-    const [page, named] = await Promise.all([
+    const size = query.caller === undefined ? query.limit + 1 : Math.max(query.limit + 1, FERRET_WINDOW);
+    const plans = searchPlans(query, match, { offset: 0, size });
+    const [first, named] = await Promise.all([
       this.#ids(plans.page, deadline),
       plans.named === undefined ? Promise.resolve({ ids: [], late: false }) : this.#ids(plans.named, deadline),
     ]);
-    const more = page.ids.length > query.limit;
-    const ids = [...new Set([...named.ids, ...page.ids.slice(0, query.limit)])];
-    if (ids.length === 0) return page.late || named.late ? LATE : { hits: [], more, partial: false };
-    const read = await this.#read(ids, deadline);
+    if (first.ids.length === 0 && named.ids.length === 0) return first.late || named.late ? LATE : NONE;
+    // Who may read an ask is judged BEFORE the page is cut: a window is read, judged, and the next one read, until the page
+    // holds `limit` asks the caller may read (and one more, to know there is more) or the matches are all read. A ferret whose
+    // own ask ranks below hundreds it may not read still finds it.
+    const cache = new Map<string, Promise<boolean>>();
+    const judged = new Set<number>();
+    const kept: AskSearchHit[] = [];
+    let late = first.late || named.late;
+    let window = first;
+    let pending = named.ids;
+    let offset = 0;
+    for (;;) {
+      const fresh = [...new Set([...pending, ...window.ids])].filter(id => !judged.has(id));
+      for (const id of fresh) judged.add(id);
+      if (fresh.length > 0) {
+        const read = await this.#read(fresh, deadline);
+        late ||= read.late;
+        kept.push(...(await this.#judged(fresh, read.rows, query, terms, cache)));
+      }
+      if (window.late || late || window.ids.length < size || kept.length > query.limit) break;
+      pending = [];
+      offset += size;
+      window = await this.#ids(searchPlans(query, match, { offset, size }).page, deadline);
+      late ||= window.late;
+    }
+    // The matches were read to their end only when the last window came back short (a window that was late did not).
+    const exhausted = !window.late && window.ids.length < size;
+    return { hits: kept.slice(0, query.limit), more: kept.length > query.limit || !exhausted, partial: late };
+  }
+
+  /** The candidates, in the order of `ids`, that the caller may read and whose MASKED text still holds every word. */
+  async #judged(
+    ids: readonly number[],
+    rows: ReadonlyMap<number, Candidate>,
+    query: AskSearchParsed,
+    terms: readonly string[],
+    cache: Map<string, Promise<boolean>>,
+  ): Promise<AskSearchHit[]> {
     const now = this.deps.clock.now();
-    const hits = await this.#masked(async scope => {
-      const cache = new Map<string, Promise<boolean>>();
+    return await this.#masked(async scope => {
       const kept: AskSearchHit[] = [];
       for (const id of ids) {
-        const row = read.rows.get(id);
+        const row = rows.get(id);
         if (row === undefined) continue;
         if (query.topic !== undefined && !onBoard(row, query.topic.slice(0, query.topic.indexOf('/')))) continue;
         const cover = await this.#cover(query.caller, row, cache);
@@ -137,7 +188,6 @@ export class AskSearch {
       }
       return kept;
     });
-    return { hits, more: more && hits.length > 0, partial: page.late || named.late || read.late };
   }
 
   /** The ids a statement names, in its order; a statement that is late or finds the worker busy names none and says so. */

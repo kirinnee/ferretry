@@ -72,7 +72,14 @@ describe('the agenda search at 2,000 agendas', () => {
   });
 
   test('plans every statement through the full-text index, never a scan of the asks', async () => {
-    for (const query of [{}, { state: 'open' }, { closedSince: 'x' }, { named: 'A5' }, { topic: 'lead/A5' }]) {
+    for (const query of [
+      {},
+      { state: 'open' },
+      { closedSince: 'x' },
+      { named: 'A5' },
+      { topic: 'lead/A5' },
+      { caller: 'sub' },
+    ]) {
       const plans = searchPlans(AskSearchQuerySchema.parse({ q: 'word1', ...query }), '"word1"*');
       for (const plan of [plans.page, ...(plans.named === undefined ? [] : [plans.named])]) {
         const answered = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${plan.sql}`, plan.params);
