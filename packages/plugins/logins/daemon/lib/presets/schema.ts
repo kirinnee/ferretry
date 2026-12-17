@@ -29,6 +29,7 @@ import { z } from 'zod';
 import { CodexProviderSchema } from '../shared/environment.ts';
 import { EnvNameSchema } from '../shared/config.ts';
 import { type HarnessKind, HarnessKindSchema, isKind, supportedKinds } from '../shared/harness.ts';
+import { copilotPresetIssues } from '../shared/copilot-half.ts';
 
 const Text = z.string().min(1).max(600);
 
@@ -147,6 +148,12 @@ const PresetHalfSchema = z.strictObject({
   unavailable: Text.optional(),
 });
 
+/**
+ * GitHub Copilot's half of a preset: the provider's type, address and model as plain values and its key as the SAME secret the
+ * provider's other halves spend (a provider has one key). Copilot has no Codex provider, so that field is refused.
+ */
+const PresetCopilotHalfSchema = PresetHalfSchema.omit({ codexProvider: true });
+
 /** The CLIs a preset can have a half for, Claude Code first. */
 const HARNESSES = supportedKinds();
 
@@ -182,6 +189,8 @@ export const ProviderPresetFileSchema = z
     claude: PresetHalfSchema.optional(),
     /** What a login made from it gives Codex. */
     codex: PresetHalfSchema.optional(),
+    /** What a login made from it gives GitHub Copilot on the owner's own provider (docs/provider-presets.md). */
+    copilot: PresetCopilotHalfSchema.optional(),
     /** The cloud credential references a login made from it takes, and the one it suggests. */
     cloudCredential: z
       .strictObject({ kinds: z.array(CloudCredentialKindSchema).min(1), suggested: z.string().min(1) })
@@ -240,6 +249,22 @@ export const ProviderPresetFileSchema = z
         ['test', 'keyVariable'],
         test.keyVariable,
       );
+    }
+    if (preset.copilot !== undefined) {
+      const env = preset.copilot.env;
+      for (const message of copilotPresetIssues(env)) push(message, ['copilot', 'env'], env);
+      const spent = new Set(
+        Object.values(halves).flatMap(half => Object.values(half?.env ?? {}).flatMap(item => item.secretName ?? [])),
+      );
+      for (const [name, variable] of Object.entries(env)) {
+        if (variable.secretName !== undefined && !spent.has(variable.secretName)) {
+          push(
+            `${name} in "copilot:" is the secret ${variable.secretName}, which no other half of this preset spends: a provider has one key`,
+            ['copilot', 'env', name],
+            variable.secretName,
+          );
+        }
+      }
     }
     // One secret per NAME: a name two halves share is the same key, so they must agree it is a secret.
     const kinds = new Map<string, 'plain' | 'secret'>();
@@ -300,6 +325,8 @@ export interface ProviderPreset {
   readonly verified: string;
   readonly unverified: readonly string[];
   readonly halves: Readonly<Partial<Record<HarnessKind, PresetHalf>>>;
+  /** What GitHub Copilot is given on the owner's own provider: a tool of the provider's one key, not a CLI half. */
+  readonly copilot?: PresetHalf;
   readonly harness: HarnessKind;
   readonly env: Readonly<Record<string, PresetVariable>>;
   readonly codexProvider?: z.infer<typeof CodexProviderSchema>;
@@ -347,6 +374,7 @@ export function presetFromFile(id: string, file: ProviderPresetFile, origin: Pro
     verified: file.verified,
     unverified: file.unverified,
     halves,
+    ...(file.copilot === undefined ? {} : { copilot: file.copilot }),
     harness,
     env,
     ...(codexProvider === undefined ? {} : { codexProvider }),

@@ -110,7 +110,12 @@ describe('the published document keeps old daemons reading what they always read
     const expected = Object.fromEntries(
       Object.entries(catalogs).flatMap(([id, catalog]) => {
         if (catalog.claude === undefined && catalog.codex === undefined) return [];
-        const file = modelCatalogFileValue(catalog);
+        // …and the newer halves (`copilot` on the z.ai catalog) taken out: they travel whole in `catalogsV2`, never here.
+        const file = Object.fromEntries(
+          Object.entries(modelCatalogFileValue(catalog)).filter(
+            ([key]) => !(NEW_HALF_KEYS as readonly string[]).includes(key),
+          ),
+        ) as ReturnType<typeof modelCatalogFileValue>;
         const strip = (half: typeof file.claude) =>
           half === undefined ? {} : { models: half.models.map(({ price: _price, ...model }) => model) };
         return [
@@ -151,6 +156,7 @@ describe('the published document keeps old daemons reading what they always read
       'mistral',
       'mixed',
       'xai',
+      'zai',
     ]);
   });
 });

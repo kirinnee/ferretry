@@ -35,7 +35,7 @@ describe('presetView', () => {
     ]);
     should(actual.offered).deepEqual({ available: true });
     should(actual.quota.source).equal('zai-coding-plan');
-    should(actual.unverified.length).equal(1);
+    should(actual.unverified.length).equal(2);
   });
 
   it('should carry what a cloud preset takes, and say why a hidden one is not offered', () => {

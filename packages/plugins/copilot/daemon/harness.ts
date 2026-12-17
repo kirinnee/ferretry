@@ -13,7 +13,8 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { ok, seconds } from '@ferretry/std';
 import { COPILOT_SESSION_ID, type HarnessConfig, HarnessConfigSchema } from '../contract/index.ts';
-import { isolatedCommand, isolatedEnvironment, COPILOT_HOME_ENV } from './lib/environment.ts';
+import { isolatedCommand, isolatedEnvironment, isProviderVariable, COPILOT_HOME_ENV } from './lib/environment.ts';
+import { COPILOT_MODEL_ID } from '@ferretry/plugin-logins/contract';
 import { COPILOT_FACTS, copilotHomes } from './lib/home.ts';
 import { COPILOT_EFFORTS } from './lib/models.ts';
 import { COPILOT_PROGRAM, COPILOT_VERSION } from './lib/release.ts';
@@ -82,10 +83,12 @@ export function copilotHarness(
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     if (spec.harness !== 'copilot') throw new LaunchRefusal('This launch is not for GitHub Copilot');
     if (spec.credential !== undefined)
-      throw new LaunchRefusal('GitHub Copilot refuses subscription sign-ins; use a GitHub token login');
+      throw new LaunchRefusal(
+        'GitHub Copilot refuses subscription sign-ins; use a GitHub token or your own provider key',
+      );
     if (spec.effort !== undefined && !(COPILOT_EFFORTS as readonly string[]).includes(spec.effort))
       throw new LaunchRefusal('GitHub Copilot takes the effort levels low, medium, high, xhigh or max');
-    if (spec.model !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u.test(spec.model))
+    if (spec.model !== undefined && !COPILOT_MODEL_ID.test(spec.model))
       throw new LaunchRefusal('Choose a GitHub Copilot model by its plain id');
     const installed = await probe();
     if (installed === undefined) throw new LaunchRefusal(COPILOT_MISSING);
@@ -98,8 +101,8 @@ export function copilotHarness(
     const args = [
       resume === undefined ? `--session-id=${session}` : `--resume=${session}`,
       '--no-auto-update',
-      // GitHub's documented child-env filter: shell tools and MCP servers must not inherit the login token.
-      '--secret-env-vars=COPILOT_GITHUB_TOKEN',
+      // GitHub's documented child-env filter: shell tools and MCP servers must not inherit the login token or a provider key.
+      '--secret-env-vars=COPILOT_GITHUB_TOKEN,COPILOT_PROVIDER_API_KEY',
       '--no-ask-user',
       ...(config().permissionMode === 'skip' ? ['--yolo'] : []),
       ...(spec.model === undefined ? [] : ['--model', spec.model]),
@@ -107,7 +110,7 @@ export function copilotHarness(
     ];
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: isolatedCommand(spec.home, installed.binary, args),
+      command: isolatedCommand(spec.home, installed.binary, args, env.names),
       cwd: spec.folder,
       env,
       harness: 'copilot',
@@ -131,6 +134,8 @@ export function copilotHarness(
     // Prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
     stagesRelaunch: true,
     subscriptionRefusal: COPILOT_SUBSCRIPTION_REFUSAL,
+    // Copilot's provider variables are the LOGIN's alone: no launch part, plugin or shell may add, redirect or outrank one.
+    loginOwnedEnv: isProviderVariable,
     accepts: ['api-key'],
     runtime: {
       get binary() {

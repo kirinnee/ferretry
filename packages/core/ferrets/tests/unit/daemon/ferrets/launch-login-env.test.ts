@@ -485,3 +485,50 @@ describe('a ferret launch carries the environment Ferretry sets for its login’
     expect(asks).toBe(0);
   });
 });
+
+describe('a harness that names the variables only its login may set', () => {
+  /** Copilot's rule in miniature: every provider variable, and the model, belong to the login alone. */
+  const PROVIDER_ONLY = (name: string): boolean => name.startsWith('COPILOT_PROVIDER') || name === 'COPILOT_MODEL';
+  const owning = (f: ReturnType<typeof fixture>) => {
+    Object.assign(f.harness, { loginOwnedEnv: PROVIDER_ONLY });
+  };
+  const start = (f: ReturnType<typeof fixture>) =>
+    f.service.start({ folder: '/work', harness: 'claude-code', login: 'own', by: 'owner' }, PERSON_ORIGIN);
+
+  test('an env or shell part cannot add a provider variable, nor override the login’s own value', async () => {
+    const f = fixture({
+      loginEnv: env({ COPILOT_MODEL: 'glm-5.4', COPILOT_PROVIDER_API_KEY: '${secret:ZAI_API_KEY}', KEEP: 'login' }),
+      parts: [
+        { kind: 'env', env: { COPILOT_MODEL: 'part-model', COPILOT_PROVIDER_BEARER_TOKEN: 'part-bearer', OTHER: '1' } },
+        {
+          kind: 'shell',
+          name: 'devshell',
+          env: { COPILOT_PROVIDER_API_KEY: 'shell-key', COPILOT_PROVIDER_TYPE: 'azure' },
+        },
+      ],
+    });
+    owning(f);
+    expect((await start(f)).ok).toBe(true);
+    expect(f.asked[0]).toMatchObject({ COPILOT_MODEL: 'glm-5.4', COPILOT_PROVIDER_API_KEY: '${secret:ZAI_API_KEY}' });
+    expect(f.asked[0]).not.toHaveProperty('COPILOT_PROVIDER_BEARER_TOKEN');
+    expect(f.asked[0]).not.toHaveProperty('COPILOT_PROVIDER_TYPE');
+    // Everything else of the login and the parts still arrives.
+    expect(f.asked[0]).toMatchObject({ KEEP: 'login', OTHER: '1' });
+  });
+
+  test('a pane-env part cannot add one either, and a login with none gives the child none', async () => {
+    const f = fixture({
+      loginEnv: env({ KEEP: 'login' }),
+      parts: [{ kind: 'pane-env', plugin: 'x', env: { COPILOT_MODEL: 'pane-model' } }],
+    });
+    owning(f);
+    expect((await start(f)).ok).toBe(true);
+    expect(f.asked[0]).not.toHaveProperty('COPILOT_MODEL');
+  });
+
+  test('a harness that names none leaves a part’s variables alone', async () => {
+    const f = fixture({ parts: [{ kind: 'env', env: { COPILOT_MODEL: 'part-model' } }] });
+    expect((await start(f)).ok).toBe(true);
+    expect(f.asked[0]?.COPILOT_MODEL).toBe('part-model');
+  });
+});

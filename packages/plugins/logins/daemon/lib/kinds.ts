@@ -30,6 +30,7 @@ import {
   variableOwner,
 } from './shared/halves.ts';
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
+import { COPILOT_TOOL, isCopilotName } from './shared/copilot-half.ts';
 import {
   ANTHROPIC_SUBSCRIPTION_SENTENCE,
   ferretryHarnessKeys,
@@ -123,13 +124,14 @@ const HARNESSES: Readonly<Record<KindKey, readonly HarnessKey[]>> = {
     ...SPENDER_TOOLS,
     ...KEY_TOOLS.map(item => item.tool),
   ],
-  proxy: [harnessKey('claude'), harnessKey('codex'), 'opencode', ...FERRETRY_KEYS],
+  proxy: [harnessKey('claude'), harnessKey('codex'), 'opencode', ...FERRETRY_KEYS, COPILOT_TOOL],
   endpoint: [
     harnessKey('claude'),
     harnessKey('codex'),
     'opencode',
     ...FERRETRY_KEYS,
     ...KEY_TOOLS.map(item => item.tool),
+    COPILOT_TOOL,
   ],
 };
 
@@ -333,6 +335,15 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
         throw new Error('OpenCode accepts API-key and endpoint logins only');
       if (kind === undefined || !spendableBy({ ...file, harness: kind }, harness))
         throw new Error(`Login ${login} cannot be spent by ${harness}`);
+      // GitHub Copilot on the owner's own provider is handed its `copilot:` half alone: the provider variables, the key as a
+      // reference, and nothing of the other halves. A login without that half falls through to the GitHub token route below.
+      if (harness === COPILOT_TOOL && file.copilot !== undefined) {
+        const own: Record<string, string> = {};
+        for (const [name, value] of Object.entries(file.copilot.env)) {
+          if (isCopilotName(name) && !looksLikeRawSecret(name, value)) own[name] = value;
+        }
+        return own;
+      }
       // A tool of a shared provider key (dsh) is handed that one variable and nothing else of the login.
       // (The check above proved the login carries it, so the variable is there.)
       const keyTool = keyToolOf(harness);
