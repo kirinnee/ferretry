@@ -6,7 +6,7 @@ import {
   PERSON_ORIGIN,
   type SitrepLine,
 } from '@ferretry/core-ferrets/contract';
-import { ProjectIdSchema } from '@ferretry/plugin-projects/contract';
+import { ProjectIdSchema, type ProjectId } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
 import {
@@ -352,6 +352,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     gates: { written: async id => await gateItems?.written(id) },
     moving: needs.moving,
     moved: needs.moved,
+    // An archived project's board is read-only (Projects, "Archived"): the project record says so.
+    archived: async projectId => {
+      const found = await needs.projects()?.find(projectId as unknown as ProjectId);
+      return found?.archivedAt === undefined ? undefined : found.name;
+    },
   });
   board = service;
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.

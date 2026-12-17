@@ -134,6 +134,16 @@ const HEADING = /^ {0,3}##[ \t]+(.+?)[ \t]*$/;
 const ANY_HEADING = /^ {0,3}#{1,2}(?:[ \t]|$)/;
 const CLOSING_HASHES = /[ \t]+#+$/;
 
+/**
+ * One line of a section: whether it sat inside a code fence, and whether it IS a fence's own opening or closing line (a
+ * delimiter is fenced too). The list and the words readers skip delimiters; `sectionText` keeps them.
+ */
+interface SpecLine {
+  readonly text: string;
+  readonly fenced: boolean;
+  readonly delimiter: boolean;
+}
+
 interface Fence {
   readonly char: string;
   readonly length: number;
@@ -170,28 +180,25 @@ const stripComments = (line: string, inComment: boolean): { readonly text: strin
   return { text, inComment: open };
 };
 
-/** What a spec holds under one `## Section`: whether any words are there, and the lines outside comments, in order. */
-interface SectionRead {
-  readonly filled: boolean;
-  readonly lines: readonly string[];
-}
-
 /**
- * The `## Sections` of a spec: name (lower-cased) -> whether it has any words under it, and its lines. A line counts as
- * words when it is not blank, not a comment and not a fence delimiter: an empty code block is not filling, and a code
- * block that holds text is. A fence closes only on its own character at its own length or longer, and an unclosed one
- * runs to the end, so a heading shown inside a code block is never read as a heading.
+ * The `## Sections` of a spec: name (lower-cased) -> the lines under it. A line counts as words when it is not blank,
+ * not a comment and not a fence delimiter: an empty code block is not filling, and a code block that holds text is. A
+ * fence closes only on its own character at its own length or longer, and an unclosed one runs to the end, so a heading
+ * shown inside a code block is never read as a heading. A section named twice is one section (its lines in order).
  */
-const scanSections = (markdown: string): ReadonlyMap<string, SectionRead> => {
-  const sections = new Map<string, { filled: boolean; lines: string[] }>();
-  let current: { filled: boolean; lines: string[] } | null = null;
+const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly SpecLine[]> => {
+  const sections = new Map<string, SpecLine[]>();
+  let current: string | null = null;
   let fence: Fence | null = null;
   let inComment = false;
+  const put = (text: string, fenced: boolean, delimiter: boolean): void => {
+    if (current !== null) sections.get(current)?.push({ text, fenced, delimiter });
+  };
   for (const raw of markdown.split(/\r?\n/)) {
     if (fence !== null) {
-      if (current !== null) current.lines.push(raw);
-      if (closesFence(raw, fence)) fence = null;
-      else if (current !== null && raw.trim() !== '') current.filled = true;
+      const closes = closesFence(raw, fence);
+      if (closes) fence = null;
+      put(raw, true, closes);
       continue;
     }
     const stripped = stripComments(raw, inComment);
@@ -201,26 +208,43 @@ const scanSections = (markdown: string): ReadonlyMap<string, SectionRead> => {
     // A backtick fence's info string may not hold a backtick; otherwise it is not a fence.
     if (opener?.[1] !== undefined && !(opener[1].startsWith('`') && (opener[2] ?? '').includes('`'))) {
       fence = { char: opener[1].slice(0, 1), length: opener[1].length };
-      current?.lines.push(line);
+      put(line, true, true);
       continue;
     }
     const heading = HEADING.exec(line);
     if (heading?.[1] !== undefined) {
-      const name = heading[1].replace(CLOSING_HASHES, '').trim().toLowerCase();
-      current = sections.get(name) ?? { filled: false, lines: [] };
-      sections.set(name, current);
+      current = heading[1].replace(CLOSING_HASHES, '').trim().toLowerCase();
+      if (!sections.has(current)) sections.set(current, []);
       continue;
     }
     if (ANY_HEADING.test(line)) {
       current = null;
       continue;
     }
-    if (current !== null) {
-      current.lines.push(line);
-      if (line.trim() !== '') current.filled = true;
-    }
+    put(line, false, false);
   }
   return sections;
+};
+
+const readSectionLines = (markdown: string): ReadonlyMap<string, readonly string[]> =>
+  new Map(
+    [...readSectionEntries(markdown)].map(([name, lines]) => [
+      name,
+      lines.filter(line => !line.delimiter).map(line => line.text),
+    ]),
+  );
+
+const readSections = (markdown: string): ReadonlyMap<string, boolean> =>
+  new Map([...readSectionLines(markdown)].map(([name, lines]) => [name, lines.some(line => line.trim() !== '')]));
+
+/**
+ * The words under one `## Section` of a spec (comments removed, code-block text kept, blank edges trimmed), or `undefined`
+ * when the heading is not there. The ONE reader of a spec's sections: the validator above and the round runner (which reads
+ * `Done when` and `Built check`) both go through it, so neither can disagree with the other about what a heading is.
+ */
+export const specSection = (markdown: string, name: string): string | undefined => {
+  const lines = readSectionLines(markdown).get(name.toLowerCase());
+  return lines === undefined ? undefined : lines.join('\n').trim();
 };
 
 /**
@@ -229,8 +253,13 @@ const scanSections = (markdown: string): ReadonlyMap<string, SectionRead> => {
  * such section. A fence's delimiter lines stay in the text, so a criterion shown in a code block is not the bare phrase.
  */
 export const sectionText = (markdown: string, name: string): string | undefined => {
-  const found = scanSections(markdown).get(name.toLowerCase());
-  return found === undefined ? undefined : found.lines.join('\n').trim();
+  const lines = readSectionEntries(markdown).get(name.toLowerCase());
+  return lines === undefined
+    ? undefined
+    : lines
+        .map(line => line.text)
+        .join('\n')
+        .trim();
 };
 
 /**
@@ -243,6 +272,64 @@ export const validateSpec = (
   markdown: string,
   options: SpecOptions = {},
 ): readonly string[] => {
-  const have = scanSections(markdown);
-  return requiredSections(kind, depth, options).filter(name => have.get(name.toLowerCase())?.filled !== true);
+  const have = readSections(markdown);
+  return requiredSections(kind, depth, options).filter(name => have.get(name.toLowerCase()) !== true);
+};
+
+/** One list item of a spec section: its words, and whether it is a top-level item (a detail is an indented one). */
+export interface SpecListItem {
+  readonly text: string;
+  readonly top: boolean;
+}
+
+/**
+ * A section read as a list: its items, the INDENTED lines that continue an item (`details`: kept, never skipped, so a caller can
+ * refuse one that hides a goal or a command), and every non-blank line outside a code fence that is neither an item nor a detail.
+ */
+export interface SpecList {
+  readonly items: readonly SpecListItem[];
+  readonly details: readonly string[];
+  readonly prose: readonly string[];
+}
+
+const LIST_ITEM = /^([ \t]*)([-*+]|[0-9]{1,9}[.)])(?:[ \t]+(.*?))?[ \t]*$/;
+const LEADING_SPACE = /^[ \t]*/;
+const TAB_WIDTH = 4;
+
+/** The column a line's words start in (a tab runs to the next multiple of four). */
+const indentOf = (line: string): number =>
+  [...(LEADING_SPACE.exec(line)?.[0] ?? '')].reduce(
+    (column, char) => (char === '\t' ? column + TAB_WIDTH - (column % TAB_WIDTH) : column + 1),
+    0,
+  );
+
+/**
+ * One section of a spec read as a LIST, the one list reader every consumer of a spec's items goes through (the round
+ * runner's `Done when` goals and `Built check` commands both do), or `undefined` when the heading is not there. An item
+ * starts with `-`, `*`, `+` or `1.`/`1)`. The TOP level is the smallest indent among the section's items, so a list
+ * indented as a whole still has its items at the top; a deeper item is a detail of the item above it, as is an indented
+ * line that continues one (returned in `details`). A non-blank line that is neither is prose, returned in `prose` so the caller can refuse it
+ * rather than lose it. Text inside a code fence is example, never an item and never prose.
+ */
+export const specSectionList = (markdown: string, name: string): SpecList | undefined => {
+  const lines = readSectionEntries(markdown).get(name.toLowerCase());
+  if (lines === undefined) return undefined;
+  const words = lines.filter(line => !line.fenced && line.text.trim() !== '').map(line => line.text);
+  const top = Math.min(...words.flatMap(line => (LIST_ITEM.test(line) ? [indentOf(line)] : [])));
+  const items: SpecListItem[] = [];
+  const details: string[] = [];
+  const prose: string[] = [];
+  let inItem = false;
+  for (const line of words) {
+    const item = LIST_ITEM.exec(line);
+    if (item !== null) {
+      inItem = true;
+      items.push({ text: item[3] ?? '', top: indentOf(line) === top });
+    } else if (inItem && indentOf(line) > top) details.push(line.trim());
+    else {
+      inItem = false;
+      prose.push(line.trim());
+    }
+  }
+  return { items, details, prose };
 };

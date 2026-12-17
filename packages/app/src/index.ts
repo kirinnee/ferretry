@@ -197,6 +197,7 @@ export {
   type AppHookProvider,
   type AppHookProviders,
   useAppHook,
+  useCompiledPlugins,
   usePluginOffered,
 } from './shell/app-hooks.ts';
 /** @public This device's theme, read on any screen, daemon-less ones included (§5.2: a device setting; shell contract S9). */

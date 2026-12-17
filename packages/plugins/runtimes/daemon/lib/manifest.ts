@@ -68,6 +68,8 @@ const AccountModeSchema = z.enum(['interactive', 'auto']);
 const CATALOG_MODEL_SHAPE = {
   tier: z.enum(['best', 'balanced', 'fast']).optional(),
   context: z.number().int().positive().optional(),
+  /** `context` is the owner's own number: it beats a harness's report. */
+  contextOwn: z.literal(true).optional(),
   reasoning: z.boolean().optional(),
   efforts: z.array(NonEmptyString).readonly().optional(),
   defaultEffort: NonEmptyString.optional(),

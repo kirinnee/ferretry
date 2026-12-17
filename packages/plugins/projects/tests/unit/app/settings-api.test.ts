@@ -233,3 +233,22 @@ describe('the settings file through the config routes', () => {
     expect(await saveProjectSettings(held, ID, settings => settings)).toBe('held');
   });
 });
+
+describe('the repo order in the settings text', () => {
+  const TEXT = '# mine\nrepos:\n  order:\n    - o/zinc\n    - "o/argon"  # then this\ndefaults:\n  runtime: x\n';
+
+  test('reads the list under a key, and refuses a list item with nothing to belong to or an empty one', () => {
+    expect(parseSettingsText(TEXT).settings).toEqual({
+      repos: { order: ['o/zinc', 'o/argon'] },
+      defaults: { runtime: 'x' },
+    });
+    for (const odd of ['repos:\n  - o/a\n', '- o/a\n', 'repos:\n  order:\n    -\n'])
+      expect(() => parseSettingsText(odd)).toThrow(SETTINGS_FILE_NOT_UNDERSTOOD);
+  });
+
+  test('a save of another section keeps every line of the list and its notes', () => {
+    const settings = parseSettingsText(TEXT).settings;
+    const text = renderSettingsText({ ...settings, defaults: { runtime: 'y' } }, TEXT);
+    expect(text).toBe(TEXT.replace('runtime: x', 'runtime: "y"'));
+  });
+});

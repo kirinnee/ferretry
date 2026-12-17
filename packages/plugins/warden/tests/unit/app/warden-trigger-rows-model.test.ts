@@ -752,7 +752,7 @@ describe('filters and paging', () => {
     expect(options[0]).toEqual({ key: 'all', label: 'All results · 3' });
     expect(options.find(option => option.key === 'moved')?.label).toBe('Moved login · 1');
     expect(options.find(option => option.key === 'held')?.label).toBe('Held · 0');
-    expect(options).toHaveLength(15);
+    expect(options).toHaveLength(16);
   });
 
   it('should page by TRIGGERS_PAGE and report how many are hidden', () => {

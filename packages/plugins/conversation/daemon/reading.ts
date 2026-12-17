@@ -3,7 +3,13 @@ import type { ConversationStageSource, FerretId, FerretsApi, HarnessKey } from '
 import { ApiError, type KernelPorts, type RouteHandler } from '@ferretry/kernel/contract';
 import type { ToolHandler } from '@ferretry/kernel/manifest';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
-import type { ConversationApi, ConversationRefusal, RenderBody, RenderMeta } from '../contract/index.ts';
+import {
+  type ConversationApi,
+  type ConversationRefusal,
+  pendingToolUseIn,
+  type RenderBody,
+  type RenderMeta,
+} from '../contract/index.ts';
 import { buildAttachments } from './attachments/index.ts';
 import { AttachmentError } from './attachments/lib/index.ts';
 import { buildLinks, keepInSyncFrom } from './links/index.ts';
@@ -37,6 +43,14 @@ const HARNESS_PENDING =
   'Not in 5.0 yet: keeping your Claude Code and Codex conversations as ferrets. It waits on Ferrets starting a ferret from a conversation a harness holds.';
 
 const KEEP_PENDING = HARNESS_PENDING;
+
+/**
+ * How many of the newest transcript RECORDS the pending tool call is looked for in. The count is of raw records (reasoning,
+ * usage and the rest are dropped after it), so the window is wider than it reads; the contract answers only when it holds the
+ * start of the assistant message that made the call (`pendingToolUseIn`), and a message that reaches further back than this
+ * is simply refused.
+ */
+const PENDING_TOOL_TAIL = 200;
 
 /** How long after start the conversation index starts reading: after the daemon is answering, before anyone asks. */
 const INDEX_WARM_DELAY_MS = 2_000;
@@ -96,6 +110,7 @@ type ReadingApi = Pick<
   | 'transcript'
   | 'transcriptEvents'
   | 'transcriptStamp'
+  | 'pendingToolUse'
   | 'transcriptLog'
   | 'logPage'
   | 'logSearch'
@@ -320,6 +335,15 @@ export function buildReading(deps: {
         return await reader.reads.transcriptEvents(ferret, options?.limit);
       }),
     transcriptStamp: async ferret => await reader.stamp(ferret).catch(() => undefined),
+    // The one shell call a ferret waits on, from the masked tail of its own transcript; any failure is "none" (Warden refuses).
+    pendingToolUse: async ferret => {
+      try {
+        await knownFerret(ferret);
+        return pendingToolUseIn((await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL)).events);
+      } catch {
+        return undefined;
+      }
+    },
     // Today's `operatorReads.logs`: every event kind, rendered and masked as the log is.
     transcriptLog: async (ferret, options) =>
       await guarded(async () => {

@@ -16,6 +16,7 @@ import { boardReader } from './board.ts';
 import {
   ConfigWardenConfigStore,
   FileWardenArtifacts,
+  episodeFingerprint,
   ScratchWardenWorkFolders,
   kernelSecretSender,
   StateListedNotices,
@@ -48,6 +49,7 @@ import { ferretsWardenSpawner } from './spawner.ts';
 import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts';
 import { agendaDialogNotices } from './dialogs.ts';
 import { ownerFacingDialog, watchableDialogs } from './login-ended-dialog.ts';
+import { ferretCommandPrompt } from './command-prompt.ts';
 import { dialogRulesInEffect, ferretClearPane } from './dialog-clear.ts';
 import { dialogLearnService, dialogRulesView } from './dialog-learn.ts';
 import { builtInDialogRules, type DialogRuleProvision } from './dialog-rules-source.ts';
@@ -71,6 +73,8 @@ import {
   parseAutoMoveMemory,
   waitingFerrets,
   WardenAutoMoveService,
+  COMMAND_PROMPT_REF,
+  WardenCommandPrompts,
   WardenDialogClear,
   WardenDialogWatch,
   type WardenAgentInventory,
@@ -313,6 +317,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     () => host.usage(),
     async () => (await ferrets.paneLimits?.()) ?? [],
     () => kernel.clock.now() as string,
+    async () => parseStoredWardenConfig(await configStore.read()).config.staleAfterMs,
   );
   const moveLedger = new StateAutoMoveLedger(kernel.state);
   /** The ferrets the mover remembers waiting for a limit to reset: read again once Ferrets stops showing the limit. */
@@ -368,6 +373,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     failed: async (sessionId, detail, quiet) => await autoMoveFailures.note(sessionId, detail, quiet),
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
+    movedByItself: async sessionId => await agenda.withdrawMoveProposals(sessionId),
     facts: async () => await facts.facts(),
     // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
     // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to move.
@@ -425,10 +431,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
     },
     ledger: moveLedger,
-    propose: async (proposal, because) => {
+    propose: async (proposal, because, reading) => {
       try {
         const ferret = await ferrets.get(proposal.sessionId as FerretId).catch(() => undefined);
-        await agenda.proposeMove(proposal, proposalWords(proposal, ferret?.name ?? proposal.sessionId, because));
+        await agenda.proposeMove(
+          proposal,
+          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading),
+        );
         return 'raised';
       } catch (error) {
         return { refused: error instanceof Error ? error.message : String(error) };
@@ -442,7 +451,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         context:
           notice.trigger === 'login_ended'
             ? 'A ferret whose login ended waits until that login is signed in again, or until you approve moving it to another login.'
-            : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden never moves it to another login by itself.',
+            : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden moves it by itself only between two logins you marked "Allow automatic moves".',
         howToResolve: 'Nothing to answer. Move the ferret yourself if you want it on another login now.',
       });
     },
@@ -570,11 +579,29 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
     record: (type, data) => kernel.log.info(type, data),
   });
+  const commandPrompts = new WardenCommandPrompts({
+    ...ferretCommandPrompt(ferrets, conversation),
+    ...ferretClearPane(ferrets),
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+    nowMs,
+    fingerprint: episodeFingerprint(kernel.state),
+    memory: new StateMachineMembers(kernel.state, COMMAND_PROMPT_REF),
+    acted: (sessionId, action, outcome, detail) => {
+      acted(sessionId, action, outcome);
+      void service
+        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: 'auto', detail })
+        .catch(error =>
+          kernel.log.info('fleet.warden_command_prompt_unlisted', { reason: String(error).slice(0, 200) }),
+        );
+    },
+    record: (type, data) => kernel.log.info(type, data),
+  });
   const dialogWatch = new WardenDialogWatch({
     dialogs: async () => await watchableDialogs(ferrets, fleetNow),
     memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),
     notices: agendaDialogNotices(agenda),
     clear: dialogClear,
+    prompts: commandPrompts,
     record: (type, data) => kernel.log.info(type, data),
   });
 

@@ -1,14 +1,11 @@
 /**
- * THE BOARD SERVICE: every read and write of the project boards (`board-design.md` §2), over injected
- * ports and nothing else.
+ * THE BOARD SERVICE: every read and write of the project boards (`board-design.md` §2), over injected ports only.
  *
- * A write is one task's read-decide-write inside that task's serial section ({@link BoardStore.write}).
- * Dependency writes are also serialized board-wide, because a cycle can be closed by two writes to two
- * different tasks at once and only one of them may see the graph without the other's edge.
+ * A write is one task's read-decide-write inside that task's serial section ({@link BoardStore.write}). Dependency
+ * writes are also serialized board-wide, because a cycle can be closed by two writes to two different tasks at once.
  *
- * What happens AFTER a write commits — the session's focus, the reopen delivery, the `board.changed`
- * event — can no longer undo it, so a failure there is reported to {@link BoardDiagnostics} and the
- * caller still gets the task it changed.
+ * What happens AFTER a write commits (the session's focus, the reopen delivery, `board.changed`) can no longer undo it,
+ * so a failure there goes to {@link BoardDiagnostics} and the caller still gets the task it changed.
  */
 import {
   ADMIN_TOKEN_ACTOR_WORDS,
@@ -121,6 +118,7 @@ import {
   workingIndex,
   writeStamp,
 } from './working-index.ts';
+import { type ArchivedBoards, refuseArchived } from './archived.ts';
 import { BoardOutbox } from './board-outbox.ts';
 import { BoardReads, type Snapshot } from './board-reads.ts';
 import { holderOnly, subFerretDoing, subFerretMay } from './sub-ferret-rules.ts';
@@ -188,6 +186,8 @@ export interface BoardServiceDependencies {
   ) => Promise<{ readonly allow: true } | { readonly allow: false; readonly reason: string }>;
   /** Told once a lane change landed (`board.card-moved`). Total in spirit: never fails the write. */
   readonly moved?: (input: Omit<TaskMoveInput, 'by'>) => void;
+  /** Which boards are archived, so read-only (`archived.ts`). */
+  readonly archived?: ArchivedBoards;
 }
 
 /** One lane change, as `card.moving` is asked about it: the task, the lanes and who moves it. */
@@ -293,10 +293,7 @@ export class BoardService {
     return await this.outbox.drain();
   }
 
-  /**
-   * THE one write of a task: the store's read-decide-write, with `card.moving` asked of any lane change inside it (a
-   * no refuses the write in words, nothing stored) and `board.card-moved` told once it landed.
-   */
+  /** THE one write of a task: the store's read-decide-write; `card.moving` is asked of a lane change inside it (a no stores nothing), `board.card-moved` told once it landed. */
   async write<T>(
     id: TaskId,
     decide: (current: Task | undefined, reserved: readonly TaskId[]) => Promise<BoardWrite<T>>,
@@ -552,7 +549,14 @@ export class BoardService {
     const laneSets = await this.laneSetsOf(snapshot.cards.map(task => task.projectId));
     const index = new BoardIndex(snapshot.cards, this.requireMachine());
     const unreadable = snapshot.quarantined.map(task => task.id);
-    const answer = mergeGateOf(pr, { index, laneSets, unreadable });
+    const repoOrders = new Map(
+      await Promise.all(
+        [...new Set(snapshot.cards.filter(task => task.links.prs.length > 1).map(task => task.projectId))].map(
+          async project => [project, await this.ports.lanes.repoOrder(project)] as const,
+        ),
+      ),
+    );
+    const answer = mergeGateOf(pr, { index, laneSets, unreadable, repoOrders });
     if (answer === null) throw new BoardError('invalid', `not a GitHub pull request URL: ${pr}`);
     return answer;
   }
@@ -595,6 +599,7 @@ export class BoardService {
       throw new BoardError('invalid', 'a task needs a ferret to own it: name its assignee, who owns it too');
     }
     const projectId = request.projectId ?? (await this.projectOf(caller));
+    await refuseArchived(this.ports.archived, projectId);
     const laneSet = await this.requireLaneSet(projectId);
     const index = await workingIndex(this.ports.store, this.requireMachine(), undefined, namedByCreate(request));
     const parent = request.parent === null ? undefined : requireLocalTask(index, request.parent, 'parent');
@@ -847,6 +852,7 @@ export class BoardService {
         id,
         async current => {
           const task = this.requireCard(current, id);
+          await refuseArchived(this.ports.archived, task.projectId);
           if (expect !== undefined && (task.laneId !== expect.laneId || gateEntry(task) !== expect.entry)) {
             throw new BoardError('invalid', `${formatTaskRef(task)} has moved on from the gate the answer was about`);
           }
@@ -1126,7 +1132,8 @@ export class BoardService {
    * Runs an adoption's task write inside a hold on the sessions it rests on: the task's owner ferret, its assignee and the
    * adopter, named from the task as it is read now. The write re-judges them against the task as it is stored then
    * (`orphanedOwner`), so a task that changed hands in the gap is refused rather than adopted. The order is the one
-   * `returnToLead` keeps: the sessions settle outside, the write inside. With no hold (no port, nothing to hold) it runs bare and `orphanedOwner` refuses.
+   * `returnToLead` keeps: the sessions settle outside, the write inside. With no hold (no port, nothing to hold) it
+   * runs bare and `orphanedOwner` refuses.
    */
   private async holdingAdopters<T>(
     id: TaskId,

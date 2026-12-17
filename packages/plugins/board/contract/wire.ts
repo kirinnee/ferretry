@@ -891,6 +891,10 @@ export const BoardMergeWaitSchema = z.strictObject({
 });
 export type BoardMergeWait = z.infer<typeof BoardMergeWaitSchema>;
 
+/** One card of a PR's merge unit whose PR must wait for another repo's PR of the same card: `first` merges first (the project's repo order). */
+export const BoardRepoWaitSchema = z.strictObject({ card: CardRefSchema, pr: PrUrlSchema, first: PrUrlSchema });
+export type BoardRepoWait = z.infer<typeof BoardRepoWaitSchema>;
+
 /**
  * `GET /v1/board/merge-gate?pr=<url>` (docs/board.md § Clashing claims queue the later task): whether a PR may merge as
  * far as the board's queue goes, decided from ONE read of the board. The PR may merge when `waits` and `unreadable`
@@ -902,6 +906,8 @@ export const BoardMergeGateResponseSchema = z.strictObject({
   unit: z.array(CardRefSchema),
   /** Each wait of a unit task on a task outside the unit that is not done yet. */
   waits: z.array(BoardMergeWaitSchema),
+  /** Each earlier repo's PR of the same card that is still open: this PR merges after it (the project's repo order). */
+  repoWaits: z.array(BoardRepoWaitSchema).default([]),
   /** Tasks this daemon could not read: any of them might link the PR, so the gate cannot call it free. */
   unreadable: z.array(CardIdSchema),
 });
@@ -1227,6 +1233,8 @@ export const BoardProjectSchema = z.strictObject({
   /** The registered folder; `null` for the Unfiled board. */
   path: z.string().min(1).nullable(),
   laneSet: LaneSetSchema.nullable(),
+  /** The order a card's pull requests merge in across the project's repos (`owner/name`, first merges first); absent for the Unfiled board. */
+  repoOrder: z.array(z.string().min(1).max(200)).optional(),
 });
 export type BoardProject = z.infer<typeof BoardProjectSchema>;
 

@@ -58,7 +58,8 @@ Every spec starts with its intent: what it is for, why, and what done looks like
 
 ## Writing
 
-Write in Durian Markdown, following the owner's writing guide (a config file he owns). Add no style of your own. Until it exists: titles of 2 to 6 words, the answer first, one idea per line, plain words.
+- Every ask, agenda text and topic page you write follows the owner's writing prompt: it is given when you start, and \`fy writing\` prints the current one: read it again when Ferretry tells you it changed, before your next write.
+- Write it in Durian Markdown. Add no style of your own; the ask's kind sets the sections, the writing prompt sets how they read.
 `);
   });
 

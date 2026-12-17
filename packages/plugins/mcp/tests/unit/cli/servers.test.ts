@@ -46,7 +46,13 @@ const INVENTORY: McpInventory = {
       id: 'id-linear-p',
       name: 'linear',
       runtimes: [{ runtime: 'claude-work', approval: 'approved' }],
-      connection: { component: 'linear..abc', state: 'signed-in', renewable: true, secrets: [] } as never,
+      connection: {
+        component: 'linear..abc',
+        state: 'signed-in',
+        renewable: true,
+        origin: { kind: 'repo', name: 'app' },
+        secrets: [],
+      } as never,
     }),
     server({
       id: 'id-search',

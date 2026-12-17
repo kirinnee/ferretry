@@ -361,6 +361,19 @@ the same `fleet.configured` audit line. A tenth capability would be a Gate chang
   the client cannot be started (no `fy` beside the daemon, as in a source run) the daemon is left running and the answer (409 `daemon_restart_unavailable`)
   says how to restart by hand. With Updates off the route is not there and the screen says the same.
 
+**The screen: Settings › General › Plugins** (`packages/core/kernel/app/plugins/`). One row per plugin this machine has: its title, one plain
+line on what it is for, and a switch. A core piece shows "Always on" and no switch. Each row says who needs it ("Needed by: …", from
+`buildPluginGraph` over the app's compiled manifests); what the machine runs now is its inventory (`GET /v1/plugins`), joined to the titles the app was
+built with. A manifest carries no summary, so the purpose lines are a table by id (`app/plugins/lib/purposes.ts`).
+
+- A press sends `POST /v1/plugins/switch`. A 409 (`plugin_needed_by` / `plugin_needs_off`) becomes one confirm step, "Turn off Voice and Speaker?", with the
+  machine's own sentence; yes re-sends with `withDependents` / `withNeeds`. `pending` is said as "Waiting for the owner to confirm", with what changes.
+  A passkey, when the machine asks for one, is raised by the shell around the call, as on every other settings screen.
+- **A switch changes nothing until a restart**, so a written switch shows a banner, "Restart to apply", naming what starts and stops, and **Restart now**
+  (`POST /v1/daemon/restart`). It is never silent: Restarting…, then the page asks what the machine runs until it is the new set, then Applied. A refused
+  restart shows the machine's own sentence (it says how to restart by hand); with Updates off the page says "Restart it on the machine: fy daemon restart".
+  The state of the banner lives outside the screen, per machine, so the app redrawing its views mid-restart does not lose it.
+
 ---
 
 ## 5. The UI half

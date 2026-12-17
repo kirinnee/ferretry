@@ -281,7 +281,7 @@ function Hub({ projects, open }: { readonly projects: readonly (typeof project)[
   return (
     <div style={{ height: '100dvh' }} data-scene-ready="">
       <ProjectsHub
-        slice={{ projects, status: 'ready', error: null }}
+        slice={{ projects, status: 'ready', error: null, readAt: null }}
         suggestions={suggestedRows({ suggestions: DISCOVERY, dismissed: [], folded: [], scanning: false })}
         suggestionsError={null}
         status={status}

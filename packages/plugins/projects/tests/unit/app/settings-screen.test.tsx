@@ -116,7 +116,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
     expect(
       [...c.querySelectorAll('[data-settings-section]')].map(node => node.getAttribute('data-settings-section')),
-    ).toEqual(['name', 'repos', 'github', 'defaults', 'merging', 'remove']);
+    ).toEqual(['name', 'repos', 'github', 'defaults', 'merging', 'archive', 'remove']);
     await settleUntil(() => c.querySelector('[data-defaults-runtime] button') !== null, 'the defaults read', interact);
 
     // Nothing to save yet: both Saves wait.
@@ -550,5 +550,143 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await settleUntil(() => c.querySelector('[data-save-error="github"]') !== null, 'the refusal', interact);
     expect(c.querySelector('[data-save-error="github"]')?.textContent).toContain('Linking needs the passkey.');
     await mounted.unmount();
+  });
+});
+
+describe('ProjectSettings: archive (P3)', () => {
+  const ARCHIVE = 'POST /v1/projects/:id/archive';
+  const UNARCHIVE = 'POST /v1/projects/:id/unarchive';
+  const TIDY_LIST = 'GET /v1/tidy/worktrees/:project';
+  const TIDY_CLEAN = 'POST /v1/tidy/worktrees/:project/clean-merged';
+  const IDENTITY = { recordId: 'rec-1', branchRef: 'refs/heads/merged', checkout: '1:2', head: 'a'.repeat(40) };
+  const STAMP = '2026-12-17T10:00:00.000Z';
+
+  /** A daemon whose archive routes keep the project's `archivedAt`, as the real registry does. */
+  const archiving = (extra: Record<string, unknown> = {}, calls: Call[] = []) => {
+    const holder: { current: typeof PROJECT } = { current: PROJECT };
+    const set = (archivedAt: string | undefined) => {
+      const { archivedAt: _before, ...rest } = holder.current;
+      holder.current = (archivedAt === undefined ? rest : { ...rest, archivedAt }) as typeof PROJECT;
+      return holder.current;
+    };
+    const made = daemon(
+      {
+        [LIST]: () => [holder.current],
+        [ARCHIVE]: () => set(STAMP),
+        [UNARCHIVE]: () => set(undefined),
+        ...extra,
+      },
+      calls,
+    );
+    return { ...made, holder };
+  };
+
+  it('Archive asks first, says nothing is deleted, then archives once and shows the way back', async () => {
+    const calls: Call[] = [];
+    const { client } = archiving({}, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-settings-archive="active"]') !== null, 'the section', interact);
+    expect(c.querySelector('[data-settings-archive]')?.textContent).toContain('Nothing is deleted');
+    expect(sent(calls, ARCHIVE)).toHaveLength(0);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => c.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(c.querySelector('[data-archive-cleanup]')).toBeNull();
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    expect(sent(calls, ARCHIVE)).toHaveLength(1);
+    expect(sent(calls, ARCHIVE)[0]?.params).toEqual({ id: PROJECT.id });
+    expect(sent(calls, TIDY_CLEAN)).toHaveLength(0);
+    await press(must(c.querySelector('[data-unarchive]'), 'unarchive'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="active"]') !== null, 'back', interact);
+    expect(sent(calls, UNARCHIVE)).toHaveLength(1);
+    await mounted.unmount();
+  });
+
+  it('offers to clean worktrees whose pull requests merged, and sends exactly those rows to Tidy first', async () => {
+    const calls: Call[] = [];
+    const { client } = archiving(
+      {
+        [TIDY_LIST]: {
+          rows: [
+            { worktree: { path: '/w/merged' }, verdict: { removable: true, reviewedIdentity: IDENTITY } },
+            { worktree: { path: '/w/open' }, verdict: { removable: false } },
+            { worktree: { path: '/w/odd' }, verdict: { removable: true } },
+          ],
+        },
+        [TIDY_CLEAN]: { removed: [{}], skipped: [] },
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-cleanup]') !== null, 'the offer', interact);
+    expect(c.querySelector('[data-archive-cleanup]')?.textContent).toContain('1 worktree has a merged pull request');
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    expect(sent(calls, TIDY_CLEAN)[0]?.body).toEqual({ worktrees: [{ path: '/w/merged', identity: IDENTITY }] });
+    expect(calls.findIndex(call => call.route === TIDY_CLEAN)).toBeLessThan(
+      calls.findIndex(call => call.route === ARCHIVE),
+    );
+    await mounted.unmount();
+  });
+
+  it('leaves the worktrees alone when the box is unticked, and "Not now" closes the ask', async () => {
+    const calls: Call[] = [];
+    const { client } = archiving(
+      {
+        [TIDY_LIST]: {
+          rows: [{ worktree: { path: '/w/merged' }, verdict: { removable: true, reviewedIdentity: IDENTITY } }],
+        },
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-clean]') !== null, 'the offer', interact);
+    await press(must(c.querySelector('[data-archive-cancel]'), 'not now'));
+    expect(c.querySelector('[data-archive-panel]')).toBeNull();
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-clean]') !== null, 'the offer', interact);
+    await press(must(c.querySelector('[data-archive-clean]'), 'the box'));
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    expect(sent(calls, TIDY_CLEAN)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('a refused archive stays on the screen with the daemon’s sentence, and so does a refused unarchive', async () => {
+    const { client } = archiving({ [ARCHIVE]: refusal(403, 'Archiving needs the passkey.') });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => c.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-archive-error]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-archive-error]')?.textContent).toContain('Archiving needs the passkey.');
+    await mounted.unmount();
+
+    const archived = { ...PROJECT, archivedAt: STAMP };
+    const second = archiving({ [LIST]: () => [archived], [UNARCHIVE]: refusal(403, 'Unarchiving needs the passkey.') });
+    const again = await mount(screen(second.client));
+    const d = again.container;
+    await settleUntil(() => d.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    await press(must(d.querySelector('[data-unarchive]'), 'unarchive'));
+    await settleUntil(() => d.querySelector('[data-archive-error]') !== null, 'the refusal', interact);
+    expect(d.querySelector('[data-archive-error]')?.textContent).toContain('Unarchiving needs the passkey.');
+    await again.unmount();
   });
 });

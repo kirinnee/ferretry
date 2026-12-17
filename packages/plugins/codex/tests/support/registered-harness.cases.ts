@@ -208,7 +208,9 @@ export function registeredHarnessCases(): void {
       for (const [index, command] of box.commands.map(item => item.command).entries()) {
         expect(command).toContain(index === 1 ? 'approval_policy="never"' : 'approval_policy="on-request"');
         expect(command).toContain(index === 1 ? 'sandbox_mode="danger-full-access"' : 'sandbox_mode="workspace-write"');
-        expect(command).toContain('projects={"/work/project"={trust_level="trusted"}}');
+        expect(command).toContain(
+          'projects={"/work/project"={trust_level="trusted"},"/work"={trust_level="untrusted"}}',
+        );
         expect(command).toContain('--no-alt-screen');
         // File storage is forced on every launch: a sign-in kept in a keyring is one no link in this home could carry.
         const store = command.indexOf('cli_auth_credentials_store="file"');

@@ -84,12 +84,20 @@ export async function rig(
     /** The keyword spotter of a playing reply. */
     spotter?: StreamParts['spotter'];
     decode?: () => Promise<void>;
+    /** What the ferret's mailbox answers (default: accepted); every attempt is recorded in `sentIds` first. */
+    send?: (message: string, sendId: string) => Promise<{ ok: true } | { ok: false; code: string }>;
+    mayChat?: () => boolean;
   } = {},
 ) {
   const clock = fixedClock();
   const frames: Uint8Array[] = [];
   const closes: { code: number; reason: string }[] = [];
   const sent: string[] = [];
+  /** The send id of each message in `sent`, and a switch that makes the next sends fail. */
+  const sendIds: string[] = [];
+  const control = { refuseSend: false, chatGranted: true };
+  /** The send id of every attempt, in order (a refused one included). */
+  const sentIds: string[] = [];
   const logs: Logged[] = [];
   let counter = 0;
   const registry = new StreamRegistry();
@@ -128,11 +136,17 @@ export async function rig(
     downstream,
     streamId: 'spk123',
     nonce: () => `${(counter++).toString(16).padStart(16, '0')}`.replace(/^0{16}$/u, '0000000000000001'),
-    send: async (_ferretId, message) => {
-      sent.push(message);
-      return { ok: true };
+    send: async (_ferretId, message, sendId) => {
+      sentIds.push(sendId);
+      if (control.refuseSend) return { ok: false, code: 'send_failed' };
+      const answer = (await options.send?.(message, sendId)) ?? { ok: true as const };
+      if (answer.ok) {
+        sent.push(message);
+        sendIds.push(sendId);
+      }
+      return answer;
     },
-    mayChat: () => true,
+    mayChat: () => control.chatGranted && (options.mayChat?.() ?? true),
     resolveFerret: async reference => reference,
     recordSent: () => undefined,
     claimFerret: ferret => registry.claimFerret(ferret),
@@ -145,6 +159,9 @@ export async function rig(
   return {
     clock,
     sent,
+    sendIds,
+    control,
+    sentIds,
     logs,
     closes,
     stream,

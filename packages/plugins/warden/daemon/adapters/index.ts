@@ -1,5 +1,6 @@
 export * from './artifacts.ts';
 export * from './concurrent.ts';
+export * from './episode-key.ts';
 export * from './config-store.ts';
 export * from './jev-checks.ts';
 export * from './kernel-secret-sender.ts';

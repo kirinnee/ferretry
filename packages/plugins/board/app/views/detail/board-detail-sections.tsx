@@ -17,6 +17,8 @@ import {
   isWebLink,
   linkLabel,
   prLine,
+  prSetLine,
+  prsInMergeOrder,
   testSteps,
 } from '../../lib/board-detail.ts';
 import type { RunningOnMachine } from '../../lib/board-model.ts';
@@ -310,15 +312,26 @@ const Anchor = ({ value }: { readonly value: string }) =>
 export function LinksSection({
   task,
   runningOn,
+  repoOrder = [],
 }: {
   readonly task: TaskView;
   readonly runningOn: readonly RunningOnMachine[];
+  /** The project's repo order (`owner/name`, first merges first), so a many-repo card lists its PRs the way they merge. */
+  readonly repoOrder?: readonly string[];
 }) {
-  const { prs, branch, docs } = task.links;
+  const { branch, docs } = task.links;
+  const prs = prsInMergeOrder(task.links.prs, repoOrder);
+  const setLine = prSetLine(prs);
   const empty = prs.length === 0 && branch === null && docs.length === 0 && task.shippedIn === null;
   if (empty) return <p className="fy-board-detail__quiet">No PR, branch or doc linked yet.</p>;
   return (
     <ul className="fy-board-detail__list" data-kind="links">
+      {setLine === null ? null : (
+        <li data-kind="pr-set">
+          <strong>{setLine}</strong>
+          <span className="fy-board-detail__quiet"> · merge top to bottom</span>
+        </li>
+      )}
       {prs.map(pr => {
         const line = prLine(pr);
         return (

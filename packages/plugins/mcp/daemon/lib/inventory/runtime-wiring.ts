@@ -54,5 +54,6 @@ export async function componentsOf(
     name,
     runtimes: carried.filter(([, set]) => item.everywhere === true || set.has(name)).map(([runtime]) => runtime),
     ...(item.auth === undefined ? {} : { auth: item.auth }),
+    ...(item.everywhere === true ? { everywhere: true as const } : {}),
   }));
 }

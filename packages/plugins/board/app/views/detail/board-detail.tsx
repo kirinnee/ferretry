@@ -53,6 +53,9 @@ import {
   TermsTable,
 } from './board-detail-sections.tsx';
 
+/** No project order known yet: the repos of a many-repo card are told apart by name. */
+const NO_ORDER: readonly string[] = [];
+
 /**
  * The task's own texts as the task wrote them, each `null` when empty. They are the SOURCE the Work renderer draws and the
  * brief is compared by: the glossary reaches the renderer as Durian host inlines (`termedProse`), never as a change to these.
@@ -206,6 +209,9 @@ function DetailBody({
   const [notice, setNotice] = useState<string | null>(null);
 
   const category = laneCategoryOf(laneSet, task.laneId);
+  const repoOrder =
+    store.projectsState(machine.connection.daemonId).projects?.find(project => project.id === task.projectId)
+      ?.repoOrder ?? NO_ORDER;
   const recipient = task.assignee ?? task.owner;
   const here = siblings.find(boardTask => boardTask.task.id === task.id);
   const children: readonly ChildLine[] = useMemo(
@@ -348,7 +354,7 @@ function DetailBody({
 
       {hasLinks(task) ? (
         <DetailSection id="links" title="Links">
-          <LinksSection runningOn={here?.runningOn ?? []} task={task} />
+          <LinksSection repoOrder={repoOrder} runningOn={here?.runningOn ?? []} task={task} />
         </DetailSection>
       ) : null}
 

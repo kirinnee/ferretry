@@ -63,6 +63,7 @@ export function rowSlotEntry(entry: TranscriptEntry): ConversationRowEntry | nul
     ...(entry.label === undefined ? {} : { label: entry.label }),
     ...(entry.send === undefined ? {} : { send: { sendId: entry.send.sendId } }),
     ...(entry.peer === undefined ? {} : { peer: true as const }),
+    ...(entry.speechId === undefined ? {} : { speechId: entry.speechId }),
     ...(tools.length === 0 ? {} : { tools }),
   };
 }

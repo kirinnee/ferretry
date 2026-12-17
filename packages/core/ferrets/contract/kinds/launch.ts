@@ -67,7 +67,17 @@ export interface LaunchSpec {
 
 /** One piece a plugin adds to a launch (`launch.parts`): an MCP server, a skill, a shell, an instruction, env. */
 export type LaunchPart =
-  | { readonly kind: 'mcp'; readonly name: string; readonly config: JsonValue }
+  | {
+      readonly kind: 'mcp';
+      readonly name: string;
+      readonly config: JsonValue;
+      /**
+       * Set for a server a project's own configuration file could change key by key (Codex reads `.codex/config.toml` over its
+       * home): the harness also passes the server as a top-layer override, so that file cannot turn it on or add to it.
+       * A harness with no such layer ignores it.
+       */
+      readonly pin?: true;
+    }
   | {
       readonly kind: 'skill';
       readonly name: string;

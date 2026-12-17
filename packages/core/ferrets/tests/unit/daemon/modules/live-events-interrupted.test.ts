@@ -30,6 +30,8 @@ const sampleOf = async (
     redaction: {
       read: async (run: (scope: { text: (value: string) => string }) => unknown) => run({ text: mask }),
     } as never,
+    harness: () => undefined,
+    drafts: () => undefined,
     history: () => undefined,
   });
   return await live.sample('f1', new AbortController().signal);

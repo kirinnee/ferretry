@@ -20,6 +20,8 @@ export const LOOPS_PLUGIN = 'loops';
  * - `{ kind: 'warden' }` on `send` and `resubmitStuck` is accepted only from the Warden's own plugin. Any other
  *   consumer naming it is refused `forbidden` BEFORE the core is called, so nothing is typed, recorded or read, and a
  *   plugin can never have its words ledgered as the daemon's.
+ * - `pendingToolUse` (the command of the shell call a ferret waits on) is the Warden's alone; any other consumer's view
+ *   has no such member.
  * - `cancelSend`, `enterSend` and `composer` are the Warden's alone. They type into, or cancel typing in, a ferret's
  *   pane on the person's behalf, and the route's `terminal.use` gate is a gate on a ROUTE CALL that a port consumer
  *   does not carry; no other consumer needs them, so no other consumer gets them. Their shapes do not change.
@@ -31,9 +33,13 @@ export function conversationFor(consumer: string, core: ConversationApi): Conver
   const agenda = consumer === AGENDA_PLUGIN;
   const loops = consumer === LOOPS_PLUGIN;
   const resubmit = core.resubmitStuck?.bind(core);
+  // A tool call's input is the Warden's alone: any other consumer's view has no `pendingToolUse` at all.
+  const { pendingToolUse: _pending, ...shared } = core;
+  const pending = core.pendingToolUse?.bind(core);
   const refused = (what: string) => err({ code: 'forbidden', message: `only Ferretry's Warden may ${what}` });
   return {
-    ...core,
+    ...shared,
+    ...(warden && pending !== undefined ? { pendingToolUse: pending } : {}),
     send: (ferret, caller, request) =>
       caller.kind === 'warden' && !warden
         ? Promise.resolve(refused('speak as the Warden'))

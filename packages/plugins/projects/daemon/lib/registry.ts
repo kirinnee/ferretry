@@ -11,6 +11,7 @@ import {
   REPO_CLASH_CODE,
   MAX_CONTAINED_PROJECTS,
   MAX_PROJECT_REPOS,
+  MAX_TOMBSTONES,
   ProjectCloneUrlSchema,
   ProjectPathMustBeAbsoluteMessage,
   ProjectCloneUrlUnsupportedMessage,
@@ -19,12 +20,30 @@ import {
   type ProjectRef,
   type ProjectRegistration,
   type ProjectRepo,
+  type ProjectTombstone,
+  type TombstoneRef,
   ProjectPathSchema,
   type ProjectRefusal,
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
 import type { ReportProgress } from '../features/jobs/index.ts';
+import { parseGitRemote } from '../features/repos/remote.ts';
 import type { ProjectFolders, RegistryClock, RegistryStore } from './ports.ts';
+
+/** A repository address as one comparable key (`host/owner/name`, lower case), or the trimmed text when it is not one git names. */
+const addressKey = (address: string): string => {
+  const parsed = parseGitRemote(address);
+  return (parsed === null ? address.trim() : `${parsed.host}/${parsed.repo}`).toLowerCase();
+};
+
+/** What is left of a deleted project: its id, name, folder and repository addresses, and when it went. */
+const tombstoneOf = (project: ProjectInfo, deletedAt: ProjectTombstone['deletedAt']): ProjectTombstone => ({
+  id: project.id,
+  name: project.name,
+  folder: project.path,
+  repos: (project.repos ?? []).flatMap(repo => (repo.remote === undefined ? [] : [repo.remote])),
+  deletedAt,
+});
 
 /** A registration that did not become a record: the sentence is the daemon's own and goes back as a 422. */
 class RegistrationRefused extends Error {
@@ -193,9 +212,18 @@ export class ProjectRegistry {
         refused = insideRefusal(root, holder);
         return current;
       }
+      // A deleted project's board comes back by its id: the id, and the name it had, are reused and its tombstone is spent.
+      const restored =
+        request.restore === undefined || request.restore === 'fresh'
+          ? undefined
+          : (current.tombstones ?? []).find(tombstone => tombstone.id === request.restore);
+      if (request.restore !== undefined && request.restore !== 'fresh' && restored === undefined) {
+        refused = failure(NO_TOMBSTONE_MESSAGE);
+        return current;
+      }
       const record: ProjectInfo = {
-        id: this.deps.newId() as ProjectId,
-        name: request.name ?? basename(root),
+        id: restored?.id ?? (this.deps.newId() as ProjectId),
+        name: request.name ?? restored?.name ?? basename(root),
         path: root,
         source: request.kind,
         createdAt: this.deps.clock.now(),
@@ -203,7 +231,9 @@ export class ProjectRegistry {
       };
       created = record;
       answer = record;
-      return { ...current, projects: [...current.projects, record] };
+      const { tombstones: before, ...rest } = current;
+      const tombstones = (before ?? []).filter(tombstone => tombstone.id !== restored?.id);
+      return { ...rest, projects: [...current.projects, record], ...(tombstones.length === 0 ? {} : { tombstones }) };
     });
     if (refused !== undefined) return err(refused);
     if (created !== undefined) this.deps.registered(created.id);
@@ -230,11 +260,63 @@ export class ProjectRegistry {
     await this.deps.store.update(current => {
       gone = current.projects.find(project => project.id === id);
       if (gone === undefined) return current;
-      return { ...current, projects: current.projects.filter(project => project.id !== id) };
+      // The id is never reused: what is left of the project says "gone" for it, and recognises the same folder added again.
+      const tombstones = [...(current.tombstones ?? []), tombstoneOf(gone, this.deps.clock.now())].slice(
+        -MAX_TOMBSTONES,
+      );
+      return { ...current, projects: current.projects.filter(project => project.id !== id), tombstones };
     });
     if (gone === undefined) return err({ code: 'not_found', message: `no project ${id}` });
     await this.deps.removed(id);
     return ok(gone);
+  }
+
+  /** The deleted project with this id, or `undefined`: an id is gone when its tombstone is here. */
+  async tombstone(id: ProjectId): Promise<ProjectTombstone | undefined> {
+    return (await this.deps.store.tombstones()).find(tombstone => tombstone.id === id);
+  }
+
+  /**
+   * The deleted project a registration would match, or `undefined`: the same folder, or the repository the folder holds or the
+   * clone names. A folder that is already a project matches nothing (the registration answers that project). Reads only.
+   */
+  async restoreOffer(request: RegisterProjectRequest): Promise<TombstoneRef | undefined> {
+    const tombstones = await this.deps.store.tombstones();
+    const named = ProjectPathSchema.safeParse(request.path);
+    if (tombstones.length === 0 || !named.success) return undefined;
+    const folder = resolve(named.data);
+    const { folders } = this.deps;
+    if ((await this.list()).some(project => project.path === folder)) return undefined;
+    const present =
+      request.kind === 'new-folder' || request.kind === 'clone' ? false : await folders.isDirectory(folder);
+    const places = new Set([folder, ...(present ? [await folders.canonical(folder).catch(() => folder)] : [])]);
+    const remote =
+      request.kind === 'clone'
+        ? request.url
+        : present
+          ? await folders.gitRemote(folder).catch(() => undefined)
+          : undefined;
+    const key = remote === undefined ? undefined : addressKey(remote);
+    const match = tombstones.findLast(
+      tombstone =>
+        places.has(tombstone.folder) || (key !== undefined && tombstone.repos.some(repo => addressKey(repo) === key)),
+    );
+    return match === undefined ? undefined : { id: match.id, name: match.name, deletedAt: match.deletedAt };
+  }
+
+  /** Archives a project: hidden from the main list, no new ferret in it. Nothing is deleted. Archived already answers it as it is. */
+  async archive(id: ProjectId): Promise<Result<ProjectInfo, ProjectRefusal>> {
+    return await this.change(id, project =>
+      project.archivedAt === undefined ? { ...project, archivedAt: this.deps.clock.now() } : project,
+    );
+  }
+
+  /** Puts an archived project back. A project that is not archived answers as it is. */
+  async unarchive(id: ProjectId): Promise<Result<ProjectInfo, ProjectRefusal>> {
+    return await this.change(id, project => {
+      const { archivedAt: _before, ...rest } = project;
+      return rest;
+    });
   }
 
   /**
@@ -521,6 +603,10 @@ export class ProjectRegistry {
     return await folders.canonical(requested);
   }
 }
+
+/** Said when a person chose to bring a board back and its tombstone is no longer there. */
+const NO_TOMBSTONE_MESSAGE =
+  'That deleted project is no longer remembered, so its board cannot come back. Start fresh instead.';
 
 const refusal = (error: unknown): ProjectRefusal => ({
   code: 'registration_failed',

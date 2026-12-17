@@ -1,5 +1,7 @@
 import { type FerretId, projectGroup } from '@ferretry/core-ferrets/contract';
 import path from 'node:path';
+import type { AuditDraft } from '@ferretry/core-gate/contract';
+import type { RouteHandler } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
   mergeConsentOf,
@@ -20,12 +22,14 @@ import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
 import { reposRoutes } from './features/repos/index.ts';
+import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
 import type { ScanDeps } from './features/repos/scan.ts';
 import type { ProjectFolders } from './lib/ports.ts';
 import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
-import { folderRoute, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
+import { archivedStartDecision } from './features/archive/start.ts';
+import { archiveRoute, folderRoute, goneGuard, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
 
@@ -88,8 +92,20 @@ export const implementProjects = (
         const summary = await ferretsPort()?.get(ferret as FerretId);
         return summary?.folder;
       });
+      // One answer for every route about a project: a deleted one is "gone" (410), not "not found" (404).
+      const gone = <Routes extends Readonly<Record<string, RouteHandler>>>(routes: Routes): Routes =>
+        Object.fromEntries(
+          Object.entries(routes).map(([key, handler]) => [key, goneGuard(registry, handler)]),
+        ) as unknown as Routes;
+      const audited = {
+        record: () => {
+          const gate = uses.gate.current();
+          return gate === undefined ? undefined : async (draft: AuditDraft) => await gate.audit(draft);
+        },
+        log: kernel.log,
+      };
       return {
-        routes: {
+        routes: gone({
           'GET /v1/projects': listRoute(registry),
           'POST /v1/projects': registerRoute(registry, jobs, {
             home: () => machine.home(),
@@ -101,6 +117,8 @@ export const implementProjects = (
           }),
           'GET /v1/projects/jobs/:id': jobRoute(jobs),
           'PATCH /v1/projects/:id': renameRoute(registry),
+          'POST /v1/projects/:id/archive': archiveRoute(registry, audited, true),
+          'POST /v1/projects/:id/unarchive': archiveRoute(registry, audited, false),
           'GET /v1/projects/:id/folder': folderRoute(registry, machine),
           'GET /v1/projects/:id/removal': removalPreviewRoute(removal),
           'DELETE /v1/projects/:id': removeRoute(removal, {
@@ -112,9 +130,12 @@ export const implementProjects = (
           }),
           ...foldersRoutes(kernel, machine),
           ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
+          'PUT /v1/projects/:id/repo-order': repoOrderRoute(registry, (id, repos) =>
+            kernel.config.write(PROJECT_SETTINGS_CONFIG, id, { patch: { repos } }),
+          ),
           ...suggested.routes,
           ...files.routes,
-        },
+        }),
         // No watcher (D5): a ferret that stops working in a project, a project registered again or removed refreshes its index.
         subscribers: {
           'ferrets.changed': async change => await files.refresh.ferretChanged(change as FerretChange),
@@ -129,6 +150,8 @@ export const implementProjects = (
         },
         // The folders a governed device may start a ferret in as an ordinary act (Ferrets reads this, never the registry).
         hooks: {
+          // A new ferret in an archived project is refused with the way to unarchive it; a resume is not a new ferret.
+          'start.decide': async input => archivedStartDecision(await registry.list(), input),
           'launch.roots:projects': {
             roots: async () =>
               (await registry.list()).flatMap(project => [

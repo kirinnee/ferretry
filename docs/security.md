@@ -237,6 +237,9 @@ Said plainly, because "zero trust" sounds like more than it is:
   A deploy that ships a new service worker can replace the checker; this is only sometimes detected.
 - **Chatting with agents.** An agent that is allowed to use tools will run commands when asked. Access
   settings don't change what an agent will do.
+- **An added plugin you approve.** Approving a plugin trusts its author with your user's rights: Ferretry checks what it can see before it runs, but that check is best-effort, not a jail. A real boundary needs OS limits or a jail, and neither is built yet.
+  The same sentence is on the approval screen. A plugin with no red flag means no run-time loading was _detected_, not that none can
+  happen. [Details](code-plugins.md#the-principle-everything-here-holds-to).
 - **An MCP App is somebody else's code.** The frame it runs in is locked down and every call it makes asks you first, but
   the sheet is only the page's own control: a device you gave `fleet.use` can make the same call without it.
   [Details](security/mcp-apps-and-tokens.md).

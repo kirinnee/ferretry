@@ -1,14 +1,15 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { minutes, seconds } from '@ferretry/std';
+import { VoiceEngineError } from '../../../contract/index.ts';
 import type { SpeakerAvailability, SpeakerEmbedder } from '../../../contract/speaker.ts';
 import { IDLE_UNLOAD } from '../engine/engine.ts';
 import { installFiles } from '../engine/installer.ts';
 import type { EngineFile } from '../engine/catalog.ts';
-import type { EnginePathsPort, HttpPort } from '../engine/ports.ts';
+import type { EngineCompanion, EnginePathsPort, HttpPort } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { reasonOf } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
-import { SPEAKER_MODEL, SPEAKER_SENTENCES } from './catalog.ts';
+import { SPEAKER_MODEL, SPEAKER_NOTICE, SPEAKER_SENTENCES } from './catalog.ts';
 import { SPEAKER_MAX_SAMPLES, SPEAKER_MIN_SAMPLES, type SpeakerThread } from './protocol.ts';
 
 /** How long a model that would not download is left alone before the next use tries again. */
@@ -16,6 +17,9 @@ const FETCH_RETRY = minutes(10);
 
 /** How long the thread is given to let go of its native handles before it is ended regardless. */
 const RELEASE_WAIT = seconds(8);
+
+/** A download ended on purpose (the speech engine was removed under it). */
+const wasCancelled = (error: unknown): boolean => error instanceof VoiceEngineError && error.code === 'cancelled';
 
 /** Refused when the machine cannot make voiceprints: the sentence is the one voice mode says. It never carries audio. */
 class SpeakerUnavailable extends Error {
@@ -63,13 +67,15 @@ interface Loaded {
  * says so (not ok) and voice mode runs without the lock for that call. It is pinned by size and SHA-256 and re-hashed (or proved
  * by the verified memo) before every load, like every model file.
  */
-export class SpeakerEmbedding implements SpeakerEmbedder {
+export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
   private loaded: Loaded | undefined;
   private loading: Promise<Loaded> | undefined;
   private fetching: Promise<void> | undefined;
   /** Set after a failed download, cleared by the clock: no retry storm. */
   private fetchHold = false;
   private fetchFailed = false;
+  /** Ends the download in flight (Remove): a model must not land after the engine was removed. */
+  private fetchAbort: AbortController | undefined;
   private cancelIdle: (() => void) | undefined;
   /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
   private generation = 0;
@@ -107,6 +113,30 @@ export class SpeakerEmbedding implements SpeakerEmbedder {
     }
   }
 
+  /** The speech engine's companion (see {@link EngineCompanion}): the pin, the notice shown wherever it is named, and its removal. */
+  get model(): EngineFile {
+    return this.parts.model ?? SPEAKER_MODEL;
+  }
+
+  readonly notice = SPEAKER_NOTICE;
+
+  async bytesOnDisk(): Promise<number> {
+    try {
+      return (await this.parts.files.size(this.model)) === this.model.bytes ? this.model.bytes : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** Remove of the speech engine: ends the thread and any download, then deletes the model (the folder is this feature's own). */
+  async remove(): Promise<void> {
+    this.fetchAbort?.abort();
+    await this.fetching;
+    await this.unload();
+    await this.parts.files.remove(this.model);
+    this.fetchFailed = false;
+  }
+
   /** Starts fetching the model in the background when the native engine is here and the model is not (never waits, never throws). */
   prefetch(): void {
     void this.fetchModel();
@@ -128,10 +158,6 @@ export class SpeakerEmbedding implements SpeakerEmbedder {
     if (loaded === undefined) return;
     await this.release(loaded.thread);
     await loaded.thread.terminate();
-  }
-
-  private get model(): EngineFile {
-    return this.parts.model ?? SPEAKER_MODEL;
   }
 
   private get target(): NonNullable<NativeParts['target']> | undefined {
@@ -161,13 +187,23 @@ export class SpeakerEmbedding implements SpeakerEmbedder {
       if (!(await this.nativeInstalled())) return;
       if ((await this.parts.files.size(this.model)) === this.model.bytes) return;
       this.parts.log.info('voice.speaker.fetch', { bytes: this.model.bytes });
-      await installFiles(this.parts.http, this.parts.files, () => undefined, [this.model]);
+      const abort = new AbortController();
+      this.fetchAbort = abort;
+      try {
+        await installFiles(this.parts.http, this.parts.files, () => undefined, [this.model], abort.signal);
+      } finally {
+        this.fetchAbort = undefined;
+      }
       this.fetchFailed = false;
     } catch (error) {
+      // A download ended on purpose (Remove) is not a failure and holds nothing.
+      if (wasCancelled(error)) return;
       this.fetchFailed = true;
       this.fetchHold = true;
       this.parts.clock.after(FETCH_RETRY, () => {
+        // The hold ends and so does the "could not download" verdict: the next use says "downloading" and tries again.
         this.fetchHold = false;
+        this.fetchFailed = false;
       });
       this.parts.log.warn('voice.speaker.fetch_failed', { reason: reasonOf(error) });
     }
@@ -177,11 +213,26 @@ export class SpeakerEmbedding implements SpeakerEmbedder {
     if (this.loaded !== undefined) return this.loaded;
     if (this.loading === undefined) {
       const generation = this.generation;
-      this.loading = this.load(generation).finally(() => {
+      this.loading = this.loadOrUnavailable(generation).finally(() => {
         if (this.generation === generation) this.loading = undefined;
       });
     }
     return await this.loading;
+  }
+
+  /**
+   * {@link load}, with every failure that is not already a refusal said as one: a state-port I/O error (a size or a hash read of a
+   * folder other programs write) must reach the lock as "unavailable", once, and never as a raw rejection that fails a turn. Nothing is
+   * remembered: a disk that recovers loads at the next use.
+   */
+  private async loadOrUnavailable(generation: number): Promise<Loaded> {
+    try {
+      return await this.load(generation);
+    } catch (error) {
+      if (error instanceof SpeakerUnavailable) throw error;
+      this.parts.log.warn('voice.speaker.load_error', { reason: reasonOf(error).slice(0, 400) });
+      throw new SpeakerUnavailable(SPEAKER_SENTENCES.load);
+    }
   }
 
   private async load(generation: number): Promise<Loaded> {
