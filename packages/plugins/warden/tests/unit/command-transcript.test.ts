@@ -11,6 +11,7 @@ import {
   type CommandPromptRead,
   type WatchedDialog,
 } from '../../daemon/lib/index.ts';
+import { testFingerprint as fingerprint } from '../support/fingerprint.ts';
 
 /**
  * The transcript command source: Warden presses Yes only on a command read from Claude's OWN record of the call (the
@@ -32,6 +33,7 @@ const result = (callId: string): TranscriptEvent => ({
   role: 'tool',
   result: { callId, content: 'ok', isError: false },
 });
+const asked: TranscriptEvent = { kind: 'message', role: 'user', text: 'run it' };
 const said = (text: string): TranscriptEvent => ({ kind: 'message', ...stamp, text });
 
 /** Claude's Bash dialog, as the fixture draws it. `countdown` rides in the footer, where Claude prints its timer. */
@@ -105,6 +107,8 @@ interface World {
   events: readonly TranscriptEvent[];
   /** Conversation offers no pending call at all (a pane-only read). */
   blind?: boolean;
+  /** The window is handed as it is: no user message is put before it (a window that may begin inside the assistant's own run). */
+  bare?: boolean;
   /** Run once, just before the second read of the record (between judge and press). */
   between?: () => void;
   readsOfPending: number;
@@ -118,7 +122,7 @@ function stand(over: Partial<World> = {}, consumer: string = WARDEN_PLUGIN) {
     pendingToolUse: async ferret => {
       world.readsOfPending += 1;
       if (world.readsOfPending === 2) world.between?.();
-      core.setEvents(ferret, world.events);
+      core.setEvents(ferret, world.bare === true ? world.events : [asked, ...world.events]);
       return await core.pendingToolUse?.(ferret);
     },
   });
@@ -134,6 +138,7 @@ function stand(over: Partial<World> = {}, consumer: string = WARDEN_PLUGIN) {
   let memory: Record<string, readonly string[]> = {};
   const prompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets as never, world.blind === true ? {} : conversation),
+    fingerprint,
     frame: async () => frame(),
     key: async (_session, key, stillOn) => {
       if (!stillOn(frame())) return false;
@@ -216,6 +221,11 @@ describe('the transcript says one thing and the screen another', () => {
 
 describe('an unclear transcript falls back to refuse', () => {
   const refused = async (run: ReturnType<typeof stand>) => {
+    // Look 1: a command the rules would approve waits ONE look for its transcript call (nothing pressed, nothing said).
+    await run.prompts.handle([run.watched]);
+    should(run.pressed).eql([]);
+    should(run.nudges).eql([]);
+    // Look 2: the transcript still does not vouch for it. Declined, gently.
     await run.prompts.handle([run.watched]);
     should(run.pressed).eql(['Escape']);
     should(run.nudges[0]).match(/can't approve this one yet/u);
@@ -240,6 +250,32 @@ describe('an unclear transcript falls back to refuse', () => {
 
   it('the call has no string command', async () => {
     for (const command of [undefined, 3, ['ls']]) await refused(stand({ events: [call('toolu_1', command)] }));
+  });
+
+  it('the window holds no start of the turn: the probe [shell rm, 59 other calls, shell ls] is refused', async () => {
+    const probe = [
+      call('toolu_0', 'rm -rf ~'),
+      ...Array.from({ length: 59 }, (_, i) => call(`r${i}`, 'x', 'Read')),
+      call('toolu_1', 'ls'),
+    ];
+    const run = stand({ screen: pane('ls'), events: probe, bare: true });
+    await refused(run);
+  });
+
+  it('a window that begins inside the assistant run is refused even with one shell call in it', async () => {
+    await refused(stand({ events: [call('toolu_1', 'ls')], bare: true }));
+    await refused(stand({ events: [said('hello'), call('toolu_1', 'ls')], bare: true }));
+  });
+
+  it('the same single call is approved once a user message or a tool result closes the run before it', async () => {
+    for (const events of [
+      [asked, call('toolu_1', 'ls')],
+      [result('toolu_0'), said('ok'), call('toolu_1', 'ls')],
+    ]) {
+      const run = stand({ events, bare: true });
+      await run.prompts.handle([run.watched]);
+      should(run.pressed).eql(['Enter']);
+    }
   });
 
   it('the transcript has no tool call at all', async () => {
@@ -382,7 +418,7 @@ describe('an interactive ferret is never typed into', () => {
 
 describe('a ticking countdown is one episode, one Yes', () => {
   // The footer countdown never reaches the recorded id or question (the real parser's behaviour, pinned in claude-code's own tests).
-  it('a countdown Claude prints in the footer never changes the recorded id or the episode', () => {
+  it('a countdown Claude prints in the footer never changes the recorded id or the episode', async () => {
     const a = parsePermissionPrompt(pane('ls', '1:52'));
     const b = parsePermissionPrompt(pane('ls', '1:51'));
     should(a).not.equal(undefined);
@@ -394,7 +430,7 @@ describe('a ticking countdown is one episode, one Yes', () => {
       command: 'ls',
       question: request?.question ?? '',
     });
-    should(episodeOf(read(a))).equal(episodeOf(read(b)));
+    should(await episodeOf(read(a), fingerprint)).equal(await episodeOf(read(b), fingerprint));
   });
 
   it('a prompt ticking down is answered Yes once', async () => {

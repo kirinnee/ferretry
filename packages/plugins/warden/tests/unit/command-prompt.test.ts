@@ -10,6 +10,8 @@ import {
   type CommandProvenance,
   commandLines,
   episodeOf,
+  isPlainCommand,
+  judgeCommand,
   showsPrompt,
   WardenCommandPrompts,
   WardenDialogWatch,
@@ -18,6 +20,7 @@ import {
   yesIsSelected,
 } from '../../daemon/lib/index.ts';
 import { recordedCommandPrompt, ferretCommandPrompt } from '../../daemon/command-prompt.ts';
+import { testFingerprint as fingerprint } from '../support/fingerprint.ts';
 
 /**
  * Warden answers a Claude shell prompt: Yes on a safe command, Esc and one hint on the rest. Every case runs over a FAKE
@@ -168,6 +171,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
     nudge: (sessionId, text) => {
       nudges.push({ sessionId, text });
     },
+    fingerprint,
     sleep: async () => undefined,
     nowMs: () => setup.now,
     memory: {
@@ -610,7 +614,7 @@ describe('a ferret the owner drives is never typed into', () => {
 });
 
 describe('a counting-down prompt is one episode', () => {
-  it('folds the countdown away', () => {
+  it('folds the countdown away', async () => {
     should(withoutCountdown('Do you want to proceed? (auto-refuse in 1:52)')).equal(
       withoutCountdown('Do you want to proceed? (auto-refuse in 0:07)'),
     );
@@ -623,8 +627,10 @@ describe('a counting-down prompt is one episode', () => {
       command: 'ls',
       question: `${QUESTION} (auto-refuse in ${countdown})`,
     });
-    should(episodeOf(read('1:52'))).equal(episodeOf(read('0:03')));
-    should(episodeOf({ ...read('1:52'), command: 'ls -la' })).not.equal(episodeOf(read('1:52')));
+    should(await episodeOf(read('1:52'), fingerprint)).equal(await episodeOf(read('0:03'), fingerprint));
+    should(await episodeOf({ ...read('1:52'), command: 'ls -la' }, fingerprint)).not.equal(
+      await episodeOf(read('1:52'), fingerprint),
+    );
   });
 
   it('keeps one episode for two minutes of ticking: one hand-back, one Activity line, one waiting clock', async () => {
@@ -861,8 +867,15 @@ describe('Yes needs a command from the transcript: a command read off the pane i
       should(run.pressed).eql(['Enter']);
     });
 
-    it(`declines ${command} from the pane with the gentle hint and presses nothing but Esc`, async () => {
+    it(`declines ${command} from the pane, after ONE look's wait, with the gentle hint and presses nothing but Esc`, async () => {
       const run = stand({ command, provenance: 'pane' });
+      // Look 1: the transcript may not hold the call yet. Nothing pressed, nothing said, nothing handed to the notice.
+      should(await run.prompts.handle([watched()])).eql({ toTell: [], pressed: 0 });
+      should(run.pressed).eql([]);
+      should(run.nudges).eql([]);
+      should(run.acts).eql([]);
+      should(run.events).eql([]);
+      // Look 2: still no transcript call. Declined.
       const result = await run.prompts.handle([watched()]);
       should(run.pressed).eql(['Escape']);
       should(result).eql({ toTell: [], pressed: 1 });
@@ -881,6 +894,58 @@ describe('Yes needs a command from the transcript: a command read off the pane i
     });
   }
 
+  it('waits ONE look only for a pane command the rules would approve: and Yes follows when the transcript catches up', async () => {
+    const run = stand({ command: 'ls', provenance: 'pane' });
+    await run.prompts.handle([watched()]);
+    should(Object.keys(run.memory())).eql(['s1']);
+    should(run.pressed).eql([]);
+    run.setup.provenance = 'transcript';
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Enter']);
+    should(run.memory()).eql({});
+  });
+
+  it('does not wait for a pane command the rules would refuse anyway, or for one the allowlist cannot read', async () => {
+    for (const command of ['rm -rf build', 'ls && rm x', undefined]) {
+      const run = stand({ command, provenance: 'pane' });
+      await run.prompts.handle([watched()]);
+      should(run.pressed).eql(['Escape']);
+    }
+  });
+
+  it('a prompt that goes away during the wait is forgotten: the next prompt of the same words waits its own look', async () => {
+    const run = stand({ command: 'ls', provenance: 'pane' });
+    await run.prompts.handle([watched()]);
+    should(Object.keys(run.memory())).eql(['s1']);
+    run.setup.gone = true;
+    await run.prompts.handle([watched({ dialog: { id: 'other', harness: 'claude', kind: 'permission' } })]);
+    should(run.memory()).eql({});
+  });
+
+  it('keeps no bare hash of the command: the episode kept is a keyed digest, not fnv32 of anything', async () => {
+    const run = stand({ command: 'ls', provenance: 'pane' });
+    await run.prompts.handle([watched()]);
+    const kept = Object.values(run.memory())[0]?.[0] ?? '';
+    const fnv = (text: string): string => {
+      let hash = 0x811c9dc5;
+      for (let index = 0; index < text.length; index += 1) {
+        hash ^= text.charCodeAt(index);
+        hash = Math.imul(hash, 0x01000193);
+      }
+      return (hash >>> 0).toString(16);
+    };
+    const folded = withoutCountdown(QUESTION);
+    for (const guess of [`Bash\u0000ls\u0000${folded}`, 'ls', `ls\u0000${folded}`]) should(kept).not.equal(fnv(guess));
+    should(kept).match(/^[0-9a-f]{32}$/u);
+    should(JSON.stringify(run.memory())).not.match(/\bls\b/u);
+    // Another key gives another digest: the digest is the key's, not a function of the words alone.
+    const other = await episodeOf(
+      { id: ID, provenance: 'pane', tool: 'Bash', command: 'ls', question: QUESTION },
+      async text => `other-key:${text.length}`,
+    );
+    should(other).not.equal(kept);
+  });
+
   it('still gives a pane command the allowlist does not pass the hint of its own kind', async () => {
     const run = stand({ command: 'rm -rf build', provenance: 'pane' });
     await run.prompts.handle([watched()]);
@@ -897,6 +962,63 @@ describe('Yes needs a command from the transcript: a command read off the pane i
     const transcript = stand({ command: 'cargo test', provenance: 'transcript' }, { later });
     await transcript.prompts.handle([watched()]);
     should(transcript.pressed).eql(['Enter']);
+  });
+});
+
+describe('the transcript command is judged as RAW bytes: only printable ASCII, nothing at either end', () => {
+  const NOT_PLAIN: readonly (readonly [string, string])[] = [
+    ['a leading carriage return', '\rls'],
+    ['a trailing carriage return', 'ls\r'],
+    ['a leading newline', '\nls'],
+    ['a trailing space', 'ls '],
+    ['a leading space', ' ls'],
+    ['a byte order mark', '\ufeffls'],
+    ['a no-break space', 'ls\u00a0-la'],
+    ['a trailing tab', 'cat README.md\t'],
+    ['a vertical tab and a form feed', '\vls\f'],
+    ['a zero-width space', 'l\u200bs'],
+    ['an embedded tab', 'cat\tREADME.md'],
+    ['an embedded newline', 'ls\nls'],
+    ['an escape byte', 'ls\u001b[2K'],
+    ['a delete byte', 'ls\u007f'],
+  ];
+  for (const [name, command] of NOT_PLAIN)
+    it(`never presses Yes on a command with ${name}, even where its screen line would read the same`, async () => {
+      const run = stand({ command, paneCommand: command.trim().replaceAll(/\s+/gu, ' '), provenance: 'transcript' });
+      await run.prompts.handle([watched()]);
+      should(run.pressed).not.containEql('Enter');
+      should(run.acts.map(act => act.action)).not.containEql('approve_command');
+    });
+
+  for (const [name, command] of NOT_PLAIN)
+    it(`the judge itself refuses a transcript command with ${name} (the trimmed text is not what is judged)`, () => {
+      should(judgeCommand(command, undefined, 'transcript').safe).equal(false);
+    });
+
+  it('refuses the plain-looking ones with the gentle hint, and the rest with the hint of their own kind', () => {
+    const judged = (command: string) => judgeCommand(command, undefined, 'transcript');
+    should(judged('\rls')).containEql({ safe: false, kind: 'untrusted' });
+    should(judged('rm -rf x\r')).containEql({ safe: false, kind: 'delete' });
+  });
+
+  it('never asks a later decider about a command that holds a byte outside plain ASCII', async () => {
+    let asked = 0;
+    const later = async (): Promise<CommandJudgement | undefined> => {
+      asked += 1;
+      return { safe: true };
+    };
+    const run = stand({ command: 'cargo test\r', paneCommand: 'cargo test', provenance: 'transcript' }, { later });
+    await run.prompts.handle([watched()]);
+    should(asked).equal(0);
+    should(run.pressed).not.containEql('Enter');
+    const plain = stand({ command: 'cargo test', provenance: 'transcript' }, { later });
+    await plain.prompts.handle([watched()]);
+    should(asked).equal(1);
+  });
+
+  it('isPlainCommand: plain printable ASCII with inner spaces passes, the rest does not', () => {
+    for (const ok of ['ls', 'git  status', 'rg "a b" src', '~'.repeat(3)]) should(isPlainCommand(ok)).equal(true);
+    for (const bad of ['', ' ', '\t', 'é', 'ls\u2028']) should(isPlainCommand(bad)).equal(false);
   });
 });
 

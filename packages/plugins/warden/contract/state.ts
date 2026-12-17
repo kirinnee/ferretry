@@ -1,5 +1,6 @@
 import { defineConfig, defineState } from '@ferretry/kernel/contract';
 import {
+  EpisodeKeyFileSchema,
   JevChecksFileSchema,
   RememberedFileSchema,
   WardenFileSchema,
@@ -14,6 +15,19 @@ export const WARDEN_STATE = defineState({
   store: 'json',
   format: 1,
   schema: WardenStateFileSchema,
+});
+/**
+ * The secret the command prompts' episodes are keyed with (see `EpisodeKeyFileSchema`). `0600`. A damaged file fails the
+ * command prompts closed (nothing is pressed), and is never regenerated behind the owner's back.
+ */
+export const WARDEN_EPISODE_KEY = defineState({
+  name: 'episode-key',
+  path: 'episode-key.json',
+  store: 'json',
+  format: 1,
+  schema: EpisodeKeyFileSchema,
+  maxBytes: 1024,
+  mode: 0o600,
 });
 /** Investigation reports, one markdown file each (and its provenance sidecar). Read through the guarded `report` route only. */
 export const WARDEN_REPORTS = defineState({ name: 'reports', path: 'reports/*', store: 'opaque', format: 1 });

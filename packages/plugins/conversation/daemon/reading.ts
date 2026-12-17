@@ -44,8 +44,12 @@ const HARNESS_PENDING =
 
 const KEEP_PENDING = HARNESS_PENDING;
 
-/** How many of the newest transcript events the pending tool call is looked for in (more than any one turn's calls in flight). */
-const PENDING_TOOL_TAIL = 60;
+/**
+ * How many of the newest transcript RECORDS the pending tool call is looked for in. The count is of raw records (reasoning,
+ * usage and the rest are dropped after it), so the window is wider than it reads; the contract answers only when it holds the
+ * start of the current turn (`pendingToolUseIn`), and a turn longer than this is simply refused.
+ */
+const PENDING_TOOL_TAIL = 200;
 
 /** How long after start the conversation index starts reading: after the daemon is answering, before anyone asks. */
 const INDEX_WARM_DELAY_MS = 2_000;

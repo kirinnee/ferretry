@@ -16,6 +16,7 @@ import { boardReader } from './board.ts';
 import {
   ConfigWardenConfigStore,
   FileWardenArtifacts,
+  episodeFingerprint,
   ScratchWardenWorkFolders,
   kernelSecretSender,
   StateListedNotices,
@@ -578,6 +579,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     ...ferretClearPane(ferrets),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     nowMs,
+    fingerprint: episodeFingerprint(kernel.state),
     memory: new StateMachineMembers(kernel.state, COMMAND_PROMPT_REF),
     acted: (sessionId, action, outcome, detail) => {
       acted(sessionId, action, outcome);
