@@ -853,6 +853,18 @@ describe('a rewrite that is still being read shows its own plain text, never the
     expect(reader.snapshot(slot, 'Hold the deploy.', false)).toEqual({ kind: 'pending' });
   });
 
+  it('keeps the drawn prefix for a text that grows without streaming (an append is not a rewrite), and not for one that changes it', async () => {
+    const { reader, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'Deploy to', false);
+    const worker = await up();
+    worker.answer(1);
+    reader.want(slot, 'Deploy to staging.', false);
+    expect(sourceOf(reader.snapshot(slot, 'Deploy to staging.', false))).toBe('Deploy to');
+    expect(reader.snapshot(slot, 'Deploy now.', false)).toEqual({ kind: 'pending' });
+    expect(reader.snapshot(slot, 'Hold the deploy.', false)).toEqual({ kind: 'pending' });
+  });
+
   it('shows the same text again from the held reading when its cache entry is gone', async () => {
     const { reader, up } = rig({ cacheWeight: 1 });
     const slot = reader.slot();
