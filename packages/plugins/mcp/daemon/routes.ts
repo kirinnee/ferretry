@@ -16,6 +16,7 @@ import {
   McpCheckRequestSchema,
   McpOAuthCompleteRequestSchema,
   McpOAuthCompletionSchema,
+  McpOAuthRefreshedSchema,
   McpOAuthConnectionListSchema,
   McpOAuthFlowCancelledSchema,
   McpOAuthFlowSchema,
@@ -24,6 +25,7 @@ import {
   type McpCheckResult,
   type McpInventory,
   type McpOAuthCompletion,
+  type McpOAuthRefreshed,
   type McpOAuthConnection,
   type McpOAuthFlow,
   type McpOAuthFlowCancelled,
@@ -63,7 +65,7 @@ export interface McpOAuthSubsystem {
   cancel(flowId: string): Promise<McpOAuthFlowCancelled>;
   signOut(component: string): Promise<McpOAuthSignedOut>;
   /** Renew one sign-in now, with no browser. */
-  refresh(component: string): Promise<McpOAuthCompletion>;
+  refresh(component: string): Promise<McpOAuthRefreshed>;
 }
 
 /** Adding a server for one ferret (today's `session-mcp.ts`). */
@@ -157,7 +159,7 @@ export function oauthRoutes(subsystem: McpOAuthSubsystem): {
     },
     'POST /v1/mcp/auth/:component/refresh': async call => {
       const component = parameter(call, 'component', 'server name');
-      return await answer(async () => McpOAuthCompletionSchema.parse(await subsystem.refresh(component)));
+      return await answer(async () => McpOAuthRefreshedSchema.parse(await subsystem.refresh(component)));
     },
     'POST /v1/mcp/auth/flows/:flowId': async call => {
       const flow = parameter(call, 'flowId', 'sign-in id');

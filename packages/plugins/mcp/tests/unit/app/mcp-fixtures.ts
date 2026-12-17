@@ -10,6 +10,8 @@ import {
   McpInventorySchema,
   type McpInventoryServer,
   type McpOAuthCompletion,
+  type McpOAuthRefreshed,
+  type McpOAuthRefreshOutcome,
   type McpOAuthConnection,
   type McpOAuthFlow,
 } from '../../../contract/index.ts';
@@ -52,6 +54,11 @@ export const completion = (connection: McpOAuthConnection = mcpConnection()): Mc
   component: connection.component,
   connection,
 });
+
+export const refreshed = (
+  connection: McpOAuthConnection = mcpConnection(),
+  outcome: McpOAuthRefreshOutcome = 'renewed',
+): McpOAuthRefreshed => ({ ...completion(connection), outcome });
 
 export const mcpServer = (overrides: Partial<McpInventoryServer> & { name: string }): McpInventoryServer => ({
   id: `id-${overrides.name}-${overrides.scope ?? 'component'}`,

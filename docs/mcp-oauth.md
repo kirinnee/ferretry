@@ -57,13 +57,17 @@ here is narrower than "the agent never sees the token" — **an agent CAN read t
    that the harness turns into an `Authorization: Bearer` header.
 
 **Settings › Sign-ins** lists every sign-in on the machine in one place: its name, where it is declared
-(`global`, `personal`, or `repo: <name>`), where it stands (`Signed in · renews in 41 min`, `Needs sign-in`,
-`Expires 2:10 AM` on the person's own clock, `Renew failed: refused`), and two buttons. **Refresh** renews it now with
+(`global`, `personal`, or `repo: <name>`, a badge), where it stands (a status badge and one line after it:
+`Signed in` · renews in 41 min, `Needs sign-in`, `Signed in` · expires 2:10 AM on the person's own clock,
+`Renew failed` · refused), and two buttons. **Refresh** renews it now with
 no browser (`POST /v1/mcp/auth/:component/refresh`; off, with the reason beside it, for a sign-in that has no refresh
-token or needs a new sign-in first). **Sign in** opens the sign-in sheet on the device that was tapped. A renewal that
+token or needs a new sign-in first). **Sign in** opens the sign-in sheet on the device that was tapped. The answer to a press says what
+happened (`outcome`: `renewed`, `failed`, or `skipped` when the sign-in ended meanwhile), so the list never says
+"Renewed just now." for a renewal that did not run: a press that joins a launch's refresh which found nothing due
+renews on its own. A renewal that
 fails is an answer, not an error: the connection carries `lastRenewError` in a few fixed words (`refused`, `no answer`,
 `provider error`, never the provider's text), kept until a renewal works, and a ferret's own MCP panel shows the same
-words in yellow with the one Sign in button. A row is generic over what signs in (`kind: 'mcp' | 'tool'`); only MCP
+words in yellow with the one Sign in button, whether the token has run out or not. A row is generic over what signs in (`kind: 'mcp' | 'tool'`); only MCP
 servers are listed today.
 
 **Sign out** asks the provider to revoke the refresh token when it advertises a revocation endpoint,

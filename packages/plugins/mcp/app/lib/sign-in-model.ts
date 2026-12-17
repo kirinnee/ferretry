@@ -82,6 +82,9 @@ export interface McpSignInStatus {
   readonly canSignOut: boolean;
 }
 
+/** The words for a renewal that failed, here and in the Sign-ins list: "Renew failed: refused". */
+export const RENEW_FAILED = 'Renew failed';
+
 /** "in 3h", or a calendar day once it is more than a day away. */
 const expiryPhrase = (expiresAt: string, nowMs: number): string => {
   const left = timeUntil(expiresAt, nowMs);
@@ -95,36 +98,41 @@ const expiryPhrase = (expiresAt: string, nowMs: number): string => {
 export function mcpSignInStatus(connection: McpOAuthConnection | undefined, nowMs: number): McpSignInStatus {
   if (connection === undefined || connection.state === 'needs-sign-in')
     return {
-      title: connection?.lastRenewError === undefined ? 'Needs sign-in' : `Renew failed: ${connection.lastRenewError}`,
+      title:
+        connection?.lastRenewError === undefined ? 'Needs sign-in' : `${RENEW_FAILED}: ${connection.lastRenewError}`,
       detail: 'Runtimes that use this server can’t launch until you sign in.',
       tone: 'warn',
       signedInBefore: connection?.signedInAt !== undefined,
       canSignOut: connection !== undefined && connection.secrets.length > 0,
     };
+  // The last renewal failed: said the same whether the token has run out or not (the Sign-ins list says the same).
+  if (connection.lastRenewError !== undefined)
+    return {
+      title: `${RENEW_FAILED}: ${connection.lastRenewError}`,
+      detail:
+        connection.state === 'expired'
+          ? 'Ferretry tries again at the next launch. Signing in again fixes it now.'
+          : 'It still works for now. Ferretry tries again at the next launch; signing in again fixes it now.',
+      tone: 'warn',
+      signedInBefore: true,
+      canSignOut: true,
+    };
   if (connection.state === 'expired')
-    return connection.lastRenewError !== undefined
+    return connection.renewable
       ? {
-          title: `Renew failed: ${connection.lastRenewError}`,
-          detail: 'Ferretry tries again at the next launch. Signing in again fixes it now.',
-          tone: 'warn',
+          title: 'Expired · renews at next launch',
+          detail: 'Ferretry renews it by itself the next time a runtime uses this server.',
+          tone: 'pend',
           signedInBefore: true,
           canSignOut: true,
         }
-      : connection.renewable
-        ? {
-            title: 'Expired · renews at next launch',
-            detail: 'Ferretry renews it by itself the next time a runtime uses this server.',
-            tone: 'pend',
-            signedInBefore: true,
-            canSignOut: true,
-          }
-        : {
-            title: 'Expired',
-            detail: 'Sign in again so runtimes that use this server can launch.',
-            tone: 'warn',
-            signedInBefore: true,
-            canSignOut: true,
-          };
+      : {
+          title: 'Expired',
+          detail: 'Sign in again so runtimes that use this server can launch.',
+          tone: 'warn',
+          signedInBefore: true,
+          canSignOut: true,
+        };
   return {
     title:
       connection.expiresAt === undefined

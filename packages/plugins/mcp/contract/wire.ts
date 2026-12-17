@@ -96,6 +96,13 @@ export const McpOAuthCompletionSchema = z.strictObject({
 });
 export type McpOAuthCompletion = z.infer<typeof McpOAuthCompletionSchema>;
 
+/** What a press of Refresh did: `renewed` a token, `failed` (the connection says why), or `skipped` (it ended meanwhile). */
+export const McpOAuthRefreshOutcomeSchema = z.enum(['renewed', 'failed', 'skipped']);
+export type McpOAuthRefreshOutcome = z.infer<typeof McpOAuthRefreshOutcomeSchema>;
+
+export const McpOAuthRefreshedSchema = McpOAuthCompletionSchema.extend({ outcome: McpOAuthRefreshOutcomeSchema });
+export type McpOAuthRefreshed = z.infer<typeof McpOAuthRefreshedSchema>;
+
 export const McpOAuthSignedOutSchema = z.strictObject({
   component: z.string().min(1).max(256),
   removed: z.boolean(),

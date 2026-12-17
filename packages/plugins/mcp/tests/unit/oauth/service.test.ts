@@ -579,6 +579,7 @@ describe('McpOAuthService', () => {
 
       // Assert
       should(answer.component).equal('linear');
+      should(answer.outcome).equal('renewed');
       should(answer.connection).containEql({ state: 'signed-in', renewable: true });
       should(answer.connection).not.have.property('lastRenewError');
       should(w.provider.tokenRequests[1]?.get('grant_type')).equal('refresh_token');
@@ -596,6 +597,7 @@ describe('McpOAuthService', () => {
       const answer = await w.service.refreshNow('linear');
 
       // Assert
+      should(answer.outcome).equal('failed');
       should(answer.connection).containEql({ state: 'needs-sign-in', renewable: false, lastRenewError: 'refused' });
       should(w.state.document.connections.linear).containEql({ needsSignIn: true, lastRenewError: 'refused' });
       await refusedWith(w.service.refreshNow('linear'), 'mcp_auth_cannot_refresh');
@@ -618,9 +620,55 @@ describe('McpOAuthService', () => {
       // Assert
       should(failed.connection).containEql({ state: 'signed-in', renewable: true, lastRenewError: 'provider error' });
       should(silent.connection).containEql({ renewable: true, lastRenewError: 'no answer' });
+      should([failed.outcome, silent.outcome, worked.outcome]).deepEqual(['failed', 'failed', 'renewed']);
       should(worked.connection).containEql({ state: 'signed-in', renewable: true });
       should(worked.connection).not.have.property('lastRenewError');
       should(w.state.document.connections.linear).not.have.property('lastRenewError');
+    });
+
+    it('should renew for a press that joined a launch’s refresh which decided the sign-in was not due', async () => {
+      // Arrange — the launch’s refresh is parked on its first read of the record.
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      const grants = w.provider.tokenRequests.length;
+      const realRead = w.state.read.bind(w.state);
+      let parked = true;
+      let open!: () => void;
+      const gate = new Promise<void>(resolve => (open = resolve));
+      w.state.read = async () => {
+        if (!parked) return await realRead();
+        parked = false;
+        await gate;
+        return await realRead();
+      };
+      const launch = (w.service as unknown as { refreshOnce(component: string): Promise<string> }).refreshOnce(
+        'linear',
+      );
+
+      // Act — a press arrives while it waits; then the launch finds nothing due.
+      const pressed = w.service.refreshNow('linear');
+      open();
+
+      // Assert — the launch said "skipped", and the press still renewed on its own, not on that answer.
+      should(await launch).equal('skipped');
+      should((await pressed).outcome).equal('renewed');
+      should(w.provider.tokenRequests.length).equal(grants + 1);
+    });
+
+    it('should say failed, not renewed, when the renewal itself broke', async () => {
+      // Arrange
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      w.internal.value = async () => {
+        throw new Error('the store is unreadable');
+      };
+
+      // Act
+      const answer = await w.service.refreshNow('linear');
+
+      // Assert
+      should(answer.outcome).equal('failed');
+      should(answer.connection).not.have.property('lastRenewError');
     });
 
     it('should say a launch’s failed renewal too, and say why a sign-in with no refresh token cannot renew', async () => {

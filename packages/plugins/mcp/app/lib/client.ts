@@ -34,6 +34,8 @@ import {
   type McpOAuthCompletion,
   McpOAuthCompleteRequestSchema,
   McpOAuthCompletionSchema,
+  McpOAuthRefreshedSchema,
+  type McpOAuthRefreshed,
   type McpOAuthConnectionList,
   McpOAuthConnectionListSchema,
   type McpOAuthFlow,
@@ -155,9 +157,9 @@ export const finishMcpSignIn = async (
 export const cancelMcpSignIn = async (client: McpClient, flowId: string): Promise<McpOAuthFlowCancelled> =>
   McpOAuthFlowCancelledSchema.parse(await client.call(CANCEL_ROUTE, { params: { flowId } }));
 
-/** Renews one sign-in now, with no browser. A renewal that failed comes back as the connection saying why. */
-export const refreshMcpSignIn = async (client: McpClient, component: string): Promise<McpOAuthCompletion> =>
-  McpOAuthCompletionSchema.parse(await client.call(REFRESH_ROUTE, { params: { component } }));
+/** Renews one sign-in now, with no browser; `outcome` says what happened, and a failed renewal comes back as the connection saying why. */
+export const refreshMcpSignIn = async (client: McpClient, component: string): Promise<McpOAuthRefreshed> =>
+  McpOAuthRefreshedSchema.parse(await client.call(REFRESH_ROUTE, { params: { component } }));
 
 /** Deletes one server's stored tokens, asking the provider to revoke them when it can. */
 export const signOutMcp = async (client: McpClient, component: string): Promise<McpOAuthSignedOut> =>

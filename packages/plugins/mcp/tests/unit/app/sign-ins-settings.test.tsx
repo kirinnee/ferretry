@@ -13,6 +13,7 @@ import {
   mcpConnection,
   mcpFlow,
   NOW,
+  refreshed,
   scriptedClient,
 } from './mcp-fixtures.ts';
 import { click, mountSettled, settle, text } from './mcp-view-support.tsx';
@@ -82,12 +83,15 @@ describe('Settings › Sign-ins — the list', () => {
     const { root } = await open({ [LIST]: { connections: DESIGN } });
     const names = [...root.querySelectorAll('[data-sign-in-row]')].map(entry => entry.getAttribute('data-sign-in-row'));
     expect(names).toEqual(['github', 'grafana', 'aws', 'mobbin']);
-    expect(text(row(root, 'mobbin'), '[data-sign-in-state]')).toBe('Signed in · renews in 41 min');
+    expect(text(row(root, 'mobbin'), '[data-sign-in-status]')).toBe('Signed in');
+    expect(text(row(root, 'mobbin'), '[data-sign-in-detail]')).toBe('renews in 41 min');
     expect(text(row(root, 'mobbin'), '[data-sign-in-origin]')).toBe('global');
     expect(text(row(root, 'grafana'), '[data-sign-in-origin]')).toBe('repo: infra');
-    expect(text(row(root, 'grafana'), '[data-sign-in-state]')).toBe('Needs sign-in');
-    expect(text(row(root, 'aws'), '[data-sign-in-state]')).toBe(`Expires ${clockTime(at(130), NOW)}`);
-    expect(text(row(root, 'github'), '[data-sign-in-state]')).toBe('Renew failed: refused');
+    expect(text(row(root, 'grafana'), '[data-sign-in-status]')).toBe('Needs sign-in');
+    expect(row(root, 'grafana').querySelector('[data-sign-in-detail]')).toBeNull();
+    expect(text(row(root, 'aws'), '[data-sign-in-detail]')).toBe(`expires ${clockTime(at(130), NOW)}`);
+    expect(text(row(root, 'github'), '[data-sign-in-status]')).toBe('Renew failed');
+    expect(text(row(root, 'github'), '[data-sign-in-detail]')).toBe('refused');
     expect(row(root, 'github').getAttribute('data-sign-in-tone')).toBe('warn');
     expect(row(root, 'mobbin').getAttribute('data-sign-in-kind')).toBe('mcp');
   });
@@ -125,7 +129,7 @@ describe('Settings › Sign-ins — Refresh', () => {
   it('renews one sign-in with no browser, says so, and reads the list again', async () => {
     const answers: Answers = {
       [LIST]: { connections: DESIGN },
-      [REFRESH]: completion(mcpConnection({ component: 'mobbin', expiresAt: at(59) })),
+      [REFRESH]: refreshed(mcpConnection({ component: 'mobbin', expiresAt: at(59) })),
     };
     const { root, calls } = await open(answers);
     answers[LIST] = { connections: [mcpConnection({ component: 'mobbin', expiresAt: at(59) })] };
@@ -133,19 +137,40 @@ describe('Settings › Sign-ins — Refresh', () => {
     expect(calls.find(call => call.route === REFRESH)?.params).toEqual({ component: 'mobbin' });
     expect(calls.some(call => call.route === START)).toBe(false);
     expect(text(row(root, 'mobbin'), '[data-sign-in-said]')).toBe('Renewed just now.');
-    expect(text(row(root, 'mobbin'), '[data-sign-in-state]')).toBe('Signed in · renews in 59 min');
+    expect(text(row(root, 'mobbin'), '[data-sign-in-detail]')).toBe('renews in 59 min');
+  });
+
+  it('does not say it renewed when the daemon says the renewal was skipped or failed with no reason', async () => {
+    const answers: Answers = {
+      [LIST]: { connections: [mcpConnection({ component: 'mobbin' })] },
+      [REFRESH]: refreshed(mcpConnection({ component: 'mobbin' }), 'skipped'),
+    };
+    const { root } = await open(answers);
+    await click(row(root, 'mobbin'), '[data-sign-in-refresh]');
+    expect(row(root, 'mobbin').querySelector('[data-sign-in-said]')).toBeNull();
+    expect(text(row(root, 'mobbin'), '[data-sign-in-refusal]')).toBe(
+      'Nothing was renewed: this sign-in changed or ended while it ran.',
+    );
+    answers[REFRESH] = refreshed(mcpConnection({ component: 'mobbin' }), 'failed');
+    await click(row(root, 'mobbin'), '[data-sign-in-refresh]');
+    expect(row(root, 'mobbin').querySelector('[data-sign-in-said]')).toBeNull();
+    expect(text(row(root, 'mobbin'), '[data-sign-in-refusal]')).toBe(
+      'Couldn’t renew just now. Try again, or sign in again.',
+    );
   });
 
   it('says nothing is renewed when the renewal failed, and lets the row say why', async () => {
     const answers: Answers = {
       [LIST]: { connections: [mcpConnection({ component: 'mobbin' })] },
-      [REFRESH]: completion(mcpConnection({ component: 'mobbin', lastRenewError: 'no answer' })),
+      [REFRESH]: refreshed(mcpConnection({ component: 'mobbin', lastRenewError: 'no answer' }), 'failed'),
     };
     const { root } = await open(answers);
     answers[LIST] = { connections: [mcpConnection({ component: 'mobbin', lastRenewError: 'no answer' })] };
     await click(row(root, 'mobbin'), '[data-sign-in-refresh]');
     expect(row(root, 'mobbin').querySelector('[data-sign-in-said]')).toBeNull();
-    expect(text(row(root, 'mobbin'), '[data-sign-in-state]')).toBe('Renew failed: no answer');
+    expect(row(root, 'mobbin').querySelector('[data-sign-in-refusal]')).toBeNull();
+    expect(text(row(root, 'mobbin'), '[data-sign-in-status]')).toBe('Renew failed');
+    expect(text(row(root, 'mobbin'), '[data-sign-in-detail]')).toBe('no answer');
   });
 
   it('shows the machine’s sentence when it refuses', async () => {

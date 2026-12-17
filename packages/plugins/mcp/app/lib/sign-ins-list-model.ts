@@ -8,7 +8,7 @@
  */
 
 import { type McpOAuthConnection, type McpOAuthOrigin, parseMcpProjectSubject } from '../../contract/index.ts';
-import type { McpSignInTone } from './sign-in-model.ts';
+import { type McpSignInTone, RENEW_FAILED } from './sign-in-model.ts';
 import { timeUntil } from './time.ts';
 
 type SignInKind = 'mcp' | 'tool';
@@ -24,8 +24,10 @@ export interface SignInRow {
   readonly name: string;
   /** "global", "personal" or "repo: infra". */
   readonly origin: string;
-  /** "Signed in · renews in 41 min", "Needs sign-in", "Expires 2:10 AM", "Renew failed: refused". */
-  readonly state: string;
+  /** The state in two or three words, drawn as a badge: "Signed in", "Needs sign-in", "Expired", "Renew failed". */
+  readonly status: string;
+  /** The one line after it, when there is one: "renews in 41 min", "expires 2:10 AM", "refused". */
+  readonly detail?: string;
   readonly tone: McpSignInTone;
   readonly refresh: RefreshOffer;
   readonly signIn: 'Sign in' | 'Sign in again';
@@ -53,21 +55,28 @@ export function clockTime(iso: string, nowMs: number): string {
     : `${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
-const stateOf = (connection: McpOAuthConnection, nowMs: number): { text: string; tone: McpSignInTone } => {
+interface RowState {
+  readonly status: string;
+  readonly detail?: string;
+  readonly tone: McpSignInTone;
+}
+
+const stateOf = (connection: McpOAuthConnection, nowMs: number): RowState => {
   if (connection.lastRenewError !== undefined)
-    return { text: `Renew failed: ${connection.lastRenewError}`, tone: 'warn' };
-  if (connection.state === 'needs-sign-in') return { text: 'Needs sign-in', tone: 'warn' };
+    return { status: RENEW_FAILED, detail: connection.lastRenewError, tone: 'warn' };
+  if (connection.state === 'needs-sign-in') return { status: 'Needs sign-in', tone: 'warn' };
   if (connection.state === 'expired')
     return connection.renewable
-      ? { text: 'Expired · renews at next launch', tone: 'pend' }
+      ? { status: 'Expired', detail: 'renews at next launch', tone: 'pend' }
       : {
-          text: connection.expiresAt === undefined ? 'Expired' : `Expired ${clockTime(connection.expiresAt, nowMs)}`,
+          status: 'Expired',
+          ...(connection.expiresAt === undefined ? {} : { detail: clockTime(connection.expiresAt, nowMs) }),
           tone: 'warn',
         };
-  if (connection.expiresAt === undefined) return { text: 'Signed in', tone: 'ok' };
+  if (connection.expiresAt === undefined) return { status: 'Signed in', tone: 'ok' };
   return connection.renewable
-    ? { text: `Signed in · renews in ${renewsIn(connection.expiresAt, nowMs)}`, tone: 'ok' }
-    : { text: `Expires ${clockTime(connection.expiresAt, nowMs)}`, tone: 'ok' };
+    ? { status: 'Signed in', detail: `renews in ${renewsIn(connection.expiresAt, nowMs)}`, tone: 'ok' }
+    : { status: 'Signed in', detail: `expires ${clockTime(connection.expiresAt, nowMs)}`, tone: 'ok' };
 };
 
 const refreshOf = (connection: McpOAuthConnection): RefreshOffer => {
@@ -89,7 +98,8 @@ export const signInRow = (connection: McpOAuthConnection, nowMs: number): SignIn
     id: connection.component,
     name: parseMcpProjectSubject(connection.component)?.name ?? connection.component,
     origin: originLabel(connection.origin),
-    state: state.text,
+    status: state.status,
+    ...(state.detail === undefined ? {} : { detail: state.detail }),
     tone: state.tone,
     refresh: refreshOf(connection),
     signIn: connection.state === 'needs-sign-in' && connection.signedInAt === undefined ? 'Sign in' : 'Sign in again',

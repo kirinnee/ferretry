@@ -7,12 +7,12 @@
  * device that must confirm with its passkey is asked by the carrier when the daemon wants it (docs/grants.md). The row
  * model is generic (`lib/sign-ins-list-model.ts`); no token, secret value or address with a code ever reaches this view.
  */
-import { Button, changeRefusalExplanation, cn, ContextNote, Loading, useChangeAuthority } from '@ferretry/app/ui';
+import { Badge, Button, changeRefusalExplanation, ContextNote, Loading, useChangeAuthority } from '@ferretry/app/ui';
 import { useState } from 'react';
-import type { McpOAuthFlow } from '../../contract/index.ts';
+import type { McpOAuthConnection, McpOAuthFlow, McpOAuthRefreshOutcome } from '../../contract/index.ts';
 import { type McpClient, refreshMcpSignIn, startMcpSignIn } from '../lib/client.ts';
 import { changeRefusalSentence } from '../lib/refusal.ts';
-import { mcpRedirectUri, type McpSignInTone } from '../lib/sign-in-model.ts';
+import { mcpRedirectUri } from '../lib/sign-in-model.ts';
 import { type SignInRow, signInRows } from '../lib/sign-ins-list-model.ts';
 import { useMcpSignIns } from '../lib/use-sign-ins.ts';
 import './mcp.css';
@@ -28,7 +28,14 @@ export interface McpSignInsSettingsProps {
   readonly channel?: McpSignInChannelFactory;
 }
 
-const DOT: Readonly<Record<McpSignInTone, string>> = { ok: 'bg-ok', warn: 'bg-warn', pend: 'bg-muted' };
+const REFRESH_REFUSAL: Readonly<
+  Record<McpOAuthRefreshOutcome, (connection: McpOAuthConnection) => string | undefined>
+> = {
+  renewed: () => undefined,
+  failed: connection =>
+    connection.lastRenewError === undefined ? 'Couldn’t renew just now. Try again, or sign in again.' : undefined,
+  skipped: () => 'Nothing was renewed: this sign-in changed or ended while it ran.',
+};
 
 export function McpSignInsSettings({
   client,
@@ -58,9 +65,10 @@ export function McpSignInsSettings({
     try {
       if (verb === 'sign-in') setFlow(await startMcpSignIn(client, row.id, { redirectUri }));
       else {
-        const renewed = await refreshMcpSignIn(client, row.id);
-        // A renewal that failed is an answer too: the row's state line says why, so only a good one is announced.
-        settle(row.id, renewed.connection.lastRenewError === undefined ? 'Renewed just now.' : undefined, undefined);
+        const { outcome, connection } = await refreshMcpSignIn(client, row.id);
+        // Only what the daemon says happened is announced. A renewal that failed with a reason is the row's own state
+        // line; one that failed with none (the daemon could not even try) and one that found the sign-in gone are said here.
+        settle(row.id, outcome === 'renewed' ? 'Renewed just now.' : undefined, REFRESH_REFUSAL[outcome](connection));
         await reload();
       }
     } catch (error) {
@@ -121,41 +129,52 @@ export function McpSignInsSettings({
                 <span className="min-w-0 flex-1 truncate font-mono text-cell text-fg" data-sign-in-name="">
                   {row.name}
                 </span>
-                <span className="fy-mcp-chip" data-tone="muted" data-sign-in-origin="">
+                <Badge tone="pend" data-sign-in-origin="">
                   {row.origin}
-                </span>
+                </Badge>
               </div>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs">
-                <span className="flex min-w-0 flex-1 items-center gap-1 text-meta text-muted">
-                  <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', DOT[row.tone])} />
-                  <span className="min-w-0 break-words" data-sign-in-state="">
-                    {row.state}
-                  </span>
+              <div className="flex min-w-0 flex-wrap items-start gap-x-sm gap-y-xs">
+                {/* The state takes a line of its own on a phone: it asks for 14rem, so two buttons beside it wrap under it. */}
+                <span className="flex min-w-0 flex-1 basis-[14rem] flex-wrap items-center min-h-[var(--control-h-sm)] gap-x-xs gap-y-1 text-meta text-muted">
+                  <Badge tone={row.tone} data-sign-in-status="">
+                    {row.status}
+                  </Badge>
+                  {row.detail === undefined ? null : (
+                    <span className="min-w-0 break-words" data-sign-in-detail="">
+                      {row.detail}
+                    </span>
+                  )}
                 </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={!allowed || busy !== null || !row.refresh.can}
-                  busy={busy === `refresh:${row.id}`}
-                  busyLabel="Renewing…"
-                  onClick={() => void act('refresh', row)}
-                  {...(row.refresh.can ? {} : { reason: row.refresh.reason })}
-                  data-sign-in-refresh={row.name}
+                {/* Why Refresh is off sits UNDER both buttons (full width), never between them. */}
+                <div
+                  className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-xs [&_.kt-btn-reason]:order-last [&_.kt-btn-reason]:basis-full [&_.kt-btn-reason]:text-right"
+                  data-sign-in-actions=""
                 >
-                  Refresh
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={row.tone === 'warn' ? 'primary' : 'outline'}
-                  disabled={!allowed || busy !== null}
-                  busy={busy === `sign-in:${row.id}`}
-                  busyLabel="Opening sign-in…"
-                  onClick={() => void act('sign-in', row)}
-                  data-sign-in-start={row.name}
-                >
-                  {row.signIn}
-                </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!allowed || busy !== null || !row.refresh.can}
+                    busy={busy === `refresh:${row.id}`}
+                    busyLabel="Renewing…"
+                    onClick={() => void act('refresh', row)}
+                    {...(row.refresh.can ? {} : { reason: row.refresh.reason })}
+                    data-sign-in-refresh={row.name}
+                  >
+                    Refresh
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={row.tone === 'warn' ? 'primary' : 'outline'}
+                    disabled={!allowed || busy !== null}
+                    busy={busy === `sign-in:${row.id}`}
+                    busyLabel="Opening sign-in…"
+                    onClick={() => void act('sign-in', row)}
+                    data-sign-in-start={row.name}
+                  >
+                    {row.signIn}
+                  </Button>
+                </div>
               </div>
               {said.get(row.id) === undefined ? null : (
                 <p className="m-0 break-words text-meta text-ok" role="status" data-sign-in-said="">

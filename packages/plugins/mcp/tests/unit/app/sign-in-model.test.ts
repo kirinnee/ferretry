@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { signInRow } from '../../../app/lib/sign-ins-list-model.ts';
 import {
   callbackMatchesFlow,
   callbackMessage,
@@ -113,5 +114,14 @@ describe('a renewal that failed', () => {
       detail: 'Ferretry tries again at the next launch. Signing in again fixes it now.',
       tone: 'warn',
     });
+  });
+
+  it('says it for a sign-in that is still signed in too, the same words the Sign-ins list uses', () => {
+    const status = mcpSignInStatus(mcpConnection({ state: 'signed-in', lastRenewError: 'provider error' }), NOW);
+    expect(status).toMatchObject({ title: 'Renew failed: provider error', tone: 'warn', signedInBefore: true });
+    expect(status.detail).toContain('still works for now');
+    const row = signInRow(mcpConnection({ state: 'signed-in', lastRenewError: 'provider error' }), NOW);
+    expect(`${row.status}: ${row.detail}`).toBe(status.title);
+    expect(row.tone).toBe(status.tone);
   });
 });

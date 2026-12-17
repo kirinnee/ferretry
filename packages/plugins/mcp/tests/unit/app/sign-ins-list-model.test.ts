@@ -43,17 +43,20 @@ describe('one sign-in as a row', () => {
       id: 'linear',
       name: 'linear',
       origin: 'global',
-      state: 'Signed in · renews in 41 min',
+      status: 'Signed in',
+      detail: 'renews in 41 min',
       tone: 'ok',
       refresh: { can: true },
       signIn: 'Sign in again',
     });
-    expect(signInRow(mcpConnection({ expiresAt: undefined }), NOW).state).toBe('Signed in');
+    const bare = signInRow(mcpConnection({ expiresAt: undefined }), NOW);
+    expect(bare.status).toBe('Signed in');
+    expect(bare).not.toHaveProperty('detail');
   });
 
   it('reads one that cannot renew as expiring at a time, and offers no Refresh, saying why', () => {
     const row = signInRow(mcpConnection({ renewable: false, expiresAt: at(30) }), NOW);
-    expect(row.state).toBe(`Expires ${clockTime(at(30), NOW)}`);
+    expect(row).toMatchObject({ status: 'Signed in', detail: `expires ${clockTime(at(30), NOW)}` });
     expect(row.tone).toBe('ok');
     expect(row.refresh).toEqual({
       can: false,
@@ -63,17 +66,19 @@ describe('one sign-in as a row', () => {
 
   it('reads an expired sign-in as renewing at the next launch, or as expired when it cannot', () => {
     expect(signInRow(mcpConnection({ state: 'expired' }), NOW)).toMatchObject({
-      state: 'Expired · renews at next launch',
+      status: 'Expired',
+      detail: 'renews at next launch',
       tone: 'pend',
       refresh: { can: true },
     });
     expect(signInRow(mcpConnection({ state: 'expired', renewable: false, expiresAt: at(-30) }), NOW)).toMatchObject({
-      state: `Expired ${clockTime(at(-30), NOW)}`,
+      status: 'Expired',
+      detail: clockTime(at(-30), NOW),
       tone: 'warn',
     });
-    expect(signInRow(mcpConnection({ state: 'expired', renewable: false, expiresAt: undefined }), NOW).state).toBe(
-      'Expired',
-    );
+    const bare = signInRow(mcpConnection({ state: 'expired', renewable: false, expiresAt: undefined }), NOW);
+    expect(bare.status).toBe('Expired');
+    expect(bare).not.toHaveProperty('detail');
   });
 
   it('reads a server nobody signed in to as needing one, with a plain Sign in and no Refresh', () => {
@@ -87,7 +92,7 @@ describe('one sign-in as a row', () => {
       id: 'linear',
       name: 'linear',
       origin: 'global',
-      state: 'Needs sign-in',
+      status: 'Needs sign-in',
       tone: 'warn',
       refresh: { can: false, reason: 'Sign in first: there is nothing to renew.' },
       signIn: 'Sign in',
@@ -97,9 +102,10 @@ describe('one sign-in as a row', () => {
   it('says a renewal failed, and why, ahead of anything else it knows', () => {
     expect(
       signInRow(mcpConnection({ state: 'needs-sign-in', renewable: false, lastRenewError: 'refused' }), NOW),
-    ).toMatchObject({ state: 'Renew failed: refused', tone: 'warn', signIn: 'Sign in again' });
+    ).toMatchObject({ status: 'Renew failed', detail: 'refused', tone: 'warn', signIn: 'Sign in again' });
     expect(signInRow(mcpConnection({ lastRenewError: 'no answer' }), NOW)).toMatchObject({
-      state: 'Renew failed: no answer',
+      status: 'Renew failed',
+      detail: 'no answer',
       refresh: { can: true },
     });
   });
