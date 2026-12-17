@@ -1,9 +1,10 @@
 import { CODE_INPUT, countedPaths, type FileSet, MAX_FOLDER_LINES, plainRelativePath, utf8Text } from './files.ts';
 
 /**
- * THE ONE RULE: the BUILT FILES are the security boundary. At the owner’s yes a sealed child builds each half of the approved
+ * THE ONE RULE: the BUILT FILES are what the owner approves. At the owner’s yes a sealed child builds each half of the approved
  * copy into one file; the build’s own list of inputs must name only files inside the copy (`lib/build-check.ts`); and those built
- * files are what is hashed, recorded as approved, run and served, byte for byte, across restarts. Anything else is refused.
+ * files are what is hashed, recorded as approved, run and served, byte for byte, across restarts. What the built code does at
+ * run time is checked best-effort only — not a jail (PLUGIN_TRUST_SENTENCE, docs/code-plugins.md).
  *
  * So nothing in THIS file is a security gate. It does two cheap, linear things for the person reading the review:
  *
