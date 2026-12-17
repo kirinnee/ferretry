@@ -497,6 +497,44 @@ describe('login_ended moves', () => {
     should(base.proposed).have.length(1);
     should(base.moves).deepEqual([]);
   });
+
+  it('should keep the owner’s No for an ended login across a sweep that could not read the logins', async () => {
+    // Arrange: asked once while the logins read, then the logins go down for a sweep.
+    let up = true;
+    const base = rig(world(), onDead(['f0']));
+    const flaky = new WardenAutoMoveService({
+      facts: async () => {
+        if (!up)
+          throw new (await import('../../daemon/lib/facts-unavailable.ts')).FactsUnavailableError('logins are down');
+        return world();
+      },
+      ownerHold: async () => undefined,
+      blockingJobs: async () => [],
+      stopJobs: async () => ({ stopped: [], survivors: [] }),
+      move: async () => undefined,
+      propose: async () => 'raised',
+      resume: async () => undefined,
+      agentOf: async sessionId => base.agents.get(sessionId),
+      ledger: {
+        read: async () => base.ledger,
+        write: async memory => {
+          base.ledger = memory;
+        },
+      },
+      notifyOwner: async () => undefined,
+      emit: async () => undefined,
+      journal: { record: () => undefined },
+    });
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+    await flaky.run({ fleet, config: config(), nowMs: NOW });
+    up = false;
+
+    // Act
+    await flaky.run({ fleet, config: config(), nowMs: NOW + 60_000 });
+
+    // Assert: the unread sweep dropped nothing the owner said.
+    should((base.ledger as AutoMoveMemory).sessions.f0?.proposed?.trigger).equal('login_ended');
+  });
 });
 
 describe('a login that is signed in again', () => {

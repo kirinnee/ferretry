@@ -387,6 +387,17 @@ export interface AutoMoveSessionMemory {
   };
   /** The last reason it was held for the owner ({@link autoMoveHoldKey}): a standing reason is told once. */
   readonly held?: string;
+  /**
+   * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
+   * because `held` is overwritten by any later hold and dropped when the trigger changes. Only the ferret leaving that
+   * login, or its limit episode ending, clears it; until then the Warden never moves it by itself, marks or no marks.
+   */
+  readonly proposed?: {
+    readonly at: string;
+    /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
+    readonly trigger: WardenAutoMoveTrigger | 'verdict';
+    readonly from: string;
+  };
   /** The limit reset (an ISO instant) this ferret was already resumed at: one automatic resume per reset. */
   readonly resumed?: string;
   /**
@@ -476,6 +487,7 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       moves.length === 0 &&
       session.asked === undefined &&
       session.held === undefined &&
+      session.proposed === undefined &&
       session.resumed === undefined &&
       session.waiting === undefined
     )
@@ -516,6 +528,13 @@ const AutoMoveMemorySchema = z.object({
       moves: z.array(Instant).default([]),
       asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
       held: z.string().min(1).optional(),
+      proposed: z
+        .object({
+          at: Instant,
+          trigger: z.union([WardenAutoMoveTriggerSchema, z.literal('verdict')]),
+          from: z.string().min(1),
+        })
+        .optional(),
       resumed: z.string().min(1).optional(),
       waiting: z.string().min(1).optional(),
     }),
