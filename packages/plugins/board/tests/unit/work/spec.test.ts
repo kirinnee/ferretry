@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { WORK_KINDS, requiredSections, specSection, specTemplate, validateSpec } from '../../../contract/index.ts';
+import {
+  WORK_KINDS,
+  requiredSections,
+  specSection,
+  specSectionList,
+  specTemplate,
+  validateSpec,
+} from '../../../contract/index.ts';
 
 /** A run of backticks: a code fence delimiter. */
 const bt = (count: number): string => '`'.repeat(count);
@@ -220,5 +227,42 @@ describe('specSection', () => {
   test('a missing heading is undefined and an empty one is the empty string', () => {
     expect(specSection(doc, 'Rollback')).toBeUndefined();
     expect(specSection('## Rollback\n\n<!-- hint -->\n', 'Rollback')).toBe('');
+  });
+});
+
+describe('specSectionList', () => {
+  const list = (body: string) => specSectionList(`## Done when\n${body}\n`, 'done when');
+
+  test('a missing heading is undefined and an empty one has no items and no prose', () => {
+    expect(specSectionList('## Goal\nx', 'Done when')).toBeUndefined();
+    expect(list('<!-- hint -->')).toEqual({ items: [], prose: [] });
+  });
+
+  test('every bullet and number style is an item; the smallest indent is the top level', () => {
+    expect(list('- a\n* b\n+ c\n1. d\n2) e')?.items.map(item => item.top)).toEqual([true, true, true, true, true]);
+    expect(list(' - a\n  - b\n - c')?.items).toEqual([
+      { text: 'a', top: true },
+      { text: 'b', top: false },
+      { text: 'c', top: true },
+    ]);
+    expect(list('\t- a\n- b')?.items.map(item => item.top)).toEqual([false, true]);
+  });
+
+  test('a detail line continues the item above; any other line is prose', () => {
+    expect(list('- a\n  more of a\nloose\n  after loose\n-x\n---')).toEqual({
+      items: [{ text: 'a', top: true }],
+      prose: ['loose', 'after loose', '-x', '---'],
+    });
+  });
+
+  test('a code fence holds example text: neither items nor prose, and its delimiters are skipped', () => {
+    expect(list('- a\n```md\n- b\nprose\n```\n~~~\n+ c\n~~~')).toEqual({
+      items: [{ text: 'a', top: true }],
+      prose: [],
+    });
+  });
+
+  test('a bare marker is an empty item', () => {
+    expect(list('-')?.items).toEqual([{ text: '', top: true }]);
   });
 });

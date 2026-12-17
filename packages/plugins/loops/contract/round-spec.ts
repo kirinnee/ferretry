@@ -3,19 +3,22 @@
  * as DATA, and refuses to start rounds when it cannot read them (a task whose checks nobody can read proves nothing):
  *
  *  - `## Done when`: the goals. A goal is a list item that starts with its id (`G1`, `G2`, ...): `- G1: the refusal writes no row`.
- *    A top-level list item that is NOT a goal is refused, never skipped (a dropped criterion is one nobody proves); an
- *    indented item is a detail of the goal above it.
+ *    A top-level list item that is NOT a goal, or a line of prose, is refused, never skipped (a dropped criterion is one
+ *    nobody proves); an indented item is a detail of the goal above it. "Top level" is the smallest indent among the
+ *    section's items, so a list indented as a whole still has its goals at the top.
  *  - `## Built check`: what says the work is built. One item per line, in one of two forms, each optionally ending in
  *    `(proves G1, G2)` to name the goals it proves:
  *      `- run: bun test packages/x`            a command the RUNNER runs on the head (as the lead, see `checkpoint.ts`);
  *      `- check: unit (proves G3)`             a CI check by the name it reports under (read by sha from Pulls).
+ *    Only top-level items are checks (an indented one is a detail), a line of prose is refused, and nothing inside a code
+ *    fence is ever a check.
  *    A goal is proved on a commit when EVERY check naming it passed on that commit. A goal no check names could never be
  *    proved, so it is refused here, not discovered after five rounds.
  *
- * Pure: it reads the text and says what it holds or what is wrong, in sentences a lead can act on. Sections are cut by the Board's
- * own spec reader (`specSection`), so a heading inside a code block or a comment is never one here either.
+ * Pure: it reads the text and says what it holds or what is wrong, in sentences a lead can act on. Sections and their lists are read by the Board's
+ * own spec reader (`specSectionList`), so a heading inside a code block or a comment is never one here either.
  */
-import { specSection } from '@ferretry/plugin-board/contract';
+import { specSectionList, type SpecList } from '@ferretry/plugin-board/contract';
 import { err, ok, type Result } from '@ferretry/std';
 
 /** Goal ids as the spec names them. */
@@ -48,7 +51,6 @@ export const CI_NAMESPACE = 'ci:';
 export const checkName = (check: BuiltCheck): string =>
   check.kind === 'run' ? `${LOCAL_NAMESPACE}${check.command}` : `${CI_NAMESPACE}${check.name}`;
 
-const ITEM = /^\s*(?:[-*]|[0-9]+[.)])\s+(.*\S)\s*$/u;
 const GOAL = /^(G[0-9]+)\b[\s:.)—–-]*(.*)$/u;
 const PROVES = /^(.*?)\s*\(\s*proves\s+(G[0-9]+(?:\s*,\s*G[0-9]+)*)\s*\)\s*$/iu;
 const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u2028\\u2029]', 'u');
@@ -59,44 +61,53 @@ const unticked = (value: string): string => {
   return match?.[1] === undefined ? value : match[1].trim();
 };
 
-const readGoals = (text: string | undefined, problems: string[]): readonly SpecGoal[] => {
-  if (text === undefined || text === '') {
+/** True when the section holds a list item or a line of prose (a fence of examples alone says nothing). */
+const said = (list: SpecList | undefined): list is SpecList =>
+  list !== undefined && (list.items.length > 0 || list.prose.length > 0);
+
+const readGoals = (list: SpecList | undefined, problems: string[]): readonly SpecGoal[] => {
+  if (!said(list)) {
     problems.push('the spec has no `Done when` section with goals (`- G1: ...`)');
     return [];
   }
   const goals: SpecGoal[] = [];
-  for (const line of text.split('\n')) {
-    const item = ITEM.exec(line)?.[1];
-    if (item === undefined || /^\s/u.test(line)) continue;
-    const goal = GOAL.exec(unticked(item));
+  for (const item of list.items) {
+    if (!item.top) continue;
+    const goal = GOAL.exec(unticked(item.text));
     if (goal?.[1] === undefined || !GOAL_ID.test(goal[1])) {
       problems.push(
-        `a \`Done when\` item is not a goal: start it with its id, like \`- G1: ...\`, not: ${item.slice(0, 120)}`,
+        `a \`Done when\` item is not a goal: start it with its id, like \`- G1: ...\`, not: ${item.text.slice(0, 120)}`,
       );
       continue;
     }
     if (goals.some(known => known.id === goal[1])) problems.push(`goal ${goal[1]} is listed twice in \`Done when\``);
     else goals.push({ id: goal[1], text: (goal[2] ?? '').trim() });
   }
+  for (const line of list.prose)
+    problems.push(
+      `a \`Done when\` line is not a goal: write it as an item starting with its id, like \`- G1: ...\`, not: ${line.slice(0, 120)}`,
+    );
   if (goals.length === 0) problems.push('`Done when` names no goal: start each goal with its id, like `- G1: ...`');
   if (goals.length > MAX_GOALS)
     problems.push(`\`Done when\` has ${String(goals.length)} goals; at most ${String(MAX_GOALS)}`);
   return goals;
 };
 
-const readChecks = (text: string | undefined, problems: string[]): readonly BuiltCheck[] => {
-  if (text === undefined || text === '') {
+const readChecks = (list: SpecList | undefined, problems: string[]): readonly BuiltCheck[] => {
+  if (!said(list)) {
     problems.push('the spec has no `Built check` section (`- run: <command>` or `- check: <name>`)');
     return [];
   }
   const checks: BuiltCheck[] = [];
-  for (const line of text.split('\n')) {
-    if (line.trim() === '') continue;
-    const item = ITEM.exec(line)?.[1];
-    const body = item === undefined ? undefined : /^(run|check)\s*:\s*(.*\S)$/iu.exec(item);
+  const lines = [
+    ...list.items.filter(item => item.top).map(item => ({ text: item.text, item: true })),
+    ...list.prose.map(text => ({ text, item: false })),
+  ];
+  for (const line of lines) {
+    const body = line.item ? /^(run|check)\s*:\s*(.*\S)$/iu.exec(line.text) : null;
     if (body?.[1] === undefined || body[2] === undefined) {
       problems.push(
-        `a \`Built check\` line must be \`- run: <command>\` or \`- check: <name>\`, not: ${line.trim().slice(0, 120)}`,
+        `a \`Built check\` line must be \`- run: <command>\` or \`- check: <name>\`, not: ${line.text.slice(0, 120)}`,
       );
       continue;
     }
@@ -130,8 +141,8 @@ const readChecks = (text: string | undefined, problems: string[]): readonly Buil
 /** The goals and the checks of a make spec, or EVERY thing wrong with them (so a lead fixes the spec once). */
 export const readMakeSpec = (markdown: string): Result<MakeSpecChecks, readonly string[]> => {
   const problems: string[] = [];
-  const goals = readGoals(specSection(markdown, 'Done when'), problems);
-  const checks = readChecks(specSection(markdown, 'Built check'), problems);
+  const goals = readGoals(specSectionList(markdown, 'Done when'), problems);
+  const checks = readChecks(specSectionList(markdown, 'Built check'), problems);
   const known = new Set(goals.map(goal => goal.id));
   for (const check of checks)
     for (const id of check.proves)

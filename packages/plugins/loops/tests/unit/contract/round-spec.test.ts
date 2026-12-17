@@ -80,13 +80,86 @@ describe('a goal is never dropped (R1: G10)', () => {
     if (!read.ok) expect(read.error.filter(problem => problem.includes('not a goal'))).toHaveLength(2);
   });
 
-  test('an indented item is a detail of the goal above it, and prose between items is not a list item', () => {
+  test('an indented item or an indented continuation line is a detail of the goal above it, never a goal', () => {
     const read = readMakeSpec(
       spec(
-        'Every goal below is proved.\n\n- G1: a\n  - detail: the empty name\n  - detail: the blank name',
-        '- run: x (proves G1)',
+        '- G1: a\n  - detail: the empty name\n    - deeper\n  continues the goal\n\t* tabbed detail\n- G2: b',
+        '- run: x (proves G1, G2)',
       ),
     );
     expect(read.ok).toBe(true);
+    if (read.ok) expect(read.value.goals.map(goal => goal.id)).toEqual(['G1', 'G2']);
+  });
+
+  test('every bullet and number style is a list item, so a top-level + or 1) item is refused', () => {
+    for (const bad of ['+ Existing records still open', '* Existing records still open', '3) Existing records open']) {
+      const read = readMakeSpec(spec(`- G1: a\n- G2: b\n${bad}`, '- run: x (proves G1, G2)'));
+      if (read.ok) throw new Error(`expected a refusal of ${bad}`);
+      expect(read.error).toHaveLength(1);
+      expect(read.error[0]).toContain('not a goal');
+      expect(read.error[0]).toContain('Existing records');
+    }
+  });
+
+  test('a bare list marker with nothing after it is an item that is not a goal', () => {
+    const read = readMakeSpec(spec('- G1: a\n-', '- run: x (proves G1)'));
+    if (read.ok) throw new Error('expected a refusal');
+    expect(read.error.join(' ')).toContain('not a goal');
+  });
+
+  test('a prose line under Done when is refused with a sentence, never dropped', () => {
+    const read = readMakeSpec(spec('Every goal below is proved.\n\n- G1: a', '- run: x (proves G1)'));
+    if (read.ok) throw new Error('expected a refusal');
+    expect(read.error).toHaveLength(1);
+    expect(read.error[0]).toContain('is not a goal');
+    expect(read.error[0]).toContain('Every goal below is proved.');
+  });
+
+  test('prose that follows a detail line is prose, and an indented line before any item is prose', () => {
+    const read = readMakeSpec(
+      spec('  Before the list.\n- G1: a\nAfter the list.\n  indented after prose', '- run: x (proves G1)'),
+    );
+    if (read.ok) throw new Error('expected a refusal');
+    expect(read.error).toHaveLength(3);
+  });
+
+  test('a list indented as a whole keeps its goals at the top level, so a missing proof is still refused', () => {
+    const read = readMakeSpec(spec(' - G1: a\n - G2: b', '- run: x (proves G1)'));
+    if (read.ok) throw new Error('expected a refusal');
+    expect(read.error).toEqual(['no check proves G2: add `(proves G2)` to the check that shows it']);
+    expect(readMakeSpec(spec('\t- G1: a\n\t- G2: b', '- run: x (proves G1, G2)')).ok).toBe(true);
+  });
+
+  test('nothing inside a code fence is a goal, and a fence alone says nothing', () => {
+    const fenced = spec(
+      '- G1: a\n\n```\n- G2: an example\n+ not a goal\n```\n\n~~~\nprose in a fence\n~~~',
+      '- run: x (proves G1)',
+    );
+    const read = readMakeSpec(fenced);
+    expect(read.ok).toBe(true);
+    if (read.ok) expect(read.value.goals.map(goal => goal.id)).toEqual(['G1']);
+    expect(readMakeSpec(spec('```\n- G1: a\n```', '- run: x')).ok).toBe(false);
+  });
+});
+
+describe('Built check reads the same list (R1: G10)', () => {
+  test('a fenced example is never a command', () => {
+    const read = readMakeSpec(spec('- G1: a', '- run: x (proves G1)\n\n```\n- run: echo example\n```'));
+    expect(read.ok).toBe(true);
+    if (read.ok) expect(read.value.checks.map(checkName)).toEqual(['local:x']);
+  });
+
+  test('an indented item is a detail of the check above it, never a command', () => {
+    const read = readMakeSpec(spec('- G1: a', '- run: x (proves G1)\n  - run: echo detail\n  note about it'));
+    expect(read.ok).toBe(true);
+    if (read.ok) expect(read.value.checks.map(checkName)).toEqual(['local:x']);
+  });
+
+  test('a list indented as a whole is still the checks, and a prose line is refused', () => {
+    const read = readMakeSpec(spec('- G1: a', ' - run: x (proves G1)\n - check: lint (proves G1)'));
+    expect(read.ok).toBe(true);
+    const prose = readMakeSpec(spec('- G1: a', '- run: x (proves G1)\nthen also lint'));
+    if (prose.ok) throw new Error('expected a refusal');
+    expect(prose.error[0]).toContain('then also lint');
   });
 });
