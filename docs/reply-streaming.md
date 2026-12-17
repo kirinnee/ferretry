@@ -72,5 +72,6 @@ While the chat is open, the phone path above speaks the draft.
 
 ## Status
 
-Built: the wire contract and the `Harness.replyDraft` member. In flight under &F10067: the daemon's `draft` frames, the
-ACP, Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
+Built: the wire contract and the `Harness.replyDraft` member, and the ACP drafts (`AcpApi.draft`, served by the Ferretry
+harness and dsh). In flight under &F10067: the daemon's `draft` frames, the
+Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.

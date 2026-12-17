@@ -685,6 +685,14 @@ export class AcpRunner implements Runner, AcpApi {
     return name === undefined ? [] : await this.deps.transcripts.records(name, limit);
   }
 
+  /** The reply being written now (see {@link AcpApi.draft}). The whole block is scrubbed again: a value split across two chunks was in neither. */
+  draft(ferret: string): { readonly id: string; readonly text: string } | undefined {
+    const live = this.#byFerret.get(ferret as FerretId);
+    const merging = live?.view.merging;
+    if (live === undefined || live.view.phase !== 'busy' || merging?.kind !== 'assistant') return undefined;
+    return { id: `${ferret}:${merging.started}`, text: live.scrub.text(merging.text) };
+  }
+
   // ── turns, requests, signals ────────────────────────────────────────────────────────────────────────────────────
 
   async stopTurn(handle: RunnerHandle, stop: RunnerStop, ferret?: FerretId): Promise<RunnerStopOutcome> {
