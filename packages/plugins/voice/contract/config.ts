@@ -86,6 +86,11 @@ export const VoiceConfigSchema = z.strictObject({
    * absent key means) or `google-small` (smaller download and memory, less accurate). A person's pick; never a default switch.
    */
   machineEngine: VoiceGoogleChoiceSchema.optional(),
+  /**
+   * Whether a small keyword model listens for "stop", "wait", "hold on", "pause", "cancel" and "no" while a reply plays, so the person's
+   * word cuts it even when the speech detector heard nothing. Off (or the model not installed) is today's path alone, exactly.
+   */
+  keywordSpotter: z.boolean().default(true),
   postProcessing: z
     .strictObject({
       provider: VoicePostProcessorSchema.default('off'),
