@@ -85,3 +85,43 @@ test('2.4.5: a running turn (footer `esc interrupt`) is working, never a prompt'
   const both = visible.replace('esc interrupt  ', 'esc interrupt  shift+tab agents');
   expect(opencodeScreen.read({ visible: both, cursorX: 5, cursorY: 18 }).working).toBe(true);
 });
+
+test('2.4.5: after one Esc the footer says `esc again to interrupt` and the turn is still working', async () => {
+  const { visible } = await frame('working-armed');
+  expect(visible).toContain('ctrl+p commands');
+  expect(opencodeScreen.read({ visible, cursorX: 5, cursorY: 18 })).toEqual({
+    working: true,
+    atPrompt: false,
+    composer: null,
+  });
+});
+
+test('2.4.5: a narrow pane hides the commands hint, and an idle composer is still ready', async () => {
+  const { visible } = await frame('idle-narrow');
+  expect(visible).not.toContain('ctrl+p commands');
+  expect(opencodeScreen.read({ visible, cursorX: 5, cursorY: 12 })).toEqual({
+    working: false,
+    atPrompt: true,
+    composer: { text: '', placeholder: false, pasted: false },
+  });
+  // The composer and cursor checks still hold without the hint.
+  expect(opencodeScreen.read({ visible, cursorX: 5, cursorY: 20 }).composer).toBeNull();
+  expect(opencodeScreen.read({ visible, cursorX: 1, cursorY: 12 }).composer).toBeNull();
+  expect(
+    opencodeScreen.read({ visible: visible.replace('Build auto', 'Review auto'), cursorX: 5, cursorY: 12 }).composer,
+  ).toBeNull();
+});
+
+test('2.4.5: a narrow pane still reads a running turn (either interrupt label) as working', async () => {
+  const { visible } = await frame('idle-narrow');
+  for (const label of ['esc interrupt', 'esc again to interrupt']) {
+    const running = visible.replace('/work/project:main', label);
+    expect(opencodeScreen.read({ visible: running, cursorX: 5, cursorY: 12 }).working).toBe(true);
+  }
+});
+
+test('2.4.5: a screen with no footer at all after the composer stays unreadable', async () => {
+  const { visible } = await frame('idle-narrow');
+  const bare = visible.slice(0, visible.indexOf('\n  /work/project:main'));
+  expect(opencodeScreen.read({ visible: bare, cursorX: 5, cursorY: 12 }).composer).toBeNull();
+});

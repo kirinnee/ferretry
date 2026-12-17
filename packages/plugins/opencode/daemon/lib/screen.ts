@@ -23,14 +23,15 @@ function foreground(line: string, column: number): string | undefined {
   return undefined;
 }
 
-/** OpenCode's footer while a turn runs: 2.4.2 and the pinned 2.4.5 both say `esc interrupt` (measured). */
-const RUNNING = /\besc interrupt\b/u;
+/** OpenCode's footer while a turn runs: `esc interrupt`, and `esc again to interrupt` once Esc was pressed (editor.rs, v2.4.5). */
+const RUNNING = /\besc (?:again to )?interrupt\b/u;
 const WORKING: HarnessScreenReading = { working: true, atPrompt: false, composer: null };
 
 /**
  * The measured full-screen composer: 2.4.2's start screen (footer `shift+tab agents  ctrl+p commands`) and the pinned
  * 2.4.5 after a turn (footer `<folder>:<branch>  <tokens>  ctrl+p commands`, `tests/fixtures/tui-2.4.5/`). A footer that
- * says `esc interrupt` is a running turn, never a prompt. Unknown screens remain unreadable, with no automatic keys.
+ * says `esc interrupt` (or `esc again to interrupt`) is a running turn, never a prompt. A narrow pane hides the
+ * `ctrl+p commands` hint (prompt_footer.rs `layout`), so the footer is then the first non-blank line under the composer. Unknown screens remain unreadable, with no automatic keys.
  */
 export const opencodeScreen: HarnessScreenReader = {
   key: 'opencode',
@@ -38,8 +39,8 @@ export const opencodeScreen: HarnessScreenReader = {
     if (attributed !== undefined && stripVTControlCharacters(attributed) !== visible) return UNKNOWN;
     const lines = visible.replaceAll('\r\n', '\n').split('\n');
     const closing = lines.findLastIndex(line => /^\s*╹▀{3,}/u.test(line));
-    const footer =
-      closing < 2 ? undefined : lines.slice(closing + 1, closing + 4).find(line => line.includes('ctrl+p commands'));
+    const below = closing < 2 ? [] : lines.slice(closing + 1, closing + 4);
+    const footer = below.find(line => line.includes('ctrl+p commands')) ?? below.find(line => line.trim() !== '');
     if (footer === undefined) return UNKNOWN;
     if (RUNNING.test(footer)) return WORKING;
     const status = lines[closing - 1];
