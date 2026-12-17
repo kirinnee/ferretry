@@ -1,3 +1,9 @@
+## [4.297.3](https://github.com/kirinnee/ferretry/compare/v4.297.2...v4.297.3) (2026-12-17)
+
+### Fixes
+
+* **daemon:** answer a ferret's MCP token without projecting its transcript ([#3543](https://github.com/kirinnee/ferretry/issues/3543)) ([0d4c87d](https://github.com/kirinnee/ferretry/commit/0d4c87d72611901e1188a6058f8fa3bcbd0533f2))
+
 ## [4.297.2](https://github.com/kirinnee/ferretry/compare/v4.297.1...v4.297.2) (2026-12-16)
 
 ### Fixes
