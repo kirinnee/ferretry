@@ -4,6 +4,7 @@
  * kernel's run record (`DAEMON_RUN_FILE`), read through the kernel's own schema and address function.
  */
 import { type DaemonRun, DaemonRunSchema, recordedBindAddress } from '@ferretry/kernel/contract';
+import { ShellError } from './errors.ts';
 
 /** Whether `FY_URL` names the daemon: then the address is that one, whatever home this `fy` resolved. */
 export const daemonUrlPinned = (environment: { readonly FY_URL?: string | undefined }): boolean =>
@@ -82,15 +83,39 @@ export function parseDaemonRun(documentText: string | undefined): DaemonRun | un
 }
 
 /**
+ * An operator pointed `fy` at a home (`FY_HOME`) whose daemon has recorded nothing and whose configuration names no
+ * port. The well-known 7457 is some OTHER home's daemon (on a shared machine, the owner's), so nothing is dialled.
+ */
+export class NoDaemonForHome extends ShellError {
+  constructor(readonly home: string) {
+    super(
+      `no daemon running for ${home}: it has not recorded an address (it may still be starting), and its configuration names no port; start this home's daemon with the daemon start command, or set FY_URL to name one`,
+    );
+    this.name = 'NoDaemonForHome';
+  }
+}
+
+/**
  * An explicit `FY_URL` wins outright (P90); then the bind the daemon recorded, through the kernel's own
  * {@link recordedBindAddress} so client and daemon cannot disagree (P89); then the port the home's own configuration
  * names (`homePort`, from the kernel's `homePortOf`: where this home's daemon WILL bind, so a client looking before
- * any record exists never lands on another home's daemon at 7457); then the well-known default.
+ * any record exists never lands on another home's daemon at 7457).
+ *
+ * With none of those: a client of the DEFAULT home gets the well-known default (that home's daemon is the one that
+ * binds it), but a client pointed at a home by `explicitHome` (`FY_HOME`; see `explicitHome` in `home.ts`) gets
+ * {@link NoDaemonForHome}, because the well-known port is not that home's.
  */
-export function resolveDaemonUrl(explicitUrl: string, run: DaemonRun | undefined, homePort?: number): string {
+export function resolveDaemonUrl(
+  explicitUrl: string,
+  run: DaemonRun | undefined,
+  homePort?: number,
+  explicitHome?: string,
+): string {
   if (explicitUrl.trim() !== '') return explicitUrl.trim();
   if (run !== undefined) return recordedBindAddress(run);
   // A configured 0 asks the OS for a port: there is nothing to dial until the daemon records the one it got. Dial the
   // port that cannot answer, never 7457, which is another home's daemon.
-  return homePort === undefined ? DEFAULT_DAEMON_URL : recordedBindAddress({ host: LOOPBACK, port: homePort });
+  if (homePort !== undefined) return recordedBindAddress({ host: LOOPBACK, port: homePort });
+  if (explicitHome !== undefined) throw new NoDaemonForHome(explicitHome);
+  return DEFAULT_DAEMON_URL;
 }

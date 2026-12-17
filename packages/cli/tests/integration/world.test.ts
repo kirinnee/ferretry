@@ -218,6 +218,121 @@ describe('connecting to the daemon', () => {
     });
   });
 
+  describe('an explicit FY_HOME whose daemon is not up (never the well-known 7457)', () => {
+    const named = (home: string, extra: Record<string, string> = {}) => ({ FY_HOME: join(home, 'private'), ...extra });
+    const noFetch = () => {
+      throw new Error('nothing may be dialled for a home with no address');
+    };
+
+    it('refuses a person’s command with the sentence, starting and dialling nothing', async () => {
+      await withHome(async home => {
+        const world = worldFor(home, named(home, { FY_TOKEN: 'owner-token' }));
+        await should(world.connect({ asOwner: false })).be.rejectedWith(
+          new RegExp(`no daemon running for ${join(home, 'private')}: .*still be starting`, 'u'),
+        );
+      });
+    });
+
+    it('refuses a ferret’s connection the same way', async () => {
+      await withHome(async home => {
+        const world = worldFor(home, named(home, { FY_SESSION_TOKEN: 'fys_pane-credential' }));
+        await should(world.connect({ asOwner: false })).be.rejectedWith(/no daemon running for/u);
+      });
+    });
+
+    it('answers the probe as "down" naming the home, as a value, without a request', async () => {
+      await withHome(async home => {
+        const world = createWorld({
+          io: capturedIo(),
+          environment: named(home),
+          userHome: home,
+          identity: { binary: 'fy', version: '5.0.0' },
+          product: 'ferretry',
+          registry: registryOf(),
+          selfPath: join(home, 'bin', 'fy'),
+          process: NO_PROCESS,
+          fetcher: noFetch as unknown as typeof fetch,
+        });
+        const probe = await world.probe();
+        should(probe.state).equal('down');
+        should(probe.baseUrl).equal(join(home, 'private'));
+        should((probe as { why: string }).why).match(/no daemon running for/u);
+      });
+    });
+
+    it('still starts the daemon on request (fy daemon start): the launcher waits for the record the daemon writes', async () => {
+      await withHome(async home => {
+        const priv = join(home, 'private');
+        const live = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json(HEALTH) });
+        try {
+          const world = createWorld({
+            io: capturedIo(),
+            environment: named(home),
+            userHome: home,
+            identity: { binary: 'fy', version: '5.0.0' },
+            product: 'ferretry',
+            registry: registryOf(),
+            selfPath: join(home, 'bin', 'fy'),
+            process: {
+              exists: path => path === join(home, 'bin', 'fyd'),
+              which: () => null,
+              spawnDetached: () => {
+                void mkdir(join(priv, 'run'), { recursive: true }).then(async () => {
+                  await writeFile(
+                    join(priv, 'run', 'daemon.json'),
+                    JSON.stringify({
+                      format: 1,
+                      socket: join(priv, 'run', 'fyd.sock'),
+                      host: '127.0.0.1',
+                      port: live.port,
+                      pid: 4242,
+                      version: '5.0.0',
+                    }),
+                  );
+                });
+              },
+            },
+          });
+          const launched = await world.launch();
+          should(launched).deepEqual({ started: true, baseUrl: `http://127.0.0.1:${String(live.port)}` });
+        } finally {
+          await live.stop(true);
+        }
+      });
+    });
+
+    it('dials the run record when there is one, and FY_URL when set', async () => {
+      await withHome(async home => {
+        const { port } = daemon();
+        const run = join(home, 'private', 'run');
+        await mkdir(run, { recursive: true });
+        await writeFile(
+          join(run, 'daemon.json'),
+          JSON.stringify({
+            format: 1,
+            socket: join(run, 'fyd.sock'),
+            host: '127.0.0.1',
+            port,
+            pid: 4242,
+            version: '5.0.0',
+          }),
+        );
+        const recorded = await worldFor(home, named(home, { FY_TOKEN: 't' })).connect({ asOwner: false });
+        should(recorded.baseUrl).equal(`http://127.0.0.1:${String(port)}`);
+      });
+      await withHome(async home => {
+        const { port } = daemon();
+        const pinned = await worldFor(
+          home,
+          named(home, { FY_TOKEN: 't', FY_URL: `http://127.0.0.1:${String(port)}` }),
+        ).connect({
+          asOwner: false,
+        });
+        should(pinned.baseUrl).equal(`http://127.0.0.1:${String(port)}`);
+      });
+    });
+  });
+
   it('should never start a daemon for a ferret: it exists because one ran', async () => {
     await withHome(async home => {
       const dead = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });

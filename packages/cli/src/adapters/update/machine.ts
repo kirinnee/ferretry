@@ -9,7 +9,7 @@ import { resolveDaemonLayout } from '../../lib/daemon/layout.ts';
 import type { IStateHomeClaimPort } from '../../lib/daemon/ports.ts';
 import { DirectSupervisor, LaunchdSupervisor, SystemdSupervisor } from '../../lib/daemon/supervisor.ts';
 import type { Environment } from '../../lib/credential.ts';
-import { daemonRunPath } from '../../lib/home.ts';
+import { daemonRunPath, explicitHome } from '../../lib/home.ts';
 import { parseDaemonRun, resolveDaemonUrl } from '../../lib/address.ts';
 import { UpdateLifecycle } from '../../lib/update/lifecycle.ts';
 import type { IDaemonUpdateViewPort } from '../../lib/update/ports.ts';
@@ -142,6 +142,7 @@ export function buildUpdateMachine(
           '',
           parseDaemonRun(await readDaemonRunDocument(daemonRunPath(inputs.home))),
           await readHomePort(inputs.home),
+          explicitHome(environment, inputs.home),
         );
         const response = await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(3_000) });
         if (!response.ok) return undefined;

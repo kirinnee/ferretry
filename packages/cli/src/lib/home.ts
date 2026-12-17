@@ -9,6 +9,16 @@ export function resolveHome(userHome: string, fyHome: string | undefined, produc
   return withoutTrailingSlashes(fyHome.trim());
 }
 
+/**
+ * The home the operator NAMED: `home` (as {@link resolveHome} spelled it) when `FY_HOME` is present and not blank,
+ * else `undefined` for the default `~/.<product>`. Only a named home is refused the well-known port when its daemon
+ * is not up (`resolveDaemonUrl`).
+ */
+export const explicitHome = (
+  environment: { readonly FY_HOME?: string | undefined },
+  home: string,
+): string | undefined => ((environment.FY_HOME?.trim() ?? '') === '' ? undefined : home);
+
 /** Where Gate keeps the admin token (§7.1 `state/gate/admin-token`). */
 export const adminTokenPath = (home: string): string => join(home, 'state', 'gate', 'admin-token');
 

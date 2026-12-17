@@ -9,7 +9,7 @@ import { daemonUrlPinned, isLocalDaemonUrl, parseDaemonRun, resolveDaemonUrl } f
 import { InventoryCache } from '../../lib/client.ts';
 import { type Environment, ownFerretId } from '../../lib/credential.ts';
 import { DaemonRefusal, ShellError } from '../../lib/errors.ts';
-import { daemonRunPath } from '../../lib/home.ts';
+import { daemonRunPath, explicitHome } from '../../lib/home.ts';
 import type { Connection } from '../../lib/world.ts';
 import { SessionCredentialGateway } from '../agent-tools/session-credential-gateway.ts';
 import type { DaemonTransport } from '../../lib/client.ts';
@@ -36,6 +36,7 @@ export function daemonAddressing(environment: Environment, home: string): Daemon
         environment.FY_URL ?? '',
         pinned ? undefined : await run(),
         pinned ? undefined : await readHomePort(home),
+        explicitHome(environment, home),
       ),
     instance: async () => {
       if (pinned) return undefined;

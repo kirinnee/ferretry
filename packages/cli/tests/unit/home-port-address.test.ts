@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { resolveDaemonUrl } from '../../src/lib/address.ts';
+import { NoDaemonForHome, resolveDaemonUrl } from '../../src/lib/address.ts';
+import { ShellError } from '../../src/lib/errors.ts';
 
 const run = { format: 1 as const, socket: '/s', host: '127.0.0.1', port: 7777, pid: 5, version: '5.0.0' };
 
@@ -19,5 +20,32 @@ describe('where the client dials: FY_URL, the run record, the home’s configure
   test('nothing configured keeps the well-known default', () => {
     expect(resolveDaemonUrl('', undefined, undefined)).toBe('http://127.0.0.1:7457');
     expect(resolveDaemonUrl('', undefined)).toBe('http://127.0.0.1:7457');
+  });
+});
+
+describe('an explicit FY_HOME with nothing to dial is refused, never sent to 7457 (another home’s daemon)', () => {
+  const home = '/tmp/private-test-home';
+  test('no FY_URL, no run record, no configured port: the sentence names the home and says it may still be starting', () => {
+    expect(() => resolveDaemonUrl('', undefined, undefined, home)).toThrow(NoDaemonForHome);
+    expect(() => resolveDaemonUrl('', undefined, undefined, home)).toThrow(
+      /no daemon running for \/tmp\/private-test-home: .*still be starting/u,
+    );
+  });
+  test('the refusal is a ShellError, so the router prints its sentence and exits', () => {
+    expect(new NoDaemonForHome(home)).toBeInstanceOf(ShellError);
+    expect(new NoDaemonForHome(home).name).toBe('NoDaemonForHome');
+  });
+  test('FY_URL still wins outright', () => {
+    expect(resolveDaemonUrl('http://127.0.0.1:1', undefined, undefined, home)).toBe('http://127.0.0.1:1');
+  });
+  test('a run record answers with its own address', () => {
+    expect(resolveDaemonUrl('', run, undefined, home)).toBe('http://127.0.0.1:7777');
+  });
+  test('a configured port is the home’s own daemon and is dialled, 0 included', () => {
+    expect(resolveDaemonUrl('', undefined, 7603, home)).toBe('http://127.0.0.1:7603');
+    expect(resolveDaemonUrl('', undefined, 0, home)).toBe('http://127.0.0.1:0');
+  });
+  test('the default home (no explicit home) is unchanged: it IS the daemon that binds 7457', () => {
+    expect(resolveDaemonUrl('', undefined, undefined, undefined)).toBe('http://127.0.0.1:7457');
   });
 });

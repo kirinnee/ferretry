@@ -50,10 +50,10 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function machine() {
+function machine(environment: Record<string, string> = { FY_HOME: home, FY_URL: 'http://127.0.0.1:19999', PATH: '' }) {
   return buildUpdateMachine(
     {
-      environment: { FY_HOME: home, FY_URL: 'http://127.0.0.1:19999', PATH: '' },
+      environment,
       userHome: root,
       home,
       product: 'ferretry',
@@ -86,7 +86,12 @@ test('P89 fy update health reaches a wildcard bind on loopback at the recorded p
   expect(dialled).toEqual(['http://127.0.0.1:17458/healthz']);
 });
 
-test('P89 fy update health with no run record dials the daemon default, never the old 7431', async () => {
-  expect(await machine().deps.lifecycle.probe()).toBeUndefined();
+test('P89 fy update health with the default home and no run record dials the daemon default, never the old 7431', async () => {
+  expect(await machine({ PATH: '' }).deps.lifecycle.probe()).toBeUndefined();
   expect(dialled).toEqual(['http://127.0.0.1:7457/healthz']);
+});
+
+test('an explicit FY_HOME with no run record and no configured port dials nothing: 7457 is another home’s daemon', async () => {
+  expect(await machine().deps.lifecycle.probe()).toBeUndefined();
+  expect(dialled).toEqual([]);
 });

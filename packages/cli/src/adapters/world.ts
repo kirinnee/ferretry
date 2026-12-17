@@ -2,12 +2,12 @@
 import { existsSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
-import { isLocalDaemonUrl } from '../lib/address.ts';
+import { isLocalDaemonUrl, type NoDaemonForHome } from '../lib/address.ts';
 import { AS_OWNER_NOTE, credentialPlan, type Environment, ownFerretId } from '../lib/credential.ts';
 import { ShellError } from '../lib/errors.ts';
 import { adminTokenPath, daemonRunPath, resolveHome } from '../lib/home.ts';
 import type { CommandRegistry } from '../lib/registry.ts';
-import type { CliWorld, Connection, Identity } from '../lib/world.ts';
+import type { CliWorld, Connection, Identity, Probe } from '../lib/world.ts';
 import {
   daemonAddressing,
   inventoryCache,
@@ -53,7 +53,17 @@ export function createWorld(inputs: WorldInputs): CliWorld {
   /** The kernel's run record, read each time: a daemon that has just started decides its own port and records it. */
   const addressing = daemonAddressing(environment, home);
   const { pinned, baseUrl } = addressing;
-  const probe = async () => probeHealth(await baseUrl(), fetcher);
+  // A named home whose daemon has recorded nothing has no address to dial: that is the answer "down" (the launcher then
+  // waits for the record to appear), never a throw, and never the well-known port. `baseUrl` names the home instead.
+  const probe = async (): Promise<Probe> => {
+    const address = await baseUrl().then(
+      url => ({ url }),
+      (refusal: NoDaemonForHome) => refusal,
+    );
+    return 'url' in address
+      ? probeHealth(address.url, fetcher)
+      : { state: 'down', baseUrl: address.home, why: address.message };
+  };
   const launch = async () =>
     launchDaemon({
       selfPath: inputs.selfPath,

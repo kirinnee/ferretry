@@ -12,7 +12,7 @@ import { DaemonController, type DaemonControlReads } from '../../lib/daemon/cont
 import { resolveDaemonLayout } from '../../lib/daemon/layout.ts';
 import { DirectSupervisor, LaunchdSupervisor, SystemdSupervisor } from '../../lib/daemon/supervisor.ts';
 import type { Environment } from '../../lib/credential.ts';
-import { daemonRunPath } from '../../lib/home.ts';
+import { daemonRunPath, explicitHome } from '../../lib/home.ts';
 import { PlainProgress } from '../../lib/update/progress.ts';
 import { NixProfileSwitch } from '../../lib/update/profile-switch.ts';
 import { HostInstallFacts } from '../update/install-facts.ts';
@@ -106,6 +106,7 @@ export function buildDaemonController(
           '',
           parseDaemonRun(await readDaemonRunDocument(daemonRunPath(inputs.home))),
           await readHomePort(inputs.home),
+          explicitHome(environment, inputs.home),
         ),
       inputs.fetcher,
     ),
