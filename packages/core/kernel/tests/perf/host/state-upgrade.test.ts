@@ -12,13 +12,22 @@ import { join } from 'node:path';
 import { StoreUpgradingError } from '../../../host/state/errors.ts';
 import { createNodeHostFs } from '../../../host/state/host-fs.ts';
 import { createStatePort } from '../../../host/state/state-port.ts';
-import { UpgradeTracker } from '../../../host/state/upgrade.ts';
+import { UNPACED, UpgradeTracker } from '../../../host/state/upgrade.ts';
 import { settle, upLog } from '../../unit/host-state/upgrade-support.ts';
 
 const MIB = 1024 * 1024;
 const SIZE = 64 * MIB;
 /** One slice of the journal upgrade may hold the main thread this long (the daemon's own budget). */
 const SLICE_BUDGET_MS = 60;
+/**
+ * A slice is timed by the CPU this process spends (user + system), not by the clock: the budget is about how much WORK
+ * one slice does on the thread, and a wall clock also counts every millisecond a busy runner kept the thread off a core
+ * (measured: a 5-10 ms slice read 0.3-0.9 s at four times as many busy processes as cores).
+ */
+const cpuMs = (): number => {
+  const used = process.cpuUsage();
+  return (used.user + used.system) / 1000;
+};
 const homes: string[] = [];
 afterAll(async () => {
   for (const home of homes) await rm(home, { recursive: true, force: true });
@@ -48,7 +57,7 @@ describe('a 64 MiB journal is upgraded without holding the thread', () => {
       pluginId: 'demo',
       files: [upLog],
       fs: createNodeHostFs(),
-      upgrade: { tracker, slice: ms => void slices.push(ms) },
+      upgrade: { tracker, pacing: { ...UNPACED, nowMs: cpuMs }, slice: ms => void slices.push(ms) },
     });
     const rssBefore = process.memoryUsage().rss;
     let rssPeak = rssBefore;
@@ -83,7 +92,7 @@ describe('a 64 MiB journal is upgraded without holding the thread', () => {
     expect(slices.length).toBeGreaterThan(200);
     const worst = Math.max(...slices);
     console.log(
-      `M upgrade 64 MiB jsonl (a slice = scan + step + encode on the main thread; the join and the fsynced append run off it): ${lines} lines, ${slices.length} slices, worst slice ${worst.toFixed(1)} ms, p99 ${slices.toSorted((a, b) => a - b)[Math.floor(slices.length * 0.99)]?.toFixed(1)} ms, wall ${(wallMs / 1000).toFixed(1)} s, rss +${Math.round((rssPeak - rssBefore) / MIB)} MiB, refused calls ${refused}`,
+      `M upgrade 64 MiB jsonl (a slice = scan + step + encode on the main thread, in CPU ms; the join and the fsynced append run off it): ${lines} lines, ${slices.length} slices, worst slice ${worst.toFixed(1)} ms, p99 ${slices.toSorted((a, b) => a - b)[Math.floor(slices.length * 0.99)]?.toFixed(1)} ms, wall ${(wallMs / 1000).toFixed(1)} s, rss +${Math.round((rssPeak - rssBefore) / MIB)} MiB, refused calls ${refused}`,
     );
     // The slices ARE the calls (hundreds of them): the p99 slice under the budget, at most 2 over, none 10x over.
     expect(callProblems(slices, SLICE_BUDGET_MS)).toEqual([]);
