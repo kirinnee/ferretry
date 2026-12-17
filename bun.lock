@@ -1152,6 +1152,27 @@
         "react-test-renderer": "^19.0.0",
       },
     },
+    "packages/plugins/writing": {
+      "name": "@ferretry/plugin-writing",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "lucide-react": "^0.468.0",
+        "react": "^19.0.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@happy-dom/global-registrator": "^20.11.1",
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "react-dom": "^19.0.0",
+      },
+    },
     "packages/std": {
       "name": "@ferretry/std",
       "version": "5.0.0",
@@ -1316,6 +1337,8 @@
     "@ferretry/plugin-voice": ["@ferretry/plugin-voice@workspace:packages/plugins/voice"],
 
     "@ferretry/plugin-warden": ["@ferretry/plugin-warden@workspace:packages/plugins/warden"],
+
+    "@ferretry/plugin-writing": ["@ferretry/plugin-writing@workspace:packages/plugins/writing"],
 
     "@ferretry/std": ["@ferretry/std@workspace:packages/std"],
 

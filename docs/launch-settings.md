@@ -7,14 +7,15 @@ when a ferret is created).
 
 ## Live
 
-| Setting                                                           | Why it is live                                                                           |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; the daemon records what the CLI then reports                    |
-| Fast mode, from the ⚡ switch or `/fast`                          | sent to the running CLI and confirmed by what it reports ([fast-mode.md](fast-mode.md))  |
-| What other devices may do (grants, operator password)             | the daemon decides every request with the document as it is now ([grants.md](grants.md)) |
-| What agents may control (terminals, browsers, files, …)           | the daemon asks the policy on every agent call ([agent-tools.md](agent-tools.md))        |
-| Passive learning, per ferret (Actions)                            | re-instructs the running ferret with a queued message ([lessons.md](lessons.md))         |
-| Warden, speed-up keys, secrets in the secret store                | the daemon reads them when it uses them, never the CLI                                   |
+| Setting                                                           | Why it is live                                                                                   |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; the daemon records what the CLI then reports                            |
+| Fast mode, from the ⚡ switch or `/fast`                          | sent to the running CLI and confirmed by what it reports ([fast-mode.md](fast-mode.md))          |
+| What other devices may do (grants, operator password)             | the daemon decides every request with the document as it is now ([grants.md](grants.md))         |
+| What agents may control (terminals, browsers, files, …)           | the daemon asks the policy on every agent call ([agent-tools.md](agent-tools.md))                |
+| The writing prompt, whenever the file's version in effect changes | re-instructs every running ferret with a queued message ([writing-prompt.md](writing-prompt.md)) |
+| Passive learning, per ferret (Actions)                            | re-instructs the running ferret with a queued message ([lessons.md](lessons.md))                 |
+| Warden, speed-up keys, secrets in the secret store                | the daemon reads them when it uses them, never the CLI                                           |
 
 The model, effort and fast switches go through `POST /v1/ferrets/:id/runtime` (Runtimes mounts it, Ferrets serves it over the
 ferret's own harness). **A person may switch any ferret; a ferret may switch only itself and its helpers (its descendants), never its lead** — anyone else
