@@ -8,6 +8,7 @@ export * from './authority.ts';
 export * from './find.ts';
 export * from './ids.ts';
 export * from './input.ts';
+export * from './one-off.ts';
 export * from './page.ts';
 export * from './receipts.ts';
 export * from './sources.ts';

@@ -130,6 +130,11 @@ function scopeConditions(query: AskFindParsed, caller: string, now: string, forD
     where.push('id = (SELECT ask_id FROM raise_keys WHERE raiser = ? AND raise_key = ?)');
     params.push(caller, query.key);
   }
+  if (query.keyPrefix !== undefined) {
+    // A raise key is printable ASCII, so DEL sorts after every key that starts with the prefix.
+    where.push('id IN (SELECT ask_id FROM raise_keys WHERE raiser = ? AND raise_key >= ? AND raise_key < ?)');
+    params.push(caller, query.keyPrefix, `${query.keyPrefix}\u007f`);
+  }
   return { where, params };
 }
 

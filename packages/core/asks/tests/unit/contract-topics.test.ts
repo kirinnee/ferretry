@@ -176,7 +176,7 @@ test('a pick-many reply lists the options it picked, each one an option the fiel
   expect(reply({ regions: 'eu' })).toContain('takes a list');
   expect(reply({ regions: ['eu', ' eu '] })).toContain('lists an option twice');
   expect(reply({ regions: [] })).toContain('needs an answer');
-  expect(reply({ regions: [' '] })).toContain('needs an answer');
+  expect(reply({ regions: [' '] })).toContain('is not an option of field regions');
   // a field that takes one answer takes a string, not a list
   expect(replyProblem(form, { type: 'form', values: { region: ['eu'], ok: 'Yes' } })).toContain('takes one answer');
   expect(
@@ -246,4 +246,25 @@ test('the stored thread keeps replies, freezes the owner’s reply and takes the
     { action: { type: 'later' }, after: 'third' },
   ]);
   expect(currentAction(stored)).toEqual({ type: 'got-it' });
+});
+
+test('an optional field is checked for its shape and every member first: only an omitted field or an empty list is no selection', () => {
+  const optional: AgendaAction = {
+    type: 'form',
+    fields: [
+      { id: 'region', type: 'many', label: 'Region', required: false, options: [{ label: 'EU' }, { label: 'US' }] },
+      { id: 'size', type: 'one', label: 'Size', required: false, options: [{ label: 'S' }, { label: 'L' }] },
+    ] as never,
+  };
+  const reply = (values: Record<string, string | string[]>) => replyProblem(optional, { type: 'form', values });
+  expect(reply({})).toBeUndefined();
+  expect(reply({ region: [] })).toBeUndefined();
+  expect(reply({ size: '' })).toBeUndefined();
+  expect(reply({ region: ['EU'], size: 'L' })).toBeUndefined();
+  expect(reply({ region: [' '] })).toContain('is not an option of field region');
+  expect(reply({ region: [''] })).toContain('is not an option of field region');
+  expect(reply({ region: ['EU', ' '] })).toContain('is not an option of field region');
+  expect(reply({ region: '' })).toContain('takes a list');
+  expect(reply({ size: [] })).toContain('takes one answer');
+  expect(reply({ size: ['S'] })).toContain('takes one answer');
 });

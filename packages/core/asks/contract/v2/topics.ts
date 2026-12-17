@@ -232,14 +232,21 @@ export const LATER_DEFAULT_DAYS = 14;
 
 // ─── a one-off request ────────────────────────────────────────────────────────────────────────────────────────
 
+/** The longest key a one-off request is made under: the agenda's own raise key is `oneoff:` and the key, and a raise key is at most 192. */
+export const MAX_ONE_OFF_KEY = 185;
+
 /**
  * A one-off request that belongs to no work (a GitHub code, a sign-in, a full disk) gets its OWN small topic and one agenda on it,
  * pruned like any other: `oneOff` makes both, once per `key`. The request itself stays with whoever owns it (a Vault input is
  * still typed on its own form): the agenda only says it is waiting, and the owner's `got-it` on it is that owner's to apply.
  */
 export const OneOffSchema = z.strictObject({
-  /** The producer's own key for the request (its request id): one request is one topic and one agenda however often it is raised. */
-  key: RaiseKeySchema,
+  /**
+   * The producer's own key for the request (its request id): one request is one topic and one agenda however often it is raised. The
+   * agenda is raised under `oneOffKey(key)`, which spells the key out, so the producer can find every request of its own again by the
+   * start of it (`find({ keyPrefix })`) and close the ones whose thing has ended, whatever became of its notice.
+   */
+  key: RaiseKeySchema.max(MAX_ONE_OFF_KEY),
   title: oneLine(MAX_TITLE),
   premise: z.string().trim().min(1).max(MAX_WHY),
   context: z.string().max(MAX_CONTEXT).default(''),
@@ -256,8 +263,14 @@ export interface OneOffRef {
   readonly agenda: AskId;
 }
 
+const ONE_OFF_KEY_PREFIX = 'oneoff:';
+
 /** The raise key an agenda of a one-off request is found by (`find` with `key`, by the producer that raised it). */
-export const oneOffKey = (key: string): string => `oneoff:${oneOffHash(key)}`;
+export const oneOffKey = (key: string): string => `${ONE_OFF_KEY_PREFIX}${key}`;
+
+/** The producer's own key an agenda's raise key was made from, or `undefined` when that raise key is not a one-off's. */
+export const oneOffProducerKey = (raiseKey: string | undefined): string | undefined =>
+  raiseKey?.startsWith(ONE_OFF_KEY_PREFIX) === true ? raiseKey.slice(ONE_OFF_KEY_PREFIX.length) : undefined;
 
 /**
  * A short, fixed-size name for a producer's key: the first 128 bits of its SHA-256. A producer's key may hold a slash and may be as long
@@ -337,23 +350,25 @@ function formProblem(fields: readonly AgendaFormField[], values: FormValues): st
   for (const field of fields) {
     // Own properties only: a field named `constructor`, `toString` or `__proto__` is an ordinary field, absent when not sent.
     const value = Object.hasOwn(values, field.id) ? values[field.id] : undefined;
-    const picked = typeof value === 'string' ? [value] : (value ?? []);
-    const empty = picked.every(each => each.trim() === '');
-    if (empty) {
-      if (field.required !== false) return `field ${field.id} needs an answer`;
-      continue;
-    }
+    // The SHAPE and every member are checked first, so an optional field's emptiness never excuses a value the field did not offer:
+    // only an omitted field or an empty list is "no selection"; a blank member is a member, and is not an option.
     if (field.type === 'many') {
-      // A pick-many names each option it picked, one string each; every one must be an option the field offered.
-      if (typeof value === 'string') return `field ${field.id} takes a list of the options picked`;
+      if (value !== undefined && typeof value === 'string')
+        return `field ${field.id} takes a list of the options picked`;
+      const picked = value ?? [];
       const allowed = (field.options ?? []).map(option => option.label.trim());
       const unknown = picked.find(each => !allowed.includes(each.trim()));
       if (unknown !== undefined) return `${unknown} is not an option of field ${field.id} (${allowed.join(', ')})`;
       if (new Set(picked.map(each => each.trim())).size !== picked.length)
         return `field ${field.id} lists an option twice`;
+      if (picked.length === 0 && field.required !== false) return `field ${field.id} needs an answer`;
       continue;
     }
-    if (typeof value !== 'string') return `field ${field.id} takes one answer, not a list`;
+    if (value !== undefined && typeof value !== 'string') return `field ${field.id} takes one answer, not a list`;
+    if (value === undefined || value.trim() === '') {
+      if (field.required !== false) return `field ${field.id} needs an answer`;
+      continue;
+    }
     const allowed =
       field.type === 'yesno'
         ? ['Yes', 'No']

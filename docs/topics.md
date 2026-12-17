@@ -23,10 +23,14 @@ the round does not take.
 round, across restarts and fresh request ids. A round is open, **answering**, then answered (or open again, when the raiser refused or
 failed). The mark (`ask_objects.answering`, `answering: true` on a read) holds that answer's id, giver, time, request id and words; it is
 written in the agenda's queue BEFORE the raiser's `apply` starts and cleared in the same transaction that records the answer.
+**The durable mark is the only gate.** It is cleared ONLY by committing that attempt's outcome under the agenda's queue: applied, so the
+round is answered with that reply; a definitive refusal by the raiser, so it is open again. No timeout, no in-memory slot and no later act
+clears it or reopens the round, and a failed second apply never settles another attempt. An attempt this process is still landing is not
+applied again by a queued act: that act is refused 409 and the landing commits first.
 
-- While the round is answering, **a different reply, a `later`, a withdrawal and an owner dismissal are refused** (409, naming the pending
-  answer), and so is a whole write of the agenda. The SAME reply under a fresh request id is that answer's own retry: it is applied under
-  the pending answer's id, giver and words, and is one application.
+- While the round is answering, **every reply (any words, any request id), a `later`, a withdrawal and an owner dismissal are refused**
+  (409, naming nothing), and so is a whole write of the agenda. Only the attempt that was written settles or clears the mark (its `attempt` uuid).
+  A reply's receipt is keyed by the agenda AND the request id: one request id on two agendas is two requests.
 - A round already answered refuses any other reply (409 `closed`, naming the recorded answer); the same reply is a no-op. A close of an
   answered agenda stays a no-op: nothing is withdrawn and the recorded answer is untouched.
 - A reply that outlives its deadline (503 `source_timeout`) leaves the round answering: if the raiser lands it later, the reply is
@@ -114,7 +118,10 @@ No row is rewritten. A topic operation on an existing item works under its exist
 - `POST /v1/agendas` may name an old item as the topic of a new agenda (same writers as a topic: the owner, its raiser or its ferret).
 - `PUT /v1/topics/:id` writes the topic WHOLE onto the old item through the item's own patch (its etag, its refusals): the premise and
   context are its words and the tab titles its tab names; its options, fields and recommendation stay as they are. A tab `id` and `type`
-  have no place in an old item and are not kept.
+  are kept beside it: the id, title and type each tab was written with are recorded in the item's own `ask_objects` row (no topic, no
+  action: only that projection) in the SAME transaction as the patch, and the next read gives the accepted document back; a write that
+  changes only a tab's id or type is a change (a new etag). A tab the item holds under another name (a plain patch renamed it) reads as the
+  old item gives it again: an id made from its name, the type `tab`.
 - `GET /v1/agendas/:id` reads an old ask as an agenda that is its own topic, with the action its kind implies (a choice without a
   recommendation reads with its first option recommended, and says so). It is answered on its OLD path only: `POST /v1/agendas/:id/answer`
   is for agendas of the new kind and answers 404 for an old ask.
@@ -126,12 +133,28 @@ No row is rewritten. A topic operation on an existing item works under its exist
 
 A GitHub code, a sign-in, a full disk each get their OWN small topic and one agenda, pruned like any other (there is no standing machine
 topic): `AsksApiV2.oneOff({key, title, premise, context, after, urgency})` makes both once per `key` and answers the same two ids on a
-repeat, even after a crash between the two writes. The agenda carries the raise key `oneoff:<hash of key>` (`oneOffKey`: the first 128 bits of the key's SHA-256), and its request
-ids are made from the same hash, so a key with a slash, or one as long as a raise key may be, fits every limit; the producer finds it with
-`find({key: oneOffKey(key)})` and closes it when the request ends; the topic is then pruned. The request itself stays with its owner: a **Vault input**
-is still typed on its own form and its ask is still the input ask; the agenda is only the owner's "a code is needed" on the topic list,
-and an answer to it reaches Vault's `apply`, which refuses it with the sentence that sends the owner to the form. Vault wires it (best
-effort: a topic that cannot be made never fails the input ask). No disk alert producer exists in this repo yet; it calls the same path.
+repeat, even after a crash between the two writes. The `key` is the PRODUCER's durable key for its thing (at most 185 characters). The agenda
+carries the raise key `oneoff:<key>` (`oneOffKey`), which spells the key out; its request ids are made from a hash of the key, so a key with
+a slash, or a long one, fits every limit. The producer closes the agenda when its thing ends, and **finds its own again by the start of the key**
+(`find({keyPrefix})`, per raiser, like `key`): `openRequests(asks, prefix, kinds)` lists the requests still open, whether their ask or
+only their agenda is left, and `closeRequest(asks, key, close, requestId)` ends the ask and the agenda by their keys, each only when open.
+So a restart reconciles by KEY, never through the notice: a notice the owner dismissed, or an agenda closed first, leaves a half that is
+still found and closed (either interrupted close order finishes on the next call). The request itself stays with its owner (a Vault input
+is typed on its own form; a phone approval ends on the phone); the agenda is only the owner's "this is waiting" on the topic list.
+
+Every producer of a one-off request, its key and how it ends:
+
+| Producer                        | Key                                    | Closed by                                                               | After a restart                                                                                  |
+| ------------------------------- | -------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Vault input request             | `vault.input:<request>:<n>`            | the input adapter's `close` (the request ending)                        | the request is raised again under the same key; none is closed by a sweep (declared gap)         |
+| Accounts phone approval         | `accounts.phone-approval:<id>`         | `PhoneApprovalAsksAdapter.close` (answered, expired, withdrawn)         | `accounts.phone-approvals-restore` closes every one still open (no approval outlives a restart)  |
+| Accounts sign-in plan           | `accounts.task-plan:<id>`              | `TaskPlanAsksAdapter.close` (answered, revoked, expired, session ended) | `accounts.task-plans-restore` closes every one still open (plans live in memory)                 |
+| Logins "needs signing in again" | `logins.login-ended:<login>:<sign-in>` | the notice pass, when that sign-in is no longer the login's ended one   | every pass sweeps the open requests by `logins.login-ended:`; a login not read keeps its request |
+
+Not one-off requests, so plain asks (no topic): Accounts rule suggestions, recipe proposals, identity re-link questions and the 2FA seed
+stage (standing proposals and decisions of the owner's, each with its own lifecycle), Logins reminders, the Warden's escalations and the
+Board's gates. No disk alert producer exists in this repo yet; it calls the same path. Each producer wires it best effort: a topic that
+cannot be made never fails the ask.
 
 ## Routes and verbs
 
@@ -143,8 +166,10 @@ effort: a topic that cannot be made never fails the input ask). No disk alert pr
 - No UI (E16, E21), no search (E22), no writing prompt (E19).
 - A topic rewritten while an old agenda of it is closed does not restart the topic's retention age (it is keyed to the last agenda close).
 - A topic has no lead when the owner wrote it: no ferret can post an agenda on it until a lead is assigned (the Work model's lead is not set by E7a).
-- A topic or agenda read assembles the row and the document from two reads; it verifies the version and state are unchanged after the
-  document and reads again if not (5 attempts, then 409 `busy`), so a read is never a row of one version with the document of another.
+- A topic or agenda read is ONE worker transaction: the row, the document and (a topic) the pages of its agendas, so a read is never a row
+  of one version with the document of another and an agenda is listed once, in one state.
+- A raiser whose `apply` never settles leaves its round answering: every owner act on that round, a close and a dismissal included, is then
+  refused 409, and the round is settled with the raiser again after a restart. There is no "forget the pending answer" act yet (E16).
 - The CLI sends one request id per call and does not reconcile an unanswered write.
 - A topic read lists at most 50 open agendas (the per-ferret cap is 20 open asks, so a topic would need three ferrets to pass it).
 - Topic and agenda reads have no per-reader check beyond the route's own (any operator caller reads any new topic or agenda).

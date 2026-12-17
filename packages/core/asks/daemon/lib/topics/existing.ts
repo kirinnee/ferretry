@@ -10,6 +10,7 @@ import type {
 } from '../../../contract/v2/index.ts';
 import { AskDocumentSchema, etagOf } from '../../../contract/v2/index.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
+import type { ProjectedTab } from './statements.ts';
 
 /**
  * EXISTING ITEMS READ AS THE TWO OBJECTS (no row is rewritten; the old rows are read through these parse steps):
@@ -38,20 +39,34 @@ const slug = (text: string, taken: ReadonlySet<string>): string => {
   return id;
 };
 
-/** The old row as a topic: premise and context are its words, and its tabs come over under the type `tab`. */
-export function existingTopic(row: AskDb, document: Pick<AskDocument, 'tabs'>): TopicBody {
-  const taken = new Set<string>();
+/**
+ * The old row as a topic: premise and context are its words, and each tab comes over as it was last written whole (its own id and
+ * type, found by its place and name in `projection`), or, never written, under an id made from its name and the type `tab`.
+ */
+export function existingTopic(
+  row: AskDb,
+  document: Pick<AskDocument, 'tabs'>,
+  projection: readonly ProjectedTab[] = [],
+): TopicBody {
+  const written = document.tabs.map((tab, at) => (projection[at]?.title === tab.name ? projection[at] : undefined));
+  const taken = new Set(written.flatMap(tab => (tab === undefined ? [] : [tab.id])));
   return {
     title: row.title,
     premise: row.why,
     context: row.context ?? '',
-    tabs: document.tabs.map(tab => {
+    tabs: document.tabs.map((tab, at) => {
+      const known = written[at];
+      if (known !== undefined) return { id: known.id, title: tab.name, type: known.type, body: tab.body };
       const id = slug(tab.name, taken);
       taken.add(id);
       return { id, title: tab.name, type: 'tab', body: tab.body };
     }),
   };
 }
+
+/** What a whole write of a topic gives the tabs of an old item: each tab's id, title and type as accepted. */
+export const projectionOfTopic = (topic: TopicBody): readonly ProjectedTab[] =>
+  topic.tabs.map(tab => ({ id: tab.id, title: tab.title, type: tab.type }));
 
 /** The action an old kind implies: a notice and a task are "got it", a question with options is a choice, a form is a form. */
 function existingAction(row: AskDb): AgendaAction {
@@ -147,8 +162,8 @@ export const existingTopicRead = (row: AskDb, body: TopicBody, agendas: readonly
 /**
  * A topic written whole onto an old item, as the document its own patch takes: the words and the tabs are the topic's, and everything
  * the topic has no place for (its options, its fields, its recommendation) stays what the item already says. Its tab `title` is the
- * old tab's name; the tab `id` and `type` have no place in an old item and are not kept. `problem` is the sentence when the document
- * is not one the old item could hold.
+ * old tab's name; the tab `id` and `type` are kept beside it (see {@link projectionOfTopic}). `problem` is the sentence when the
+ * document is not one the old item could hold.
  */
 export function existingPatch(
   current: AskDocument,

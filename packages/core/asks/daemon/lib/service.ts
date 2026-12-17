@@ -88,7 +88,15 @@ import {
   deleteTabs,
   wordingOf,
 } from './store/statements.ts';
-import { clearAnswering, markAnswering, planObject, type ObjectDb } from './topics/statements.ts';
+import {
+  clearAnswering,
+  markAnswering,
+  planObject,
+  type ObjectDb,
+  type ProjectedTab,
+  projectionOf,
+  writeProjection,
+} from './topics/statements.ts';
 import {
   type PendingAnswer,
   agendaAnswerId,
@@ -218,6 +226,13 @@ export class AsksService {
    * nothing was written) until the stuck one settles; the SAME answer asked again may repeat (its id makes `apply` safe to repeat).
    */
   readonly #late = new Map<number, { readonly answerId: string; readonly running: Promise<unknown> }>();
+  /**
+   * The attempt (per agenda) whose outcome THIS process still owes to the durable round: set when its `apply` outlives the deadline,
+   * cleared only once `#landed` has committed (or refused to commit) that outcome under the agenda's queue. The durable
+   * `answering` mark is the gate, and this only says which attempt a live process is already finishing, so an act that reaches the
+   * head of the queue before the landing never re-applies it as if it were left over from a restart.
+   */
+  readonly #owned = new Map<number, string>();
 
   readonly #reader: FindReader;
 
@@ -505,23 +520,30 @@ export class AsksService {
   /**
    * Replaces the open ask's words with the document, once per request id. A document that says what the ask already says is
    * a no-op (no version, whatever its etag); otherwise its etag must be the ask's current one (`stale`), and the words, the
-   * tabs and a new version row go in ONE transaction (the standing re-raise's own statements).
+   * tabs and a new version row go in ONE transaction (the standing re-raise's own statements). `projection` (a topic written whole onto
+   * an old item) is the id, title and type each tab was written with: it is recorded in that same transaction, and a write that changes
+   * only it is a change too.
    */
   async patch(
     caller: string,
     ref: AskRef,
     document: AskDocument,
     meta: RequestMeta,
+    projection?: readonly ProjectedTab[],
   ): Promise<{ readonly etag: string; readonly changed: boolean }> {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'patch');
     let changed = false;
     await this.#act(by, requestId, 'patch', ref, document, {
       authorize: row => requireOwnerOrRaiser(by, row.raiser),
-      decide: row => {
+      decide: async row => {
         if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
         const words = patchedWords(row, document);
-        if (wordingOf(words) === row.wording) return { statements: [] };
+        const moved =
+          projection !== undefined &&
+          JSON.stringify(projectionOf(await this.#deps.store.one<ObjectDb>(planObject(row.id)))) !==
+            JSON.stringify(projection);
+        if (wordingOf(words) === row.wording && !moved) return { statements: [] };
         if (document.etag !== etagOf(idText(row.id), row.version))
           throw new AskRefusedError('the item changed since you read it: show it again, then patch', 'stale');
         changed = true;
@@ -532,6 +554,7 @@ export class AsksService {
             deleteTabs(row.id),
             ...insertTabs(row.id, words),
             ...insertVersion(row.id, row.version + 1, at, words),
+            ...(projection === undefined ? [] : [writeProjection(row.id, projection, at)]),
           ],
           changes: [mark(row.id)],
         };
@@ -982,7 +1005,8 @@ export class AsksService {
   async #settle(row: AskDb): Promise<boolean> {
     if (row.kind !== 'agenda') return false;
     const pending = await this.#pendingAnswer(row.id);
-    if (pending === undefined || this.#late.get(row.id)?.answerId === pending.answerId) return false;
+    // An attempt this process is still landing is not left over from a restart: it is not applied again, it is not settled by this act.
+    if (pending === undefined || this.#owned.get(row.id) === pending.attempt) return false;
     const ref = idText(row.id);
     const source = this.#sources.get(row.raiser);
     if (source?.apply === undefined) throw pendingRefusal();
@@ -1015,6 +1039,7 @@ export class AsksService {
     pending: PendingAnswer,
     running: Promise<'applied' | { readonly refused: string }>,
   ): void {
+    this.#owned.set(id, pending.attempt);
     void this.#landed(id, ref, pending, running).catch((error: unknown) =>
       this.#deps.warn?.(`asks: the late answer to ${ref} could not be recorded: ${String(error)}`),
     );
@@ -1030,10 +1055,14 @@ export class AsksService {
       value => (value === 'applied' ? ('applied' as const) : ('refused' as const)),
       () => 'refused' as const,
     );
-    await this.#single(id, async () => {
-      const row = await this.#deps.store.ask(id);
-      if (row !== undefined) await this.#resolve(row, ref, pending, outcome);
-    });
+    try {
+      await this.#single(id, async () => {
+        const row = await this.#deps.store.ask(id);
+        if (row !== undefined) await this.#resolve(row, ref, pending, outcome);
+      });
+    } finally {
+      if (this.#owned.get(id) === pending.attempt) this.#owned.delete(id);
+    }
   }
 
   /**

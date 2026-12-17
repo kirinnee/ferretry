@@ -93,7 +93,12 @@ export interface TaskPlanCard {
 export interface TaskPlanAgendaPort {
   raise(sessionId: string, card: TaskPlanCard): Promise<{ ok: true; id: string } | { ok: false; message: string }>;
   close(sessionId: string, id: string, note: string): Promise<void>;
+  /** The plan requests still open, whoever raised them: after a restart no plan is held, so each of these has ended. */
+  open?(): Promise<readonly { readonly ferret: string; readonly id: string }[]>;
 }
+
+/** What a plan's request is closed with when the daemon restarted under it. */
+export const TASK_PLAN_RESTART_NOTE = 'The sign-in plan did not survive a restart.';
 
 /** The account store, as a plan reads it: the listing, and an account's immutable key. Never a value. */
 interface TaskPlanAccountsPort {
@@ -603,6 +608,13 @@ export class TaskPlanService {
   async sessionEnded(sessionId: string): Promise<void> {
     for (const plan of [...this.#plans.values()])
       if (plan.sessionId === sessionId && OPEN_STATES.has(plan.state)) await this.#end(plan, 'ended', 'session-ended');
+  }
+
+  /** At start: plans live in memory, so a request still presenting one belongs to a plan that is gone and is closed. Total. */
+  async restore(): Promise<void> {
+    const open = (await this.ports.agenda.open?.().catch(() => undefined)) ?? [];
+    for (const card of open)
+      await this.ports.agenda.close(card.ferret, card.id, TASK_PLAN_RESTART_NOTE).catch(() => undefined);
   }
 
   /** Sessions with a plan held, so the daemon's sweep can ask whether each has ended. */

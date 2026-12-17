@@ -1,0 +1,178 @@
+/**
+ * The "<login> needs signing in again" request is a ONE-OFF request (E7a, PR 3520): beside its notice it has its own small topic and
+ * agenda, found by the sign-in's key (`oneOffKey(endedEntry)`), closed when that sign-in is no longer the login's ended one, and found
+ * again after a restart by the start of its key whatever became of its notice.
+ */
+import { describe, expect, it } from 'bun:test';
+import { type AsksApiV2, type OneOffInput, oneOffKey } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
+import type { Instant } from '@ferretry/std';
+import type { NoticesState } from '../../../../contract/index.ts';
+import { type LoginNoticeRow, LoginNotices, endedEntry } from '../../../../daemon/lib/notices/index.ts';
+
+const T0 = Date.parse('2026-12-08T17:14:00.000Z');
+const iso = (ms: number): Instant => new Date(ms).toISOString() as Instant;
+const EMPTY: NoticesState = { format: 1, raised: {}, tokenReminded: {}, subscriptionReminded: {} };
+const dead = (signIn = 3, id = 'claude-4'): LoginNoticeRow => ({
+  id,
+  signInCounter: signIn,
+  ended: { signIn, reason: 'time_limit', since: iso(T0) },
+});
+const alive = (id = 'claude-4'): LoginNoticeRow => ({ id, signInCounter: 9 });
+
+function world(options: { oneOff?: 'fails' | 'absent' } = {}) {
+  const store = new StubAsksV2Store();
+  const view = withOneOff(store.view('logins'));
+  const made: OneOffInput[] = [];
+  const asks = new Proxy(view, {
+    get: (target, name) => {
+      if (name === 'oneOff')
+        return options.oneOff === 'absent'
+          ? undefined
+          : async (input: OneOffInput) => {
+              made.push(input);
+              if (options.oneOff === 'fails') throw new Error('no topics');
+              return await (target.oneOff as NonNullable<AsksApiV2['oneOff']>)(input);
+            };
+      const value = Reflect.get(target, name) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  }) as AsksApiV2;
+  let rows: readonly LoginNoticeRow[] = [];
+  let kept: NoticesState = EMPTY;
+  const warnings: string[] = [];
+  const notices = new LoginNotices({
+    asks: () => asks,
+    reader: { rows: async () => rows },
+    memory: {
+      read: async () => kept,
+      write: async next => {
+        kept = next;
+      },
+    },
+    subscriptionReminders: false,
+    nowMs: () => T0,
+    warn: message => warnings.push(message),
+  });
+  return {
+    asks,
+    made,
+    notices,
+    warnings,
+    set: (next: readonly LoginNoticeRow[]) => (rows = next),
+    open: async (key: string) => (await asks.find({ key, state: ['open'], limit: 1 })).rows[0],
+  };
+}
+
+describe('the "needs signing in again" request is a one-off request', () => {
+  it('makes its own small topic and agenda by the sign-in key, once however many passes say it', async () => {
+    const w = world();
+    w.set([dead()]);
+    await w.notices.reconcile();
+    await w.notices.reconcile();
+    const key = endedEntry('claude-4', 3);
+    expect(w.made.map(made => made.key)).toEqual([key, key]);
+    expect(w.made[0]).toMatchObject({ title: expect.stringContaining('claude-4'), urgency: 2 });
+    expect(await w.open(key)).toBeDefined();
+    expect(await w.open(oneOffKey(key))).toBeDefined();
+    expect((await w.asks.find({ keyPrefix: oneOffKey('logins.'), state: ['open'] })).rows).toHaveLength(1);
+  });
+
+  it('keeps the notice when no topic can be made, and tries again on the next pass', async () => {
+    const failing = world({ oneOff: 'fails' });
+    failing.set([dead()]);
+    expect((await failing.notices.reconcile()).raised).toBe(1);
+    expect(await failing.open(endedEntry('claude-4', 3))).toBeDefined();
+    expect(await failing.open(oneOffKey(endedEntry('claude-4', 3)))).toBeUndefined();
+    const bare = world({ oneOff: 'absent' });
+    bare.set([dead()]);
+    expect((await bare.notices.reconcile()).raised).toBe(1);
+  });
+
+  it('closes the request with the notice when the login works again', async () => {
+    const w = world();
+    w.set([dead()]);
+    await w.notices.reconcile();
+    w.set([alive()]);
+    const result = await w.notices.reconcile();
+    const key = endedEntry('claude-4', 3);
+    expect(result.closed).toBe(1);
+    expect(await w.open(key)).toBeUndefined();
+    expect(await w.open(oneOffKey(key))).toBeUndefined();
+  });
+
+  it('finds it after the owner dismissed the notice, and closes it when the login works again', async () => {
+    const w = world();
+    w.set([dead()]);
+    await w.notices.reconcile();
+    const key = endedEntry('claude-4', 3);
+    const notice = await w.open(key);
+    await w.asks.close(notice?.id as never, { reason: 'dismissed' }, { requestId: 'dismiss-notice' });
+    // the login is still ended: the request is still the owner's to see
+    await w.notices.reconcile();
+    expect(await w.open(oneOffKey(key))).toBeDefined();
+    // restart: a new service reads the same asks and the same memory
+    w.set([alive()]);
+    await w.notices.reconcile();
+    expect(await w.open(oneOffKey(key))).toBeUndefined();
+  });
+
+  it('finishes a close that stopped half way: the notice closed, the agenda still open', async () => {
+    const w = world();
+    w.set([dead()]);
+    await w.notices.reconcile();
+    const key = endedEntry('claude-4', 3);
+    const notice = await w.open(key);
+    // the crash: the notice was withdrawn, the request was not, and the login works again
+    await w.asks.close(notice?.id as never, { reason: 'withdrawn' }, { requestId: 'close-notice' });
+    w.set([alive()]);
+    const result = await w.notices.reconcile();
+    expect(result.closed).toBe(0);
+    expect(await w.open(oneOffKey(key))).toBeUndefined();
+  });
+
+  it('closes the request of an older sign-in, keeps the current one, and never touches a key it did not make', async () => {
+    const w = world();
+    w.set([dead(2)]);
+    await w.notices.reconcile();
+    // the login was signed in and ended again while the request of sign-in 2 was still open
+    w.set([dead(5)]);
+    await w.notices.reconcile();
+    // a request of a login that was not read, and a key that is no sign-in's
+    await w.asks.oneOff?.({ key: endedEntry('gone-login', 1), title: 't', premise: 'p', after: 'a' });
+    await w.asks.oneOff?.({ key: 'logins.login-ended:not-an-entry', title: 't', premise: 'p', after: 'a' });
+    await w.notices.reconcile();
+    expect(await w.open(oneOffKey(endedEntry('claude-4', 2)))).toBeUndefined();
+    expect(await w.open(oneOffKey(endedEntry('claude-4', 5)))).toBeDefined();
+    expect(await w.open(oneOffKey(endedEntry('gone-login', 1)))).toBeDefined();
+    expect(await w.open(oneOffKey('logins.login-ended:not-an-entry'))).toBeDefined();
+  });
+
+  it('says once that the sweep failed, and skips it when the pass was aborted', async () => {
+    const w = world();
+    w.set([dead()]);
+    const broken = new LoginNotices({
+      asks: () =>
+        new Proxy(w.asks, {
+          get: (target, name) =>
+            name === 'find'
+              ? async (query: Parameters<AsksApiV2['find']>[0]) => {
+                  if (query.keyPrefix !== undefined) throw new Error('asks is down');
+                  return await target.find(query);
+                }
+              : (Reflect.get(target, name) as unknown),
+        }),
+      reader: { rows: async () => [dead()] },
+      memory: { read: async () => EMPTY, write: async () => undefined },
+      nowMs: () => T0,
+      warn: message => w.warnings.push(message),
+    });
+    await broken.reconcile();
+    await broken.reconcile();
+    expect(w.warnings).toEqual(['the login requests could not be swept']);
+    const controller = new AbortController();
+    controller.abort();
+    await w.notices.reconcile(controller.signal);
+    expect(w.warnings).toHaveLength(1);
+  });
+});

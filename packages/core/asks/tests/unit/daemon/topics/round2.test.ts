@@ -3,7 +3,13 @@
  * CLASS A (answer vs rewrite): a round is open, answering, or answered; CLASS B (archive vs activity): one guarded archive.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { type TopicActivitySource, oneOffHash, oneOffKey } from '../../../../contract/v2/index.ts';
+import {
+  MAX_ONE_OFF_KEY,
+  type TopicActivitySource,
+  oneOffHash,
+  oneOffKey,
+  oneOffProducerKey,
+} from '../../../../contract/v2/index.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { asksArchivable } from '../../../../daemon/lib/retention/index.ts';
@@ -510,14 +516,15 @@ describe('a one-off request id fits every limit (GPT 8)', () => {
   });
 
   test('a key with a slash, and a key of the largest size, are made once, retried, and closed by key', async () => {
-    const long = `vault.input:${'k'.repeat(180)}`;
-    expect(long.length).toBe(192);
+    const long = `vault.input:${'k'.repeat(173)}`;
+    expect(long.length).toBe(MAX_ONE_OFF_KEY);
     for (const key of ['source/request-123', long]) {
       const first = await topics.oneOff('vault', request(key), { by: 'vault' });
       const again = await topics.oneOff('vault', request(key), { by: 'vault' });
       expect(again).toEqual(first);
       expect(oneOffKey(key).length).toBeLessThanOrEqual(192);
-      expect(oneOffKey(key)).toBe(`oneoff:${oneOffHash(key)}`);
+      expect(oneOffKey(key)).toBe(`oneoff:${key}`);
+      expect(oneOffProducerKey(oneOffKey(key))).toBe(key);
       const found = await rig
         .service()
         .view('vault')

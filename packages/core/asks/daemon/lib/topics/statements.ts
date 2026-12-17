@@ -234,6 +234,29 @@ export interface ObjectDb {
   readonly answering: string | null;
 }
 
+/**
+ * What a whole write gave the tabs of an OLD item (it holds only a tab's name and body): the id, title and type each tab was written
+ * with, kept in the item's own `ask_objects` row (no topic, no action: it is no agenda and no topic, only the projection), so the
+ * next read of the item as a topic gives the accepted document back.
+ */
+export interface ProjectedTab {
+  readonly id: string;
+  readonly title: string;
+  readonly type: string;
+}
+
+/** The projection an object row holds (none when the item was never written whole as a topic). */
+export const projectionOf = (object: Pick<ObjectDb, 'body_json'> | undefined): readonly ProjectedTab[] =>
+  object === undefined ? [] : (JSON.parse(object.body_json) as { tabs: readonly ProjectedTab[] }).tabs;
+
+/** Records the projection of an old item, replacing the one before. */
+export const writeProjection = (id: number, tabs: readonly ProjectedTab[], at: string): Statement => ({
+  sql: `INSERT INTO ask_objects (ask_id, topic_id, body_json, updated_at) VALUES (?, NULL, ?, ?)
+        ON CONFLICT (ask_id) DO UPDATE SET body_json = excluded.body_json, updated_at = excluded.updated_at`,
+  params: [id, JSON.stringify({ tabs }), at],
+  expectChanges: 1,
+});
+
 /** An object's document, by primary key. */
 export const planObject = (id: number): Plan => ({
   sql: 'SELECT ask_id, topic_id, body_json, updated_at, answering FROM ask_objects WHERE ask_id = ? LIMIT 1',

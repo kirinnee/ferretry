@@ -9,7 +9,7 @@ import {
 import { MAX_AGENDA_TABS, MAX_AGENDA_TABS_LENGTH } from '../../contract/snapshot/agenda.ts';
 import { TAB_CHUNK_CHARS } from '../find/plans.ts';
 import type { AsksStorePort } from './store/ports.ts';
-import { planAskRow, planTabHeads, planTabPart } from './store/queries.ts';
+import { type Plan, planAskRow, planTabHeads, planTabPart } from './store/queries.ts';
 import { type AskDb, idText } from './store/rows.ts';
 
 /** The most tabs and characters a stored ask holds (what a raise and a patch accept): one read has a part for each. */
@@ -19,12 +19,16 @@ const PARTS_PER_TAB = Math.ceil(MAX_AGENDA_TABS_LENGTH / TAB_CHUNK_CHARS);
 /**
  * The ask as the one document a person edits (`show --yaml`): the store's own words, nothing derived. The row and every tab come from
  * ONE read transaction on the worker (the tabs a fixed number of parts, as many as a tab may hold), so the etag, the words and the
- * tabs are one moment, never a row of one version and tabs of another. `undefined` when there is no such ask.
+ * tabs are one moment, never a row of one version and tabs of another. `undefined` when there is no such ask. `extra` are further
+ * read plans of the SAME transaction (a topic's agenda pages): their rows come back in `extra`, from the same moment.
  */
 export async function readDocument(
   store: Pick<AsksStorePort, 'together'>,
   id: number,
-): Promise<{ readonly row: AskDb; readonly read: AskDocumentRead } | undefined> {
+  extra: readonly Plan[] = [],
+): Promise<
+  { readonly row: AskDb; readonly read: AskDocumentRead; readonly extra: readonly (readonly unknown[])[] } | undefined
+> {
   const plans = [
     planAskRow(id),
     planTabHeads(id, READ_TABS + 1),
@@ -33,6 +37,7 @@ export async function readDocument(
         planTabPart(id, at, part * TAB_CHUNK_CHARS + 1, TAB_CHUNK_CHARS),
       ),
     ).flat(),
+    ...extra,
   ];
   const [rows, heads, ...parts] = (await store.together(plans)) as [
     readonly AskDb[],
@@ -63,7 +68,7 @@ export async function readDocument(
     ...(row.fields_json === null ? {} : { fields: JSON.parse(row.fields_json) as AskDocument['fields'] }),
     tabs,
   };
-  return { row, read: { document, etag } };
+  return { row, read: { document, etag }, extra: parts.slice(READ_TABS * PARTS_PER_TAB) };
 }
 
 /**

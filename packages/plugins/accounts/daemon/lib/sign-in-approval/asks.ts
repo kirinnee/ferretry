@@ -18,14 +18,16 @@ import {
   type AsksApiV2,
   type CloseReason,
   RaiseKeySchema,
-  oneOffKey,
+  closeRequest,
+  oneOffProducerKey,
+  openRequests,
 } from '@ferretry/core-asks/contract/v2';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { LoginRecipeProposalIdSchema, PhoneApprovalIdSchema, SignInIdSchema } from '../../../contract/routes/index.ts';
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
 import type { SignInRuleSuggestionAgendaPort, SignInRuleSuggestionCard } from '../sign-in-rules/suggestions.ts';
-import type { TaskPlanAgendaPort, TaskPlanCard } from '../task-plans/service.ts';
+import { TASK_PLAN_RESTART_NOTE, type TaskPlanAgendaPort, type TaskPlanCard } from '../task-plans/service.ts';
 
 /** One raise: the daemon's words only; the ferret this ask is about, so its sitrep shows it. */
 interface Raise {
@@ -47,9 +49,50 @@ const raiseRequestId = (key: string): string =>
 
 /** The raise and close every adapter below shares. */
 export class SignInApprovalAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {}
 
-  async raise(ferret: string, raise: Raise): Promise<Raised> {
+  /**
+   * Raises the ask. A ONE-OFF request (a sign-in: its approval, its plan) also gets its own small topic and agenda, made once per
+   * key, so the owner's Topics hold it like any other work and it is pruned when it ends; the ask itself is unchanged and a failure to
+   * make the topic never fails it. `after` is what the agenda says happens next.
+   */
+  async raise(ferret: string, raise: Raise, oneOff?: { readonly after: string }): Promise<Raised> {
+    const raised = await this.#raise(ferret, raise);
+    if (raised.ok && oneOff !== undefined)
+      await this.asks
+        .oneOff?.({
+          key: raise.key,
+          title: raise.subject,
+          premise: raise.why ?? raise.subject,
+          context: raise.context,
+          after: oneOff.after,
+        })
+        .catch(() => undefined);
+    return raised;
+  }
+
+  /**
+   * Ends a one-off request wherever it is still open, from either of its ids: the ask and its agenda are each found by the request's
+   * own key, so a request whose notice was dismissed, or whose agenda closed first, still finishes closing. Total.
+   */
+  async closeRequest(id: string, reason: CloseReason, note: string): Promise<void> {
+    const parsed = AskIdSchema.safeParse(id);
+    const raiseKey = parsed.success ? (await this.asks.show(parsed.data).catch(() => undefined))?.raiseKey : undefined;
+    await this.close(id, reason, note);
+    const key = oneOffProducerKey(raiseKey) ?? raiseKey;
+    if (parsed.success && key !== undefined)
+      await closeRequest(this.asks, key, { reason, note }, `accounts.close:${parsed.data}:${reason}`);
+  }
+
+  /** The requests of one kind this plugin still has open, found by the start of their keys (an ask or its agenda, one entry each). */
+  async openRequests(
+    prefix: string,
+    kinds: Parameters<typeof openRequests>[2],
+  ): Promise<readonly { readonly ferret: string; readonly id: string }[]> {
+    return (await openRequests(this.asks, prefix, kinds)).map(({ ferret, id }) => ({ ferret, id }));
+  }
+
+  async #raise(ferret: string, raise: Raise): Promise<Raised> {
     const key = RaiseKeySchema.safeParse(raise.key);
     if (!key.success) return { ok: false, message: 'this approval has no id an ask can name' };
     try {
@@ -94,23 +137,41 @@ export class SignInApprovalAsks {
   }
 }
 
+/** The words a plan's request closes with when the plan ended by time, or did not survive a restart (what picks its close reason). */
+const TASK_PLAN_EXPIRED = 'The sign-in plan expired.';
+const TASK_PLAN_KEY_PREFIX = 'accounts.task-plan:';
+
 /** A task plan's ask: the daemon words the ask and every line; the ferret's reason rides in the context. */
 export class TaskPlanAsksAdapter implements TaskPlanAgendaPort {
   constructor(private readonly asks: SignInApprovalAsks) {}
 
   async raise(sessionId: string, card: TaskPlanCard): Promise<Raised> {
-    // One ask per plan, under the plan's own key: its paste lines are answered on the plan, never a second ask.
-    return await this.asks.raise(sessionId, {
-      key: signInApprovalKey({ kind: 'task-plan', planId: card.planId }),
-      kind: 'permission',
-      subject: card.ask,
-      context: card.context,
-      howToResolve: card.howToResolve,
-    });
+    // One ask per plan, under the plan's own key: its paste lines are answered on the plan, never a second ask. A sign-in plan is
+    // a one-off request: it also gets its own small topic and agenda, closed with the plan.
+    return await this.asks.raise(
+      sessionId,
+      {
+        key: signInApprovalKey({ kind: 'task-plan', planId: card.planId }),
+        kind: 'permission',
+        subject: card.ask,
+        context: card.context,
+        howToResolve: card.howToResolve,
+      },
+      { after: 'Nothing happens until you answer the plan; Ferretry closes this when the plan ends.' },
+    );
   }
 
   async close(_sessionId: string, id: string, note: string): Promise<void> {
-    await this.asks.close(id, note === 'The sign-in plan expired.' ? 'expired' : 'withdrawn', note);
+    await this.asks.closeRequest(
+      id,
+      note === TASK_PLAN_EXPIRED ? 'expired' : note === TASK_PLAN_RESTART_NOTE ? 'source-gone' : 'withdrawn',
+      note,
+    );
+  }
+
+  /** The plans' requests still open: plans live in memory, so after a restart every one of them has ended. */
+  async open(): Promise<readonly { readonly ferret: string; readonly id: string }[]> {
+    return await this.asks.openRequests(TASK_PLAN_KEY_PREFIX, ['permission']);
   }
 }
 
@@ -174,8 +235,6 @@ const PHONE_CLOSE: Readonly<Record<PhoneApprovalClose, { readonly reason: CloseR
 
 /** Where the phone cards raised under this plugin's key namespace are found again. */
 const PHONE_APPROVAL_KEY_PREFIX = 'accounts.phone-approval:';
-/** A restart sweep reads at most this many pages of open notices (≤ 200 each): the owner's open notices are far fewer. */
-const MAX_OPEN_NOTICE_PAGES = 25;
 
 /**
  * An approve-on-phone card (docs/input-requests.md, "Approve on your phone"): a notice carrying the approval's key,
@@ -186,7 +245,7 @@ const MAX_OPEN_NOTICE_PAGES = 25;
 export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
   private readonly base: SignInApprovalAsks;
 
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {
+  constructor(asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show' | 'oneOff'>) {
     this.base = new SignInApprovalAsks(asks);
   }
 
@@ -194,81 +253,31 @@ export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
     const id = PhoneApprovalIdSchema.safeParse(card.approvalId);
     if (!id.success) return { ok: false, message: 'this approval has no id an ask can name' };
     const key = signInApprovalKey({ kind: 'phone-approval', id: id.data });
-    const raised = await this.base.raise(ferret, {
-      key,
-      kind: 'notice',
-      subject: card.subject,
-      why: card.why,
-      context: card.context,
-      howToResolve: card.howToResolve,
-    });
-    if (raised.ok) await this.oneOff(key, card);
-    return raised;
-  }
-
-  /**
-   * The approval's own small topic and agenda (D19), once per key, like a Vault input: the owner's Topics see "approve on your phone" with
-   * the other work, and the topic is pruned after the approval ends. The approval itself is unchanged (the notice above, "Not me" on its
-   * own route); a failure to make the topic never fails the notice.
-   */
-  private async oneOff(key: string, card: PhoneApprovalCard): Promise<void> {
-    await this.asks
-      .oneOff?.({
+    return await this.base.raise(
+      ferret,
+      {
         key,
-        title: card.subject,
-        premise: card.why,
+        kind: 'notice',
+        subject: card.subject,
+        why: card.why,
         context: card.context,
-        after: 'Nothing happens until you approve on your phone; Ferretry closes this when the approval ends.',
-      })
-      .catch(() => undefined);
+        howToResolve: card.howToResolve,
+      },
+      { after: 'Nothing happens until you approve on your phone; Ferretry closes this when the approval ends.' },
+    );
   }
 
   async close(_ferret: string, id: string, reason: PhoneApprovalClose): Promise<void> {
     const words = PHONE_CLOSE[reason];
-    const parsed = AskIdSchema.safeParse(id);
-    const key = parsed.success ? (await this.asks.show(parsed.data).catch(() => undefined))?.raiseKey : undefined;
-    await this.base.close(id, words.reason, words.note);
-    // The approval's own agenda ends with it (its topic is then pruned like any other).
-    if (parsed.success && key !== undefined) await this.closeOneOff(parsed.data, key, words);
-  }
-
-  private async closeOneOff(
-    ask: string,
-    key: string,
-    words: { readonly reason: CloseReason; readonly note: string },
-  ): Promise<void> {
-    if (this.asks.oneOff === undefined) return;
-    const page = await this.asks.find({ key: oneOffKey(key), state: ['open'], limit: 1 }).catch(() => undefined);
-    const [agenda] = page?.rows ?? [];
-    if (agenda !== undefined)
-      await this.asks
-        .close(agenda.id, { reason: words.reason, note: words.note }, { requestId: `accounts.close:${ask}:agenda` })
-        .catch(() => undefined);
+    await this.base.closeRequest(id, words.reason, words.note);
   }
 
   /**
-   * The open asks that present an approval: no approval outlives a restart, so each is closed at start. v2 has no key
-   * prefix filter, so the open notices are paged (drained on `next`) and each is read for its key: only this plugin's
-   * namespace is ever touched.
+   * The approvals still presented: no approval outlives a restart, so each is closed at start. They are found by the key of the
+   * approval (`accounts.phone-approval:`) on the notice AND on its one-off agenda, so one whose notice the owner dismissed, or whose
+   * agenda closed first, is still found by the half that is left.
    */
   async open(): Promise<readonly { readonly ferret: string; readonly id: string }[]> {
-    const found: { ferret: string; id: string }[] = [];
-    let cursor: string | undefined;
-    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
-      const page = await this.asks.find({
-        type: ['notice'],
-        state: ['open'],
-        limit: 200,
-        ...(cursor === undefined ? {} : { cursor }),
-      });
-      for (const row of page.rows) {
-        const full = await this.asks.show(row.id);
-        if (full?.raiseKey?.startsWith(PHONE_APPROVAL_KEY_PREFIX) === true)
-          found.push({ ferret: full.from ?? '', id: full.id });
-      }
-      if (page.next === null) break;
-      cursor = page.next;
-    }
-    return found;
+    return await this.base.openRequests(PHONE_APPROVAL_KEY_PREFIX, ['notice']);
   }
 }

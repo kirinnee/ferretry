@@ -48,6 +48,11 @@ export const AskFindQuerySchema = z.strictObject({
    * raiser's (the store reads them per raiser), and the filter is the store's, like a WHERE.
    */
   key: RaiseKeySchema.optional(),
+  /**
+   * Every ask the CALLER raised under a key that starts with this (the same per-raiser reading as `key`): how a producer finds the
+   * requests it made again without knowing their ids, such as the ones that outlived a restart.
+   */
+  keyPrefix: RaiseKeySchema.optional(),
   search: z.string().trim().min(1).max(200).optional(),
   sort: z.enum(ASK_SORTS).default('-at'),
   limit: z.number().int().min(1).max(FIND_MAX_LIMIT).default(FIND_DEFAULT_LIMIT),

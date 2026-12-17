@@ -54,6 +54,7 @@ import {
   existingSummary,
   existingTopic,
   existingTopicRead,
+  projectionOfTopic,
   isExisting,
 } from './existing.ts';
 import {
@@ -64,6 +65,7 @@ import {
   planAgendasOf,
   planDueTopics,
   planObject,
+  projectionOf,
   rewriteObject,
   sizeProblem,
   wakeTopic,
@@ -93,6 +95,24 @@ const reused = (requestId: string): AskRefusedError =>
 /** How many OPEN agendas, and then how many closed ones, one topic read lists; a list of agendas pages at most this many too. */
 const AGENDAS_LISTED = 50;
 const CLOSED_LISTED = 20;
+
+/** The summary columns of one agenda row (see {@link planAgendasOf}). */
+interface SummaryRow {
+  readonly id: number;
+  readonly title: string;
+  readonly state: string;
+  readonly waiting: string;
+  readonly urgency: number;
+  readonly raised_at: string;
+  readonly snoozed_until: string | null;
+  readonly action: AgendaSummary['action'];
+}
+
+/** The two pages a topic read lists, read together with it: the open agendas, then the latest closed ones (each with one more row, to say there is a next). */
+const listPlans = (topic: number) => [
+  planAgendasOf(topic, 'open', AGENDAS_LISTED + 1),
+  planAgendasOf(topic, 'closed', CLOSED_LISTED + 1),
+];
 const noDocument = (id: number): AskRefusedError =>
   new AskRefusedError(`ask A${id} has no document: it is not one of the two objects`, 'invalid');
 const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
@@ -380,7 +400,7 @@ export class TopicsService {
    * when the closed ones go on). An old item reads as a topic too, its own pending ask the first of its agendas.
    */
   async readTopic(ref: AskRef, options: { readonly existing: boolean }): Promise<TopicRead | undefined> {
-    const snapshot = await this.#snapshot(numberOf(ref));
+    const snapshot = await this.#snapshot(numberOf(ref), true);
     if (snapshot === undefined) return undefined;
     const { object } = snapshot;
     if (snapshot.row.kind === 'agenda') return undefined;
@@ -388,17 +408,23 @@ export class TopicsService {
       if (!options.existing) return undefined;
       // An old item is read as its one document: its row and its tabs from ONE transaction (the snapshot's row is only the kind).
       // (An ask is never deleted: the one the snapshot found is there.)
-      const found = (await readDocument(this.deps.store, snapshot.row.id)) as NonNullable<
-        Awaited<ReturnType<typeof readDocument>>
-      >;
-      const listed = await this.#listed(found.row);
+      // The agendas it lists come from that same transaction: an agenda answered meanwhile is listed once, in one state.
+      const found = (await readDocument(this.deps.store, snapshot.row.id, [
+        ...listPlans(snapshot.row.id),
+        planObject(snapshot.row.id),
+      ])) as NonNullable<Awaited<ReturnType<typeof readDocument>>>;
+      const listed = this.#listed(found.row, found.extra);
       return {
-        ...existingTopicRead(found.row, existingTopic(found.row, found.read.document), listed.agendas),
+        ...existingTopicRead(
+          found.row,
+          existingTopic(found.row, found.read.document, projectionOf(found.extra[2]?.[0] as ObjectDb | undefined)),
+          listed.agendas,
+        ),
         ...(listed.moreClosed === undefined ? {} : { moreClosed: listed.moreClosed }),
       };
     }
     const { row } = snapshot;
-    const listed = await this.#listed(row);
+    const listed = this.#listed(row, snapshot.listing as readonly (readonly unknown[])[]);
     const stored = JSON.parse((object as ObjectDb).body_json) as { tabs: TopicBody['tabs'] };
     return {
       id: idText(row.id),
@@ -470,18 +496,22 @@ export class TopicsService {
     page: { readonly limit?: number; readonly before?: number } = {},
   ): Promise<{ readonly agendas: readonly AgendaSummary[]; readonly next?: AskId }> {
     const limit = Math.min(page.limit ?? AGENDAS_LISTED, AGENDAS_LISTED);
+    const withOwn = page.before === undefined && state !== 'closed';
+    // The page and (for the first page of an old item) the item itself are one read: one moment.
+    const [rows, ownRows] = await this.deps.store.together([
+      planAgendasOf(topic, state, limit + 1, page.before),
+      ...(withOwn ? [planAskRow(topic)] : []),
+    ]);
+    return this.#page(rows as readonly SummaryRow[], limit, (ownRows?.[0] as AskDb | undefined) ?? undefined);
+  }
+
+  /** One page of summaries from its rows (one more than `limit` says there is a next); an old item's own pending ask leads the open ones. */
+  #page(
+    rows: readonly SummaryRow[],
+    limit: number,
+    old: AskDb | undefined,
+  ): { readonly agendas: readonly AgendaSummary[]; readonly next?: AskId } {
     const now = this.deps.clock.now();
-    const rows = await this.deps.store.rows<{
-      id: number;
-      title: string;
-      state: string;
-      waiting: string;
-      urgency: number;
-      raised_at: string;
-      snoozed_until: string | null;
-      action: AgendaSummary['action'];
-    }>(planAgendasOf(topic, state, limit + 1, page.before));
-    const more = rows.length > limit;
     const agendas = rows.slice(0, limit).map(
       (row): AgendaSummary => ({
         id: idText(row.id),
@@ -496,10 +526,9 @@ export class TopicsService {
         at: row.raised_at,
       }),
     );
-    const old = page.before === undefined && state !== 'closed' ? await this.deps.store.ask(topic) : undefined;
     const own = old !== undefined && isExisting(old) && old.state === 'open' ? [existingSummary(old, now)] : [];
     const last = agendas.at(-1);
-    return { agendas: [...own, ...agendas], ...(more && last !== undefined ? { next: last.id } : {}) };
+    return { agendas: [...own, ...agendas], ...(rows.length > limit && last !== undefined ? { next: last.id } : {}) };
   }
 
   /** The agendas of one topic, by its id. */
@@ -514,10 +543,16 @@ export class TopicsService {
     });
   }
 
-  /** What a topic read lists: the open agendas first (an old item's own pending ask among them), then the latest closed ones. */
-  async #listed(row: AskDb): Promise<{ readonly agendas: readonly AgendaSummary[]; readonly moreClosed?: AskId }> {
-    const open = await this.agendasOf(row.id, 'open');
-    const closed = await this.agendasOf(row.id, 'closed', { limit: CLOSED_LISTED });
+  /**
+   * What a topic read lists, from the rows of its own read transaction (`listPlans`): the open agendas first (an old item's own
+   * pending ask among them), then the latest closed ones. Each agenda is in one of the two pages, never both.
+   */
+  #listed(
+    row: AskDb,
+    read: readonly (readonly unknown[])[],
+  ): { readonly agendas: readonly AgendaSummary[]; readonly moreClosed?: AskId } {
+    const open = this.#page(read[0] as readonly SummaryRow[], AGENDAS_LISTED, row);
+    const closed = this.#page(read[1] as readonly SummaryRow[], CLOSED_LISTED, undefined);
     return {
       agendas: [...open.agendas, ...closed.agendas],
       ...(closed.next === undefined ? {} : { moreClosed: closed.next }),
@@ -653,17 +688,28 @@ export class TopicsService {
    * are still what they were. A pair a writer split is read again; one that keeps moving is refused `busy`, never combined.
    * `object` is undefined for an ask that is neither of the two objects (an old item).
    */
-  async #snapshot(id: number): Promise<{ readonly row: AskDb; readonly object: ObjectDb | undefined } | undefined> {
-    // The row and its document are ONE read transaction on the worker: one moment, so no retry is needed.
-    const [rows, objects] = (await this.deps.store.together([planAskRow(id), planObject(id)])) as [
-      readonly AskDb[],
-      readonly ObjectDb[],
-    ];
+  async #snapshot(
+    id: number,
+    listing = false,
+  ): Promise<
+    | {
+        readonly row: AskDb;
+        readonly object: ObjectDb | undefined;
+        readonly listing: readonly (readonly unknown[])[] | undefined;
+      }
+    | undefined
+  > {
+    // The row, its document and (a topic read) the pages of its agendas are ONE read transaction on the worker: one moment.
+    const [rows, objects, ...pages] = (await this.deps.store.together([
+      planAskRow(id),
+      planObject(id),
+      ...(listing ? listPlans(id) : []),
+    ])) as [readonly AskDb[], readonly ObjectDb[], ...(readonly unknown[])[]];
     const row = rows[0];
     if (row === undefined) return undefined;
     const object = objects[0];
     if ((row.kind === 'topic' || row.kind === 'agenda') && object === undefined) throw noDocument(id);
-    return { row, object };
+    return { row, object, listing: listing ? pages : undefined };
   }
 
   async #object(id: number): Promise<ObjectDb> {
@@ -806,6 +852,6 @@ export class TopicsService {
     if (current === undefined) throw new AskNotFoundError(ref);
     const made = existingPatch(current.document, parsed.topic, parsed.etag);
     if ('problem' in made) throw new AskRefusedError(made.problem, 'invalid');
-    return await this.deps.asks.patch(caller, ref, made.document, meta);
+    return await this.deps.asks.patch(caller, ref, made.document, meta, projectionOfTopic(parsed.topic));
   }
 }
