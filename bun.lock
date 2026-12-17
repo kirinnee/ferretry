@@ -704,6 +704,8 @@
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-board": "workspace:*",
+        "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-terminals": "workspace:*",
         "@ferretry/std": "workspace:*",
         "zod": "4.4.3",
       },
