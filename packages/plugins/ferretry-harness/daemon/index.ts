@@ -56,7 +56,7 @@ export default implementDaemon(manifest, {
         plan,
         modelIds: async login => {
           const answered = await plan(login);
-          return await loginModelIds(logins(), login, answered.ok ? answered.plan.defaultModel : undefined);
+          return await loginModelIds(logins(), login, answered.ok ? answered.plan : undefined);
         },
         fy,
         version,

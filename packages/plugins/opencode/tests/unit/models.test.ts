@@ -190,18 +190,24 @@ test('with no discovery a z.ai login lists the hosted catalog as OpenCode provid
   });
 });
 
-test('the hosted fallback prefers the OpenCode half, then Claude, then Codex, and keeps an id that already names its provider', async () => {
+test('the hosted fallback prefers the OpenCode half and keeps an id that already names its provider', async () => {
   const half = (id: string) => ({ models: [{ id, label: id, tier: 'best', efforts: [], default: true }] });
   const both = hostedFixture({ halves: { claude: half('c'), opencode: half('zai-coding-plan/o') } });
   expect(await opencodeModels(both, 'zai-key', now)).toEqual({
     choices: [{ id: 'zai-coding-plan/o', label: 'zai-coding-plan/o' }],
     default: 'zai-coding-plan/o',
   });
-  const codexOnly = hostedFixture({ halves: { codex: half('x') }, preset: 'other', catalog: 'zai' });
-  expect(await opencodeModels(codexOnly, 'zai-key', now)).toEqual({
-    choices: [{ id: 'zai/x', label: 'x' }],
-    default: 'zai/x',
+});
+
+test('a Claude or Codex half is never prefixed into OpenCode ids unless the preset has a verified mapping (the Vercel preset would offer vercel/claude-code/anthropic/claude-opus-5.5)', async () => {
+  const half = (id: string) => ({ models: [{ id, label: id, tier: 'best', efforts: [], default: true }] });
+  const vercel = hostedFixture({
+    halves: { claude: half('claude-code/anthropic/claude-opus-5.5'), codex: half('openai/gpt-6') },
+    preset: 'vercel-ai-gateway',
   });
+  expect(await opencodeModels(vercel, 'zai-key', now)).toEqual({ choices: [] });
+  const codexOnly = hostedFixture({ halves: { codex: half('x') } });
+  expect(await opencodeModels(codexOnly, 'zai-key', now)).toEqual({ choices: [] });
 });
 
 test('the hosted fallback offers nothing without a catalog or a half to read', async () => {

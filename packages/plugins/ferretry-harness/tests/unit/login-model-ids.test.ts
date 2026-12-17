@@ -2,8 +2,14 @@ import { expect, test } from 'bun:test';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { ModelCatalogSourcesSchema, type ModelListView } from '@ferretry/plugin-logins/contract';
 import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
+import type { Wire } from '../../contract/index.ts';
 import { loginModelIds } from '../../daemon/lib/models.ts';
 
+const plan = (defaultModel?: string, wire: Wire = 'anthropic-messages') => ({
+  wire,
+  keyVar: 'ZAI_API_KEY',
+  ...(defaultModel === undefined ? {} : { defaultModel }),
+});
 const model = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
   label: id,
@@ -15,7 +21,13 @@ const half = (...ids: string[]) => ({ models: ids.map((id, index) => model(id, {
 
 /** A z.ai login whose list was never read (its Test is a quota read, not a model list): only the preset's catalog knows its models. */
 function fixture(
-  options: { claude?: unknown; codex?: unknown; preset?: string | null; live?: readonly string[] } = {},
+  options: {
+    claude?: unknown;
+    codex?: unknown;
+    opencode?: unknown;
+    preset?: string | null;
+    live?: readonly string[];
+  } = {},
 ) {
   const logins = fakeLogins();
   logins.setTemplates([
@@ -38,6 +50,7 @@ function fixture(
           verified: '2026-12-01',
           claude: options.claude ?? half('glm-5.4', 'glm-5.3-flash'),
           ...(options.codex === undefined ? {} : { codex: options.codex }),
+          ...(options.opencode === undefined ? {} : { opencode: options.opencode }),
         },
       },
       presets: [{ id: 'zai-glm', catalog: 'zai', variables: {} }],
@@ -57,51 +70,63 @@ function fixture(
 }
 
 test('a z.ai login with no recorded list lists its preset catalog models, with the plan default', async () => {
-  expect(await loginModelIds(fixture(), 'glm', 'glm-5.4')).toEqual({
+  expect(await loginModelIds(fixture(), 'glm', plan('glm-5.4'))).toEqual({
     ids: ['glm-5.4', 'glm-5.3-flash'],
     defaultModel: 'glm-5.4',
   });
 });
 
 test('the recorded live list wins over the catalog', async () => {
-  expect(await loginModelIds(fixture({ live: ['glm-live'] }), 'glm', 'glm-live')).toEqual({
+  expect(await loginModelIds(fixture({ live: ['glm-live'] }), 'glm', plan('glm-live'))).toEqual({
     ids: ['glm-live'],
     defaultModel: 'glm-live',
   });
 });
 
 test('an empty recorded list falls back to the catalog', async () => {
-  expect((await loginModelIds(fixture({ live: [] }), 'glm')).ids).toEqual(['glm-5.4', 'glm-5.3-flash']);
+  expect((await loginModelIds(fixture({ live: [] }), 'glm', plan())).ids).toEqual(['glm-5.4', 'glm-5.3-flash']);
 });
 
-test('every half of the catalog is pooled without repeats, in catalog order', async () => {
-  const f = fixture({ codex: half('glm-5.3-flash', 'glm-codex') });
-  expect((await loginModelIds(f, 'glm')).ids).toEqual(['glm-5.4', 'glm-5.3-flash', 'glm-codex']);
+test('only the half matching the login wire is offered: an OpenCode half never reaches the Ferretry picker', async () => {
+  const f = fixture({ opencode: half('zai-coding-plan/glm-5.4') });
+  expect((await loginModelIds(f, 'glm', plan())).ids).toEqual(['glm-5.4', 'glm-5.3-flash']);
+});
+
+test('an OpenAI wire offers the Codex half, and a wire with no half offers nothing', async () => {
+  const f = fixture({ codex: half('glm-codex') });
+  expect((await loginModelIds(f, 'glm', plan(undefined, 'openai-responses'))).ids).toEqual(['glm-codex']);
+  expect((await loginModelIds(f, 'glm', plan(undefined, 'openai-chat'))).ids).toEqual(['glm-codex']);
+  expect((await loginModelIds(fixture(), 'glm', plan(undefined, 'openai-chat'))).ids).toEqual([]);
+});
+
+test('a login whose plan cannot be read has no wire, so only its live list or nothing is offered', async () => {
+  expect((await loginModelIds(fixture(), 'glm', undefined)).ids).toEqual([]);
+  expect((await loginModelIds(fixture({ live: ['glm-live'] }), 'glm', undefined)).ids).toEqual(['glm-live']);
 });
 
 test('a plan default the catalog does not list is still offered, first', async () => {
-  expect(await loginModelIds(fixture(), 'glm', 'glm-new')).toEqual({
+  expect(await loginModelIds(fixture(), 'glm', plan('glm-new'))).toEqual({
     ids: ['glm-new', 'glm-5.4', 'glm-5.3-flash'],
     defaultModel: 'glm-new',
   });
 });
 
 test('a login with no preset and no list still offers the plan default, and with none offers nothing', async () => {
-  expect(await loginModelIds(fixture({ preset: null }), 'glm', 'glm-5.4')).toEqual({
+  expect(await loginModelIds(fixture({ preset: null }), 'glm', plan('glm-5.4'))).toEqual({
     ids: ['glm-5.4'],
     defaultModel: 'glm-5.4',
   });
-  expect(await loginModelIds(fixture({ preset: null }), 'glm')).toEqual({ ids: [] });
+  expect(await loginModelIds(fixture({ preset: null }), 'glm', plan())).toEqual({ ids: [] });
 });
 
 test('a preset whose catalog this machine does not hold, or a login that is not a template, offers only the default', async () => {
-  expect(await loginModelIds(fixture({ preset: 'unknown' }), 'glm')).toEqual({ ids: [] });
-  expect(await loginModelIds(fixture(), 'missing', 'x')).toEqual({ ids: ['x'], defaultModel: 'x' });
+  expect(await loginModelIds(fixture({ preset: 'unknown' }), 'glm', plan())).toEqual({ ids: [] });
+  expect(await loginModelIds(fixture(), 'missing', plan('x'))).toEqual({ ids: ['x'], defaultModel: 'x' });
   const withheld = fixture();
   withheld.setTemplates([
     { id: 'glm', kind: 'withheld', harness: HarnessKeySchema.parse('ferretry-free'), variables: ['ZAI_API_KEY'] },
   ]);
-  expect(await loginModelIds(withheld, 'glm')).toEqual({ ids: [] });
+  expect(await loginModelIds(withheld, 'glm', plan())).toEqual({ ids: [] });
 });
 
 test('a catalog with only an unrelated half, and a Logins that cannot answer, offer only the default', async () => {
@@ -117,15 +142,16 @@ test('a catalog with only an unrelated half, and a Logins that cannot answer, of
           }),
         } as never,
         'glm',
+        plan(),
       )
     ).ids,
   ).toEqual([]);
-  expect(await loginModelIds(undefined, 'glm', 'glm-5.4')).toEqual({ ids: ['glm-5.4'], defaultModel: 'glm-5.4' });
+  expect(await loginModelIds(undefined, 'glm', plan('glm-5.4'))).toEqual({ ids: ['glm-5.4'], defaultModel: 'glm-5.4' });
   const broken = { ...fixture(), modelSources: async () => Promise.reject(new Error('down')) } as never;
-  expect(await loginModelIds(broken, 'glm', 'glm-5.4')).toEqual({ ids: ['glm-5.4'], defaultModel: 'glm-5.4' });
+  expect(await loginModelIds(broken, 'glm', plan('glm-5.4'))).toEqual({ ids: ['glm-5.4'], defaultModel: 'glm-5.4' });
 });
 
 test('a recorded-list read that fails is no list: the catalog answers', async () => {
   const f = { ...fixture(), modelLists: async () => Promise.reject(new Error('down')) } as never;
-  expect((await loginModelIds(f, 'glm')).ids).toEqual(['glm-5.4', 'glm-5.3-flash']);
+  expect((await loginModelIds(f, 'glm', plan())).ids).toEqual(['glm-5.4', 'glm-5.3-flash']);
 });

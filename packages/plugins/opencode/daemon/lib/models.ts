@@ -17,18 +17,39 @@ const PROVIDER_OF_PRESET: Readonly<Record<string, string>> = {
   'zai-glm': 'zai-coding-plan',
 };
 
-/** The catalog halves an OpenCode login may list from, most specific first: OpenCode's own, then the ones every install holds. */
-const HALVES = ['opencode', 'claude', 'codex'] as const;
+type ModelHalf = {
+  readonly models: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly context?: number;
+    readonly reasoning?: boolean;
+    readonly default?: boolean;
+  }[];
+};
+
+/**
+ * Presets whose Claude or Codex half names the SAME ids OpenCode's provider serves (checked against models.dev): only
+ * these may borrow another harness's half. Any other preset's Claude/Codex ids are the harness's own spelling
+ * (`claude-code/anthropic/claude-opus-5.5` on Vercel, where OpenCode's id is `anthropic/claude-opus-5.5`), so they are
+ * never prefixed into an OpenCode choice.
+ */
+const BORROWABLE_HALVES: Readonly<Record<string, readonly string[]>> = {
+  'zai-glm': ['claude'],
+};
 
 /**
  * What the HOSTED catalog lists for the login's provider, when no models.dev discovery is held (the default install
- * has none until the signed document arrives, and it carries only the providers Ferretry has a preset for).
+ * has none until the signed document arrives, and it carries only the providers Ferretry has a preset for): the
+ * OpenCode half, then a borrowed half only when the preset's mapping is verified.
  */
 function hostedChoices(
   catalog: ModelCatalogSourcesView['catalogs'][string] | undefined,
   providerId: string,
+  preset: string | undefined,
 ): HarnessRuntimeModels {
-  const half = HALVES.map(key => catalog?.[key]).find(candidate => candidate !== undefined);
+  const keys = ['opencode', ...(preset === undefined ? [] : (BORROWABLE_HALVES[preset] ?? []))];
+  const halves = catalog as Readonly<Record<string, ModelHalf | undefined>> | undefined;
+  const half = keys.map(key => halves?.[key]).find(candidate => candidate !== undefined);
   if (half === undefined) return { choices: [] };
   const named = (id: string): string => (id.startsWith(`${providerId}/`) ? id : `${providerId}/${id}`);
   const choices = half.models.map(model => ({
@@ -58,7 +79,7 @@ export async function opencodeModels(
       presetProvider ?? (catalogId === undefined ? undefined : (PROVIDER_OF_CATALOG[catalogId] ?? catalogId));
     return named === undefined || catalogId === undefined
       ? { choices: [] }
-      : hostedChoices(sources.catalogs[catalogId], named);
+      : hostedChoices(sources.catalogs[catalogId], named, template.preset);
   }
   const providers = sources.discovery.providers;
   const matches = Object.entries(providers).filter(([, provider]) =>
