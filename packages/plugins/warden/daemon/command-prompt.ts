@@ -1,6 +1,13 @@
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { COMMAND_SHOWN_LIMIT, type CommandPromptPorts, type CommandPromptRead } from './lib/index.ts';
 
+/** The kind Ferrets gave option 1 of the recorded prompt, when it recorded options. */
+function first(options: unknown): string | undefined {
+  const head: unknown = Array.isArray(options) ? options[0] : undefined;
+  const kind = typeof head === 'object' && head !== null ? (head as Readonly<Record<string, unknown>>).kind : undefined;
+  return typeof kind === 'string' ? kind : undefined;
+}
+
 /**
  * What a ferret's recorded permission request says of a shell prompt, as the command prompt reads it.
  *
@@ -17,8 +24,9 @@ export async function recordedCommandPrompt(
   const prompt = await ferrets.prompt?.(sessionId as FerretId).catch(() => undefined);
   const request = prompt?.permissionRequest;
   if (typeof request !== 'object' || request === null || Array.isArray(request)) return undefined;
-  const { id, tool, what, detail, question } = request as Readonly<Record<string, unknown>>;
+  const { id, tool, what, detail, question, selected, options } = request as Readonly<Record<string, unknown>>;
   if (typeof id !== 'string' || typeof tool !== 'string' || typeof question !== 'string') return undefined;
+  const firstKind = first(options);
   const cut = typeof what === 'string' && (what.length >= COMMAND_SHOWN_LIMIT || what.endsWith('…'));
   return {
     id,
@@ -26,6 +34,8 @@ export async function recordedCommandPrompt(
     question,
     ...(typeof what === 'string' && !cut ? { command: what } : {}),
     ...(typeof detail === 'string' ? { detail } : {}),
+    ...(typeof selected === 'number' ? { selected } : {}),
+    ...(firstKind === undefined ? {} : { firstKind }),
   };
 }
 

@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { verdictBlocksMove, worstVerdict } from '../../../../contract/command-safety/verdict.ts';
+import { verdictBlocksMove, worstVerdict } from '../../../../daemon/lib/moves/verdict.ts';
 
 describe('move verdict policy', () => {
   it('should rank destructive work above unknown and safe work', () => {

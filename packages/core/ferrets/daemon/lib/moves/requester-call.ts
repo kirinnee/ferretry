@@ -1,5 +1,5 @@
-import { classifyAroundMoveRequest, isMoveRequest } from '../../../contract/command-safety/command-classifier.ts';
-import { shellCommandFlags, shellHeads } from '../../../contract/command-safety/command-tables.ts';
+import { classifyAroundMoveRequest, isMoveRequest } from './command-classifier.ts';
+import { shellCommandFlags, shellHeads } from './command-tables.ts';
 import type { ProcessInfo } from './inflight-report.ts';
 
 /**

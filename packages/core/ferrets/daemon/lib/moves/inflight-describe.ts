@@ -9,7 +9,7 @@ import {
   UNKEPT_JOBS_SENTENCE,
   unseenCodexTerminals,
 } from './unkept-jobs.ts';
-import { type InflightVerdict, verdictBlocksMove } from '../../../contract/command-safety/verdict.ts';
+import { type InflightVerdict, verdictBlocksMove } from './verdict.ts';
 
 const DETAIL_WIDTH = 120;
 

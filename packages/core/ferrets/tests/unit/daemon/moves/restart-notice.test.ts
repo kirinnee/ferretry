@@ -7,7 +7,7 @@ import {
   type ProcessInfo,
 } from '../../../../daemon/lib/moves/inflight-report.ts';
 import { interruptedCount, restartNotice } from '../../../../daemon/lib/moves/restart-notice.ts';
-import type { InflightVerdict } from '../../../../contract/command-safety/verdict.ts';
+import type { InflightVerdict } from '../../../../daemon/lib/moves/verdict.ts';
 
 const REPORT = '/state/sessions/session-1/move-inflight.md';
 

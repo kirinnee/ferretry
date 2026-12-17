@@ -2,7 +2,7 @@ import type { SessionStatus } from '../protocol/session-base.ts';
 import type { SessionTurnState } from '../protocol/session.ts';
 import type { KnownProcess } from './harness-provenance.ts';
 import { refusalSentence } from './inflight-describe.ts';
-import { type InflightVerdict, verdictBlocksMove, worstVerdict } from '../../../contract/command-safety/verdict.ts';
+import { type InflightVerdict, verdictBlocksMove, worstVerdict } from './verdict.ts';
 
 export interface OpenToolInfo {
   readonly toolUseId: string;

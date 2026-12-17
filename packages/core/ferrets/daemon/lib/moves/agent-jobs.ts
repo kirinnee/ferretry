@@ -2,7 +2,7 @@ import { isHarnessCommand, type KnownProcess } from './harness-provenance.ts';
 import type { InflightReport } from './inflight-report.ts';
 import type { ProcRow } from './process-table.ts';
 import { age, truncate } from './render-text.ts';
-import { verdictBlocksMove } from '../../../contract/command-safety/verdict.ts';
+import { verdictBlocksMove } from './verdict.ts';
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish']);
 /** `-c`, or a cluster that carries it: `-lc`, `-ic`. */

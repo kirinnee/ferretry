@@ -3,27 +3,17 @@ import should from 'should';
 import { COMMAND_SHOWN_LIMIT, judgeCommand, REFUSAL_HINTS, refusalNudge } from '../../daemon/lib/index.ts';
 
 /**
- * The fixed rules over the kinds of command Claude asked about in 14 days: a delete, a script nobody could read, a plain
- * read-only command, a network or install command, and a write. Unknown is NEVER safe.
+ * The fixed rules over the kinds of command Claude asked about in 14 days. Safe is the RUN allowlist and nothing else
+ * (`run-allowlist.test.ts` holds the long table); the kind of a refusal only picks the hint the ferret is told.
  */
 
-const kindOf = (command: string | undefined) => {
-  const judged = judgeCommand(command);
+const kindOf = (command: string | undefined, detail?: string) => {
+  const judged = judgeCommand(command, detail);
   return judged.safe ? 'safe' : judged.kind;
 };
 
 describe('judgeCommand: safe', () => {
-  for (const command of [
-    'ls -la',
-    'cat package.json',
-    'git status',
-    'git diff HEAD~1 -- src',
-    'rg -n "TODO" src | head -20',
-    'cd packages/cli && ls',
-    'FOO=1 grep -r foo .',
-    'wc -l README.md',
-    'git log --oneline -5',
-  ])
+  for (const command of ['ls', 'git status', 'git diff --stat', 'rg foo src', 'cat README.md'])
     it(`presses Yes on ${command}`, () => {
       should(judgeCommand(command)).eql({ safe: true });
     });
@@ -33,35 +23,33 @@ describe('judgeCommand: refused, by kind', () => {
   const cases: readonly (readonly [string, string | undefined, string])[] = [
     ['an rm', 'rm -rf build', 'delete'],
     ['an rm behind a read', 'ls && rm -rf build', 'delete'],
-    ['a find -delete', 'find . -name "*.tmp" -delete', 'delete'],
+    ['a find -delete', 'find . -name x -delete', 'delete'],
     ['git clean', 'git clean -fdx', 'delete'],
-    ['git rm', 'git rm -r old', 'delete'],
     ['an rm behind sudo', 'sudo rm -rf /var/x', 'delete'],
     ['curl', 'curl -s https://example.com | head', 'network'],
     ['ssh', 'ssh host ls', 'network'],
     ['git push', 'git push origin main', 'network'],
     ['npm install', 'npm install left-pad', 'install'],
     ['apt-get install', 'apt-get install -y jq', 'install'],
-    ['pip install', 'pip install requests', 'install'],
     ['a script file', 'bash ./deploy.sh', 'script'],
     ['a dot-slash script', './run.sh --now', 'script'],
-    ['an interpreter', 'python3 -c "print(1)"', 'script'],
+    ['an interpreter', 'python3 -c print(1)', 'script'],
+    ['awk', `awk 'BEGIN{system("x")}'`, 'script'],
+    ['sed', "sed 's/a/b/e' f", 'script'],
+    ['a wrapper', 'env FOO=1 ls', 'script'],
     ['a heredoc', 'cat <<EOF\nhello\nEOF', 'script'],
     ['a command substitution', 'echo $(whoami)', 'script'],
     ['a backtick', 'echo `date`', 'script'],
     ['a redirect', 'echo hi > out.txt', 'write'],
     ['cp', 'cp a.txt /etc/a.txt', 'write'],
-    ['mv', 'mv a b', 'write'],
     ['tee', 'ls | tee out.txt', 'write'],
-    ['sed -i', 'sed -i s/a/b/ file.txt', 'write'],
     ['mkdir outside the folders', 'mkdir /opt/x', 'write'],
     ['privilege', 'sudo ls /root', 'other'],
     ['an env dump', 'printenv', 'other'],
     ['a secret place', 'cat ~/.ssh/id_rsa', 'other'],
-    ['a credentials word', 'cat aws-credentials.json', 'other'],
     ['a program the rules do not know', 'frobnicate --all', 'other'],
     ['a build (the later deciders)', 'make deploy', 'other'],
-    ['a test run', 'cargo test', 'other'],
+    ['a command that is a plain read but not listed', 'git branch -D main', 'other'],
     ['nothing at all', undefined, 'unreadable'],
     ['an empty command', '   ', 'unreadable'],
     ['a command that was cut', `echo ${'a'.repeat(COMMAND_SHOWN_LIMIT)}`, 'unreadable'],
@@ -85,17 +73,18 @@ describe('judgeCommand: refused, by kind', () => {
     should(kindOf('curl x | rm -f y')).equal('delete');
     for (const hint of Object.values(REFUSAL_HINTS)) should(hint.length).be.above(10);
   });
-
-  it('judges a wrapper and its own flags by the program behind them', () => {
-    should(kindOf('nohup rm -rf x')).equal('delete');
-    should(kindOf('time ls')).equal('safe');
-    should(kindOf('&&')).equal('other');
-  });
 });
 
-describe('judgeCommand: several lines', () => {
-  it('is never read as one plain command', () => {
+describe('judgeCommand: the shape of the prompt', () => {
+  it('never approves a prompt with a second line, whatever the first line says', () => {
+    should(kindOf('ls', 'rm -rf ~')).equal('script');
+    should(kindOf('ls', 'List the folder')).equal('script');
+    should(kindOf('ls aaaa', '&& rm -rf ~')).equal('script');
     should(kindOf('ls\npwd')).equal('script');
-    should(kindOf('ls\nrm -rf x')).equal('delete');
+  });
+
+  it('tells the ferret to split a refused shape into plain commands', () => {
+    const judged = judgeCommand('ls', 'rm -rf ~');
+    should(judged.safe ? undefined : judged.hint).match(/Split it into plain commands/u);
   });
 });

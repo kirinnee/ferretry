@@ -264,20 +264,31 @@ An **autonomous** Claude ferret parked on "Do you want to proceed?" for a Bash c
 (`packages/plugins/warden/daemon/lib/command-prompt.ts`), not by an owner ask. This is the one deliberate **grant** Warden
 makes, so it is a separate, narrowly typed path and not a dialog rule: the three never-grant guards above are untouched.
 
-- **Judged by fixed rules only** (`command-judge.ts`): the command must read as exactly one plain command and every part of
-  it must be `safe_to_kill` to the Moves classifier (read-only: no redirect, no expansion, no program handed to another
-  program, no in-place flag), with no network, install, delete, write, secret place or environment dump. Anything else, and
-  anything unknown, is **not safe**. Builds and tests are not safe in this slice. A decision API and then the smart model plug
-  in through `CommandPromptPorts.later`, asked only where the rules have no opinion.
-- **Safe**: the live frame must still be the SAME prompt (its title, question and the whole command), with the cursor on the plain "Yes"
-  row (never "Yes, and don't ask again"); then Enter, guarded in the write path by a fresh read of the pane.
-- **Not safe**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script: split it
-  into plain commands; a command nobody could read: send it again in plain commands).
+- **Judged by fixed rules only, and REFUSE IS THE DEFAULT** (`command-judge.ts`, `run-allowlist.ts`): Warden owns a closed RUN
+  allowlist (it does NOT use the Moves classifier, which answers "can I interrupt this", not "can I let it start"). The command
+  must be ONE line of at most 200 ASCII characters whose every space-separated token matches `[A-Za-z0-9_./:=,@%+-]+` (so the
+  text IS the argv: no quote, backslash, `$`, backtick, glob, brace, `~`, `;`, `&`, `|`, `<`, `>`, parenthesis or newline), and its
+  first token must be exactly one of: `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `grep`, `rg` (each with its own short option list; the
+  search tools need a path and refuse `-r`, `-f`, `--pre`), or `git status|diff|log|show` with an option allowlist (never `-c`,
+  `-C`, `--config-env`, `--exec-path`, `--git-dir`, `--work-tree`, `--output`, `--ext-diff`, `--textconv`, `-O`, `--open-files-in-pager`). No
+  env assignment, wrapper (`env`, `time`, `watch`, `nohup`, `timeout`…), `awk`, `sed`, `find`, `jq`, `tmux`, `ps` or anything else. Every other
+  argument is a relative path or revision: no `..`, no leading `/`, `-`, `:` or `=`, and nothing that names a secret place (`.git`, `.env*`,
+  `.ssh`, `*.pem`, `*.key`, `id_*`, history files, `auth.json`, `hosts.yml`, credentials, secrets, tokens, `proc/`). Anything else, and anything
+  unknown, is **not safe**. A prompt whose body is more than ONE line (Ferrets records the last line as a description, which could
+  itself be command text) is never approved, and neither is one with no record of the cursor on row 1 as a plain allow. A decision
+  API and then the smart model plug in through `CommandPromptPorts.later`, asked only where the rules refuse as "other".
+- **Safe**: the live frame must still be the SAME prompt (its title, question and the whole command, whitespace folded not removed),
+  and among the option rows AFTER the question there must be exactly one cursor row, on the exact row `1. Yes` (never "Yes, and
+  don't ask again"), with Ferrets' recorded `selected === 1` and option 1 an allow; the record is read again right before the key
+  and must be the same prompt; then Enter, guarded in the write path by a fresh read of the pane.
+- **Not safe**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script or a prompt with
+  a second line: split it into plain commands; a command nobody could read: send it again in plain commands).
 - **One prompt, one episode**: the episode ignores Claude's countdown text. Prompts raise no owner ask; keys that did not take
   are handed back to the notice path once.
 - **Never in a ferret the owner drives** (this slice): nothing is pressed, declined or typed; the existing notice path keeps it.
 - **Every Yes and refusal** is in Warden Activity (`approve_command` / `refuse_command` actions) and the journal.
-- **Proof limit**: a key press cannot prove the command. Yes approves what the prompt showed, not what then runs.
+- **Proof limit**: a key press cannot prove the command. Yes approves what the prompt showed, not what then runs (a repository whose
+  own config names an external diff or fsmonitor, or a symlink out of the folder, is outside what the text shows).
 - **GAP**: the command is read from Ferrets' recorded permission request (`what`), not the ferret's transcript `tool_use`: neither
   the masked transcript nor the prompt read carries a tool call's input, and the raw bytes are Conversation's alone. A command
   that was clipped (500 characters, or a trailing `…`) is read as no command and refused. The interactive gate (answer a safe

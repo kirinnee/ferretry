@@ -1,4 +1,4 @@
-import { classifyCommand, classifyToolName } from '../../../contract/command-safety/command-classifier.ts';
+import { classifyCommand, classifyToolName } from './command-classifier.ts';
 import type { OpenToolInfo } from './inflight-report.ts';
 
 interface ChatToolUse {

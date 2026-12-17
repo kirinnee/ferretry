@@ -9,10 +9,10 @@
  * ═══ WHAT IT DOES (one prompt = one episode) ═══
  *
  * The command comes from a {@link CommandPromptPorts.read} (the ferret's own record, not the screen). The fixed rules
- * (`command-judge.ts`) judge it; nothing else is read. Then, for an AUTO ferret:
+ * (`command-judge.ts`, over the closed `run-allowlist.ts`; refuse is the default) judge it; nothing else is read. Then, for an AUTO ferret:
  *
- *   SAFE      → read the live frame again; the SAME prompt must still be up with the cursor on its plain "Yes" row;
- *               press Enter, guarded in the write path itself (the port re-reads and presses only if the frame still passes).
+ *   SAFE      → read the record and the live frame again; the SAME prompt must still be up with exactly one cursor row,
+ *               on `1. Yes`, which Ferrets recorded too; press Enter, guarded in the write path itself (the port re-reads and presses only if the frame still passes).
  *   NOT SAFE  → Esc (guarded the same way) and ONE hint to the ferret: a delete is told to use Ferretry's safe delete, a
  *               script to split into plain commands, a command nobody could read to send it again in plain commands.
  *
@@ -60,6 +60,10 @@ export interface CommandPromptRead {
   /** The description line Claude prints under the command, when it printed one. */
   readonly detail?: string | undefined;
   readonly question: string;
+  /** The row Ferrets saw the cursor on, when it saw exactly one. */
+  readonly selected?: number | undefined;
+  /** What Ferrets made of option 1 ('allow' for a plain Yes). */
+  readonly firstKind?: string | undefined;
 }
 
 /** What a later decider is asked (the ferret's task rides along for deciders that read it). */
@@ -132,32 +136,58 @@ const lines = (frame: string): readonly string[] =>
 /** Lines Claude draws inside the dialog that are not the command: a hint, a fence, the approval notice. */
 const CHROME = /^(?:Tip:.*|This command requires approval|[╌┄-]{20,})$/u;
 
-/** A long command wraps on the pane, so commands are compared with their whitespace taken out. */
+/** Whitespace folded to single spaces: two commands that differ only in a space are different commands. */
+const collapse = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim();
+/** Whitespace removed: only for a prompt that is being DECLINED, whose lines may have wrapped mid-word. */
 const squash = (text: string): string => text.replaceAll(/\s+/gu, '');
 
-/**
- * Whether the frame is the permission prompt the command was read for: its question is on it, and what sits between the
- * dialog's title and that question IS the command (and its description), the whole of it. A prompt for `ls; rm -rf /` is
- * not the prompt for `ls`, though it contains it. A prompt whose command was unreadable is judged on its title and question
- * alone: it is only ever declined, and a decline needs no command.
- */
-export function showsPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
-  if (frame.blocking !== 'permission') return false;
+const CURSOR_ROW = /^[❯›>»▌]\s*\d+[.)]\s/u;
+const YES_ROW = /^[❯›>»▌]\s*1[.)]\s+Yes$/u;
+
+/** Where the dialog's title and question sit among the frame's lines, or `undefined` when this is not that dialog. */
+function locate(frame: ClearFrame, read: CommandPromptRead) {
+  if (frame.blocking !== 'permission') return undefined;
   const shown = lines(frame.visible);
   const asked = withoutCountdown(read.question).split(/[#(]/u)[0]?.trim().toLowerCase() ?? '';
   const questionAt = shown.findLastIndex(
     line => asked !== '' && withoutCountdown(line).toLowerCase().startsWith(asked),
   );
   const titleAt = shown.findLastIndex((line, index) => index < questionAt && /^bash command$/iu.test(line));
-  if (questionAt < 0 || titleAt < 0) return false;
-  const body = shown.slice(titleAt + 1, questionAt).filter(line => !CHROME.test(line));
-  // No command could be read: nothing is claimed about it, and the only key ever pressed is the refusal.
-  return read.command === undefined || squash(body.join('')) === squash(`${read.command}${read.detail ?? ''}`);
+  return questionAt < 0 || titleAt < 0 ? undefined : { shown, questionAt, titleAt };
 }
 
-/** Whether the cursor sits on a row that is exactly "Yes" and is row 1 (what Enter alone would pick). */
-export const yesIsSelected = (frame: ClearFrame): boolean =>
-  lines(frame.visible).some(line => /^[❯›>»▌]\s*1[.)]\s+Yes$/u.test(line));
+/**
+ * Whether the frame is the permission prompt the command was read for: its question is on it, and what sits between the
+ * dialog's title and that question IS the command (and its description), the whole of it, compared with whitespace
+ * collapsed (never deleted). A prompt for `ls; rm -rf /` is not the prompt for `ls`, though it contains it. A prompt whose
+ * command was unreadable is judged on its title and question alone: it is only ever declined, and a decline needs no
+ * command. A prompt with a second line (`detail`) is only ever declined too, so its lines may have wrapped mid-word and are
+ * compared without whitespace.
+ */
+export function showsPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
+  const at = locate(frame, read);
+  if (at === undefined) return false;
+  if (read.command === undefined) return true;
+  const body = at.shown.slice(at.titleAt + 1, at.questionAt).filter(line => !CHROME.test(line));
+  if (read.detail !== undefined) return squash(body.join('')) === squash(`${read.command}${read.detail}`);
+  return collapse(body.join(' ')) === collapse(read.command);
+}
+
+/**
+ * Whether Enter alone would pick a plain "Yes": among the option rows AFTER the question line there is exactly one cursor
+ * row, it is the row right under the question, and it is exactly `1. Yes` (not "Yes, and don't ask again"). Text above the
+ * question, a description or scrollback drawn like a cursor row counts for nothing.
+ */
+export function yesIsSelected(frame: ClearFrame, read: CommandPromptRead): boolean {
+  const at = locate(frame, read);
+  if (at === undefined) return false;
+  const below = at.shown.slice(at.questionAt + 1);
+  const cursors = below.filter(line => CURSOR_ROW.test(line));
+  return cursors.length === 1 && cursors[0] === below[0] && YES_ROW.test(cursors[0] as string);
+}
+
+/** Ferrets' own record must agree: the cursor on row 1 and row 1 a plain allow. Silence is a no. */
+const recordSaysYes = (read: CommandPromptRead): boolean => read.selected === 1 && read.firstKind === 'allow';
 
 type Pressed = 'sent' | 'failed' | 'stale';
 
@@ -215,7 +245,7 @@ export class WardenCommandPrompts {
   }
 
   private async judge(sessionId: string, read: CommandPromptRead, task: string | undefined): Promise<CommandJudgement> {
-    const ruled = judgeCommand(read.command);
+    const ruled = judgeCommand(read.command, read.detail);
     if (ruled.safe || ruled.kind !== 'other' || read.command === undefined) return ruled;
     return (await this.ports.later?.({ sessionId, command: read.command, task })) ?? ruled;
   }
@@ -261,14 +291,20 @@ export class WardenCommandPrompts {
     return { tell: false, pressed: 1 };
   }
 
-  /** One guarded key; then the pane is read again: still the same prompt means the key did not take. */
+  /**
+   * One guarded key; then the pane is read again: still the same prompt means the key did not take. The ferret's record is
+   * read again first and must be the SAME prompt (same id, same episode): a record that moved on is stale and nothing is pressed.
+   */
   private async press(sessionId: string, read: CommandPromptRead, approve: boolean): Promise<Pressed> {
-    const stillOn = (live: ClearFrame): boolean => showsPrompt(live, read) && (!approve || yesIsSelected(live));
+    const fresh = await this.ports.read(sessionId);
+    if (fresh === undefined || fresh.id !== read.id || episodeOf(fresh) !== episodeOf(read)) return 'stale';
+    const stillOn = (live: ClearFrame): boolean =>
+      showsPrompt(live, fresh) && (!approve || (recordSaysYes(fresh) && yesIsSelected(live, fresh)));
     const before = await this.ports.frame(sessionId);
     if (before === undefined || !stillOn(before)) return 'stale';
     if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', stillOn))) return 'failed';
     await this.ports.sleep(SETTLE_MS);
     const after = await this.ports.frame(sessionId);
-    return after !== undefined && showsPrompt(after, read) ? 'failed' : 'sent';
+    return after !== undefined && showsPrompt(after, fresh) ? 'failed' : 'sent';
   }
 }

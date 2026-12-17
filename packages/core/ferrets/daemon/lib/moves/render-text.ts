@@ -1,4 +1,4 @@
-import type { InflightVerdict } from '../../../contract/command-safety/verdict.ts';
+import type { InflightVerdict } from './verdict.ts';
 
 /** Screaming labels for the two verdicts a reader must not skim past. */
 export const verdictLabels: Readonly<Record<InflightVerdict, string>> = {

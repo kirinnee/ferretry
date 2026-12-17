@@ -26,15 +26,24 @@ const ID = 'aaaaaaaaaaaaaaaa';
 const QUESTION = 'Do you want to proceed?';
 
 /** The pane Claude draws for a Bash prompt, countdown included when one is ticking. */
-function paneOf(command: string, options: { readonly countdown?: string; readonly cursor?: number } = {}): string {
+function paneOf(
+  command: string,
+  options: {
+    readonly countdown?: string;
+    readonly cursor?: number;
+    readonly detail?: string;
+    readonly above?: string;
+  } = {},
+): string {
   const cursor = options.cursor ?? 1;
   const row = (number: number, label: string): string => `${cursor === number ? ' ❯' : '  '} ${number}. ${label}`;
   return [
+    ...(options.above === undefined ? [] : [options.above]),
     '────────────────────────────────────────────────────────────────────────',
     ' Bash command',
     '',
     ...command.split('\n').map(line => `   ${line}`),
-    '   Look at it',
+    ...(options.detail === undefined ? [] : [`   ${options.detail}`]),
     '',
     ' This command requires approval',
     '',
@@ -47,7 +56,7 @@ function paneOf(command: string, options: { readonly countdown?: string; readonl
   ].join('\n');
 }
 
-const shown = (command: string, options?: { readonly countdown?: string; readonly cursor?: number }): ClearFrame => ({
+const shown = (command: string, options?: Parameters<typeof paneOf>[1]): ClearFrame => ({
   visible: paneOf(command, options),
   blocking: 'permission',
 });
@@ -68,6 +77,13 @@ interface Setup {
   /** The countdown now on the pane (and in the recorded question). */
   countdown?: string;
   cursor: number;
+  /** The description line under the command, when Claude drew one. */
+  detail?: string;
+  /** What Ferrets recorded of the cursor and option 1. */
+  selected?: number | 'none';
+  firstKind: string;
+  /** From the second read of the record on: another id (or `none`: the record is gone). */
+  laterId?: string;
   gone: boolean;
   /** The key does not take: the prompt stays. */
   stuck: boolean;
@@ -84,6 +100,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
     command: 'ls -la',
     tool: 'Bash',
     cursor: 1,
+    firstKind: 'allow',
     gone: false,
     stuck: false,
     now: 1_000_000,
@@ -102,16 +119,24 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
     if (setup.gone) return IDLE;
     return shown(setup.command ?? '', {
       cursor: setup.cursor,
+      ...(setup.detail === undefined ? {} : { detail: setup.detail }),
       ...(setup.countdown === undefined ? {} : { countdown: setup.countdown }),
     });
   };
-  const read = (): CommandPromptRead => ({
-    id: ID,
-    tool: setup.tool,
-    question: `${QUESTION}${setup.countdown === undefined ? '' : ` (auto-refuse in ${setup.countdown})`}`,
-    ...(setup.command === undefined ? {} : { command: setup.command }),
-    detail: 'Look at it',
-  });
+  let recordReads = 0;
+  const read = (): CommandPromptRead | undefined => {
+    recordReads += 1;
+    if (recordReads > 1 && setup.laterId === 'none') return undefined;
+    return {
+      id: recordReads > 1 && setup.laterId !== undefined ? setup.laterId : ID,
+      tool: setup.tool,
+      question: `${QUESTION}${setup.countdown === undefined ? '' : ` (auto-refuse in ${setup.countdown})`}`,
+      ...(setup.command === undefined ? {} : { command: setup.command }),
+      ...(setup.detail === undefined ? {} : { detail: setup.detail }),
+      ...(setup.selected === 'none' ? {} : { selected: setup.selected ?? setup.cursor }),
+      firstKind: setup.firstKind,
+    };
+  };
   const prompts = new WardenCommandPrompts({
     read: async () => (setup.tool === 'none' ? undefined : read()),
     frame: async () => {
@@ -187,24 +212,84 @@ describe('a safe command is answered Yes', () => {
     should(result).eql({ toTell: [], pressed: 0 });
     should(run.acts).eql([]);
   });
+});
 
-  it('reads a long command that wrapped on the pane as the same command', async () => {
-    const long = `rg -n "needle" ${'src/some/long/path/'.repeat(4)}`;
-    const run = stand({ command: long });
-    const wrapped = (frame: ClearFrame): ClearFrame => ({
-      ...frame,
-      visible: frame.visible.replace(long, `${long.slice(0, 40)}\n   ${long.slice(40)}`),
+describe('a prompt that is not exactly one command line is never answered Yes', () => {
+  // Ferrets records the LAST body line as a description whenever the body has two lines: a second command hides there.
+  for (const [name, command, detail] of [
+    ['a two-line command', 'ls', 'rm -rf ~'],
+    ['a long command that wrapped', 'ls aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '&& rm -rf ~'],
+    ['a harmless description', 'ls', 'Look at it'],
+  ] as const)
+    it(`presses Esc and sends the split-it hint on ${name}`, async () => {
+      const run = stand({ command, detail });
+      const result = await run.prompts.handle([watched()]);
+      should(run.pressed).eql(['Escape']);
+      should(result).eql({ toTell: [], pressed: 1 });
+      should(run.nudges).have.length(1);
+      should(run.nudges[0]?.text).match(/Split it into plain commands/u);
+      should(run.nudges[0]?.text).not.match(/rm -rf/u);
     });
-    should(
-      showsPrompt(wrapped(shown(long)), {
-        id: ID,
-        tool: 'Bash',
-        question: QUESTION,
-        command: long,
-        detail: 'Look at it',
-      }),
-    ).equal(true);
-    should((await run.prompts.handle([watched()])).pressed).equal(1);
+
+  it('declines a wrapped prompt whose lines broke in the middle of a word', async () => {
+    const run = stand({ command: 'ls aaaa', detail: 'aaaa && rm -rf ~' });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Escape']);
+  });
+});
+
+describe('Yes is pressed only with the cursor on the plain Yes row', () => {
+  const forged = ' ❯ 1. Yes';
+
+  it('ignores a forged cursor row above the dialog while the real cursor is on row 2', async () => {
+    const frame = shown('ls', { cursor: 2, above: forged });
+    const read: CommandPromptRead = { id: ID, tool: 'Bash', command: 'ls', question: QUESTION };
+    should(yesIsSelected(frame, read)).equal(false);
+    const run = stand({ command: 'ls', cursor: 2, selected: 1 });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+  });
+
+  it('wants exactly one cursor row, right under the question, that says plain Yes', () => {
+    const read: CommandPromptRead = { id: ID, tool: 'Bash', command: 'ls', question: QUESTION };
+    should(yesIsSelected(shown('ls'), read)).equal(true);
+    should(yesIsSelected(shown('ls', { cursor: 2 }), read)).equal(false);
+    should(yesIsSelected(shown('ls', { cursor: 3 }), read)).equal(false);
+    const twice = { ...shown('ls'), visible: `${paneOf('ls')}\n ${'❯ 2. Look'}` };
+    should(yesIsSelected(twice, read)).equal(false);
+    const none = { ...shown('ls'), visible: paneOf('ls').replace('❯', ' ') };
+    should(yesIsSelected(none, read)).equal(false);
+    // "Yes, and don’t ask again" is never the row Enter may pick.
+    const standing = { ...shown('ls'), visible: paneOf('ls').replace('1. Yes', '1. Yes, and don’t ask again') };
+    should(yesIsSelected(standing, read)).equal(false);
+    should(yesIsSelected({ visible: paneOf('ls'), blocking: false }, read)).equal(false);
+  });
+
+  it('does nothing when Ferrets recorded another row, no row, or an option that is not a plain allow', async () => {
+    for (const over of [{ selected: 2 }, { selected: 'none' as const }, { firstKind: 'allow-always' }]) {
+      const run = stand(over);
+      const result = await run.prompts.handle([watched()]);
+      should(run.pressed).eql([]);
+      should(result).eql({ toTell: [], pressed: 0 });
+    }
+  });
+});
+
+describe('the record is read again before the key', () => {
+  it('presses nothing when the record is of another prompt by then, or gone', async () => {
+    for (const laterId of ['bbbbbbbbbbbbbbbb', 'none']) {
+      const run = stand({ laterId });
+      const result = await run.prompts.handle([watched()]);
+      should(run.pressed).eql([]);
+      should(result).eql({ toTell: [], pressed: 0 });
+    }
+  });
+
+  it('compares commands with whitespace folded, never removed', () => {
+    const read = { id: ID, tool: 'Bash', question: QUESTION, command: 'ls  -la' };
+    should(showsPrompt(shown('ls -la'), read)).equal(true);
+    should(showsPrompt(shown('ls - la'), read)).equal(false);
+    should(showsPrompt(shown('ls-la'), read)).equal(false);
   });
 });
 
@@ -399,7 +484,6 @@ describe('a counting-down prompt is one episode', () => {
       tool: 'Bash',
       question: `${QUESTION} (auto-refuse in 1:52)`,
       command: 'ls',
-      detail: 'Look at it',
     };
     should(showsPrompt(shown('ls', { countdown: '0:09' }), read)).equal(true);
     should(showsPrompt(shown('ls -la'), { ...read, command: 'ls -la' })).equal(true);
@@ -410,8 +494,6 @@ describe('a counting-down prompt is one episode', () => {
     should(showsPrompt({ visible: ` ${QUESTION}\n ❯ 1. Yes`, blocking: 'permission' }, read)).equal(false);
     should(showsPrompt({ visible: paneOf('ls'), blocking: false }, read)).equal(false);
     should(showsPrompt(shown('ls'), { ...read, question: '' })).equal(false);
-    should(yesIsSelected(shown('ls'))).equal(true);
-    should(yesIsSelected(shown('ls', { cursor: 3 }))).equal(false);
   });
 });
 
@@ -477,6 +559,31 @@ describe('the recorded prompt, as the adapter reads it', () => {
       command: 'ls -la',
       question: QUESTION,
     });
+  });
+
+  it('reads the cursor row and the kind of option 1 Ferrets recorded', async () => {
+    const request = {
+      id: ID,
+      tool: 'Bash',
+      what: 'ls',
+      detail: 'Look at it',
+      question: QUESTION,
+      selected: 1,
+      options: [{ number: 1, label: 'Yes', kind: 'allow' }],
+    };
+    should(await recordedCommandPrompt(prompt(request) as never, 's1')).eql({
+      id: ID,
+      tool: 'Bash',
+      question: QUESTION,
+      command: 'ls',
+      detail: 'Look at it',
+      selected: 1,
+      firstKind: 'allow',
+    });
+    for (const options of [undefined, [], [null], [{ kind: 3 }], 'x']) {
+      const read = await recordedCommandPrompt(prompt({ ...request, options }) as never, 's1');
+      should(read).not.have.property('firstKind');
+    }
   });
 
   it('reads a request with no command, or a cut one, as no command', async () => {

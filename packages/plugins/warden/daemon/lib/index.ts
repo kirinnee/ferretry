@@ -56,6 +56,7 @@ export * from './triggers.ts';
 export * from './types.ts';
 export * from './verdicts.ts';
 export * from './command-judge.ts';
+export * from './run-allowlist.ts';
 export * from './command-prompt.ts';
 export * from './dialog-clear.ts';
 export * from './dialog-rules.ts';
