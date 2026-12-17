@@ -72,8 +72,10 @@ The app applies pieces where the socket is (one held text per draft id) and hand
 reads it, so a reader that joins mid-draft never needs a `from: 0` of its own.
 
 The draft is drawn as the last assistant message until the transcript holds a message that **covers** it: an assistant
-message after the turn's last user message whose text, reduced to lowercase letters and digits, starts with the draft's
-first 60 such characters (a draft with fewer than 60 is covered only by a message that reduces to exactly the same text). The draft goes in the same render the real message appears, so there is no duplicate, no
+message after the turn's last user message (or a send of theirs still landing) that the chat did NOT already hold when it first
+held the draft, that no other draft covered, and whose text, reduced to lowercase letters and digits, starts with the draft's
+first 60 such characters (a draft with fewer than 60 is covered only by a message that reduces to exactly the same text). The draft
+goes in the same render the real message appears, so there is no duplicate, no
 flicker and nothing lost. A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
 next user message appears.
 
@@ -121,7 +123,8 @@ ends that reader's wait. A ferret nobody has asked about for 60 s is forgotten, 
 
 Built: the wire contract, the `Harness.replyDraft` member, the daemon's `draft` frames (`?draft=1`, sampled every 150 ms
 while a turn works, diffed per socket, split into frames of at most 8 000 characters, `end` once per id), the Live
-replies plugin with its switch, the ACP drafts (`AcpApi.draft`, served by the Ferretry harness and dsh), and the pane
+replies plugin with its switch, the ACP drafts (`AcpApi.draft`, served by the Ferretry harness and dsh), the pane
 drafts for Claude Code and Codex (the runner's `replyPane` capture, one pure parser per harness, `replyDraft` in both
-harnesses). In flight under &F10067: the Copilot source, the chat's draft row and Voice's `speechId`. Each piece
-corrects this line when it lands.
+harnesses), the chat's draft row, the `covered` rule and `speechId` on the covering message (Conversation
+`app/chat/reply-draft.ts`), and Voice keying every row by `speechId ?? id` (reader and reply picker). In flight under
+&F10067: the Copilot source. Each piece corrects this line when it lands.

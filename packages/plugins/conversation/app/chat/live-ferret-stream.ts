@@ -1,13 +1,16 @@
 /**
  * THE CHAT'S LIVE EVENT STREAM for the ferret on screen: `GET /v1/events` (Ferrets' journal socket) opened for ONE
- * ferret with the two optional feeds the chat asks for, `live=1` (the working turn's readout and any compaction) and
- * `transcript=1` ("the transcript just changed"), and it also answers a `reset` ("you were too far behind to be replayed").
+ * ferret with the three optional feeds the chat asks for, `live=1` (the working turn's readout and any compaction),
+ * `transcript=1` ("the transcript just changed") and `draft=1` (the reply being written right now, before the transcript holds it:
+ * `docs/reply-streaming.md`), and it also answers a `reset` ("you were too far behind to be replayed").
  *
  *   - a `live` frame is parsed with Ferrets' own `FerretLiveActivitySchema` and published to the page's hub, which keeps
  *     only the latest sample (a readout is the present);
  *   - a `transcript` frame carries no content: it nudges the chat's refresh, which re-reads through the ordinary reads;
  *   - a `reset` frame for this ferret is the same nudge as a transcript one: the daemon skipped a gap instead of replaying it,
  *     so the chat re-reads through the ordinary reads. It replays and repeats no action;
+ *   - a `draft` frame is parsed with `SessionReplyDraftSchema` and applied to the one draft the chat holds (`reply-draft.ts`):
+ *     a piece that cannot apply is ignored until the next `from: 0`. The chat draws the draft until its transcript covers it;
  *   - every other frame (the journal's own events and idle proofs) is not the chat's and is ignored. A frame that does
  *     not parse is dropped: the reads are the truth, the stream is only a hurry-up.
  *
@@ -25,8 +28,15 @@
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { createLiveActivityHub, type LiveActivityFeed } from '@ferretry/app';
-import { type FerretLiveActivity, FerretLiveActivitySchema } from '@ferretry/core-ferrets/contract';
+import {
+  type FerretLiveActivity,
+  FerretLiveActivitySchema,
+  SESSION_DRAFT_STREAM_FLAG,
+  type SessionReplyDraft,
+  SessionReplyDraftSchema,
+} from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { type HeldDraft, reduceDraft } from './reply-draft.ts';
 
 /** Ferrets' journal socket, by manifest key. */
 const EVENTS_SOCKET = 'GET /v1/events';
@@ -42,6 +52,7 @@ type LiveFrame =
   | { readonly kind: 'live'; readonly live: FerretLiveActivity }
   | { readonly kind: 'transcript' }
   | { readonly kind: 'reset' }
+  | { readonly kind: 'draft'; readonly draft: SessionReplyDraft }
   | { readonly kind: 'ignored' };
 
 /** Reads one frame for `ferretId`. Total: a frame that is not valid JSON, not this ferret's or not a shape we know is ignored. */
@@ -69,27 +80,45 @@ export const readLiveFrame = (data: string | Uint8Array, ferretId: string): Live
       ? { kind: 'live', live: parsed.data }
       : { kind: 'ignored' };
   }
+  if (kind === 'draft') {
+    const parsed = SessionReplyDraftSchema.safeParse((frame as { readonly draft?: unknown }).draft);
+    return parsed.success && parsed.data.sessionId === ferretId
+      ? { kind: 'draft', draft: parsed.data }
+      : { kind: 'ignored' };
+  }
   return { kind: 'ignored' };
 };
 
 /**
  * Opens the live stream for `ferretId` while the chat is on screen, and returns the feed the page reads. `onTranscript`
  * is called for each "the transcript moved" frame (the chat nudges its refresh); it is read fresh, so a caller may pass
- * a new function every render. A client that opens no live stream (`socket` absent) gives a feed that never says anything.
+ * a new function every render. `onDraft` hears the reply draft the chat holds each time a frame changes it (and `null` when
+ * the ferret changes or the stream drops, since a new stream starts every draft over at `from: 0`); it is read fresh too. A client that opens no live stream (`socket` absent) gives a feed that never says anything.
  */
 export function useLiveFerretStream(
   client: PluginClient,
   ferretId: string,
   onTranscript: () => void,
+  onDraft?: (draft: HeldDraft | null) => void,
 ): LiveActivityFeed<FerretLiveActivity> {
   // One hub per client and ferret, so a sample can never be read as another ferret's.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the client and the ferret are what the hub is FOR.
   const hub = useMemo(() => createLiveActivityHub<FerretLiveActivity>(), [client, ferretId]);
   const latest = useRef(onTranscript);
   latest.current = onTranscript;
+  const latestDraft = useRef(onDraft);
+  latestDraft.current = onDraft;
   useEffect(() => {
     if (client.socket === undefined) return;
     let stopped = false;
+    /** The one draft this chat holds; a new stream starts every draft over at `from: 0`, so a drop clears it. */
+    let draft: HeldDraft | null = null;
+    const setDraft = (next: HeldDraft | null): void => {
+      if (next === draft) return;
+      draft = next;
+      latestDraft.current?.(next);
+    };
+    latestDraft.current?.(null);
     let closeStream: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const open = (): void => {
@@ -104,12 +133,14 @@ export function useLiveFerretStream(
             const frame = readLiveFrame(data, ferretId);
             if (frame.kind === 'live') hub.publish(frame.live);
             else if (frame.kind === 'transcript' || frame.kind === 'reset') latest.current();
+            else if (frame.kind === 'draft') setDraft(reduceDraft(draft, frame.draft, Date.now()));
           },
           onClose: (_reason, code) => {
             if (ended) return;
             ended = true;
             closeStream = undefined;
             if (stopped) return;
+            setDraft(null);
             // No stream, no vouching for a compaction that was running when it ended.
             const last = hub.current();
             if (last?.compaction !== undefined) {
@@ -120,7 +151,7 @@ export function useLiveFerretStream(
             timer = setTimeout(open, LIVE_STREAM_RETRY_MS);
           },
         },
-        { sessionId: ferretId, from: 'now', live: '1', transcript: '1' },
+        { sessionId: ferretId, from: 'now', live: '1', transcript: '1', draft: SESSION_DRAFT_STREAM_FLAG },
       );
       closeStream = () => {
         ended = true;
