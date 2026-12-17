@@ -4,7 +4,8 @@
  *
  * ═══ ONE PLACE TO LOOK ═══
  *
- * A Warden notification is an Agenda item marked `notice` (and `ping`, so the phone buzzes): it lands
+ * A Warden notification is an Agenda item marked `notice` (and `ping`, so the phone buzzes, ONCE per ferret per
+ * episode: see {@link WardenEscalationRaise.ping}): it lands
  * in the owner's Inbox with every machine's, opens the flagged ferret's chat when tapped, and has no
  * answers — reading it is acting on it. It is written through the one Agenda service every other
  * caller uses, and nothing else lists the Warden's asks: the Warden page links to the Inbox.
@@ -267,7 +268,12 @@ export interface WardenEscalationRaise {
   readonly waitingSince: string;
   /** A plain notification, not an agenda item, and one that buzzes the phone. */
   readonly notice: true;
-  readonly ping: true;
+  /**
+   * Whether it buzzes the phone. A ferret's FIRST notification of an episode buzzes; a second subject of the same
+   * ferret (another flag class, while the first stands or was told and not yet cleared) is the same trouble found
+   * again, so it is listed without a buzz. A machine-wide fault always buzzes: it is the owner's alone.
+   */
+  readonly ping?: true;
   /** Journal evidence: the report an escalating verdict was read from, when one was. */
   readonly reportPath?: string;
   /** Journal evidence: which reason raised it. */
@@ -737,6 +743,8 @@ export function planWardenEscalations(input: WardenEscalationInput): WardenEscal
   }
 
   const raise: WardenEscalationRaise[] = [];
+  /** The ferrets whose notification buzzes in this plan: a second one of the same ferret does not. */
+  const buzzed = new Set<string>();
   const standing: string[] = [];
   /** `[board, sourceRef]` pairs a notification stays open on this sweep. */
   const kept = new Set<string>();
@@ -786,6 +794,14 @@ export function planWardenEscalations(input: WardenEscalationInput): WardenEscal
             machine: input.machine,
             waitingSince,
           });
+      // ONE BUZZ PER FERRET PER EPISODE. A second subject of a ferret that was already told (or is told earlier in
+      // this plan) is the same trouble seen again: it is raised without the buzz. A machine fault names no one ferret.
+      const ferretId = subject.anomaly.sessionId;
+      const alreadyBuzzed =
+        !subject.fleet &&
+        ([...notified].some(key => key !== subject.key && key.startsWith(`${ferretId}|`)) || buzzed.has(ferretId));
+      if (!subject.fleet && !alreadyBuzzed) buzzed.add(ferretId);
+      const { ping: _ping, ...quiet } = notice;
       raise.push({
         sessionId: home,
         anomalyKind: subject.anomaly.kind,
@@ -793,7 +809,7 @@ export function planWardenEscalations(input: WardenEscalationInput): WardenEscal
         source: WARDEN_ESCALATION_SOURCE,
         // NEVER clamped: the reference is the dedupe key, and a truncated key would create a second row.
         sourceRef: ref,
-        ...notice,
+        ...(alreadyBuzzed ? quiet : notice),
       });
     }
   }

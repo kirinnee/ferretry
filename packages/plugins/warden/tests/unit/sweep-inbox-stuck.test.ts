@@ -432,3 +432,97 @@ describe('a ferret whose inbox is stuck (B148)', () => {
     should(subject.remedies).be.empty();
   });
 });
+
+const underLead = (parent: string): WardenFleetSession => {
+  const base = ryu();
+  return { ...base, config: { ...base.config, parent } };
+};
+
+const lead = (
+  id: string,
+  over: { readonly parent?: string; readonly status?: 'running' | 'stopped' } = {},
+): WardenFleetSession => {
+  const base = session({
+    id,
+    status: over.status ?? 'running',
+    state: { turnState: 'working', turnStateAt: iso(NOW - MINUTE) },
+  });
+  return { ...base, config: { ...base.config, ...(over.parent === undefined ? {} : { parent: over.parent }) } };
+};
+
+describe('a stuck queue never reaches the owner (design: Messages, Case 2)', () => {
+  it('should tell the lead once, list nothing for the owner, and leave one Activity entry', async () => {
+    let now = NOW;
+    const stuckInbox = new FakeStuckInbox();
+    const subject = harness({
+      config: enabled(),
+      fleet: [underLead('boss'), lead('boss')],
+      stuckInbox,
+      now: () => now,
+    });
+
+    await subject.service.run({ force: false });
+    now = NOW + 5 * MINUTE;
+    await subject.service.run({ force: false });
+    now = NOW + 10 * MINUTE;
+    await subject.service.run({ force: false });
+
+    should(stuckInbox.notices.size).equal(0);
+    const told = subject.remedies.filter(remedy => remedy.action === 'nudge');
+    should(told.map(remedy => remedy.sessionId)).eql(['boss']);
+    should(told[0]?.detail).containEql('ryu');
+    const entries = (subject.state().actions ?? []).filter(action => action.anomalyKind === 'inbox_stuck');
+    should(entries).have.length(1);
+    should(entries[0]).containDeep({ sessionId: 'ryu', action: 'nudge', outcome: 'done', by: 'warden' });
+    should(entries[0]?.detail).containEql('Told its lead boss, not the owner');
+    should(subject.state().stuckInbox?.ryu?.noticedAt).be.a.String();
+  });
+
+  it('should go to the lead’s own lead when the lead has finished', async () => {
+    let now = NOW;
+    const stuckInbox = new FakeStuckInbox();
+    const subject = harness({
+      config: enabled(),
+      fleet: [underLead('boss'), lead('boss', { parent: 'top', status: 'stopped' }), lead('top')],
+      stuckInbox,
+      now: () => now,
+    });
+    await subject.service.run({ force: false });
+    now = NOW + 5 * MINUTE;
+    await subject.service.run({ force: false });
+
+    should(subject.remedies.filter(remedy => remedy.action === 'nudge').map(remedy => remedy.sessionId)).eql(['top']);
+    should(stuckInbox.notices.size).equal(0);
+  });
+
+  it('should reach a top-level ferret’s owner silently: listed on the quiet notice, no lead told', async () => {
+    let now = NOW;
+    const stuckInbox = new FakeStuckInbox();
+    const subject = harness({ config: enabled(), fleet: [ryu()], stuckInbox, now: () => now });
+    await subject.service.run({ force: false });
+    now = NOW + 5 * MINUTE;
+    await subject.service.run({ force: false });
+
+    should(stuckInbox.notices.has('ryu')).be.true();
+    should(subject.remedies).be.empty();
+    should((subject.state().actions ?? []).filter(action => action.anomalyKind === 'inbox_stuck')).be.empty();
+  });
+
+  it('should fall back to the quiet owner list, saying so, when the lead cannot be typed to', async () => {
+    let now = NOW;
+    const stuckInbox = new FakeStuckInbox();
+    const subject = harness({
+      config: enabled(),
+      fleet: [underLead('boss'), lead('boss')],
+      stuckInbox,
+      now: () => now,
+      remedyFails: 'nudge',
+    });
+    await subject.service.run({ force: false });
+    now = NOW + 5 * MINUTE;
+    await subject.service.run({ force: false });
+
+    should(stuckInbox.notices.has('ryu')).be.true();
+    should(journalTypes(subject)).containEql('fleet.warden_lead_unreached');
+  });
+});

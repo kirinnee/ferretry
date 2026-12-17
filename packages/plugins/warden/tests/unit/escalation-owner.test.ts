@@ -725,3 +725,75 @@ describe('clearing a notification whose reason has gone', () => {
     should(actual.resolve).deepEqual([]);
   });
 });
+
+describe('one buzz per ferret per episode (design: Messages, Case 6)', () => {
+  const frozen = anomaly({ kind: 'agent_frozen', detail: 'its process is frozen' });
+  const both = () =>
+    plan({
+      anomalies: [anomaly(), frozen],
+      routes: [jevRoute(), jevRoute({}, OFF, frozen)],
+    });
+
+  it('should buzz for the first notification of a ferret and list a second one of the same ferret quietly', () => {
+    // Act
+    const result = both();
+
+    // Assert
+    should(result.raise).have.length(2);
+    should(result.raise.filter(entry => entry.ping === true)).have.length(1);
+    should(result.raise.filter(entry => entry.ping === undefined)).have.length(1);
+    should(result.raise.every(entry => entry.notice)).be.true();
+  });
+
+  it('should list a new class quietly while another class of the same ferret was already told and has not cleared', () => {
+    // Act
+    const result = plan({
+      anomalies: [frozen],
+      routes: [jevRoute({}, OFF, frozen)],
+      notified: new Set(['s1|warden:ask:sus_thinking']),
+    });
+
+    // Assert
+    should(result.raise).have.length(1);
+    should(result.raise[0]?.ping).be.undefined();
+  });
+
+  it('should buzz for a different ferret even while the first one was told', () => {
+    // Act
+    const second = anomaly({ sessionId: 's2' });
+    const result = plan({
+      anomalies: [second],
+      nodes: [node('s2', 'thinking', 'boreas')],
+      boards: [board('s2')],
+      routes: [jevRoute({}, OFF, second)],
+      notified: new Set(['s1|warden:ask:sus_thinking']),
+    });
+
+    // Assert
+    should(result.raise[0]?.ping).be.true();
+  });
+
+  it('should not raise a repeat of the same notification a second time: it was told once this episode', () => {
+    // Act
+    const result = plan({ notified: new Set(['s1|warden:ask:sus_thinking']) });
+
+    // Assert
+    should(result.raise).be.empty();
+    should(result.standing).eql(['s1|warden:ask:sus_thinking']);
+  });
+
+  it('should always buzz for a fault of the machine: it is the owner’s alone', () => {
+    // Act
+    const outage = anomaly({ kind: 'provider_unavailable', sessionId: 's1', affectedSessionIds: ['s1', 's2'] });
+    const result = plan({
+      anomalies: [anomaly(), outage],
+      nodes: [node(), node('s2')],
+      boards: [board('s1'), board('s2')],
+      routes: [jevRoute(), jevRoute({}, OFF, outage)],
+    });
+
+    // Assert
+    const fleet = result.raise.find(entry => entry.sourceRef.startsWith('warden:ask:fleet:'));
+    should(fleet?.ping).be.true();
+  });
+});

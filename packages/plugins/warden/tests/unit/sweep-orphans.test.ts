@@ -116,6 +116,78 @@ describe('an orphaned card', () => {
     should(subject.orphanItem.current).be.undefined();
   });
 
+  describe('a ghost-owned card reaches its lead, never the owner’s phone', () => {
+    const under = (id: string, parent: string | undefined, status: 'running' | 'stopped' = 'running') => {
+      const base = session({ id, status, state: { lastActivityAt: iso(NOW - MINUTE) } });
+      return { ...base, config: { ...base.config, ...(parent === undefined ? {} : { parent }) } };
+    };
+
+    it('should tell the lead of a gone owner once, list nothing for the owner, and leave one Activity entry', async () => {
+      // Arrange: the card's owner finished too; its lead is alive.
+      const subject = harness({
+        config: enabled(),
+        fleet: [worker, under('lead', 'boss', 'stopped'), under('boss', undefined)],
+        board: boardPort(boardOf(orphanView())),
+      });
+
+      // Act
+      await subject.service.run({ force: false });
+      await subject.service.run({ force: false });
+
+      // Assert
+      should(subject.remedies.map(remedy => [remedy.action, remedy.sessionId])).eql([['nudge', 'boss']]);
+      should(subject.orphanItem.current).be.undefined();
+      should(subject.orphanItem.opened).equal(0);
+      const entries = (subject.state().actions ?? []).filter(action => action.anomalyKind === 'orphaned_card');
+      should(entries).have.length(1);
+      should(entries[0]).containDeep({ sessionId: 'worker', action: 'nudge', outcome: 'done', by: 'warden' });
+      should(entries[0]?.detail).containEql('Told its lead boss, not the owner');
+      should(subject.state().orphans).eql({ F1: { assignee: 'worker', via: 'owner', to: 'boss', at: iso(NOW) } });
+    });
+
+    it('should go to the lead’s own lead once the lead it told has finished, not to the owner', async () => {
+      // Arrange
+      const board = boardPort(boardOf(orphanView()));
+      const first = harness({
+        config: enabled(),
+        fleet: [worker, under('lead', 'boss', 'stopped'), under('boss', 'top'), under('top', undefined)],
+        board,
+      });
+      await first.service.run({ force: false });
+
+      // Act: the lead it told finishes.
+      const next = harness({
+        config: enabled(),
+        fleet: [worker, under('lead', 'boss', 'stopped'), under('boss', 'top', 'stopped'), under('top', undefined)],
+        board,
+        state: first.state(),
+      });
+      await next.service.run({ force: false });
+
+      // Assert
+      should(first.remedies.map(remedy => remedy.sessionId)).eql(['boss']);
+      should(next.remedies.map(remedy => remedy.sessionId)).eql(['top']);
+      should(next.orphanItem.current).be.undefined();
+    });
+
+    it('should reach the owner silently on the list when no lead is left to tell', async () => {
+      // Arrange: a top-level ferret's card: its line ends at the owner.
+      const subject = harness({
+        config: enabled(),
+        fleet: [worker],
+        board: boardPort(boardOf(orphanView())),
+      });
+
+      // Act
+      await subject.service.run({ force: false });
+
+      // Assert
+      should(subject.remedies).be.empty();
+      should(subject.orphanItem.current?.subject).equal('A task has nobody working on it');
+      should((subject.state().actions ?? []).filter(action => action.anomalyKind === 'orphaned_card')).be.empty();
+    });
+  });
+
   it('should keep what it told and touch no item while the board cannot be read, saying so', async () => {
     // Arrange
     const told: OrphanMemory = { F1: { assignee: 'worker', via: 'list', to: 'machine-agenda', at: iso(NOW - MINUTE) } };
