@@ -17,7 +17,7 @@
  *   its child units can still hold (it never ships by itself; its claims count through that unit). A lead waives one wait with
  *   `fy task undepend`.
  * - **The project's repo order**, for a card that ships PRs in several repos: a PR of a later repo waits while an EARLIER
- *   repo's PR of the same card is still open (or not yet read), and the answer names that PR. A merged or closed one holds nothing.
+ *   repo's PR of the same card is still open, and the answer names that PR. A merged or closed one holds nothing.
  * - **The dependencies a person added** (not the daemon's own claim-time ones), on a task outside the unit that is not
  *   done. A task inside the unit, or one linking the same PR, ships in the same merge and never holds it.
  */
