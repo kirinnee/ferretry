@@ -67,6 +67,50 @@ describe("P0-1: another voice's short phrase is never sent as the owner's turn",
     expect(r.sent).toHaveLength(1);
   });
 
+  test.each([
+    ['a TV at 0.32', scoring(0.32)],
+    ['a voice at 0.35', scoring(0.35)],
+    ['a voice at 0.39', scoring(0.39)],
+  ])(
+    '%s says "come on now" over the reply 2 s after the owner finished (inside the short-turn grace): dropped, nothing sent',
+    async (_name, voice) => {
+      const r = await lockedThen(voice, 'come on now', 600, 'over', 2_000);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'speaker_unsure' });
+      expect(r.sent).toHaveLength(1);
+    },
+  );
+
+  test.each([
+    ['a TV at 0.32', scoring(0.32)],
+    ['a voice at 0.35', scoring(0.35)],
+    ['a voice at 0.39', scoring(0.39)],
+  ])(
+    '%s says "wait, what was that" just after the reply was hushed, 2 s after the owner: dropped, nothing sent',
+    async (_name, voice) => {
+      const r = await lockedThen(voice, 'wait, what was that', 600, 'hushed', 2_000);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped' });
+      expect(r.sent).toHaveLength(1);
+    },
+  );
+
+  test('the caller (0.42) saying "come on now" over the reply 2 s after his own turn is still sent', async () => {
+    const r = await lockedThen(scoring(0.42), 'come on now', 600, 'over', 2_000);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    expect(r.sent).toHaveLength(2);
+  });
+
+  test('the caller (0.42) saying "Stop." over the reply 2 s after his own turn is still the stop', async () => {
+    const r = await lockedThen(scoring(0.42), 'Stop.', 600, 'over', 2_000);
+    await r.talk(STOP_ALONE_MS + 3_000);
+    expect(stops(r)).toHaveLength(1);
+    expect(r.sent).toHaveLength(2);
+  });
+
+  test('outside the reply, a short phrase of another voice 2 s after the owner (>= 0.30) is still sent: the declared GAP', async () => {
+    const r = await lockedThen(scoring(0.35), 'come on now', 600, 'idle', 2_000);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+  });
+
   test('the caller (0.42) saying "come on now" over the reply is still sent', async () => {
     const r = await lockedThen(scoring(0.42), 'come on now', 600, 'over');
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });

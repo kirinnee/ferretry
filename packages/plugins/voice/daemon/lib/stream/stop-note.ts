@@ -69,9 +69,12 @@ export class StopNote {
     if (voiced !== undefined && voiced === this.turn) this.waits = true;
   }
 
-  /** A cut note went out alone: it settles the stop only when it went as the instruction to wait; a plain one leaves the stop owed. */
-  noteSent(): void {
-    if (this.waits) this.sent();
+  /**
+   * A cut note went out alone: it settles the stop only when it WENT as the instruction to wait (`waited`, read when it was sent: a claim
+   * landing while it was in flight clears `waits`, and that must not make this note look like one that did not wait); a plain one leaves the stop owed.
+   */
+  noteSent(waited: boolean): void {
+    if (waited) this.sent();
   }
 
   /**

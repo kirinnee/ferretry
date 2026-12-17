@@ -220,7 +220,7 @@ export class Deliverer {
         .then(sent => {
           if (sent?.ok === true) {
             host.out.said.delivered(sending);
-            this.stop.noteSent();
+            this.stop.noteSent(waits);
             parts.recordSent(ferretId);
           } else {
             host.out.said.failed(sending);
