@@ -7,9 +7,22 @@ approved**, stored by the hash of its files. This page is the contract; the desi
 
 ## The principle everything here holds to
 
-> **The BUILT FILES are the one security boundary. At the owner's yes a sealed child builds each half of the approved copy into
-> one file; the build's own list of inputs may name only files inside the copy; and those built files are what is hashed,
-> recorded as approved, run and served, byte for byte, across restarts. Anything else is refused.**
+> **The BUILT FILES are what is hashed, recorded as approved, run and served, byte for byte, across restarts. At the owner's yes a
+> sealed child builds each half of the approved copy into one file, and the build's own list of inputs may name only files inside
+> the copy. What a built file does once it runs is NOT bounded by anything here.**
+
+> **Approving a plugin trusts its author with your user's rights: Ferretry checks what it can see before it runs, but that check is best-effort, not a jail. A real boundary needs OS limits or a jail, and neither is built yet.**
+
+That sentence is the one boundary claim, and it is the same word for word on the approval screen (`PLUGIN_TRUST_SENTENCE` in the
+plugin's `contract/`), here and in [security.md](security.md#what-this-does-not-protect); `tests/unit/boundary-docs.test.ts` fails
+when either page stops quoting it. Two checks sit in front of it, and they differ in kind:
+
+- **Exact:** the build's own list of the files it read (`--metafile`). A file outside the copy, or a non-code file loaded as code,
+  discards the build. This is Bun's own answer, not a pattern.
+- **Best effort:** a list of SPELLINGS read off the built daemon file (below). A closed list of the ways a JavaScript program can
+  load or run code is **impossible**: reflection reaches the same things under names no list holds, and a program can start the
+  same Bun on any file it can write. The list catches accidents and gives the review something to say; it is never a promise
+  that a plugin without a red flag loads nothing. No red flag means no run-time loading was DETECTED.
 
 Source-text checks (a macro import, an import that leaves the folder, config that moves where imports resolve) are **advice
 shown on the review screen, never a gate**: a spelling can get past any pattern, and nothing depends on that. What the build
@@ -36,27 +49,43 @@ read, not what the source says, decides. Each seam states this in code and is te
   `format` (loaded as code) **only to a code file** (`.[cm]?[jt]sx?`, `.json`, `.toml`): a `daemon/logo.png` full of JavaScript imported
   `with { type: 'ts' }` runs as code and is refused, in both halves.
 
-  **The built daemon file is read too** (`outputProblem`, on the file Bun wrote, after Bun normalised comments, escapes and
-  `['require']`). The metafile lists only what the build resolved; a load Bun leaves for run time is in the OUTPUT. The daemon
-  half is refused when Bun's own import scan of the output lists anything but a builtin (`bun:`, `node:`), when an import
-  attribute (`with { type: … }`) is left, and — unless the manifest declares `loadsCodeAtRunTime: true` — when it loads or runs code
-  at run time in any form: `import(x)`, `require(x)`, `import.meta.require(x)` or an alias of it, a literal load of anything that is not a
-  builtin (`import.meta.require('../../editable/payload.ts')` would resolve from beside the built file), `new Worker` /
-  `SharedWorker` or the name `Worker`, `eval`, `Function` / `new Function`, `Reflect.construct|get|apply`, `globalThis[…]`, a string given to
-  a timer, a `.constructor(…)` call, `process.dlopen`, and the builtins `vm`, `worker_threads`, `module`, `bun:ffi`. A builtin named by its
-  literal (`require('node:os')`) is not a load of anything unreviewed and is fine. The client half is a browser bundle that never
-  runs in the daemon, so the output check is for the daemon half only.
-  **`loadsCodeAtRunTime: true`** is the plugin's own declaration that it needs one of those: the build then keeps it, and the
-  review (the ask, `GET …/review`, `fy plugin inspect`, the row) says in plain words, in red, _"This plugin can load and run code at
-  run time that you did not review."_ The built bytes are kept beside the copy, named by its hash
+  **The built daemon file is read too, best effort** (`outputProblem`, on the file Bun wrote, after Bun normalised comments, escapes and
+  `['require']`). The metafile lists only what the build resolved; a load Bun leaves for run time is in the OUTPUT. Three kinds of
+  thing are looked for:
+  1. **Always refused, declaration or not:** Bun's own import scan of the output lists anything but a builtin (`bun:`, `node:`),
+     or an import attribute (`with { type: … }`) is left.
+  2. **Refused unless the manifest declares `loadsCodeAtRunTime: true`** — a spelling of loading or running code the build did not see:
+     `import(x)`, `require(x)`, `import.meta.require(x)`, a literal load of anything that is not a builtin
+     (`import.meta.require('../../editable/payload.ts')` would resolve from beside the built file), `new Worker` / `SharedWorker`
+     or the name `Worker`, `eval`, `Function` / `new Function`, `Reflect.construct|get|apply`, `globalThis[…]`, a string given to a
+     timer, `.dlopen` / `.loadExtension` on any receiver, `process.binding`, `WebAssembly`, `Bun.build` / `Bun.plugin`, and the
+     builtins `vm`, `worker_threads`, `module`, `bun:ffi`. **The true aliases of those are rows too:** `__require` and `import.meta`
+     used as a value or with a computed name (`import.meta["req"+"uire"]`), `getBuiltinModule`, `.constructor` / `constructor:`
+     without a call (the way to `Function` and `AsyncFunction`).
+  3. **Refused unless the manifest names `programs`** — a spelling of starting another program: `node:child_process`, `node:cluster`,
+     `Bun.spawn`, `Bun.spawnSync`, `Bun.$`, a name imported from `bun`, or `Bun` held as a value. `loadsCodeAtRunTime` does not
+     stand in for it: each declaration says what it allows, and each is its own red flag.
+
+  A builtin named by its literal (`require('node:os')`) is not a load of anything unreviewed and is fine. The client half is a
+  browser bundle that never runs in the daemon, so the output check is for the daemon half only.
+  **What it cannot catch is listed, not hidden:** a name assembled at run time and looked up through reflection
+  (`globalThis[["ev","al"].join("")]` through an alias of `globalThis`, `Object.getOwnPropertyDescriptor(<alias>, …)`), starting the same Bun on any file the
+  plugin can write (`Bun.spawnSync([process.execPath, file])` through a spelling the list does not name), a Bun macro in a `Bun.build`
+  of an editable file, `process.dlopen`, `bun:sqlite`'s `loadExtension` and `WebAssembly` reached by a name the list does not
+  hold. Each of these was reproduced against real Bun, which is why this is best effort and a plugin that gets past it is a gap
+  in the list, not a broken promise.
+  **`loadsCodeAtRunTime: true`** and **`programs`** are the plugin's own declarations that it needs one of those: the build then
+  keeps it, and the review (the ask, `GET …/review`, `fy plugin inspect`, the row) says in plain words, in red, _"This plugin can
+  load and run code at run time that you did not review."_ or _"This plugin can start programs on your machine with your rights."_
+  The built bytes are kept beside the copy, named by its hash
   (`plugins/<id>/<hash>.client.js`, `<hash>.daemon.js`), and **their hashes are recorded with the approval** (`clientHash`,
   `daemonHash`) as soon as the build succeeds, so an approved version that never proved itself is still served and run from
   stored files, never rebuilt.
 
 - **Run** (`BunLauncher`): the process is started on **the built `<hash>.daemon.js` and nothing else**, inside the approved copy's
   folder (so no `bunfig.toml` or `.env` is read from anywhere else; the process also gets `--no-env-file`, `--no-macros`, `--no-install` and no
-  `--preload`). The built file is the whole program: it holds no load of a file by name (the output check above refuses one) unless
-  the manifest declared `loadsCodeAtRunTime`, and the approved copy it runs in is **read-only** (files `0400`, folders `0500`, the built
+  `--preload`). The built file is the whole program: the output check above refuses a load of a file by name unless the manifest declared
+  `loadsCodeAtRunTime` (best effort, not a boundary), and the approved copy it runs in is **read-only** (files `0400`, folders `0500`, the built
   files `0400`), so a relative load can only reach approved bytes and an accidental write fails. Read-only is not a jail (the process
   is the owner and can `chmod`); a copy changed anyway no longer hashes to its name, which is checked at every boot.
 - **Serve** (`PluginHost.clientHalf`): after a restart the kept built files are read back and used **only if each hashes to what
@@ -74,7 +103,7 @@ daemon half runs in (built in: the daemon; added: its own process). Core and sec
 an added plugin cannot take a built-in id.
 
 `Manifest` gained five optional fields, used by added plugins and free for built-in ones: `author`, `describe`,
-`whatChanged`, `osLimits` (default false), `loadsCodeAtRunTime` (default false) and `programs`. `plugin.yaml` is **generated** from the manifest after every
+`whatChanged`, `osLimits` (default false), `loadsCodeAtRunTime` (default false) and `programs` (programs it may start; naming any is a red flag and lets the build keep `Bun.spawn` and `child_process`). `plugin.yaml` is **generated** from the manifest after every
 approval (a listing for the registry, written next to the folder, left out of the hash); it is never hand-written.
 
 ## The folder
@@ -263,13 +292,13 @@ are in [audit.md](audit.md): plugin ids only, never source.
   copy, or loaded a file that is not a code file as code, is discarded** (the bundler's own `--metafile` list is the judge, for both
   halves), the build child is sealed, and the pinned Bun also refuses macros (`--no-macros`). A bare package name is found by Bun's
   ordinary lookup, which also reaches above the copy: any such file is outside the copy and refuses the build.
-- **A built daemon half is not jailed at run time; the output check is lexical.** What it refuses is every spelling Bun can
-  produce for a dynamic load or code evaluation (list above), aliases included, unless the plugin declares
-  `loadsCodeAtRunTime`. What it cannot refuse: a program that assembles the name of such a thing from parts at run time with no
-  spelling of the above in the output (a name built from pieces, then looked up through something the list does not name), reads a
-  file with `fs`, or runs another program (`Bun.spawn`; `programs` are declared separately). The process is the owner and can reach any
-  file the owner can. The declaration and the red flag are the answer for a plugin that does this on purpose; a plugin that
-  does not declare it and gets past the list is a gap in the list, not a promise.
+- **A built daemon half is not jailed at run time; the output check is lexical and best effort.** It looks for the spellings
+  listed under "Approve" above and refuses them unless the manifest declares `loadsCodeAtRunTime` or names `programs`. It cannot be
+  complete: a closed list of the ways to load or run code is impossible. Reproduced against real Bun and NOT caught by any list:
+  names built at run time and reached by reflection, starting the same Bun on a file the plugin writes, a macro through
+  `Bun.build` of an editable file, `process.dlopen`, `loadExtension`, and `WebAssembly` by an unlisted name. The process is the owner and
+  can reach any file the owner can. Approving trusts the plugin's AUTHOR; a real boundary needs the OS limits switch
+  (cgroups and namespaces, not built) or a jail. A plugin that gets past the list is a gap in the list, not a promise.
 - **A client half can import only what the copy holds.** No package is installed (`--no-install`) and `node_modules` is not part
   of a folder, so a half that needs a package carries it as source.
 - **Per-route governance is the catch-all's**, not the plugin's: a call is a person's at `operator`, `fleet.use` for GET and

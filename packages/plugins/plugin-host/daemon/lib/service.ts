@@ -19,6 +19,7 @@ import { pluginYaml } from './plugin-yaml.ts';
 import type {
   ApprovalRecord,
   ApprovedCopies,
+  BuildOptions,
   BuiltHashes,
   Half,
   HalfBundler,
@@ -442,14 +443,10 @@ export class PluginHost {
     const made: { client?: Extract<HalfResult, { ok: true }>; daemon?: Extract<HalfResult, { ok: true }> } = {};
     for (const half of ['client', 'daemon'] as const) {
       if (!(half === 'client' ? target.hasClient : target.hasDaemon)) continue;
-      const result = await this.#halfOf(
-        id,
-        target.hash,
-        half,
-        directory,
-        readiness,
-        target.manifest?.loadsCodeAtRunTime === true,
-      );
+      const result = await this.#halfOf(id, target.hash, half, directory, readiness, {
+        loadsCodeAtRunTime: target.manifest?.loadsCodeAtRunTime === true,
+        startsPrograms: (target.manifest?.programs.length ?? 0) > 0,
+      });
       if (!result.ok) {
         target.problem = `version ${target.version} was approved but its ${half} half ${readiness.kind === 'build' ? 'did not build' : 'could not be made ready'}: ${result.error}${kept}`;
         return false;
@@ -502,10 +499,10 @@ export class PluginHost {
     half: Half,
     directory: FencedPath,
     readiness: Readiness,
-    loadsCodeAtRunTime: boolean,
+    options: Required<BuildOptions>,
   ): Promise<HalfResult> {
     if (readiness.kind === 'build') {
-      const built = await this.#deps.bundler.build(directory, half, { loadsCodeAtRunTime });
+      const built = await this.#deps.bundler.build(directory, half, options);
       if (!built.ok) return { ok: false, error: built.error };
       await this.#deps.copies.writeBuilt(id, hash, half, built.bytes);
       return { ok: true, hash: await this.#hex(built.bytes), bytes: built.bytes };

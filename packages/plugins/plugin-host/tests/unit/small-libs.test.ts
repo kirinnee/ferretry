@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { PLUGIN_TRUST_SENTENCE } from '../../contract/index.ts';
 import { answeredHeaders, forwardedHeaders, proxyRequest } from '../../daemon/lib/proxy.ts';
 import { clientUrl, listEntries } from '../../daemon/lib/list.ts';
 import { matchRoute } from '../../daemon/lib/route-match.ts';
-import { RED_FLAG_SENTENCE, reviewAsk, reviewTitle } from '../../daemon/lib/review.ts';
+import { RED_FLAG_SENTENCE, RED_PROGRAMS_SENTENCE, reviewAsk, reviewTitle } from '../../daemon/lib/review.ts';
 import { invisibleIn, specifierProblem } from '../../daemon/lib/source-checks.ts';
 import { starterFiles } from '../../daemon/lib/starter.ts';
 import { pluginYaml } from '../../daemon/lib/plugin-yaml.ts';
@@ -146,9 +147,29 @@ describe('the review ask', () => {
     expect(flagged).toContain('loadsCodeAtRunTime');
     expect(flagged.indexOf('## 🔴')).toBeLessThan(flagged.indexOf('## What changed'));
     expect(RED_FLAG_SENTENCE).toBe('This plugin can load and run code at run time that you did not review.');
-    expect(reviewAsk(facts).context as string).not.toContain('🔴');
+    expect(reviewAsk({ ...facts, programs: [] }).context as string).not.toContain('🔴');
     // A refused manifest still shows the flag first when it declared one.
     expect(reviewAsk({ ...facts, loadsCodeAtRunTime: true, refusal: 'bad' }).context as string).toContain('## 🔴');
+  });
+  test('a plugin that names programs gets its own RED flag in plain words, after the run-time one; nothing else is red', () => {
+    const only = reviewAsk(facts).context as string;
+    expect(only.startsWith(`## 🔴 ${RED_PROGRAMS_SENTENCE}`)).toBe(true);
+    expect(RED_PROGRAMS_SENTENCE).toBe('This plugin can start programs on your machine with your rights.');
+    expect(only).toContain('`programs`');
+    expect(only.indexOf('## 🔴')).toBeLessThan(only.indexOf('## What changed'));
+    const both = reviewAsk({ ...facts, loadsCodeAtRunTime: true }).context as string;
+    expect(both.indexOf(RED_FLAG_SENTENCE)).toBeLessThan(both.indexOf(RED_PROGRAMS_SENTENCE));
+    expect(reviewAsk({ ...facts, programs: [] }).context as string).not.toContain(RED_PROGRAMS_SENTENCE);
+  });
+  test('"What approving means" is the one boundary sentence, and says no red flag only means nothing was DETECTED', () => {
+    const context = reviewAsk({ ...facts, programs: [] }).context as string;
+    const section = context.slice(context.indexOf('## What approving means'), context.indexOf('## Full diff'));
+    expect(section).toContain(PLUGIN_TRUST_SENTENCE);
+    expect(section).toContain('no run-time loading was DETECTED');
+    expect(section).toContain('WebAssembly');
+    expect(section).toContain('another program');
+    expect(section).not.toContain('There is no jail.');
+    expect(section).not.toMatch(/loads nothing/u);
   });
   test('advice is a section of its own, between who and where; it is shown with invisible characters written out, and absent when there is none', () => {
     const none = reviewAsk(facts).context as string;
@@ -159,6 +180,7 @@ describe('the review ask', () => {
     expect(some).toContain('- app/index.ts imports');
     expect(some).toContain('a\\u{202E}b');
     expect(some).toContain('what runs is the built file');
+    expect(some).toContain('best-effort');
   });
   test('a refusal replaces the note, an empty stat is said, a long diff is cut with the remedy, a fence cannot be closed early', () => {
     const refused = reviewAsk({

@@ -76,7 +76,12 @@ export class BunHalfBundler implements HalfBundler {
         const imports = importsOf(result.stdout);
         if (imports === undefined)
           return { ok: false, error: 'the built file could not be read back, so it cannot be trusted' };
-        const unkept = outputProblem(result.stdout, imports, options.loadsCodeAtRunTime === true);
+        const unkept = outputProblem(
+          result.stdout,
+          imports,
+          options.loadsCodeAtRunTime === true,
+          options.startsPrograms === true,
+        );
         if (unkept !== undefined) return { ok: false, error: unkept };
       }
       return { ok: true, bytes: new TextEncoder().encode(result.stdout) };

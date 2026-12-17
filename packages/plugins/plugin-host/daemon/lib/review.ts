@@ -1,4 +1,5 @@
 import type { RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { PLUGIN_TRUST_SENTENCE } from '../../contract/index.ts';
 import type { FileStat } from './diff.ts';
 import { revealInvisible } from './source-checks.ts';
 
@@ -33,6 +34,18 @@ export interface ReviewFacts {
  */
 export const RED_FLAG_SENTENCE = 'This plugin can load and run code at run time that you did not review.';
 const RED_FLAG = `## 🔴 ${RED_FLAG_SENTENCE}\nIts manifest declares \`loadsCodeAtRunTime\`. What you read below is only the code it ships with: whatever it loads while it runs (another file, a downloaded program, code it builds as text) is not in this diff and is not checked by anything. Approve only if you trust whoever wrote it.`;
+
+/** The second red flag: the manifest names programs, so the daemon half may start them with the owner's rights. */
+export const RED_PROGRAMS_SENTENCE = 'This plugin can start programs on your machine with your rights.';
+const RED_PROGRAMS = `## 🔴 ${RED_PROGRAMS_SENTENCE}\nIts manifest names \`programs\` (listed below). Nothing checks which program it actually starts or what that program does. Approve only if you trust whoever wrote it.`;
+
+/**
+ * What the boundary sentence means in practice. A red flag shows what the manifest DECLARED; the built-file check looks for known
+ * spellings only, so no red flag means no run-time loading was DETECTED, not that none can happen (reflection, another program,
+ * WebAssembly and native libraries all reach code the check does not see).
+ */
+const APPROVING_DETAIL =
+  'The daemon half runs as its own process with your rights: it can read any file you can, the secret store files included. The client half sees everything the app view shows. A red flag above means the plugin said it does more; no red flag means no run-time loading was DETECTED, not that none can happen: it could still reach code through reflection, start another program, or use WebAssembly or a native library in a way the check does not recognise.';
 
 /** The context an ask may hold is 64 000 characters; the diff gets what the rest leaves. */
 const CONTEXT_LIMIT = 60_000;
@@ -76,6 +89,7 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
   // The shape the owner reads, top to bottom: what the author says changed, which files and by how much, then who, then the rest.
   const head = [
     ...(facts.loadsCodeAtRunTime ? [RED_FLAG] : []),
+    ...(facts.programs.length > 0 ? [RED_PROGRAMS] : []),
     facts.refusal === undefined
       ? `## What changed\nThe author's own words, shown as plain text (nothing in it is a heading or a list of this review):\n${facts.whatChanged === undefined ? '_the author did not say_' : revealInvisible(fenced(facts.whatChanged, 'text'))}`
       : `## Why it cannot be reviewed yet\n${oneLine(facts.refusal)}`,
@@ -84,14 +98,14 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
     ...(facts.advice.length === 0
       ? []
       : [
-          `## Worth a look\nPatterns the daemon noticed in the source. They are advice: what runs is the built file, and a build that reads anything outside this folder is refused.\n${bullets(facts.advice.map(revealInvisible))}`,
+          `## Worth a look\nPatterns the daemon noticed in the source. They are advice: what runs is the built file, and a build that reads anything outside this folder is refused. The built file is also read for run-time loads and started programs; that reading is best-effort.\n${bullets(facts.advice.map(revealInvisible))}`,
         ]),
     `## Where it hooks in\n${bullets(facts.hookPoints)}`,
     `## Programs it can start\n${bullets(facts.programs)}`,
     facts.osLimits
       ? '## OS limits\nthe author asked for them; this build records the request and enforces nothing yet'
       : '',
-    '## What approving means\nThe daemon half runs as its own process with your rights: it can read any file you can, the secret store files included. The client half sees everything the app view shows. There is no jail.',
+    `## What approving means\n${PLUGIN_TRUST_SENTENCE}\n\n${APPROVING_DETAIL}`,
   ].filter(part => part !== '');
   const prefix = `${head.join('\n\n')}\n\n## Full diff\n`;
   const room = Math.max(0, CONTEXT_LIMIT - prefix.length - 200);

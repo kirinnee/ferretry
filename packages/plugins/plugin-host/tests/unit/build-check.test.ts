@@ -223,3 +223,92 @@ describe('the built daemon file: what is left for run time is refused unless the
       expect(outputProblem(text, [], true), text).toBeUndefined();
   });
 });
+
+describe('round 5: the check is best effort, so each spelling it knows is a row, and starting a program needs its own declaration', () => {
+  const refuses = (text: string, imports: readonly string[] = [], loads = false, programs = false): string =>
+    outputProblem(text, imports, loads, programs) ?? 'ACCEPTED';
+
+  test('every alias of a listed form is refused: `__require` and `import.meta` without a call, getBuiltinModule, `.constructor` without a call, `.dlopen` and `.loadExtension` on any receiver', () => {
+    for (const text of [
+      'var __require = import.meta.require;\nvar r = __require;\nr(p);',
+      'const r = __require;',
+      'f(__require)',
+      'import.meta["req" + "uire"](p);',
+      'import.meta [name](p);',
+      'const m = import.meta;\nm.require(p);',
+      'import.meta?.require(p);',
+      'process.getBuiltinModule("vm");',
+      'Object.getOwnPropertyDescriptor(globalThis, ["ev", "al"].join("")).value(code);',
+      'Reflect.getOwnPropertyDescriptor ( global , name)',
+      'const g = process.getBuiltinModule;',
+      'Object.getPrototypeOf(() => {}).constructor;',
+      'Object.getPrototypeOf(async () => {}).constructor;',
+      'const { constructor: C } = f;',
+      'const { "constructor": C } = f;',
+      'x . constructor',
+      'process.dlopen(m, "x");',
+      'const p = process;\np.dlopen(m, "x");',
+      'db.loadExtension("x");',
+      'x["dlopen"](m);',
+      "x['loadExtension']('x');",
+    ])
+      expect(refuses(text), text).toContain('loadsCodeAtRunTime');
+    expect(refuses('var __require = import.meta.require;\nvar os = __require("os");\n')).toBe('ACCEPTED');
+    expect(refuses('console.log(import.meta.url, import.meta.dir, import.meta.main);')).toBe('ACCEPTED');
+    expect(outputProblem('Object.getPrototypeOf(() => {}).constructor;', [], true)).toBeUndefined();
+  });
+
+  test('WebAssembly, Bun.build, Bun.plugin and the builtins vm and worker_threads are code loading and need loadsCodeAtRunTime', () => {
+    for (const text of [
+      'WebAssembly.instantiate(bytes);',
+      'WebAssembly.compile(bytes);',
+      'new WebAssembly.Module(bytes);',
+      'globalThis.WebAssembly;',
+      'await Bun.build({ entrypoints: [p] });',
+      'Bun . plugin(p);',
+      'import { build } from "bun";\nbuild({});',
+      'import {file as f, plugin} from "bun";',
+      "import { plugin as p } from 'bun';",
+    ])
+      expect(refuses(text), text).toContain('loadsCodeAtRunTime');
+    expect(refuses('import { vm } from "node:vm";', ['node:vm'])).toContain('loadsCodeAtRunTime');
+    expect(refuses('import { Worker } from "node:worker_threads";', ['node:worker_threads'])).toContain(
+      'loadsCodeAtRunTime',
+    );
+    expect(outputProblem('WebAssembly.instantiate(bytes);', [], true)).toBeUndefined();
+    expect(outputProblem('Bun.build({});', [], true)).toBeUndefined();
+    expect(refuses('import { file, write } from "bun";\nfile("x");', ['bun'])).toBe('ACCEPTED');
+  });
+
+  test('starting a program (child_process, Bun.spawn, Bun.spawnSync, Bun.$, a shell) is refused unless the manifest names programs; loadsCodeAtRunTime does not stand in for it', () => {
+    for (const [text, imports] of [
+      ['import { spawn } from "node:child_process";', ['node:child_process']],
+      ['import { spawn } from "child_process";', ['child_process']],
+      ['import { fork } from "node:cluster";', ['node:cluster']],
+      ['var cp = __require("node:child_process");', []],
+      ['var cp = require("child_process");', []],
+      ['var cp = import("node:child_process");', []],
+      ['Bun.spawn(["ls"]);', []],
+      ['Bun . spawnSync(["ls"]);', []],
+      ['await Bun.$`ls`;', []],
+      ['Bun["spawn"](["ls"]);', []],
+      ['const { spawn } = Bun;', []],
+      ['const B = globalThis.Bun;', []],
+      ['import { spawn } from "bun";', []],
+      ['import { $ } from "bun";', []],
+      ['import { spawnSync as s } from "bun";', []],
+      ['import * as bun from "bun";', []],
+      ['import bun from "bun";', []],
+    ] as const) {
+      for (const loads of [false, true]) {
+        const said = refuses(text, imports, loads);
+        expect(said, `${text} loads=${String(loads)}`).toContain('programs');
+        expect(said, text).toContain('starts a program');
+      }
+      expect(outputProblem(text, imports, false, true), `${text} (declared)`).toBeUndefined();
+    }
+    expect(refuses('typeof Bun !== "undefined";')).toBe('ACCEPTED');
+    expect(refuses('Bun.file("x");Bun.write("y", "z");')).toBe('ACCEPTED');
+    expect(refuses('import { hostname } from "node:os";', ['node:os'])).toBe('ACCEPTED');
+  });
+});

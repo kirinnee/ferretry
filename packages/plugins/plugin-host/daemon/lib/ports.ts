@@ -85,6 +85,8 @@ export interface HalfBundler {
 export interface BuildOptions {
   /** The manifest declared `loadsCodeAtRunTime: true`: the built daemon file may load or run code at run time (the owner was told in red). */
   readonly loadsCodeAtRunTime?: boolean;
+  /** The manifest named `programs`: the built daemon file may start programs (the owner was told in red). */
+  readonly startsPrograms?: boolean;
 }
 
 /** The machine agenda, as this plugin uses it: one standing ask per plugin. */

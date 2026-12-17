@@ -47,7 +47,10 @@ export function viewLines(plugin: AddedPluginView): string[] {
   if (plugin.error !== undefined) lines.push(`last error ${plugin.error}`);
   if (plugin.crashes > 0) lines.push(`crashes    ${String(plugin.crashes)} in the last 10 minutes`);
   if (plugin.shapes.length > 0) lines.push(`halves     ${plugin.shapes.join(' and ')}`);
-  if (plugin.programs.length > 0) lines.push(`starts     ${plugin.programs.join(', ')}`);
+  if (plugin.programs.length > 0) {
+    lines.push(`starts     ${plugin.programs.join(', ')}`);
+    lines.push('RED FLAG   this plugin can start programs on your machine with your rights');
+  }
   if (plugin.loadsCodeAtRunTime)
     lines.push('RED FLAG   this plugin can load and run code at run time that you did not review');
   if (plugin.osLimits) lines.push('os limits  asked for; recorded, not enforced in this build');

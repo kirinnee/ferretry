@@ -68,6 +68,7 @@ describe('what fy plugin prints', () => {
     expect(lines.join('\n')).toContain('crashes    2 in the last 10 minutes');
     expect(lines.join('\n')).toContain('halves     daemon and client');
     expect(lines.join('\n')).toContain('starts     grafana-cli');
+    expect(lines.join('\n')).toContain('RED FLAG   this plugin can start programs on your machine with your rights');
     expect(lines.join('\n')).toContain('os limits  asked for; recorded, not enforced in this build');
     expect(lines.join('\n')).toContain(
       'RED FLAG   this plugin can load and run code at run time that you did not review',

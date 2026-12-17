@@ -89,6 +89,38 @@ const COMPUTED_LOADS: Readonly<Record<string, string>> = {
     "import { Worker } from 'node:worker_threads';\nexport default (n: string) => new Worker(n);\n",
   'node:module createRequire':
     "import { createRequire } from 'node:module';\nexport default createRequire(import.meta.url);\n",
+  // Round 5: aliases of forms above, each one a row, each built by the real Bun.
+  'a require held in a name': 'const r = require;\nexport default (name: string) => r(name);\n',
+  'import.meta by a computed name':
+    'export default (p: string) => (import.meta as never as Record<string, (p: string) => void>)["req" + "uire"]!(p);\n',
+  'process.getBuiltinModule': 'export default (name: string) => process.getBuiltinModule(name);\n',
+  'process.getBuiltinModule("node:module")': 'export default process.getBuiltinModule("node:module");\n',
+  'a Function reached through a prototype':
+    'export default (code: string) => new (Object.getPrototypeOf(() => 1).constructor)(code);\n',
+  'an AsyncFunction reached through a prototype':
+    'export default (code: string) => new (Object.getPrototypeOf(async () => 1).constructor)(code);\n',
+  'a constructor taken by destructuring':
+    'const { constructor: C } = (() => 1) as never as { constructor: new (c: string) => () => void };\nexport default (code: string) => new C(code);\n',
+  'eval found by a descriptor':
+    'export default (code: string) => (Object.getOwnPropertyDescriptor(globalThis, ["ev", "al"].join(""))!.value as (c: string) => void)(code);\n',
+  'process.dlopen through an alias': 'const p = process;\nexport default (m: never, f: string) => p.dlopen(m, f);\n',
+  'bun:sqlite loadExtension':
+    "import { Database } from 'bun:sqlite';\nexport default (file: string) => new Database(':memory:').loadExtension(file);\n",
+  'WebAssembly.instantiate': 'export default (bytes: Uint8Array) => WebAssembly.instantiate(bytes);\n',
+  'Bun.build of a file with a macro': 'export default (p: string) => Bun.build({ entrypoints: [p] });\n',
+  'Bun.plugin': 'export default () => Bun.plugin({ name: "x", setup() {} });\n',
+};
+
+/** Ways to start another program (the owner's `programs` declaration is the only way these are built). */
+const PROGRAM_STARTS: Readonly<Record<string, string>> = {
+  'node:child_process':
+    "import { spawnSync } from 'node:child_process';\nexport default (f: string) => spawnSync('x', [f]);\n",
+  'child_process by require': "export default (f: string) => require('child_process').spawnSync('x', [f]);\n",
+  'Bun.spawn': 'export default (f: string) => Bun.spawn(["x", f]);\n',
+  'the same Bun on a file': 'export default (f: string) => Bun.spawnSync([process.execPath, f]);\n',
+  'Bun.$': 'export default (f: string) => Bun.$`x ${f}`;\n',
+  'spawn imported from bun': "import { spawn } from 'bun';\nexport default (f: string) => spawn(['x', f]);\n",
+  'Bun held in a name': 'const B = Bun;\nexport default (f: string) => B.spawn(["x", f]);\n',
 };
 
 describe('a load that happens when the BUILT daemon file runs is refused, whatever it is spelled like', () => {
@@ -126,6 +158,22 @@ describe('a load that happens when the BUILT daemon file runs is refused, whatev
       expect(refused.ok, `${name} (not declared)`).toBe(false);
       if (!refused.ok) expect(refused.error, name).toContain('loadsCodeAtRunTime');
       const declared = await bundler.build(dir, 'daemon', { loadsCodeAtRunTime: true });
+      expect(declared.ok, `${name} (declared)`).toBe(true);
+    }
+  }, 120_000);
+
+  test('starting a program is refused unless the manifest names programs; loadsCodeAtRunTime alone does not allow it; then it builds', async () => {
+    const { bundler, copy } = await over();
+    let index = 0;
+    for (const [name, source] of Object.entries(PROGRAM_STARTS)) {
+      index += 1;
+      const dir = await copy(`program-${String(index)}`, { 'daemon/index.ts': source });
+      for (const options of [{}, { loadsCodeAtRunTime: true }]) {
+        const refused = await bundler.build(dir, 'daemon', options);
+        expect(refused.ok, `${name} (${JSON.stringify(options)})`).toBe(false);
+        if (!refused.ok) expect(refused.error, name).toContain('starts a program');
+      }
+      const declared = await bundler.build(dir, 'daemon', { startsPrograms: true });
       expect(declared.ok, `${name} (declared)`).toBe(true);
     }
   }, 120_000);

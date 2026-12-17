@@ -1217,8 +1217,8 @@ describe('round 3: the BUILT files are the one boundary (hashed, recorded, run, 
     await w.host.approve('standup', first);
     const directory = `/approved/standup/${first}`;
     expect(w.bundler.built).toEqual([
-      { directory, half: 'client', options: { loadsCodeAtRunTime: false } },
-      { directory, half: 'daemon', options: { loadsCodeAtRunTime: false } },
+      { directory, half: 'client', options: { loadsCodeAtRunTime: false, startsPrograms: false } },
+      { directory, half: 'daemon', options: { loadsCodeAtRunTime: false, startsPrograms: false } },
     ]);
     expect(w.approvals.record.standup).toMatchObject({
       hash: first,
@@ -1397,8 +1397,8 @@ describe('round 5: a plugin that loads code at run time says so, and the owner i
     expect((await w.host.view('standup')).loadsCodeAtRunTime).toBe(true);
     await w.host.approve('standup', (await waiting())!.hash);
     expect(w.bundler.built.map(built => built.options)).toEqual([
-      { loadsCodeAtRunTime: true },
-      { loadsCodeAtRunTime: true },
+      { loadsCodeAtRunTime: true, startsPrograms: false },
+      { loadsCodeAtRunTime: true, startsPrograms: false },
     ]);
     expect((await w.host.view('standup')).loadsCodeAtRunTime).toBe(true);
   });
@@ -1410,9 +1410,20 @@ describe('round 5: a plugin that loads code at run time says so, and the owner i
     expect((await w.host.review('standup')).loadsCodeAtRunTime).toBe(false);
     await w.host.approve('standup', (await waiting())!.hash);
     expect(w.bundler.built.map(built => built.options)).toEqual([
-      { loadsCodeAtRunTime: false },
-      { loadsCodeAtRunTime: false },
+      { loadsCodeAtRunTime: false, startsPrograms: false },
+      { loadsCodeAtRunTime: false, startsPrograms: false },
     ]);
+  });
+
+  test('a plugin that names programs is told in red at the ask, and its build is told, so Bun.spawn and child_process may build', async () => {
+    w.folders.save('standup', {
+      'manifest.ts': manifestText('standup', { programs: ['grafana-cli'] }),
+      'daemon/index.ts': 'export default {}',
+    });
+    await w.host.scan();
+    expect(w.asks.raised[0]!.input.context as string).toContain('## 🔴 This plugin can start programs');
+    await w.host.approve('standup', (await waiting())!.hash);
+    expect(w.bundler.built.map(built => built.options)).toEqual([{ loadsCodeAtRunTime: false, startsPrograms: true }]);
   });
 
   test('a build the daemon refuses for what it would load at run time leaves the approval standing and the plugin stopped, saying why', async () => {
