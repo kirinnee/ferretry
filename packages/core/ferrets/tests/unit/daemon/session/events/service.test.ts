@@ -4,6 +4,8 @@ import type { SessionLiveActivity } from '../../../../../daemon/lib/protocol/ses
 import should from 'should';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import {
+  CATCHUP_MAX_BYTES,
+  CATCHUP_MAX_EVENTS,
   EVENT_STREAM_IDLE_MS,
   EVENT_STREAM_MAX_BUFFER_BYTES,
   EVENT_STREAM_MAX_PENDING,
@@ -58,6 +60,8 @@ interface SourceScript {
   readonly pages?: readonly (readonly StoredSessionEvent[])[];
   readonly backlog?: FleetEventBacklog;
   readonly failure?: Error;
+  /** What the source answers for the session's newest durable sequence. */
+  readonly last?: number;
   /** Runs while the durable read is still in flight, so live appends land in the pending queue. */
   readonly duringReplay?: (emit: (event: StoredSessionEvent) => void) => void;
 }
@@ -73,6 +77,8 @@ class ScriptedSource implements FleetEventSource {
   unsubscribed = 0;
   /** Every per-session replay ask, as the session, the cursor and the page bound. */
   readonly replayed: Array<readonly [string, number, number]> = [];
+  /** Every session whose newest sequence the handler asked for. */
+  readonly lastAsked: string[] = [];
   /** Every fleet backfill bound the handler asked for. */
   readonly backfilled: number[] = [];
   /** Whether the durable read observed its own cancellation. */
@@ -99,6 +105,11 @@ class ScriptedSource implements FleetEventSource {
   async fleetBacklog(limit: number, signal: AbortSignal): Promise<FleetEventBacklog> {
     this.backfilled.push(limit);
     return await this.durable(signal, () => this.script.backlog ?? { sessionIds: [], events: [] });
+  }
+
+  async lastSequence(sessionId: string, signal: AbortSignal): Promise<number> {
+    this.lastAsked.push(sessionId);
+    return await this.durable(signal, () => this.script.last ?? 0);
   }
 
   subscribe(listener: (event: StoredSessionEvent) => void): () => void {
@@ -259,7 +270,7 @@ describe('the per-session event stream', () => {
     // Assert — every event is a wrapped event, the replay asked for exactly the caller's cursor, and the
     // one frame that is not an event is the opening proof at the replay/live edge.
     should(harness.downstream.events()).deepEqual(['s1/5', 's1/6', 's1/7']);
-    should(harness.source.replayed).deepEqual([['s1', 4, 1_000]]);
+    should(harness.source.replayed).deepEqual([['s1', 4, CATCHUP_MAX_EVENTS + 1]]);
     should(harness.downstream.frames().map(frame => frame.kind)).deepEqual(['event', 'event', 'idle', 'event']);
   });
 
@@ -285,26 +296,102 @@ describe('the per-session event stream', () => {
     });
   });
 
-  it('should keep asking while a durable page is full', async () => {
-    // Arrange — a full page means "there may be more", so a handler that stopped at one would leave
-    // a follower permanently behind by everything after the first thousand records.
-    const full = Array.from({ length: 1_000 }, (_, index) => stored('s1', index + 1));
-    const harness = subject(SESSION, { pages: [full, [stored('s1', 1_001)]] });
+  it('should ask for one event more than the catch-up bound, and replay a gap that fits as before', async () => {
+    // Arrange — exactly the bound: the gap fits, so nothing is skipped.
+    const gap = Array.from({ length: CATCHUP_MAX_EVENTS }, (_, index) => stored('s1', index + 1));
+    const harness = subject(SESSION, { pages: [gap] });
 
     // Act
     await harness.handler.open();
 
     // Assert
-    should(harness.source.replayed).deepEqual([
-      ['s1', 0, 1_000],
-      ['s1', 1_000, 1_000],
+    should(harness.source.replayed).deepEqual([['s1', 0, CATCHUP_MAX_EVENTS + 1]]);
+    should(harness.downstream.events()).have.length(CATCHUP_MAX_EVENTS);
+    should(harness.downstream.frames().some(frame => frame.kind === 'reset')).equal(false);
+    should(harness.source.lastAsked).deepEqual([]);
+  });
+
+  it('should send one reset instead of a gap of more events than the bound, then go live from it', async () => {
+    // Arrange — the source answers the bound plus one: the reader slept through more than it may be handed.
+    const gap = Array.from({ length: CATCHUP_MAX_EVENTS + 1 }, (_, index) => stored('s1', index + 1));
+    const harness = subject(SESSION, { pages: [gap], last: 5_000 });
+
+    // Act
+    await harness.handler.open();
+    harness.source.emit(stored('s1', 5_001));
+
+    // Assert — no replayed event, the reset names the session's CURRENT last sequence, the opening proof stands at
+    // that cursor, and the live edge continues from it.
+    should(harness.downstream.frames().slice(0, 2)).deepEqual([
+      { kind: 'reset', reset: { sessionId: 's1', after: 5_000 } },
+      { kind: 'idle', idleSeconds: 30, scope: { kind: 'session', sessionId: 's1', after: 5_000 } },
     ]);
-    should(harness.downstream.events()).have.length(1_001);
-    should(harness.downstream.frames().at(-1)).deepEqual({
-      kind: 'idle',
-      idleSeconds: 30,
-      scope: { kind: 'session', sessionId: 's1', after: 1_001 },
+    should(harness.downstream.frames()).have.length(3);
+    should(harness.downstream.events()).deepEqual(['s1/5001']);
+    should(harness.source.lastAsked).deepEqual(['s1']);
+  });
+
+  it('should send one reset for few events whose frames pass the byte bound', async () => {
+    // Arrange — three events, each just over a third of a MiB: small in number, too heavy to push through a relay.
+    const heavy = (sequence: number): StoredSessionEvent => ({
+      ...stored('s1', sequence),
+      data: { blob: 'x'.repeat(CATCHUP_MAX_BYTES / 3) },
     });
+    const harness = subject(SESSION, { pages: [[heavy(1), heavy(2), heavy(3), heavy(4)]], last: 4 });
+
+    // Act
+    await harness.handler.open();
+
+    // Assert
+    should(harness.downstream.frames()[0]).deepEqual({ kind: 'reset', reset: { sessionId: 's1', after: 4 } });
+    should(harness.downstream.events()).deepEqual([]);
+  });
+
+  it('should drain a live append that arrived during the check exactly once, and drop the ones the reset covers', async () => {
+    // Arrange — while the durable read is in flight, 5_000 (covered by the reset) and 5_001 (newer) are appended.
+    const gap = Array.from({ length: CATCHUP_MAX_EVENTS + 1 }, (_, index) => stored('s1', index + 1));
+    const harness = subject(SESSION, {
+      pages: [gap],
+      last: 5_000,
+      duringReplay: emit => {
+        emit(stored('s1', 5_000));
+        emit(stored('s1', 5_001));
+      },
+    });
+
+    // Act
+    await harness.handler.open();
+    harness.source.emit(stored('s1', 5_002));
+
+    // Assert
+    should(harness.downstream.events()).deepEqual(['s1/5001', 's1/5002']);
+  });
+
+  it('should refuse a last sequence that contradicts the gap it just saw', async () => {
+    // Arrange — the newest sequence cannot be at or before the cursor when events lie after it.
+    const gap = Array.from({ length: CATCHUP_MAX_EVENTS + 1 }, (_, index) => stored('s1', index + 1));
+    const harness = subject(SESSION, { pages: [gap], last: 0 });
+
+    // Act
+    await harness.handler.open();
+
+    // Assert
+    should(harness.downstream.closes).deepEqual([[1011, 'event evidence unavailable']]);
+    should(harness.downstream.sent).deepEqual([]);
+  });
+
+  it('should stop quietly when the reset cannot be written', async () => {
+    // Arrange
+    const gap = Array.from({ length: CATCHUP_MAX_EVENTS + 1 }, (_, index) => stored('s1', index + 1));
+    const harness = subject(SESSION, { pages: [gap], last: 200 });
+    harness.downstream.result = -1;
+
+    // Act
+    await harness.handler.open();
+
+    // Assert — a refused write closes the handler; no idle proof follows it.
+    should(harness.downstream.sent).have.length(1);
+    should(harness.scheduler.pending).equal(false);
   });
 
   it('should ignore live appends belonging to another session', async () => {
@@ -536,6 +623,39 @@ describe('the per-session event stream', () => {
 });
 
 describe('the fleet event stream', () => {
+  it('should send only the newest events that fit the byte cap, oldest first', async () => {
+    // Arrange — four events of about a third of a MiB each: only the newest two fit in one MiB.
+    const heavy = (sessionId: string, sequence: number, seconds: number): StoredSessionEvent => ({
+      ...stored(sessionId, sequence, seconds),
+      data: { blob: 'x'.repeat(CATCHUP_MAX_BYTES / 3) },
+    });
+    const harness = subject(FLEET, {
+      backlog: {
+        sessionIds: ['s1', 's2'],
+        events: [heavy('s1', 1, 1), heavy('s2', 1, 2), heavy('s1', 2, 3), heavy('s2', 2, 4)],
+      },
+    });
+
+    // Act
+    await harness.handler.open();
+
+    // Assert — newest-first selection, delivered in order; the older ones are left out, not the newer.
+    should(harness.downstream.events()).deepEqual(['s1/2', 's2/2']);
+  });
+
+  it('should send nothing from a tail whose newest event alone passes the byte cap, and still go live', async () => {
+    // Arrange
+    const huge: StoredSessionEvent = { ...stored('s1', 2, 2), data: { blob: 'x'.repeat(CATCHUP_MAX_BYTES) } };
+    const harness = subject(FLEET, { backlog: { sessionIds: ['s1'], events: [stored('s1', 1, 1), huge] } });
+
+    // Act
+    await harness.handler.open();
+    harness.source.emit(stored('s1', 3, 3));
+
+    // Assert
+    should(harness.downstream.events()).deepEqual(['s1/3']);
+  });
+
   it('should backfill a bounded ordered tail and then follow every session', async () => {
     // Arrange
     const harness = subject(FLEET, {

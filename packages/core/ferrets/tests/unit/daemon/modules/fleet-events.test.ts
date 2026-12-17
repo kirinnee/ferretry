@@ -72,6 +72,28 @@ describe('the journals as the stream’s source', () => {
     expect(await source.replay('oak', 0, 10, new AbortController().signal)).toEqual([]);
   });
 
+  test('lastSequence is the newest sequence of one ferret’s journal, read from its end; none is 0', async () => {
+    const { append, source } = world();
+    await append('wren', 7);
+    const reads: string[] = [];
+    const spy = new HistoryEventSource(
+      {
+        lines: () => {
+          throw new Error('the whole journal is never read for its last sequence');
+        },
+        tail: async (file, options) => (reads.push(options.name ?? ''), await world().port.tail(file, options)),
+      },
+      () => [],
+    );
+    expect(await source.lastSequence('wren', new AbortController().signal)).toBe(7);
+    expect(await source.lastSequence('oak', new AbortController().signal)).toBe(0);
+    expect(await spy.lastSequence('wren', new AbortController().signal)).toBe(0);
+    expect(reads).toEqual(['wren']);
+    const left = new AbortController();
+    left.abort(new Error('gone'));
+    await expect(source.lastSequence('wren', left.signal)).rejects.toThrow('gone');
+  });
+
   test('the fleet backlog is the last N events across ferrets, and 0 replays nothing but still names the ferrets', async () => {
     const { append, source } = world();
     await append('wren', 3);

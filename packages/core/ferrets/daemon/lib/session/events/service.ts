@@ -13,6 +13,15 @@ import { journalEventToFyEvent, type StoredSessionEvent } from '../peers/reads.t
  * ceiling of `?tail=`, so a reader may ask for less history than an old reader got, never more.
  */
 export const FLEET_EVENT_BACKLOG_LIMIT = 5_000;
+/**
+ * How much history a reconnecting reader is handed before it is told to re-read instead. A reader that slept through
+ * thousands of events would otherwise pull all of them through a relay just to catch up, and the socket's own buffer
+ * bound ({@link EVENT_STREAM_MAX_BUFFER_BYTES}) would then drop it as a slow reader. Past either bound the daemon sends one
+ * `reset` frame instead: the reader's ordinary reads are the truth, and the stream continues live from there.
+ */
+export const CATCHUP_MAX_EVENTS = 128;
+/** The same bound in encoded frame bytes, for a gap of few but large events (and the fleet tail's byte cap). */
+export const CATCHUP_MAX_BYTES = 1_024 * 1_024;
 /** A quiet socket proves it is live after the same window the polling port established. */
 export const EVENT_STREAM_IDLE_MS = 30_000;
 /** Live appends admitted while durable replay is still in flight. */
@@ -72,6 +81,8 @@ export interface FleetEventSource {
     signal: AbortSignal,
   ): Promise<readonly StoredSessionEvent[]>;
   fleetBacklog(limit: number, signal: AbortSignal): Promise<FleetEventBacklog>;
+  /** The sequence of one session's newest durable event; `0` when it has none. */
+  lastSequence(sessionId: string, signal: AbortSignal): Promise<number>;
   subscribe(listener: (event: StoredSessionEvent) => void): () => void;
 }
 
@@ -107,6 +118,8 @@ export interface EventStreamTimer {
 export interface EventStreamScheduler {
   after(milliseconds: number, action: () => void): EventStreamTimer;
 }
+
+const encoder = new TextEncoder();
 
 interface ReplayGroup {
   readonly events: readonly StoredSessionEvent[];
@@ -204,29 +217,77 @@ class FleetEventSocketHandler implements SocketHandler {
     }
   }
 
+  /**
+   * Replay a per-session gap, or say the reader is too far behind for one.
+   *
+   * The source is asked for at most one event more than the bound and the encoded sizes are summed as they are met, so
+   * the cost of deciding is the bound, never the length of the gap. Over either bound nothing is replayed: one `reset`
+   * frame carries the session's current last sequence, the cursor moves there, and the live queue is drained from it.
+   */
   private async replaySession(): Promise<void> {
     if (this.scope.kind !== 'session') return;
-    let cursor = this.scope.after;
-    for (;;) {
-      this.abort.signal.throwIfAborted();
-      const page = await this.source.replay(this.scope.sessionId, cursor, 1_000, this.abort.signal);
-      this.abort.signal.throwIfAborted();
-      for (const event of page) {
-        if (event.sessionId !== this.scope.sessionId || event.sequence <= cursor)
-          throw new Error('per-session replay contradicted its requested cursor');
-        if (!this.deliver(event, false, false)) return;
-        cursor = event.sequence;
+    const { sessionId, after } = this.scope;
+    this.abort.signal.throwIfAborted();
+    const page = await this.source.replay(sessionId, after, CATCHUP_MAX_EVENTS + 1, this.abort.signal);
+    this.abort.signal.throwIfAborted();
+    const encoded: string[] = [];
+    let bytes = 0;
+    let cursor = after;
+    let tooFar = page.length > CATCHUP_MAX_EVENTS;
+    for (const event of tooFar ? [] : page) {
+      if (event.sessionId !== sessionId || event.sequence <= cursor)
+        throw new Error('per-session replay contradicted its requested cursor');
+      const text = this.encodeEvent(event);
+      bytes += encoder.encode(text).length;
+      if (bytes > CATCHUP_MAX_BYTES) {
+        tooFar = true;
+        break;
       }
-      if (page.length < 1_000) return;
+      encoded.push(text);
+      cursor = event.sequence;
+    }
+    if (tooFar) {
+      await this.resetSession(sessionId, after);
+      return;
+    }
+    for (const [index, event] of page.entries()) {
+      if (!this.deliver(event, false, false, encoded[index])) return;
     }
   }
 
+  private async resetSession(sessionId: string, after: number): Promise<void> {
+    const last = await this.source.lastSequence(sessionId, this.abort.signal);
+    this.abort.signal.throwIfAborted();
+    if (!Number.isSafeInteger(last) || last <= after)
+      throw new Error('per-session last sequence contradicted the replay');
+    if (!this.send({ kind: 'reset', reset: { sessionId, after: last } })) return;
+    this.cursors.set(sessionId, last);
+  }
+
+  /**
+   * The fleet's recent tail, newest first until the byte cap, then delivered oldest first.
+   *
+   * The tail is context, not history, so when it would not fit in {@link CATCHUP_MAX_BYTES} the newest events that do
+   * are sent and the older ones are left out. Encoding stops at the first event that does not fit.
+   */
   private async replayFleet(tail: number): Promise<void> {
     const backlog = await this.source.fleetBacklog(tail, this.abort.signal);
     this.abort.signal.throwIfAborted();
     for (const sessionId of backlog.sessionIds) this.knownSessions.add(sessionId);
-    for (const event of orderFleetBacklog(backlog.events)) {
-      if (!this.deliver(event, false, false)) return;
+    const ordered = orderFleetBacklog(backlog.events);
+    const kept: Array<{ readonly event: StoredSessionEvent; readonly text: string }> = [];
+    let bytes = 0;
+    for (let index = ordered.length - 1; index >= 0; index -= 1) {
+      const event = ordered[index];
+      if (event === undefined) continue;
+      const text = this.encodeEvent(event);
+      bytes += encoder.encode(text).length;
+      if (bytes > CATCHUP_MAX_BYTES) break;
+      kept.push({ event, text });
+    }
+    for (let index = kept.length - 1; index >= 0; index -= 1) {
+      const entry = kept[index];
+      if (entry !== undefined && !this.deliver(entry.event, false, false, entry.text)) return;
     }
   }
 
@@ -251,7 +312,7 @@ class FleetEventSocketHandler implements SocketHandler {
   }
 
   /** Deliver one event. `dedupe` is used only for the replay/live overlap queue. */
-  private deliver(event: StoredSessionEvent, dedupe: boolean, resetIdle: boolean): boolean {
+  private deliver(event: StoredSessionEvent, dedupe: boolean, resetIdle: boolean, encoded?: string): boolean {
     if (this.closed) return false;
     if (!Number.isSafeInteger(event.sequence) || event.sequence < 1 || event.sessionId === '')
       throw new Error('event source returned an invalid durable identity');
@@ -260,21 +321,35 @@ class FleetEventSocketHandler implements SocketHandler {
       if (dedupe) return true;
       throw new Error('event source returned non-advancing evidence');
     }
-    const frame: FyEventStreamFrame = { kind: 'event', event: journalEventToFyEvent(event) };
-    if (!this.send(frame)) return false;
+    if (!this.sendEncoded(encoded ?? this.encodeEvent(event))) return false;
     this.cursors.set(event.sessionId, event.sequence);
     this.knownSessions.add(event.sessionId);
     if (resetIdle) this.armIdle();
     return true;
   }
 
+  /** One event as the frame text a reader gets, proved against the schema; it is also what the catch-up bound measures. */
+  private encodeEvent(event: StoredSessionEvent): string {
+    if (!Number.isSafeInteger(event.sequence) || event.sequence < 1 || event.sessionId === '')
+      throw new Error('event source returned an invalid durable identity');
+    return this.encode({ kind: 'event', event: journalEventToFyEvent(event) });
+  }
+
+  private encode(frame: FyEventStreamFrame): string {
+    return JSON.stringify(FyEventStreamFrameSchema.parse(frame));
+  }
+
   private send(frame: FyEventStreamFrame): boolean {
+    if (this.closed) return false;
+    return this.sendEncoded(this.encode(frame));
+  }
+
+  private sendEncoded(encoded: string): boolean {
     if (this.closed) return false;
     if (this.downstream.bufferedBytes() > EVENT_STREAM_MAX_BUFFER_BYTES) {
       this.fail(FLEET_EVENT_STREAM_CLOSES.slowReader);
       return false;
     }
-    const encoded = JSON.stringify(FyEventStreamFrameSchema.parse(frame));
     let sent: number | undefined;
     try {
       sent = this.downstream.send(encoded);
