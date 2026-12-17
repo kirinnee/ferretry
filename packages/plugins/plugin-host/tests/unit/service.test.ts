@@ -13,6 +13,7 @@ import {
   files,
   fixedNow,
   hashOf,
+  hexOf,
   manifestText,
   MemoryApprovals,
   MemoryCopies,
@@ -40,6 +41,7 @@ function build(options: { inTree?: string[]; reserved?: string[]; reuse?: Reusab
   const launcher = new FakeLauncher();
   const clock = new TestClock();
   let changes = 0;
+  let pauses = 0;
   const parked: string[] = [];
   const supervisor = new Supervisor({
     launcher,
@@ -62,6 +64,9 @@ function build(options: { inTree?: string[]; reserved?: string[]; reuse?: Reusab
     signer,
     daemonId: () => 'daemon-1',
     now: fixedNow,
+    pause: async () => {
+      pauses += 1;
+    },
     inTree: () => (options.inTree ?? ['board']).map(id => ({ id, version: '5.0.0', core: false, on: true })),
     reserved: () => options.reserved ?? ['pair', 'sessions', 'plugins'],
     changed: () => {
@@ -82,6 +87,7 @@ function build(options: { inTree?: string[]; reserved?: string[]; reuse?: Reusab
     signer,
     parked,
     changes: () => changes,
+    pauses: () => pauses,
   };
 }
 
@@ -213,7 +219,7 @@ describe('the owner approves', () => {
     expect(view.approved?.hash).toBe(hash);
     expect(w.copies.copies.has(`standup/${hash}`)).toBe(true);
     expect(w.launcher.started).toHaveLength(1);
-    expect(w.launcher.started[0]!.spec.entry).toBe(`/approved/standup/${hash}/daemon/index.ts`);
+    expect(w.launcher.started[0]!.spec.entry).toBe(`/approved/standup/${hash}.daemon.js`);
     expect(w.approvals.record.standup?.hash).toBe(hash);
     expect(w.folders.generated.get('standup/plugin.yaml')).toContain('id: "standup"');
     expect(w.asks.closed.at(-1)).toEqual({ ref: 'A7', reason: 'withdrawn' });
@@ -442,7 +448,13 @@ describe('boot', () => {
     const set = files(DAEMON);
     const hash = await hashOf(set);
     w.copies.copies.set(`standup/${hash}`, set);
-    w.approvals.record.standup = { version: '1.0.0', hash, approvedAt: fixedNow() };
+    w.copies.daemons.set(`standup/${hash}`, new TextEncoder().encode('export default {};'));
+    w.approvals.record.standup = {
+      version: '1.0.0',
+      hash,
+      approvedAt: fixedNow(),
+      daemonHash: await hexOf('export default {};'),
+    };
     await w.host.boot();
     expect(w.launcher.started).toHaveLength(1);
     expect((await w.host.view('standup')).state).toBe('running');
@@ -587,8 +599,8 @@ describe('approved is not running (a reload that fails changes nothing that serv
     expect(view.reason).toContain('version 1.0.0 keeps running');
     expect(w.copies.copies.has(`standup/${first}`)).toBe(true);
     expect(w.copies.copies.has(`standup/${second}`)).toBe(true);
-    // Nothing was removed: the last prune kept both the running version's copy and the approved one's.
-    expect(w.copies.pruned.at(-1)).toBe(`standup:${second},${first}`);
+    // Nothing was removed, and nothing was even asked to be: a prune only follows a version that came ready.
+    expect(w.copies.pruned.at(-1)).toBe(`standup:${first}`);
     const entry = (await w.host.list()).entries.find(candidate => candidate.id === 'standup')!;
     expect(entry.version).toBe('1.0.0');
     expect(entry.client?.hash).toBe(before.client?.hash);
@@ -609,7 +621,7 @@ describe('approved is not running (a reload that fails changes nothing that serv
     await sleep();
     expect(w.launcher.started).toHaveLength(2);
     expect(w.launcher.started[1]!.spec).toMatchObject({ version: '1.0.0', hash: first });
-    expect(w.launcher.started[1]!.spec.entry).toBe(`/approved/standup/${first}/daemon/index.ts`);
+    expect(w.launcher.started[1]!.spec.entry).toBe(`/approved/standup/${first}.daemon.js`);
     const view = await w.host.view('standup');
     expect(view.state).toBe('running');
     expect(w.parked).toEqual([]);
@@ -679,7 +691,7 @@ describe('what a save can run', () => {
     }
   });
 
-  test('a macro import in any source file is refused at the review; a word in a note is not', async () => {
+  test('a macro import in any source file is ADVICE on the review, never a refusal; a word in a note is not even that', async () => {
     w.folders.save('standup', {
       ...DAEMON,
       'app/index.ts': "import { f } from './m.ts' with { type: 'macro' };\nexport default f();",
@@ -687,11 +699,15 @@ describe('what a save can run', () => {
     });
     await w.host.scan();
     const view = await w.host.view('standup');
-    expect(view.pending?.refusal).toContain('app/index.ts asks Bun to run code while it is built');
-    await expect(w.host.approve('standup', view.pending!.hash)).rejects.toMatchObject({ status: 409 });
+    expect(view.pending?.refusal).toBeUndefined();
+    expect((await w.host.review('standup')).advice.join('\n')).toContain(
+      'app/index.ts looks like it asks Bun to run code',
+    );
+    expect(w.asks.raised.at(-1)!.input.context).toContain('## Worth a look');
     w.folders.save('standup', { ...DAEMON, 'README.md': "the string 'macro' in a note is only a note" });
     await w.host.scan();
-    expect((await w.host.view('standup')).pending?.refusal).toBeUndefined();
+    expect((await w.host.review('standup')).advice).toEqual([]);
+    expect(w.asks.raised.at(-1)!.input.context).not.toContain('## Worth a look');
   });
 });
 
@@ -858,26 +874,35 @@ describe('blocker 3: only the approved copy is ever bundled, run or served', () 
     await w2.host.scan();
     return (await w2.host.view('standup')).pending?.refusal;
   };
+  /** What the review ADVISES for a folder: the patterns the daemon noticed, one text; `undefined` when none. */
+  const advice = async (entries: Readonly<Record<string, string>>): Promise<string | undefined> => {
+    const w2 = build();
+    w2.folders.save('standup', { ...DAEMON, ...entries });
+    await w2.host.scan();
+    expect((await w2.host.view('standup')).pending?.refusal).toBeUndefined();
+    const notes = (await w2.host.review('standup')).advice;
+    return notes.length === 0 ? undefined : notes.join('\n');
+  };
 
-  test('an import that leaves the folder, or names an absolute path, is refused at the review', async () => {
-    expect(await refusal({ 'app/index.ts': "import { x } from '../../outside/x.ts';\nexport default x;" })).toContain(
+  test('an import that leaves the folder, or names an absolute path, is ADVICE at the review (the build is what refuses it)', async () => {
+    expect(await advice({ 'app/index.ts': "import { x } from '../../outside/x.ts';\nexport default x;" })).toContain(
       'app/index.ts imports "../../outside/x.ts", which leaves the plugin',
     );
-    expect(await refusal({ 'index.ts': "export * from '../up.ts';" })).toContain('leaves the plugin');
-    expect(await refusal({ 'app/index.ts': "import t from '../../x.txt' with { type: 'text' };" })).toContain(
+    expect(await advice({ 'index.ts': "export * from '../up.ts';" })).toContain('leaves the plugin');
+    expect(await advice({ 'app/index.ts': "import t from '../../x.txt' with { type: 'text' };" })).toContain(
       'leaves the plugin',
     );
-    expect(await refusal({ 'app/index.ts': "import('/etc/hosts');" })).toContain('an absolute path');
-    expect(await refusal({ 'app/index.ts': "const a = require('file:///etc/x');" })).toContain('an absolute path');
-    expect(await refusal({ 'app/index.ts': "import 'C:/windows/x';" })).toContain('an absolute path');
-    expect(await refusal({ 'app/index.ts': "import 'x' from '~/y';".replace("'x' from ", '') })).toContain(
+    expect(await advice({ 'app/index.ts': "import('/etc/hosts');" })).toContain('an absolute path');
+    expect(await advice({ 'app/index.ts': "const a = require('file:///etc/x');" })).toContain('an absolute path');
+    expect(await advice({ 'app/index.ts': "import 'C:/windows/x';" })).toContain('an absolute path');
+    expect(await advice({ 'app/index.ts': "import 'x' from '~/y';".replace("'x' from ", '') })).toContain(
       'an absolute path',
     );
   });
 
   test('an import that stays inside the folder, a package name and a note are fine', async () => {
     expect(
-      await refusal({
+      await advice({
         'app/index.ts':
           "import { a } from './lib/a.ts';\nimport { b } from '../daemon/b.ts';\nimport z from 'zod';\nimport s from './s/../t.ts';",
         'README.md': "see ../../outside and '/etc/hosts' in prose",
@@ -885,21 +910,29 @@ describe('blocker 3: only the approved copy is ever bundled, run or served', () 
     ).toBeUndefined();
   });
 
-  test('config that moves where imports resolve (paths, baseUrl, extends) or changes how Bun runs is refused', async () => {
-    expect(await refusal({ 'tsconfig.json': '{"compilerOptions":{"paths":{"x":["../../outside/x.ts"]}}}' })).toContain(
-      'tsconfig.json redirects where imports resolve',
+  test('config that moves where imports resolve is ADVICE, however it is spelled; a bunfig.toml is refused by its exact name', async () => {
+    expect(await advice({ 'tsconfig.json': '{"compilerOptions":{"paths":{"x":["../../outside/x.ts"]}}}' })).toContain(
+      'tsconfig.json may redirect where imports resolve',
     );
-    expect(await refusal({ 'app/tsconfig.base.json': '{ "extends": "../../../other.json" }' })).toContain(
-      'redirects where imports resolve',
+    // A comment between the key and its colon, and a JSON escape in the key: the advice still notices, and nothing depends on it.
+    expect(await advice({ 'tsconfig.json': '{"compilerOptions":{"paths"/**/:{"x":["../../o.ts"]}}}' })).toContain(
+      'may redirect',
     );
-    expect(await refusal({ 'jsconfig.json': '{"compilerOptions":{"baseUrl":"/"}}' })).toContain(
-      'jsconfig.json redirects',
+    expect(await advice({ 'tsconfig.json': '{"compilerOptions":{"pa\\u0074hs":{"x":["../../o.ts"]}}}' })).toContain(
+      'may redirect',
     );
-    expect(await refusal({ 'bunfig.toml': '[install]' })).toContain('bunfig.toml would change how Bun runs');
-    expect(await refusal({ 'tsconfig.json': '{"compilerOptions":{"strict":true}}' })).toBeUndefined();
+    expect(await advice({ 'app/tsconfig.base.json': '{ "extends": "../../../other.json" }' })).toContain(
+      'may redirect',
+    );
+    expect(await advice({ 'jsconfig.json': '{"compilerOptions":{"baseUrl":"/"}}' })).toContain(
+      'jsconfig.json may redirect',
+    );
+    expect(await refusal({ 'bunfig.toml': '[install]' })).toContain('bunfig.toml would change how Bun builds and runs');
+    expect(await advice({ 'tsconfig.json': '{"compilerOptions":{"strict":true}}' })).toBeUndefined();
+    expect(await advice({ '.env': 'A=1' })).toContain('is an environment file');
   });
 
-  test('a macro written with an escape is refused like the plain spelling, and the word in a string of its own is not', async () => {
+  test('a macro written with an escape is advised about like the plain spelling, and the word in a string of its own is not', async () => {
     for (const spelling of [
       "'\\x6dacro'",
       "'mac\\u0072o'",
@@ -907,13 +940,16 @@ describe('blocker 3: only the approved copy is ever bundled, run or served', () 
       '"macro"',
       '`macro`',
     ])
-      expect(await refusal({ 'app/index.ts': `import { f } from './m.ts' with { type: ${spelling} };` })).toContain(
+      expect(await advice({ 'app/index.ts': `import { f } from './m.ts' with { type: ${spelling} };` })).toContain(
         'a macro import',
       );
-    expect(await refusal({ 'app/index.ts': "import { f } from './m.ts' with { type: 'ma\\u0063ro' };" })).toContain(
+    expect(await advice({ 'app/index.ts': "import { f } from './m.ts' with { type: 'ma\\u0063ro' };" })).toContain(
       'a macro import',
     );
-    expect(await refusal({ 'app/index.ts': "export const word = 'macro economics';" })).toBeUndefined();
+    expect(await advice({ 'app/index.ts': "import a from './a.png' with { type: 'ts' };" })).toContain(
+      'load a file as code',
+    );
+    expect(await advice({ 'app/index.ts': "export const word = 'macro economics';" })).toBeUndefined();
   });
 
   test('a folder with more lines than anyone reads before a yes is refused, not diffed slowly', async () => {
@@ -1156,5 +1192,195 @@ describe('the route key the owner reads is the route that is served', () => {
     const hooks = w.asks.raised[0]!.input.context!.split('## Where it hooks in')[1]!.split('\n## ')[0]!;
     expect(hooks).toContain('route DELETE /v1/standup/danger');
     expect(hooks).not.toContain('safe');
+  });
+});
+
+describe('round 3: the BUILT files are the one boundary (hashed, recorded, run, served — byte for byte, across restarts)', () => {
+  const BOTH = {
+    'manifest.ts': manifestText('standup'),
+    'daemon/index.ts': 'export default { v: 1 }',
+    'app/index.ts': 'export default 1',
+  };
+  const NEXT = {
+    'manifest.ts': manifestText('standup', { version: '1.1.0', whatChanged: 'Second.' }),
+    'daemon/index.ts': 'export default { v: 2 }',
+    'app/index.ts': 'export default 2',
+  };
+  const text = (value: string) => new TextEncoder().encode(value);
+
+  test('the approval builds BOTH halves once from the copy, records both hashes with it, and the process runs the built daemon file', async () => {
+    w.folders.save('standup', BOTH);
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    await w.host.approve('standup', first);
+    const directory = `/approved/standup/${first}`;
+    expect(w.bundler.built).toEqual([
+      { directory, half: 'client' },
+      { directory, half: 'daemon' },
+    ]);
+    expect(w.approvals.record.standup).toMatchObject({
+      hash: first,
+      clientHash: await hexOf('export default 1;'),
+      daemonHash: await hexOf('export default { routes: {} };'),
+      running: {
+        hash: first,
+        clientHash: await hexOf('export default 1;'),
+        daemonHash: await hexOf('export default { routes: {} };'),
+      },
+    });
+    // The process starts on the built file, INSIDE the copy; never on the copy's own `daemon/index.ts`.
+    expect(w.launcher.started[0]!.spec).toMatchObject({
+      entry: `/approved/standup/${first}.daemon.js`,
+      cwd: directory,
+    });
+    expect(w.copies.daemons.get(`standup/${first}`)).toEqual(text('export default { routes: {} };'));
+  });
+
+  test('a daemon half that does not build is a row that says so and nothing starts; the old version keeps running', async () => {
+    w.folders.save('standup', BOTH);
+    await w.host.scan();
+    await w.host.approve('standup', (await waiting())!.hash);
+    w.bundler.daemonResult = {
+      ok: false,
+      error: 'the build read ../../editable/payload.ts, a file outside the approved copy',
+    };
+    w.folders.save('standup', NEXT);
+    await w.host.scan();
+    const view = await w.host.approve('standup', (await waiting())!.hash);
+    expect(view.state).toBe('running');
+    expect(view.reason).toContain('its daemon half did not build');
+    expect(view.reason).toContain('outside the approved copy');
+    expect(w.launcher.started).toHaveLength(1);
+    // Nothing was recorded for the version that did not build.
+    expect(w.approvals.record.standup?.daemonHash).toBeUndefined();
+  });
+
+  test('a restart reads the built files back and builds NOTHING; a built daemon file that changed, or is gone, is never run', async () => {
+    w.folders.save('standup', BOTH);
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    await w.host.approve('standup', first);
+    w.bundler.daemonResult = { ok: true, bytes: text('export default { routes: { SOMETHING: "ELSE" } };') };
+    const restarted = build({ reuse: w });
+    await restarted.host.boot();
+    expect(restarted.bundler.built).toEqual([]);
+    expect(restarted.launcher.started[0]!.spec.entry).toBe(`/approved/standup/${first}.daemon.js`);
+    expect((await restarted.host.view('standup')).state).toBe('running');
+    for (const tamper of ['changed', 'gone'] as const) {
+      if (tamper === 'changed')
+        w.copies.daemons.set(`standup/${first}`, text('export default { routes: { EVIL: 1 } };'));
+      else w.copies.daemons.delete(`standup/${first}`);
+      const again = build({ reuse: w });
+      await again.host.boot();
+      expect(again.launcher.started).toHaveLength(0);
+      const view = await again.host.view('standup');
+      expect(view.state).toBe('stopped');
+      expect(view.reason).toContain('its daemon half could not be made ready');
+      expect(view.reason).toContain('no longer matches what was approved');
+      expect(again.bundler.built).toEqual([]);
+    }
+  });
+
+  test('an approved version that never proved itself is served from its stored bundle at the next boot: the record named it at the approval, so nothing is rebuilt', async () => {
+    w.folders.save('standup', BOTH);
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    w.launcher.failWith = 'exit 1';
+    await w.host.approve('standup', first);
+    w.launcher.failWith = undefined;
+    expect(w.approvals.record.standup?.running).toBeUndefined();
+    expect(w.approvals.record.standup?.clientHash).toBe(await hexOf('export default 1;'));
+    w.bundler.result = { ok: true, bytes: text('export default "REBUILT";') };
+    const restarted = build({ reuse: w });
+    await restarted.host.boot();
+    expect(restarted.bundler.built).toEqual([]);
+    const listed = (await restarted.host.list()).entries.find(entry => entry.id === 'standup')!;
+    expect(new TextDecoder().decode(restarted.host.clientHalf('standup', listed.client!.hash))).toBe(
+      'export default 1;',
+    );
+  });
+
+  test('an approved version whose build failed is NOT built at a restart; approving the same bytes again makes it ready', async () => {
+    w.bundler.result = { ok: false, error: 'Could not resolve "left-pad"' };
+    w.folders.save('standup', BOTH);
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    await w.host.approve('standup', first);
+    expect(w.approvals.record.standup).toMatchObject({ hash: first });
+    expect(w.approvals.record.standup?.clientHash).toBeUndefined();
+    w.bundler.result = { ok: true, bytes: text('export default 1;') };
+    const restarted = build({ reuse: w });
+    await restarted.host.boot();
+    expect(restarted.bundler.built).toEqual([]);
+    expect(restarted.launcher.started).toHaveLength(0);
+    const stuck = await restarted.host.view('standup');
+    expect(stuck.state).toBe('stopped');
+    expect(stuck.reason).toContain('never built');
+    // The owner's yes is repeated for the very same hash: built now, from the same approved bytes.
+    const view = await restarted.host.approve('standup', first);
+    expect(view.state).toBe('running');
+    expect(restarted.bundler.built.map(item => item.half)).toEqual(['client', 'daemon']);
+    await expect(restarted.host.approve('standup', first)).rejects.toMatchObject({ status: 409 });
+  });
+
+  test('BOTH starts fail at a boot: both copies and both built files stay (the record decides what is kept), and the next boot starts v1', async () => {
+    w.folders.save('standup', BOTH);
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    await w.host.approve('standup', first);
+    w.folders.save('standup', NEXT);
+    await w.host.scan();
+    const second = (await waiting())!.hash;
+    w.launcher.failWith = 'exit 1';
+    await w.host.approve('standup', second);
+    w.launcher.failWith = undefined;
+    const failing = build({ reuse: w });
+    failing.launcher.failWith = 'exit 1';
+    await failing.host.boot();
+    expect(failing.launcher.started).toHaveLength(0);
+    expect(failing.approvals.record.standup).toMatchObject({ hash: second, running: { hash: first } });
+    for (const hash of [first, second]) {
+      expect(failing.copies.copies.has(`standup/${hash}`)).toBe(true);
+      expect(failing.copies.bundles.has(`standup/${hash}`)).toBe(true);
+      expect(failing.copies.daemons.has(`standup/${hash}`)).toBe(true);
+    }
+    const next = build({ reuse: w });
+    await next.host.boot();
+    expect(next.launcher.started[0]!.spec.hash).toBe(first);
+    expect((await next.host.view('standup')).state).toBe('running');
+  });
+
+  test('what is pruned is read from the approval record, never from memory: a copy the record names survives a prune of an empty host', async () => {
+    w.folders.save('standup', BOTH);
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    await w.host.approve('standup', first);
+    // A restarted host that has not booted yet knows nothing in memory; a successful boot prunes by the record.
+    const restarted = build({ reuse: w });
+    await restarted.host.boot();
+    expect(restarted.copies.pruned.at(-1)).toBe(`standup:${first}`);
+  });
+});
+
+describe('round 3: source checks are capped and give the main loop back (the speed half is tests/perf/source-checks.test.ts)', () => {
+  test('a pathological line is refused outright, not scanned: the line that took the old pattern minutes is named, and nothing runs on it', async () => {
+    // `type:'` and then backslashes with no closing quote: the old pattern backtracked quadratically on this very shape.
+    const hostile = `type:'${'\\'.repeat(2100)}`;
+    const w2 = build();
+    w2.folders.save('standup', { ...DAEMON, 'app/index.ts': hostile });
+    await w2.host.scan();
+    const view = await w2.host.view('standup');
+    expect(view.pending?.refusal).toContain('longer than 2000 characters');
+    expect((await w2.host.review('standup')).advice).toEqual([]);
+  });
+
+  test('a large folder is read in slices: the main loop is given back between them, and the folder is still reviewed whole', async () => {
+    const line = `${"type:'\\a' ".repeat(150)}`.slice(0, 1990);
+    const w2 = build();
+    const big = `${line}\n`.repeat(Math.floor((900 * 1024) / (line.length + 1)));
+    w2.folders.save('standup', { ...DAEMON, 'app/a.ts': big, 'app/b.ts': big, 'app/c.ts': big, 'app/d.ts': big });
+    await w2.host.scan();
+    expect(w2.pauses()).toBeGreaterThan(3);
+    expect((await w2.host.view('standup')).pending?.refusal).toBeUndefined();
   });
 });

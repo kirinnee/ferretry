@@ -6,7 +6,8 @@ const spec = (hash: string, version = '1.0.0') => ({
   id: 'standup',
   version,
   hash,
-  entry: `/approved/standup/${hash}/daemon/index.ts`,
+  entry: `/approved/standup/${hash}.daemon.js`,
+  cwd: `/approved/standup/${hash}` as never,
 });
 const request = { method: 'GET', path: '/v1/standup/x', query: '', headers: {} } as const;
 

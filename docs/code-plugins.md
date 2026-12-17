@@ -7,24 +7,41 @@ approved**, stored by the hash of its files. This page is the contract; the desi
 
 ## The principle everything here holds to
 
-> **The bytes the owner approved are exactly the bytes that run and are served, byte for byte, across restarts. Anything else is refused.**
+> **The BUILT FILES are the one security boundary. At the owner's yes a sealed child builds each half of the approved copy into
+> one file; the build's own list of inputs may name only files inside the copy; and those built files are what is hashed,
+> recorded as approved, run and served, byte for byte, across restarts. Anything else is refused.**
 
-Each seam states it in code and is tested for it:
+Source-text checks (a macro import, an import that leaves the folder, config that moves where imports resolve) are **advice
+shown on the review screen, never a gate**: a spelling can get past any pattern, and nothing depends on that. What the build
+read, not what the source says, decides. Each seam states this in code and is tested for it:
 
-- **Review** (`lib/source-checks.ts`, `lib/diff.ts`): the owner must be able to READ what they approve. A folder with a file Bun
-  could load but the diff could not show (not UTF-8, outside a short list of image and font types), an invisible or
-  direction-changing character in code, a file name or a manifest string, an import that leaves the folder or names an absolute
-  path, config that redirects where imports resolve (`tsconfig`/`jsconfig` `paths`, `baseUrl`, `extends`; any `bunfig.toml`), a macro
-  import (plain or escaped) or more than 50 000 lines of text is **refused with a sentence before the owner is asked**, and shown
-  as the reason instead of a diff. In a diff, invisible characters are written out (`\u{202E}`).
-- **Approve** (`PluginHost.approve`): the bytes that were hashed are the bytes copied; the client half is built **once** from that
-  copy and the bundle is kept beside it, named by the copy's hash (`plugins/<id>/<hash>.client.js`). The bundler lists every file
-  Bun read (`--metafile`); a build that read ANY file outside the copy is discarded.
-- **Run** (`PluginHost.#bring`): the daemon half starts from the approved copy's own path and nowhere else. The copy is read back
-  at boot and must still hash to its name, hold no link, and still pass the review.
-- **Serve** (`PluginHost.#clientOf`, `clientHalf`): after a restart the kept bundle is read back and served **only if it hashes to
-  the client hash recorded when it was approved**. There is no second build. Bytes that do not match (or are gone) are refused:
-  the half is not served and the row says why.
+- **Review** (`lib/source-checks.ts`, `lib/diff.ts`): the owner must be able to READ what they approve. Two things are
+  refused with a sentence before the owner is asked, and shown as the reason instead of a diff: facts about reading, each answered
+  exactly (no guess at what code means) — a file Bun could load that the diff could not show (not UTF-8, outside a short list of
+  image and font types), an invisible or direction-changing character in code, a file name or a manifest string, a code or
+  config line longer than 2 000 characters, a top-level `bunfig.toml`, or more than 50 000 lines of text. Everything pattern-based is **advice**
+  in a "Worth a look" section: a macro import or a file loaded as code by its import attribute (`with { type: 'ts' }`), an import
+  that leaves the folder or names an absolute path, `tsconfig`/`jsconfig` that may redirect imports, an environment file.
+  Every pass is linear, no line it runs on is over 2 000 characters, and a large folder is read in slices of 256 KiB with the
+  main loop given back between them (a 1 MiB line of the pattern that took the old check minutes is refused in milliseconds).
+  In a diff, invisible characters are written out (`\u{202E}`).
+- **Approve** (`PluginHost.approve` → `#bring`, `#halfOf`): the bytes that were hashed are the bytes copied. **Each half is built
+  once** from that copy by `bun build --target=browser|bun --no-macros --no-install --no-env-file --metafile` in a sealed child, with the
+  copy as its working directory. The metafile (`lib/build-check.ts`) must name **only files inside the copy** and may give a
+  `format` (loaded as code) **only to a code file** (`.[cm]?[jt]sx?`, `.json`, `.toml`): a `daemon/logo.png` full of JavaScript imported
+  `with { type: 'ts' }` runs as code and is refused, in both halves. The built bytes are kept beside the copy, named by its hash
+  (`plugins/<id>/<hash>.client.js`, `<hash>.daemon.js`), and **their hashes are recorded with the approval** (`clientHash`,
+  `daemonHash`) as soon as the build succeeds, so an approved version that never proved itself is still served and run from
+  stored files, never rebuilt.
+- **Run** (`BunLauncher`): the process is started on **the built `<hash>.daemon.js` and nothing else**, inside the approved copy's
+  folder (so no `bunfig.toml` or `.env` is read from anywhere else; the process also gets `--no-env-file`, `--no-macros`, `--no-install` and no
+  `--preload`). Nothing is resolved from the editable folder at run time, because the file is the whole program.
+- **Serve** (`PluginHost.clientHalf`): after a restart the kept built files are read back and used **only if each hashes to what
+  was recorded**. There is no second build: a file that does not match, or is gone, is refused, the half is not run or served and
+  the row says why. A half that was approved but never built (its build failed) is not built at a restart either; the owner
+  approves the same bytes again to build it (the same version is only refused when it is already ready).
+- **Keep** (`PluginHost.#pruneCopies`): what is deleted is decided from the **approval record** (the owner's latest yes and the
+  version that proved itself), never from memory, and only after a version came ready. A boot where both starts fail deletes nothing.
 
 ## One plugin system
 
@@ -69,9 +86,9 @@ refused **anywhere** in the file (JavaScript ends a `//` comment at those, and a
 disagrees with the engine about what is a comment: that disagreement was the first version's hole, since removed by removing the
 second reader). Non-ASCII text is fine inside a string or a comment (`author: 'José'`). Files use `\n` line ends.
 
-A save is also refused when a source file names a Bun macro (`with { type: 'macro' }`): a macro runs plugin code while a bundle
-is made. This is the plain spelling, not a proof; the barrier is that the client build runs in a sealed child (see
-[Own process](#own-process)).
+A source file that names a Bun macro (`with { type: 'macro' }`) is **advice** on the review, not a refusal: a macro runs plugin code
+while a bundle is made. The barriers are that every build runs in a sealed child with `--no-macros` (see
+[The built files](#the-principle-everything-here-holds-to)), not that the review notices the spelling.
 
 The manifest is refused when: its id is not the folder's name or is kebab-case-invalid; the id belongs to a built-in plugin or
 to a core or security-path plugin (kernel, gate, vault, ferrets, mailbox, asks, access, connections, catalogs); it claims
@@ -120,24 +137,25 @@ folder is not counted as seen until the owner HAS been asked.
 ### Approved is not running
 
 Three facts are kept apart. **Approved** is the owner's latest yes, recorded at once. **Running** is the version whose daemon half
-serves and whose client half the list names; it is committed **only after the new version is proven** (its client half made,
-its process said `ready`). **Proven** is what is written next to the approval (`running: { version, hash, clientHash }`) when that
-happens, so a restart knows which version has actually run. Until a new version is proven the previous version, its copy on
+serves and whose client half the list names; it is committed **only after the new version is proven** (both halves built and
+checked, its process said `ready`). **Proven** is what is written next to the approval (`running: { version, hash, clientHash,
+daemonHash }`) when that happens, so a restart knows which version has actually run. Until a new version is proven the previous version, its copy on
 disk (a crash restarts it from there), its kept client file, its manifest, its routes and its client hash are what the proxy, the
 signed list and the row use; copies are pruned only after a switch succeeded.
 
 A new version that fails leaves the old one running **whole** (a client half that does not build stops the switch too) with the
 cause on the row ("version 1.1.0 was approved but did not start: …; version 1.0.0 keeps running").
 
-**After a daemon restart** the proven version starts FIRST, from its own copy and its own kept client file; then the approved
+**After a daemon restart** the proven version starts FIRST, from its own copy and its own kept built files; then the approved
 version, when it is a different one, is tried as an ordinary reload beside it. So a version approved but never proven cannot take the
 place of one that ran: v1 running, v2 approved but failing, restart → v1 runs again and the row still says why v2 did not. When
 nothing has proven itself yet, the approved version is simply tried, and a failure is a stopped row with the cause.
 
 ## Own process
 
-A daemon half runs as **its own Bun process** (`kernel.spawn.start`, never a worker thread), started on the approved copy's
-`daemon/index.ts` through a small host program Plugin Host writes into its own state folder at start. It leads its own process
+A daemon half runs as **its own Bun process** (`kernel.spawn.start`, never a worker thread), started on the **built daemon file**
+(`<hash>.daemon.js`, checked against the hash the approval recorded) through a small host program Plugin Host writes into its own
+state folder at start, with the approved copy as its working directory. It leads its own process
 group, sees only the sealed environment (`PATH`, `HOME`, …: no credential the daemon holds), and speaks **JSON lines over
 stdio** behind a `PluginChannel` port, so it can move to the process bus (`docs/process-bus.md`) later. Its default export is
 `{ routes: { 'GET /v1/<id>/x': handler } }`; a handler gets `{ method, path, query, params, headers, body, json() }` and
@@ -149,8 +167,8 @@ answers `{ status?, headers?, json? | text? }`. Its console is its log (`fy plug
 - **Crashes.** A process that ends by itself restarts after a second. The third end in ten minutes **parks** the plugin with a
   sentence and a `plugin.parked` audit entry; it stays parked until the owner approves a newer version or removes it.
 - **At boot** every copy that will start (the proven one, then the approved one) is read back and must still hash to its name, hold
-  no link and pass the review; one that does not is **never run** and the row says so. The kept client file must hash to what was
-  recorded, or the half is not served. Order and the reload semantics: [Approved is not running](#approved-is-not-running).
+  no link and pass the review; one that does not is **never run** and the row says so. Each kept built file must hash to what was
+  recorded, or that half is not run or served. Order and the reload semantics: [Approved is not running](#approved-is-not-running).
 
 ### Routes
 
@@ -162,7 +180,8 @@ credential, cookie or token. The plugin may set `content-type`, `etag`, `cache-c
 `last-modified` on its answer, nothing else.
 
 An added plugin's id can never be the first segment of a route the daemon itself serves (`pair`, `sessions`, `audit`, `plugins`, …):
-the list is read from the one table the dispatcher matches against (`kernel.plugins.claimedSegments()`, not written out by hand),
+the list is read from the one table the dispatcher matches against PLUS every route any compiled-in plugin declares, switched off or not
+(`kernel.plugins.claimedSegments()`, not written out by hand: turning a built-in plugin off must not free its name),
 a manifest or `fy plugin new` with such an id is refused, and the catch-all never forwards a call for one.
 
 The catch-alls answer **404 for every id that is not a running added plugin that declared the route**, and they decide that
@@ -190,8 +209,8 @@ key. A client that verified against `publicKey` alone would accept any list from
 that already holds the pinned key can tell at once whether it is looking at the same one.
 
 `GET /v1/plugins/<id>/client/<hash>.js` is that client half as **one browser file**, immutable cache headers. For an added
-plugin it is built by a **sealed child process** (`bun build --no-macros --target=browser --format=esm`, 60 s, 8 MiB, no install)
-on the approved copy and the bytes read back, never inside the daemon; 404 for any unapproved or unknown hash and **never** for a
+plugin it is built **once, at the approval**, by a **sealed child process** (`bun build --no-macros --no-env-file --target=browser --format=esm`,
+60 s, 8 MiB, no install) on the approved copy and the bytes read back, never inside the daemon, and served from the kept file after any restart; 404 for any unapproved or unknown hash and **never** for a
 security-path plugin. A built-in plugin's entry carries the hash of its client half as compiled into this release (the
 generator, `scripts/gen/lib/client-hashes.ts`, writes it), so an app that holds that hash uses it at once.
 `PluginListChanged` (`plugin-host.list-changed`) is published whenever the list changes.
@@ -215,12 +234,15 @@ are in [audit.md](audit.md): plugin ids only, never source.
   has that user's rights anyway (it can read the secret store's files too). Boot proves only that a copy still hashes to the
   hash the record names, which catches accident and a changed copy, not an author of both. Running ferrets under another user
   or inside a jail is the only fix, and is not built.
-- **The review's checks are patterns, not proofs.** A macro import, an import that leaves the folder or an invisible character is
-  refused by the spelling the review recognises; the barriers that hold whatever the spelling are where things run and what the
-  build read. The build child is sealed (a macro runs there, with the owner's rights, but neither in the daemon nor on its main
-  loop), the pinned Bun also refuses macros when asked (`--no-macros`), and **a client bundle that read any file outside the
-  approved copy is discarded** (the bundler's own `--metafile` list is the judge, not the review). A bare package name is found by
-  Bun's ordinary lookup, which also reaches above the copy: any such file is outside the copy and refuses the build.
+- **The source checks are advice; the build is the barrier.** A macro import, an import that leaves the folder, a redirecting
+  `tsconfig` or an escape is noticed by pattern and shown on the review, and a spelling can get past it (a comment between `from` and
+  the path, a commented `paths` key, an escaped key). Nothing depends on that: **a build that read any file outside the approved
+  copy, or loaded a file that is not a code file as code, is discarded** (the bundler's own `--metafile` list is the judge, for both
+  halves), the build child is sealed, and the pinned Bun also refuses macros (`--no-macros`). A bare package name is found by Bun's
+  ordinary lookup, which also reaches above the copy: any such file is outside the copy and refuses the build.
+- **A built daemon half is not jailed at run time.** The build keeps the daemon file from needing the editable folder, but a
+  half that computes an import (`import(name)`), reads a file with `fs`, or starts a `Worker` can reach any file its owner-rights
+  process can. That is the no-jail gap above, stated for the one place a build cannot see.
 - **A client half can import only what the copy holds.** No package is installed (`--no-install`) and `node_modules` is not part
   of a folder, so a half that needs a package carries it as source.
 - **Per-route governance is the catch-all's**, not the plugin's: a call is a person's at `operator`, `fleet.use` for GET and

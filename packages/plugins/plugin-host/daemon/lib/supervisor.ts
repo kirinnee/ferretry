@@ -1,4 +1,4 @@
-import type { Clock, Log } from '@ferretry/kernel/contract';
+import type { Clock, FencedPath, Log } from '@ferretry/kernel/contract';
 import { milliseconds, minutes } from '@ferretry/std';
 import type { PluginChannel } from './channel.ts';
 import { type ProxyRequest, type ProxyResponse, RunningVersion, type RunningOptions } from './running.ts';
@@ -8,8 +8,10 @@ export interface LaunchSpec {
   readonly id: string;
   readonly version: string;
   readonly hash: string;
-  /** The approved copy's daemon entry, an absolute path. */
+  /** The BUILT daemon file of the approved copy (`<hash>.daemon.js`), an absolute path: the one file the process runs. */
   readonly entry: string;
+  /** The approved copy's folder: where the process starts, so no config or `.env` is read from anywhere else. */
+  readonly cwd: FencedPath;
 }
 
 /** Starts a plugin's process and hands back its channel. The Bun child is one adapter; a test's fake is another. */

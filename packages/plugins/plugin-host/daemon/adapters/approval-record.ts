@@ -6,7 +6,7 @@ import {
   REJECTED_PER_PLUGIN,
   type RunningPlugin,
 } from '../../contract/index.ts';
-import type { ApprovalRecord } from '../lib/ports.ts';
+import type { ApprovalRecord, BuiltHashes } from '../lib/ports.ts';
 
 const EMPTY: ApprovedFile = { plugins: {}, rejected: {} };
 
@@ -41,12 +41,19 @@ export class StateApprovalRecord implements ApprovalRecord {
     });
   }
 
+  async markBuilt(id: string, hash: string, built: BuiltHashes): Promise<void> {
+    await this.#write(current => {
+      const known = current.plugins[id];
+      if (known === undefined || known.hash !== hash) return current;
+      return { ...current, plugins: { ...current.plugins, [id]: { ...known, ...built } } };
+    });
+  }
+
   async markRunning(id: string, running: RunningPlugin): Promise<void> {
     await this.#write(current => {
       const known = current.plugins[id];
-      return known === undefined
-        ? current
-        : { ...current, plugins: { ...current.plugins, [id]: { ...known, running } } };
+      if (known === undefined) return current;
+      return { ...current, plugins: { ...current.plugins, [id]: { ...known, running } } };
     });
   }
 

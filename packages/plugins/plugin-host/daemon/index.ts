@@ -1,16 +1,16 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { seconds } from '@ferretry/std';
+import { milliseconds, seconds } from '@ferretry/std';
 import { PLUGIN_AUDIT, PluginListChanged } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { StateApprovalRecord } from './adapters/approval-record.ts';
 import { RootApprovedCopies } from './adapters/approved-copies.ts';
-import { BunClientBundler } from './adapters/bun-bundler.ts';
+import { BunHalfBundler } from './adapters/bun-bundler.ts';
 import { BunLauncher } from './adapters/bun-launcher.ts';
 import { IdentityListSigner } from './adapters/list-signer.ts';
 import { RuntimePrograms } from './adapters/programs.ts';
 import { webSha256 } from './adapters/sha256.ts';
 import { RootSourceFolders } from './adapters/source-folders.ts';
-import type { ApprovedCopies, ClientBundler, SourceFolders } from './lib/ports.ts';
+import type { ApprovedCopies, HalfBundler, SourceFolders } from './lib/ports.ts';
 import { pluginHostRoutes } from './lib/routes.ts';
 import { PluginHost } from './lib/service.ts';
 import { type Launcher, Supervisor } from './lib/supervisor.ts';
@@ -18,7 +18,7 @@ import { type Launcher, Supervisor } from './lib/supervisor.ts';
 /** What a test may stand in. The product passes none: Bun runs every plugin and the folders are read from disk. */
 export interface PluginHostOptions {
   readonly launcher?: Launcher;
-  readonly bundler?: ClientBundler;
+  readonly bundler?: HalfBundler;
   /** A test seeds the plugin folders and the approved copies without a disk; the product reads the two roots. */
   readonly folders?: SourceFolders;
   readonly copies?: ApprovedCopies;
@@ -64,13 +64,14 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         folders: options.folders ?? new RootSourceFolders(kernel.roots.root('plugin-sources')),
         copies: options.copies ?? new RootApprovedCopies(downloads),
         approvals: new StateApprovalRecord(kernel.state),
-        bundler: options.bundler ?? new BunClientBundler(kernel.spawn, downloads),
+        bundler: options.bundler ?? new BunHalfBundler(kernel.spawn, downloads),
         asks: needs.asks,
         processes: supervisor,
         sha256: webSha256,
         signer: new IdentityListSigner(kernel.signer),
         daemonId: () => kernel.identity.daemonId,
         now: () => kernel.clock.now(),
+        pause: () => new Promise<void>(resolve => void kernel.clock.after(milliseconds(0), resolve)),
         inTree: () => kernel.plugins.inventory(),
         reserved: () => kernel.plugins.claimedSegments(),
         changed,

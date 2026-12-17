@@ -1170,7 +1170,10 @@ async function bootLocked(
         },
       },
       plugins: {
-        claimedSegments: () => claimedSegmentsOf(routes),
+        // The live table AND every route any compiled-in plugin declares, switched off or not: an added plugin must not take
+        // the first segment a built-in plugin owns, because turning that plugin on later would put two owners on one name.
+        claimedSegments: () =>
+          claimedSegmentsOf([...routes, ...manifests.flatMap(entry => entry.actions?.routes ?? [])]),
         inventory: () =>
           manifests.map(entry => {
             const status = records.get(entry.id)?.status;

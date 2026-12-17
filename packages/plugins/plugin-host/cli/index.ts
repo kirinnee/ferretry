@@ -47,11 +47,10 @@ export default implementCli(manifest, {
           }
           if (invocation.options.diff === true) {
             const review = parseReview(await client.call('GET /v1/plugins/added/:id/review', { params: { id } }));
-            print(
-              invocation.options.json === true,
-              review,
-              review.diff === '' ? ['No changes: the folder is the approved version.'] : review.diff.split('\n'),
-            );
+            print(invocation.options.json === true, review, [
+              ...review.advice.map(note => `worth a look: ${note}`),
+              ...(review.diff === '' ? ['No changes: the folder is the approved version.'] : review.diff.split('\n')),
+            ]);
             return 0;
           }
           const plugin = parseView(await client.call('GET /v1/plugins/added/:id', { params: { id } }));

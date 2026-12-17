@@ -3,7 +3,7 @@ import { answeredHeaders, forwardedHeaders, proxyRequest } from '../../daemon/li
 import { clientUrl, listEntries } from '../../daemon/lib/list.ts';
 import { matchRoute } from '../../daemon/lib/route-match.ts';
 import { reviewAsk, reviewTitle } from '../../daemon/lib/review.ts';
-import { invisibleIn, outsideInput, specifierProblem } from '../../daemon/lib/source-checks.ts';
+import { invisibleIn, specifierProblem } from '../../daemon/lib/source-checks.ts';
 import { starterFiles } from '../../daemon/lib/starter.ts';
 import { pluginYaml } from '../../daemon/lib/plugin-yaml.ts';
 
@@ -115,6 +115,7 @@ describe('the review ask', () => {
     diff: '+x',
     replaces: undefined,
     refusal: undefined,
+    advice: [] as readonly string[],
   };
   test('puts what changed first, then the files, then who, and names every program and the OS limits request', () => {
     const ask = reviewAsk(facts);
@@ -135,6 +136,16 @@ describe('the review ask', () => {
     expect(context).toContain('- grafana-cli');
     expect(ask.title).toBe('Approve the new plugin standup 1.0.0?');
     expect(ask.howToResolve).toContain('A ferret cannot approve');
+  });
+  test('advice is a section of its own, between who and where; it is shown with invisible characters written out, and absent when there is none', () => {
+    const none = reviewAsk(facts).context as string;
+    expect(none).not.toContain('## Worth a look');
+    const some = reviewAsk({ ...facts, advice: ['app/index.ts imports "../x.ts"', 'a\u202Eb'] }).context as string;
+    expect(some.indexOf('## Who changed it')).toBeLessThan(some.indexOf('## Worth a look'));
+    expect(some.indexOf('## Worth a look')).toBeLessThan(some.indexOf('## Where it hooks in'));
+    expect(some).toContain('- app/index.ts imports');
+    expect(some).toContain('a\\u{202E}b');
+    expect(some).toContain('what runs is the built file');
   });
   test('a refusal replaces the note, an empty stat is said, a long diff is cut with the remedy, a fence cannot be closed early', () => {
     const refused = reviewAsk({
@@ -182,11 +193,7 @@ describe('pluginYaml is exported for the generated listing', () => {
 });
 
 describe('what a build read', () => {
-  test('is inside the approved copy only when every path is a plain relative one', () => {
-    expect(outsideInput(['app/index.ts', 'app/lib/a.ts'])).toBeUndefined();
-    expect(outsideInput(['app/index.ts', '../editable/x.ts', '/etc/x'])).toBe('../editable/x.ts');
-    expect(outsideInput(['app/../../x.ts'])).toBe('app/../../x.ts');
-    expect(outsideInput(['/abs/x.ts'])).toBe('/abs/x.ts');
+  test('import specifiers and invisible characters are told apart', () => {
     expect(specifierProblem('app/index.ts', './a.ts')).toBeUndefined();
     expect(specifierProblem('app/index.ts', '../a.ts')).toBeUndefined();
     expect(specifierProblem('app/index.ts', '../../a.ts')).toContain('leaves the plugin');

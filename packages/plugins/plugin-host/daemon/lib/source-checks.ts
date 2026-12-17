@@ -1,20 +1,30 @@
 import { countedPaths, type FileSet, MAX_FOLDER_LINES, plainRelativePath, utf8Text } from './files.ts';
 
 /**
- * WHAT THE OWNER IS ASKED TO APPROVE MUST BE WHAT THEY CAN READ. The principle the whole plugin host stands on: the bytes the
- * owner approved are exactly the bytes that run and are served, byte for byte, across restarts; anything else is refused.
- * These checks are the review half of it: a folder whose files could run, or be bundled, as something other than what the
- * diff shows is refused with a sentence BEFORE the owner is asked, so there is never a yes for code nobody could read.
+ * THE ONE RULE: the BUILT FILES are the security boundary. At the owner’s yes a sealed child builds each half of the approved
+ * copy into one file; the build’s own list of inputs must name only files inside the copy (`lib/build-check.ts`); and those built
+ * files are what is hashed, recorded as approved, run and served, byte for byte, across restarts. Anything else is refused.
  *
- * They are checks of the plain spellings, not proofs. The barriers that hold whatever a spelling is are where things run
- * (a sealed child, never the daemon) and the bundler's own list of inputs (`bun-bundler.ts` refuses a build that read a file
- * outside the approved copy).
+ * So nothing in THIS file is a security gate. It does two cheap, linear things for the person reading the review:
+ *
+ *  - `sourceProblem`: what makes a folder UNREADABLE as what it is (a name or text with an invisible character, bytes that are
+ *    not UTF-8 where Bun would still load them, a line too long to read, a folder with more lines than anyone reads). These
+ *    are facts about reading, answered exactly (no pattern that guesses at what code means), and a folder that fails them is
+ *    never shown as a diff and never approved.
+ *  - `sourceAdvice`: what is WORTH A LOOK, shown on the review screen: a macro import, an import that leaves the folder, config
+ *    that moves where imports resolve. They are patterns, a spelling can get past each of them, and nothing depends on that:
+ *    the build refuses the real thing whatever it was spelled like.
+ *
+ * Every pass here is linear in the text and every line is capped (`MAX_LINE_CHARS`), so a hostile folder cannot make the
+ * daemon’s main loop wait: the cost is bounded by the folder limits (`FOLDER_LIMITS`), and the work yields between files.
  */
 
 /** Source files Bun transpiles or bundles. */
 const CODE_FILE = /\.[cm]?[jt]sx?$/u;
 /** Config Bun may read as code or as a redirect of where imports resolve. */
 const CONFIG_FILE = /(?:^|\/)(?:tsconfig[^/]*\.json|jsconfig[^/]*\.json|bunfig\.toml)$/u;
+/** The files whose text is read as text by a person or by Bun, and so is checked for characters that hide. */
+const READ_AS_TEXT = /\.(?:[cm]?[jt]sx?|json|toml|ya?ml|txt|html?|css)$/iu;
 /** The only files that may hold bytes that are not UTF-8: Bun loads them as opaque assets, never as code. */
 const ASSET_FILE = /\.(?:png|jpe?g|gif|webp|ico|woff2?|ttf)$/iu;
 /**
@@ -23,8 +33,6 @@ const ASSET_FILE = /\.(?:png|jpe?g|gif|webp|ico|woff2?|ttf)$/iu;
  */
 const MACRO_ATTRIBUTE =
   /(['"`])(?:m|\\x6[dD]|\\u(?:006[dD]|\{0*6[dD]\}))(?:a|\\x61|\\u(?:0061|\{0*61\}))(?:c|\\x63|\\u(?:0063|\{0*63\}))(?:r|\\x72|\\u(?:0072|\{0*72\}))(?:o|\\x6[fF]|\\u(?:006[fF]|\{0*6[fF]\}))\1/u;
-/** An escaped letter of the word anywhere in a quoted string next to `type`: the looser net, for a spelling the one above missed. */
-const ESCAPED_MACRO_WORD = /type['"`]?\s*:\s*(['"`])[^'"`\n]*\\[^'"`\n]*\1/u;
 /**
  * Characters that make code read differently from how it runs, or that cannot be seen at all (Trojan Source): the
  * direction controls and isolates, zero-width and joining characters, the word joiner and invisible operators, the byte-order
@@ -74,18 +82,88 @@ export function specifierProblem(from: string, specifier: string): string | unde
   return undefined;
 }
 
-/** `from 'x'`, `import 'x'`, `import('x')`, `require('x')`: every plain-spelled specifier of a source file. */
-const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"`])([^'"`\n]+)\1/gu;
+/**
+ * `from 'x'`, `import 'x'`, `import('x')`, `require('x')`: every plain-spelled specifier of a source file. Each alternative
+ * is a keyword and then ONE run of white space, so no match can backtrack over the same run twice: linear.
+ */
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)(['"`])([^'"`\n]+)\1/gu;
+/** An import attribute that asks for a file to be loaded AS CODE whatever its name says (`with { type: 'ts' }`). */
+const CODE_ATTRIBUTE = /\bwith\s*\{\s*type\s*:\s*(['"`])(?:[cm]?[jt]sx?)\1/u;
+
+/** The longest line of a code or config file: past it the file is not something a person reads, and no pattern is run on it. */
+export const MAX_LINE_CHARS = 2000;
+/**
+ * How much text a pass may read before it gives the event loop back (`Pause`). Measured: the slowest pass reads about 15 ms of
+ * text per MiB, so a slice of 256 KiB holds the loop for about 4 ms, whatever the folder (8 MiB at most) holds.
+ */
+const SLICE_BYTES = 256 * 1024;
+
+/** Lets the daemon’s other work run: the kernel clock’s next turn in the product, nothing in a test. */
+export type Pause = () => Promise<void>;
+
+/** A counter that calls `pause` once every `SLICE_BYTES` of text, so a long pass never holds the main loop. */
+function pacer(pause: Pause): (bytes: number) => Promise<void> {
+  let since = 0;
+  return async bytes => {
+    since += bytes;
+    if (since < SLICE_BYTES) return;
+    since = 0;
+    await pause();
+  };
+}
+
+/** The most pieces of advice a review shows. */
+const MAX_ADVICE = 20;
 
 /**
- * THE FIRST REASON A FOLDER CANNOT BE REVIEWED AS WHAT IT IS, or `undefined`. Every counted file is checked: a name or a text
- * holding an invisible character, bytes that are not UTF-8 where Bun may still load them (the diff would show "binary" for
- * code that runs), a macro import, an import that leaves the folder, and config that redirects where imports resolve.
+ * Whether a text holds `type: '<something with an escape in it>'`: `macro` can be spelled with an escape inside the quotes,
+ * and `with { type: 'mac\x72o' }` loads a macro. A hand-made scan, one pass: a pattern for this (a quantifier inside a quantifier)
+ * backtracks quadratically, and a hostile line has no reason to be short.
  */
-export function sourceProblem(files: FileSet): string | undefined {
+export function escapedTypeValue(text: string): boolean {
+  for (let at = text.indexOf('type'); at !== -1; at = text.indexOf('type', at + 4)) {
+    let i = at + 4;
+    if (text[i] === '"' || text[i] === "'" || text[i] === '`') i += 1;
+    while (text[i] === ' ' || text[i] === '\t') i += 1;
+    if (text[i] !== ':') continue;
+    i += 1;
+    while (text[i] === ' ' || text[i] === '\t') i += 1;
+    const quote = text[i];
+    if (quote !== '"' && quote !== "'" && quote !== '`') continue;
+    for (i += 1; i < text.length && text[i] !== quote && text[i] !== '\n'; i += 1) if (text[i] === '\\') return true;
+  }
+  return false;
+}
+
+/** The first line of a text longer than `MAX_LINE_CHARS`, or `undefined`. One pass over the newlines. */
+function longLine(text: string): number | undefined {
+  let line = 1;
+  let from = 0;
+  for (let at = text.indexOf('\n'); ; at = text.indexOf('\n', from)) {
+    const stop = at === -1 ? text.length : at;
+    if (stop - from > MAX_LINE_CHARS) return line;
+    if (at === -1) return undefined;
+    from = at + 1;
+    line += 1;
+  }
+}
+
+/**
+ * THE FIRST REASON A FOLDER CANNOT BE REVIEWED AS WHAT IT IS, or `undefined`. These are facts about reading, answered exactly:
+ * a name or a text holding an invisible character, bytes that are not UTF-8 where Bun may still load them (the diff would show
+ * "binary" for code that runs), a code or config line too long to read, and more lines than anyone reads. A folder that fails is
+ * never shown as a diff and never approved. This is not what keeps a plugin inside its folder: the build is.
+ */
+export async function sourceProblem(files: FileSet, pause: Pause): Promise<string | undefined> {
+  const tick = pacer(pause);
   const decoded = new Map<string, string>();
   for (const path of countedPaths(files)) {
+    await tick((files.get(path) as Uint8Array).length);
     if (!plainRelativePath(path)) return `${path} is not a plain file name`;
+    // Bun reads `bunfig.toml` from the folder it starts in, and both the build and the process start INSIDE the copy: a
+    // file by that exact name could add a preload or a plugin to either. The name is the whole check, nothing guesses.
+    if (path === 'bunfig.toml')
+      return `${path} would change how Bun builds and runs this plugin; an added plugin cannot carry one`;
     const hidden = invisibleIn(path);
     if (hidden !== undefined)
       return `a file name holds an invisible or direction-changing character (${hidden.point}): ${JSON.stringify(path)}`;
@@ -104,33 +182,52 @@ export function sourceProblem(files: FileSet): string | undefined {
   if (lines > MAX_FOLDER_LINES)
     return `the folder holds ${String(lines)} lines of text; more than ${String(MAX_FOLDER_LINES)} is more than anyone reads before saying yes`;
   for (const [path, text] of decoded) {
-    if (CODE_FILE.test(path) || CONFIG_FILE.test(path) || /\.(?:json|toml|ya?ml|txt|html?|css)$/iu.test(path)) {
-      const hidden = invisibleIn(text);
-      if (hidden !== undefined)
-        return `${path} holds an invisible or direction-changing character (${hidden.point}) on line ${String(hidden.line)}: it can make code read differently from how it runs`;
-    }
-    if (CODE_FILE.test(path)) {
-      if (MACRO_ATTRIBUTE.test(text) || ESCAPED_MACRO_WORD.test(text))
-        return `${path} asks Bun to run code while it is built (a macro import); an added plugin cannot`;
-      for (const match of text.matchAll(SPECIFIER)) {
-        const problem = specifierProblem(path, match[2] as string);
-        if (problem !== undefined) return problem;
-      }
-    }
-    if (CONFIG_FILE.test(path)) {
-      if (path.endsWith('bunfig.toml')) return `${path} would change how Bun runs; an added plugin cannot carry one`;
-      if (/"(?:paths|baseUrl|extends|rootDirs?)"\s*:/u.test(text))
-        return `${path} redirects where imports resolve (paths, baseUrl or extends); an added plugin cannot`;
+    await tick(text.length);
+    if (!READ_AS_TEXT.test(path) && !CONFIG_FILE.test(path)) continue;
+    const hidden = invisibleIn(text);
+    if (hidden !== undefined)
+      return `${path} holds an invisible or direction-changing character (${hidden.point}) on line ${String(hidden.line)}: it can make code read differently from how it runs`;
+    if (CODE_FILE.test(path) || CONFIG_FILE.test(path)) {
+      const long = longLine(text);
+      if (long !== undefined)
+        return `${path} has a line (${String(long)}) longer than ${String(MAX_LINE_CHARS)} characters; nobody reads that, and a minified file is not a source the owner can approve`;
     }
   }
   return undefined;
 }
 
 /**
- * The first build input that is not inside the approved copy, from the bundler's own list of what it read (paths relative to
- * the copy; anything absolute or starting `..` is outside), or `undefined`. A bundle that read a file the owner did not
- * approve is never kept.
+ * WHAT IS WORTH A LOOK, for the review screen: patterns, never a gate (see the top of this file). Run only on a folder that
+ * passed `sourceProblem`, so every line is short and every pass below is linear.
  */
-export function outsideInput(inputs: readonly string[]): string | undefined {
-  return inputs.find(input => !plainRelativePath(input));
+export async function sourceAdvice(files: FileSet, pause: Pause): Promise<readonly string[]> {
+  const tick = pacer(pause);
+  const advice: string[] = [];
+  const note = (sentence: string): void => {
+    if (advice.length < MAX_ADVICE) advice.push(sentence);
+  };
+  for (const path of countedPaths(files)) {
+    const text = utf8Text(files.get(path) as Uint8Array);
+    if (text === undefined) continue;
+    await tick(text.length);
+    if (CODE_FILE.test(path)) {
+      if (MACRO_ATTRIBUTE.test(text) || escapedTypeValue(text) || CODE_ATTRIBUTE.test(text))
+        note(
+          `${path} looks like it asks Bun to run code while it is built (a macro import) or to load a file as code whatever its name says; the build refuses both`,
+        );
+      for (const match of text.matchAll(SPECIFIER)) {
+        const problem = specifierProblem(path, match[2] as string);
+        if (problem !== undefined) note(problem);
+      }
+    }
+    if (CONFIG_FILE.test(path)) {
+      if (/paths|baseUrl|extends|rootDirs?|\\/u.test(text))
+        note(
+          `${path} may redirect where imports resolve (paths, baseUrl or extends); the build still reads only files inside the folder`,
+        );
+    }
+    if (/(?:^|\/)\.env(?:\.|$)/u.test(path))
+      note(`${path} is an environment file; the plugin\u2019s process is started without reading it`);
+  }
+  return advice;
 }

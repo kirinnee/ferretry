@@ -19,6 +19,8 @@ export interface ReviewFacts {
   readonly diff: string;
   /** The approved version this replaces; absent for a first version. */
   readonly replaces: string | undefined;
+  /** What is worth a look (patterns, never a gate: the built files are the boundary). */
+  readonly advice: readonly string[];
   /** Why the manifest was refused, when it was: the owner then sees the problem, not a diff of an unusable plugin. */
   readonly refusal: string | undefined;
 }
@@ -69,6 +71,11 @@ export function reviewAsk(facts: ReviewFacts): RaiseInput {
       : `## Why it cannot be reviewed yet\n${oneLine(facts.refusal)}`,
     `## Files changed\n${statLines(facts.stat)}`,
     `## Who changed it\n${writer(facts)}${facts.author === undefined ? '' : `, written by ${oneLine(facts.author)}`}`,
+    ...(facts.advice.length === 0
+      ? []
+      : [
+          `## Worth a look\nPatterns the daemon noticed in the source. They are advice: what runs is the built file, and a build that reads anything outside this folder is refused.\n${bullets(facts.advice.map(revealInvisible))}`,
+        ]),
     `## Where it hooks in\n${bullets(facts.hookPoints)}`,
     `## Programs it can start\n${bullets(facts.programs)}`,
     facts.osLimits

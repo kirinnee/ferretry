@@ -18,6 +18,7 @@ export const RunningPluginSchema = z.strictObject({
   version: z.string().min(1).max(64),
   hash: ClientHashSchema,
   clientHash: ClientHashSchema.optional(),
+  daemonHash: ClientHashSchema.optional(),
 });
 export type RunningPlugin = z.infer<typeof RunningPluginSchema>;
 
@@ -25,6 +26,13 @@ export const ApprovedPluginSchema = z.strictObject({
   version: z.string().min(1).max(64),
   hash: ClientHashSchema,
   approvedAt: InstantSchema,
+  /**
+   * The SHA-256 of each half’s BUILT file, written as soon as the build at the approval succeeded: the built files are what
+   * runs and what is served, byte for byte, so a restart reads them back and checks them against these and never builds.
+   * Absent: that half was not built (it does not exist, or its build failed and the row says why).
+   */
+  clientHash: ClientHashSchema.optional(),
+  daemonHash: ClientHashSchema.optional(),
   running: RunningPluginSchema.optional(),
 });
 export type ApprovedPlugin = z.infer<typeof ApprovedPluginSchema>;

@@ -3,12 +3,14 @@ import type { Duration, Instant } from '@ferretry/std';
 import { InstantSchema } from '@ferretry/std';
 import { type ChannelListener, type HostMessage, type PluginChannel } from '../../daemon/lib/channel.ts';
 import type { FileSet } from '../../daemon/lib/files.ts';
-import { contentHash } from '../../daemon/lib/files.ts';
+import { contentHash, toHex } from '../../daemon/lib/files.ts';
 import type {
   ApprovalRecord,
   ApprovedCopies,
   Bundled,
-  ClientBundler,
+  BuiltHashes,
+  Half,
+  HalfBundler,
   FolderRead,
   ListSigner,
   OwnerAsks,
@@ -23,6 +25,7 @@ export const files = (entries: Readonly<Record<string, string>>): FileSet =>
   new Map(Object.entries(entries).map(([path, text]) => [path, encode(text)]));
 export const sha256 = async (bytes: Uint8Array): Promise<Uint8Array> =>
   new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
+export const hexOf = async (text: string): Promise<string> => toHex(await sha256(encode(text)));
 export const hashOf = async (set: FileSet): Promise<string> => await contentHash(set, sha256);
 
 const NOW = InstantSchema.parse('2026-12-17T08:00:00.000Z');
@@ -154,11 +157,16 @@ export class MemoryCopies implements ApprovedCopies {
   dir(id: string, hash: string): FencedPath {
     return `/approved/${id}/${hash}` as unknown as FencedPath;
   }
-  async writeBundle(id: string, hash: string, bytes: Uint8Array): Promise<void> {
-    this.bundles.set(`${id}/${hash}`, bytes);
+  /** The built daemon files, by `<id>/<hash>`; `bundles` holds the built client files. */
+  readonly daemons = new Map<string, Uint8Array>();
+  builtPath(id: string, hash: string, half: Half): FencedPath {
+    return `/approved/${id}/${hash}.${half}.js` as unknown as FencedPath;
   }
-  async readBundle(id: string, hash: string): Promise<Uint8Array | undefined> {
-    return this.bundles.get(`${id}/${hash}`);
+  async writeBuilt(id: string, hash: string, half: Half, bytes: Uint8Array): Promise<void> {
+    (half === 'client' ? this.bundles : this.daemons).set(`${id}/${hash}`, bytes);
+  }
+  async readBuilt(id: string, hash: string, half: Half): Promise<Uint8Array | undefined> {
+    return (half === 'client' ? this.bundles : this.daemons).get(`${id}/${hash}`);
   }
   async write(id: string, hash: string, set: FileSet): Promise<FencedPath> {
     this.copies.set(`${id}/${hash}`, new Map([...set].filter(([path]) => path !== 'plugin.yaml')));
@@ -169,7 +177,7 @@ export class MemoryCopies implements ApprovedCopies {
   }
   async prune(id: string, keep?: readonly string[]): Promise<void> {
     this.pruned.push(`${id}:${keep?.join(',') ?? '*'}`);
-    for (const map of [this.copies, this.bundles])
+    for (const map of [this.copies, this.bundles, this.daemons])
       for (const key of [...map.keys()])
         if (key.startsWith(`${id}/`) && keep?.some(hash => key === `${id}/${hash}`) !== true) map.delete(key);
   }
@@ -194,6 +202,10 @@ export class MemoryApprovals implements ApprovalRecord {
     const running = this.record[id]?.running;
     this.record[id] = { ...approved, ...(running === undefined ? {} : { running }) };
   }
+  async markBuilt(id: string, hash: string, built: BuiltHashes): Promise<void> {
+    const known = this.record[id];
+    if (known !== undefined && known.hash === hash) this.record[id] = { ...known, ...built };
+  }
   async markRunning(id: string, running: RunningPlugin): Promise<void> {
     const known = this.record[id];
     if (known !== undefined) this.record[id] = { ...known, running };
@@ -204,10 +216,18 @@ export class MemoryApprovals implements ApprovalRecord {
   }
 }
 
-export class FakeBundler implements ClientBundler {
+export class FakeBundler implements HalfBundler {
+  /** The directory of every CLIENT build, in order. */
   builds: string[] = [];
+  /** Every build, either half. */
+  built: { directory: string; half: Half }[] = [];
+  /** What the client half builds to. */
   result: Bundled = { ok: true, bytes: encode('export default 1;') };
-  async build(directory: FencedPath): Promise<Bundled> {
+  /** What the daemon half builds to. */
+  daemonResult: Bundled = { ok: true, bytes: encode('export default { routes: {} };') };
+  async build(directory: FencedPath, half: Half): Promise<Bundled> {
+    this.built.push({ directory, half });
+    if (half === 'daemon') return this.daemonResult;
     this.builds.push(directory);
     return this.result;
   }

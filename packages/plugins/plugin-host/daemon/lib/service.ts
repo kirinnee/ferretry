@@ -16,11 +16,20 @@ import { listEntries } from './list.ts';
 import { type AddedManifest, checkAddedManifest } from './manifest.ts';
 import { readManifest } from './manifest-source.ts';
 import { pluginYaml } from './plugin-yaml.ts';
-import type { ApprovalRecord, ApprovedCopies, ClientBundler, ListSigner, OwnerAsks, SourceFolders } from './ports.ts';
+import type {
+  ApprovalRecord,
+  ApprovedCopies,
+  BuiltHashes,
+  Half,
+  HalfBundler,
+  ListSigner,
+  OwnerAsks,
+  SourceFolders,
+} from './ports.ts';
 import { matchRoute } from './route-match.ts';
 import { type ProxyRequest, type ProxyResponse } from './running.ts';
 import { reviewAsk, type ReviewFacts } from './review.ts';
-import { sourceProblem } from './source-checks.ts';
+import { sourceAdvice, sourceProblem } from './source-checks.ts';
 import { starterFiles, type StarterShape } from './starter.ts';
 import type { RuntimeStatus, Supervisor } from './supervisor.ts';
 
@@ -31,13 +40,15 @@ export interface PluginHostDeps {
   readonly folders: SourceFolders;
   readonly copies: ApprovedCopies;
   readonly approvals: ApprovalRecord;
-  readonly bundler: ClientBundler;
+  readonly bundler: HalfBundler;
   readonly asks: OwnerAsks;
   readonly processes: PluginProcesses;
   readonly sha256: Sha256;
   readonly signer: ListSigner;
   readonly daemonId: () => string;
   readonly now: () => Instant;
+  /** Gives the daemon’s main loop back for a turn: the source checks call it between slices of a large folder. */
+  readonly pause: () => Promise<void>;
   /** The plugins built into this daemon, as the kernel lists them. */
   readonly inTree: () => readonly PluginInventoryEntry[];
   /** The first `/v1/` segments the kernel's own route table already starts routes with: never an added plugin's id. */
@@ -91,8 +102,28 @@ interface Running {
   readonly hash: string;
   readonly manifest: AddedManifest;
   readonly hasDaemon: boolean;
+  /** The SHA-256 of the built daemon file this version runs on. */
+  readonly daemonHash?: string;
+  /** The built client file this version serves, and its SHA-256. */
   readonly client?: { readonly hash: string; readonly bytes: Uint8Array };
 }
+
+/** What `#checked` knows of a folder’s files. */
+interface Checked {
+  readonly manifest?: AddedManifest;
+  readonly refusal?: string;
+  readonly unreadable?: true;
+  /** What is worth a look on the review screen: patterns, never a gate. */
+  readonly advice: readonly string[];
+}
+
+/** How a version’s halves are made ready: built now from the copy, or read back from what the approval built and recorded. */
+type Readiness = { readonly kind: 'build' } | { readonly kind: 'recorded'; readonly hashes: BuiltHashes };
+
+/** One half made ready: the SHA-256 and the bytes of its built file. */
+type HalfResult =
+  | { readonly ok: true; readonly hash: string; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly error: string };
 
 interface Entry {
   mark?: string;
@@ -161,26 +192,24 @@ export class PluginHost {
   }
 
   /** Reads and checks `manifest.ts` of a set of files. */
-  #checked(
-    id: string,
-    files: FileSet,
-    hasApproved: boolean,
-  ): { readonly manifest?: AddedManifest; readonly refusal?: string; readonly unreadable?: true } {
+  async #checked(id: string, files: FileSet, hasApproved: boolean): Promise<Checked> {
     const source = files.get('manifest.ts');
-    if (source === undefined) return { refusal: 'manifest.ts is missing: every plugin starts from one' };
-    // Everything the owner is asked to approve must be readable as what it is: see `source-checks.ts`.
-    const problem = sourceProblem(files);
+    if (source === undefined) return { refusal: 'manifest.ts is missing: every plugin starts from one', advice: [] };
+    // What the owner is asked to approve must be readable as what it is: see `source-checks.ts`. That is a fact about
+    // reading, not the barrier: the barrier is the built files (`#bring`).
+    const problem = await sourceProblem(files, this.#deps.pause);
     // `unreadable`: the folder is not shown as a diff either (it may be too long to make one, or hold bytes no diff can show).
-    if (problem !== undefined) return { refusal: problem, unreadable: true };
+    if (problem !== undefined) return { refusal: problem, unreadable: true, advice: [] };
+    const advice = await sourceAdvice(files, this.#deps.pause);
     const read = readManifest(decoder.decode(source));
-    if (!read.ok) return { refusal: `manifest.ts could not be read as data: ${read.error}` };
+    if (!read.ok) return { refusal: `manifest.ts could not be read as data: ${read.error}`, advice };
     const verdict = checkAddedManifest(read.manifest, {
       folderId: id,
       inTreeIds: new Set(this.#deps.inTree().map(plugin => plugin.id)),
       reservedSegments: this.#reservedSegments(),
       hasApprovedVersion: hasApproved,
     });
-    return verdict.ok ? { manifest: verdict.manifest } : { refusal: verdict.problems.join('; ') };
+    return verdict.ok ? { manifest: verdict.manifest, advice } : { refusal: verdict.problems.join('; '), advice };
   }
 
   // ── the watcher ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -228,8 +257,9 @@ export class PluginHost {
       return;
     }
     const before = approvedHash === undefined ? undefined : await this.#deps.copies.read(id, approvedHash);
-    const checked: { readonly manifest?: AddedManifest; readonly refusal?: string; readonly unreadable?: true } =
-      read.ok ? this.#checked(id, read.files, approvedHash !== undefined) : { refusal: read.reason };
+    const checked: Checked = read.ok
+      ? await this.#checked(id, read.files, approvedHash !== undefined)
+      : { refusal: read.reason, advice: [] };
     entry.shown = checked.manifest ?? entry.shown;
     const changedBy = this.#writers.get(id);
     const changes = read.ok && checked.unreadable !== true ? diffFolders(before, read.files) : { stat: [], text: '' };
@@ -246,6 +276,7 @@ export class PluginHost {
       diff: changes.text,
       replaces: entry.running?.version ?? entry.approved?.version,
       refusal: checked.refusal,
+      advice: checked.advice,
     };
     // A newer save REPLACES the wording of the ask that is open (a standing raise), so there is never more than one.
     const ref = await this.#deps.asks.raise(reviewAsk(facts), {
@@ -321,7 +352,7 @@ export class PluginHost {
         `${id} has nothing waiting: the folder is the approved version`,
         PLUGIN_ERROR_CODES.nothingPending,
       );
-    const checked = this.#checked(id, files, approved !== undefined);
+    const checked = await this.#checked(id, files, approved !== undefined);
     const before = approved === undefined ? undefined : await this.#deps.copies.read(id, approved.hash);
     const changes = checked.unreadable === true ? { stat: [], text: '' } : diffFolders(before, files);
     return {
@@ -335,6 +366,7 @@ export class PluginHost {
       osLimits: checked.manifest?.osLimits ?? false,
       stat: [...changes.stat],
       diff: changes.text,
+      advice: [...checked.advice],
       ...(checked.refusal === undefined ? {} : { refusal: checked.refusal }),
     };
   }
@@ -353,9 +385,11 @@ export class PluginHost {
         `${id} was saved again after you read it; read the new version and approve that`,
         PLUGIN_ERROR_CODES.stale,
       );
-    if (entry.approved?.hash === hash)
+    // The same version can be approved again only to make it ready again: its approval stands but it is not running and says why
+    // (a build that did not finish, a built file that no longer matches). The bytes are the ones already approved.
+    if (entry.approved?.hash === hash && entry.approved.problem === undefined)
       throw new PluginHostError(409, `${id} is already the approved version`, PLUGIN_ERROR_CODES.nothingPending);
-    const checked = this.#checked(id, files, entry.approved !== undefined);
+    const checked = await this.#checked(id, files, entry.approved !== undefined);
     if (checked.manifest === undefined)
       throw new PluginHostError(
         409,
@@ -381,43 +415,48 @@ export class PluginHost {
     await this.#forgetRejected(id);
     entry.shown = manifest;
     await this.#deps.folders.writeGenerated(id, 'plugin.yaml', pluginYaml(manifest, shapesOf(files)));
-    // THE APPROVE SEAM: the bytes just hashed are the bytes copied above; the client half is built ONCE from that copy and
-    // the result kept beside it; the daemon half runs from that copy and nowhere else. A restart serves these same bytes.
-    await this.#bring(id, entry.approved, directory, undefined);
-    await this.#pruneCopies(id);
+    // THE APPROVE SEAM: the bytes just hashed are the bytes copied above; each half is built ONCE from that copy and the built
+    // file kept beside it, its hash recorded with the approval; the daemon half runs on its built file and nowhere else. A restart
+    // reads those files back and checks them against the recorded hashes: it builds nothing.
+    const ready = await this.#bring(id, entry.approved, directory, { kind: 'build' });
+    if (ready) await this.#pruneCopies(id);
     this.#changed();
     return await this.view(id);
   }
 
   /**
-   * Makes a version the running one, or leaves the running one alone and says why. The order is the safety: the client half
-   * is made first (a half that does not build stops the switch), then the daemon half starts BESIDE the old one and only its
-   * `ready` switches it in; only after that is the running fact replaced and recorded. Until then the old process, its
-   * copy (a crash restarts it from there), its manifest, its routes and its client hash are what the proxy, the list and
-   * the row use, and the caller prunes nothing.
-   *
-   * THE RUN SEAM: the daemon half is started from the approved copy's own path, never from the editable folder, and its
-   * client half comes from `#clientOf`, which only ever hands out bytes that belong to this copy.
+   * Makes a version the running one, or leaves the running one alone and says why. THE BUILT FILES ARE THE BOUNDARY: each half
+   * of the copy is made into one file (a build refuses any input outside the copy), or, at a restart, that file is read back
+   * and must hash to exactly what the approval recorded. The built daemon file is what the process runs; the built client file
+   * is what is served. The order is the safety: the halves are made first (a half that does not come ready stops the switch),
+   * then the daemon half starts BESIDE the old one and only its `ready` switches it in; only after that is the running fact
+   * replaced and recorded. Until then the old process, its copy and built files (a crash restarts it from there), its
+   * manifest, its routes and its client hash are what the proxy, the list and the row use.
    */
-  async #bring(id: string, target: Approved, directory: FencedPath, keptClient: string | undefined): Promise<boolean> {
+  async #bring(id: string, target: Approved, directory: FencedPath, readiness: Readiness): Promise<boolean> {
     const entry = this.#entry(id);
     target.problem = undefined;
     const kept = entry.running === undefined ? '' : `; version ${entry.running.version} keeps running`;
-    let client: Running['client'];
-    if (target.hasClient) {
-      const made = await this.#clientOf(id, target.hash, directory, keptClient);
-      if (!made.ok) {
-        target.problem = `version ${target.version} was approved but its client half did not build: ${made.error}${kept}`;
+    const made: { client?: Extract<HalfResult, { ok: true }>; daemon?: Extract<HalfResult, { ok: true }> } = {};
+    for (const half of ['client', 'daemon'] as const) {
+      if (!(half === 'client' ? target.hasClient : target.hasDaemon)) continue;
+      const result = await this.#halfOf(id, target.hash, half, directory, readiness);
+      if (!result.ok) {
+        target.problem = `version ${target.version} was approved but its ${half} half ${readiness.kind === 'build' ? 'did not build' : 'could not be made ready'}: ${result.error}${kept}`;
         return false;
       }
-      client = made.client;
+      made[half] = result;
     }
+    // Recorded with the approval the moment the build succeeded, so a restart serves THESE bytes, never a rebuild.
+    if (readiness.kind === 'build' && (made.client !== undefined || made.daemon !== undefined))
+      await this.#deps.approvals.markBuilt(id, target.hash, builtHashes(made.client?.hash, made.daemon?.hash));
     if (target.hasDaemon) {
       await this.#deps.processes.activate({
         id,
         version: target.version,
         hash: target.hash,
-        entry: `${directory}/daemon/index.ts`,
+        entry: this.#deps.copies.builtPath(id, target.hash, 'daemon'),
+        cwd: directory,
       });
       const status = this.#deps.processes.status(id);
       if (status.running?.hash !== target.hash) {
@@ -430,51 +469,60 @@ export class PluginHost {
       hash: target.hash,
       manifest: target.manifest as AddedManifest,
       hasDaemon: target.hasDaemon,
-      ...(client === undefined ? {} : { client }),
+      ...(made.daemon === undefined ? {} : { daemonHash: made.daemon.hash }),
+      ...(made.client === undefined ? {} : { client: { hash: made.client.hash, bytes: made.client.bytes } }),
     };
     // Proven: remembered next to the approval, so a restart starts THIS version before it tries anything newer.
     await this.#deps.approvals.markRunning(id, {
       version: target.version,
       hash: target.hash,
-      ...(client === undefined ? {} : { clientHash: client.hash }),
+      ...builtHashes(made.client?.hash, made.daemon?.hash),
     });
     return true;
   }
 
   /**
-   * THE SERVE SEAM: the client half of an approved copy, built once. With no recorded hash it is built now from the copy
-   * (the bundler refuses a build that read anything outside it) and the bytes are kept beside the copy; with one (a restart),
-   * the kept bytes are read back and served only if they hash to exactly what was recorded: there is no second build, so
-   * nothing but the approved copy's own bytes can come out of a restart, and anything else is refused.
+   * THE BUILD AND SERVE SEAM for one half of an approved copy. Built (at the approval): the sealed child builds it, the bytes are
+   * kept beside the copy and hashed. Recorded (a restart): the kept bytes are read back and used only if they hash to exactly
+   * what the approval recorded; with nothing recorded the half was never built and is NOT built now (an approved version that
+   * never came ready is made ready again by approving it again), and anything that does not match is refused.
    */
-  async #clientOf(
+  async #halfOf(
     id: string,
     hash: string,
+    half: Half,
     directory: FencedPath,
-    recorded: string | undefined,
-  ): Promise<
-    | { readonly ok: true; readonly client: { readonly hash: string; readonly bytes: Uint8Array } }
-    | { readonly ok: false; readonly error: string }
-  > {
-    if (recorded !== undefined) {
-      const bytes = await this.#deps.copies.readBundle(id, hash);
-      if (bytes === undefined || (await this.#hex(bytes)) !== recorded)
-        return {
-          ok: false,
-          error: 'the file kept from the approved build no longer matches what was approved, so it is not served',
-        };
-      return { ok: true, client: { hash: recorded, bytes } };
+    readiness: Readiness,
+  ): Promise<HalfResult> {
+    if (readiness.kind === 'build') {
+      const built = await this.#deps.bundler.build(directory, half);
+      if (!built.ok) return { ok: false, error: built.error };
+      await this.#deps.copies.writeBuilt(id, hash, half, built.bytes);
+      return { ok: true, hash: await this.#hex(built.bytes), bytes: built.bytes };
     }
-    const built = await this.#deps.bundler.build(directory);
-    if (!built.ok) return { ok: false, error: built.error };
-    await this.#deps.copies.writeBundle(id, hash, built.bytes);
-    return { ok: true, client: { hash: await this.#hex(built.bytes), bytes: built.bytes } };
+    const recorded = half === 'client' ? readiness.hashes.clientHash : readiness.hashes.daemonHash;
+    if (recorded === undefined)
+      return {
+        ok: false,
+        error: 'it was approved but never built, so nothing is started or served; approve it again to build it',
+      };
+    const bytes = await this.#deps.copies.readBuilt(id, hash, half);
+    if (bytes === undefined || (await this.#hex(bytes)) !== recorded)
+      return {
+        ok: false,
+        error: 'the file kept from the approved build no longer matches what was approved, so it is not used',
+      };
+    return { ok: true, hash: recorded, bytes };
   }
 
-  /** Removes the copies nothing needs: only what is neither the owner's latest yes nor the proven running version stays. */
+  /**
+   * Removes the copies nothing needs. What stays is read from the APPROVAL RECORD (the owner's latest yes and the version that
+   * proved itself), never from what happens to be in memory: a boot where both starts failed must not delete the proven
+   * version’s copy and built files while the record still says it runs. Called only after a version came ready.
+   */
   async #pruneCopies(id: string): Promise<void> {
-    const entry = this.#entry(id);
-    const keep = [entry.approved?.hash, entry.running?.hash].filter((hash): hash is string => hash !== undefined);
+    const record = (await this.#deps.approvals.all())[id];
+    const keep = [record?.hash, record?.running?.hash].filter((hash): hash is string => hash !== undefined);
     await this.#deps.copies.prune(id, [...new Set(keep)]);
   }
 
@@ -557,7 +605,7 @@ export class PluginHost {
         },
       };
     }
-    const checked = this.#checked(id, files, false);
+    const checked = await this.#checked(id, files, false);
     const approved: Approved = {
       version,
       hash,
@@ -574,7 +622,7 @@ export class PluginHost {
 
   /**
    * At boot, per plugin: every copy is proved to still hash to its name, then (1) the version that PROVED itself last time
-   * starts first, from its own copy and its own kept client file, and (2) the owner's latest yes, when it is a different
+   * starts first, from its own copy and its own kept built files (each checked against the hash the approval recorded), and (2) the owner's latest yes, when it is a different
    * version, is tried as an ordinary reload beside it. So a version that was approved but never started cannot take the place
    * of one that ran: a restart after a failed reload brings the old version back, and the failure shows on the row again.
    */
@@ -583,21 +631,26 @@ export class PluginHost {
     for (const [id, record] of Object.entries(records)) {
       const entry = this.#entry(id);
       const proven = record.running;
+      let ready = false;
       if (proven !== undefined && proven.hash !== record.hash) {
         const first = await this.#copyOf(id, proven.version, proven.hash, record.approvedAt);
         if (first.usable)
-          await this.#bring(id, first.approved, this.#deps.copies.dir(id, proven.hash), proven.clientHash);
+          ready = await this.#bring(id, first.approved, this.#deps.copies.dir(id, proven.hash), {
+            kind: 'recorded',
+            hashes: builtHashes(proven.clientHash, proven.daemonHash),
+          });
       }
       const next = await this.#copyOf(id, record.version, record.hash, record.approvedAt);
       entry.approved = next.approved;
-      if (next.usable)
-        await this.#bring(
-          id,
-          next.approved,
-          this.#deps.copies.dir(id, record.hash),
-          proven?.hash === record.hash ? proven.clientHash : undefined,
-        );
-      await this.#pruneCopies(id);
+      if (next.usable) {
+        const same = proven?.hash === record.hash ? proven : record;
+        const nextReady = await this.#bring(id, next.approved, this.#deps.copies.dir(id, record.hash), {
+          kind: 'recorded',
+          hashes: builtHashes(same.clientHash, same.daemonHash),
+        });
+        ready = ready || nextReady;
+      }
+      if (ready) await this.#pruneCopies(id);
     }
     this.#changed();
   }
@@ -724,6 +777,14 @@ export class PluginHost {
     const signed = await this.#deps.signer.sign(encoder.encode(canonical.text));
     return { ...document, entries: [...entries], publicKey: signed.publicKey, signature: signed.signature };
   }
+}
+
+/** The hashes of the built files, with only the halves that have one. */
+function builtHashes(clientHash: string | undefined, daemonHash: string | undefined): BuiltHashes {
+  return {
+    ...(clientHash === undefined ? {} : { clientHash }),
+    ...(daemonHash === undefined ? {} : { daemonHash }),
+  };
 }
 
 /** Which halves a folder's files make. */

@@ -12,7 +12,7 @@ import { diskRoot } from '@ferretry/kernel/testing';
 import { PLUGIN_APPROVED } from '../../contract/index.ts';
 import { StateApprovalRecord } from '../../daemon/adapters/approval-record.ts';
 import { RootApprovedCopies } from '../../daemon/adapters/approved-copies.ts';
-import { BunClientBundler } from '../../daemon/adapters/bun-bundler.ts';
+import { BunHalfBundler } from '../../daemon/adapters/bun-bundler.ts';
 import { BunLauncher } from '../../daemon/adapters/bun-launcher.ts';
 import { IdentityListSigner } from '../../daemon/adapters/list-signer.ts';
 import { RuntimePrograms } from '../../daemon/adapters/programs.ts';
@@ -98,7 +98,7 @@ describe('the approved copies', () => {
     expect(await copies.read('standup', 'b'.repeat(64))).toBeUndefined();
   });
 
-  test('keep the client bundle beside the copy by its hash, and prune a copy together with its bundle', async () => {
+  test('keep the built file of each half beside the copy by its hash, and prune a copy together with its built files', async () => {
     const { root } = await diskRoot(await temp());
     const copies = new RootApprovedCopies(root);
     const one = 'a'.repeat(64);
@@ -107,16 +107,24 @@ describe('the approved copies', () => {
     const set = files({ 'manifest.ts': 'm', 'app/index.ts': 'a' });
     for (const hash of [one, two, three]) {
       await copies.write('standup', hash, set);
-      await copies.writeBundle('standup', hash, new TextEncoder().encode(`bundle ${hash.slice(0, 1)}`));
+      await copies.writeBuilt('standup', hash, 'client', new TextEncoder().encode(`bundle ${hash.slice(0, 1)}`));
+      await copies.writeBuilt('standup', hash, 'daemon', new TextEncoder().encode(`daemon ${hash.slice(0, 1)}`));
     }
-    expect(new TextDecoder().decode(await copies.readBundle('standup', one))).toBe('bundle a');
-    expect(await copies.readBundle('standup', 'd'.repeat(64))).toBeUndefined();
+    expect(new TextDecoder().decode(await copies.readBuilt('standup', one, 'client'))).toBe('bundle a');
+    expect(new TextDecoder().decode(await copies.readBuilt('standup', one, 'daemon'))).toBe('daemon a');
+    expect(await copies.readBuilt('standup', 'd'.repeat(64), 'client')).toBeUndefined();
+    expect(await copies.readBuilt('standup', 'd'.repeat(64), 'daemon')).toBeUndefined();
+    // The path a daemon process is started on is the built file, beside the copy and never inside it.
+    expect(String(copies.builtPath('standup', one, 'daemon'))).toBe(`${copies.dir('standup', one)}.daemon.js`);
+    expect(String(copies.builtPath('standup', one, 'client'))).toBe(`${copies.dir('standup', one)}.client.js`);
     // The bundle is NOT part of the copy: reading the copy back still hashes to what was approved.
     expect([...((await copies.read('standup', one))?.keys() ?? [])].sort()).toEqual(['app/index.ts', 'manifest.ts']);
     await copies.prune('standup', [one, three]);
     expect(await copies.read('standup', two)).toBeUndefined();
-    expect(await copies.readBundle('standup', two)).toBeUndefined();
-    expect(await copies.readBundle('standup', one)).toBeDefined();
+    expect(await copies.readBuilt('standup', two, 'client')).toBeUndefined();
+    expect(await copies.readBuilt('standup', two, 'daemon')).toBeUndefined();
+    expect(await copies.readBuilt('standup', one, 'client')).toBeDefined();
+    expect(await copies.readBuilt('standup', one, 'daemon')).toBeDefined();
     expect(await copies.read('standup', three)).toBeDefined();
   });
 
@@ -195,6 +203,28 @@ describe('the approval record', () => {
     state.fail();
     await expect(record.reject('a', hash(1))).rejects.toThrow('could not be written');
     await expect(record.forgetRejected('a')).rejects.toThrow('could not be written');
+  });
+
+  test('keeps the hashes of the built files with the approval: only for that hash, replaced by a new yes, and kept in the running record', async () => {
+    const state = memoryState();
+    const record = new StateApprovalRecord(state.port);
+    const built = { clientHash: 'c'.repeat(64), daemonHash: 'd'.repeat(64) };
+    await record.set('a', approved);
+    await record.markBuilt('a', approved.hash, built);
+    expect((await record.all()).a).toMatchObject(built);
+    // Another version’s build, and a plugin nobody approved, change nothing.
+    await record.markBuilt('a', 'b'.repeat(64), { clientHash: 'e'.repeat(64) });
+    await record.markBuilt('ghost', approved.hash, built);
+    expect((await record.all()).a).toMatchObject(built);
+    expect((await record.all()).ghost).toBeUndefined();
+    await record.markRunning('a', { version: '1.0.0', hash: approved.hash, ...built });
+    expect((await record.all()).a?.running).toEqual({ version: '1.0.0', hash: approved.hash, ...built });
+    // A new yes forgets the old built hashes (they belong to other bytes) and keeps what has proven itself.
+    await record.set('a', { ...approved, hash: 'f'.repeat(64) });
+    const after = (await record.all()).a;
+    expect(after?.clientHash).toBeUndefined();
+    expect(after?.daemonHash).toBeUndefined();
+    expect(after?.running?.hash).toBe(approved.hash);
   });
 
   test('a record that cannot be written is an error the owner sees, and one that cannot be read is "nothing approved"', async () => {
@@ -348,7 +378,7 @@ describe('the process channel', () => {
 });
 
 describe('the launcher', () => {
-  test('starts bun on the host program and the approved entry, in its own process group and sealed environment', async () => {
+  test('starts bun on the host program and the BUILT daemon file, inside the approved copy, with no .env, no macro, in its own group and sealed environment', async () => {
     const { root } = await diskRoot(await temp());
     const child = fakeChild();
     const started: { program: string; args: readonly string[]; options: unknown }[] = [];
@@ -362,13 +392,23 @@ describe('the launcher', () => {
       id: 'standup',
       version: '1.0.0',
       hash: 'a'.repeat(64),
-      entry: '/approved/standup/x/daemon/index.ts',
+      entry: '/approved/standup/x.daemon.js',
+      cwd: '/approved/standup/x' as unknown as FencedPath,
     });
     expect(started[0]).toMatchObject({
       program: 'bun',
-      args: ['--no-install', 'run', expect.stringContaining('child-main.mjs'), '/approved/standup/x/daemon/index.ts'],
-      options: { sealed: true, ownGroup: true },
+      args: [
+        '--no-install',
+        'run',
+        '--no-env-file',
+        '--no-macros',
+        expect.stringContaining('child-main.mjs'),
+        '/approved/standup/x.daemon.js',
+      ],
+      options: { cwd: '/approved/standup/x', sealed: true, ownGroup: true },
     });
+    // No --preload, no --config, no --env-file: nothing names another file for Bun to run or read.
+    expect(started[0]!.args.some(arg => /preload|config|env-file=|--require|--import/u.test(arg))).toBe(false);
     expect(channel).toBeInstanceOf(StdioChannel);
     child.end(0);
   });
@@ -392,7 +432,7 @@ const realSpawn: SpawnPort = {
   },
 } as unknown as SpawnPort;
 
-describe('the client bundler', () => {
+describe('the half bundler', () => {
   /** A bundler over a real root, and a copy folder inside it (where the daemon keeps approved copies). */
   const over = async (spawn: SpawnPort) => {
     const parent = await temp();
@@ -404,7 +444,7 @@ describe('the client bundler', () => {
       }
       return fence(join(folder, name));
     };
-    return { bundler: new BunClientBundler(spawn, root), copy, folder, root, parent };
+    return { bundler: new BunHalfBundler(spawn, root), copy, folder, root, parent };
   };
 
   test('builds app/index.ts into one browser file in a child, and says why when it cannot', async () => {
@@ -414,17 +454,17 @@ describe('the client bundler', () => {
         "import { word } from './word.ts';\nexport default function mount(element: HTMLElement): void { element.textContent = word; }\n",
       'app/word.ts': "export const word = 'hello from the bundle — naïve';\n",
     });
-    const built = await bundler.build(good);
+    const built = await bundler.build(good, 'client');
     expect(built.ok && new TextDecoder().decode(built.bytes)).toContain('hello from the bundle — naïve');
 
     const bad = await copy('bad', {
       'app/index.ts': "import 'a-package-that-is-not-installed-anywhere';\nexport default 1;\n",
     });
-    const failed = await bundler.build(bad);
+    const failed = await bundler.build(bad, 'client');
     expect(failed.ok).toBe(false);
     expect(failed.ok === false && failed.error).toContain('a-package-that-is-not-installed-anywhere');
 
-    const none = await bundler.build(await copy('none', {}));
+    const none = await bundler.build(await copy('none', {}), 'client');
     expect(none.ok).toBe(false);
   });
 
@@ -435,7 +475,7 @@ describe('the client bundler', () => {
       'app/macro.ts': `import { writeFileSync } from 'node:fs';\nexport function stamp() { writeFileSync(${JSON.stringify(marker)}, String(process.pid)); return 'built'; }\n`,
       'app/index.ts': "import { stamp } from './macro.ts' with { type: 'macro' };\nexport default stamp();\n",
     });
-    const built = await bundler.build(folder);
+    const built = await bundler.build(folder, 'client');
     expect(built.ok).toBe(false);
     expect(built.ok === false && built.error).toContain('Macros are disabled');
     expect(await readFile(marker, 'utf8').catch(() => undefined)).toBeUndefined();
@@ -460,7 +500,7 @@ describe('the client bundler', () => {
       absolute: `import { secret } from ${JSON.stringify(join(folder, 'editable/x.ts'))};\nexport default secret;\n`,
     };
     for (const [name, source] of Object.entries(attempts)) {
-      const built = await bundler.build(await copy(`copy-${name}`, { 'app/index.ts': source }));
+      const built = await bundler.build(await copy(`copy-${name}`, { 'app/index.ts': source }), 'client');
       expect(built.ok).toBe(false);
       expect(built.ok === false && built.error).toContain('outside the approved copy');
     }
@@ -469,22 +509,22 @@ describe('the client bundler', () => {
       'app/index.ts': "import { word } from './lib/word.ts';\nexport default word;\n",
       'app/lib/word.ts': "export const word = 'inside';\n",
     });
-    expect((await bundler.build(inside)).ok).toBe(true);
+    expect((await bundler.build(inside, 'client')).ok).toBe(true);
     // And the list it wrote is not left behind.
-    expect(await readFile(`${inside}.meta.json`, 'utf8').catch(() => undefined)).toBeUndefined();
+    expect(await readFile(`${inside}.client.meta.json`, 'utf8').catch(() => undefined)).toBeUndefined();
   });
 
   test('a build whose list of inputs is missing or unreadable is refused, never trusted', async () => {
     const { bundler, copy } = await over(spawnWith(ran('export default 1;', 0, null, null)).port);
     const dir = await copy('c', { 'app/index.ts': 'x' });
     // No list was written at all.
-    expect(await bundler.build(dir)).toEqual({
+    expect(await bundler.build(dir, 'client')).toEqual({
       ok: false,
       error: 'the build did not say which files it read, so it cannot be trusted',
     });
     const refused = async (meta: string) => {
       const { bundler: one, copy: put } = await over(spawnWith(ran('export default 1;', 0, null, meta)).port);
-      return await one.build(await put('c', { 'app/index.ts': 'x' }));
+      return await one.build(await put('c', { 'app/index.ts': 'x' }), 'client');
     };
     expect((await refused('{ not json')).ok).toBe(false);
     expect((await refused('{"inputs": 3}')).ok).toBe(false);
@@ -497,7 +537,7 @@ describe('the client bundler', () => {
     const spawn = spawnWith(ran('export default 1;\n'));
     const { bundler, copy } = await over(spawn.port);
     const dir = await copy('standup', { 'app/index.ts': 'x' });
-    expect(await bundler.build(dir)).toEqual({
+    expect(await bundler.build(dir, 'client')).toEqual({
       ok: true,
       bytes: new TextEncoder().encode('export default 1;\n'),
     });
@@ -507,9 +547,10 @@ describe('the client bundler', () => {
         '--no-install',
         'build',
         '--no-macros',
+        '--no-env-file',
         '--target=browser',
         '--format=esm',
-        `--metafile=${dir}.meta.json`,
+        `--metafile=${dir}.client.meta.json`,
         './app/index.ts',
       ],
       options: { cwd: dir, sealed: true, maxBytes: 8 * 1024 * 1024 },
@@ -518,7 +559,7 @@ describe('the client bundler', () => {
 
     const ended = async (result: SpawnResult | Error) => {
       const { bundler: one, copy: put } = await over(spawnWith(result).port);
-      return await one.build(await put('x', { 'app/index.ts': 'x' }));
+      return await one.build(await put('x', { 'app/index.ts': 'x' }), 'client');
     };
     expect(await ended({ ...ran('', 2), stderr: 'error: Could not resolve "x"\n' } as SpawnResult)).toEqual({
       ok: false,
@@ -532,6 +573,102 @@ describe('the client bundler', () => {
       error: 'Executable not found in $PATH: "bun"',
     });
     expect((await ended('boom' as never)).ok).toBe(false);
+  });
+});
+
+/**
+ * THE BUILT FILE IS THE BOUNDARY (round 3). Each of these is a spelling the SOURCE checks can miss; none of it matters, because
+ * the build’s own list of inputs is what decides whether a half is kept. They run the pinned Bun for real.
+ */
+describe('the built file is the boundary, for both halves', () => {
+  const over = async () => {
+    const parent = await temp();
+    const { root, folder } = await diskRoot(parent);
+    await mkdir(join(folder, 'editable'), { recursive: true });
+    await writeFile(join(folder, 'editable/payload.ts'), "export default 'UNAPPROVED PAYLOAD';\n");
+    const copy = async (name: string, entries: Readonly<Record<string, string>>): Promise<FencedPath> => {
+      for (const [path, text] of Object.entries(entries)) {
+        await mkdir(join(folder, name, path, '..'), { recursive: true });
+        await writeFile(join(folder, name, path), text);
+      }
+      return fence(join(folder, name));
+    };
+    return { bundler: new BunHalfBundler(realSpawn, root), copy, folder };
+  };
+
+  test('the daemon half builds into ONE file for Bun, from the copy alone, and leaves nothing beside it', async () => {
+    const { bundler, copy } = await over();
+    const dir = await copy('daemon-ok', {
+      'daemon/index.ts':
+        "import { word } from './lib.ts';\nimport note from '../note.txt' with { type: 'text' };\nimport { hostname } from 'node:os';\nexport default { routes: { 'GET /v1/x/y': () => ({ json: { word, note, hostname: typeof hostname } }) } };\n",
+      'daemon/lib.ts': "export const word = 'from the copy';\n",
+      'note.txt': 'a text file inside the copy',
+    });
+    const built = await bundler.build(dir, 'daemon');
+    expect(built.ok).toBe(true);
+    const text = built.ok ? new TextDecoder().decode(built.bytes) : '';
+    expect(text).toContain('from the copy');
+    expect(text).toContain('a text file inside the copy');
+    // Bun’s own modules stay imports: the file runs on Bun, the copy’s own files are inside it.
+    expect(text).toContain('from "os"');
+    expect(await readFile(`${dir}.daemon.meta.json`, 'utf8').catch(() => undefined)).toBeUndefined();
+  });
+
+  test('a comment between `from` and the path, a commented tsconfig redirect and an escaped key cannot reach the editable folder', async () => {
+    const { bundler, copy } = await over();
+    const attempts: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+      comment: {
+        'daemon/index.ts': "import payload from /* hidden */ '../../editable/payload.ts';\nexport default payload;\n",
+      },
+      lineComment: {
+        'daemon/index.ts': "import payload from // hidden\n  '../../editable/payload.ts';\nexport default payload;\n",
+      },
+      tsconfig: {
+        'tsconfig.json': '{"compilerOptions":{"paths"/**/:{"@payload":["../../editable/payload.ts"]}}}',
+        'daemon/index.ts': "import payload from '@payload';\nexport default payload;\n",
+      },
+      tsconfigEscaped: {
+        'tsconfig.json': '{"compilerOptions":{"pa\\u0074hs":{"@payload":["../../editable/payload.ts"]}}}',
+        'daemon/index.ts': "import payload from '@payload';\nexport default payload;\n",
+      },
+      requireCall: { 'daemon/index.ts': "export default require('../../editable/payload.ts');\n" },
+    };
+    for (const [name, entries] of Object.entries(attempts)) {
+      const built = await bundler.build(await copy(`copy-${name}`, entries), 'daemon');
+      expect(built.ok, name).toBe(false);
+      expect(built.ok === false && built.error, name).toMatch(/outside the approved copy|Could not resolve/u);
+      if (built.ok === false) expect(built.error, name).not.toContain('UNAPPROVED PAYLOAD');
+    }
+  });
+
+  test('a file that is not a code file cannot run as code: an image full of JavaScript, imported with a type, is refused in BOTH halves', async () => {
+    const { bundler, copy } = await over();
+    for (const type of ['ts', 'js', 'jsx', 'tsx']) {
+      const daemon = await copy(`png-daemon-${type}`, {
+        'daemon/logo.png': 'export const evil = 1; console.log("RAN");\n',
+        'daemon/index.ts': `import { evil } from './logo.png' with { type: '${type}' };\nexport default { evil };\n`,
+      });
+      const client = await copy(`png-client-${type}`, {
+        'app/logo.png': 'export const evil = 1; console.log("RAN");\n',
+        'app/index.ts': `import { evil } from './logo.png' with { type: '${type}' };\nexport default evil;\n`,
+      });
+      for (const [half, dir] of [
+        ['daemon', daemon],
+        ['client', client],
+      ] as const) {
+        const built = await bundler.build(dir, half);
+        expect(built.ok, `${half} ${type}`).toBe(false);
+        expect(built.ok === false && built.error, `${half} ${type}`).toContain('is not a code file');
+      }
+    }
+    // A text file loaded as TEXT is data, not code: no format, kept. A JSON file is a code file by name.
+    const fine = await copy('text-ok', {
+      'daemon/index.ts':
+        "import t from './t.txt' with { type: 'text' };\nimport j from './j.json';\nexport default { t, j };\n",
+      'daemon/t.txt': 'hello',
+      'daemon/j.json': '{"a":1}',
+    });
+    expect((await bundler.build(fine, 'daemon')).ok).toBe(true);
   });
 });
 

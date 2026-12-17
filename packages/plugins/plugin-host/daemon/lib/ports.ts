@@ -33,11 +33,13 @@ export interface ApprovedCopies {
   read(id: string, hash: string): Promise<FileSet | undefined>;
   /** The absolute path of a copy's folder. */
   dir(id: string, hash: string): FencedPath;
-  /** Keeps the client bundle built from a copy, beside it and named by the copy's hash: the bytes that are served, byte for byte. */
-  writeBundle(id: string, hash: string, bytes: Uint8Array): Promise<void>;
-  /** The kept bundle of a copy, or `undefined` when there is none. */
-  readBundle(id: string, hash: string): Promise<Uint8Array | undefined>;
-  /** Removes every copy (and its bundle) of a plugin except those named in `keep`, or all of them. */
+  /** Keeps the BUILT file of one half of a copy, beside it and named by the copy's hash: the bytes that run or are served, byte for byte. */
+  writeBuilt(id: string, hash: string, half: Half, bytes: Uint8Array): Promise<void>;
+  /** The kept built file of a half, or `undefined` when there is none. */
+  readBuilt(id: string, hash: string, half: Half): Promise<Uint8Array | undefined>;
+  /** The absolute path of a half's built file: for the daemon half, the one file a process is started on. */
+  builtPath(id: string, hash: string, half: Half): FencedPath;
+  /** Removes every copy (and its built files) of a plugin except those named in `keep`, or all of them. */
   prune(id: string, keep?: readonly string[]): Promise<void>;
 }
 
@@ -45,6 +47,8 @@ export interface ApprovalRecord {
   all(): Promise<Readonly<Record<string, ApprovedPlugin>>>;
   /** Records the owner's yes. The version recorded as running is left as it was: a yes does not prove anything. */
   set(id: string, approved: Omit<ApprovedPlugin, 'running'>): Promise<void>;
+  /** Records the hashes of the built files of the approved version `hash` (a no-op when the record names another version). */
+  markBuilt(id: string, hash: string, built: BuiltHashes): Promise<void>;
   /** Records the version that has proven itself, next to the approval. */
   markRunning(id: string, running: RunningPlugin): Promise<void>;
   /** Forgets the approval AND every rejected hash of this plugin. */
@@ -59,9 +63,22 @@ export type Bundled =
   | { readonly ok: true; readonly bytes: Uint8Array }
   | { readonly ok: false; readonly error: string };
 
-/** Builds a plugin's client half into one browser JS file from an APPROVED copy's folder, by a sealed Bun run outside the daemon. */
-export interface ClientBundler {
-  build(directory: FencedPath): Promise<Bundled>;
+/** A plugin's two halves: the daemon half runs in its own process, the client half is served to the app. */
+export type Half = 'daemon' | 'client';
+
+/** The SHA-256 of each half's built file, as the approval record keeps them. */
+export interface BuiltHashes {
+  readonly clientHash?: string;
+  readonly daemonHash?: string;
+}
+
+/**
+ * Builds one half of an APPROVED copy into ONE JavaScript file, by a sealed Bun run outside the daemon. The file it answers is
+ * THE security boundary of the plugin host: it is what is hashed, recorded, run and served. A build whose own list of inputs
+ * names a file outside the copy, or code from a file that is not a code file, is refused (`lib/build-check.ts`).
+ */
+export interface HalfBundler {
+  build(directory: FencedPath, half: Half): Promise<Bundled>;
 }
 
 /** The machine agenda, as this plugin uses it: one standing ask per plugin. */

@@ -127,6 +127,8 @@ export const PluginReviewSchema = z.strictObject({
     .max(500),
   /** The full diff against the approved version; for a first version, every file in full. */
   diff: z.string().max(2_000_000),
+  /** What is worth a look (patterns, never a gate: the built files are the boundary); at most 20 sentences. */
+  advice: z.array(z.string().min(1).max(500)).max(20).default([]),
   refusal: z.string().min(1).max(1000).optional(),
 });
 export type PluginReview = z.infer<typeof PluginReviewSchema>;
