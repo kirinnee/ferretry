@@ -74,10 +74,20 @@ export class StopNote {
     if (this.waits) this.sent();
   }
 
-  /** Words went out after the stop: a note sent again later must not tell the ferret they said nothing else. */
-  sent(): void {
+  /**
+   * Words went out after the stop: a note sent again later must not tell the ferret they said nothing else. A send of a turn BEFORE
+   * the stop (a held half sentence, a claimed older turn) does not settle it: the stop is still owed, and its note went in that
+   * message without the instruction to wait. Returns the turn whose stop is still owed.
+   */
+  sent(turn?: number): number | undefined {
+    const owed = this.turn ?? this.taken;
+    if (turn !== undefined && owed !== undefined && turn < owed) {
+      this.waits = false;
+      return owed;
+    }
     this.waits = false;
     this.turn = undefined;
     this.taken = undefined;
+    return undefined;
   }
 }

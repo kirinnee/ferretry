@@ -51,6 +51,8 @@ export class FakeEmbedder implements SpeakerEmbedder {
   onEmbed: () => void = () => undefined;
   delayMs = 0;
   fail = false;
+  /** Embeds from this call number on (counted in `calls`) never come back: a stuck model, so the budget of the end of a turn runs out. */
+  hangFrom: number | undefined;
   /** An embed longer than one window (stage 2's stretch) throws; the windows embed as usual. */
   failStretch = false;
   async available(): Promise<SpeakerAvailability> {
@@ -59,6 +61,8 @@ export class FakeEmbedder implements SpeakerEmbedder {
   async embed(samples: Float32Array): Promise<Float32Array> {
     this.calls.push(samples.length / 16_000);
     this.onEmbed();
+    if (this.hangFrom !== undefined && this.calls.length >= this.hangFrom)
+      return new Promise<Float32Array>(() => undefined);
     if (this.delayMs > 0) await new Promise(resolve => setTimeout(resolve, this.delayMs));
     if (this.fail) throw new Error('embedder broke');
     if (this.failStretch && samples.length > 24_000) throw new Error('stretch broke');

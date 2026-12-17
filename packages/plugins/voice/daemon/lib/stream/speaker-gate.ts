@@ -260,9 +260,11 @@ export class SpeakerGate {
     } catch {
       current.cancel();
       if (opened !== this.opened) return;
-      this.windows = [];
-      this.embeds = [];
       this.stretch = undefined;
+      // The windows already labelled are verdicts made: judge on them (a TV turn is not sent because the last embed ran late). Failing
+      // open is for a turn with none.
+      if (this.windows.length > 0) this.audioMs = current.seconds * 1000;
+      else this.embeds = [];
       if (this.mode !== 'active') return;
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, code: 'embed_failed' });
       this.failures += 1;
@@ -297,6 +299,7 @@ export class SpeakerGate {
     if (lock === undefined || reading === undefined || this.mode !== 'active') return undefined;
     const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
     const seconds = Math.max(0, this.audioMs / 1000 - MARGIN_SECONDS);
+    const wasLocked = lock.state === 'locked';
     const judgement = lock.judge({
       hasMe: reading.hasMe,
       best,
@@ -327,12 +330,16 @@ export class SpeakerGate {
     }
     // A bare stop is never dropped for the lock's doubt alone (a lost stop lets the ferret's work run on), only when it does not
     // score as the caller (`stopIsCallers`); a confident other voice (`other_speaker`) stays dropped, so a TV saying "stop" cannot stop the ferret.
+    // Once locked that is asked of EVERY verdict: a `me` the short-turn rules gave (just after the caller) is no proof of the caller's voice.
+    let code = judgement.code;
     if (isStopWordOnly(words)) {
-      const lets = judgement.code === SPEAKER_DROP_CODES.unsure && stopIsCallers(judgement.verdict, best);
-      this.logStop(judgement.verdict, best, judgement.code === undefined || lets);
-      if (lets) return undefined;
+      const callers = !wasLocked || stopIsCallers(judgement.verdict, best);
+      if (callers && code === SPEAKER_DROP_CODES.unsure) code = undefined;
+      else if (!callers && code === undefined) code = SPEAKER_DROP_CODES.unsure;
+      this.logStop(judgement.verdict, best, code === undefined);
+      if (code === undefined) return undefined;
     }
-    if (judgement.code !== undefined) {
+    if (code !== undefined) {
       // A mixed turn (the person's windows, then another voice's, and the page shows only the person's words) teaches the print the
       // person's windows and the unsure ones: the other voice's are how a television would get in.
       const mixed = reading.hasMe && !reading.allMe && reading.kept !== undefined;
@@ -342,7 +349,7 @@ export class SpeakerGate {
         this.embeds.filter((_, at) => !mixed || this.windows[at]?.label !== 'other'),
       );
     }
-    return judgement.code;
+    return code;
   }
 
   /**
