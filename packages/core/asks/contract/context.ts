@@ -64,3 +64,28 @@ export const AgendaContext = defineHook('agenda.context', {
   value: z.custom<AgendaFerretsContext | AgendaBoardContext>(),
   takers: ['ferrets', 'board'],
 });
+
+/**
+ * What still runs on a topic, asked of the plugin that owns the running thing (the Work model: a topic is archived only "if no
+ * task or watch still runs on it"). Asks cannot know either itself, so each owner provides ONE count under its own key and
+ * Asks reads it afresh at each pruning decision:
+ *
+ * - `board`: the open tasks whose top task names the topic.
+ *
+ * The watch count (`loops`) joins this key set with the watch store (Work wiring E12), the PR that gives it a taker.
+ *
+ * SAFE SIDE: a `board` that cannot answer keeps the topic.
+ */
+export interface TopicActivitySource {
+  /** How many things of this owner's still run on the topic. `ferret` is the topic's lead (the board's topic key is `<ferret>/<id>`). */
+  runningOn(topic: { readonly ferret: string; readonly id: string }): Promise<number>;
+}
+
+export const TOPIC_ACTIVITY_KEYS = ['board'] as const;
+
+export const TopicActivity = defineHook('topic.activity', {
+  mode: 'provide',
+  key: z.enum(TOPIC_ACTIVITY_KEYS),
+  value: z.custom<TopicActivitySource>(),
+  takers: ['board'],
+});

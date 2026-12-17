@@ -12,6 +12,7 @@ export * from './page.ts';
 export * from './receipts.ts';
 export * from './sources.ts';
 export * from './state.ts';
+export * from './topics.ts';
 
 // Snapshot-folder constants plugins still need (A1 decides whether they survive). Re-exported, never copied.
 export {
@@ -33,7 +34,13 @@ export {
   askReference,
   stripAskReferenceSigil,
 } from '../snapshot/ask-reference.ts';
-export { type AgendaBoardContext, AgendaContext } from '../context.ts';
+export {
+  type AgendaBoardContext,
+  AgendaContext,
+  TOPIC_ACTIVITY_KEYS,
+  TopicActivity,
+  type TopicActivitySource,
+} from '../context.ts';
 export { ownerAsks } from '../owner-asks.ts';
 export {
   AGENDA_PUSH_BODY_LENGTH,

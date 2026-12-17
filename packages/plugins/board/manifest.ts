@@ -11,7 +11,14 @@ import {
   tool,
   verb,
 } from '@ferretry/kernel/manifest';
-import { AgendaContext, AskAnsweredV2, AsksChangedV2, AsksPortV2, askReference } from '@ferretry/core-asks/contract/v2';
+import {
+  AgendaContext,
+  AskAnsweredV2,
+  AsksChangedV2,
+  AsksPortV2,
+  TopicActivity,
+  askReference,
+} from '@ferretry/core-asks/contract/v2';
 import {
   ArchiveKeeps,
   FerretChanged,
@@ -844,6 +851,8 @@ export default definePlugin({
       { hook: ArchiveKeeps },
       // Asks' agenda reads a ferret's focus task, the to-test lane and a task's gate ask from here (`agenda.context`).
       { hook: AgendaContext, key: 'board' },
+      // How many tasks still run on a topic: Asks reads it before it archives the topic (`topic.activity`).
+      { hook: TopicActivity, key: 'board' },
       // What a launch's compaction texts say of a ferret's task: Board's words, added while Board is on (`compaction` part).
       { hook: LaunchParts },
     ],

@@ -1,4 +1,9 @@
-import { type ApplyingAnswer, type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
+import {
+  type ApplyingAnswer,
+  type AsksApiV2,
+  type TopicActivitySource,
+  isOwner,
+} from '@ferretry/core-asks/contract/v2';
 import {
   FerretIdSchema,
   type FerretsApi,
@@ -43,6 +48,7 @@ import {
   isGateEffect,
 } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
+import { boardTopicActivity } from './adapters/topic-activity.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
@@ -144,6 +150,8 @@ export interface BoardWiringNeeds {
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
+  /** What still runs on a topic, for Asks' pruning (`topic.activity:board`). */
+  readonly topicActivity: TopicActivitySource;
   readonly service: BoardService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
@@ -783,6 +791,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
 
   return {
+    topicActivity: boardTopicActivity(cardsDb),
     service,
     find,
     counts,

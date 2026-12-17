@@ -126,7 +126,7 @@ export function actorId(call: Call): string {
  * The id the kernel keeps a request once by; a client always sends one, so a missing one is a fresh one. One that is present but
  * unusable is refused: a silent fresh id would turn the client's retry into a second ask.
  */
-const requestIdOf = (call: Call): string => {
+export const requestIdOf = (call: Call): string => {
   const header = call.request.headers.get('x-fy-request-id');
   if (header == null) return crypto.randomUUID();
   if (!/^[A-Za-z0-9_.:-]{1,128}$/u.test(header))
@@ -147,7 +147,7 @@ const STATUS: Readonly<Record<string, number>> = {
 };
 
 /** A store or domain refusal as its HTTP answer. */
-function refusal(error: unknown): never {
+export function refusal(error: unknown): never {
   if (error instanceof NoEffectError) throw error;
   if (error instanceof AskNotFoundError) return notThere();
   if (error instanceof AskForbiddenError) throw new NoEffectError(403, error.message, 'forbidden');

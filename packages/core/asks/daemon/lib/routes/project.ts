@@ -30,6 +30,9 @@ const KIND: Readonly<Record<AskKind, AgendaKind>> = {
   reply: 'reply',
   form: 'form',
   input: 'input',
+  // Never reached: the per-ferret board holds neither object (`planBoard` leaves them out; their own routes read them).
+  topic: 'info',
+  agenda: 'reply',
 };
 
 /** The ask an item of that kind carries; `undefined` for a notice and an input (neither has one). */

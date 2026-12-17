@@ -14,9 +14,19 @@ import { milliseconds } from '@ferretry/std';
 import { AgendaContext, AskDeliveries } from '../contract/index.ts';
 import { agendaContext } from './adapters/agenda-context.ts';
 import manifest from '../manifest.ts';
-import { AskAnsweredV2, AskArchivedV2, AsksChangedV2, AsksDbFile } from '../contract/v2/index.ts';
+import {
+  type AskId,
+  AskAnsweredV2,
+  AskArchivedV2,
+  AsksChangedV2,
+  AsksDbFile,
+  TopicActivity,
+} from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
 import { asksArchivable } from './lib/retention/index.ts';
+import { withTopics } from './lib/retention/topics-archivable.ts';
+import { TopicsService } from './lib/topics/service.ts';
+import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
 import { lazyDb } from './adapters/store/lazy-db.ts';
@@ -62,6 +72,14 @@ export default implementDaemon(manifest, {
       tellers: TELLING_PLUGINS,
       warn,
     });
+    // The two objects (topics, agendas): asks written whole; what still runs on a topic is asked of Board and Loops at each pruning.
+    const topics = new TopicsService({
+      store,
+      asks: v2,
+      clock: { now },
+      publish: { changed: payload => kernel.events.publish(AsksChangedV2, payload) },
+      activity: key => hooks.provider(TopicActivity, key),
+    });
     const drainer = new OutboxDrainer({
       store,
       delivery: () => {
@@ -89,15 +107,18 @@ export default implementDaemon(manifest, {
 
     // Retention (CORE-20, R1) takes the ask kind from here: answered and dismissed asks leave every default list after the
     // kernel's age (7 d), keep their last version and still open by reference. The host withdraws the offer on stop.
+    const retentionPublish = {
+      changed: (payload: { readonly ask: AskId }) => kernel.events.publish(AsksChangedV2, payload),
+      archived: (payload: { readonly ask: AskId; readonly ferret?: string }) =>
+        kernel.events.publish(AskArchivedV2, payload),
+    };
     kernel.lifecycle.onStop(
       kernel.retention.offer(
-        asksArchivable({
-          store: new AsksRetentionDb(store),
-          publish: {
-            changed: payload => kernel.events.publish(AsksChangedV2, payload),
-            archived: payload => kernel.events.publish(AskArchivedV2, payload),
-          },
-        }),
+        withTopics(
+          asksArchivable({ store: new AsksRetentionDb(store), publish: retentionPublish }),
+          topics,
+          retentionPublish,
+        ),
       ),
     );
 
@@ -108,6 +129,7 @@ export default implementDaemon(manifest, {
           { sessions: context.sessions, subFerrets: context.subFerrets, focus: context.focus, reach: context.reach },
           { now },
         ),
+        ...topicRoutes(topics),
       },
       provides: {
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a

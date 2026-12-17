@@ -54,4 +54,13 @@ export const ASKS_SCHEMA: readonly string[] = [
   'CREATE INDEX ask_acts_ask ON ask_acts (ask_id, seq)',
   'CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID',
   "INSERT INTO counters (name, value) VALUES ('ask-id', 0), ('owner-seq', 0)",
+  // Work wiring E7a (appended): the TOPIC and AGENDA objects. Each is an `asks` row (kind `topic` / `agenda`, so its `^A12` is an AskRef
+  // like any other) and the part an ask row has no column for is the document here: a topic's tabs, an agenda's rounds and links.
+  // `topic_id` is an agenda's topic. A one-off request that belongs to no work gets its own small topic, pruned like any other.
+  `CREATE TABLE ask_objects (
+     ask_id INTEGER PRIMARY KEY, topic_id INTEGER,
+     body_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  'CREATE INDEX ask_objects_topic ON ask_objects (topic_id, ask_id) WHERE topic_id IS NOT NULL',
+  // The topics, by state: what the pruning job and a topic list walk (never the whole of `asks`).
+  "CREATE INDEX asks_topics ON asks (state, id) WHERE kind = 'topic'",
 ];

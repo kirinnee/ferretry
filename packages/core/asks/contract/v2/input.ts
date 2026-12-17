@@ -36,7 +36,12 @@ export const ASK_KINDS = [
   'reply',
   'form',
   'input',
+  // The two objects of the Work model (`topics.ts`): stored as asks so an `AskRef` stays valid, written only by their own verbs.
+  'topic',
+  'agenda',
 ] as const;
+/** The kinds a raise may name: every kind but the two objects, which have their own whole-document writes. */
+export const RAISE_KINDS = ASK_KINDS.filter(kind => kind !== 'topic' && kind !== 'agenda');
 export const AskKindSchema = z.enum(ASK_KINDS);
 export type AskKind = z.infer<typeof AskKindSchema>;
 
@@ -107,6 +112,12 @@ export const RaiseInputSchema = z
     raisedBy: RaisedBySchema,
   })
   .superRefine((input, context) => {
+    if (input.kind === 'topic' || input.kind === 'agenda')
+      context.addIssue({
+        code: 'custom',
+        path: ['kind'],
+        message: `a ${input.kind} is written whole, with its own verb, never raised`,
+      });
     if ((input.kind === 'form') !== (input.fields !== undefined))
       context.addIssue({ code: 'custom', path: ['fields'], message: 'a form names its fields, and only a form' });
     if ((input.kind === 'choice') !== (input.options !== undefined))

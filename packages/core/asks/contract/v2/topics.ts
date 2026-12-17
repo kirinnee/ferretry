@@ -1,0 +1,362 @@
+import { InstantSchema } from '@ferretry/std';
+import { z } from 'zod';
+import { AgendaFormFieldSchema, MAX_AGENDA_FIELDS, type AgendaFormField } from '../snapshot/agenda.ts';
+import { AskIdSchema, type AskId } from './ids.ts';
+import {
+  type AnswerInput,
+  AnswerInputSchema,
+  MAX_CONTEXT,
+  MAX_OPTION,
+  MAX_OPTION_DETAIL,
+  MAX_OPTIONS,
+  MAX_TITLE,
+  MAX_WHY,
+} from './input.ts';
+
+/**
+ * TWO OBJECTS (Work model, 16 Dec: ferretry-work.pages.dev /model#objects, /asks#agendas, /asks#topics).
+ *
+ * - A TOPIC is the long-running record: a premise, a context and free-form TABS. It has no type and no action.
+ * - An AGENDA is one ask or one update: it names its topic, carries a thread of ROUNDS and always has an action.
+ *
+ * Both are ask-store items (kinds `topic` and `agenda`, so an `AskRef` already stored elsewhere stays valid) and both are
+ * written WHOLE: the writer sends the whole document with the etag it read, never a fragment. All their prose is Durian Markdown.
+ */
+
+const oneLine = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .regex(/^[^\r\n]*$/u, 'one line');
+
+const SLUG = /^[a-z][a-z0-9-]{0,39}$/u;
+
+/** The etag a whole write must carry: the id and version `show` printed (`A12.v3`). */
+export const WriteEtagSchema = z
+  .string()
+  .regex(/^A[1-9][0-9]{0,14}\.v[1-9][0-9]{0,9}$/u, 'the etag is the one a read printed');
+
+export const MAX_TOPIC_TABS = 24;
+export const MAX_TAB_BODY = 200_000;
+/** All the tabs of one topic together (the bound a raise gives an ask's tabs, doubled for the richer shape). */
+export const MAX_TOPIC_TABS_TOTAL = 400_000;
+/** The most a topic or agenda FILE may hold, in bytes: the tabs at four bytes a character, doubled for the YAML around them, rounded up. The CLI refuses a larger file before parsing. */
+export const MAX_OBJECT_FILE_BYTES = 4 * 1024 * 1024;
+export const MAX_AGENDA_ROUNDS = 20;
+export const MAX_AGENDA_TASKS = 50;
+export const MAX_AGENDA_ARTIFACTS = 20;
+
+/** A tab: `type` is free text (status, summary, history, explainer, …), never a fixed list. */
+export const TopicTabSchema = z.strictObject({
+  id: z.string().regex(SLUG, 'a tab id is lowercase letters, digits and - (up to 40)'),
+  title: oneLine(80),
+  type: oneLine(40),
+  body: z.string().max(MAX_TAB_BODY),
+});
+export type TopicTab = z.infer<typeof TopicTabSchema>;
+
+/** What a topic says. No type, no action, no stage. */
+export const TopicBodySchema = z
+  .strictObject({
+    title: oneLine(MAX_TITLE),
+    premise: z.string().trim().min(1).max(MAX_WHY),
+    context: z.string().max(MAX_CONTEXT).default(''),
+    tabs: z.array(TopicTabSchema).max(MAX_TOPIC_TABS),
+  })
+  .superRefine((topic, context) => {
+    const ids = topic.tabs.map(tab => tab.id);
+    if (new Set(ids).size !== ids.length)
+      context.addIssue({ code: 'custom', path: ['tabs'], message: 'tab ids must be unique' });
+    if (topic.tabs.reduce((sum, tab) => sum + tab.body.length, 0) > MAX_TOPIC_TABS_TOTAL)
+      context.addIssue({
+        code: 'custom',
+        path: ['tabs'],
+        message: `the tabs together hold at most ${MAX_TOPIC_TABS_TOTAL} characters`,
+      });
+  });
+export type TopicBody = z.infer<typeof TopicBodySchema>;
+export type TopicBodyInput = z.input<typeof TopicBodySchema>;
+
+/** A topic is created without an etag and replaced with the one it read: PUT the whole document. */
+export const TopicCreateSchema = z.strictObject({
+  topic: TopicBodySchema,
+  urgency: z.number().int().min(0).max(3).default(1),
+});
+export type TopicCreate = z.infer<typeof TopicCreateSchema>;
+
+export const TopicReplaceSchema = z.strictObject({ etag: WriteEtagSchema, topic: TopicBodySchema });
+export type TopicReplace = z.infer<typeof TopicReplaceSchema>;
+
+// ─── agenda ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+export const ChoiceOptionSchema = z.strictObject({
+  id: z.string().regex(SLUG, 'an option id is lowercase letters, digits and - (up to 40)'),
+  label: oneLine(MAX_OPTION),
+  detail: oneLine(MAX_OPTION_DETAIL).optional(),
+});
+export type ChoiceOption = z.infer<typeof ChoiceOptionSchema>;
+
+/** A form field an agenda carries: its id is the key of the answer's value, so it uses the answer's own key shape. */
+export const AgendaFieldSchema = AgendaFormFieldSchema.refine(field => /^[a-z][a-z0-9_]{0,31}$/u.test(field.id), {
+  path: ['id'],
+  message: 'an agenda form field id is a lowercase letter, then letters, digits or _ (up to 32)',
+});
+
+/**
+ * What the owner does. ALWAYS present: `got-it`, `later` (today's snooze), a `choice` that names its options AND the one
+ * recommended with the reason, or a `form`. A choice without options and a recommendation is refused, so a writer cannot send a question
+ * with nothing to pick and no advice.
+ */
+export const AgendaActionSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('got-it') }),
+  z.strictObject({ type: z.literal('later') }),
+  z
+    .strictObject({
+      type: z.literal('choice'),
+      options: z.array(ChoiceOptionSchema).min(2).max(MAX_OPTIONS),
+      recommended: z.string().regex(SLUG),
+      why: z.string().trim().min(1).max(MAX_WHY),
+    })
+    .superRefine((action, context) => {
+      const ids = action.options.map(option => option.id);
+      if (new Set(ids).size !== ids.length)
+        context.addIssue({ code: 'custom', path: ['options'], message: 'option ids must be unique' });
+      const labels = action.options.map(option => option.label);
+      if (new Set(labels).size !== labels.length)
+        context.addIssue({ code: 'custom', path: ['options'], message: 'option labels must be unique' });
+      if (!ids.includes(action.recommended))
+        context.addIssue({
+          code: 'custom',
+          path: ['recommended'],
+          message: 'the recommended option must be one of the options',
+        });
+    }),
+  z
+    .strictObject({ type: z.literal('form'), fields: z.array(AgendaFieldSchema).min(1).max(MAX_AGENDA_FIELDS) })
+    .superRefine((action, context) => {
+      const ids = action.fields.map(field => field.id);
+      if (new Set(ids).size !== ids.length)
+        context.addIssue({ code: 'custom', path: ['fields'], message: 'field ids must be unique' });
+    }),
+]);
+export type AgendaAction = z.infer<typeof AgendaActionSchema>;
+
+/** One round of the thread, as a writer states it: its own action and what happens after the reply. */
+export const AgendaRoundWriteSchema = z.strictObject({
+  action: AgendaActionSchema,
+  after: z.string().trim().min(1).max(MAX_WHY),
+});
+export type AgendaRoundWrite = z.infer<typeof AgendaRoundWriteSchema>;
+
+/** What the owner replied in a round: frozen when the thread moves on, so no writer can edit what was said. */
+export const AgendaReplySchema = z.strictObject({
+  at: InstantSchema,
+  by: z.string().min(1).max(256),
+  answer: AnswerInputSchema,
+});
+export type AgendaReply = z.infer<typeof AgendaReplySchema>;
+
+export const AgendaRoundSchema = AgendaRoundWriteSchema.extend({ reply: AgendaReplySchema.optional() });
+export type AgendaRound = z.infer<typeof AgendaRoundSchema>;
+
+export const AgendaArtifactSchema = z.strictObject({
+  kind: z.enum(['spec', 'plan', 'result']),
+  title: oneLine(120),
+  ref: oneLine(512),
+});
+
+export const AgendaLinksSchema = z.strictObject({
+  /** Tasks the agenda is about (`F12`; read as `&F12`). */
+  tasks: z
+    .array(z.string().regex(/^[BFIC][1-9][0-9]{0,8}$/u))
+    .max(MAX_AGENDA_TASKS)
+    .default([]),
+  artifacts: z.array(AgendaArtifactSchema).max(MAX_AGENDA_ARTIFACTS).default([]),
+});
+export type AgendaLinks = z.infer<typeof AgendaLinksSchema>;
+
+/** What a writer says of an agenda. The CURRENT action is the last round's; there is no second copy of it. */
+export const AgendaBodySchema = z.strictObject({
+  title: oneLine(MAX_TITLE),
+  topic: AskIdSchema,
+  premise: z.string().trim().min(1).max(MAX_WHY),
+  context: z.string().max(MAX_CONTEXT).default(''),
+  whereWeAre: z.string().trim().min(1).max(MAX_CONTEXT),
+  rounds: z.array(AgendaRoundWriteSchema).min(1).max(MAX_AGENDA_ROUNDS),
+  links: AgendaLinksSchema.default({ tasks: [], artifacts: [] }),
+});
+export type AgendaBody = z.infer<typeof AgendaBodySchema>;
+export type AgendaBodyInput = z.input<typeof AgendaBodySchema>;
+
+export const AgendaCreateSchema = z.strictObject({
+  agenda: AgendaBodySchema.refine(body => body.rounds.length === 1, {
+    path: ['rounds'],
+    message: 'a new agenda has one round; the next round is written after the reply',
+  }),
+  urgency: z.number().int().min(0).max(3).default(1),
+});
+export type AgendaCreate = z.infer<typeof AgendaCreateSchema>;
+
+export const AgendaReplaceSchema = z.strictObject({ etag: WriteEtagSchema, agenda: AgendaBodySchema });
+export type AgendaReplace = z.infer<typeof AgendaReplaceSchema>;
+
+/** The owner's reply to the CURRENT round, by the type of its action. `etag` makes a reply to a rewritten round refused. */
+export const AgendaReplyInputSchema = z.strictObject({
+  etag: WriteEtagSchema,
+  reply: z.discriminatedUnion('type', [
+    z.strictObject({ type: z.literal('got-it') }),
+    z.strictObject({ type: z.literal('later'), until: InstantSchema }),
+    z.strictObject({
+      type: z.literal('choice'),
+      choice: z.string().regex(SLUG),
+      text: z.string().trim().min(1).max(MAX_WHY).optional(),
+    }),
+    z.strictObject({
+      type: z.literal('form'),
+      values: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u), z.string().max(MAX_WHY)),
+    }),
+  ]),
+});
+export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
+
+// ─── what a read returns ──────────────────────────────────────────────────────────────────────────────────────
+
+export const TOPIC_STATES = ['open', 'archived'] as const;
+
+export interface TopicRead {
+  readonly id: AskId;
+  readonly etag: string;
+  readonly state: 'open' | 'archived';
+  readonly lead?: string;
+  readonly topic: TopicBody;
+  /** The agendas open on it, newest first: "open agendas on top, then the tabs". */
+  readonly agendas: readonly AgendaSummary[];
+}
+
+export interface AgendaSummary {
+  readonly id: AskId;
+  readonly title: string;
+  readonly state: string;
+  readonly waiting: string;
+  readonly action: AgendaAction['type'];
+  readonly urgency: number;
+  readonly at: string;
+}
+
+export interface AgendaRead {
+  readonly id: AskId;
+  readonly etag: string;
+  readonly state: string;
+  readonly waiting: string;
+  readonly lead?: string;
+  /** Whose topic this is: the one it names (an existing item names itself). */
+  readonly topic: AskId;
+  readonly agenda: Omit<AgendaBody, 'rounds'> & { readonly rounds: readonly AgendaRound[] };
+  /** The current round's action, restated so a reader needs no scan. */
+  readonly action: AgendaAction;
+}
+
+// ─── rules (pure) ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The current action of an agenda: its last round's. */
+export const currentAction = (rounds: readonly { readonly action: AgendaAction }[]): AgendaAction =>
+  (rounds.at(-1) as { readonly action: AgendaAction }).action;
+
+/** Why a reply does not fit the action it answers, or `undefined`. A `later` reply is the snooze and is not checked here. */
+export function replyProblem(action: AgendaAction, reply: AgendaReplyInput['reply']): string | undefined {
+  if (reply.type !== action.type) return `this round asks for ${action.type}; the reply is ${reply.type}`;
+  if (action.type === 'choice' && reply.type === 'choice') {
+    if (!action.options.some(option => option.id === reply.choice))
+      return `${reply.choice} is not one of the options (${action.options.map(option => option.id).join(', ')})`;
+  }
+  if (action.type === 'form' && reply.type === 'form') return formProblem(action.fields, reply.values);
+  return undefined;
+}
+
+function formProblem(fields: readonly AgendaFormField[], values: Readonly<Record<string, string>>): string | undefined {
+  const known = new Set(fields.map(field => field.id));
+  const stray = Object.keys(values).find(key => !known.has(key));
+  if (stray !== undefined) return `the form has no field ${stray}`;
+  for (const field of fields) {
+    const value = values[field.id];
+    if (value === undefined || value.trim() === '') {
+      if (field.required !== false) return `field ${field.id} needs an answer`;
+      continue;
+    }
+    const allowed =
+      field.type === 'yesno'
+        ? ['Yes', 'No']
+        : field.type === 'one'
+          ? (field.options ?? []).map(option => option.label.trim())
+          : undefined;
+    if (allowed !== undefined && !allowed.includes(value.trim()))
+      return `field ${field.id} is one of: ${allowed.join(', ')}`;
+  }
+  return undefined;
+}
+
+/** The store's answer for a reply that has passed {@link replyProblem}: got-it and a form are `done`, a choice is `choose` with the option id. */
+export function answerOfReply(
+  reply: Exclude<AgendaReplyInput['reply'], { type: 'later' }>,
+  version: number,
+): AnswerInput {
+  switch (reply.type) {
+    case 'got-it':
+      return { effect: 'done', version };
+    case 'choice':
+      return {
+        effect: 'choose',
+        choice: reply.choice,
+        ...(reply.text === undefined ? {} : { text: reply.text }),
+        version,
+      };
+    case 'form':
+      return { effect: 'done', values: reply.values, version };
+  }
+}
+
+/**
+ * Whether a whole write is a legal next state of the thread. The rounds before the last are history: the writer may not
+ * change them. The last may be rewritten while it waits; once it is answered the writer adds ONE round (the thread
+ * moves on); it never invents a reply (a write carries none).
+ */
+export function threadProblem(
+  stored: readonly AgendaRound[],
+  answered: boolean,
+  written: readonly AgendaRoundWrite[],
+): string | undefined {
+  const frozen = answered ? stored.length : stored.length - 1;
+  for (let index = 0; index < frozen; index += 1) {
+    const before = stored[index] as AgendaRound;
+    const now = written[index];
+    if (now === undefined || JSON.stringify([before.action, before.after]) !== JSON.stringify([now.action, now.after]))
+      return `round ${index + 1} was already answered or closed: it cannot change`;
+  }
+  if (written.length > stored.length + (answered ? 1 : 0) || written.length < stored.length)
+    return answered
+      ? 'add exactly one round after the reply, keeping the earlier ones'
+      : 'the last round is still waiting: rewrite it in place, do not add or drop a round';
+  return undefined;
+}
+
+/**
+ * The thread to store. History keeps its replies; the last stored round is rewritten in place while it waits, or frozen with
+ * the owner's reply once it was answered; a round past the stored ones is new.
+ */
+export function nextThread(
+  stored: readonly AgendaRound[],
+  reply: AgendaReply | undefined,
+  written: readonly AgendaRoundWrite[],
+): readonly AgendaRound[] {
+  return written.map((round, index): AgendaRound => {
+    const old = stored[index];
+    if (old === undefined) return { action: round.action, after: round.after };
+    if (index < stored.length - 1) return old;
+    return reply === undefined ? { action: round.action, after: round.after } : { ...old, reply };
+  });
+}
+
+/** How long after its last agenda closes a topic is archived, when nothing runs on it (the Work model: 7 days). */
+export const TOPIC_ARCHIVE_DAYS = 7;

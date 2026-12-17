@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { sha256Hex } from '../snapshot/sha256.ts';
 import { type AskId, AskIdSchema, RaiseKeySchema } from './ids.ts';
 import {
+  ASK_KINDS,
   AskAboutSchema,
   AskKindSchema,
   AskStateSchema,
@@ -38,7 +39,7 @@ export const ASK_SORTS = ['-at', 'at', '-urgency'] as const;
 /** The Find query, for the `ask` entity. */
 export const AskFindQuerySchema = z.strictObject({
   entity: z.literal('ask').default('ask'),
-  type: z.array(AskKindSchema).max(9).optional(),
+  type: z.array(AskKindSchema).max(ASK_KINDS.length).optional(),
   /** Default: `open`. */
   state: z.array(AskStateSchema).max(4).optional(),
   in: AskScopeSchema.optional(),

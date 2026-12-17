@@ -205,6 +205,8 @@ export default implementDaemon(manifest, {
           asking: async id => await world.gates.asking(id),
           machineId: () => machineIdOf(kernel),
         }),
+        // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
+        'topic.activity:board': world.topicActivity,
         'sitrep.lines': () => [{ id: 'board', order: 50, item: { lines: async ferret => await world.lines(ferret) } }],
         // Board's tasks are work Conversation's search finds (`fy search`, `search_work`).
         // read-scoped: none — Board hands over its tasks raw; Conversation scrubs every text through the read-scoped redaction before it indexes or shows it

@@ -57,8 +57,8 @@ export function planFeed(raiser: string, afterSeq: number, scope: FeedScope, lim
  * A row in both arms (a ferret's own ask about itself) is one row: `UNION` removes the repeat.
  */
 export const planBoard = (ferret: string, state: 'open' | 'answered' | 'dismissed', limit: number): Plan => ({
-  sql: `SELECT * FROM (SELECT * FROM asks WHERE from_ferret = ? AND state = ? ORDER BY raised_at DESC, id DESC LIMIT ?)
-        UNION SELECT * FROM (SELECT * FROM asks WHERE about_kind = 'ferret' AND about_ref = ? AND state = ? ORDER BY raised_at DESC, id DESC LIMIT ?)
+  sql: `SELECT * FROM (SELECT * FROM asks WHERE from_ferret = ? AND state = ? AND kind NOT IN ('topic', 'agenda') ORDER BY raised_at DESC, id DESC LIMIT ?)
+        UNION SELECT * FROM (SELECT * FROM asks WHERE about_kind = 'ferret' AND about_ref = ? AND state = ? AND kind NOT IN ('topic', 'agenda') ORDER BY raised_at DESC, id DESC LIMIT ?)
         ORDER BY raised_at DESC, id DESC LIMIT ?`,
   params: [ferret, state, limit, ferret, state, limit, limit],
 });
