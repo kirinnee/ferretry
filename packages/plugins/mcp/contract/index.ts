@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { configDef } from './config-def.ts';
 import { McpCatalogStateFileSchema } from './catalog-state.ts';
 import { McpOAuthStateFileSchema } from './oauth-state.ts';
+import { type McpWrapperAddress, McpWrapperAddressSchema } from './wrapper.ts';
 import {
   type McpCheckResult,
   type McpInventory,
@@ -25,6 +26,7 @@ export * from './rules.ts';
 export * from './slots.ts';
 export * from './token.ts';
 export * from './wire.ts';
+export * from './wrapper.ts';
 
 export const MCP = 'mcp' as const;
 
@@ -138,3 +140,22 @@ export const MCP_AUDIT = {
   /** A repository server's on/off switch for one ferret or one project: the row's name and which switch, never its command. */
   switchServer: 'fleet.configured:mcp-switch',
 } as const;
+
+/** The hosts a wrapper binds that only this machine can reach. */
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1']);
+
+/**
+ * `config/mcp-wrappers.yaml`: where the per-server wrappers listen (`host`, `port`) and, when a ferret reaches them by
+ * another name, `advertise`. The default is loopback with a port the system picks. Listening beyond loopback lets
+ * another machine's ferret reach a wrapper, and a wrapper's only gate is the ferret's credential in the address, so
+ * choosing it is held for the owner like any other loosening.
+ */
+export const MCP_WRAPPER_CONFIG = defineConfig({
+  file: 'mcp-wrappers.yaml',
+  schema: McpWrapperAddressSchema,
+  axis: 'configure',
+  loosens: (before: McpWrapperAddress | undefined, after: McpWrapperAddress): readonly string[] =>
+    !LOOPBACK_HOSTS.has(after.host) && after.host !== (before?.host ?? '127.0.0.1')
+      ? ['MCP server wrappers can be reached from other machines.']
+      : [],
+});

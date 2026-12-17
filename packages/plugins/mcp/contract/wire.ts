@@ -13,6 +13,7 @@
 import { z } from 'zod';
 import { RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
+import { McpWrapperStatusSchema } from './wrapper.ts';
 
 // ─── foreign pieces, inlined ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -69,6 +70,8 @@ export const McpOAuthConnectionSchema = z.strictObject({
   renewable: z.boolean(),
   scope: z.string().max(2048).optional(),
   secrets: z.array(SecretNameSchema).readonly(),
+  /** The server's wrapper (the process that holds its token), once one has been started: running, or parked with the reason. */
+  wrapper: McpWrapperStatusSchema.optional(),
 });
 export type McpOAuthConnection = z.infer<typeof McpOAuthConnectionSchema>;
 

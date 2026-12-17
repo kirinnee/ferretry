@@ -5,10 +5,14 @@ import { maskedText } from './masked-text.ts';
 import { milliseconds } from '@ferretry/std';
 import type { CatalogMcpProvider, McpComponentRecord } from '@ferretry/plugin-catalogs/contract';
 import { mintedValueOf, type SecretName, type SecretSummary } from '@ferretry/core-vault/contract';
+import { randomBytes } from 'node:crypto';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import {
   MCP_CONFIG,
+  MCP_WRAPPER_CONFIG,
   mcpOAuthSecretNames,
+  McpWrapperAddressSchema,
+  type McpOAuthConnection,
   McpServerAdded,
   McpSignInChanged,
   type McpApi,
@@ -44,6 +48,8 @@ import { parseHarnessDocument } from './lib/inventory/parse-document.ts';
 import { accountsOf, componentsOf, layeredMcp } from './lib/inventory/runtime-wiring.ts';
 import { mcpCatalogRuntime } from './lib/catalog-runtime.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
+import { McpWrappers } from './lib/wrapper/directory.ts';
+import { MCP_WRAPPER_URL, SpawnWrapperLauncher, wrapperCommand } from './adapters/wrapper-process.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
 import { tokenRoutes } from './features/token/routes.ts';
 import { hostImportPut, kernelConfigWrite } from './features/host-import/index.ts';
@@ -88,7 +94,7 @@ const NOT_YET = (what: string): never => {
  *   sent (sign-out revokes with the held refresh token, and answers `revoked: false` when there is none).
  * - Whether a runtime DISABLED a project server is the HARNESS's answer (`approvedProjectServers`, the optional
  *   `uses` of Claude Code), read by the harness plugin from its own home: MCP has no root there. A harness that is
- *   off or does not answer binds nothing (fail closed, `ProjectMcpLaunch`); its sign-ins are still renewed. Claude
+ *   off or does not answer binds nothing (fail closed, the project launch); its sign-ins are still renewed. Claude
  *   Code's daemon half serves the read from the ferret home its harness writes (`agent-homes`, scoped to that
  *   ferret), and its launches merge `.claude.json` rather than replace it, so a server the person disabled stays
  *   disabled. A Codex launch is handed no project server and renews none (`not-taken`, as today), answered by MCP
@@ -106,6 +112,8 @@ const NOT_YET = (what: string): never => {
  *   the fence. Closing it needs a kernel root scoped to one file.
  */
 export default implementDaemon(manifest, {
+  // The wrapper's program: `fyd --check` starts it, and a compiled binary embeds it.
+  workers: { 'mcp-wrapper': MCP_WRAPPER_URL },
   build(ctx) {
     const { kernel } = ctx;
     const { ferrets, vault, sealed } = ctx.needs;
@@ -192,7 +200,10 @@ export default implementDaemon(manifest, {
     const servers = reach.observeServers(
       combinedMcpOAuthServers(new ConfigMcpServers(items), new ProjectMcpOAuthServers(folders, documents)),
     );
+    // Late-bound: the wrappers are built after the service that renews the tokens they hold.
+    let wrappersOf: McpWrappers | undefined;
     const oauth = new McpOAuthService({
+      onRefreshed: component => void wrappersOf?.signInChanged(component).catch(() => undefined),
       servers,
       http: new FetchMcpOAuthHttp(kernel.fetch),
       crypto: webCryptoMcpOAuth,
@@ -204,6 +215,41 @@ export default implementDaemon(manifest, {
       internal: sealedMcpOAuthSecrets(sealed, kernel.state),
       reach,
     });
+
+    // ── the wrappers: one child process per signed-in remote server, holding its token ──────────────────────────────
+    // The daemon is the source of truth: a wrapper is handed the token the Vault holds (read back through the one getter
+    // this plugin has, for a secret it minted) over its control channel, and asks here to renew it.
+    const wrappers = new McpWrappers({
+      launcher: new SpawnWrapperLauncher(kernel.spawn, wrapperCommand(process.execPath)),
+      clock: {
+        nowMs: () => kernel.clock.nowMs(),
+        after: (delayMs, fn) => kernel.clock.after(milliseconds(delayMs), fn),
+      },
+      address: () => kernel.config.file(MCP_WRAPPER_CONFIG) ?? McpWrapperAddressSchema.parse({}),
+      credential: () => randomBytes(32).toString('base64url'),
+      tokens: access => ({
+        renew: async () => await oauth.renewAhead(access as SecretName),
+        current: async () => {
+          const name = access as SecretName;
+          const needs = await oauth.signInRequired(name);
+          const token = needs === undefined ? (await mintedValueOf(vault)?.mintedValue(name))?.trim() : undefined;
+          if (token === undefined || token === '')
+            return {
+              unavailable: 'The sign-in to this server can no longer be renewed. Sign in to it again in Ferretry.',
+            };
+          const expiresAt = await oauth.accessExpiry(name);
+          return { token, ...(expiresAt === undefined ? {} : { expiresAt }) };
+        },
+      }),
+    });
+    wrappersOf = wrappers;
+    kernel.lifecycle.onStop(() => wrappers.stopAll());
+    const withWrapper = (connection: McpOAuthConnection): McpOAuthConnection => {
+      const wrapper = wrappers.status(connection.component);
+      return wrapper === undefined ? connection : { ...connection, wrapper };
+    };
+    const connections = async (): Promise<readonly McpOAuthConnection[]> =>
+      (await oauth.connections()).map(withWrapper);
 
     // ── every launch: renew the sign-ins it uses, then name them (today's launch environment, `modules/mcp.ts`) ──
     const accounts = async (): Promise<readonly McpInventoryAccount[]> =>
@@ -259,6 +305,7 @@ export default implementDaemon(manifest, {
       mcpAcp: harness => ferrets.harnessFacts(harness)?.mcp.acp === true,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       client: kernel.identity.binaries.client,
+      wrappers,
     });
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
@@ -267,7 +314,7 @@ export default implementDaemon(manifest, {
       accounts,
       components: async () => await componentsOf(items(), runtimes.current()),
       folders,
-      connections: async () => await oauth.connections(),
+      connections,
       documents,
       ferrets: {
         get: async id => {
@@ -498,10 +545,13 @@ export default implementDaemon(manifest, {
     const api: McpApi = {
       inventory: async ferret => (ferret === undefined ? await inventory.machine() : await inventory.ferret(ferret)),
       check: async (id, ferret) => await check.check(id, ferret),
-      connections: async () => await oauth.connections(),
+      connections,
     };
 
-    const signInChanged = (component: string): void => kernel.events.publish(McpSignInChanged, { component });
+    const signInChanged = (component: string): void => {
+      kernel.events.publish(McpSignInChanged, { component });
+      void wrappers.signInChanged(component).catch(() => undefined);
+    };
 
     return {
       resolvers: {
@@ -518,7 +568,7 @@ export default implementDaemon(manifest, {
           switchRow: (ferret, request) => catalog.switch(ferret, request.id, request.scope, request.on),
         }),
         ...oauthRoutes({
-          connections: () => oauth.connections(),
+          connections,
           start: (component, request) => oauth.start(component, request),
           complete: async (flow, request) => {
             const done = await oauth.complete(flow, request);
@@ -556,6 +606,13 @@ export default implementDaemon(manifest, {
         }),
       },
       provides: { mcp: api },
+      subscribers: {
+        // A ferret that ended holds no wrapper credential any more (a stopped one is given a new one when it starts again).
+        'ferrets.changed': payload => {
+          const { ferret, state, gone } = payload as { ferret: string; state?: string; gone?: true };
+          if (gone === true || state === 'stopped') wrappers.revokeFerret(ferret);
+        },
+      },
       hooks: {
         // Catalogs shares and installs MCP servers through this one provider (its `catalog.items` hook, key `mcp`).
         'catalog.items:mcp': catalogItems,
