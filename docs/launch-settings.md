@@ -371,6 +371,46 @@ served records `account-default`; a refused move puts the record back with the r
 a handover freezes the provenance with the resolved model in its plan, so a fork that named no model stays
 `account-default` however the binder re-plans it.
 
+## A Claude ferret's own hooks report its state
+
+Claude's own hooks are the exact signal for the moments a pane can only be guessed at: the turn is done, a permission
+prompt is waiting, the context is being compacted (owner 2026-12-10: "yes" to one small hook per harness that reports
+state). The **fixed layer** puts them in the same per-launch `--settings` overlay as the compaction hooks above
+(`daemon/lib/harness/signal-hook.ts` in the Claude Code plugin), so they exist only in a ferret's own launch and never in
+the owner's `~/.claude`, a repo's settings or the home's `settings.json`:
+
+| Claude event                                              | Report               |
+| --------------------------------------------------------- | -------------------- |
+| `Stop`                                                    | `turn-done`          |
+| `Notification`, matcher `permission_prompt`               | `waiting-permission` |
+| `Notification`, matcher `idle_prompt`                     | `waiting-idle`       |
+| `PreCompact` (beside the print hook)                      | `compaction-start`   |
+| `SessionStart`, matcher `compact` (beside the print hook) | `compaction-done`    |
+
+Each runs ONE command that posts `{"kind": …}` to `POST /v1/ferrets/hook-event` on the daemon's own Unix socket
+(`$FY_HOME/run/fyd.sock`), as the ferret: `FY_SESSION_TOKEN`, handed to `curl` on its standard input so it is never on a
+command line. The `curl` runs in the background with a 1 s connect and 2 s total limit and every stream closed, and the
+command **exits 0 on every path** (no credential, no home, no `curl`, a daemon that is down, restarting or silent), so a
+daemon that is away never blocks or slows the harness; a report that does not arrive costs the Warden one minute (its
+timer) and nothing else. It never reads the hook's standard input, so a notification's message (which can quote a
+command) is not forwarded.
+
+The daemon (Ferrets, `daemon/features/hook-signal.feature.ts`) decides WHICH ferret from the caller's own credential,
+never from the body (a strict body that names a ferret, or carries anything but `kind`, is `400`), WHEN from its own clock,
+refuses a call that is no ferret's (`403 not_a_ferret`) and a ferret it does not hold (`404`), and answers `429` past 30
+reports per ferret per minute. It then tells the `ferret.signal` hook (observe; the payload is `{ferret, kind, at}`, no
+text). **Warden takes it** and brings the next sweep forward exactly as a turn ending does (debounced 5 s, at least 60 s
+between event sweeps), under the same `events` switches in `warden.yaml`: `turn-done` and both compaction kinds are
+`turnEnd`, both waiting kinds are `question`. The sweep is the whole fleet's: there is no per-ferret sweep, so "sweep that
+ferret" is "sweep now".
+
+The report hooks are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**.
+Declared gaps: no `toolUseId` (Claude's `Notification` hook carries none, and `PermissionRequest` and `UserPromptSubmit`
+are not used yet), nothing is stored, and the Warden's detectors do not yet read the report as proof (it only brings the
+sweep forward). **Codex's hooks are the next slice**: Codex asks once per login to trust Ferretry's hooks
+(`codex-hooks-review`), so that slice also owns the trust question; the route, the kinds and the Warden side here are the
+shared half.
+
 ## Declared gaps
 
 - A forked ferret's first launch records no settings digest, so its Settings row cannot report a fleet

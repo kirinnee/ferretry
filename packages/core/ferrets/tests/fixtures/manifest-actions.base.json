@@ -1889,6 +1889,25 @@
     },
     {
       "audit": {
+        "skip": "a harness hook report is a fact about the ferret, rate-limited per ferret, and records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "takes one kind word and answers none of the ferret’s text"
+      },
+      "key": "POST /v1/ferrets/hook-event",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a repeat only brings a sweep forward again; sweeps coalesce and the rate limit bounds them",
+      "noStore": true,
+      "path": "/v1/ferrets/hook-event"
+    },
+    {
+      "audit": {
         "skip": "a restart is recorded in each ferret history, as today"
       },
       "caller": "any",

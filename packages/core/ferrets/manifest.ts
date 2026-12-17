@@ -10,6 +10,7 @@ import {
   FerretChanged,
   FerretStopping,
   FerretStarted,
+  FerretSignal,
   FerretWake,
   FerretsChanged,
   FerretsPort,
@@ -120,6 +121,7 @@ export default definePlugin({
       { hook: FerretChanged },
       { hook: FerretStopping },
       { hook: FerretStarted },
+      { hook: FerretSignal },
       { hook: FerretWake },
     ],
     takes: [

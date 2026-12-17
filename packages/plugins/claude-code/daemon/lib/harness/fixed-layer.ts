@@ -1,6 +1,7 @@
 import type { HarnessConfig } from '../../../contract/index.ts';
 import type { CompactionExtras } from '@ferretry/core-ferrets/contract';
 import { claudeCompactionHooks } from './compaction.ts';
+import { withSignalHooks } from './signal-hook.ts';
 
 // Copied from fleet/src/lib/account/fixed-layer.ts: these are seen screens, not owner choices.
 export const CLAUDE_PROMPTS_SEEN = {
@@ -108,7 +109,7 @@ export function fixedLayer(
   };
   return {
     settings,
-    overlay: { ...settings, hooks: { ...claudeCompactionHooks(compaction) } },
+    overlay: { ...settings, hooks: withSignalHooks(claudeCompactionHooks(compaction)) },
     claudeJson: {
       hasCompletedOnboarding: true,
       hasCompletedClaudeInChromeOnboarding: true,
