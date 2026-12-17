@@ -1,5 +1,6 @@
 import type { Cancel, StoreHealth, WorkersPort } from '../contract/index.ts';
 import { type DoctorReport, DoctorReportSchema } from '../contract/doctor.ts';
+import { DB_LIMITS } from '../worker-db/index.ts';
 import type { DoctorLine } from './host.ts';
 
 /** Today's sentence (`daemon/src/lib/core/doctor.ts`): what a presence report does and does not prove. */
@@ -72,7 +73,7 @@ export class StoreWatch {
             state: 'fail',
             name,
             detail: `${entry.store}: ${health.lastError ?? 'the database worker is down'}`,
-            fix: 'Read the daemon log for why the worker ends, then restart the daemon to try again.',
+            fix: `It retries by itself every ${DB_LIMITS.downRetryMs / 60_000} minutes; read the daemon log for why the worker ends. Restarting the daemon only tries now.`,
           },
         ];
       if (health.state === 'restarting')
