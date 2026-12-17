@@ -19,5 +19,12 @@ export const mergeShaped = (resource: string): boolean =>
 /** Whether text carries a merging GraphQL mutation. */
 export const mergeMutation = (text: string): boolean => MERGE_MUTATION.test(text);
 
+/** The one GraphQL write that joins a merge queue: fixed text, so no caller can change what it asks for. */
+export const ENQUEUE_MUTATION = `mutation Enqueue($id: ID!, $sha: GitObjectID!) {
+  enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $sha }) {
+    mergeQueueEntry { position state }
+  }
+}`;
+
 /** The one REST resource a merge is written to: `PUT repos/{owner}/{name}/pulls/{n}/merge`. */
 export const SYNC_MERGE = /^repos\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pulls\/(0*[1-9][0-9]*)\/merge$/iu;

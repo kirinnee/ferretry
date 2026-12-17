@@ -23,7 +23,7 @@ export interface PullsServices {
   readonly cache: PullsCache;
   /** The project a route names, and the accounts that still exist. */
   readonly projects: Pick<ProjectsApi, 'find'>;
-  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog' | 'mergePull'>;
+  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog' | 'mergePull' | 'enqueuePull'>;
   /** P4: finished jobs' logs, kept in memory. */
   readonly logs: JobLogCache;
   readonly nowMs: () => number;
@@ -55,7 +55,13 @@ export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof wa
     accounts: services.accounts,
   }), // E7 and P5
   'GET /v1/pulls/:project/:repo/:number/ferrets': ferretChoicesRoute(services), // P5: where a quote can go
-  ...mergeRoutes({ ...services.post, projects: services.projects, accounts: services.accounts }), // owner Q4: the person merges
+  ...mergeRoutes({
+    ...services.post,
+    github: services.github,
+    projects: services.projects,
+    accounts: services.accounts,
+    nowIso: () => new Date(services.nowMs()).toISOString(),
+  }), // owner Q4: the person merges, or joins the merge queue
   ...rerunRoutes({
     ...services.post,
     github: services.github,

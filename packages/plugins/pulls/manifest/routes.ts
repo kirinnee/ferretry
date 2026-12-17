@@ -169,6 +169,23 @@ export const PULLS_ROUTES = [
     guard: PULLS_GUARD_RERUN,
     idempotent: { via: 'kernel', reconcile: 'GET /v1/pulls/:project/:repo/runs/:runId' },
   }),
+  // Where a repository has a merge queue, Merge means "join the queue": same guards as a merge.
+  route('POST /v1/pulls/:project/:repo/:number/enqueue', {
+    ...POST_ROUTE,
+    capability: PULLS_CAPS.merge,
+    guard: PULLS_GUARD_MERGE,
+  }),
+  // What the Merge button needs: is there a queue, where is this PR in it, is a review this account cannot give missing.
+  route('GET /v1/pulls/:project/:repo/:number/merge-state', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: PULLS_CAPS.read,
+    noStore: true,
+    audit: PULLS_AUDIT_SKIP.read,
+    guard: {
+      none: 'whether a merge queue exists, a queue spot and a review decision of one pull request; never a token',
+    },
+  }),
   route('GET /v1/pulls/:project/:repo/:number/poster', {
     minimum: 'operator',
     caller: 'person',

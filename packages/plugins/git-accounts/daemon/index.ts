@@ -387,6 +387,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             jobLog: (account, job, options) => service.jobLog(account, job, options),
             run: (account, spec) => service.run(account, spec),
             mergePull: (account, merge) => service.mergePull(account, merge),
+            enqueuePull: (account, enqueue) => service.enqueuePull(account, enqueue),
             recordKeys: (account, keys) => service.recordKeys(account, keys),
             agentSocket: (account, project) => keyService.agentSocket(account, project),
             knownHostsFile: () => agents.knownHostsFile(),
