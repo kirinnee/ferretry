@@ -66,12 +66,14 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
       setSaved(tookEffect);
     } catch (reason) {
       setError(writingErrorMessage(reason));
-      // The file moved, or the save was refused: keep the owner's draft, take the new etag so a retry is a choice they
-      // make, and show what is stored now beside it.
+      // The file moved, or the save was refused: keep the owner's draft and take the new etag so a retry is a choice they
+      // make. Show what is stored now beside it only when the file MOVED; a refusal that left it as it was (the passkey
+      // sheet closed, a raw secret) has nothing new to show, and the editor's own words were the stored ones.
       await fetchWriting(connection).then(
         next => {
+          const moved = next.etag !== document.etag;
           setDocument(next);
-          setStored(next.text);
+          if (moved) setStored(next.text);
         },
         () => undefined,
       );

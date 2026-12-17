@@ -173,6 +173,42 @@ describe('Settings › Writing', () => {
     await view.unmount();
   });
 
+  test('a refusal that left the file as it was (the passkey sheet closed) shows no "stored now" copy, and starts a sentence', async () => {
+    const { state, client } = daemon();
+    const { view, editor } = await open(client);
+    await waitFor(() => editor.value !== '', 'the prompt to load');
+    await type(editor, 'Mine.');
+    state.failPut = 'changing the settings for the agent fleet needs a passkey confirmation from this device.';
+    await click(button(view.container, 'Save'));
+    await waitFor(() => view.container.querySelector('[role="alert"]') !== null, 'the refusal');
+    expect(textOf(must(view.container.querySelector('[role="alert"]'), 'the refusal'))).toStartWith(
+      'Changing the settings',
+    );
+    expect(view.container.querySelector('[data-writing-stored]')).toBeNull();
+    expect(editor.value).toBe('Mine.');
+    // The file did not move, so a retry names the etag it already holds.
+    state.failPut = undefined;
+    await click(button(view.container, 'Save'));
+    await waitFor(() => textOf(view.container).includes('Saved.'), 'Saved');
+    expect(state.calls.filter(call => call.route === 'PUT /v1/writing').at(-1)?.body).toEqual({
+      text: 'Mine.',
+      etag: 'e1',
+    });
+    await view.unmount();
+  });
+
+  test('a file name that opens a refusal keeps its own case', async () => {
+    const { state, client } = daemon();
+    const { view, editor } = await open(client);
+    await waitFor(() => editor.value !== '', 'the prompt to load');
+    await type(editor, 'Mine.');
+    state.failPut = 'writing.yaml was not changed: a raw secret';
+    await click(button(view.container, 'Save'));
+    await waitFor(() => view.container.querySelector('[role="alert"]') !== null, 'the refusal');
+    expect(textOf(must(view.container.querySelector('[role="alert"]'), 'the refusal'))).toStartWith('writing.yaml was');
+    await view.unmount();
+  });
+
   test('a HELD save is never reported as saved: the old prompt is still in effect and the draft stays', async () => {
     const { state, client } = daemon({ text: 'Old words.', isDefault: false });
     const { view, editor } = await open(client);

@@ -21,5 +21,12 @@ export const fetchWriting = async (connection: WritingConnection): Promise<Writi
 export const putWriting = async (connection: WritingConnection, text: string, etag: string): Promise<WritingSaved> =>
   WritingSavedSchema.parse(await connection.client.call('PUT /v1/writing', { body: { text, etag } }));
 
+/**
+ * A daemon sentence can open lower case ("changing the settings … needs a passkey confirmation"): it is shown on its own
+ * line, so it starts a sentence. A file name ("writing.yaml changed …") is left as written.
+ */
+const asSentence = (text: string): string =>
+  /^[a-z]+\s/u.test(text) ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text;
+
 export const writingErrorMessage = (reason: unknown): string =>
-  reason instanceof Error ? reason.message : 'The writing prompt is unavailable on this daemon.';
+  reason instanceof Error ? asSentence(reason.message) : 'The writing prompt is unavailable on this daemon.';
