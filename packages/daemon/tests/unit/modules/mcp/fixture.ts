@@ -60,6 +60,7 @@ function mcpNeeds(): McpNeeds {
   return {
     foundations: createMcpFoundations(foundationsNeeds()),
     sessions: { get: async () => undefined, list: async () => [] },
+    sessionDocuments: { get: async () => undefined },
     catalogs: { projects: async () => [] },
     worktrees: { list: async () => ({ worktrees: [] }) },
     fleetCatalog: {

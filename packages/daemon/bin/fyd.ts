@@ -12740,6 +12740,7 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
         {
           foundations: mcpFoundations,
           sessions: mounted.sessions,
+          sessionDocuments: createSessionDirectorySubsystem(paths, storage),
           catalogs: mounted.catalogs,
           worktrees: mounted.worktrees,
           fleetCatalog: mounted.fleetCatalog,
