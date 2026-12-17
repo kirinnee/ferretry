@@ -1,3 +1,5 @@
+import { TAIL_LOG_SCHEMA } from '../tail-log/schema.ts';
+
 /**
  * The lineage table. APPEND-ONLY (kernel/worker-db): add a table or index by appending its CREATE; never edit or
  * reorder a statement, an edit is `damaged`. `parent`, `mode` and `ended_at` are NULL when absent.
@@ -14,4 +16,6 @@ export const LINEAGE_SCHEMA: readonly string[] = [
   `CREATE TABLE archive_info (
      id TEXT PRIMARY KEY, archived_at INTEGER NOT NULL, name TEXT, config_created_at TEXT, config_updated_at TEXT,
      last_sequence INTEGER NOT NULL, updated_at TEXT) WITHOUT ROWID`,
+  // FT-6: the Tail log's tables, appended (a file made before them builds them after open, CORE-78).
+  ...TAIL_LOG_SCHEMA,
 ];
