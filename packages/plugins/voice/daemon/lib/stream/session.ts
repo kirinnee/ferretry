@@ -446,7 +446,8 @@ export class VoiceStream implements SocketHandler {
   private async hear(muted = false): Promise<void> {
     const at = this.samples.length;
     if (at - this.seenLength > BEHIND) return this.failTurn('engine_behind');
-    const from = Math.max(this.turnStart, at - (this.holdSamples + SECOND));
+    // The pause and a second before it: what decides whether the voice is over (the hold is the idle pass's, not this one's).
+    const from = Math.max(this.turnStart, at - (this.doneSamples + SECOND));
     const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(from, at)));
     this.seenLength = at;
     const last = spans[spans.length - 1];
@@ -575,6 +576,8 @@ export class VoiceStream implements SocketHandler {
       return this.settle({ turn, outcome: 'cancelled', code: 'phone_silent' });
     }
     await this.deliverer.deliver(text, turn, marks);
+    // The outcome goes down at once too, not on the next tick: the page shows the words as sent the moment the ferret has them.
+    this.emit(() => undefined);
   }
 
   /** A load that was superseded (the engine unloaded while this stream waited) is asked again once. */

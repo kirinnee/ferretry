@@ -3120,7 +3120,7 @@ describe('the voice stream: the final words of a finished turn go out at once', 
     );
     await r.talk(1_000);
     await r.talk(2_500, { loud: true });
-    const timeline: { at: number; packets: number; final: boolean }[] = [];
+    const timeline: { at: number; packets: number; final: boolean; sent: boolean }[] = [];
     let seen = r.frames.length;
     for (let at = 0; at < 3_000; at += 40) {
       await r.talk(40);
@@ -3130,16 +3130,19 @@ describe('the voice stream: the final words of a finished turn go out at once', 
           at: r.clock.nowMs(),
           packets: unit.packets.length,
           final: unit.snapshot.words?.final === true,
+          sent: unit.snapshot.last?.outcome === 'sent',
         });
       }
       seen = r.frames.length;
     }
     const finalUnit = timeline.find(unit => unit.final);
     expect(finalUnit).toBeDefined();
-    // The extra unit that carries the final words has no sound; every tick still carries one tick (5 packets), one tick apart: no double speed.
+    const sentUnit = timeline.find(unit => unit.sent);
+    expect(sentUnit).toBeDefined();
+    // The extra units that carry the final words and then the sent outcome have no sound; every tick still carries one tick (5 packets), one tick apart: no double speed.
     const sounding = timeline.filter(unit => unit.packets > 0);
     const silent = timeline.filter(unit => unit.packets === 0);
-    expect(silent).toEqual([finalUnit as (typeof timeline)[number]]);
+    expect(silent).toEqual([finalUnit, sentUnit] as (typeof timeline)[number][]);
     for (const [index, unit] of sounding.entries()) {
       expect(unit.packets).toBe(5);
       if (index > 0) expect(unit.at - (sounding[index - 1] as (typeof timeline)[number]).at).toBe(200);
@@ -3300,5 +3303,78 @@ describe('the voice stream: a finished turn whose final words overload the conne
       streamId: 'abc123',
       state: 'kept',
     });
+  });
+});
+
+describe('the voice stream: the time from the last word to the send is the pause plus a fixed budget (Quick, 0.5 s)', () => {
+  const PHASES = [0, 40, 80, 120, 160]; // where in a 200 ms tick the last word falls
+  /** The pause, one 200 ms tick (the pause is read on a tick), and 100 ms for the detector's edge and the phone's one-unit echo. */
+  const BUDGET_MS = 500 + 200 + 100;
+
+  /**
+   * One finished sentence: a lead-in of `1,500 + phase` ms, 2.5 s of voice, then quiet, on an engine whose decodes cost nothing.
+   * Returns, from the last loud unit: when the ferret was sent the words, and when the page first read the `sent` outcome.
+   */
+  const timeline = async (phase: number) => {
+    const marks: { sent?: number; shown?: number } = {};
+    let now = () => 0;
+    const r = await rig({
+      engine: {
+        openTurn: async () => ({
+          push: async () => 'please check the build',
+          finish: async () => ({ text: 'please check the build', decodeMs: 0, realTimeFactor: 0 }),
+          cancel: () => undefined,
+        }),
+      },
+      send: async () => {
+        marks.sent = now();
+        return { ok: true };
+      },
+    });
+    now = () => r.clock.nowMs();
+    r.start(chat);
+    await r.talk(1_500 + phase);
+    await r.talk(2_500, { loud: true });
+    const lastWord = r.clock.nowMs();
+    for (let at = 0; at < 4_000 && marks.shown === undefined; at += 40) {
+      const seen = r.frames.length;
+      await r.talk(40);
+      if (r.frames.slice(seen).some(frame => snapshotOf(frame).last?.outcome === 'sent')) marks.shown = now();
+    }
+    return { sent: (marks.sent ?? Infinity) - lastWord, shown: (marks.shown ?? Infinity) - lastWord };
+  };
+
+  // Before: the ferret had the words at 640-800 ms, but the page read `sent` only on the NEXT tick, at 800-960 ms.
+  test('RED→GREEN: the page reads `sent` as soon as the ferret has the words, not a tick later', async () => {
+    for (const phase of PHASES) {
+      const { sent, shown } = await timeline(phase);
+      // The pause is never read before it has passed: a mid-sentence pause still waits (the 0.5 s, then the tick).
+      expect([phase, sent >= 500]).toEqual([phase, true]);
+      expect([phase, shown <= BUDGET_MS]).toEqual([phase, true]);
+      expect([phase, shown]).toEqual([phase, sent]);
+    }
+  });
+
+  // Before: every pass of an open turn scanned the last 4 s (the 3 s HOLD plus 1 s), where the 0.5 s pause plus 1 s is all it reads;
+  // the scan is on the decision's path, and Silero's cost grows with it (measured: 4 s ≈ 70 ms, 1.6 s ≈ 35 ms on a loaded box).
+  test('RED→GREEN: the pause check scans the pause and one second before it, not the hold', async () => {
+    const holder: { phase?: () => string } = {};
+    const hearing: number[] = [];
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          if (holder.phase?.() === 'hearing') hearing.push(samples.length);
+          return fakeSpans(samples);
+        },
+      },
+    });
+    holder.phase = () => (r.stream as unknown as { phase: string }).phase;
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(4_000, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(hearing.length).toBeGreaterThan(10);
+    expect(Math.max(...hearing)).toBeLessThanOrEqual(1.5 * 16_000);
   });
 });
