@@ -11,12 +11,29 @@ export const HarnessConfigSchema = z.strictObject({
   permissionMode: z.enum(['auto', 'skip']).default('skip'),
   /** Kiro loads a folder's own hooks and MCP servers once its workspace is trusted: that is the owner's separate decision, never implied by the permission mode. */
   trustWorkspace: z.boolean().default(false),
+  /**
+   * Whose Kiro sign-in a ferret spends. `api-key` (default): a Kiro API-key login in Logins. `host`: the sign-in the owner made
+   * once on this machine with `kiro-cli login` (Google, GitHub, AWS…) — shared in place, never copied, so Kiro has no login record
+   * and exactly one runtime (the machine sign-in kind Antigravity also uses).
+   */
+  signIn: z.enum(['api-key', 'host']).default('api-key'),
+  /** With `signIn: host`: the folder that holds `kiro-cli/` (the host's XDG data home). Absent: `<home>/.local/share`. */
+  hostDataHome: z
+    .string()
+    .regex(/^\/(?:[A-Za-z0-9_. -]+\/)*[A-Za-z0-9_. -]+$/u)
+    .optional(),
 });
 export type HarnessConfig = z.output<typeof HarnessConfigSchema>;
 const loosens: Loosens<HarnessConfig> = (before, after) => [
   ...(before?.binary === after?.binary ? [] : ['agents now launch a different Kiro program']),
   ...(before?.permissionMode === 'auto' && (after?.permissionMode ?? 'skip') === 'skip'
     ? ['agents now skip Kiro permission prompts']
+    : []),
+  ...((before?.signIn ?? 'api-key') !== 'host' && after?.signIn === 'host'
+    ? ['agents now spend this machine\u2019s own Kiro sign-in']
+    : []),
+  ...(after?.signIn === 'host' && before?.signIn === 'host' && before.hostDataHome !== after.hostDataHome
+    ? ['agents now spend the Kiro sign-in kept in a different folder']
     : []),
   ...(before?.trustWorkspace !== true && after?.trustWorkspace === true
     ? ['agents now trust every folder they open in Kiro, so its own hooks and MCP servers run unasked']

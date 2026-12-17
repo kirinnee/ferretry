@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { isolatedCommand, isolatedEnvironment } from '../../daemon/lib/environment.ts';
+import { isolatedCommand, isolatedEnvironment, isolatedProcessEnvironment } from '../../daemon/lib/environment.ts';
 
 test('every private path sits under the ferret home, and KIRO_HOME is a sibling of HOME, never above it', () => {
   const env = isolatedEnvironment('/state/kiro/agent-homes/f1');
@@ -28,4 +28,26 @@ test('the command unsets host data pointers, keeps the Vault key variable, switc
   expect(command).toContain('KIRO_NO_AUTO_UPDATE=1');
   expect(command).toContain('KIRO_HOME=/h/f1/kiro');
   expect(command.slice(-2)).toEqual(['/bin/kiro-cli', 'chat']);
+});
+
+test('a ferret that spends this machine’s own sign-in gets the host data folder and every other path stays private', () => {
+  const env = isolatedEnvironment('/state/kiro/agent-homes/f1', '/home/owner/.local/share');
+  expect(env.XDG_DATA_HOME).toBe('/home/owner/.local/share');
+  const { XDG_DATA_HOME: _host, ...rest } = env;
+  expect(Object.values(rest).every(path => path.startsWith('/state/kiro/agent-homes/f1/'))).toBe(true);
+  expect(isolatedProcessEnvironment('/state/kiro/agent-homes/f1', '/data/xdg')).toMatchObject({
+    XDG_DATA_HOME: '/data/xdg',
+    KIRO_DISABLE_TELEMETRY: '1',
+    KIRO_NO_AUTO_UPDATE: '1',
+  });
+  expect(isolatedCommand('/state/kiro/agent-homes/f1', '/bin/kiro-cli', ['chat'], '/data/xdg')).toContain(
+    'XDG_DATA_HOME=/data/xdg',
+  );
+  // Without one, the data folder is private, as it always was.
+  expect(isolatedEnvironment('/state/kiro/agent-homes/f1').XDG_DATA_HOME).toBe('/state/kiro/agent-homes/f1/xdg-data');
+});
+
+test('a host data folder that is not a canonical absolute path is refused, never passed on', () => {
+  for (const bad of ['relative/share', '/a/../etc', '/a/./b', '/trailing/', '', '/with$dollar'])
+    expect(() => isolatedEnvironment('/state/kiro/agent-homes/f1', bad)).toThrow('canonical absolute host data folder');
 });

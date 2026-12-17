@@ -9,14 +9,16 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, KIRO_SESSION_ID, type HarnessConfig } from '../contract/index.ts';
-import { isolatedCommand, KIRO_HOME_ENV } from './lib/environment.ts';
+import { isolatedCommand, isolatedProcessEnvironment, KIRO_HOME_ENV } from './lib/environment.ts';
 import { KIRO_FACTS, kiroHomes } from './lib/home.ts';
 import { installedProgram, installRelease } from './lib/install.ts';
 import { KIRO_EFFORTS, KIRO_MODEL, kiroModels } from './lib/models.ts';
 import { KIRO_VERSION } from './lib/release.ts';
 import { kiroScreen, kiroStartFailure } from './lib/screen.ts';
+import { hostDataHomeOf, KIRO_HOST_SIGNED_OUT } from './lib/sign-in.ts';
+import { sessionStore } from './adapters/session-store.ts';
 
-/** `kiro-cli --version` prints `kiro-cli 3.8.1` (measured). The program name is required: the npm squatter prints nothing like it. */
+/** `kiro-cli --version` prints `kiro-cli 3.11.1` (measured). The program name is required: the npm squatter prints nothing like it. */
 const VERSION = /^kiro-cli\s+v?(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)\b/u;
 
 const KIRO_MISSING =
@@ -64,7 +66,7 @@ export function kiroHarness(
   kernel: KernelPorts,
   config: () => HarnessConfig,
   install: typeof installRelease = installRelease,
-): Harness {
+): Harness & { readonly signedInOnHost: () => Promise<boolean> } {
   const homes = kiroHomes(kernel);
   const probe = async () => {
     const configured = HarnessConfigSchema.parse(config());
@@ -95,6 +97,38 @@ export function kiroHarness(
     const found = await probe();
     return found === undefined ? { found: false as const, reason: KIRO_MISSING } : { found: true as const, ...found };
   };
+  /** The host data folder the ferret's environment is pointed at, or `undefined` for an API-key ferret. */
+  const hostData = () => hostDataHomeOf(config(), kernel.paths.home());
+  /**
+   * Whether kiro-cli itself says this machine is signed in, asked the way a ferret will run: the same private HOME and KIRO_HOME,
+   * and the host's data folder. Only the exit code is read — `kiro-cli whoami` prints the account, and that is never looked at,
+   * stored or logged. Any failure to ask (no program, a home that cannot be placed, a timeout) is "not signed in".
+   */
+  const signedInOnHost = async (): Promise<boolean> => {
+    const data = hostData();
+    const installed = data === undefined ? undefined : await probe();
+    if (data === undefined || installed === undefined) return false;
+    try {
+      const root = kernel.roots.root('agent-homes');
+      const at = root.resolve('probe');
+      if (!at.ok) return false;
+      await root.ensurePrivateDirectory(at.value);
+      const env = isolatedProcessEnvironment(at.value, data);
+      for (const folder of Object.values(KIRO_HOME_ENV)) {
+        const inside = root.resolve(`probe/${folder}`);
+        if (inside.ok) await root.makeDirectory(inside.value, { mode: 0o700 });
+      }
+      const asked = await kernel.spawn.run(installed.binary, ['whoami'], {
+        env,
+        cwd: at.value,
+        sealed: true,
+        timeout: seconds(15),
+      });
+      return asked.exitCode === 0;
+    } catch {
+      return false;
+    }
+  };
   /**
    * Kiro cannot be told a conversation id and its TUI never reports one, so a start records none; Ferrets then starts a NEW
    * conversation on a relaunch (README: Known gaps). A resume of an id somebody did record is `--resume-id <id>`.
@@ -111,10 +145,12 @@ export function kiroHarness(
     });
     const installed = await probe();
     if (installed === undefined) return err('unavailable' as const);
+    // A start was already allowed by `start.decide`, but a sign-in can end in between: ask again, never launch to print the screen.
+    if (hostData() !== undefined && !(await signedInOnHost())) throw new LaunchRefusal(KIRO_HOST_SIGNED_OUT);
     await homes.prepareHome(spec);
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: isolatedCommand(spec.home, installed.binary, args),
+      command: isolatedCommand(spec.home, installed.binary, args, hostData()),
       cwd: spec.folder,
       env,
       harness: 'kiro',
@@ -129,11 +165,19 @@ export function kiroHarness(
     screenReader: kiroScreen,
     facts: KIRO_FACTS,
     stagesRelaunch: true,
-    // A Kiro API key is the one sign-in a ferret gets (a Kiro API-key login); Kiro's own browser sign-in is never driven.
-    accepts: ['api-key'],
+    // A Kiro API-key login by default; with `signIn: host` the machine's own sign-in (no login record, so nothing is accepted from
+    // Logins). Kiro's own browser sign-in is never driven from here either way.
+    get accepts() {
+      return config().signIn === 'host' ? [] : (['api-key'] as const);
+    },
+    signedInOnHost,
     runtime: {
       get binary() {
         return config().binary ?? 'kiro-cli';
+      },
+      // `signIn: host`: kiro-cli's own sign-in, once per machine, so a runtime of it names no login record and at most one exists.
+      get signIn() {
+        return config().signIn === 'host' ? ('machine' as const) : undefined;
       },
       homeEnv: KIRO_HOME_ENV,
       detect: discover,
@@ -161,12 +205,8 @@ export function kiroHarness(
         reason: 'Kiro messages are sent through Conversation, which owns the send path',
       };
     },
-    // The conversation store is a SQLite database that has not been captured, so nothing is read: empty answers, not guesses.
-    transcript: {
-      read: async () => [],
-      follow: async function* () {},
-      find: async () => undefined,
-    },
+    // Kiro's own saved conversation in the ferret's private KIRO_HOME (`messages.jsonl`): the reply a pane ferret gave.
+    transcript: sessionStore(kernel).transcript,
     usage: { turns: async () => [] },
     conversations: { list: async () => [] },
   };

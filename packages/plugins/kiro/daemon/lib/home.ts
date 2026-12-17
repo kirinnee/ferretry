@@ -13,7 +13,8 @@ export const KIRO_FACTS = {
   skillsDir: 'skills',
   // Kiro expands `${VARIABLE}` in a server's env from its own environment, so a vault reference reaches it as a variable.
   mcp: { format: 'json' as const, file: 'mcp.json', envVariables: true as const },
-  // The signed-in conversation store is a SQLite database whose layout has not been captured, so no byte parser exists.
+  // Kiro's conversation is read by the harness's own `transcript` (daemon/adapters/session-store.ts: `messages.jsonl` in the
+  // ferret's KIRO_HOME), not by a raw-byte parser, so no byte format is named.
   transcriptFormat: 'kiro-none',
   catalogHalf: 'kiro',
 };
