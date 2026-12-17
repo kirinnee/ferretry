@@ -191,6 +191,34 @@ export function switchedSimpleText(existing: string, to: 'on' | 'off'): Switched
   return { kind: 'text', text: editConfigText(existing, after, before, undefined) };
 }
 
+/** What a person is told when a plugin is switched while simple mode is on: the line is written, and changes nothing yet. */
+export const SIMPLE_MODE_ON_NOTE = 'simple mode is on — this has no effect until you turn it off';
+
+/** A plugin as simple mode reads it: its title, whether it is core or in the chat set, and whether it runs now. */
+export interface SimpleModeSubject {
+  readonly id: string;
+  readonly title: string;
+  readonly core?: boolean;
+  readonly chatSet?: boolean;
+  readonly on: boolean;
+}
+
+/** What turning simple mode ON does: the running plugins that go off, and the core and chat-set plugins that stay. */
+export interface SimpleModePlan {
+  readonly goesOff: readonly { readonly id: string; readonly title: string }[];
+  readonly stays: readonly { readonly id: string; readonly title: string }[];
+}
+
+/** The one list the confirm in Settings and `fy daemon simple on` both show, so the two cannot disagree. */
+export function simpleModePlan(plugins: readonly SimpleModeSubject[]): SimpleModePlan {
+  const kept = (plugin: SimpleModeSubject): boolean => plugin.core === true || plugin.chatSet === true;
+  const named = (plugin: SimpleModeSubject) => ({ id: plugin.id, title: plugin.title });
+  return {
+    goesOff: plugins.filter(plugin => plugin.on && !kept(plugin)).map(named),
+    stays: plugins.filter(kept).map(named),
+  };
+}
+
 // ─── the wire of `POST /v1/plugins/switch` ──────────────────────────────────────────────────────────────────────────
 
 /** The body: which plugin, which way, and the two confirmations a switch that takes others with it needs. */
@@ -216,6 +244,8 @@ export const PluginSwitchAnswerSchema = z.strictObject({
   shown: z.array(z.string()),
   restartNeeded: z.boolean(),
   etag: z.string().optional(),
+  /** Simple mode is on: the line was written but changes nothing until simple mode is turned off (`SIMPLE_MODE_ON_NOTE`). */
+  simpleMode: z.boolean().optional(),
   /** `pending` only: what the owner is asked to confirm. */
   changes: z.array(z.string()).optional(),
 });
@@ -226,3 +256,9 @@ export const PLUGIN_SWITCH_NEEDS_CONFIRM = {
   'needed-by': 'plugin_needed_by',
   'needs-off': 'plugin_needs_off',
 } as const;
+
+/** `GET /v1/plugins/simple`: what turning simple mode on would stop and what it keeps (`simpleModePlan`). */
+export const SimpleModePlanSchema = z.strictObject({
+  goesOff: z.array(z.strictObject({ id: z.string(), title: z.string() })),
+  stays: z.array(z.strictObject({ id: z.string(), title: z.string() })),
+});

@@ -8,3 +8,4 @@ route	DELETE /v1/config/file	added	new in 5.0 (kernel batch #11): removes one de
 route	GET /v1/retention/due	added	new in 5.0 (CORE-20): the dry run of fy purge; fleet.configure, a person only, no audit (it changes nothing)
 route	POST /v1/retention/purge	added	new in 5.0 (CORE-20): fy purge --yes deletes archived things; fleet.configure behind the passkey unlock, one retention.purged audit line per purge
 route	POST /v1/plugins/switch	added	new in 5.0 (S7a): turns one plugin on or off from a screen by the rules of fy plugin on|off, admitted and written as PUT /v1/config/file is for plugins.yaml; no route of today's to copy
+route	GET /v1/plugins/simple	added	new in 5.0 (P1c): the plugins simple mode would stop and the ones it keeps, for the confirm in Settings; plugin ids and titles only, no table of today's to copy

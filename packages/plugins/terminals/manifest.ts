@@ -72,6 +72,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['tool', 'runner', 'command', 'view'],
   words: TERMINALS_WORDS,
 

@@ -145,6 +145,14 @@ export default definePlugin({
           none: 'plugin ids and their on/off state, and what waits for the owner; never a file’s text or a value',
         },
       }),
+      // Simple mode's confirm: the plugins turning it on would stop and the ones it keeps (the CLI prints the same list).
+      route('GET /v1/plugins/simple', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a plan read records nothing' },
+        guard: { none: 'plugin ids and titles only' },
+      }),
       // Today's `GET /v1/doctor` (R-0081): the host diagnosis, now the rows every plugin's declared checks give.
       route('GET /v1/doctor', {
         minimum: 'operator',

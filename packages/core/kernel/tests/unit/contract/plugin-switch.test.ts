@@ -6,7 +6,10 @@ import {
   PluginSwitchAnswerSchema,
   PluginSwitchBodySchema,
   planSwitch,
+  SIMPLE_MODE_ON_NOTE,
+  SimpleModePlanSchema,
   simpleModeOf,
+  simpleModePlan,
   switchedPluginsText,
   switchedSimpleText,
   type GraphSubject,
@@ -172,5 +175,23 @@ describe('the wire', () => {
     };
     expect(PluginSwitchAnswerSchema.parse(answer)).toEqual(answer);
     expect(PluginSwitchAnswerSchema.safeParse({ ...answer, outcome: 'done' }).success).toBe(false);
+  });
+});
+
+describe('what simple mode does', () => {
+  test('the plugins that are running and not core or chat set go off; core and the chat set stay, running or not', () => {
+    const plan = simpleModePlan([
+      { id: 'gate', title: 'Gate', core: true, on: true },
+      { id: 'chat', title: 'Chat', chatSet: true, on: false },
+      { id: 'voice', title: 'Voice', on: true },
+      { id: 'board', title: 'Board', on: false },
+    ]);
+    expect(plan.goesOff).toEqual([{ id: 'voice', title: 'Voice' }]);
+    expect(plan.stays).toEqual([
+      { id: 'gate', title: 'Gate' },
+      { id: 'chat', title: 'Chat' },
+    ]);
+    expect(SimpleModePlanSchema.safeParse(plan).success).toBe(true);
+    expect(SIMPLE_MODE_ON_NOTE).toBe('simple mode is on — this has no effect until you turn it off');
   });
 });

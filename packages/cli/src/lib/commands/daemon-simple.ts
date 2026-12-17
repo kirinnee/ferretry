@@ -5,7 +5,7 @@
  * OFF loosens, so the daemon holds the edit for the owner's confirmation. The daemon picks its plugins at boot, so a
  * write is followed by `fy daemon restart` (ferrets keep running) unless `--no-restart`.
  */
-import { simpleModeOf, switchedSimpleText } from '@ferretry/kernel/contract';
+import { simpleModeOf, simpleModePlan, switchedSimpleText } from '@ferretry/kernel/contract';
 import { daemonUrlPinned } from '../address.ts';
 import { inPane, PERSON_ONLY_REFUSAL } from '../credential.ts';
 import { EXIT, ShellError } from '../errors.ts';
@@ -14,14 +14,24 @@ import { KERNEL, PutSchema, readFile, writtenSentence } from './config.ts';
 
 const PLUGINS_FILE = 'plugins.yaml';
 
-/** What the daemon runs now: are any plugins outside the core and the chat set on? */
-async function othersRunning(ctx: ShellContext): Promise<boolean> {
+/** What turning simple mode on does to this daemon: the running plugins that go off and the ones that stay (the Settings confirm shows the same). */
+async function planOf(ctx: ShellContext) {
   const inventory = await (await ctx.deps()).inventory.current();
-  const keep = new Set(
-    ctx.world.registry.plugins.filter(entry => entry.manifest.core || entry.manifest.chatSet === true).map(e => e.id),
+  return simpleModePlan(
+    ctx.world.registry.plugins.map(entry => ({
+      id: entry.id,
+      title: entry.manifest.title,
+      core: entry.manifest.core,
+      ...(entry.manifest.chatSet === true ? { chatSet: true } : {}),
+      on: inventory.plugins.find(held => held.id === entry.id)?.on === true,
+    })),
   );
-  return inventory.plugins.some(held => held.on && !keep.has(held.id) && held.id !== 'kernel');
 }
+
+/** What the daemon runs now: are any plugins outside the core and the chat set on? */
+const othersRunning = async (ctx: ShellContext): Promise<boolean> => (await planOf(ctx)).goesOff.length > 0;
+
+const titles = (list: readonly { readonly title: string }[]): string => list.map(entry => entry.title).join(', ');
 
 export const daemonSimple: ShellVerb = async ctx => {
   const { io, identity } = ctx.world;
@@ -39,6 +49,13 @@ export const daemonSimple: ShellVerb = async ctx => {
       `simple mode  ${on ? 'on' : 'off'}${behind ? ' (written; the daemon has not restarted yet)' : ''}\n${on ? 'Only the core and the chat set run.' : 'Every plugin you have on runs.'}\n`,
     );
     return EXIT.ok;
+  }
+  // The list first, so the person sees what goes off before anything is written (the Settings confirm shows the same).
+  if (given === 'on') {
+    const plan = await planOf(ctx);
+    io.out(
+      `Simple mode turns off ${String(plan.goesOff.length)} running plugin${plan.goesOff.length === 1 ? '' : 's'}: ${plan.goesOff.length === 0 ? 'none' : titles(plan.goesOff)}.\nIt keeps: ${titles(plan.stays)}.\n`,
+    );
   }
   const edit = switchedSimpleText(file.text, given);
   if (edit.kind === 'unreadable')

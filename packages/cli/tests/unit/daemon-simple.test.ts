@@ -46,7 +46,11 @@ const kept = (id: string): boolean => {
 
 const world = (
   answers: Record<string, DaemonReply>,
-  options: { readonly simpleRunning?: boolean; readonly environment?: Record<string, string> } = {},
+  options: {
+    readonly simpleRunning?: boolean;
+    readonly alsoRunning?: string;
+    readonly environment?: Record<string, string>;
+  } = {},
 ) => {
   const transport = new KernelTransport(answers);
   const restarts: string[] = [];
@@ -58,7 +62,7 @@ const world = (
         { id: 'kernel', on: true, contract: registry.kernel.contract },
         ...registry.plugins.map(plugin => ({
           id: plugin.id,
-          on: options.simpleRunning === true ? kept(plugin.id) : true,
+          on: options.simpleRunning === true ? kept(plugin.id) || plugin.id === options.alsoRunning : true,
           contract: plugin.contract,
         })),
       ],
@@ -75,7 +79,7 @@ const world = (
 const puts = (transport: RecordingTransport) => transport.sent.filter(request => request.method === 'PUT');
 
 describe('the chat set is the plugins the registry marks', () => {
-  it('names exactly the owner’s fourteen', () => {
+  it('names exactly the owner’s chat set', () => {
     should(
       registry.plugins
         .filter(plugin => plugin.manifest.chatSet === true)
@@ -89,6 +93,8 @@ describe('the chat set is the plugins the registry marks', () => {
         'antigravity',
         'claude-code',
         'codex',
+        'chatgpt-signin',
+        'connections',
         'conversation',
         'copilot',
         'dsh',
@@ -97,12 +103,45 @@ describe('the chat set is the plugins the registry marks', () => {
         'logins',
         'opencode',
         'runtimes',
+        'terminals',
       ].sort(),
     );
   });
 });
 
 describe('fy daemon simple', () => {
+  it('lists what goes off and what stays BEFORE it writes, the same list the Settings confirm shows', async () => {
+    const {
+      world: w,
+      io,
+      transport,
+    } = world({
+      'GET /v1/config/file': FILE('plugins: {}\n'),
+      'PUT /v1/config/file': APPLIED,
+    });
+    should(await runFy(['daemon', 'simple', 'on', '--no-restart'], w)).equal(0);
+    const out = io.stdout();
+    const goesOff = registry.plugins.filter(plugin => !kept(plugin.id)).length;
+    should(out).containEql(`Simple mode turns off ${String(goesOff)} running plugins: `);
+    should(out).containEql('Agenda').and.containEql('Voice');
+    should(out).containEql('It keeps: ').and.containEql('Terminals').and.containEql('Connections');
+    should(out.indexOf('Simple mode turns off')).lessThan(out.indexOf('Simple mode is on'));
+    should(puts(transport).length).equal(1);
+    // Nothing running outside the set: it says none.
+    const settled = world(
+      { 'GET /v1/config/file': FILE('plugins: {}\n'), 'PUT /v1/config/file': APPLIED },
+      { simpleRunning: true },
+    );
+    should(await runFy(['daemon', 'simple', 'on', '--no-restart'], settled.world)).equal(0);
+    should(settled.io.stdout()).containEql('turns off 0 running plugins: none.');
+    const one = world(
+      { 'GET /v1/config/file': FILE('plugins: {}\n'), 'PUT /v1/config/file': APPLIED },
+      { simpleRunning: true, alsoRunning: 'voice' },
+    );
+    should(await runFy(['daemon', 'simple', 'on', '--no-restart'], one.world)).equal(0);
+    should(one.io.stdout()).containEql('turns off 1 running plugin: Voice.');
+  });
+
   it('says off when the file says nothing, and on when it says so', async () => {
     const off = world({ 'GET /v1/config/file': FILE('plugins:\n  voice: off\n') });
     should(await runFy(['daemon', 'simple'], off.world)).equal(0);

@@ -7,7 +7,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { contextFor, parseArgs } from '../lib/check.ts';
 import { strictFindings } from '../../ci/strict-guarantees.ts';
-import type { Finding } from '../lib/graph.ts';
+import { type Finding, chatSetClosedFindings, chatSetServesFindings } from '../lib/graph.ts';
 import { check as actRunner } from '../../validate/act-runner.ts';
 import { appHookFindings } from '../../validate/app-hooks.ts';
 import { check as shellProvides, shellProvidesFindings } from '../../validate/shell-provides.ts';
@@ -301,6 +301,13 @@ describe('core-closed', () => {
 });
 
 describe('chat-set-closed', () => {
+  /** The `needs` closure alone (the fixtures provide no runner or carrier, which the real requirement would flag). */
+  const closure = async (f: Fixture) => chatSetClosedFindings((await contextFor(f.root, NO_BASE).model()).graph);
+  const taker = (id: string, hookName: string, key: string, chatSet: boolean) => ({
+    id,
+    manifestImports: '',
+    manifest: `${chatSet ? '  chatSet: true,\n' : ''}  hooks: { takes: [{ hook: { name: '${hookName}', mode: 'provide' }, key: '${key}' }] },`,
+  });
   const alpha = {
     id: 'alpha',
     contract: portContract('alpha'),
@@ -314,17 +321,70 @@ describe('chat-set-closed', () => {
   });
   test('planted: a chat-set plugin needs a port a non-chat-set plugin provides', async () => {
     const f = ws([alpha, needsAlpha('  chatSet: true,\n')], { pending: ['alpha', 'beta'] });
-    expect(messages(await run(chatSetClosed, f))).toContain('needs "alpha", provided by plugin alpha');
+    expect(messages(await closure(f))).toContain('needs "alpha", provided by plugin alpha');
   });
   test('a chat-set plugin that needs another chat-set plugin passes', async () => {
     const f = ws([{ ...alpha, manifest: `  chatSet: true,\n${alpha.manifest}` }, needsAlpha('  chatSet: true,\n')], {
       pending: ['alpha', 'beta'],
     });
-    expect(messages(await run(chatSetClosed, f))).toBe('');
+    expect(messages(await closure(f))).toBe('');
   });
   test('a plugin outside the chat set may need anything', async () => {
     const f = ws([alpha, needsAlpha('')], { pending: ['alpha', 'beta'] });
-    expect(messages(await run(chatSetClosed, f))).toBe('');
+    expect(messages(await closure(f))).toBe('');
+  });
+  const required = { hooks: { runners: ['tmux'] }, ports: ['alpha'] };
+  const serves = async (f: Fixture) =>
+    messages(chatSetServesFindings((await contextFor(f.root, NO_BASE).model()).graph, required));
+  test('planted: the only taker of a required key sits outside the chat set', async () => {
+    const f = ws(
+      [taker('terminals', 'runners', 'tmux', false), { ...alpha, manifest: `  chatSet: true,\n${alpha.manifest}` }],
+      {
+        pending: ['terminals', 'alpha'],
+      },
+    );
+    expect(await serves(f)).toBe(
+      'terminals: simple mode keeps no taker of runners:tmux (only terminals, not in the chat set)',
+    );
+  });
+  test('planted: nothing takes a required key and nothing provides a required port', async () => {
+    const f = ws([{ id: 'other', manifestImports: '', manifest: '' }], { pending: ['other'] });
+    expect(await serves(f)).toBe(
+      'runners: simple mode keeps no taker of runners:tmux\nalpha: simple mode keeps no provider of port "alpha"',
+    );
+  });
+  test('planted: a required port is provided only outside the chat set', async () => {
+    const f = ws([taker('terminals', 'runners', 'tmux', true), alpha], { pending: ['terminals', 'alpha'] });
+    expect(await serves(f)).toBe(
+      'alpha: simple mode keeps no provider of port "alpha" (only alpha, not in the chat set)',
+    );
+  });
+  test('clean: a chat-set taker and a chat-set provider serve what is required', async () => {
+    const f = ws(
+      [taker('terminals', 'runners', 'tmux', true), { ...alpha, manifest: `  chatSet: true,\n${alpha.manifest}` }],
+      {
+        pending: ['terminals', 'alpha'],
+      },
+    );
+    expect(await serves(f)).toBe('');
+  });
+  test('the REAL registry: the kept set provides Runners tmux and acp, Carriers direct and relay, and placement', async () => {
+    const root = join(import.meta.dir, '../../..');
+    const { graph } = await contextFor(root, NO_BASE).model();
+    const kept = (id: string) => graph.manifests.get(id)?.core === true || graph.manifests.get(id)?.chatSet === true;
+    const takers = (name: string, key: string) =>
+      graph.ids.filter(id =>
+        (graph.manifests.get(id)?.hooks?.takes ?? []).some(take => take.hook.name === name && take.key === key),
+      );
+    for (const [name, key] of [
+      ['runners', 'tmux'],
+      ['runners', 'acp'],
+      ['carriers', 'direct'],
+      ['carriers', 'relay'],
+    ] as const)
+      expect(takers(name, key).some(kept)).toBe(true);
+    expect((graph.providers.get('placement') ?? []).some(kept)).toBe(true);
+    expect(messages(await run(chatSetClosed, { root } as Fixture))).toBe('');
   });
 });
 

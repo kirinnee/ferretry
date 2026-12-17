@@ -3,6 +3,7 @@
  * the edges `needs` and taken hooks make, the order they give, and every way the graph can be wrong
  * (`plugin-graph`, `core-closed`). Pure over loaded manifests; no subsystem is named.
  */
+import { RUNNER_KEYS } from '../../../packages/core/ferrets/contract/ids.ts';
 import { CORE_IDS, KERNEL_BOUND_PORTS, KERNEL_ONLY_PORTS } from '../../../packages/core/kernel/contract/index.ts';
 import type { HookDef, PortToken } from '../../../packages/core/kernel/contract/index.ts';
 import {
@@ -278,5 +279,57 @@ export function chatSetClosedFindings(graph: StartGraph): Finding[] {
         if (!kept(provider))
           findings.push({ check, where: id, message: `needs "${token.name}", provided by plugin ${provider}` });
   }
+  return findings;
+}
+
+/** What the kept set (core + chat set) must still PROVIDE, or simple mode strands a chat (docs/simple-mode.md). */
+export interface SimpleModeNeeds {
+  /** hook name → the keys some kept plugin must take */
+  readonly hooks: Readonly<Record<string, readonly string[]>>;
+  /** port names some kept plugin must provide */
+  readonly ports: readonly string[];
+}
+
+/**
+ * The real requirement: a ferret of every harness runs on `tmux` or `acp` (every `RUNNER_KEYS` key, so a new runner
+ * must be provided or the check says so), a browser reaches the daemon over `direct` or `relay`, and each ferret's
+ * memory-capped slice comes from `placement`.
+ */
+export const SIMPLE_MODE_NEEDS: SimpleModeNeeds = {
+  hooks: { runners: RUNNER_KEYS, carriers: ['direct', 'relay'] },
+  ports: ['placement'],
+};
+
+/**
+ * `chat-set-closed`, second half: closure over `needs` is not enough, because a runner, a carrier or the placement
+ * port is reached by a taken hook or an optional `uses` that no `needs` names, and the plugin that serves it may sit
+ * outside the set (the miss that left simple mode with no runner and no way in). Each required key or port has to have
+ * a provider that is core or in the chat set.
+ */
+export function chatSetServesFindings(graph: StartGraph, required: SimpleModeNeeds = SIMPLE_MODE_NEEDS): Finding[] {
+  const check = 'chat-set-closed';
+  const findings: Finding[] = [];
+  const kept = (id: string): boolean => isCore(id) || graph.manifests.get(id)?.chatSet === true;
+  for (const [hook, keys] of Object.entries(required.hooks))
+    for (const key of keys) {
+      const takers = graph.ids.filter(id =>
+        (graph.manifests.get(id)?.hooks?.takes ?? []).some(take => take.hook.name === hook && take.key === key),
+      );
+      if (!takers.some(kept))
+        findings.push({
+          check,
+          where: takers[0] ?? hook,
+          message: `simple mode keeps no taker of ${hook}:${key}${takers.length > 0 ? ` (only ${takers.join(', ')}, not in the chat set)` : ''}`,
+        });
+    }
+  for (const port of required.ports)
+    if (!(graph.providers.get(port) ?? []).some(kept)) {
+      const only = graph.providers.get(port) ?? [];
+      findings.push({
+        check,
+        where: only[0] ?? port,
+        message: `simple mode keeps no provider of port "${port}"${only.length > 0 ? ` (only ${only.join(', ')}, not in the chat set)` : ''}`,
+      });
+    }
   return findings;
 }
