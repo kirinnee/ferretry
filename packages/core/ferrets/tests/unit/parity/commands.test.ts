@@ -249,6 +249,8 @@ describe('commands parity', () => {
       expect(one.calls).toEqual([
         { route: 'GET /v1/ferrets/:ferretId', init: { params: { ferretId: 'wren' } } },
         { route: 'GET /v1/ferrets/:ferretId/live', init: { params: { ferretId: 'lead' }, quiet: true } },
+        // Piece 39: the detail block also reads the ferret's last start/stop causes (quiet, like the live read).
+        { route: 'GET /v1/ferrets/:ferretId/causes', init: { params: { ferretId: 'lead' }, quiet: true } },
       ]);
       expect(one.out.join('\n')).toContain('wren');
       const json = run({ answers: { [FERRET_ROUTES.get]: lead } });
