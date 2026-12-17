@@ -49,9 +49,10 @@ describe('mergeGateOf across repos', () => {
     should(across(ZINC, card(zinc(), argon()))?.repoWaits).eql([]);
   });
 
-  it('should wait on an earlier PR nobody has read yet, since its state is unknown', () => {
-    const unread = zinc({ state: 'unknown', polledAt: null });
-    should(across(ARGON, card(unread, argon()))?.repoWaits.length).equal(1);
+  it('should never wait on an earlier PR GitHub has not answered for, so a mistyped link cannot hold a PR forever', () => {
+    const stuck = zinc({ state: 'unknown', polledAt: null });
+    should(across(ARGON, card(stuck, argon()))?.repoWaits).eql([]);
+    should(across(ARGON, card(zinc({ state: 'unknown' }), argon()))?.repoWaits).eql([]);
   });
 
   it('should not wait on an earlier PR that merged or was closed', () => {

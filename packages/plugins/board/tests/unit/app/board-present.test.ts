@@ -157,7 +157,7 @@ describe('cardSegments', () => {
     expect(segment(boardTask('F2'), 'pr')).toBeUndefined();
   });
 
-  it('says how far a card across several repos has got: "1 of 2 merged", then "2 of 2"', () => {
+  it('says how far a card across several repos has got: "1/2 PRs", then "2/2"', () => {
     const zinc = pr({ repo: 'acme/zinc', number: 3, url: 'https://github.com/acme/zinc/pull/3' });
     const argon = pr({ repo: 'acme/argon', number: 4, url: 'https://github.com/acme/argon/pull/4' });
     const done = (link: PrLink): PrLink => ({
@@ -168,11 +168,11 @@ describe('cardSegments', () => {
     });
     const on = (prs: PrLink[]) =>
       segment(boardTask('F1', { links: { prs, branch: null, commits: [], docs: [] } }), 'pr');
-    expect(on([done(zinc), argon])?.text).toBe('1 of 2 merged');
-    expect(on([done(zinc), done(argon)])?.text).toBe('2 of 2 merged');
+    expect(on([done(zinc), argon])?.text).toBe('1/2 PRs');
+    expect(on([done(zinc), done(argon)])?.text).toBe('2/2 PRs');
     expect(on([done(zinc), done(argon)])?.icon).toBe('pr-merged');
     // A PR given up on is no longer owed; two PRs in ONE repo stay the plain chip.
-    expect(on([done(zinc), { ...argon, state: 'closed' }])?.text).toBe('1 of 1 merged');
+    expect(on([done(zinc), { ...argon, state: 'closed' }])?.text).toBe('1/1 PRs');
     expect(on([pr(), pr({ number: 8, url: 'https://github.com/acme/app/pull/8' })])?.text).toBe('PR +1');
   });
 

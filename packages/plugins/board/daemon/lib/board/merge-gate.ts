@@ -141,8 +141,9 @@ const clashWaits = (
 
 /**
  * The repo-order waits of the cards that link this PR: for each of their other PRs in an EARLIER repo (under the card's
- * project's order) that is still open or never read, the PR waits on it. A PR of the same repo, a merged one and a closed
- * one hold nothing.
+ * project's order) that is still OPEN, the PR waits on it. A PR of the same repo, a merged one and a closed one hold
+ * nothing, and neither does an `unknown` one: GitHub may never answer for it (a mistyped link, a repo the watcher
+ * cannot see), and nothing could let go of such a wait.
  */
 const repoWaitsOf = (
   url: string,
@@ -154,7 +155,7 @@ const repoWaitsOf = (
     card.links.prs
       .filter(
         other =>
-          (other.state === 'open' || other.state === 'unknown') &&
+          other.state === 'open' &&
           other.repo.toLowerCase() !== pr.repo.toLowerCase() &&
           compareRepos(orders.get(card.projectId) ?? [], other.repo, pr.repo) < 0,
       )

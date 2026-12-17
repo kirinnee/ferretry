@@ -152,10 +152,11 @@ const prSegment = (prs: readonly PrLink[]): BoardSegment | null => {
   const more = set === null && prs.length > 1 ? ` +${prs.length - 1}` : '';
   const make = (text: string, icon: BoardIconName | null, tone: BoardTone, title: string): BoardSegment => ({
     key: 'pr',
-    text: set === null ? `${text}${more}` : `${set.merged} of ${set.total} merged`,
+    // Short on purpose: a lane card on a laptop is ~160 px wide and clips whole items that do not fit; the tooltip says it in full.
+    text: set === null ? `${text}${more}` : `${set.merged}/${set.total} PRs`,
     icon,
     tone,
-    title: `${title} (${pr.repo}#${pr.number})`,
+    title: `${set === null ? '' : `${set.merged} of ${set.total} merged · `}${title} (${pr.repo}#${pr.number})`,
     optional: false,
   });
   if (pr.state === 'merged') return make('PR', 'pr-merged', 'ok', 'Merged');
