@@ -379,3 +379,79 @@ describe('the reply to a bare stop is shown and never spoken', () => {
     expect(reader.observe(rows, LIVE).lines).toEqual([{ id: 'a1#0', text: 'Fine.', kind: 'first' }]);
   });
 });
+
+describe('a growing reply draft and the message that covers it (docs/reply-streaming.md)', () => {
+  const draft = (text: string): LiveRow => ({ id: 'draft:d1', kind: 'assistant', text });
+  const covering = (text: string): LiveRow => ({ id: 'a9', speechId: 'draft:d1', kind: 'assistant', text });
+  /** What the voice hook does with each line: hands it to the voice, which plays it. */
+  const hand = <Looked extends { lines: readonly { id: string }[] }>(
+    reader: ReturnType<typeof createLiveReader>,
+    looked: Looked,
+  ): Looked => {
+    for (const line of looked.lines) reader.accepted(line.id)('played');
+    return looked;
+  };
+
+  test('draft grows -> 2 lines spoken -> final row with speechId lands -> nothing re-spoken -> turn end says only the unclosed rest', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    const one = '<voice>On it.</voice>\n\nLooking at the log.';
+    expect(hand(reader, reader.observe([person('u0'), ask, draft(one)], LIVE)).lines).toEqual([
+      { id: 'draft:d1#0', text: 'On it.', kind: 'first' },
+    ]);
+    const two = `${one}\n\n<voice>Found the cause.</voice>\n\nThe fix is small and`;
+    expect(hand(reader, reader.observe([person('u0'), ask, draft(two)], LIVE)).lines).toEqual([
+      { id: 'draft:d1#1', text: 'Found the cause.', kind: 'line' },
+    ]);
+    // The final row lands, in the same look the draft goes, under the draft's speech id: both lines are already said.
+    const final = `${two} safe.`;
+    const looked = reader.observe([person('u0'), ask, covering(final)], LIVE);
+    expect(looked.lines).toEqual([]);
+    // The turn ends: the reply has only the two closed lines and an unclosed rest, so the reading owes nothing of the lines said.
+    const reading = reader.unsaid({ markdown: final, rows: [{ id: 'a9', speechId: 'draft:d1', text: final }] });
+    expect(reading).toBe('');
+  });
+
+  test('the answer that never closed a line is still said once at turn end', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    const text = 'The whole answer, written without a tag.';
+    expect(hand(reader, reader.observe([person('u0'), ask, draft(text)], LIVE)).lines).toEqual([]);
+    reader.observe([person('u0'), ask, covering(text)], LIVE);
+    expect(reader.unsaid({ markdown: text, rows: [{ id: 'a9', speechId: 'draft:d1', text }] })).toBe(text);
+  });
+
+  test('the unclosed block of the final message is the rest said at turn end, after the lines already spoken', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    hand(reader, reader.observe([person('u0'), ask, draft('<voice>On it.</voice>\n\nWorking.')], LIVE));
+    const final = '<voice>On it.</voice>\n\nWorking.\n\n<voice>All done, it works.';
+    expect(reader.observe([person('u0'), ask, covering(final)], LIVE).lines).toEqual([]);
+    expect(reader.unsaid({ markdown: final, rows: [{ id: 'a9', speechId: 'draft:d1', text: final }] })).toBe(
+      '<voice>All done, it works.</voice>',
+    );
+  });
+
+  test('without a speech id the covering row is a new row (the keying is what prevents the double)', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    hand(reader, reader.observe([person('u0'), ask, draft('<voice>On it.</voice>')], LIVE));
+    const plain: LiveRow = { id: 'a9', kind: 'assistant', text: '<voice>On it.</voice>' };
+    expect(reader.observe([person('u0'), ask, plain], LIVE).lines).toEqual([
+      { id: 'a9#0', text: 'On it.', kind: 'line' },
+    ]);
+  });
+
+  test('a covering row after a tool call still reports progress under the draft id', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    const text = '<voice>Checking.</voice>';
+    reader.observe([person('u0'), ask, covering(text)], LIVE);
+    expect(reader.observe([person('u0'), ask, covering(text), tool()], LIVE).progress).toEqual(['draft:d1#0']);
+  });
+});
