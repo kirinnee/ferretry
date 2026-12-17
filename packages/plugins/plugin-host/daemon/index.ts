@@ -7,11 +7,10 @@ import { RootApprovedCopies } from './adapters/approved-copies.ts';
 import { BunClientBundler } from './adapters/bun-bundler.ts';
 import { BunLauncher } from './adapters/bun-launcher.ts';
 import { IdentityListSigner } from './adapters/list-signer.ts';
-import { BunManifestEvaluator } from './adapters/manifest-evaluator.ts';
 import { RuntimePrograms } from './adapters/programs.ts';
 import { webSha256 } from './adapters/sha256.ts';
 import { RootSourceFolders } from './adapters/source-folders.ts';
-import type { ApprovedCopies, ClientBundler, ManifestEvaluator, SourceFolders } from './lib/ports.ts';
+import type { ApprovedCopies, ClientBundler, SourceFolders } from './lib/ports.ts';
 import { pluginHostRoutes } from './lib/routes.ts';
 import { PluginHost } from './lib/service.ts';
 import { type Launcher, Supervisor } from './lib/supervisor.ts';
@@ -19,7 +18,6 @@ import { type Launcher, Supervisor } from './lib/supervisor.ts';
 /** What a test may stand in. The product passes none: Bun runs every plugin and the folders are read from disk. */
 export interface PluginHostOptions {
   readonly launcher?: Launcher;
-  readonly evaluator?: ManifestEvaluator;
   readonly bundler?: ClientBundler;
   /** A test seeds the plugin folders and the approved copies without a disk; the product reads the two roots. */
   readonly folders?: SourceFolders;
@@ -66,8 +64,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         folders: options.folders ?? new RootSourceFolders(kernel.roots.root('plugin-sources')),
         copies: options.copies ?? new RootApprovedCopies(downloads),
         approvals: new StateApprovalRecord(kernel.state),
-        evaluator: options.evaluator ?? new BunManifestEvaluator(kernel.spawn, programs),
-        bundler: options.bundler ?? new BunClientBundler(),
+        bundler: options.bundler ?? new BunClientBundler(kernel.spawn),
         asks: needs.asks,
         processes: supervisor,
         sha256: webSha256,

@@ -169,7 +169,7 @@ export default definePlugin({
 
   permissions: {
     roots: ['plugin-sources', 'downloads'],
-    // The one program an added plugin needs: Bun runs its manifest reader and its daemon half. A plugin's own `programs` are
+    // The one program an added plugin needs: Bun runs its daemon half and builds its client half (in a sealed child). A plugin's own `programs` are
     // started by its own process, not through this declaration.
     spawn: ['bun'],
   },

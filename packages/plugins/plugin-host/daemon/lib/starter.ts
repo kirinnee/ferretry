@@ -44,7 +44,7 @@ function manifest(id: string, shape: StarterShape): string {
   return `import { cap, definePlugin, panel, route } from '@ferretry/kernel/manifest';
 
 /**
- * ${title(id)}: a plugin you added. The daemon reads this file as data (it runs in a sealed context with only the SDK),
+ * ${title(id)}: a plugin you added. The daemon reads this file as data (it is never run: only literals and the SDK's builders are understood),
  * shows you what it declares, and loads nothing until you approve it. Change \`version\` and \`whatChanged\` with every edit:
  * you read \`whatChanged\` at the yes, above the diff.
  */

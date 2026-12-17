@@ -28,6 +28,8 @@ import { NotRunningError } from './supervisor.ts';
 
 /** The one answer a client half is served with: its hash is its address, so it never changes. */
 const IMMUTABLE = 'public, max-age=31536000, immutable';
+/** The most a request body to a plugin's route may be. */
+const MAX_PROXY_BODY = 4 * 1024 * 1024;
 const CLIENT_FILE = /^([0-9a-f]{64})\.js$/u;
 
 const idOf = (call: CallContext): string => {
@@ -50,10 +52,11 @@ async function answered(work: () => Promise<ApiResponse>): Promise<ApiResponse> 
 export function pluginHostRoutes(host: PluginHost) {
   const proxy = async (call: CallContext): Promise<ApiResponse> => {
     const plugin = call.params.get('pluginId') ?? '';
-    const body =
+    // The body is read only for a call an approved, running plugin declared: anything else is 404 before a byte is read.
+    const body = async (): Promise<string | undefined> =>
       call.request.method === 'GET' || call.request.method === 'HEAD'
         ? undefined
-        : await call.request.text(4 * 1024 * 1024);
+        : await call.request.text(MAX_PROXY_BODY);
     try {
       const answer = await host.proxy(
         plugin,
@@ -62,12 +65,14 @@ export function pluginHostRoutes(host: PluginHost) {
           path: call.request.path,
           query: call.request.query,
           headers: call.request.headers,
-          body,
+          body: undefined,
         }),
+        body,
       );
       if (answer === undefined) return errorResponse(404, 'not found', 'not_found');
       return { status: answer.status, headers: answeredHeaders(answer), body: answer.body };
     } catch (error) {
+      if (error instanceof ApiError) throw error;
       if (error instanceof NotRunningError) return errorResponse(503, error.message, PLUGIN_ERROR_CODES.notRunning);
       return errorResponse(502, 'the plugin did not answer', 'plugin_failed');
     }

@@ -1,7 +1,7 @@
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import type { PluginChannel } from '../lib/channel.ts';
 import type { LaunchSpec, Launcher } from '../lib/supervisor.ts';
-import { BUN, BUN_FLAGS } from './manifest-evaluator.ts';
+import { BUN, BUN_NO_INSTALL } from './bun-command.ts';
 import type { RuntimePrograms } from './programs.ts';
 import { StdioChannel } from './stdio-channel.ts';
 
@@ -18,6 +18,8 @@ export class BunLauncher implements Launcher {
 
   async start(spec: LaunchSpec): Promise<PluginChannel> {
     const { child } = await this.programs.paths();
-    return new StdioChannel(this.spawn.start(BUN, [...BUN_FLAGS, child, spec.entry], { sealed: true, ownGroup: true }));
+    return new StdioChannel(
+      this.spawn.start(BUN, [BUN_NO_INSTALL, 'run', child, spec.entry], { sealed: true, ownGroup: true }),
+    );
   }
 }

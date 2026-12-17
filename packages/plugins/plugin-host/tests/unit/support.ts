@@ -9,10 +9,8 @@ import type {
   ApprovedCopies,
   Bundled,
   ClientBundler,
-  Evaluated,
   FolderRead,
   ListSigner,
-  ManifestEvaluator,
   OwnerAsks,
   SourceFolders,
 } from '../../daemon/lib/ports.ts';
@@ -170,6 +168,16 @@ export class MemoryCopies implements ApprovedCopies {
 
 export class MemoryApprovals implements ApprovalRecord {
   record: Record<string, ApprovedPlugin> = {};
+  rejections: Record<string, string[]> = {};
+  async rejected(): Promise<Readonly<Record<string, readonly string[]>>> {
+    return structuredClone(this.rejections);
+  }
+  async reject(id: string, hash: string): Promise<void> {
+    this.rejections[id] = [...(this.rejections[id] ?? []).filter(known => known !== hash), hash];
+  }
+  async forgetRejected(id: string): Promise<void> {
+    delete this.rejections[id];
+  }
   async all(): Promise<Readonly<Record<string, ApprovedPlugin>>> {
     return { ...this.record };
   }
@@ -178,19 +186,7 @@ export class MemoryApprovals implements ApprovalRecord {
   }
   async delete(id: string): Promise<void> {
     delete this.record[id];
-  }
-}
-
-/** Reads the manifest from a tiny JSON dialect so tests need not run Bun: the file `manifest.ts` holds JSON. */
-export class JsonEvaluator implements ManifestEvaluator {
-  evaluations = 0;
-  async evaluate(source: string): Promise<Evaluated> {
-    this.evaluations += 1;
-    try {
-      return { ok: true, manifest: JSON.parse(source) };
-    } catch {
-      return { ok: false, error: 'not JSON' };
-    }
+    delete this.rejections[id];
   }
 }
 
@@ -207,7 +203,9 @@ export class FakeAsks implements OwnerAsks {
   readonly raised: { input: Parameters<OwnerAsks['raise']>[0]; meta: Parameters<OwnerAsks['raise']>[1] }[] = [];
   readonly closed: { ref: string; reason: string }[] = [];
   failClose = false;
+  failRaise = false;
   async raise(input: Parameters<OwnerAsks['raise']>[0], meta: Parameters<OwnerAsks['raise']>[1]) {
+    if (this.failRaise) throw new Error('the agenda is not reachable');
     this.raised.push({ input, meta });
     return 'A7' as never;
   }
@@ -225,9 +223,9 @@ export class FakeSigner implements ListSigner {
   }
 }
 
-/** A valid manifest as the JSON the evaluator fake reads. */
-export function manifestJson(id: string, overrides: Readonly<Record<string, unknown>> = {}): string {
-  return JSON.stringify({
+/** A valid `manifest.ts`: the SDK import and `export default definePlugin({ … })` over this manifest, written as data. */
+export function manifestText(id: string, overrides: Readonly<Record<string, unknown>> = {}): string {
+  const manifest = {
     id,
     title: 'Standup',
     version: '1.0.0',
@@ -239,7 +237,8 @@ export function manifestJson(id: string, overrides: Readonly<Record<string, unkn
     whatChanged: 'First version.',
     actions: { routes: [{ key: `GET /v1/${id}/hello`, method: 'GET', path: `/v1/${id}/hello` }] },
     ...overrides,
-  });
+  };
+  return `import { definePlugin } from '@ferretry/kernel/manifest';\nexport default definePlugin(${JSON.stringify(manifest, null, 2)});\n`;
 }
 
 export const fixedNow = (): Instant => NOW;

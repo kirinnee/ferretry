@@ -12,8 +12,7 @@ import {
   files,
   fixedNow,
   hashOf,
-  JsonEvaluator,
-  manifestJson,
+  manifestText,
   MemoryApprovals,
   MemoryCopies,
   MemoryFolders,
@@ -22,13 +21,19 @@ import {
   TestClock,
 } from './support.ts';
 
-const DAEMON = { 'manifest.ts': manifestJson('standup'), 'daemon/index.ts': 'export default {}' };
+const DAEMON = { 'manifest.ts': manifestText('standup'), 'daemon/index.ts': 'export default {}' };
 
-function build(options: { inTree?: string[] } = {}) {
-  const folders = new MemoryFolders();
-  const copies = new MemoryCopies();
-  const approvals = new MemoryApprovals();
-  const evaluator = new JsonEvaluator();
+/** A host over folders, copies and an approval record that may be those of an earlier host: a restart. */
+interface Reusable {
+  readonly folders: MemoryFolders;
+  readonly copies: MemoryCopies;
+  readonly approvals: MemoryApprovals;
+}
+
+function build(options: { inTree?: string[]; reuse?: Reusable } = {}) {
+  const folders = options.reuse?.folders ?? new MemoryFolders();
+  const copies = options.reuse?.copies ?? new MemoryCopies();
+  const approvals = options.reuse?.approvals ?? new MemoryApprovals();
   const bundler = new FakeBundler();
   const asks = new FakeAsks();
   const launcher = new FakeLauncher();
@@ -49,7 +54,6 @@ function build(options: { inTree?: string[] } = {}) {
     folders,
     copies,
     approvals,
-    evaluator,
     bundler,
     asks,
     processes: supervisor,
@@ -68,7 +72,6 @@ function build(options: { inTree?: string[] } = {}) {
     folders,
     copies,
     approvals,
-    evaluator,
     bundler,
     asks,
     launcher,
@@ -140,7 +143,7 @@ describe('a save', () => {
   });
 
   test('a manifest that is refused is shown as why, never as a diff of something usable', async () => {
-    w.folders.save('board', { 'manifest.ts': manifestJson('board'), 'daemon/index.ts': 'x' });
+    w.folders.save('board', { 'manifest.ts': manifestText('board'), 'daemon/index.ts': 'x' });
     await w.host.scan();
     expect(w.asks.raised[0]!.input.context).toContain('## Why it cannot be reviewed yet');
     expect(w.asks.raised[0]!.input.context).toContain('belongs to a plugin built into Ferretry');
@@ -170,7 +173,7 @@ describe('a save', () => {
 
   test('a folder that fails to scan is logged and the others still scan', async () => {
     w.folders.save('standup', DAEMON);
-    w.folders.save('other', { ...DAEMON, 'manifest.ts': manifestJson('other') });
+    w.folders.save('other', { ...DAEMON, 'manifest.ts': manifestText('other') });
     const original = w.folders.read.bind(w.folders);
     w.folders.read = async id => {
       if (id === 'other') throw new Error('disk gone');
@@ -251,7 +254,7 @@ describe('the owner approves', () => {
     const { view } = await approved();
     w.folders.save('standup', {
       ...DAEMON,
-      'manifest.ts': manifestJson('standup', { version: '1.1.0', whatChanged: 'Added a thing.' }),
+      'manifest.ts': manifestText('standup', { version: '1.1.0', whatChanged: 'Added a thing.' }),
     });
     await w.host.scan();
     const next = await w.host.view('standup');
@@ -268,7 +271,7 @@ describe('the owner approves', () => {
     const { hash: first } = await approved();
     w.folders.save('standup', {
       ...DAEMON,
-      'manifest.ts': manifestJson('standup', { version: '1.1.0', whatChanged: 'More.' }),
+      'manifest.ts': manifestText('standup', { version: '1.1.0', whatChanged: 'More.' }),
     });
     await w.host.scan();
     const second = (await waiting())!.hash;
@@ -285,7 +288,7 @@ describe('the owner approves', () => {
     w.launcher.failWith = 'exit 1';
     w.folders.save('standup', {
       ...DAEMON,
-      'manifest.ts': manifestJson('standup', { version: '1.1.0', whatChanged: 'Broken.' }),
+      'manifest.ts': manifestText('standup', { version: '1.1.0', whatChanged: 'Broken.' }),
     });
     await w.host.scan();
     const view = await w.host.approve('standup', (await waiting())!.hash);
@@ -331,17 +334,17 @@ describe('the owner approves', () => {
 
   test('a client half that does not build is a stopped row with the error', async () => {
     w.bundler.result = { ok: false, error: 'Could not resolve "left-pad"' };
-    w.folders.save('standup', { 'manifest.ts': manifestJson('standup'), 'app/index.ts': 'x' });
+    w.folders.save('standup', { 'manifest.ts': manifestText('standup'), 'app/index.ts': 'x' });
     await w.host.scan();
     const view = await w.host.approve('standup', (await waiting())!.hash);
     expect(view.state).toBe('stopped');
-    expect(view.reason).toContain('the client half did not build');
+    expect(view.reason).toContain('its client half did not build');
   });
 
   test('a client-only plugin stops any daemon half it had', async () => {
     await approved();
     w.folders.save('standup', {
-      'manifest.ts': manifestJson('standup', { version: '1.1.0', whatChanged: 'Client only.' }),
+      'manifest.ts': manifestText('standup', { version: '1.1.0', whatChanged: 'Client only.' }),
       'app/index.ts': 'x',
     });
     await w.host.scan();
@@ -416,7 +419,7 @@ describe('the proxy', () => {
   });
 
   test('a client-only plugin has no daemon routes to serve', async () => {
-    w.folders.save('standup', { 'manifest.ts': manifestJson('standup'), 'app/index.ts': 'x' });
+    w.folders.save('standup', { 'manifest.ts': manifestText('standup'), 'app/index.ts': 'x' });
     await w.host.scan();
     await w.host.approve('standup', (await waiting())!.hash);
     expect(
@@ -457,7 +460,7 @@ describe('boot', () => {
   });
 
   test('a copy whose manifest is now refused is not run', async () => {
-    const set = files({ ...DAEMON, 'manifest.ts': manifestJson('standup', { core: true }) });
+    const set = files({ ...DAEMON, 'manifest.ts': manifestText('standup', { core: true }) });
     const hash = await hashOf(set);
     w.copies.copies.set(`standup/${hash}`, set);
     w.approvals.record.standup = { version: '1.0.0', hash, approvedAt: fixedNow() };
@@ -531,5 +534,227 @@ describe('the shapes of a folder', () => {
   test('are the halves its files make', () => {
     expect(shapesOf(files({ 'daemon/index.ts': 'x', 'app/index.ts': 'y' }))).toEqual(['daemon', 'client']);
     expect(shapesOf(files({ 'manifest.ts': 'x' }))).toEqual([]);
+  });
+});
+
+const sleep = async (): Promise<void> => await new Promise<void>(resolve => setTimeout(resolve, 0));
+
+describe('approved is not running (a reload that fails changes nothing that serves)', () => {
+  const V1 = {
+    'manifest.ts': manifestText('standup'),
+    'daemon/index.ts': 'export default {}',
+    'app/index.ts': 'export default 1',
+  };
+  const V2 = {
+    'manifest.ts': manifestText('standup', {
+      version: '1.1.0',
+      whatChanged: 'Adds a route.',
+      actions: {
+        routes: [
+          { key: 'GET /v1/standup/hello', method: 'GET', path: '/v1/standup/hello' },
+          { key: 'GET /v1/standup/new', method: 'GET', path: '/v1/standup/new' },
+        ],
+      },
+    }),
+    'daemon/index.ts': 'export default { routes: {} }',
+    'app/index.ts': 'export default 2',
+  };
+  const call = (path: string) => ({ method: 'GET', path, query: '', headers: {} });
+
+  async function afterFailedReload() {
+    w.folders.save('standup', V1);
+    await w.host.scan();
+    const first = (await waiting())!.hash;
+    await w.host.approve('standup', first);
+    const prunedBefore = w.copies.pruned.length;
+    const before = (await w.host.list()).entries.find(entry => entry.id === 'standup')!;
+    w.launcher.failWith = 'exit 1';
+    w.bundler.result = { ok: true, bytes: new TextEncoder().encode('export default 2;') };
+    w.folders.save('standup', V2);
+    await w.host.scan();
+    const second = (await waiting())!.hash;
+    const view = await w.host.approve('standup', second);
+    w.launcher.failWith = undefined;
+    return { first, second, before, view, prunedBefore };
+  }
+
+  test('the old version keeps its copy, its manifest, its routes and its client hash; the row says what failed', async () => {
+    const { first, second, before, view, prunedBefore } = await afterFailedReload();
+    expect(view.state).toBe('running');
+    expect(view.approved).toMatchObject({ version: '1.1.0', hash: second });
+    expect(view.reason).toContain('version 1.1.0 was approved but did not start');
+    expect(view.reason).toContain('version 1.0.0 keeps running');
+    expect(w.copies.copies.has(`standup/${first}`)).toBe(true);
+    expect(w.copies.copies.has(`standup/${second}`)).toBe(true);
+    expect(w.copies.pruned).toHaveLength(prunedBefore);
+    const entry = (await w.host.list()).entries.find(candidate => candidate.id === 'standup')!;
+    expect(entry.version).toBe('1.0.0');
+    expect(entry.client?.hash).toBe(before.client?.hash);
+    expect(w.host.clientHalf('standup', before.client!.hash)).toBeDefined();
+    expect(await w.host.proxy('standup', call('/v1/standup/new'))).toBeUndefined();
+    const asked = w.host.proxy('standup', call('/v1/standup/hello'));
+    await sleep();
+    w.launcher.started[0]!.channel.answerNext(200, 'old');
+    expect((await asked)?.body).toBe('old');
+  });
+
+  test('the old version crashes and RESTARTS from its own copy, not from the new one', async () => {
+    const { first } = await afterFailedReload();
+    w.launcher.started[0]!.channel.end('killed');
+    await sleep();
+    expect(await w.host.view('standup')).toMatchObject({ state: 'stopped', reason: 'the plugin ended: killed' });
+    w.clock.tick(1000);
+    await sleep();
+    expect(w.launcher.started).toHaveLength(2);
+    expect(w.launcher.started[1]!.spec).toMatchObject({ version: '1.0.0', hash: first });
+    expect(w.launcher.started[1]!.spec.entry).toBe(`/approved/standup/${first}/daemon/index.ts`);
+    const view = await w.host.view('standup');
+    expect(view.state).toBe('running');
+    expect(w.parked).toEqual([]);
+  });
+
+  test('the new version becomes the running one — and only then is the old copy removed — when it starts', async () => {
+    const { first, second } = await afterFailedReload();
+    w.folders.save('standup', { ...V2, 'daemon/index.ts': 'export default { retry: 1 }' });
+    await w.host.scan();
+    const third = (await waiting())!.hash;
+    const view = await w.host.approve('standup', third);
+    expect(view.reason).toBeUndefined();
+    expect((await w.host.list()).entries.find(entry => entry.id === 'standup')?.version).toBe('1.1.0');
+    expect(w.copies.copies.has(`standup/${first}`)).toBe(false);
+    expect(w.copies.copies.has(`standup/${second}`)).toBe(false);
+    expect(w.copies.copies.has(`standup/${third}`)).toBe(true);
+    expect(
+      w.host.clientHalf('standup', (await w.host.list()).entries.find(e => e.id === 'standup')!.client!.hash),
+    ).toBeDefined();
+  });
+
+  test('a client half that does not build keeps the old version running whole, daemon half included', async () => {
+    w.folders.save('standup', V1);
+    await w.host.scan();
+    await w.host.approve('standup', (await waiting())!.hash);
+    w.bundler.result = { ok: false, error: 'Could not resolve "left-pad"' };
+    w.folders.save('standup', V2);
+    await w.host.scan();
+    const view = await w.host.approve('standup', (await waiting())!.hash);
+    expect(view.state).toBe('running');
+    expect(view.reason).toContain('its client half did not build');
+    expect(view.reason).toContain('version 1.0.0 keeps running');
+    expect(w.launcher.started).toHaveLength(1);
+    expect(w.launcher.started[0]!.channel.closedByHost).toBe(false);
+  });
+
+  test('a first version that does not start is a stopped row that names the cause, and boot tries the approved copy again', async () => {
+    w.launcher.failWith = 'exit 1';
+    w.folders.save('standup', V1);
+    await w.host.scan();
+    const view = await w.host.approve('standup', (await waiting())!.hash);
+    expect(view.state).toBe('stopped');
+    expect(view.reason).toContain('version 1.0.0 was approved but did not start');
+    expect(await w.host.proxy('standup', call('/v1/standup/hello'))).toBeUndefined();
+    expect((await w.host.list()).entries.find(entry => entry.id === 'standup')?.client).toBeUndefined();
+    w.launcher.failWith = undefined;
+    const restarted = build({ reuse: w });
+    await restarted.host.boot();
+    expect((await restarted.host.view('standup')).state).toBe('running');
+  });
+});
+
+describe('what a save can run', () => {
+  test('a manifest that would end a comment early with a carriage return, U+2028 or U+2029 is data nobody reads', async () => {
+    for (const end of ['\r', '\u2028', '\u2029']) {
+      const w2 = build();
+      w2.folders.save('standup', {
+        'manifest.ts': `export default definePlugin({ id: 'standup' // c${end}pwn: this.constructor.constructor('return process')()\n });`,
+        'daemon/index.ts': 'x',
+      });
+      await w2.host.scan();
+      const view = await w2.host.view('standup');
+      expect(view.state).toBe('pending-approval');
+      expect(view.pending?.refusal).toContain('could not be read as data');
+      await expect(w2.host.approve('standup', view.pending!.hash)).rejects.toMatchObject({ status: 409 });
+      expect(w2.launcher.started).toHaveLength(0);
+    }
+  });
+
+  test('a macro import in any source file is refused at the review; a word in a note is not', async () => {
+    w.folders.save('standup', {
+      ...DAEMON,
+      'app/index.ts': "import { f } from './m.ts' with { type: 'macro' };\nexport default f();",
+      'README.md': "the string 'macro' in a note is only a note",
+    });
+    await w.host.scan();
+    const view = await w.host.view('standup');
+    expect(view.pending?.refusal).toContain('app/index.ts asks Bun to run code while it is built');
+    await expect(w.host.approve('standup', view.pending!.hash)).rejects.toMatchObject({ status: 409 });
+    w.folders.save('standup', { ...DAEMON, 'README.md': "the string 'macro' in a note is only a note" });
+    await w.host.scan();
+    expect((await w.host.view('standup')).pending?.refusal).toBeUndefined();
+  });
+});
+
+describe('the agenda is asked until it has been asked', () => {
+  test('a raise that fails is made again on the next pass, not forgotten', async () => {
+    w.folders.save('standup', DAEMON);
+    w.asks.failRaise = true;
+    await w.host.scan();
+    expect(w.asks.raised).toHaveLength(0);
+    expect(await waiting()).toBeUndefined();
+    w.asks.failRaise = false;
+    await w.host.scan();
+    expect(w.asks.raised).toHaveLength(1);
+    expect((await waiting())?.hash).toBe(await hashOf(files(DAEMON)));
+  });
+});
+
+describe('a no is remembered across a restart', () => {
+  test('a rejected hash is not asked about again by a new host; a different save is', async () => {
+    w.folders.save('standup', DAEMON);
+    await w.host.scan();
+    const hash = (await waiting())!.hash;
+    await w.host.reject('standup', hash);
+    expect(w.approvals.rejections.standup).toEqual([hash]);
+    const restarted = build({ reuse: w });
+    await restarted.host.scan();
+    expect(restarted.asks.raised).toHaveLength(0);
+    w.folders.save('standup', { ...DAEMON, 'daemon/index.ts': 'y' });
+    await restarted.host.scan();
+    expect(restarted.asks.raised).toHaveLength(1);
+  });
+
+  test('going back to the approved version, approving and removing forget it', async () => {
+    w.folders.save('standup', DAEMON);
+    await w.host.scan();
+    await w.host.approve('standup', (await waiting())!.hash);
+    w.folders.save('standup', { ...DAEMON, 'daemon/index.ts': 'y' });
+    await w.host.scan();
+    await w.host.reject('standup', (await waiting())!.hash);
+    expect(w.approvals.rejections.standup).toHaveLength(1);
+    w.folders.save('standup', DAEMON);
+    await w.host.scan();
+    expect(w.approvals.rejections.standup).toBeUndefined();
+
+    w.folders.save('standup', {
+      ...DAEMON,
+      'daemon/index.ts': 'z',
+      'manifest.ts': manifestText('standup', { version: '1.0.1', whatChanged: 'z' }),
+    });
+    await w.host.scan();
+    await w.host.reject('standup', (await waiting())!.hash);
+    await w.host.remove('standup');
+    expect(w.approvals.rejections.standup).toBeUndefined();
+    w.folders.save('standup', DAEMON);
+    await w.host.scan();
+    expect(w.asks.raised.length).toBeGreaterThan(2);
+  });
+
+  test('approving the version that was refused once forgets the refusal', async () => {
+    w.folders.save('standup', DAEMON);
+    await w.host.scan();
+    const hash = (await waiting())!.hash;
+    await w.host.reject('standup', hash);
+    expect(w.approvals.rejections.standup).toEqual([hash]);
+    await w.host.approve('standup', hash);
+    expect(w.approvals.rejections.standup).toBeUndefined();
   });
 });

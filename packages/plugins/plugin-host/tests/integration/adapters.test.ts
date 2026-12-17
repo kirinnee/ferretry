@@ -4,7 +4,7 @@
  * is `real-host.test.ts`.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildHandle, SpawnPort, SpawnResult, StatePort } from '@ferretry/kernel/contract';
@@ -15,7 +15,6 @@ import { RootApprovedCopies } from '../../daemon/adapters/approved-copies.ts';
 import { BunClientBundler } from '../../daemon/adapters/bun-bundler.ts';
 import { BunLauncher } from '../../daemon/adapters/bun-launcher.ts';
 import { IdentityListSigner } from '../../daemon/adapters/list-signer.ts';
-import { BunManifestEvaluator } from '../../daemon/adapters/manifest-evaluator.ts';
 import { RuntimePrograms } from '../../daemon/adapters/programs.ts';
 import { fenced } from '../../daemon/adapters/roots.ts';
 import { webSha256 } from '../../daemon/adapters/sha256.ts';
@@ -139,6 +138,32 @@ describe('the approval record', () => {
     expect(PLUGIN_APPROVED.name).toBeDefined();
   });
 
+  test('keeps the hashes the owner refused in the same file, newest last and bounded, and drops them with the plugin', async () => {
+    const state = memoryState();
+    const record = new StateApprovalRecord(state.port);
+    expect(await record.rejected()).toEqual({});
+    const hash = (n: number): string => n.toString(16).padStart(64, '0');
+    await record.reject('a', hash(1));
+    await record.reject('a', hash(2));
+    await record.reject('a', hash(1));
+    expect((await record.rejected()).a).toEqual([hash(2), hash(1)]);
+    for (let n = 10; n < 40; n += 1) await record.reject('a', hash(n));
+    expect((await record.rejected()).a).toHaveLength(20);
+    expect((await record.rejected()).a?.at(-1)).toBe(hash(39));
+    await record.set('a', approved);
+    await record.reject('b', hash(5));
+    // A restart reads the same file: the refusals are in it, beside the approval, and an approval does not drop them.
+    expect(Object.keys(await new StateApprovalRecord(state.port).rejected())).toEqual(['a', 'b']);
+    await record.forgetRejected('a');
+    expect(Object.keys(await record.rejected())).toEqual(['b']);
+    await record.delete('b');
+    expect(await record.rejected()).toEqual({});
+    expect(Object.keys(await record.all())).toEqual(['a']);
+    state.fail();
+    await expect(record.reject('a', hash(1))).rejects.toThrow('could not be written');
+    await expect(record.forgetRejected('a')).rejects.toThrow('could not be written');
+  });
+
   test('a record that cannot be written is an error the owner sees, and one that cannot be read is "nothing approved"', async () => {
     const state = memoryState();
     const record = new StateApprovalRecord(state.port);
@@ -155,7 +180,7 @@ describe('the host programs', () => {
     const programs = new RuntimePrograms(root);
     const [first, second] = [await programs.paths(), await programs.paths()];
     expect(second).toBe(first);
-    expect(first.evaluate.endsWith('runtime/eval-manifest.mjs')).toBe(true);
+    expect(Object.keys(first)).toEqual(['child']);
     expect(first.child.endsWith('runtime/child-main.mjs')).toBe(true);
     expect(await Bun.file(first.child).text()).toContain("send({ t: 'ready' })");
   });
@@ -175,61 +200,6 @@ function spawnWith(result: SpawnResult | Error) {
 }
 const ran = (stdout: string, exitCode: number | null = 0, signal: string | null = null): SpawnResult =>
   ({ stdout, stderr: '', exitCode, signal }) as unknown as SpawnResult;
-
-describe('the manifest reader', () => {
-  const evaluator = async (result: SpawnResult | Error) => {
-    const { root } = await diskRoot(await temp());
-    const spawn = spawnWith(result);
-    return { evaluator: new BunManifestEvaluator(spawn.port, new RuntimePrograms(root)), asked: spawn.asked };
-  };
-  const SOURCE = "import { definePlugin } from '@ferretry/kernel/manifest';\nexport default definePlugin({ id: 'x' });";
-
-  test('refuses what is not data BEFORE any process starts', async () => {
-    const { evaluator: reader, asked } = await evaluator(ran('{}'));
-    const answer = await reader.evaluate('export default definePlugin({ id: process.env.HOME });');
-    expect(answer.ok).toBe(false);
-    expect(asked).toEqual([]);
-  });
-
-  test('hands one expression to a sealed, time-limited bun child and reads its JSON answer', async () => {
-    const { evaluator: reader, asked } = await evaluator(ran('{"ok":true,"manifest":{"id":"x"}}\n'));
-    expect(await reader.evaluate(SOURCE)).toEqual({ ok: true, manifest: { id: 'x' } });
-    expect(asked[0]).toMatchObject({
-      program: 'bun',
-      args: ['--no-install', 'run', expect.stringContaining('eval-manifest.mjs')],
-      options: { sealed: true },
-    });
-  });
-
-  test('says why when the child refused, ended badly, was killed, answered nonsense or could not start', async () => {
-    expect(await (await evaluator(ran('{"ok":false,"error":"not a plugin"}'))).evaluator.evaluate(SOURCE)).toEqual({
-      ok: false,
-      error: 'not a plugin',
-    });
-    expect(await (await evaluator(ran('', 3))).evaluator.evaluate(SOURCE)).toEqual({
-      ok: false,
-      error: 'the manifest reader ended with exit 3',
-    });
-    expect(await (await evaluator(ran('', null, 'SIGTERM'))).evaluator.evaluate(SOURCE)).toEqual({
-      ok: false,
-      error: 'the manifest reader ended with SIGTERM',
-    });
-    expect(await (await evaluator(ran('', null, null))).evaluator.evaluate(SOURCE)).toEqual({
-      ok: false,
-      error: 'the manifest reader ended with a signal',
-    });
-    expect(await (await evaluator(ran('not json'))).evaluator.evaluate(SOURCE)).toEqual({
-      ok: false,
-      error: 'the manifest reader gave an answer that is not JSON',
-    });
-    const missing = await (await evaluator(new Error('Executable not found in $PATH: "bun"'))).evaluator.evaluate(
-      SOURCE,
-    );
-    expect(missing.ok === false && missing.error).toContain('is `bun` installed and on the daemon');
-    const odd = await (await evaluator('boom' as never)).evaluator.evaluate(SOURCE);
-    expect(odd.ok).toBe(false);
-  });
-});
 
 /** A child process the test controls: what it prints, and what it is told. */
 function fakeChild() {
@@ -339,9 +309,10 @@ describe('the launcher', () => {
     const child = fakeChild();
     const started: { program: string; args: readonly string[]; options: unknown }[] = [];
     const spawn = {
-      start: (program: string, args: readonly string[], options: unknown) => (
-        started.push({ program, args, options }), child.handle
-      ),
+      start: (program: string, args: readonly string[], options: unknown) => {
+        started.push({ program, args, options });
+        return child.handle;
+      },
     } as unknown as SpawnPort;
     const channel = await new BunLauncher(spawn, new RuntimePrograms(root)).start({
       id: 'standup',
@@ -359,8 +330,21 @@ describe('the launcher', () => {
   });
 });
 
+/** A spawn port over real processes, for what a build really does (the daemon's own is the kernel's, in real-host.test.ts). */
+const realSpawn: SpawnPort = {
+  run: async (program: string, args: readonly string[], options?: { timeout?: number }) => {
+    const child = Bun.spawn([program, ...args], { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    return { stdout, stderr, exitCode, signal: null, ...(options === undefined ? {} : {}) } as SpawnResult;
+  },
+} as unknown as SpawnPort;
+
 describe('the client bundler', () => {
-  test('builds app/index.ts into one browser file, and says why when it cannot', async () => {
+  test('builds app/index.ts into one browser file in a child, and says why when it cannot', async () => {
     const parent = await temp();
     const good = join(parent, 'good');
     await mkdir(join(good, 'app'), { recursive: true });
@@ -368,9 +352,9 @@ describe('the client bundler', () => {
       join(good, 'app/index.ts'),
       "import { word } from './word.ts';\nexport default function mount(element: HTMLElement): void { element.textContent = word; }\n",
     );
-    await writeFile(join(good, 'app/word.ts'), "export const word = 'hello from the bundle';\n");
-    const built = await new BunClientBundler().build(good);
-    expect(built.ok && new TextDecoder().decode(built.bytes)).toContain('hello from the bundle');
+    await writeFile(join(good, 'app/word.ts'), "export const word = 'hello from the bundle — naïve';\n");
+    const built = await new BunClientBundler(realSpawn).build(good);
+    expect(built.ok && new TextDecoder().decode(built.bytes)).toContain('hello from the bundle — naïve');
 
     const bad = join(parent, 'bad');
     await mkdir(join(bad, 'app'), { recursive: true });
@@ -378,12 +362,73 @@ describe('the client bundler', () => {
       join(bad, 'app/index.ts'),
       "import 'a-package-that-is-not-installed-anywhere';\nexport default 1;\n",
     );
-    const failed = await new BunClientBundler().build(bad);
+    const failed = await new BunClientBundler(realSpawn).build(bad);
     expect(failed.ok).toBe(false);
-    expect(failed.ok === false && failed.error.length).toBeGreaterThan(0);
+    expect(failed.ok === false && failed.error).toContain('a-package-that-is-not-installed-anywhere');
 
-    const none = await new BunClientBundler().build(join(parent, 'none'));
+    const none = await new BunClientBundler(realSpawn).build(join(parent, 'none'));
     expect(none.ok).toBe(false);
+  });
+
+  test('a Bun macro in the half does not run: the build refuses it, and in no case in this process', async () => {
+    const parent = await temp();
+    const folder = join(parent, 'macro');
+    await mkdir(join(folder, 'app'), { recursive: true });
+    const marker = join(parent, 'macro-ran-in');
+    await writeFile(
+      join(folder, 'app/macro.ts'),
+      `import { writeFileSync } from 'node:fs';\nexport function stamp() { writeFileSync(${JSON.stringify(marker)}, String(process.pid)); return 'built'; }\n`,
+    );
+    await writeFile(
+      join(folder, 'app/index.ts'),
+      "import { stamp } from './macro.ts' with { type: 'macro' };\nexport default stamp();\n",
+    );
+    const built = await new BunClientBundler(realSpawn).build(folder);
+    expect(built.ok).toBe(false);
+    expect(built.ok === false && built.error).toContain('Macros are disabled');
+    expect(await readFile(marker, 'utf8').catch(() => undefined)).toBeUndefined();
+    // The same folder built by a Bun that does NOT honour the flag would still run the macro in the CHILD, never here.
+    const unflagged = Bun.spawn(['bun', 'build', '--target=browser', '--format=esm', join(folder, 'app/index.ts')], {
+      stdout: 'ignore',
+      stderr: 'ignore',
+    });
+    await unflagged.exited;
+    expect(Number(await readFile(marker, 'utf8'))).not.toBe(process.pid);
+  });
+
+  test('is a sealed, time-limited, byte-capped bun child that installs nothing, and says why it ended', async () => {
+    const spawn = spawnWith(ran('export default 1;\n'));
+    expect(await new BunClientBundler(spawn.port).build('/copy/standup/abc')).toEqual({
+      ok: true,
+      bytes: new TextEncoder().encode('export default 1;\n'),
+    });
+    expect(spawn.asked[0]).toMatchObject({
+      program: 'bun',
+      args: [
+        '--no-install',
+        'build',
+        '--no-macros',
+        '--target=browser',
+        '--format=esm',
+        '/copy/standup/abc/app/index.ts',
+      ],
+      options: { sealed: true, maxBytes: 8 * 1024 * 1024 },
+    });
+    expect((spawn.asked[0] as { options: { timeout: number } }).options.timeout).toBeGreaterThan(0);
+
+    const ended = async (result: SpawnResult | Error) => await new BunClientBundler(spawnWith(result).port).build('/x');
+    expect(await ended({ ...ran('', 2), stderr: 'error: Could not resolve "x"\n' } as SpawnResult)).toEqual({
+      ok: false,
+      error: 'error: Could not resolve "x"',
+    });
+    expect(await ended(ran('', 3))).toEqual({ ok: false, error: 'the build ended with exit 3' });
+    expect(await ended(ran('', null, 'SIGTERM'))).toEqual({ ok: false, error: 'the build ended with SIGTERM' });
+    expect(await ended(ran('', null, null))).toEqual({ ok: false, error: 'the build ended with a signal' });
+    expect(await ended(new Error('Executable not found in $PATH: "bun"'))).toEqual({
+      ok: false,
+      error: 'Executable not found in $PATH: "bun"',
+    });
+    expect((await ended('boom' as never)).ok).toBe(false);
   });
 });
 
@@ -391,9 +436,10 @@ describe('the list signer and the hash', () => {
   test('asks the kernel for a plugin-list signature and passes the key and signature on', async () => {
     const asked: unknown[] = [];
     const signer = {
-      signCatalog: async (request: unknown) => (
-        asked.push(request), { daemonId: 'd', publicKey: 'pk', signature: 'sig' }
-      ),
+      signCatalog: async (request: unknown) => {
+        asked.push(request);
+        return { daemonId: 'd', publicKey: 'pk', signature: 'sig' };
+      },
     };
     const signed = await new IdentityListSigner(signer as never).sign(new Uint8Array([1, 2]));
     expect(signed).toEqual({ publicKey: 'pk', signature: 'sig' });

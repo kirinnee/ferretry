@@ -3,8 +3,8 @@ import { isSecurityPath, PLUGIN_ID_PATTERN } from '../../contract/index.ts';
 
 /**
  * AN ADDED PLUGIN'S MANIFEST, checked (docs/code-plugins.md, "The manifest"). `manifest.ts` is the in-tree `definePlugin`
- * shape; the daemon evaluates it in a child process (never in itself), gets plain JSON back and checks it HERE before
- * anything is shown to the owner or listed. Pure: the evaluation, the folder and the clock are somebody else's.
+ * shape; the daemon READS it as data (`lib/manifest-source.ts`: tokens in, plain JSON out, nothing evaluated anywhere) and checks the
+ * result HERE before anything is shown to the owner or listed. Pure: the folder and the clock are somebody else's.
  *
  * What is refused is what an added plugin could use to pretend to be something it is not: an id an in-tree plugin holds,
  * a core or security-path claim, a route outside its own `/v1/<id>/`, and every field that wires it into the kernel's
@@ -172,7 +172,7 @@ function hookPointsOf(
   return points;
 }
 
-/** Checks what the child process evaluated `manifest.ts` to. Every problem is a sentence the owner or the author can act on. */
+/** Checks what `manifest.ts` was read as. Every problem is a sentence the owner or the author can act on. */
 export function checkAddedManifest(raw: unknown, context: ManifestContext): ManifestVerdict {
   const manifest = record(raw);
   if (manifest === undefined)

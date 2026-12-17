@@ -15,7 +15,12 @@ export const ApprovedPluginSchema = z.strictObject({
 });
 export type ApprovedPlugin = z.infer<typeof ApprovedPluginSchema>;
 
-export const ApprovedFileSchema = z.strictObject({ plugins: z.record(PluginHostIdSchema, ApprovedPluginSchema) });
+/** Hashes the owner said no to, per plugin (newest last): a restart must not ask about each of them again. */
+export const REJECTED_PER_PLUGIN = 20;
+export const ApprovedFileSchema = z.strictObject({
+  plugins: z.record(PluginHostIdSchema, ApprovedPluginSchema),
+  rejected: z.record(PluginHostIdSchema, z.array(ClientHashSchema).max(REJECTED_PER_PLUGIN)).default({}),
+});
 export type ApprovedFile = z.infer<typeof ApprovedFileSchema>;
 
 export const PLUGIN_APPROVED = defineState({

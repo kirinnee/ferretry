@@ -39,23 +39,19 @@ export interface ApprovedCopies {
 export interface ApprovalRecord {
   all(): Promise<Readonly<Record<string, ApprovedPlugin>>>;
   set(id: string, approved: ApprovedPlugin): Promise<void>;
+  /** Forgets the approval AND every rejected hash of this plugin. */
   delete(id: string): Promise<void>;
-}
-
-export type Evaluated =
-  | { readonly ok: true; readonly manifest: unknown }
-  | { readonly ok: false; readonly error: string };
-
-/** Evaluates a plugin's `manifest.ts` text to plain JSON, in a child process and a sealed context. Never in the daemon. */
-export interface ManifestEvaluator {
-  evaluate(source: string): Promise<Evaluated>;
+  /** The hashes the owner said no to, per plugin: a restart does not ask about them again. */
+  rejected(): Promise<Readonly<Record<string, readonly string[]>>>;
+  reject(id: string, hash: string): Promise<void>;
+  forgetRejected(id: string): Promise<void>;
 }
 
 export type Bundled =
   | { readonly ok: true; readonly bytes: Uint8Array }
   | { readonly ok: false; readonly error: string };
 
-/** Builds a plugin's client half into one browser JS file from an approved copy's folder. */
+/** Builds a plugin's client half into one browser JS file from an APPROVED copy's folder, by a sealed Bun run outside the daemon. */
 export interface ClientBundler {
   build(directory: string): Promise<Bundled>;
 }

@@ -3,9 +3,9 @@ import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { device, ferret, fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import { PluginListChanged, PluginListSchema } from '../../contract/index.ts';
 import { PLUGIN_HOST_BOOT_JOB, PLUGIN_HOST_SCAN_JOB, pluginHostDaemon } from '../../daemon/index.ts';
-import { FakeBundler, FakeLauncher, JsonEvaluator, manifestJson, MemoryCopies, MemoryFolders } from './support.ts';
+import { FakeBundler, FakeLauncher, manifestText, MemoryCopies, MemoryFolders } from './support.ts';
 
-const DAEMON_FILES = { 'manifest.ts': manifestJson('standup'), 'daemon/index.ts': 'export default {}' };
+const DAEMON_FILES = { 'manifest.ts': manifestText('standup'), 'daemon/index.ts': 'export default {}' };
 
 async function boot() {
   const launcher = new FakeLauncher();
@@ -24,9 +24,7 @@ async function boot() {
   };
   const folders = new MemoryFolders();
   const host = await testHost({
-    plugins: [
-      pluginHostDaemon({ launcher, evaluator: new JsonEvaluator(), bundler, folders, copies: new MemoryCopies() }),
-    ],
+    plugins: [pluginHostDaemon({ launcher, bundler, folders, copies: new MemoryCopies() })],
     fakes: { gate, asks },
     clock: fixedClock('2026-12-17T08:00:00.000Z'),
   });
@@ -108,6 +106,41 @@ describe('the routes', () => {
     expect(answered.body).toBe('hello');
     expect((await host.request('GET', '/v1/standup/nothing', { as: owner() })).status).toBe(404);
     expect((await host.request('GET', '/v1/nobody/at/all', { as: owner() })).status).toBe(404);
+    await host.stop();
+  });
+
+  test('a body posted to a declared route reaches the plugin, and one over the limit is 413 before the plugin hears of it', async () => {
+    const { host, launcher, add } = await boot();
+    await add({
+      'manifest.ts': manifestText('standup', {
+        actions: { routes: [{ key: 'POST /v1/standup/note', method: 'POST', path: '/v1/standup/note' }] },
+      }),
+      'daemon/index.ts': 'export default {}',
+    });
+    await host.runJob(PLUGIN_HOST_SCAN_JOB);
+    const hash = (
+      (await host.request('GET', '/v1/plugins/added', { as: owner() })).json() as {
+        plugins: { pending: { hash: string } }[];
+      }
+    ).plugins[0]!.pending.hash;
+    await host.request('POST', '/v1/plugins/added/standup/approve', { as: owner(), body: { hash } });
+    const posted = host.request('POST', '/v1/standup/note', { as: owner(), body: { text: 'hello' } });
+    await host.settle();
+    const sent = launcher.started[0]!.channel.sent.find(message => message.t === 'req');
+    expect(sent).toMatchObject({ method: 'POST', path: '/v1/standup/note', body: '{"text":"hello"}' });
+    launcher.started[0]!.channel.answerNext(201, 'noted');
+    expect((await posted).status).toBe(201);
+    const huge = await host.request('POST', '/v1/standup/note', {
+      as: owner(),
+      body: { text: 'x'.repeat(5 * 1024 * 1024) },
+    });
+    expect(huge.status).toBe(413);
+    expect(launcher.started[0]!.channel.sent.filter(message => message.t === 'req')).toHaveLength(1);
+    // A body sent to a route nobody declared is not read at all: 404, however large.
+    expect(
+      (await host.request('POST', '/v1/standup/other', { as: owner(), body: { text: 'x'.repeat(5 * 1024 * 1024) } }))
+        .status,
+    ).toBe(404);
     await host.stop();
   });
 
@@ -211,7 +244,7 @@ describe('the routes', () => {
 
   test('a plugin that was parked is audited once', async () => {
     const { host, launcher, gate, add } = await boot();
-    await add({ 'manifest.ts': manifestJson('standup'), 'daemon/index.ts': 'x' });
+    await add({ 'manifest.ts': manifestText('standup'), 'daemon/index.ts': 'x' });
     await host.runJob(PLUGIN_HOST_SCAN_JOB);
     const hash = (
       (await host.request('GET', '/v1/plugins/added', { as: owner() })).json() as {
