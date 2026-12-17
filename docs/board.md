@@ -1503,6 +1503,25 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
 - **Assumptions have two caps, so Discovery always has room.** Triage raises at most 48 (`MAX_TRIAGE_ASSUMPTIONS`); the
   tracked list the block stores holds at most 64 (`MAX_ASSUMPTIONS`: triage's, then Discovery's), leaving 16 after a full
   triage. `trackAssumptions` and `addAssumptions` return a typed refusal when a list would pass 64, never a throw and never a cut.
+- **The app draws the nine lanes** (New, Discovery, Spec, Ready, Doing, Built, Proving, Done, Parked) whenever every task of a
+  project's board says its `lane`; an older daemon sends none, and its board is drawn from its own lane set as before. A task
+  stands in the lane the daemon says (the app never works a lane out of a stage), and the lanes are the same on a laptop
+  (columns, scrolling sideways) and a phone (a strip of lane chips with counts, one lane at a time). A task face names a
+  Work task's kind and stage after its id, then its badges (`needs you`, `waiting for a slot` for a stalled task, `deadline`,
+  `blocked`, and `failed`, `superseded`, `dropped` in Done). A lane page is read by a Work lane id too (`GET /v1/board/find?lane=doing`),
+  because a Work task is stored under its Work lane, which no project's lane set names. The board shows no "Edit lanes" link;
+  the lane editor stays at `?lanes=1` until it is retired. A lane header's number comes from the counts read
+  (`GET /v1/board/counts`): `lanes` is what each STORED lane holds and `snoozed` is the share of it that is a snoozed old
+  task (a snooze that holds at the injected clock, in the lane it was snoozed in, on a task with no `work`). Such a task
+  stays stored under its old lane but reads as Parked, so the app adds `snoozed` to Parked and only the rest to the lane that
+  old lane feeds, and Parked is read from every open old lane. The `snoozed` count reads `tasks_snoozed`, an index of only the
+  snoozed tasks per project (a snooze naming the lane the task is stored in, public, live, not closed, no `work`; one appended
+  schema statement, an expression over the body, so a task stored before it needs no backfill) and never walks the open set; a
+  snooze that ends with no write still counts as Parked until the counts cache (30 s, keyed by the change counter) turns over.
+  A lane the board's state filter hides counts as read and adds nothing; the counts ignore every other filter, so an unread
+  lane shows the daemon's unfiltered number. A dropped task stays stored under the lane it was dropped from and reads as
+  Done: while the state shows dropped tasks (`dropped`, `all`) a Done chip and "Show more" read every stored lane, and under
+  `dropped` the counts (which leave dropped tasks out) add nothing to any lane, and a lane with another page marks Done.
 - A `work` block that does not parse quarantines the task, like any other damaged field. Triage and stage moves write the
   block ([next section](#triage-and-stage-moves)); the spec arrives in the next Work piece.
 

@@ -17,6 +17,7 @@ import { CLAUDE_PARTS } from '../../../daemon/harness/parts/list.ts';
 const SERVED = {
   deliverPart: ['deliver'],
   dialogsPart: ['dialogs'],
+  draftPart: ['replyDraft'],
   forkPart: ['fork'],
   historyPart: ['conversations', 'hasConversation', 'historySources', 'importConversation'],
   homePart: ['homeFor', 'prepareHome'],
@@ -103,6 +104,7 @@ describe('the Claude harness parts', () => {
       transcriptBytes: true,
       transcriptStamp: true,
       transcriptTail: true,
+      replyDraft: true,
       turnStop: true,
       update: true,
       unpackConversation: true,

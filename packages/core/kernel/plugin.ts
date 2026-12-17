@@ -124,6 +124,20 @@ export default definePlugin({
         audit: { skip: 'the bootstrap read records nothing' },
         guard: { none: 'plugin ids, on/off and contract hashes only' },
       }),
+      // The plugin switch (S7a): `fy plugin on|off`'s rules behind a screen. Admitted exactly as `PUT /v1/config/file` is for
+      // `plugins.yaml` (same capability, same per-file verdict, same passkey step-up, same loosening hold, same record).
+      route('POST /v1/plugins/switch', {
+        naturallyIdempotent:
+          'it writes plugins.yaml to say the plugin is on (or off); asking again finds it already so',
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_USE,
+        noStore: true,
+        audit: { record: FLEET_CONFIGURED },
+        guard: {
+          none: 'plugin ids and their on/off state, and what waits for the owner; never a file’s text or a value',
+        },
+      }),
       // Today's `GET /v1/doctor` (R-0081): the host diagnosis, now the rows every plugin's declared checks give.
       route('GET /v1/doctor', {
         minimum: 'operator',

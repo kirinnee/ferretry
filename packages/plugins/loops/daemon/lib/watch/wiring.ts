@@ -1,0 +1,80 @@
+/**
+ * Builds the watch half of the loops daemon from kernel ports (E12). One place that knows which port answers which question,
+ * so `index.ts` adds a few lines and the timer, runner and service stay free of kernel types.
+ */
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { KernelPorts } from '@ferretry/kernel/contract';
+import type { WorkerDb } from '@ferretry/kernel/worker-db';
+import { seconds } from '@ferretry/std';
+import { ok } from '@ferretry/std';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
+import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG } from '../../../contract/index.ts';
+import { ProbeRunner } from './probes.ts';
+import { WatchService } from './service.ts';
+import { WatchStore } from './store.ts';
+import { WatchTimer } from './timer.ts';
+import type { WakeSender } from './wake.ts';
+
+/** How often the timer looks at the active watches; a tick finer than 30 s is never due, so 15 s never misses one. */
+const WATCH_TIMER_SECONDS = 15;
+
+export interface WatchWiring {
+  readonly service: WatchService;
+  readonly timer: WatchTimer;
+}
+
+export function buildWatches(input: {
+  readonly kernel: KernelPorts;
+  readonly db: WorkerDb;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve'>;
+  readonly conversation: () => ConversationApi | undefined;
+  readonly placement: () => PlacementApi | undefined;
+}): WatchWiring {
+  const { kernel, ferrets } = input;
+  const store = new WatchStore(input.db);
+  const settings = () => kernel.config.file(WATCH_CONFIG) ?? DEFAULT_WATCH_SETTINGS;
+  const wake: WakeSender = {
+    send: async (lead, sendId, message) => {
+      const conversation = input.conversation();
+      if (conversation === undefined) return false;
+      const sent = await conversation.send(lead, { kind: 'loops' }, { message, sendId, label: 'action' });
+      if (!sent.ok) kernel.log.warn('loops: a watch wake was refused', { code: sent.error.code });
+      return sent.ok;
+    },
+  };
+  const runner = new ProbeRunner({
+    spawn: kernel.spawn,
+    clock: kernel.clock,
+    // Without Terminals there is no limits slice to offer: the command runs as given (still sealed, still bounded).
+    place: async (ferret, command) => (await input.placement()?.place(ferret, command)) ?? ok(command),
+    work: ferret => kernel.roots.root('work', { ferret }),
+    github: undefined,
+  });
+  const timer = new WatchTimer({
+    store,
+    runner,
+    clock: kernel.clock,
+    wake,
+    leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
+    settings,
+    warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
+  });
+  const service = new WatchService({
+    store,
+    clock: kernel.clock,
+    github: undefined,
+    resolveFerret: reference => ferrets.resolve(reference),
+    abort: task => timer.abort(task),
+  });
+  kernel.jobs.add({
+    id: 'loops-watch',
+    schedule: { every: seconds(WATCH_TIMER_SECONDS) },
+    run: async () => {
+      await timer.tick();
+    },
+  });
+  kernel.lifecycle.onStop(() => timer.shutdown());
+  return { service, timer };
+}

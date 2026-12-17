@@ -210,6 +210,10 @@ export interface BoardStore {
   ): Promise<TaskPage<TaskId>>;
   /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
   laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
+  /** How many of those cards are snoozed (and so read as Parked) as of `nowMs`, by the lane each is stored in. */
+  snoozedCounts(project: BoardProjectId, nowMs: number): Promise<Readonly<Record<string, number>>>;
+  /** How many public, unarchived DROPPED cards the project holds, by the lane each is stored in (each reads as Done). */
+  droppedCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
   /** The change counter now: a Find reads it before its rows, so a delta from it cannot miss a write. */
   version(): Promise<number>;
   /** The cards written (or archived) after `since`; at most `limit` of them, `more` when there were others. */

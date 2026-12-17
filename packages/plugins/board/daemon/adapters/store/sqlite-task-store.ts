@@ -69,6 +69,7 @@ import {
 } from './card-rows.ts';
 import { COLUMN_LIST, INSERT_TASK_SQL } from './board-db-sql.ts';
 import { gatherRows } from './gather-rows.ts';
+import { readDropped, readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
 import { WorkTree } from './work-tree.ts';
@@ -584,6 +585,9 @@ export class SqliteTaskStore implements BoardStore {
     const rows = this.unwrap(await this.db.page<{ lane: string; n: number }>(LANE_COUNTS_SQL, [project]));
     return Object.fromEntries(rows.map(row => [row.lane, row.n]));
   }
+
+  snoozedCounts = async (project: BoardProjectId, now: number) => this.unwrap(await readSnoozed(this.db, project, now));
+  droppedCounts = async (project: BoardProjectId) => this.unwrap(await readDropped(this.db, project));
 
   async version(): Promise<number> {
     // A cursor no change can be newer than: the answer holds no rows, only the counter.

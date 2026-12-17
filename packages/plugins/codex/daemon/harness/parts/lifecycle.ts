@@ -34,14 +34,15 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
   options,
 }) => {
   /**
-   * `CODEX_HOME` (and, for a pooled ferret, `CODEX_SQLITE_HOME`) is set by an `env` prefix: the Vault's environment is an
-   * opaque handle this code cannot add to.
+   * `CODEX_HOME` and `CODEX_SQLITE_HOME` are set by an `env` prefix: the Vault's environment is an opaque handle this
+   * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
+   * Codex keeps its databases: `codex queue` reaches the running TUI only through one of them.
    */
   const command = async (
     spec: LaunchSpec,
     executable: string,
     permissionMode: HarnessConfig['permissionMode'],
-    sqliteHome: string | undefined,
+    sqliteHome: string,
     resume?: string,
   ): Promise<readonly string[]> => {
     const items = await settingsNow(spec.runtime);
@@ -52,7 +53,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     return [
       'env',
       `CODEX_HOME=${spec.home}`,
-      ...(sqliteHome === undefined ? [] : [`CODEX_SQLITE_HOME=${sqliteHome}`]),
+      `CODEX_SQLITE_HOME=${sqliteHome}`,
       // Ferretry's own copy needs its `codex-path` (rg, ...) first on PATH, as Codex's npm launcher puts it; no other copy does.
       ...pinnedLaunchPrefix(executable),
       ...buildCodexLaunchArgv({
@@ -86,11 +87,17 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     const location = await locate();
     if (location.outcome !== 'located') return err('unavailable');
     await ensureHome(spec);
-    const sqliteHome = await poolHistory(spec.ferret);
-    const argv = await command(spec, location.path, permissionMode, sqliteHome, harnessConversation);
+    // The pool's database folder for a pooled ferret; Codex's own default (its home) otherwise, said out loud.
+    const pooledSqlite = await poolHistory(spec.ferret);
+    const argv = await command(spec, location.path, permissionMode, pooledSqlite ?? spec.home, harnessConversation);
     const execChain = codexExecChain(location.path);
     await rollouts.launched(spec, harnessConversation);
-    await recordLaunchSettings(spec.ferret, permissionMode, spec.runtime);
+    await recordLaunchSettings(
+      spec.ferret,
+      permissionMode,
+      spec.runtime,
+      pooledSqlite === undefined ? 'own' : 'pooled',
+    );
     const running =
       harnessConversation === undefined
         ? await runner.start({ ferret: spec.ferret, command: argv, cwd: spec.folder, env, execChain, harness: 'codex' })
@@ -104,20 +111,23 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
   };
 
   /**
-   * Records what this launch runs under, before the process starts (W2-c). A launch never fails over it: when the record
-   * cannot be written, the one an earlier launch left is removed, so the answer for this process is `unknown` and never
-   * an older launch's.
+   * Records what this launch runs under, before the process starts (W2-c), where it put Codex's databases
+   * (`CODEX_SQLITE_HOME`) included: the one place that decision is kept, read back by `inject`. A launch never fails over it: when the record cannot be
+   * written, the one an earlier launch left is removed, so the answer for this process is `unknown` and never an older
+   * launch's (an `inject` then types the message instead of queueing it into a database it cannot name).
    */
   const recordLaunchSettings = async (
     ferret: FerretId,
     permissionMode: HarnessConfig['permissionMode'],
     runtime: string | undefined,
+    sqlite: 'pooled' | 'own',
   ): Promise<void> => {
     const record = codexLaunchSettingsRecord(
       permissionMode,
       await settingsNow(runtime),
       await hooksNow(runtime),
       runtime,
+      sqlite,
     );
     try {
       await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, ferret);

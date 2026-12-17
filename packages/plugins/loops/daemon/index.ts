@@ -17,6 +17,8 @@ import { RoundsService } from './lib/rounds-service.ts';
 import { LoopsStore } from './lib/store.ts';
 import { loopRoutes } from './routes.ts';
 import { roundRoutes } from './routes-rounds.ts';
+import { watchRoutes } from './routes-watch.ts';
+import { buildWatches } from './lib/watch/wiring.ts';
 
 /** The loops database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
 const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.url);
@@ -30,7 +32,7 @@ const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.u
 export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) =>
   implementDaemon(manifest, {
     workers: { 'loops-db': LOOPS_DB_WORKER_URL },
-    build: ({ needs, kernel }) => {
+    build: ({ needs, kernel, uses }) => {
       const opening = openDb(kernel);
       // A damaged file is told once, here; every call after it answers `damaged` through the lazy handle.
       opening.catch((error: unknown) => kernel.log.error('loops.sqlite could not be opened', { error: String(error) }));
@@ -81,6 +83,13 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         );
       });
 
+      const watches = buildWatches({
+        kernel,
+        db: lazyDb(opening),
+        ferrets: needs.ferrets,
+        conversation: () => uses.conversation.current(),
+        placement: () => uses.placement.current(),
+      });
       const api = createLoopsApi(service, store, nowMs);
       return {
         routes: {
@@ -91,6 +100,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
             runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
           }),
           ...roundRoutes(roundsService),
+          ...watchRoutes(watches.service),
         },
         provides: { loops: api },
         beforeListen: async () => {
