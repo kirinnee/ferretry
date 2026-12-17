@@ -4,6 +4,7 @@
     "tests/realworld/dev/**/*.ts",
     "tests/realworld/voice-rig/run.ts",
     "tests/realworld/aec-rig/scene.tsx",
+    "tests/realworld/speaker-gate/scene.tsx",
     "tests/realworld/voice-accuracy/*.ts",
     "tests/integration/**/fixtures/**/*.{ts,tsx}",
     "daemon/features/*.feature.ts",

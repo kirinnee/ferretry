@@ -44,8 +44,11 @@ export interface WorkViewInputs {
  * The snooze holds while the task is still in the lane it was snoozed in AND its deadline has not come: at the deadline
  * (`until <= now`, the same line `snooze` refuses a past time on) the task is woken, and reads as its lane says.
  */
+/** Whether a snooze that ends at `until` still holds at `nowMs` (the deadline itself has woken the task). */
+export const snoozeHolds = (until: string, nowMs: number): boolean => Date.parse(until) > nowMs;
+
 const isParked = (task: Task, now: string): boolean =>
-  task.snoozed != null && task.snoozed.laneId === task.laneId && Date.parse(task.snoozed.until) > Date.parse(now);
+  task.snoozed != null && task.snoozed.laneId === task.laneId && snoozeHolds(task.snoozed.until, Date.parse(now));
 
 export const workViewFacts = (
   task: Task,

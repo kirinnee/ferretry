@@ -32,6 +32,8 @@ const SERVED = {
 /** What `Harness` declares and Claude Code does not serve (its own conversation naming, no protocol send, no move). */
 const NOT_SERVED = [
   'screenReader',
+  // Reply streaming (docs/reply-streaming.md): served by the pane-draft part once it lands.
+  'replyDraft',
   'adoptConversation',
   'exportConversation',
   'inject',
@@ -103,6 +105,7 @@ describe('the Claude harness parts', () => {
       transcriptBytes: true,
       transcriptStamp: true,
       transcriptTail: true,
+      replyDraft: true,
       turnStop: true,
       update: true,
       unpackConversation: true,

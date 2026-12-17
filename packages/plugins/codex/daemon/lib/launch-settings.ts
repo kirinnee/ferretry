@@ -43,12 +43,14 @@ export function codexLaunchSettingsRecord(
   items: ReadonlyMap<string, SettingsItem>,
   hooks: readonly (readonly [string, HooksItem])[],
   runtime?: string,
+  sqlite?: CodexLaunchSettingsRecord['sqlite'],
 ): CodexLaunchSettingsRecord {
   const document = settingsDocument(items);
   const flags = settingsFlags(items);
   return {
     format: 1,
     ...(runtime === undefined ? {} : { runtime }),
+    ...(sqlite === undefined ? {} : { sqlite }),
     sections: {
       'permission-mode': fingerprint(permissionMode),
       'fixed-layer': fingerprint(codexFixedArguments(permissionMode, FOLDER_STAND_IN)),

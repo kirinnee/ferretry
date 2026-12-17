@@ -508,21 +508,57 @@ export class SessionSendService {
         ...(midTurn ? { busyTyped: true } : {}),
       });
       if (next === undefined) throw new SendRefused(`send ${sendId} could not be re-attempted`);
-      await this.ports.repository.journal(id, 'control.send_retried', { sendId, attempt, by: options.by });
+      // Said once something WAS attempted, never before it: a retype the pane refused before its first key typed
+      // nothing and is not a retry (a round that withholds every time would otherwise read as one retry per round).
+      const attempted = async (): Promise<void> =>
+        await this.ports.repository.journal(id, 'control.send_retried', { sendId, attempt, by: options.by });
       try {
         if (routing === 'idle') {
-          await this.ports.terminal.deliver(id, text, sender);
-          return next;
+          try {
+            await this.ports.terminal.deliver(id, text, sender);
+            await attempted();
+            return next;
+          } catch (error) {
+            // A harness that takes messages through its own queue (Codex) answers `deliver` BUSY for every message, idle
+            // or not, typing and handing nothing — so a retry that stopped here would never go out, round after round.
+            // A send NOTHING was ever typed for (`untyped`: no copy anywhere) then takes the road a first send takes at
+            // that answer (`deliverOrQueue`): the harness's own queue, once. It is NEVER taken by a send that already
+            // went anywhere: a message handed to a harness's queue is invisible until it lands, so no look can prove it
+            // absent, and queueing it again is the second copy. Nor by a body that would ride the queue as a pointer to a
+            // file the ledger does not name (the tracker could not prove that copy).
+            if (
+              !(error instanceof SendPaneNotReady) ||
+              error.why !== 'busy' ||
+              current.untyped !== true ||
+              midTurn ||
+              isFileBackedQueue(text, this.settings)
+            )
+              throw error;
+          }
+          // Marked BEFORE the keys, as a first send's queue is: from here on the guard above and the tracker know it went to
+          // a queue, whatever the attempt's own answer is.
+          const marked = (await this.ports.ledger.settle(id, sendId, { busyTyped: true })) ?? next;
+          const outcome = await this.ports.terminal.queue(id, text, sender);
+          await attempted();
+          return (await this.queued(id, marked, outcome)) ?? marked;
         }
-        return (await this.queued(id, next, await this.ports.terminal.queue(id, text, sender))) ?? next;
+        const outcome = await this.ports.terminal.queue(id, text, sender);
+        await attempted();
+        return (await this.queued(id, next, outcome)) ?? next;
       } catch (error) {
-        if (error instanceof SendLandingUnconfirmed) throw await this.unconfirmed(id, next);
+        if (error instanceof SendLandingUnconfirmed) {
+          await attempted();
+          throw await this.unconfirmed(id, next);
+        }
         if (
           !(error instanceof SendComposerOccupied) &&
           !(error instanceof SendComposerUnreadable) &&
           !(error instanceof SendPaneNotReady)
-        )
+        ) {
+          // Unclassified: keys may have gone, so it counts as attempted, and what failed is what is thrown.
+          await attempted().catch(() => undefined);
           throw error;
+        }
         // Nothing was typed, so the record goes back to exactly what it said before this attempt.
         await this.ports.ledger.settle(id, sendId, restorable(current));
         if (error instanceof SendComposerOccupied) throw composerOccupiedRefusal(error.draft);
