@@ -82,14 +82,29 @@ export function parseDaemonRun(documentText: string | undefined): DaemonRun | un
   }
 }
 
+/** The `code` of {@link NoDaemonForHome}: how `classifyUnreachable` (restart.ts) recognises it without a class import. */
+export const NO_DAEMON_FOR_HOME_CODE = 'NoDaemonForHome';
+
+/** A home the operator NAMED (`FY_HOME`), and the command that starts its daemon, spelled with this binary's own name. */
+export interface NamedHome {
+  readonly home: string;
+  readonly startCommand: string;
+}
+
 /**
  * An operator pointed `fy` at a home (`FY_HOME`) whose daemon has recorded nothing and whose configuration names no
  * port. The well-known 7457 is some OTHER home's daemon (on a shared machine, the owner's), so nothing is dialled.
  */
 export class NoDaemonForHome extends ShellError {
-  constructor(readonly home: string) {
+  /** Read by the restart wait: a home with no recorded address is a daemon that is away, so it is waited for. */
+  readonly code = NO_DAEMON_FOR_HOME_CODE;
+  /** `startCommand` is the real verb (`fy daemon start`, the binary taken from identity), never a spelling of ours. */
+  constructor(
+    readonly home: string,
+    startCommand: string,
+  ) {
     super(
-      `no daemon running for ${home}: it has not recorded an address (it may still be starting), and its configuration names no port; start this home's daemon with the daemon start command, or set FY_URL to name one`,
+      `no daemon running for ${home}: it has not recorded an address (it may still be starting), and its configuration names no port; start this home's daemon with \`${startCommand}\`, or set FY_URL to name one`,
     );
     this.name = 'NoDaemonForHome';
   }
@@ -109,13 +124,26 @@ export function resolveDaemonUrl(
   explicitUrl: string,
   run: DaemonRun | undefined,
   homePort?: number,
-  explicitHome?: string,
+  explicitHome?: NamedHome,
 ): string {
   if (explicitUrl.trim() !== '') return explicitUrl.trim();
   if (run !== undefined) return recordedBindAddress(run);
   // A configured 0 asks the OS for a port: there is nothing to dial until the daemon records the one it got. Dial the
   // port that cannot answer, never 7457, which is another home's daemon.
   if (homePort !== undefined) return recordedBindAddress({ host: LOOPBACK, port: homePort });
-  if (explicitHome !== undefined) throw new NoDaemonForHome(explicitHome);
+  if (explicitHome !== undefined) throw new NoDaemonForHome(explicitHome.home, explicitHome.startCommand);
   return DEFAULT_DAEMON_URL;
+}
+
+/**
+ * The address `read` finds, or the {@link NoDaemonForHome} that says there is none: a named home whose daemon is away
+ * is an answer the caller acts on (launch it, wait for it), not a failure. Any other error still propagates.
+ */
+export async function addressOrAbsence(read: () => Promise<string>): Promise<string | NoDaemonForHome> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof NoDaemonForHome) return error;
+    throw error;
+  }
 }

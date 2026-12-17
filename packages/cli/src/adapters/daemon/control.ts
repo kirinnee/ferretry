@@ -106,7 +106,7 @@ export function buildDaemonController(
           '',
           parseDaemonRun(await readDaemonRunDocument(daemonRunPath(inputs.home))),
           await readHomePort(inputs.home),
-          explicitHome(environment, inputs.home),
+          explicitHome(environment, inputs.home, inputs.clientName),
         ),
       inputs.fetcher,
     ),

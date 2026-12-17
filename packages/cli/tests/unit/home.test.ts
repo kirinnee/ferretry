@@ -30,11 +30,17 @@ describe('the two daemon documents a client reads', () => {
 });
 
 describe('explicitHome', () => {
-  it('should name the home only when FY_HOME is present and not blank', () => {
-    should(explicitHome({ FY_HOME: '/srv/fy' }, '/srv/fy')).equal('/srv/fy');
-    should(explicitHome({ FY_HOME: ' /srv/fy ' }, '/srv/fy')).equal('/srv/fy');
-    should(explicitHome({ FY_HOME: '' }, '/home/a/.ferretry')).be.undefined();
-    should(explicitHome({ FY_HOME: '  ' }, '/home/a/.ferretry')).be.undefined();
-    should(explicitHome({}, '/home/a/.ferretry')).be.undefined();
+  it('should name the home, and the command that starts its daemon, only when FY_HOME is present and not blank', () => {
+    should(explicitHome({ FY_HOME: '/srv/fy' }, '/srv/fy', 'fy')).deepEqual({
+      home: '/srv/fy',
+      startCommand: 'fy daemon start',
+    });
+    should(explicitHome({ FY_HOME: ' /srv/fy ' }, '/srv/fy', 'ferret')).deepEqual({
+      home: '/srv/fy',
+      startCommand: 'ferret daemon start',
+    });
+    should(explicitHome({ FY_HOME: '' }, '/home/a/.ferretry', 'fy')).be.undefined();
+    should(explicitHome({ FY_HOME: '  ' }, '/home/a/.ferretry', 'fy')).be.undefined();
+    should(explicitHome({}, '/home/a/.ferretry', 'fy')).be.undefined();
   });
 });

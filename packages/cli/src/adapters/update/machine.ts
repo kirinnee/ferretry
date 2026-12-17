@@ -142,7 +142,7 @@ export function buildUpdateMachine(
           '',
           parseDaemonRun(await readDaemonRunDocument(daemonRunPath(inputs.home))),
           await readHomePort(inputs.home),
-          explicitHome(environment, inputs.home),
+          explicitHome(environment, inputs.home, inputs.clientName),
         );
         const response = await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(3_000) });
         if (!response.ok) return undefined;

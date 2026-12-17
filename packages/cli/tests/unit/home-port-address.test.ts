@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { NoDaemonForHome, resolveDaemonUrl } from '../../src/lib/address.ts';
+import { NoDaemonForHome, addressOrAbsence, resolveDaemonUrl } from '../../src/lib/address.ts';
 import { ShellError } from '../../src/lib/errors.ts';
 
 const run = { format: 1 as const, socket: '/s', host: '127.0.0.1', port: 7777, pid: 5, version: '5.0.0' };
@@ -24,16 +24,21 @@ describe('where the client dials: FY_URL, the run record, the home’s configure
 });
 
 describe('an explicit FY_HOME with nothing to dial is refused, never sent to 7457 (another home’s daemon)', () => {
-  const home = '/tmp/private-test-home';
+  const home = { home: '/tmp/private-test-home', startCommand: 'fy daemon start' };
   test('no FY_URL, no run record, no configured port: the sentence names the home and says it may still be starting', () => {
     expect(() => resolveDaemonUrl('', undefined, undefined, home)).toThrow(NoDaemonForHome);
     expect(() => resolveDaemonUrl('', undefined, undefined, home)).toThrow(
-      /no daemon running for \/tmp\/private-test-home: .*still be starting/u,
+      /no daemon running for \/tmp\/private-test-home: .*still be starting.*start this home's daemon with `fy daemon start`/u,
     );
   });
   test('the refusal is a ShellError, so the router prints its sentence and exits', () => {
-    expect(new NoDaemonForHome(home)).toBeInstanceOf(ShellError);
-    expect(new NoDaemonForHome(home).name).toBe('NoDaemonForHome');
+    const refusal = new NoDaemonForHome(home.home, home.startCommand);
+    expect(refusal).toBeInstanceOf(ShellError);
+    expect(refusal.name).toBe('NoDaemonForHome');
+    expect(refusal.home).toBe(home.home);
+  });
+  test('it names the command it was given, so a renamed binary is never told to run `fy`', () => {
+    expect(new NoDaemonForHome(home.home, 'ferret daemon start').message).toContain('`ferret daemon start`');
   });
   test('FY_URL still wins outright', () => {
     expect(resolveDaemonUrl('http://127.0.0.1:1', undefined, undefined, home)).toBe('http://127.0.0.1:1');
@@ -47,5 +52,24 @@ describe('an explicit FY_HOME with nothing to dial is refused, never sent to 745
   });
   test('the default home (no explicit home) is unchanged: it IS the daemon that binds 7457', () => {
     expect(resolveDaemonUrl('', undefined, undefined, undefined)).toBe('http://127.0.0.1:7457');
+  });
+});
+
+describe('addressOrAbsence: a named home with no daemon is an answer, any other failure is not', () => {
+  test('an address is passed through', async () => {
+    expect(await addressOrAbsence(async () => 'http://127.0.0.1:7777')).toBe('http://127.0.0.1:7777');
+  });
+  test('the absence is returned as a value, naming the home', async () => {
+    const absent = await addressOrAbsence(async () => {
+      throw new NoDaemonForHome('/h', 'fy daemon start');
+    });
+    expect(absent).toBeInstanceOf(NoDaemonForHome);
+  });
+  test('anything else still throws', async () => {
+    await expect(
+      addressOrAbsence(async () => {
+        throw new Error('disk gone');
+      }),
+    ).rejects.toThrow('disk gone');
   });
 });
