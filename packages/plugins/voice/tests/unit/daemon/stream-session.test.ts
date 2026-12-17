@@ -1707,6 +1707,44 @@ describe('the keyword spotter never worsens what a person says over the reply', 
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'no_words' });
   });
 
+  test('a late hit for the audio of a turn that failed (engine_behind) is not a new bare stop: no cut, the failure stays', async () => {
+    const hits: Array<(hit: { keyword: string; agoS: number } | undefined) => void> = [];
+    let defer = false;
+    const port = {
+      async feed() {
+        if (!defer) return undefined;
+        defer = false;
+        return await new Promise<{ keyword: string; agoS: number } | undefined>(resolve => hits.push(resolve));
+      },
+      async reset() {},
+      close() {},
+    };
+    const r = await rig({
+      engine: {
+        openTurn: async () => {
+          throw new TurnUnavailable('Another voice chat is still being turned into words.');
+        },
+      },
+      reply: voice(),
+      spotter: async () => port,
+    });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(2_500);
+    defer = true;
+    await r.talk(400, { loud: true });
+    await r.talk(1_000);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_behind' });
+    expect(hits).toHaveLength(1);
+    hits[0]?.({ keyword: 'WAIT', agoS: 0.1 });
+    await r.talk(200);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'failed', code: 'engine_behind' });
+    expect(r.snapshots().some(snapshot => snapshot.last?.code === 'stop_word')).toBe(false);
+    expect(r.snapshots().some(snapshot => snapshot.words?.text.toLowerCase().includes('wait') === true)).toBe(false);
+    expect(r.sent).toEqual([]);
+  });
+
   test('a turn that began BEFORE the reply and has no words stays no_words: a later hit is not its', async () => {
     const port = portFake();
     const r = await rig({ ...decoding('.'), reply: voice(), spotter: async () => port });

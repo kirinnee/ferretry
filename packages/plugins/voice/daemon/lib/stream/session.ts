@@ -622,6 +622,7 @@ export class VoiceStream implements SocketHandler {
       this.refuse(code);
       return;
     }
+    this.keywords?.turnEnded(this.turn, this.samples.unitAt(Math.max(0, this.samples.length - 1))); // the discarded audio is over too
     this.dropStream();
     this.failures += 1;
     this.words = undefined;
