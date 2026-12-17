@@ -5,6 +5,7 @@
 import { useRouter, useScreenHref } from '@ferretry/app';
 import { ExternalLink, Loading, RouteLink } from '@ferretry/app/ui';
 import { ChevronRight } from 'lucide-react';
+import { useCallback } from 'react';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { CiRun } from '../../../contract/wire.ts';
 import { CiFailedPanel } from './ci-failed.tsx';
@@ -21,7 +22,8 @@ import {
   triggerWord,
 } from './ci-format.ts';
 import { StatusIcon, STATUS_TEXT } from './ci-status.tsx';
-import { runsLive, useLiveRead, useSecondClock } from './use-ci.ts';
+import { RerunButton } from '../rerun/rerun-button.tsx';
+import { runsLive, useAttemptWatch, useLiveRead, useSecondClock } from './use-ci.ts';
 
 export interface CiTabProps {
   readonly client: CiClient;
@@ -51,8 +53,11 @@ function RunRow({
   href,
   nowMs,
   onOpen,
+  rerun,
 }: {
   readonly run: CiRun;
+  /** What re-runs a red run: its own button sits under the row, outside the link. */
+  readonly rerun: { readonly client: CiClient; readonly scope: CiScope; readonly onSent: () => void };
   /** The run screen for an Actions run; `undefined` for a check from another CI (it has no run screen). */
   readonly href: string | undefined;
   readonly nowMs: number;
@@ -104,17 +109,25 @@ function RunRow({
           {body}
         </RouteLink>
       )}
+      <div className="px-control-x pb-row-y empty:hidden">
+        <RerunButton client={rerun.client} scope={rerun.scope} run={run} onSent={rerun.onSent} />
+      </div>
     </li>
   );
 }
 
 export function CiTab({ client, daemon, scope, target, nowMs: fixedNow }: CiTabProps) {
   const key = `${scope.project}/${scope.repo.owner}/${scope.repo.name}/${'pr' in target ? `pr${target.pr}` : target.branch}`;
-  const { state, reload } = useLiveRead(
+  const { watch, watching } = useAttemptWatch();
+  const { state, reload, refresh } = useLiveRead(
     key,
     (signal, press) => fetchRuns(client, scope, target, signal, press),
-    runsLive,
+    value => runsLive(value) || watching(),
   );
+  const onSent = useCallback(() => {
+    watch();
+    refresh();
+  }, [watch, refresh]);
   const hrefOf = useScreenHref();
   const { navigate } = useRouter();
   const live = state.kind === 'ready' && runsLive(state.value);
@@ -141,6 +154,7 @@ export function CiTab({ client, daemon, scope, target, nowMs: fixedNow }: CiTabP
               run={run}
               nowMs={now}
               onOpen={navigate}
+              rerun={{ client, scope, onSent }}
               href={hrefOf(daemon, 'pulls', 'ci-run', {
                 project: scope.project,
                 repo: repoSegment(scope.repo),

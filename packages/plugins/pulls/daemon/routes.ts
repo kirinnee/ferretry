@@ -11,6 +11,7 @@ import { filesRoutes } from './features/files/index.ts';
 import { type PostServices, postRoutes } from './features/post/index.ts';
 import { type FerretChoiceServices, ferretChoicesRoute } from './features/ferrets/index.ts';
 import { mergeRoutes } from './features/merge/index.ts';
+import { rerunRoutes } from './features/rerun/index.ts';
 import type { PullsCache } from './lib/cache/store.ts';
 
 /** What every later unit's routes and jobs are built from: the one GitHub client (one budget) and the one cache. */
@@ -53,4 +54,10 @@ export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof wa
   }), // E7 and P5
   'GET /v1/pulls/:project/:repo/:number/ferrets': ferretChoicesRoute(services), // P5: where a quote can go
   ...mergeRoutes({ ...services.post, projects: services.projects, accounts: services.accounts }), // owner Q4: the person merges
+  ...rerunRoutes({
+    ...services.post,
+    github: services.github,
+    projects: services.projects,
+    accounts: services.accounts,
+  }), // a person re-runs a run's failed jobs
 });

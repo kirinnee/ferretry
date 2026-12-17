@@ -14,6 +14,7 @@ export * from './files.ts';
 export * from './poke.ts';
 export * from './job-log.ts';
 export * from './merge.ts';
+export * from './rerun.ts';
 export * from './policy.ts';
 export * from './state-def.ts';
 export * from './watch.ts';
