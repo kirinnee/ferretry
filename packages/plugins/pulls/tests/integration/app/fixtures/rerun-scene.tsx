@@ -8,7 +8,7 @@
  *   &run=failed|cancelled|check   which red run is drawn on the run page (the tab shows all three kinds at once)
  */
 import { ScreenHrefProvider } from '@ferretry/app';
-import { RouterProvider } from '@ferretry/app/testing';
+import { RouterProvider } from '@ferretry/app/testing/router';
 import { createRoot } from 'react-dom/client';
 import { CiRunPage } from '../../../../app/features/ci-run/ci-run-page.tsx';
 import { CiTab } from '../../../../app/features/ci-run/ci-runs-list.tsx';
