@@ -79,6 +79,14 @@ describe('DOM tests — approving a project server', () => {
     loaderEnv: [],
     root: '/work/app',
     digest: DIGEST,
+    trust: {
+      origin: 'github.com/liftoff/app',
+      branch: 'feature/x',
+      org: 'liftoff',
+      scopes: ['branch', 'repo', 'org'],
+      defaultScope: 'repo',
+      defaultRides: true,
+    },
   };
 
   it('shows what would run on the confirm step, then approves that one server with the preview’s digest and re-reads', async () => {
@@ -101,7 +109,7 @@ describe('DOM tests — approving a project server', () => {
         [APPROVE_PREVIEW]: preview,
         [APPROVE]: () => {
           approved = true;
-          return { name: 'lint', approval: 'pending', awaitingTrust: true, changed: true };
+          return { name: 'lint', approval: 'pending', awaitingTrust: true, changed: true, scope: 'repo' };
         },
       },
       calls,
@@ -130,13 +138,109 @@ describe('DOM tests — approving a project server', () => {
 
     // One approval, carrying the preview's digest; the row re-reads and says plainly what is left to do.
     expect(calls.filter(call => call.route === APPROVE)).toEqual([
-      expect.objectContaining({ params: { ferretId: 'ferret-a' }, body: { id: 'id-lint-project', digest: DIGEST } }),
+      // The ask starts on this repository, every branch and worktree, with servers added later riding.
+      expect.objectContaining({
+        params: { ferretId: 'ferret-a' },
+        body: { id: 'id-lint-project', digest: DIGEST, scope: 'repo', rides: true },
+      }),
     ]);
     expect(text(root, '[data-mcp-row="lint"] [data-mcp-status]')).toBe('Approved · waiting for trust');
     expect(text(root, '[data-mcp-row="lint"] [data-mcp-detail]')).toBe(
       'Approved. Claude Code still asks you to trust this folder the first time a ferret opens it.',
     );
     expect(root.querySelector('[data-mcp-approve]')).toBeNull();
+  });
+
+  it('names the three scopes in plain words, and sends the one picked with the riding setting', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: preview,
+        [APPROVE]: { name: 'lint', approval: 'approved', awaitingTrust: false, changed: true, scope: 'branch' },
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    expect(rows(root, 'data-mcp-trust-scope')).toEqual(['branch', 'repo', 'org']);
+    expect(text(root, '[data-mcp-trust]')).toContain('How far do you trust github.com/liftoff/app?');
+    expect(text(root, '[data-mcp-trust]')).toContain('This branch only');
+    expect(text(root, '[data-mcp-trust]')).toContain('Just feature/x of github.com/liftoff/app');
+    expect(text(root, '[data-mcp-trust]')).toContain('Every repository of liftoff on GitHub');
+    expect(text(root, '[data-mcp-trust]')).toContain('Default, not yet confirmed by you');
+    const repo = root.querySelector<HTMLInputElement>('[data-mcp-trust-scope="repo"]');
+    expect(repo?.checked).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-rides]')?.checked).toBe(true);
+
+    // An organization always rides: the checkbox is fixed on while it is picked.
+    await click(root, '[data-mcp-trust-scope="org"]');
+    expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-rides]')?.disabled).toBe(true);
+    expect(text(root, '[data-mcp-trust]')).toContain('An organization always rides.');
+    await click(root, '[data-mcp-trust-scope="branch"]');
+    await click(root, '[data-mcp-trust-rides]');
+    await click(root, '[data-mcp-approve-go]');
+
+    expect(calls.find(call => call.route === APPROVE)).toMatchObject({
+      body: { id: 'id-lint-project', digest: DIGEST, scope: 'branch', rides: false },
+    });
+  });
+
+  it('a repository something already covers shows where it stands and sends no scope', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'org' } },
+        [APPROVE]: { name: 'lint', approval: 'approved', awaitingTrust: false, changed: true, scope: 'org' },
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    expect(text(root, '[data-mcp-trust-covered]')).toBe(
+      'You already trust github.com/liftoff/app for its whole organization. This server joins that trust.',
+    );
+    expect(root.querySelector('[data-mcp-trust]')).toBeNull();
+    await click(root, '[data-mcp-approve-go]');
+
+    expect(calls.find(call => call.route === APPROVE)?.body).toEqual({ id: 'id-lint-project', digest: DIGEST });
+  });
+
+  it('an organization the owner still has to confirm says nothing runs yet, until it is dismissed', async () => {
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: preview,
+        [APPROVE]: {
+          name: 'lint',
+          approval: 'pending',
+          awaitingTrust: false,
+          changed: true,
+          scope: 'org',
+          orgHeld: true,
+        },
+      },
+      [],
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+    await click(root, '[data-mcp-trust-scope="org"]');
+    await click(root, '[data-mcp-approve-go]');
+
+    expect(text(root, '[data-mcp-approve-org-held]')).toContain('Waiting for you: adding liftoff');
+    expect(root.querySelector('[data-mcp-approve-confirm]')).toBeNull();
+    await click(root, '[data-mcp-approve-dismiss]');
+    expect(root.querySelector('[data-mcp-approve-org-held]')).toBeNull();
+  });
+
+  it('a folder on no branch offers only the repository, and a preview whose default cannot be picked starts on the first scope', async () => {
+    const { root } = await panel(
+      { [APPROVE_PREVIEW]: { ...preview, trust: { scopes: ['repo'], defaultScope: 'branch', defaultRides: false } } },
+      [],
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    expect(rows(root, 'data-mcp-trust-scope')).toEqual(['repo']);
+    expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-scope="repo"]')?.checked).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-rides]')?.checked).toBe(false);
+    expect(text(root, '[data-mcp-trust]')).toContain('How far do you trust /work/app?');
   });
 
   it('shows a headers command in full as a command that will run, and loader variables with their values and a warning', async () => {

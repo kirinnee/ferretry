@@ -12,6 +12,8 @@ import { Button, cn, type PlainFailure, plainFailure } from '@ferretry/app/ui';
 import { harnessWord } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import type { McpApprovePreview, McpInventoryServer, McpOAuthFlow } from '../../contract/index.ts';
+import { type TrustPick, trustPickFor } from '../lib/trust-model.ts';
+import { TrustChoice } from './trust-choice.tsx';
 import {
   approveMcpServer,
   checkMcpServer,
@@ -49,11 +51,15 @@ export interface McpActionsHost {
   readonly now?: () => number;
 }
 
-/** Where one server's Approve stands: looking at what it runs, the person's confirm, the write. */
+/**
+ * Where one server's Approve stands: looking at what it runs, the person's confirm, the write — and, when the approval was
+ * for an organization the owner still has to confirm, the note that nothing runs on it yet.
+ */
 export type McpApproveState =
   | { readonly kind: 'looking' }
   | { readonly kind: 'confirm'; readonly preview: McpApprovePreview }
-  | { readonly kind: 'writing'; readonly preview: McpApprovePreview };
+  | { readonly kind: 'writing'; readonly preview: McpApprovePreview }
+  | { readonly kind: 'org-held'; readonly org: string };
 
 export interface McpServerActions {
   /** Whether a row may offer Approve: only where a ferret is known (the project folder is derived from it). */
@@ -61,8 +67,8 @@ export interface McpServerActions {
   readonly approvals: ReadonlyMap<string, McpApproveState>;
   /** Look at what the server runs, before anything is approved. */
   readonly askApprove: (server: McpInventoryServer) => Promise<void>;
-  /** Approve exactly what the preview showed. */
-  readonly approve: (server: McpInventoryServer) => Promise<void>;
+  /** Approve exactly what the preview showed, as far as the person chose to trust the repository. */
+  readonly approve: (server: McpInventoryServer, pick: TrustPick | undefined) => Promise<void>;
   readonly cancelApprove: (server: McpInventoryServer) => void;
   /** Whether a row may offer its on/off switches: only where a ferret is known (the switches are per ferret and per project). */
   readonly canSwitch: boolean;
@@ -159,7 +165,7 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
     [client, ferretId, settle, fail],
   );
   const approve = useCallback(
-    async (server: McpInventoryServer): Promise<void> => {
+    async (server: McpInventoryServer, pick: TrustPick | undefined): Promise<void> => {
       const held = approvals.get(server.id);
       if (
         client === undefined ||
@@ -171,8 +177,15 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
       approvalHeld.current.add(server.id);
       settle(server.id, { kind: 'writing', preview: held.preview });
       try {
-        await approveMcpServer(client, ferretId, server.id, held.preview.digest);
-        settle(server.id);
+        const done = await approveMcpServer(
+          client,
+          ferretId,
+          server.id,
+          held.preview.digest,
+          // Already covered: no choice was shown, so none is sent and the server joins the trust that covers it.
+          held.preview.trust.covered === undefined ? pick : undefined,
+        );
+        settle(server.id, done.orgHeld === true ? { kind: 'org-held', org: held.preview.trust.org ?? '' } : undefined);
         // The row re-checks: it shows where the server stands now, never a guess made here.
         setChecks(new Map());
         onSignedIn();
@@ -290,7 +303,7 @@ function ApproveConfirm({
 }: {
   readonly preview: McpApprovePreview | undefined;
   readonly writing: boolean;
-  readonly onApprove: () => void;
+  readonly onApprove: (pick: TrustPick) => void;
   readonly onCancel: () => void;
 }) {
   if (preview === undefined)
@@ -299,6 +312,21 @@ function ApproveConfirm({
         Reading what it runs…
       </p>
     );
+  return <ApproveConfirmBody preview={preview} writing={writing} onApprove={onApprove} onCancel={onCancel} />;
+}
+
+function ApproveConfirmBody({
+  preview,
+  writing,
+  onApprove,
+  onCancel,
+}: {
+  readonly preview: McpApprovePreview;
+  readonly writing: boolean;
+  readonly onApprove: (pick: TrustPick) => void;
+  readonly onCancel: () => void;
+}) {
+  const [pick, setPick] = useState<TrustPick>(() => trustPickFor(preview.trust));
   const runs =
     preview.command === undefined
       ? `${preview.url ?? ''}${preview.urlHasQuery === true ? ' (its query is not shown)' : ''}`
@@ -309,7 +337,7 @@ function ApproveConfirm({
     <div className="flex min-w-0 flex-col gap-1 rounded-md border border-line p-sm" data-mcp-approve-confirm="">
       <p className="m-0 text-meta text-muted">
         Ferretry will start this on this machine for every ferret of this project, whichever harness it runs, from{' '}
-        {preview.root}. Approve only this one server.
+        {preview.root}. This approves only this one server.
       </p>
       <code className="block break-all font-mono text-2xs text-fg" data-mcp-approve-runs="">
         {runs}
@@ -348,6 +376,7 @@ function ApproveConfirm({
       <p className="m-0 text-meta text-faint" data-mcp-approve-gap="">
         Approval is for what you see here: if the repository changes this entry, Ferretry asks again.
       </p>
+      <TrustChoice trust={preview.trust} root={preview.root} pick={pick} onPick={setPick} />
       <div className="flex flex-wrap gap-xs">
         <Button
           busy={writing}
@@ -356,7 +385,7 @@ function ApproveConfirm({
           size="sm"
           variant="primary"
           disabled={writing}
-          onClick={onApprove}
+          onClick={() => onApprove(pick)}
           data-mcp-approve-go=""
         >
           {`Approve ${preview.name}`}
@@ -493,11 +522,23 @@ export function McpServerRow({
         )}
         {rowSlot}
       </div>
-      {approving === undefined ? null : (
+      {approving === undefined ? null : approving.kind === 'org-held' ? (
+        <p
+          className="m-0 flex flex-wrap items-center gap-xs text-meta text-warn"
+          data-mcp-approve-org-held=""
+          role="status"
+        >
+          Waiting for you: adding {approving.org} to your trusted organizations needs your confirm at the machine.
+          Nothing runs on this approval until then.
+          <Button type="button" size="sm" onClick={() => actions.cancelApprove(server)} data-mcp-approve-dismiss="">
+            Got it
+          </Button>
+        </p>
+      ) : (
         <ApproveConfirm
           preview={approving.kind === 'looking' ? undefined : approving.preview}
           writing={approving.kind === 'writing'}
-          onApprove={() => void actions.approve(server)}
+          onApprove={pick => void actions.approve(server, pick)}
           onCancel={() => actions.cancelApprove(server)}
         />
       )}

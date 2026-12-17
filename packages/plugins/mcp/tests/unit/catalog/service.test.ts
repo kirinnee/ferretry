@@ -1,11 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile, type McpItem } from '../../../contract/index.ts';
-import {
-  McpCatalog,
-  type McpCatalogDeps,
-  type McpCatalogSubject,
-  machineCandidates,
-} from '../../../daemon/lib/catalog/service.ts';
+import { type McpCatalogDeps, type McpCatalogSubject, machineCandidates } from '../../../daemon/lib/catalog/service.ts';
+import { RepoApprovingCatalog, trustDeps } from '../../support/trust.ts';
 import { KnownAndFerretFolders } from '../../../daemon/lib/inventory/folders.ts';
 import {
   McpDocumentUnreadable,
@@ -37,7 +33,8 @@ export function world(overrides: Partial<McpCatalogDeps> = {}, files: Record<str
   let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
   const writes: McpCatalogStateFile[] = [];
   const documents: McpHarnessDocuments = { read: async path => files[path] ?? null };
-  const catalog = new McpCatalog({
+  const catalog = new RepoApprovingCatalog({
+    ...trustDeps(),
     folders: new KnownAndFerretFolders(
       async () => [{ root: PROJECT, project: PROJECT, name: 'app' }],
       async () => [],
@@ -427,8 +424,8 @@ describe('approving and switching', () => {
   test('approving the same definition twice changes nothing the second time', async () => {
     const { catalog, writes } = world();
 
-    expect(await catalog.approve(PROJECT, 'build/', 'a'.repeat(64))).toEqual({ changed: true });
-    expect(await catalog.approve(PROJECT, 'build/', 'a'.repeat(64))).toEqual({ changed: false });
+    expect(await catalog.approve(PROJECT, 'build/', 'a'.repeat(64))).toMatchObject({ changed: true });
+    expect(await catalog.approve(PROJECT, 'build/', 'a'.repeat(64))).toMatchObject({ changed: false });
     expect(writes).toHaveLength(1);
   });
 
@@ -471,7 +468,7 @@ describe('approving and switching', () => {
   test('two approvals at once both land, and a store that fails once does not stop the next write', async () => {
     const { catalog, state } = world();
     await Promise.all([catalog.approve(PROJECT, 'a', 'a'.repeat(64)), catalog.approve(PROJECT, 'b', 'b'.repeat(64))]);
-    expect(Object.keys(state().trust)).toHaveLength(2);
+    expect(Object.values(state().grants).flatMap(grant => Object.keys(grant.servers))).toHaveLength(2);
 
     let failNext = true;
     const flaky = world({
@@ -487,7 +484,7 @@ describe('approving and switching', () => {
       },
     }).catalog;
     await expect(flaky.approve(PROJECT, 'a', 'a'.repeat(64))).rejects.toThrow('not a document');
-    expect(await flaky.approve(PROJECT, 'a', 'a'.repeat(64))).toEqual({ changed: true });
+    expect(await flaky.approve(PROJECT, 'a', 'a'.repeat(64))).toMatchObject({ changed: true });
   });
 });
 

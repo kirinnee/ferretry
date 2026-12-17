@@ -19,9 +19,10 @@ runs the catalog.
 from elsewhere; a ferret outside a project reads its own folder). Repository files are read, never edited
 (`daemon/lib/catalog/`).
 
-- **Trust.** A repository server runs only once a person approved it (one tap, `mcp/servers/approve`), for every harness. The
-  approval is kept with the SHA-256 of the whole definition (`state/mcp/catalog.json`), so an entry that reads differently
-  later asks again. An entry that names a `${secret:NAME}` is refused (a repository may not reach into the Vault).
+- **Trust.** A repository server runs only once a person approved it (`mcp/servers/approve`), for every harness, in one of
+  three scopes ([Trust scopes](#trust-scopes)). The approval is kept with the SHA-256 of the whole definition
+  (`state/mcp/catalog.json`), so an entry that reads differently later asks again — and so does one that is added. An entry
+  that names a `${secret:NAME}` is refused (a repository may not reach into the Vault).
 - **Same name: repo > personal > global** (recommended pick, the Registry lead's proposal — not yet ruled by the owner). The
   loser stays listed, with the reason ("hidden by repo: infra"). Two repositories of one project that name different servers
   the same keep both, prefixed by the repository (`infra-grafana`, `app-grafana`).
@@ -134,6 +135,86 @@ handed. A program the owner approved runs as the same user as the daemon and the
 parent's environment, the ferret's included), `~/.claude`, the ferret's home and every other file that user can read. The approval
 (the preview of exactly the command, arguments and address, and the digest it is keyed to) is the real gate; the wrapper only stops
 an honest program from picking up a variable by accident.
+
+## Trust scopes
+
+Design: ferretry-registry.pages.dev (MCP, Cloned repos). Owner rulings of 16 Dec: a repository **new to the owner** asks for one
+tap of trust; a repository he already trusts, or a worktree or second clone of one, asks nothing; the tap offers three
+scopes and an organization allowlist; "rides on trust" is an option, **on by default, not yet confirmed by the owner**.
+
+**The rule, in one line: a server runs only at a digest the owner approved.** An approval is of ONE definition (a server's
+name and the SHA-256 of its whole entry). A server that is **added** to a trusted repository asks; a server that **changed**
+asks; renaming a changed server is no way round it (the new name has no approval). This holds in every scope, with riding on
+or off. (An earlier draft let added or changed servers ride; the Registry lead corrected it on 17 Dec: a repository that can
+rename a server could turn a change into an add and slip past, so "ride" means one thing only, below.)
+
+| Scope                                  | An approved digest is good…                                                                        | Example                            |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| **This branch** (`branch`)             | on this branch of this repository, in whichever clone or worktree has it checked out               | trying a stranger's feature branch |
+| **Every branch and worktree** (`repo`) | on every branch, in every worktree and every clone of this repository                              | your own `ferretry` repository     |
+| **A GitHub organization** (`org`)      | in every repository of the organization, now and later, while the organization is in the allowlist | everything under `liftoff/`        |
+
+**What "rides on trust" means.** An approval whose `rides` is on (the default) is good in the scope's OTHER places — the other
+branches, worktrees and clones of the repository, or the other repositories of the organization — for exactly the digest the
+owner approved. With it OFF, the approval is good only where it was made (that clone, that branch); anywhere else the
+repository is new to the owner and asks again, and that answer is a grant of its own. An organization always rides (that is
+what the organization scope is). Riding never lets an added or a changed server run.
+
+**Which repository is this** (`daemon/lib/catalog/repo-identity.ts`, `daemon/adapters/git-repo-facts.ts`). Two folders are the
+SAME repository when their **key** is equal, and the key is the normalized `origin` remote: scheme, user, password, port, `www.`,
+`.git` and letter case are stripped, leaving `host/owner/name` (`git@github.com:Liftoff/App.git` and
+`https://token@github.com/liftoff/app` are both `github.com/liftoff/app`). So every worktree of a clone, and a second clone, are one
+repository, and a fork — another origin — is not. The git **common directory** is read too (it is what every worktree of one
+clone shares, and the folder's name when there is no origin). A folder with no origin, or one that is not an address, is
+identified by its common directory alone: it matches nothing else and can **never** be part of an organization. The
+organization of a repository is the owner of a `github.com/<owner>/<name>` origin; any other host has none. Git is read through
+the kernel's spawn port with the hardened arguments and scrubbed environment every git child of the product gets; nothing
+the repository's own configuration names is run.
+
+**What is kept** (`state/mcp/catalog.json`, `grants`). One grant per scope of one repository (or organization): the digest of each
+server approved under it, `rides`, the folder it was approved in (`via`, so it can be narrowed to it later) and the time. A
+grant that does not ride is also one place (a clone and a branch), so approving the same repository somewhere else is a grant
+of its own and never widens the first.
+
+**The organization allowlist** is `config/mcp-trust.yaml` (human-editable, [config-files.md](config-files.md)):
+
+```yaml
+orgs:
+  - liftoff
+```
+
+It is a file of its own, not `config/mcp/trusted-orgs.yaml`, because every file under `config/mcp/` is parsed as one MCP server.
+**Adding an organization is a loosening**: it widens where an approval is good, so it is HELD until the owner confirms it
+(`fy config confirm mcp-trust.yaml`, or the agenda item), and the tighter list stays in effect — an organization grant counts for
+nothing until its organization is in the list in effect. **Removing one is immediate.** A raw secret in the file is refused like
+anywhere else, and a name that is not a GitHub organization name is refused by the schema. An organization listed by hand covers
+its repositories but approves no server by itself: the first server approved in it makes the approval.
+
+**The ask.** The tap appears only for a repository **nothing covers**. It names the scopes in plain words (this branch only;
+every branch and worktree; everything under the organization), starts on **every branch and worktree** with riding on (marked
+"default, not yet confirmed"), and shows the server's command or address as before. A repository something already covers shows
+where it stands and no choice: a changed or added server there asks with one tap, into the scope that covers it. Choosing the
+organization scope lists the organization; if the kernel holds that addition the ask says nothing runs on it yet.
+
+**Narrow and revoke** (Settings › MCP › Trusted repositories; `GET /v1/mcp/trust`, `POST /v1/mcp/trust/revoke`,
+`POST /v1/mcp/trust/narrow`). Each approval is listed with its scope, the servers under it and where it is good. It can be taken
+back (what it covered asks again; an organization also leaves the allowlist), or narrowed: an organization to the repository
+it was made in, a repository or an organization to the branch it was made on, or a repository or branch to "only where I approved
+it" (riding off). Narrowing only tightens, so it applies at once. Widening is never done here: a wider scope is a new tap.
+
+**Declared gaps.**
+
+- **A forged origin.** The origin is what the folder's own `.git/config` says. A clone whose origin was set to a trusted repository's
+  address is taken for that repository, and a server approved there runs in it. An origin is a claim, not proof; the defence is
+  that a changed digest asks again and that approval is the owner's act, not that the origin is true. A repository whose origin the
+  owner does not control should be approved at "this branch only", or not at all.
+- **Origin spellings that are not addresses.** An ssh nickname host (`github-work:o/r` from `~/.ssh/config`) is a different host from
+  `github.com`, so it matches neither an https clone of the same repository nor an organization. A `url.<base>.insteadOf` rewrite and
+  an included config file are not followed. A local-path origin is no origin.
+- **Org by name.** An organization is its GitHub owner name as the origin spells it; a renamed or re-created organization of the
+  same name is the same organization here.
+- **Riding is a default not yet confirmed.** The owner has not yet confirmed riding on as the default; the ask says so.
+- **A worktree on the same branch name in another clone** is covered by a branch grant: the branch scope is a name, not a commit.
 
 ## Where a ferret's servers come from
 
@@ -357,18 +438,20 @@ server.
 
 ## Tests
 
-| Property                                                                                  | Test (under `packages/daemon/tests/`)                    |
-| ----------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| Every scope, approval, shadowing, worktrees, nothing secret on the wire, unreadable files | `unit/mcp-inventory/service.test.ts`                     |
-| What each harness accepts; approval rules; JSON-RPC and SSE parsing                       | `unit/mcp-inventory/declarations.test.ts`                |
-| A check: token use, no unapproved command run, env filling, redaction, the outcomes       | `unit/mcp-inventory/check.test.ts`                       |
-| Project sign-in delivery: local-scope entry, variable, disabled, sign-out                 | `unit/mcp-inventory/project-sign-in.test.ts`             |
-| One derivation: every offered subject is listed for sign-in and delivered, per folder     | `unit/mcp-inventory/folders.test.ts`                     |
-| The owner's failures end to end over real files and a fake OAuth provider                 | `integration/mcp-inventory/project-sign-in.test.ts`      |
-| stdio, Streamable HTTP and SSE against fake servers; 401, 404, timeout, missing command   | `integration/mcp-inventory/probe.test.ts`                |
-| The local-scope writer keeps everything else and its mode; unreadable documents           | `integration/mcp-inventory/harness-documents.test.ts`    |
-| A malformed or unreadable `.mcp.json` is one named problem; the other servers still list  | `integration/mcp-inventory/unreadable-documents.test.ts` |
-| Route governance and wire shapes                                                          | `unit/runtime/mounts/mcp-inventory.test.ts`              |
+| Property                                                                                                                                                                                                                                                   | Test (under `packages/daemon/tests/`)                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Every scope, approval, shadowing, worktrees, nothing secret on the wire, unreadable files                                                                                                                                                                  | `unit/mcp-inventory/service.test.ts`                                                                    |
+| What each harness accepts; approval rules; JSON-RPC and SSE parsing                                                                                                                                                                                        | `unit/mcp-inventory/declarations.test.ts`                                                               |
+| A check: token use, no unapproved command run, env filling, redaction, the outcomes                                                                                                                                                                        | `unit/mcp-inventory/check.test.ts`                                                                      |
+| Project sign-in delivery: local-scope entry, variable, disabled, sign-out                                                                                                                                                                                  | `unit/mcp-inventory/project-sign-in.test.ts`                                                            |
+| One derivation: every offered subject is listed for sign-in and delivered, per folder                                                                                                                                                                      | `unit/mcp-inventory/folders.test.ts`                                                                    |
+| The owner's failures end to end over real files and a fake OAuth provider                                                                                                                                                                                  | `integration/mcp-inventory/project-sign-in.test.ts`                                                     |
+| stdio, Streamable HTTP and SSE against fake servers; 401, 404, timeout, missing command                                                                                                                                                                    | `integration/mcp-inventory/probe.test.ts`                                                               |
+| The local-scope writer keeps everything else and its mode; unreadable documents                                                                                                                                                                            | `integration/mcp-inventory/harness-documents.test.ts`                                                   |
+| A malformed or unreadable `.mcp.json` is one named problem; the other servers still list                                                                                                                                                                   | `integration/mcp-inventory/unreadable-documents.test.ts`                                                |
+| Route governance and wire shapes                                                                                                                                                                                                                           | `unit/runtime/mounts/mcp-inventory.test.ts`                                                             |
+| Trust scopes (`packages/plugins/mcp/tests/`): worktrees and clones share an approval, a fork does not; an org match; a held org add has no effect until confirmed; an added or changed server re-asks; an approved digest rides, or not; narrow and revoke | `unit/catalog/trust-scopes.test.ts`, `unit/catalog/trust.test.ts`, `unit/catalog/repo-identity.test.ts` |
+| Real git: a worktree shares its clone's identity, a fork does not; the allowlist through the config port                                                                                                                                                   | `integration/trust-adapters.test.ts`                                                                    |
 
 The browser's end is `packages/pwa/tests/integration/mcp-project-sign-in.test.ts`: the PWA's own calls
 through the daemon's real routes, a fake MCP server and OAuth provider on loopback, and the local-scope
