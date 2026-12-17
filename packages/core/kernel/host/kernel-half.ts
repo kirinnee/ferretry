@@ -22,6 +22,7 @@ import type { SocketAccept } from '../contract/socket.ts';
 import { busAccept, type BusSources } from './bus-socket.ts';
 import type kernelManifest from '../plugin.ts';
 import { type ConfigRouteSources, configRoutes } from './config/routes.ts';
+import { pluginSwitchRoute, type SwitchableManifest } from './config/plugin-switch-route.ts';
 import { type RetentionRouteSources, retentionRoutes } from './retention/routes.ts';
 import { type AgentConfigSources, agentConfig, agentDoorRefusal, configStatusView } from './config/agent.ts';
 import {
@@ -91,6 +92,11 @@ export interface KernelHalfSources {
   };
   /** What the configuration-file routes act through (`./config/routes.ts`). */
   readonly config: ConfigRouteSources;
+  /** What the plugin switch reads besides the config door: the compiled-in plugins and what the daemon runs now. */
+  readonly switching: {
+    manifests(): readonly SwitchableManifest[];
+    running(id: string): boolean | undefined;
+  };
   /** What the retention routes act through (`./retention/routes.ts`). */
   readonly retention: RetentionRouteSources;
   /** What the agent's config door acts through (`./config/agent.ts`). */
@@ -152,6 +158,7 @@ export function kernelSockets(sources: KernelHalfSources): Readonly<Record<Kerne
 export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<KernelRouteKey, RouteHandler>> {
   return {
     ...configRoutes(sources.config),
+    ...pluginSwitchRoute({ ...sources.config, ...sources.switching }),
     ...retentionRoutes(sources.retention),
     'GET /v1/config/status': async () => jsonResponse(configStatusView(sources.agentConfig)),
     'POST /v1/agent/config': async call => {

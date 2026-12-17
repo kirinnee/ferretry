@@ -503,9 +503,9 @@ describe('speaker lock: learning again after "me"', () => {
     expect(lock.judging).toBe(true);
   });
 
-  test('the voice thrown away is never learned, and its windows score nothing', () => {
+  test('the voice thrown away is not learned at its own level or up to 5 dB over it, and its windows score nothing', () => {
     const lock = thrownAway();
-    expect(heard(lock, tv, LOUD)).toEqual({ label: 'other', score: 0 });
+    expect(heard(lock, tv, QUIET + 5)).toEqual({ label: 'other', score: 0 });
     expect(lock.voices).toBe(0);
   });
 
@@ -570,7 +570,7 @@ describe('speaker lock: learning again after "me"', () => {
   test('a window turned away only for being quiet is not the thrown voice: the bar does not renew itself', () => {
     const lock = thrownAway();
     roomHeard(lock); // the thrown-away voice: -30 dB
-    // The person at -28.5 dB is under even the relaxed bar (-27 dB), and however long they go on (30 s, inside the room window) the bar stays
+    // The person at -28.5 dB is under the bar (-27 dB), and however long they go on (30 s, inside the room window) the bar stays
     // where the thrown voice put it: their quiet windows are not added to it.
     for (let index = 0; index < 40; index += 1) expect(heard(lock, A, -28.5).label).toBe('other');
     expect(lock.state).toBe('learning');
@@ -587,9 +587,9 @@ describe('speaker lock: learning again after "me"', () => {
     for (let index = 0; index < 8; index += 1) expect(heard(lock, ME, -4).label).toBe('other');
     expect(lock.judge(turn()).asked).toBe(0);
     expect(lock.answer(0, 'me', clock)).toBe(true);
-    // The television's other host (not the voice thrown away) is quieter than 5 dB over the TV's first host: not learned.
+    // The television's other host (not the voice thrown away) is under 3 dB over the TV's first host: not learned.
     expect(heard(lock, tvHostTwo, -12).label).toBe('other');
-    expect(heard(lock, tvHostTwo, -8).label).toBe('other');
+    expect(heard(lock, tvHostTwo, -9.5).label).toBe('other');
     expect(lock.voices).toBe(0);
     // The person is 8 dB over the television: learned, and locked after 3 s.
     for (let index = 0; index < 4; index += 1) expect(heard(lock, ME, -4).label).toBe('me');
@@ -671,7 +671,7 @@ describe('speaker lock: learning again after "me"', () => {
     const lock = askedWhileHalfLearned();
     expect(lock.answer(1, 'me', clock)).toBe(true);
     expect(lock.voices).toBe(0);
-    expect(heard(lock, tv, LOUD).label).toBe('other');
+    expect(heard(lock, tv, QUIET + 5).label).toBe('other');
     learnedAgain(lock);
   });
 
@@ -681,7 +681,7 @@ describe('speaker lock: learning again after "me"', () => {
     expect(lock.answer(1, 'admit', clock)).toBe(true);
     expect(lock.ask).toBeUndefined();
     expect(lock.voices).toBe(before);
-    expect(heard(lock, tv, LOUD).label).toBe('other');
+    expect(heard(lock, tv, QUIET + 5).label).toBe('other');
     learnedAgain(lock);
   });
 });

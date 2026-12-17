@@ -3,6 +3,7 @@ import should from 'should';
 import type {
   ProjectInfo,
   ProjectList,
+  MoveProjectRequest,
   ProjectRemovalPreview,
   RegisterProjectRequest,
   RemovalWorktree,
@@ -31,6 +32,7 @@ const DOTFILES: ProjectInfo = {
 class FakeRegistry implements ProjectGateway {
   readonly registered: RegisterProjectRequest[] = [];
   readonly removed: string[] = [];
+  readonly moves: { id: string; request: MoveProjectRequest }[] = [];
   readonly requests: RemoveProjectRequest[] = [];
   /** The worktrees each project would lose, by project id. */
   readonly worktrees = new Map<string, readonly RemovalWorktree[]>();
@@ -48,6 +50,15 @@ class FakeRegistry implements ProjectGateway {
     const created = { ...DOTFILES, path: request.path, name: request.name ?? 'dotfiles' };
     this.list = [...this.list, created];
     return Promise.resolve(created);
+  }
+
+  move(id: string, request: MoveProjectRequest): Promise<ProjectInfo> {
+    this.moves.push({ id, request });
+    const found = this.list.find(project => project.id === id);
+    if (found === undefined) return Promise.reject(new Error('not found'));
+    const moved = { ...found, path: request.folder };
+    this.list = this.list.map(project => (project.id === id ? moved : project));
+    return Promise.resolve(moved);
   }
 
   removalPreview(id: string): Promise<ProjectRemovalPreview> {
@@ -120,6 +131,47 @@ describe('fy project add', () => {
     await should(controller.add('  ', {})).be.rejectedWith(/say which folder: fy project add <path>/u);
     await should(controller.add('.', { name: ' ' })).be.rejectedWith(/--name must not be blank/u);
     should(gateway.registered).be.empty();
+  });
+});
+
+describe('fy project move', () => {
+  it('should point the project, found by name, at the new folder read against the caller, and say so', async () => {
+    const { controller, gateway, lines } = harness([FERRETRY]);
+    await controller.move('Ferretry', '../moved/ferretry', {});
+    should(gateway.moves).eql([{ id: FERRETRY.id, request: { folder: '/work/moved/ferretry' } }]);
+    should(lines[0]).equal(`moved: ferretry  ${FERRETRY.id}  /work/moved/ferretry`);
+  });
+
+  it('should find the project by its id or by the folder it used to be in, and send an absolute folder as it is', async () => {
+    const byId = harness([FERRETRY]);
+    await byId.controller.move(FERRETRY.id, '/srv/a', {});
+    should(byId.gateway.moves[0]).eql({ id: FERRETRY.id, request: { folder: '/srv/a' } });
+    const byFolder = harness([FERRETRY]);
+    await byFolder.controller.move('/work/ferretry', '/srv/b', {});
+    should(byFolder.gateway.moves[0]?.id).equal(FERRETRY.id);
+  });
+
+  it('should say "already there" when the folder did not change, and print JSON on request', async () => {
+    const same = harness([FERRETRY]);
+    await same.controller.move('ferretry', '/work/ferretry', {});
+    should(same.lines[0]).startWith('already there: ferretry');
+    const json = harness([FERRETRY]);
+    await json.controller.move('ferretry', '/srv/a', { json: true });
+    should(JSON.parse(json.lines[0] ?? '')).have.property('path', '/srv/a');
+  });
+
+  it("should carry the person's yes to the home folder, and only when it was given", async () => {
+    const yes = harness([FERRETRY]);
+    await yes.controller.move('ferretry', '/home/me', { confirmHome: true });
+    should(yes.gateway.moves[0]?.request).eql({ folder: '/home/me', confirmHome: true });
+  });
+
+  it('should refuse a blank project or folder, and a project nobody has, before moving anything', async () => {
+    const { controller, gateway } = harness([FERRETRY]);
+    await should(controller.move(' ', '/a', {})).be.rejectedWith(/say which project and where it is now/u);
+    await should(controller.move('ferretry', ' ', {})).be.rejectedWith(/say which project and where it is now/u);
+    await should(controller.move('ghost', '/a', {})).be.rejectedWith(/no project "ghost"/u);
+    should(gateway.moves).be.empty();
   });
 });
 

@@ -32,3 +32,6 @@ export const PROJECT_RENAMED_AUDIT = policyRef('audit', 'project.renamed');
 
 /** Audit kind for one worktree removed with its project (the project id and the worktree's folder path, never its content). */
 export const PROJECT_WORKTREE_REMOVED_AUDIT = policyRef('audit', 'project.worktree-removed');
+
+/** Audit kind for a project's folder moved (the project id only; the old and the new folder are never written). */
+export const PROJECT_MOVED_AUDIT = policyRef('audit', 'project.moved');
