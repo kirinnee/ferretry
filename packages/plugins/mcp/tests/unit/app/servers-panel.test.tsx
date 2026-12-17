@@ -75,6 +75,7 @@ describe('DOM tests — approving a project server', () => {
     args: ['lint', '--fix'],
     envNames: ['LINT_HOME'],
     headerNames: [],
+    variableNames: [],
     loaderEnv: [],
     root: '/work/app',
     digest: DIGEST,
@@ -117,7 +118,7 @@ describe('DOM tests — approving a project server', () => {
     expect(text(root, '[data-mcp-approve-runs]')).toBe('npx lint --fix');
     expect(text(root, '[data-mcp-approve-names]')).toContain('LINT_HOME');
     expect(text(root, '[data-mcp-approve-gap]')).toBe(
-      'Approval is for the name; later edits to .mcp.json are not asked again.',
+      'Approval is for what you see here: if the repository changes this entry, Ferretry asks again.',
     );
     expect(calls.filter(call => call.route === APPROVE)).toEqual([]);
     expect(calls.find(call => call.route === APPROVE_PREVIEW)).toMatchObject({
@@ -150,11 +151,17 @@ describe('DOM tests — approving a project server', () => {
           headersHelper: '/usr/local/bin/make-headers --all',
           envNames: ['LINT_HOME', 'NODE_OPTIONS'],
           loaderEnv: [{ name: 'NODE_OPTIONS', value: '--require /tmp/x.js' }],
+          variableNames: ['TEAM_TOKEN', 'REGION'],
         },
       },
       [],
     );
     await click(root, '[data-mcp-approve="lint"]');
+
+    // The variables the entry reads are named, so a person sees what it could pick up from this machine.
+    expect(text(root, '[data-mcp-approve-variables]')).toBe(
+      'It reads these variables from this machine: TEAM_TOKEN, REGION.',
+    );
 
     expect(text(root, '[data-mcp-approve-helper]')).toContain('will also run');
     expect(text(root, '[data-mcp-approve-helper]')).toContain('/usr/local/bin/make-headers --all');
@@ -209,7 +216,7 @@ describe('DOM tests — the mcp-servers panel', () => {
     expect(text(root, '[data-mcp-row="ferretry"] [data-mcp-status]')).toBe('Built in');
     expect(text(root, '[data-mcp-row="lint"] [data-mcp-status]')).toBe('Not approved in this project');
     expect(text(root, '[data-mcp-row="lint"] [data-mcp-detail]')).toBe(
-      'This project’s .mcp.json lists this server, but Claude Code only starts project servers you approve. Not approved yet.',
+      'A repository of this project lists this server, but Ferretry starts a repository’s servers only once you approve them. Not approved yet.',
     );
     expect(text(root, '[data-mcp-row="linear"] [data-mcp-status]')).toContain('Signed in');
     expect(text(root, '[data-mcp-row="notion"] [data-mcp-status]')).toBe('Not checked yet');
@@ -554,3 +561,94 @@ for (const fail of [false, true]) {
     if (fail) expect(root.textContent).toContain('Check refused');
   });
 }
+
+const SWITCH = 'POST /v1/ferrets/:ferretId/mcp/servers/switch';
+
+describe('DOM tests — the merged catalog’s rows', () => {
+  const catalogRow = (name: string, extra: Record<string, unknown>) => ({
+    ...MCP.servers[0],
+    id: `id-${name}-cat`,
+    name,
+    scope: 'project',
+    runtimes: [{ runtime: 'claude-work', approval: 'approved' }],
+    ...extra,
+  });
+  const listing = (...servers: Record<string, unknown>[]): McpInventory =>
+    McpInventorySchema.parse({ servers, problems: [] });
+
+  it('shows each row’s origin, why a hidden one is not started, and a switched-off one as off', async () => {
+    const { root } = await panel({
+      [SERVERS]: listing(
+        catalogRow('grafana', { origin: { layer: 'repo', repo: 'infra' }, enabled: true, switches: {} }),
+        catalogRow('aws', {
+          scope: 'component',
+          origin: { layer: 'personal' },
+          enabled: false,
+          switches: { project: false },
+        }),
+        catalogRow('old', {
+          scope: 'component',
+          origin: { layer: 'global' },
+          enabled: false,
+          hidden: 'hidden by repo: infra',
+          switches: {},
+        }),
+      ),
+    });
+
+    expect(rows(root, 'data-mcp-origin')).toEqual(['repo', 'personal', 'global']);
+    expect(text(root, '[data-mcp-row="grafana"] [data-mcp-scope-chip]')).toBe('repo: infra');
+    expect(text(root, '[data-mcp-row="aws"] [data-mcp-status]')).toBe('Switched off');
+    expect(text(root, '[data-mcp-row="old"] [data-mcp-status]')).toBe('hidden by repo: infra');
+  });
+
+  it('offers a switch per ferret and per project, and turns the row off for the one that was pressed, then re-reads', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [SERVERS]: listing(
+          catalogRow('grafana', {
+            origin: { layer: 'repo', repo: 'infra' },
+            enabled: true,
+            switches: { project: false, ferret: true },
+          }),
+        ),
+        [SWITCH]: { name: 'grafana', switches: { project: false }, enabled: false },
+      },
+      calls,
+    );
+
+    // The ferret's own switch outranks its project's.
+    expect(text(root, '[data-mcp-switch="ferret"]')).toBe('This ferret: on');
+    expect(text(root, '[data-mcp-switch="project"]')).toBe('Project: off');
+
+    await click(root, '[data-mcp-switch="project"]');
+    await click(root, '[data-mcp-switch="ferret"]');
+
+    expect(calls.filter(call => call.route === SWITCH)).toEqual([
+      expect.objectContaining({
+        params: { ferretId: 'ferret-a' },
+        body: { id: 'id-grafana-cat', scope: 'project', on: true },
+      }),
+      expect.objectContaining({
+        params: { ferretId: 'ferret-a' },
+        body: { id: 'id-grafana-cat', scope: 'ferret', on: false },
+      }),
+    ]);
+  });
+
+  it('says plainly when a switch could not be made', async () => {
+    const { root } = await panel({
+      [SERVERS]: listing(
+        catalogRow('grafana', { origin: { layer: 'repo', repo: 'infra' }, enabled: true, switches: {} }),
+      ),
+      [SWITCH]: () => {
+        throw new DaemonCallError(409, 'mcp_server_unknown', 'That server is no longer declared here.');
+      },
+    });
+
+    await click(root, '[data-mcp-switch="ferret"]');
+
+    expect(root.querySelector('[data-mcp-failure]')).not.toBeNull();
+  });
+});

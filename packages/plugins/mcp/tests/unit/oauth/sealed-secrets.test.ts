@@ -183,6 +183,7 @@ describe('MCP sign-in secrets: the use path', () => {
         state: own,
         // U7: the launch's headersHelper names the product's client binary, read when the half is built.
         identity: { binaries: { client: 'fy' } },
+        lifecycle: { onStop: () => undefined },
         config: { collection: () => new Map() },
       } as unknown as DaemonContext<typeof manifest>['kernel'],
     } as DaemonContext<typeof manifest>);

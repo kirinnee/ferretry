@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { codexFixedArguments } from '../../daemon/lib/fixed-layer.ts';
+import { codexFixedArguments, codexProjectFolders } from '../../daemon/lib/fixed-layer.ts';
 
 /**
  * O11: every screen Codex can stop a ferret on that has a key is answered in the launch's own `-c` overrides. The
@@ -20,16 +20,26 @@ describe('the screens a Codex launch pre-answers', () => {
     should(overrideOf(codexFixedArguments('auto', '/w'), 'sandbox_mode')).equal('"workspace-write"');
   });
 
-  it('should trust ONLY the ferret’s working folder', () => {
+  it('should trust the ferret’s working folder and mark every folder above it untrusted, so only its own project config loads', () => {
     for (const mode of ['auto', 'skip'] as const) {
       // Act
       const args = codexFixedArguments(mode, '/work/repo/sub');
       const projects = overrideOf(args, 'projects');
 
-      // Assert: one project, the cwd — not a parent, not a wildcard
-      should(projects).equal('{"/work/repo/sub"={trust_level="trusted"}}');
+      // Assert: one table naming the cwd (trusted, the one) and each parent (not "/"), all untrusted
+      should(projects).equal(
+        '{"/work/repo/sub"={trust_level="trusted"},"/work/repo"={trust_level="untrusted"},"/work"={trust_level="untrusted"}}',
+      );
+      should(projects?.match(/"trusted"/gu)).have.length(1);
       should(args.filter(arg => arg.startsWith('projects='))).have.length(1);
     }
+  });
+
+  it('should name the folder and every folder above it, nothing above the filesystem root', () => {
+    should(codexProjectFolders('/work/repo/')).eql(['/work/repo', '/work']);
+    should(codexProjectFolders('/work')).eql(['/work']);
+    should(codexProjectFolders('/')).eql([]);
+    should(codexProjectFolders('rel/dir')).eql(['rel/dir', 'rel']);
   });
 
   it('should hide every notice screen Codex names, and keep the full-access and sandbox warnings off', () => {

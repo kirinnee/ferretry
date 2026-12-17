@@ -34,14 +34,14 @@ const layerOf = (input: Partial<KitFixedLayerInput> = {}) => {
 };
 
 describe('the Codex fixed layer', () => {
-  it('should name the approval policy and sandbox explicitly, trust the launch folder alone and place the tools server and the given words', () => {
+  it('should name the approval policy and sandbox explicitly, trust the launch folder, mark each folder above it untrusted and place the tools server and the given words', () => {
     expect(layerOf().args).toEqual([
       '-c',
       'approval_policy="on-request"',
       '-c',
       'sandbox_mode="workspace-write"',
       '-c',
-      'projects={"/work/repo"={trust_level="trusted"}}',
+      'projects={"/work/repo"={trust_level="trusted"},"/work"={trust_level="untrusted"}}',
       '--no-alt-screen',
       '-c',
       'notice={hide_full_access_warning=true,hide_world_writable_warning=true,hide_rate_limit_model_nudge=true,hide_gpt5_1_migration_prompt=true,"hide_gpt-5.1-codex-max_migration_prompt"=true}',
@@ -68,6 +68,7 @@ describe('the Codex fixed layer', () => {
       'permission-mode',
       'permission-mode',
       'trust',
+      'trust',
       'no-alt-screen',
       ...CODEX_HIDDEN_NOTICES.map((): KitFixedPurpose => 'one-time-prompts'),
       'tools',
@@ -80,12 +81,10 @@ describe('the Codex fixed layer', () => {
       path: ['developer_instructions'],
       value: 'the words every agent is told',
     });
-    expect(layer.entries[2]).toEqual({
-      purpose: 'trust',
-      target: 'settings',
-      path: ['projects', '/work/repo', 'trust_level'],
-      value: 'trusted',
-    });
+    expect(layer.entries.slice(2, 4)).toEqual([
+      { purpose: 'trust', target: 'settings', path: ['projects', '/work/repo', 'trust_level'], value: 'trusted' },
+      { purpose: 'trust', target: 'settings', path: ['projects', '/work', 'trust_level'], value: 'untrusted' },
+    ]);
   });
 
   it('should spell a multi-line instruction as one TOML string, control characters as \\u escapes', () => {
@@ -110,7 +109,9 @@ describe('the Codex fixed layer', () => {
   });
 
   it('should write the trust override as an inline table, whatever the folder holds', () => {
-    expect(codexTrustOverride('/a "b"')).toBe('projects={"/a \\"b\\""={trust_level="trusted"}}');
+    expect(codexTrustOverride('/a "b"/c')).toBe(
+      'projects={"/a \\"b\\"/c"={trust_level="trusted"},"/a \\"b\\""={trust_level="untrusted"}}',
+    );
     expect(codexNoticeOverride()).toContain('"hide_gpt-5.1-codex-max_migration_prompt"=true');
   });
 

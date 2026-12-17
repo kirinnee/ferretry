@@ -161,6 +161,8 @@ export interface McpOAuthServiceDeps {
   readonly internal: McpOAuthInternalSecrets;
   /** Told which hosts discovery named, once each passed the endpoint rule, and when a flow ends (`lib/reach.ts`). */
   readonly reach?: McpDiscoveryRecorder;
+  /** Told after a refresh filed a new access token, so a running wrapper is handed it before a 401 costs it a call. */
+  readonly onRefreshed?: (component: string) => void;
 }
 
 /** What discovery found for one server. */
@@ -893,6 +895,40 @@ export class McpOAuthService {
   }
 
   /**
+   * Renew the sign-in that filed this ACCESS secret NOW, whatever its expiry says (a wrapper asks at 80% of its token's
+   * life, long before {@link refreshForLaunch}'s one-minute margin, and after a 401). Single flight with every other
+   * refresh of that sign-in. Never throws: a refresh that fails leaves the old token, and one the provider rejects marks
+   * the sign-in as needing a new one, which {@link signInRequired} then says.
+   */
+  async renewAhead(name: SecretName): Promise<void> {
+    try {
+      const component = await this.componentOf(name);
+      if (component !== undefined) await this.refreshOnce(component, true);
+    } catch {
+      // A wrapper is never refused for this; it asks again.
+    }
+  }
+
+  /** When the access token filed under this name stops working (epoch milliseconds), when the provider said. Never throws. */
+  async accessExpiry(name: SecretName): Promise<number | undefined> {
+    try {
+      const component = await this.componentOf(name);
+      const expiresAt =
+        component === undefined ? undefined : (await this.deps.state.read()).connections[component]?.expiresAt;
+      const at = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
+      return Number.isNaN(at) ? undefined : at;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async componentOf(name: SecretName): Promise<string | undefined> {
+    return Object.entries((await this.deps.state.read()).connections).find(
+      ([component, record]) => mcpOAuthSecretNames(component, record.serverUrl).access === name,
+    )?.[0];
+  }
+
+  /**
    * The component (or project-server subject) whose sign-in filed this ACCESS secret and has been marked as needing a
    * new one: its refresh was rejected, so what the store holds can never be renewed. `undefined` for a sign-in that is
    * fine, for a name no sign-in filed, and for any fault: a caller treats "unknown" as "go ahead", as
@@ -983,6 +1019,7 @@ export class McpOAuthService {
       });
       return true;
     });
+    if (filed) this.deps.onRefreshed?.(component);
     // Tokens nobody will file are tokens nobody should hold: ask the provider to drop them.
     if (!filed)
       await this.revokeToken(

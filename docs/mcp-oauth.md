@@ -100,7 +100,9 @@ then deletes every token, client secret and record the sign-in left.
 
 ### What this does NOT protect against
 
-- **The agent reading the access token. — GAP.** The token is in the harness process's environment,
+- **The agent reading the access token. — GAP, closed for a streamable-HTTP server by [its wrapper](#one-wrapper-per-server).**
+  What follows is what still holds for a server with no wrapper (an `/sse` address, a project server): the token is in the
+  harness process's environment,
   because that is where Claude's `${VAR}` header expansion and Codex's `bearer_token_env_var` read it
   from — and an agent's shell tools inherit that environment. `printenv FY_MCP_*` shows it; a
   prompt-injected agent can send it anywhere. This is the same boundary as a profile's
@@ -369,9 +371,12 @@ So a token can be signed out between the two. A **sign-out that races a launch n
 before 5.0, when the launch read the value once: the variable is simply left unset, and the server reads as
 signed out. Nothing names the value.
 
-## Refresh: on use only
+## Refresh: on use, and ahead for a wrapper
 
-There is no timer. When a runtime is launched, the launch environment asks the MCP sign-in service to
+A server with a [wrapper](#one-wrapper-per-server) is also renewed when its wrapper asks (at 80% of its token's life and after a
+401). The rest of this section is the launch's renewal, which every sign-in still gets.
+
+There is no timer in the sign-in service. When a runtime is launched, the launch environment asks the MCP sign-in service to
 make the access tokens it is about to resolve current: any that expires within the next minute and has
 a refresh token is refreshed first — in parallel across servers, and once per server however many
 launches ask at the same moment — and the new tokens replace the old ones. A refresh answer is filed only if the
@@ -438,9 +443,85 @@ no secret (the variable must match `^FY_MCP_[A-Z0-9_]+_TOKEN$`), serves no other
 exception** to "no route returns a secret value": the Vault gives MCP the value back only through
 the Vault's `MintedValueReader` (`mintedValueOf`), for a secret MCP itself minted ([secrets.md](secrets.md#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)).
 
-**Codex is unchanged — GAP.** Codex has no `headersHelper` hook: `bearer_token_env_var` is read once from the
+**Codex, for a server with no wrapper — GAP.** (A wrapped server needs none of this: Codex is given the wrapper's
+address, and the wrapper renews.) Codex has no `headersHelper` hook: `bearer_token_env_var` is read once from the
 launch environment. A Codex ferret still gets its token only at launch and **needs a restart after the token's
 lifetime** (or `codex mcp login` in the ferret).
+
+## One wrapper per server
+
+**Owner decision, 16 December:** one wrapper per server, not one merged server. Each signed-in remote server keeps its own
+name and entry; the ferret calls a small program of Ferretry's, which holds the token, adds it to every call and asks for a
+new one ahead of its expiry. The ferret never has the token.
+
+```
+ferret ──(its own credential, in the address)──▶ wrapper:linear ──(Authorization: Bearer <token>)──▶ the server
+                                                       ▲
+                          control channel: stdin/stdout of the child ◀── the daemon (the Vault is the source of truth)
+```
+
+**What the ferret is given.** The server's entry, under the server's own name, at the wrapper's address —
+`http://<host>:<port>/w/<credential>` — and nothing else: no `Authorization` header, no `headersHelper`, no
+`bearer_token_env_var`, no `FY_MCP_…_TOKEN` variable, no `${secret…}` binding. Claude, Codex and the ACP writers all read
+it as the plain address it is. The credential is 32 random bytes, **minted per ferret and per server**, is not the server's
+token and opens nothing but that wrapper, and is revoked when the ferret ends (a stopped ferret that starts again is
+given a new one).
+
+**What the wrapper does.** It is its own process (`fyd --plugin-child mcp-wrapper`, a declared worker of this plugin,
+started through the kernel's spawn port), **outside the daemon's loop**. A call to `/w/<credential>` is accepted only for
+a credential the daemon granted (kept as SHA-256 digests and looked up by digest); it is sent to the server's own address
+with `Authorization: Bearer <token>`. Only MCP's transport headers (`accept`, `content-type`, `mcp-session-id`,
+`mcp-protocol-version`, `last-event-id`, `user-agent`) cross, so a ferret cannot choose its own `Authorization`. A
+redirect is never followed (the token must not follow one), a call over 8 MiB is refused, and the server's `set-cookie` and
+`www-authenticate` are not passed back. A **slow server only slows its own wrapper**: every call to the server happens
+inside that process, and nothing in the daemon's request path awaits it.
+
+**The token's path — the whole of it.**
+
+1. The token lives in the Vault, written there by the sign-in (the refresh token in MCP's sealed document, as before).
+2. When a wrapper starts, and whenever it asks, the daemon reads the access token back through the Vault's one getter
+   (`mintedValueOf`, only for a secret MCP itself minted: [secrets.md](secrets.md#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token))
+   and sends it as a `token` line on the wrapper's **stdin**, with its expiry when the provider gave one.
+3. The wrapper keeps it **in memory only**. It is never in the wrapper's argument list or environment (the child is started with
+   neither: the server's address, where to listen and the token all arrive on stdin), never written to a file, and never
+   logged (the wrapper writes nothing to stderr but one fixed sentence when its channel fails, and the daemon drops stderr).
+4. It asks the daemon for a new token (a `renew` line on stdout) after **80% of what is left of the token's life** (never
+   sooner than 30 s after the last, so a provider that hands the same expiry back is not asked in a loop), and **once** after a
+   401 from the server, then retries that call once. The daemon renews through the sign-in service
+   (`McpOAuthService.renewAhead`, which renews NOW rather than waiting for the one-minute margin of a launch) and hands the
+   result back the same way. Renewal never leaves the daemon's sign-in service and the Vault; the wrapper never holds a refresh token.
+5. A sign-in the provider rejected (or one with no token held) is passed on as `unavailable`: the wrapper forgets the token
+   and answers every call with a sentence telling the owner to sign in again.
+
+**Where it listens.** `config/mcp-wrappers.yaml` — `host` (default `127.0.0.1`), `port` (default `0`: the system picks one
+and the daemon remembers it, so a restarted wrapper keeps the address a ferret already holds) and `advertise` (the host a
+ferret dials when it is not the one the wrapper binds). The link from ferret to wrapper is a network address from the first
+day, so a ferret on another machine can reach a wrapper on this one; choosing a host beyond loopback is a loosening and is
+held for the owner like any other (the credential in the address is then the only gate, so it should travel over a network
+you trust). Moving wrappers into the Ferret-tail later changes where they run, not how a ferret calls them.
+
+**Supervision.** The daemon restarts a wrapper that stops, a second after it stops and on the same port. **Three stops in
+ten minutes park it**: nothing more is started, the server's row reads **Wrapper stopped** with the reason (`wrapper` on the
+sign-in connection, `GET /v1/mcp/auth`), and the server is left out of new launches rather than ever being written with a
+token instead. Signing in to the server again tries once more. A wrapper that does not say it is listening within 10 s is
+stopped and counts as one of the three. A wrapper leaves by itself when its stdin closes, so it cannot outlive the daemon.
+
+**What this does not cover — declared.**
+
+- **A legacy `/sse` address** has no wrapper yet (the SSE transport names a second endpoint the wrapper would have to
+  rewrite): it keeps the token variable, the header and the helper above, with the GAP they carry.
+- **A project server** (`.mcp.json` at a project root) keeps the same path for now.
+- **stdio servers** (a program Ferretry starts) are a follow-up: their secrets are still the child's environment.
+- **A daemon restart** starts new wrappers, with new credentials and, unless `port` is set, new ports. A ferret that was
+  already running keeps the old address and has to be restarted to reach its wrapped servers. (Setting `port` keeps the
+  address; the credentials are not persisted.)
+- **A daemon run from source** cannot start a wrapper (the spawn guard allows `$daemon` only as `--plugin-child`, which a
+  compiled `fyd` runs): the wrapper parks and says so. The same limit as the voice host.
+- **The wrapper's network reach** is the one server it was told. It is a child of the daemon, so the kernel's network
+  permission does not see its calls; what bounds it is that the daemon only ever gives it a signed-in server's own address.
+- **Anything that can read the wrapper's memory or its stdin pipe** (the same user, `ptrace`) can read the token, as it could
+  read the daemon's. What the wrapper removes is the agent's reach: a ferret's shell inherits its own environment, and the
+  token is no longer in it.
 
 ## Governance
 
@@ -453,6 +534,9 @@ lifetime** (or `codex mcp login` in the ferret).
 | `DELETE /v1/fleet/mcp-auth/:component`    | `fleet` / configure                   | `fleet.configured` `mcp-sign-out`, subject = name             |
 | `POST /v1/mcp/auth/:component/refresh`    | `fleet` / configure                   | `fleet.configured` `mcp-refresh`, subject = name              |
 | `POST /v1/ferrets/:ferretId/mcp/token`    | `secrets` / use, and only that ferret | `secrets.used` `mcp-token`, subject = ferret, + variable NAME |
+
+(The route above answers only for the sign-in variables a launch still binds: **a wrapped server binds none**, so it
+answers 404 `not_this_ferrets_server` for one.)
 
 `:component` is a component's name, or a project server's subject (`<name>..<project key>`,
 [mcp-scopes.md](mcp-scopes.md#signing-in-to-a-project-server)).
@@ -500,6 +584,7 @@ Paths are under `packages/daemon/tests/` unless they name another package.
 
 - **Keeping the access token out of the agent's environment — GAP.** See the threat model.
 - **A Codex ferret's token past its lifetime — GAP.** No `headersHelper` equivalent ([above](#a-ferret-that-outlives-its-token)).
+- **A local process taking over a wrapper's remembered port — GAP.** During the one-second restart window a process on the same host that grabs the loopback port the wrapper remembered could read the ferret tool-call bodies and the per-ferret credential sent to it, and answer as the server (the upstream token is never exposed to it). It matters on a multi-user host; a single-user machine has no such process.
 - **A project server's hand-registered client SECRET — GAP.** Claude Code keeps it in its own keychain,
   out of `.mcp.json`, where Ferretry cannot read it; a project server's `oauth.clientId` works as a public
   client only. Give the server a Ferretry component with `oauth.clientSecret` instead.

@@ -22,6 +22,10 @@ import {
   McpOAuthFlowSchema,
   McpOAuthSignedOutSchema,
   McpOAuthStartRequestSchema,
+  McpSwitchRequestSchema,
+  McpSwitchedSchema,
+  type McpSwitchRequest,
+  type McpSwitched,
   type McpCheckResult,
   type McpInventory,
   type McpOAuthCompletion,
@@ -55,6 +59,8 @@ export interface McpInventorySubsystem {
   /** What approving one project server would let run, and the approval itself (owner !A676). */
   approvePreview(ferretId: string, id: string): Promise<McpApprovePreview>;
   approve(ferretId: string, id: string, digest: string): Promise<McpApproved>;
+  /** One row's on/off switch, for one ferret or its whole project (REG-W1). */
+  switchRow(ferretId: string, request: McpSwitchRequest): Promise<McpSwitched>;
 }
 
 /** The five sign-in acts (today's `mcp-oauth.ts`). */
@@ -113,8 +119,14 @@ export function inventoryRoutes(subsystem: McpInventorySubsystem): {
   readonly 'GET /v1/ferrets/:ferretId/mcp/servers': RouteHandler;
   readonly 'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview': RouteHandler;
   readonly 'POST /v1/ferrets/:ferretId/mcp/servers/approve': RouteHandler;
+  readonly 'POST /v1/ferrets/:ferretId/mcp/servers/switch': RouteHandler;
 } {
   return {
+    'POST /v1/ferrets/:ferretId/mcp/servers/switch': async call => {
+      const id = ferretId(call);
+      const request = await parseBody(call.request, McpSwitchRequestSchema);
+      return await answer(async () => McpSwitchedSchema.parse(await subsystem.switchRow(id, request)));
+    },
     'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview': async call => {
       const id = ferretId(call);
       const request = await parseBody(call.request, McpApprovePreviewRequestSchema);

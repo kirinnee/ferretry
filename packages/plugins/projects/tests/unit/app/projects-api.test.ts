@@ -8,7 +8,11 @@ import {
   fetchProjects,
   insideProjectOf,
   JOB_POLL_MS,
+  FOLDER_ROUTE,
   JOB_ROUTE,
+  MOVE_ROUTE,
+  moveProject,
+  readFolderStatus,
   startClone,
   LIST_ROUTE,
   REGISTER_ROUTE,
@@ -182,6 +186,42 @@ describe('renameProject (B5-19 S11)', () => {
     await expect(renameProject(fake, record.id as string, '   ')).rejects.toThrow();
     expect(calls).toEqual([]);
     await expect(renameProject(fake, record.id as string, 'Beta')).rejects.toThrow('nope, from the daemon');
+  });
+});
+
+describe('moveProject (P2)', () => {
+  test('POSTs the new folder to the project’s own path and answers the record it now holds', async () => {
+    const { fake, calls } = client(() => ({ ...record, path: '/work/moved' }));
+    const moved = await moveProject(fake, record.id as string, '/work/moved');
+    expect(calls[0]).toEqual({
+      route: MOVE_ROUTE,
+      init: { params: { id: record.id as string }, body: { folder: '/work/moved' } },
+    });
+    expect(moved).toMatchObject({ id: record.id, path: '/work/moved' });
+  });
+
+  test('carries the person’s yes to the home folder only when it was given', async () => {
+    const { fake, calls } = client(() => ({ ...record, path: '/home/me' }));
+    await moveProject(fake, record.id as string, '/home/me', true);
+    expect(calls[0]?.init).toEqual({
+      params: { id: record.id as string },
+      body: { folder: '/home/me', confirmHome: true },
+    });
+  });
+
+  test('a relative folder never leaves the app, and the daemon’s refusal is thrown as it worded it', async () => {
+    const { fake, calls } = client(() => Object.assign(new Error('That folder does not exist.'), { status: 422 }));
+    await expect(moveProject(fake, record.id as string, 'moved')).rejects.toThrow();
+    expect(calls).toEqual([]);
+    await expect(moveProject(fake, record.id as string, '/nowhere')).rejects.toThrow('That folder does not exist.');
+  });
+});
+
+describe('readFolderStatus (P2)', () => {
+  test('reads whether the project’s folder is still there', async () => {
+    const { fake, calls } = client(() => ({ present: false }));
+    expect(await readFolderStatus(fake, record.id as string)).toEqual({ present: false });
+    expect(calls[0]).toEqual({ route: FOLDER_ROUTE, init: { params: { id: record.id as string } } });
   });
 });
 

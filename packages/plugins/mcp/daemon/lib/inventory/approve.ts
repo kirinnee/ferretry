@@ -1,42 +1,31 @@
 /**
- * Approving ONE project server from the ferret's MCP list (owner !A676). Claude Code starts a `.mcp.json` server only
- * once it is approved; this is the person's own approval, one server at a time, never "approve all".
+ * Approving ONE repository server from the ferret's MCP list (owner !A676, generalised to every harness by REG-W1: the
+ * merged catalog runs a repository's server only once the person approved it, whichever harness the ferret is on). The
+ * person's own approval, one server at a time, never "approve all", and keyed to the definition: a server whose entry
+ * reads differently later asks again.
  *
- * The server is named by its inventory id (as a check names it) and the project folder is the one the DAEMON derived for
- * it (a registered project or a live worktree): the client supplies no path. Two steps, so the person approves exactly
- * what they saw:
+ * The server is named by its inventory id (as a check names it) and the repository folder is the one the DAEMON derived for
+ * it: the client supplies no path. Two steps, so the person approves exactly what they saw:
  *
  * - PREVIEW: what would run (program and arguments, or the address without its query) and the NAMES of the environment
  *   variables and headers it carries (never a value, except the loader variables' and a `headersHelper` command, which
  *   run code and are shown in full), with a digest of the WHOLE raw entry, values included (never shown or returned).
  *   An entry that reads two ways (a command AND a url) or has a type Ferretry does not model is refused, on both steps.
- * - APPROVE: the server is read from `.mcp.json` AGAIN, and refused unless it still hashes to the digest the preview showed.
- *   Only then does the harness plugin add its name to the project's `.claude/settings.local.json` (the file belongs to it).
- *
- * Only Claude Code has this approval (Codex reads no per-project approval at all), and only a server of the project's own
- * file. `disabled` stays disabled: an "Enable" would be a different write and is not offered here.
+ * - APPROVE: the server is read from its file AGAIN, and refused unless it still hashes to the digest the preview showed.
+ *   Only then is the digest kept (`state/mcp/catalog.json`). Nothing of the repository is edited, and no harness's own
+ *   approval list is written: the ferret's harness reads no repository list at all.
  */
-import { byRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import type { McpApprovePreview, McpApproved } from '../../../contract/index.ts';
-import { sha256Hex } from '../../../contract/index.ts';
 import type { McpDeclaration } from './declarations.ts';
 import { displayAddress } from './declarations.ts';
 import { McpInventoryRefusal, type ResolvedMcpServer } from './service.ts';
 
-/** The harness plugin's write, as MCP needs it (`ClaudeCodeApi.approveProjectServer`). */
-export interface McpProjectApprover {
-  approveProjectServer?(request: {
-    readonly root: string;
-    readonly name: string;
-  }): Promise<
-    { readonly state: 'approved'; readonly changed: boolean } | { readonly state: 'refused'; readonly reason: string }
-  >;
-}
-
 export interface McpApproveDeps {
   readonly inventory: { resolve(id: string, ferretId?: string): Promise<ResolvedMcpServer> };
-  /** The Claude Code plugin as it is right now, or `undefined` when it is off. */
-  readonly claude: () => McpProjectApprover | undefined;
+  /** Keeps the approval of one repository server at the digest of its definition (`McpCatalog.approve`). */
+  readonly trust: {
+    approve(root: string, name: string, digest: string): Promise<{ readonly changed: boolean }>;
+  };
   /** Masks what the Vault holds: an argument may carry a key the person stored. */
   readonly redact: (text: string) => Promise<string>;
 }
@@ -55,6 +44,8 @@ interface Shown {
   readonly urlHasQuery?: boolean;
   readonly envNames: readonly string[];
   readonly headerNames: readonly string[];
+  /** The environment variables the entry reads (`${NAME}` in a header or value, a bearer variable): their names, never values. */
+  readonly variableNames: readonly string[];
   readonly headersHelper?: string;
   readonly loaderEnv: readonly { readonly name: string; readonly value: string }[];
 }
@@ -67,7 +58,22 @@ const LOADER_ENV =
 const INVISIBLE = /[\p{Cc}\p{Cf}]/u;
 
 const MASKED_WARNING =
-  'Part of what runs matches a stored secret and is masked; check the .mcp.json file before approving.';
+  'Part of what runs matches a stored secret and is masked; check the repository file before approving.';
+
+/** The variables a text names: `${NAME}` or `$NAME`. */
+const variablesIn = (text: string): readonly string[] =>
+  [...text.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}|\$([A-Za-z_][A-Za-z0-9_]*)/gu)].map(
+    match => match[1] ?? match[2] ?? '',
+  );
+
+function variableNamesOf(declaration: McpDeclaration): readonly string[] {
+  if (declaration.transport === 'stdio')
+    return [...new Set(Object.values(declaration.env).flatMap(variablesIn))].sort();
+  const named = Object.values(declaration.headers).flatMap(variablesIn);
+  return [
+    ...new Set([...named, ...(declaration.bearerVariable === undefined ? [] : [declaration.bearerVariable])]),
+  ].sort();
+}
 
 function shown(declaration: McpDeclaration): Shown {
   const stdio = declaration.transport === 'stdio';
@@ -83,6 +89,7 @@ function shown(declaration: McpDeclaration): Shown {
         }),
     envNames: stdio ? Object.keys(declaration.env).sort() : [],
     headerNames: stdio ? [] : Object.keys(declaration.headers).sort(),
+    variableNames: variableNamesOf(declaration),
     loaderEnv: stdio
       ? Object.entries(declaration.env)
           .filter(([key]) => LOADER_ENV.test(key))
@@ -92,25 +99,11 @@ function shown(declaration: McpDeclaration): Shown {
   };
 }
 
-/** JSON with every object's keys sorted, recursively: the same entry always spells the same. */
-const canonical = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (typeof value === 'object' && value !== null)
-    return `{${Object.entries(value)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`)
-      .join(',')}}`;
-  return JSON.stringify(value) ?? 'null';
-};
-
-/** A SHA-256 over the WHOLE entry as read from `.mcp.json`, values included: it is never displayed or returned. */
-const digestOf = (declaration: McpDeclaration): string => sha256Hex(canonical(declaration.raw ?? null));
-
 export class McpProjectApproval {
   constructor(private readonly deps: McpApproveDeps) {}
 
   async preview(ferretId: string, id: string): Promise<McpApprovePreview> {
-    const { declaration, root } = await this.#target(ferretId, id);
+    const { declaration, root, digest } = await this.#target(ferretId, id);
     const fields = shown(declaration);
     const mask = this.deps.redact;
     const command = fields.command === undefined ? undefined : await mask(fields.command);
@@ -133,52 +126,30 @@ export class McpProjectApproval {
       loaderEnv,
       ...(masked ? { warning: MASKED_WARNING } : {}),
       root,
-      digest: digestOf(declaration),
+      digest,
     };
   }
 
   async approve(ferretId: string, id: string, digest: string): Promise<McpApproved> {
-    const { declaration, root, server } = await this.#target(ferretId, id);
-    // Somebody turned it off (in a settings document this plugin may not write): a deny wins, so one key could not approve it.
-    if (server.runtimes.some(use => use.approval === 'disabled'))
-      return refuse(
-        409,
-        'mcp_approve_disabled',
-        `“${declaration.name}” is turned off for this project (disabledMcpjsonServers), so it is not approved here. Remove it from that list to use it.`,
-      );
-    if (digestOf(declaration) !== digest)
+    const { declaration, root, digest: current } = await this.#target(ferretId, id);
+    if (current !== digest)
       return refuse(
         409,
         'mcp_approve_changed',
-        `The “${declaration.name}” entry in .mcp.json changed since you looked at it. Read it again, then approve what it says now.`,
+        `The “${declaration.name}” entry changed since you looked at it. Read it again, then approve what it says now.`,
       );
-    const approver = this.deps.claude();
-    if (approver?.approveProjectServer === undefined)
-      return refuse(409, 'mcp_approve_unavailable', 'Claude Code is not answering, so nothing was approved.');
-    const done = await approver.approveProjectServer({ root, name: declaration.name });
-    if (done.state === 'refused') return refuse(409, 'mcp_approve_refused', done.reason);
-    // Where it stands now: the same read the list uses, so the button never claims more than Claude Code will do.
-    const after = await this.deps.inventory.resolve(id, ferretId);
-    const uses = after.runtimes;
-    const approved = uses.some(use => use.approval === 'approved');
-    const waiting = !approved && uses.some(use => use.awaitingTrust === true);
-    return {
-      name: declaration.name,
-      approval: approved ? 'approved' : uses.some(use => use.approval === 'disabled') ? 'disabled' : 'pending',
-      awaitingTrust: waiting,
-      changed: done.changed,
-    };
+    const done = await this.deps.trust.approve(root, declaration.name, digest);
+    return { name: declaration.name, approval: 'approved', awaitingTrust: false, changed: done.changed };
   }
 
-  /** The one project server of Claude Code this id names, and the project folder the daemon found for it. */
+  /** The one repository server this id names, and the repository folder the daemon found for it. */
   async #target(ferretId: string, id: string) {
     const server = await this.deps.inventory.resolve(id, ferretId);
     const declaration = server.declaration;
-    if (server.scope !== 'project' || declaration === null || server.project === undefined)
-      return refuse(409, 'mcp_approve_not_project', 'Only a server from the project’s own .mcp.json is approved here.');
-    if (!byRecordedHarnessKey(server.harness, { claude: () => true, codex: () => false }))
-      return refuse(409, 'mcp_approve_harness', 'Only Claude Code asks to approve a project’s servers.');
-    // What Claude Code would start must be what the person is shown: an entry that reads two ways, or in a shape
+    const digest = server.catalog?.digest;
+    if (server.scope !== 'project' || declaration === null || server.project === undefined || digest === undefined)
+      return refuse(409, 'mcp_approve_not_project', 'Only a server from a repository’s own MCP file is approved here.');
+    // What the harness would start must be what the person is shown: an entry that reads two ways, or in a shape
     // Ferretry does not model, is refused (on the preview as well), never guessed at.
     if (declaration.unapprovable !== undefined) return refuse(409, 'mcp_approve_ambiguous', declaration.unapprovable);
     // Claude Code rejects these in managed entries too: they let what is shown differ from what runs.
@@ -193,8 +164,8 @@ export class McpProjectApproval {
       return refuse(
         409,
         'mcp_approve_ambiguous',
-        `“${declaration.name}” has a control or invisible character in its command, arguments, headers command or a loader variable, so what is shown could differ from what runs. Nothing was approved: fix the entry in .mcp.json first.`,
+        `“${declaration.name}” has a control or invisible character in its command, arguments, headers command or a loader variable, so what is shown could differ from what runs. Nothing was approved: fix the entry in the repository first.`,
       );
-    return { server, declaration, root: server.project.root };
+    return { server, declaration, root: server.project.root, digest };
   }
 }

@@ -927,7 +927,9 @@ describe('materialiseFleet', () => {
       should(autoExec(wrapper)).endWith(
         `exec codex '-c' 'model="gpt-6"' '-c' 'approval_policy="on-request"' '-c' 'sandbox_mode="workspace-write"' '--no-alt-screen' '-c' 'notice={hide_full_access_warning=true,hide_world_writable_warning=true,hide_rate_limit_model_nudge=true,hide_gpt5_1_migration_prompt=true,"hide_gpt-5.1-codex-max_migration_prompt"=true}' '-c' 'mcp_servers.ferretry.command="/opt/ferretry/bin/fy"' '-c' 'mcp_servers.ferretry.args=["mcp","serve"]' '-c' 'mcp_servers.ferretry.env_vars=["FY_HOME","FY_URL","FY_SESSION_ID","FY_SESSION_TOKEN","FY_SESSION_BOARD_CAPABILITY"]' '-c' ${shellQuote(`developer_instructions=${tomlString(AGENT_BASE_INSTRUCTION('fy')).slice(0, -1)}`)}"$_fy_sections"'"' "$@"\n`,
       );
-      should(autoBlockOf(wrapper)).containEql('set -- -c "projects={\\"$_fy_cwd\\"={trust_level=\\"trusted\\"}}" "$@"');
+      should(autoBlockOf(wrapper))
+        .containEql('set -- -c "projects={$_fy_projects}" "$@"')
+        .and.containEql('_fy_level="trusted"');
       should(interactivePart(wrapper)).not.containEql('trust_level');
       should(wrapper).not.containEql('ferretry-launch-folder');
       // The shared home's config.toml is the profile's alone: approval and sandbox are the auto launch's (`-c` flags).

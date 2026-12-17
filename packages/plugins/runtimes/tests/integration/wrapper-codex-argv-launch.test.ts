@@ -57,12 +57,12 @@ describe('the Codex launch line, run for real', () => {
     ]);
   });
 
-  it('should trust the physical launch folder in an auto launch, after the flags and the question override', () => {
+  it('should trust the physical launch folder, and mark the ones above it untrusted, in an auto launch, after the flags and the question override', () => {
     const argv = argvOf('auto', { trust: true });
     expect(argv.slice(0, 4)).toEqual(['--keep-a', '--keep-b', '-c', 'features.default_mode_request_user_input=false']);
     expect(argv.slice(4)).toEqual([
       '-c',
-      expect.stringMatching(/^projects=\{".*"=\{trust_level="trusted"\}\}$/u),
+      expect.stringMatching(/^projects=\{"[^"]*"=\{trust_level="trusted"\}(,"[^"]*"=\{trust_level="untrusted"\})*\}$/u),
       'tail-word',
     ]);
   });

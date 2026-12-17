@@ -13,6 +13,7 @@
 import { z } from 'zod';
 import { RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
+import { McpWrapperStatusSchema } from './wrapper.ts';
 
 // ─── foreign pieces, inlined ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -82,6 +83,8 @@ export const McpOAuthConnectionSchema = z.strictObject({
   origin: McpOAuthOriginSchema,
   scope: z.string().max(2048).optional(),
   secrets: z.array(SecretNameSchema).readonly(),
+  /** The server's wrapper (the process that holds its token), once one has been started: running, or parked with the reason. */
+  wrapper: McpWrapperStatusSchema.optional(),
 });
 export type McpOAuthConnection = z.infer<typeof McpOAuthConnectionSchema>;
 
@@ -146,6 +149,24 @@ export const McpSignInTargetSchema = z.strictObject({
 });
 export type McpSignInTarget = z.infer<typeof McpSignInTargetSchema>;
 
+/**
+ * Where a catalog server comes from (REG-W1, docs/mcp-scopes.md › The merged catalog): `global` (this machine, every ferret),
+ * `personal` (this machine, carried by a profile) or `repo` (a file committed in one repository of the ferret's project,
+ * named by `repo`). Shown on every row as `global`, `personal` or `repo: <name>`.
+ */
+export const McpOriginSchema = z.strictObject({
+  layer: z.enum(['global', 'personal', 'repo']),
+  repo: z.string().min(1).max(256).optional(),
+});
+export type McpOrigin = z.infer<typeof McpOriginSchema>;
+
+/** What each of the two on/off switches says for one row: `undefined` when nobody set it (then the server is on). */
+export const McpSwitchesSchema = z.strictObject({
+  ferret: z.boolean().optional(),
+  project: z.boolean().optional(),
+});
+export type McpSwitches = z.infer<typeof McpSwitchesSchema>;
+
 /** NO SECRET VALUE CROSSES THIS CONTRACT: `target` is an address without its query, or a program without its arguments. */
 export const McpInventoryServerSchema = z.strictObject({
   id: z.string().min(1).max(128),
@@ -160,6 +181,14 @@ export const McpInventoryServerSchema = z.strictObject({
   shadowedBy: McpScopeSchema.optional(),
   signIn: McpSignInTargetSchema.optional(),
   connection: McpOAuthConnectionSchema.optional(),
+  /** A catalog row only: where the server comes from. */
+  origin: McpOriginSchema.optional(),
+  /** A catalog row only: why the ferret does not get it ("hidden by repo: infra", "same server as personal: aws"). */
+  hidden: z.string().min(1).max(512).optional(),
+  /** A catalog row only: whether the ferret gets it (off by a switch, hidden or not yet approved: false). */
+  enabled: z.boolean().optional(),
+  /** A catalog row only: the on/off switches, so a screen can offer the opposite. */
+  switches: McpSwitchesSchema.optional(),
 });
 export type McpInventoryServer = z.infer<typeof McpInventoryServerSchema>;
 
@@ -348,7 +377,24 @@ export const SessionMcpListingSchema = z.strictObject({
 });
 export type SessionMcpListing = z.infer<typeof SessionMcpListingSchema>;
 
-// ─── approving one project server (owner !A676) ──────────────────────────────────────────────────────────────────
+// ─── on/off per project and per ferret (REG-W1) ─────────────────────────────────────────────────────────────────
+
+/** `POST /v1/ferrets/:ferretId/mcp/servers/switch`: a row's id, which switch, and its new value (`null` clears it). */
+export const McpSwitchRequestSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  scope: z.enum(['ferret', 'project']),
+  on: z.boolean().nullable(),
+});
+export type McpSwitchRequest = z.infer<typeof McpSwitchRequestSchema>;
+
+export const McpSwitchedSchema = z.strictObject({
+  name: z.string().min(1).max(256),
+  switches: McpSwitchesSchema,
+  enabled: z.boolean(),
+});
+export type McpSwitched = z.infer<typeof McpSwitchedSchema>;
+
+// ─── approving one repo server (owner !A676, generalised to every harness by REG-W1) ─────────────────────────────── ──────────────────────────────────────────────────────────────────
 
 /** Which server: its inventory id, as a check names it (the daemon derives the project folder, never the client). */
 export const McpApprovePreviewRequestSchema = z.strictObject({ id: z.string().min(1).max(128) });
@@ -368,6 +414,8 @@ export const McpApprovePreviewSchema = z.strictObject({
   urlHasQuery: z.boolean().optional(),
   envNames: z.array(z.string().max(256)).max(256).readonly(),
   headerNames: z.array(z.string().max(256)).max(256).readonly(),
+  /** The environment variables the entry reads (`${NAME}` in a header or value, a bearer variable): names only, so a person sees what it could pick up. */
+  variableNames: z.array(z.string().max(256)).max(256).readonly(),
   /** An http or sse entry's `headersHelper`: a shell command Claude Code runs, shown in full. */
   headersHelper: z.string().max(4096).optional(),
   /** The variables that change how a program loads (PATH, NODE_OPTIONS, LD_*…): their VALUES, because a value there runs code. */
