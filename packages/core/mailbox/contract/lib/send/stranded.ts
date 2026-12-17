@@ -97,15 +97,61 @@ export function retractedText(record: SendRecord, records: readonly SendRecord[]
   if (text === undefined) return undefined;
   // Ordered by when each was last TYPED: a send retried after a later one was delivered is newer than it.
   const typedAt = lastTypedMs(record);
-  const newer = records.some(
-    other =>
-      other.sendId !== record.sendId &&
-      other.held !== true &&
-      other.untyped !== true &&
-      other.fate !== 'withdrawn' &&
-      lastTypedMs(other) >= typedAt,
-  );
-  return newer ? undefined : text;
+  const newest = newestTypedOf(records, record.sendId);
+  return newest !== undefined && newest >= typedAt ? undefined : text;
+}
+
+/** When a ledger's sends were last typed, folded once: the newest instant, who holds it, and the one below it. */
+interface TypedTop {
+  /** The newest instant any counted send was last typed at. */
+  readonly first: number;
+  /** One send typed at {@link first}. */
+  readonly firstId: string;
+  /** Whether a send with another id was typed at {@link first} too. */
+  readonly shared: boolean;
+  /** The newest instant below {@link first}, if any send was typed before it. */
+  readonly second: number | undefined;
+}
+
+/**
+ * The ledgers already folded, by identity. A ledger array is read-only and handed whole to every candidate in
+ * it, so the fold is the same for each — and computing it once is what keeps one look at a 20,000-send lead's
+ * box linear: asking every candidate "is anything newer than you?" with a fresh scan was quadratic (97 s per
+ * look on 2026-12-16, holding the daemon's event loop).
+ */
+const typedTops = new WeakMap<readonly SendRecord[], TypedTop | null>();
+
+/** The newest instant a counted send of `records` other than `sendId` was last typed at, or `undefined`. */
+function newestTypedOf(records: readonly SendRecord[], sendId: string): number | undefined {
+  let top = typedTops.get(records);
+  if (top === undefined) {
+    top = typedTopOf(records);
+    typedTops.set(records, top);
+  }
+  if (top === null) return undefined;
+  return top.firstId !== sendId || top.shared ? top.first : top.second;
+}
+
+/** One pass over a ledger: the two newest instants its counted sends were typed at. An instant that is not a date counts as none. */
+function typedTopOf(records: readonly SendRecord[]): TypedTop | null {
+  let first: number | undefined;
+  let firstId = '';
+  let shared = false;
+  let second: number | undefined;
+  for (const other of records) {
+    if (other.held === true || other.untyped === true || other.fate === 'withdrawn') continue;
+    const at = lastTypedMs(other);
+    if (Number.isNaN(at)) continue;
+    if (first === undefined || at > first) {
+      second = first;
+      first = at;
+      firstId = other.sendId;
+      shared = false;
+    } else if (at === first) {
+      if (other.sendId !== firstId) shared = true;
+    } else if (second === undefined || at > second) second = at;
+  }
+  return first === undefined ? null : { first, firstId, shared, second };
 }
 
 /**

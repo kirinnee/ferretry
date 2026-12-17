@@ -30,6 +30,11 @@ export function registeredCodex() {
   let sleepFree = false;
   let nowMs = 0;
   let codexMissing = false;
+  /** Every ferret home's `sessions` is a link into the history pool, so a launch is pooled (`CODEX_SQLITE_HOME`). */
+  let sessionsPooled = false;
+  /** A look at a ferret home fails, as an unreadable home does. */
+  let homeLookFails = false;
+  const pool = `${home}/state/codex/history-pool`;
   /** Every `env …` child the harness ran (`codex queue`), and what the next one answers. */
   const queueRuns: { program: string; args: readonly string[]; env: unknown; timeout: unknown }[] = [];
   let queueAnswer: { exitCode: number | null; signal?: string | null; stdout: string; throws?: boolean } = {
@@ -112,7 +117,13 @@ export function registeredCodex() {
       remove: async path => {
         files.delete(path);
       },
-      lstat: async () => undefined,
+      lstat: async path => {
+        if (name !== 'agent-homes') return undefined;
+        if (homeLookFails) throw new Error('the home cannot be read');
+        return sessionsPooled && path.endsWith('/sessions')
+          ? { kind: 'symlink', size: 0, modified: at, mode: 0o777, links: 1 }
+          : undefined;
+      },
       makeDirectory: async () => undefined,
       ensurePrivateDirectory: async path => {
         privateDirectories.push(path);
@@ -124,7 +135,14 @@ export function registeredCodex() {
   const warnings: string[] = [];
   const warningFields: unknown[] = [];
   const kernel = {
-    roots: { root },
+    roots: {
+      root,
+      // Absent unless pooled, as before: a launch then goes on unpooled.
+      historyPool: () => {
+        if (!sessionsPooled) throw new Error('no history pool');
+        return root('history-pool', { subfolder: pool });
+      },
+    },
     jobs: { add: (job: (typeof jobs)[number]) => void jobs.push(job), kick: (id: string) => void kicks.push(id) },
     log: {
       warn: (message: string, fields?: unknown) => {
@@ -252,6 +270,18 @@ export function registeredCodex() {
       sleepFree = true;
     },
     /** `which codex` finds nothing, so the binary is not located. */
+    /** The history pool's folder: a pooled ferret's rollouts are read from its `sessions`. */
+    pool,
+    /** The pool's SQLite folder, where a pooled launch points `CODEX_SQLITE_HOME`. */
+    poolSqlite: `${pool}/sqlite`,
+    /** Every ferret home's `sessions` is linked into the pool from now on. */
+    poolSessions: () => {
+      sessionsPooled = true;
+    },
+    /** Every look at a ferret home fails from now on. */
+    failHomeLook: () => {
+      homeLookFails = true;
+    },
     missingCodex: () => {
       codexMissing = true;
     },

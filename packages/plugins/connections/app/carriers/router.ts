@@ -894,6 +894,11 @@ export class CarrierRouter {
     return entry?.generation === generation ? entry : undefined;
   }
 
+  /**
+   * `decides` is false for the carrier-control lane, which rides the introducers (direct or relay) whatever the preference
+   * and so is never the carrier the connection is on: it feeds the live stats nothing, or its relay pings would name
+   * "Relay" beside an "In use now" of the tunnel the page's own sessions are on.
+   */
   #observer(daemon: PairedDaemon, plan: WalkPlan, decides: boolean, walked: CarrierEntry) {
     const probes: ConnectionProbe[] = [];
     const daemonId = daemon.daemon;
@@ -1003,19 +1008,24 @@ export class CarrierRouter {
       ) => this.deps.drops?.dropped(daemonId, method.kind, 'requests', end),
       rtt: (method: ConnectionMethod, ms: number) => {
         this.deps.rtt?.(ms);
-        this.deps.stats?.ponged(daemonId, method.kind, ms, method.kind === 'relay' ? method.relayUrl : undefined);
+        if (decides)
+          this.deps.stats?.ponged(daemonId, method.kind, ms, method.kind === 'relay' ? method.relayUrl : undefined);
         this.deps.machineRtt?.record(daemonId, ms);
       },
-      pinged: (method: ConnectionMethod) =>
-        this.deps.stats?.pinged(daemonId, method.kind, method.kind === 'relay' ? method.relayUrl : undefined),
-      carried: (method: ConnectionMethod, direction: 'in' | 'out', bytes: number) =>
-        this.deps.stats?.carried(
-          daemonId,
-          method.kind,
-          direction,
-          bytes,
-          method.kind === 'relay' ? method.relayUrl : undefined,
-        ),
+      pinged: (method: ConnectionMethod) => {
+        if (decides)
+          this.deps.stats?.pinged(daemonId, method.kind, method.kind === 'relay' ? method.relayUrl : undefined);
+      },
+      carried: (method: ConnectionMethod, direction: 'in' | 'out', bytes: number) => {
+        if (decides)
+          this.deps.stats?.carried(
+            daemonId,
+            method.kind,
+            direction,
+            bytes,
+            method.kind === 'relay' ? method.relayUrl : undefined,
+          );
+      },
       knownRtt: () => this.deps.machineRtt?.last(daemonId),
       // A handshake slower than the remembered round trip says that number came from another link (a clean LAN, then a
       // 2 s mobile one): the next session's direct deadline and keepalive start from it instead of the 4 s floor. A

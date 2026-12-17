@@ -62,6 +62,32 @@ export function protocolSendCases(): void {
       expect(messages[1]).not.toContain('not from the owner');
     });
 
+    test('a POOLED ferret is queued into the database its TUI reads: the launch’s own CODEX_SQLITE_HOME, not the home’s copy', async () => {
+      // 16 Dec 2026 (Codex 0.170.0): the TUI ran on the pool’s queue_1.sqlite, `codex queue` wrote the home’s; Codex
+      // acknowledged both messages and the idle TUI never saw either.
+      const box = registeredCodex();
+      cleanups.push(box.cleanup);
+      box.poolSessions();
+      const harness = box.build();
+      const spec = box.spec();
+      await harness.start(spec, box.runner, ENV);
+      const launched = box.commands[0]?.command ?? [];
+      expect(launched).toContain(`CODEX_SQLITE_HOME=${box.poolSqlite}`);
+      // A pooled ferret's rollouts are read from the pool's `sessions`, which its home's link leads to.
+      box.files.set(`${box.pool}/sessions/2026/10/20/rollout-native.jsonl`, header('native-proved', spec.home));
+      box.answerQueue({ exitCode: 0, stdout: queued });
+      expect(await harness.inject?.(spec.ferret, 'the second message')).toBe('handed');
+      expect(box.queueRuns.map(run => run.env)).toEqual([{ CODEX_HOME: spec.home, CODEX_SQLITE_HOME: box.poolSqlite }]);
+    });
+
+    test('a home that cannot be read: unavailable (the message is typed), never queued into a database it may not read', async () => {
+      const { box, harness, spec } = await proved();
+      box.failHomeLook();
+      box.answerQueue({ exitCode: 0, stdout: queued });
+      expect(await harness.inject?.(spec.ferret, 'hi')).toBe('unavailable');
+      expect(box.queueRuns).toEqual([]);
+    });
+
     test('a message that starts with "-" travels as the value of --message=, never as an option of its own', async () => {
       const { box, harness, spec } = await proved();
       box.answerQueue({ exitCode: 0, stdout: queued });
