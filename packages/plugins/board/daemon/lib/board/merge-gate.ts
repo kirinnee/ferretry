@@ -33,6 +33,7 @@ import {
 import { ClaimOrder, claimsOf } from './claim-order.ts';
 import { claimsClash } from './clash-queue.ts';
 import { type BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
+import { queueBoard } from './queue-view.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 
 /** Whether a PR link names this PR: the same repository (any case) and number. */
@@ -126,10 +127,12 @@ const clashWaits = (
  */
 export const mergeGateOf = (
   url: string,
-  board: { readonly index: BoardIndex; readonly laneSets: LaneSets; readonly unreadable: readonly string[] },
+  read: { readonly index: BoardIndex; readonly laneSets: LaneSets; readonly unreadable: readonly string[] },
 ): BoardMergeGateResponse | null => {
   const pr = prUrlParts(url);
   if (pr === null) return null;
+  // The gate reads the board through the one view (`queue-view.ts`), as the queue does.
+  const board = { ...read, index: queueBoard(read.index) };
   const linksPr = (task: Task): boolean => task.links.prs.some(samePr(pr));
   const live = board.index.cards.filter(task => task.dropped === null);
   const linking = live.filter(linksPr);
