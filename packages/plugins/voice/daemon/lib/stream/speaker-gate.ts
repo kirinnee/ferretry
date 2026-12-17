@@ -66,6 +66,8 @@ export class SpeakerGate {
   /** Counts every turn opened: a slow `embedRest` of an earlier turn must not write into the turn that replaced it. */
   private opened = 0;
   private overReply = false;
+  /** The turn began inside the reply's sound or within the echo tail after it (the reply may have been hushed an instant before). */
+  private nearReply = false;
   /** When the last turn ended because of another voice (see `dropPoint`); the next turn may carry on its utterance. */
   private cutAt: number | undefined;
   /** The open turn carries on an utterance the stream cut short. */
@@ -120,7 +122,7 @@ export class SpeakerGate {
   }
 
   /** A turn is open: its audio is fed here as it is heard, and cut into windows. */
-  openTurn(turn: number, overReply: boolean, speechStart: number): void {
+  openTurn(turn: number, overReply: boolean, speechStart: number, nearReply = false): void {
     this.cancelTurn();
     if (this.mode !== 'active') return;
     // Every turn starts clean: whatever became of the one before (no words, dropped over the reply, failed) leaves nothing in it.
@@ -134,6 +136,7 @@ export class SpeakerGate {
     this.opened += 1;
     this.turn = turn;
     this.overReply = overReply;
+    this.nearReply = nearReply;
     this.windows = [];
     this.reading = undefined;
     this.audioMs = 0;
@@ -284,6 +287,7 @@ export class SpeakerGate {
       seconds,
       atMs,
       overReply: this.overReply,
+      nearReply: this.nearReply,
       words,
       continues: this.continues,
       ...(this.stretch === undefined ? {} : { stretch: this.stretch }),

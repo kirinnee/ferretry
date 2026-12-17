@@ -37,6 +37,9 @@ const BACKCHANNEL_WORDS: ReadonlySet<string> = new Set([
   'nice',
 ]);
 
+/** What recognition writes for a hesitation: neither echo nor not-echo, and never more than a bare stop. */
+export const FILLERS: ReadonlySet<string> = new Set(['uh', 'um', 'er', 'mm']);
+
 /** Two-word backchannels, read before the single words. */
 const BACKCHANNEL_PHRASES: readonly (readonly [string, string])[] = [
   ['got', 'it'],
@@ -96,7 +99,7 @@ export function hasStopWord(text: string): boolean {
 }
 
 /**
- * True when the words are a stop word and NOTHING ELSE but hesitation (`Stop.`, `wait`, `hold on`, `stop stop`, `Stop, uh`, `uh, stop`).
+ * True when the words are a stop word and NOTHING ELSE but hesitation (`Stop.`, `wait`, `hold on`, `stop stop`, `Stop, uh`, `Stop, er.`, `uh, stop`).
  * A bare "no" is not: it stops the reply but is an answer, so it is still sent. Said over the reply, such a turn is
  * the cut itself: the page has already stopped the reply on it, so it is not also a message. "Stop, use the other file" has
  * more in it, so it is not this.
@@ -111,7 +114,7 @@ export function isStopWordOnly(text: string): boolean {
       stopped = true;
     } else if (startsPhrase(words, at, BACKCHANNEL_PHRASES)) at += 1;
     else if (CUT_ONLY_WORDS.has(word)) stopped = true;
-    else if (!BACKCHANNEL_WORDS.has(word)) return false;
+    else if (!BACKCHANNEL_WORDS.has(word) && !FILLERS.has(word)) return false;
   }
   return stopped;
 }

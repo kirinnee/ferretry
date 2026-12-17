@@ -58,7 +58,7 @@ Leases live at `fleet/shared/<harness>/.leases`.
   It is NOT inside `agent-homes`, so it is never a credential home.
 - Each ferret home gets one link per pooled entry (the H3 list above), made when the harness prepares the home:
   `agent-homes/<ferret>/projects -> state/claude-code/history-pool/projects`, and so on. Codex also gets
-  `CODEX_SQLITE_HOME=<pool>/sqlite` on its launch line (an env var, no link). Everything else in the home
+  `CODEX_SQLITE_HOME` on its launch line (an env var, no link): `<pool>/sqlite`, or its own home when it is not pooled. Everything else in the home
   (`.claude.json`, `settings.json`, `.credentials.json`, `CLAUDE.md`, `skills`, `auth.json`, `config.toml`) stays the
   ferret's own, so logins, credentials and settings are unchanged.
 - **Kernel door (the one security-relevant change).** A new, narrow `RootHandle.linkHistory(home, entry)` in the
@@ -112,8 +112,10 @@ Leases live at `fleet/shared/<harness>/.leases`.
 - `hasConversation` looks through the pool (Ferretry's own spelling first, then one `projects/*/<id>.jsonl` lookup per folder),
   so a pooled resume is never refused. Every other read of a ferret's transcript goes through the same pool handle when its
   `projects` / `sessions` is the pool's link (the home's root never follows a link out).
-- **Codex** also launches with `CODEX_SQLITE_HOME=<pool>/sqlite` (an `env` prefix beside `CODEX_HOME`), only when its `sessions`
-  is pooled too. Its rollout proof stays per ferret: a NEW conversation is found among the pool's rollouts filed on the last
+- **Codex** also launches with `CODEX_SQLITE_HOME=<pool>/sqlite` (an `env` prefix beside `CODEX_HOME`) when its `sessions`
+  is pooled too, and with `CODEX_SQLITE_HOME=<its own home>` (Codex's own default, named so nothing inherited can change it)
+  when it is not. The launch records which in `launch-settings/<ferret>.json` (`sqlite: pooled | own`), and `codex queue`
+  (`inject`) reads that record and sets the same value, because Codex's queue lives in that folder's `queue_1.sqlite`. Its rollout proof stays per ferret: a NEW conversation is found among the pool's rollouts filed on the last
   days only (a baseline of those days, and the correlation marker is per home), a RESUMED one by its id alone, so a ferret
   never adopts another ferret's rollout and a launch never reads the whole pool.
 - **Fail-safe.** A preflight refusal or a first-move refusal that left the source intact launches unpooled with one

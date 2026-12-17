@@ -30,6 +30,13 @@ export function registeredCodex() {
   let sleepFree = false;
   let nowMs = 0;
   let codexMissing = false;
+  /** Every ferret home's `sessions` is a link into the history pool, so a launch is pooled (`CODEX_SQLITE_HOME`). */
+  let sessionsPooled = false;
+  /** The history pool is gone from now on (a record that says pooled can no longer be placed). */
+  let poolLost = false;
+  /** How a read of the launch record fails from now on: it answers not-ok, or it throws. */
+  let stateReadBreaks: 'answers' | 'throws' | undefined;
+  const pool = `${home}/state/codex/history-pool`;
   /** Every `env …` child the harness ran (`codex queue`), and what the next one answers. */
   const queueRuns: { program: string; args: readonly string[]; env: unknown; timeout: unknown }[] = [];
   let queueAnswer: { exitCode: number | null; signal?: string | null; stdout: string; throws?: boolean } = {
@@ -112,7 +119,12 @@ export function registeredCodex() {
       remove: async path => {
         files.delete(path);
       },
-      lstat: async () => undefined,
+      lstat: async path => {
+        if (name !== 'agent-homes') return undefined;
+        return sessionsPooled && path.endsWith('/sessions')
+          ? { kind: 'symlink', size: 0, modified: at, mode: 0o777, links: 1 }
+          : undefined;
+      },
       makeDirectory: async () => undefined,
       ensurePrivateDirectory: async path => {
         privateDirectories.push(path);
@@ -124,7 +136,14 @@ export function registeredCodex() {
   const warnings: string[] = [];
   const warningFields: unknown[] = [];
   const kernel = {
-    roots: { root },
+    roots: {
+      root,
+      // Absent unless pooled, as before: a launch then goes on unpooled.
+      historyPool: () => {
+        if (!sessionsPooled || poolLost) throw new Error('no history pool');
+        return root('history-pool', { subfolder: pool });
+      },
+    },
     jobs: { add: (job: (typeof jobs)[number]) => void jobs.push(job), kick: (id: string) => void kicks.push(id) },
     log: {
       warn: (message: string, fields?: unknown) => {
@@ -134,7 +153,10 @@ export function registeredCodex() {
     },
     // One entry per declared file and name, as the kernel keeps them: two files never share a name's entry.
     state: {
-      read: async (def: { name: string }, name?: string) => ok(state.get(stateKey(def, name))),
+      read: async (def: { name: string }, name?: string) => {
+        if (stateReadBreaks === 'throws') throw new Error('the state cannot be read');
+        return stateReadBreaks === 'answers' ? err('damaged' as const) : ok(state.get(stateKey(def, name)));
+      },
       write: async (def: { name: string }, value: unknown, name?: string) => {
         state.set(stateKey(def, name), structuredClone(value));
       },
@@ -252,6 +274,22 @@ export function registeredCodex() {
       sleepFree = true;
     },
     /** `which codex` finds nothing, so the binary is not located. */
+    /** The history pool's folder: a pooled ferret's rollouts are read from its `sessions`. */
+    pool,
+    /** The pool's SQLite folder, where a pooled launch points `CODEX_SQLITE_HOME`. */
+    poolSqlite: `${pool}/sqlite`,
+    /** Every ferret home's `sessions` is linked into the pool from now on. */
+    poolSessions: () => {
+      sessionsPooled = true;
+    },
+    /** The history pool can no longer be placed: a launch record that says pooled names nothing now. */
+    losePool: () => {
+      poolLost = true;
+    },
+    /** A read of any state file fails from now on, as the kernel answers a damaged file or throws. */
+    breakStateRead: (how: 'answers' | 'throws') => {
+      stateReadBreaks = how;
+    },
     missingCodex: () => {
       codexMissing = true;
     },

@@ -107,4 +107,18 @@ describe('one shared stop for the reading and the live lines', () => {
     p.lines.quiet();
     expect(p.calls.hush).toBe(2);
   });
+
+  test('one cut is one frame: the reading and the lines both telling the machine the person stopped send ONE interrupt; a later stop sends its own', async () => {
+    const p = panel();
+    p.lines.say({ id: 'B', text: 'Line B.', kind: 'first' }, () => undefined);
+    p.speaker.speak({ segments: ['Reading.'] } as never, () => undefined);
+    // The panel's cut: the reading is stopped by the person, then the lines are (even with nothing sounding, they still tell the machine).
+    p.speaker.stop('person');
+    p.lines.hush();
+    expect(p.calls.interrupt).toBe(1);
+    await Promise.resolve();
+    // Speech wins over the ferret's work with nothing sounding: a new cut, so the machine is told again.
+    p.lines.hush();
+    expect(p.calls.interrupt).toBe(2);
+  });
 });
