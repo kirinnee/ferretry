@@ -24,6 +24,12 @@ export interface NativeAddon {
   acceptWaveformOffline(stream: Handle, wave: { sampleRate: number; samples: Float32Array }): void;
   decodeOfflineStream(recognizer: Handle, stream: Handle): void;
   getOfflineStreamResultAsJson(stream: Handle): string;
+  /** The keyword spotter's functions (the speech worker's keyword thread). */
+  createKeywordSpotter(config: unknown): Handle;
+  createKeywordStream(spotter: Handle, keywords: string): Handle;
+  isKeywordStreamReady(spotter: Handle, stream: Handle): boolean;
+  decodeKeywordStream(spotter: Handle, stream: Handle): void;
+  getKeywordResultAsJson(spotter: Handle, stream: Handle): string;
   /** The speaker functions (the speaker worker's): a voiceprint of a stretch of speech. */
   createSpeakerEmbeddingExtractor(config: {
     model: string;
