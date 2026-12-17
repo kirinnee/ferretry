@@ -577,3 +577,65 @@ describe('ProjectDetailPage setup (B5-19 S11)', () => {
     await mounted.unmount();
   });
 });
+
+describe('ProjectDetailPage: the folder was moved', () => {
+  const FOLDER = 'GET /v1/projects/:id/folder';
+  const MOVE = 'POST /v1/projects/:id/move';
+
+  it('says "Folder not found" when the folder is gone, and not when it is there or the read failed', async () => {
+    const gone = await mount(detail(client([], { [FOLDER]: { present: false } })));
+    await settled(gone, c => c.querySelector('[data-folder-missing]') !== null, 'Folder not found');
+    expect(gone.container.textContent).toContain('Moved it? Point to the new folder');
+    await gone.unmount();
+
+    const calls: Call[] = [];
+    const there = await mount(detail(client([], { [FOLDER]: { present: true } }, calls)));
+    await shown(there);
+    await settled(there, () => calls.some(call => call.route === FOLDER), 'the folder read');
+    expect(there.container.querySelector('[data-folder-missing]')).toBeNull();
+    await there.unmount();
+
+    // A read that failed says nothing about the folder: unknown is not gone.
+    const failed = await mount(detail(client([], { [FOLDER]: new Error('no route') }, calls)));
+    await shown(failed);
+    expect(failed.container.querySelector('[data-folder-missing]')).toBeNull();
+    await failed.unmount();
+  });
+
+  it('pointing at the new folder moves the project: the registry is read again and the notice goes', async () => {
+    const listed: unknown[] = [[PROJECT], [{ ...PROJECT, path: '/work/moved/ferretry' }]];
+    let reads = 0;
+    const moved = { ...PROJECT, path: '/work/moved/ferretry' };
+    const calls: Call[] = [];
+    const mounted = await mount(
+      detail(
+        client(
+          [],
+          {
+            [LIST]: () => listed[Math.min(reads++, 1)],
+            // the new folder is there; the old one is not
+            [FOLDER]: (call: Call) => ({ present: reads > 1 && call !== undefined }),
+            [MOVE]: moved,
+            'GET /v1/projects/folders': {
+              path: moved.path,
+              crumbs: [{ name: 'ferretry', path: moved.path }],
+              entries: [],
+              truncated: false,
+            },
+          },
+          calls,
+        ),
+      ),
+    );
+    await settled(mounted, c => c.querySelector('[data-folder-missing]') !== null, 'Folder not found');
+    await press(buttonSaying(mounted, 'Moved it? Point to the new folder'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(buttonSaying(mounted, 'Use this folder'));
+    await settled(mounted, c => c.querySelector('[data-folder-missing]') === null, 'the notice gone');
+    expect(calls.find(call => call.route === MOVE)).toMatchObject({
+      params: { id: PROJECT.id },
+      body: { folder: moved.path },
+    });
+    await mounted.unmount();
+  });
+});

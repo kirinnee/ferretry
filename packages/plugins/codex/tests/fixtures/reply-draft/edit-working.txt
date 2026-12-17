@@ -1,0 +1,45 @@
+╭───────────────────────────────────────────────────────────────╮
+│ ✨ Update available! 0.170.0 -> 0.178.0                       │
+│ See https://github.com/openai/codex for installation options. │
+│                                                               │
+│ See full release notes:                                       │
+│ https://github.com/openai/codex/releases/latest               │
+╰───────────────────────────────────────────────────────────────╯
+
+
+  >_ OpenAI Codex (v0.170.0)
+     /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-b66132e1cbaf/…/rig/work
+
+
+› please add a file
+
+
+• Added hello.txt (+2 -0)
+    1 +hi there
+    2 +second line
+    + Show details
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (9s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  fake-model default · /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/1fcfc6ba-a6e2-4ac4-b070-
+  b66132e1cbaf/scratchpad/rig/work · please add a file
+  ← for agents · ? for shortcuts                                                    ⚠ 2 warnings · f2 to view

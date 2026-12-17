@@ -1446,6 +1446,10 @@ async function bootLocked(
         name !== ConfigChanged.name || configFrameShown(bound.admission, request, payload, CONFIG_FILE_READ),
     },
     snapshot: () => frozen as PostBuildSnapshot,
+    switching: {
+      manifests: () => manifests,
+      running: id => inventory().find(entry => entry.id === id)?.on,
+    },
     config: {
       writer: () => configWriter,
       admission: () => bound.admission,

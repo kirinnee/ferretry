@@ -12,6 +12,8 @@ describe('projects manifest', () => {
       'POST /v1/projects/suggestions/dismiss',
       'GET /v1/projects/jobs/:id',
       'PATCH /v1/projects/:id',
+      'POST /v1/projects/:id/move',
+      'GET /v1/projects/:id/folder',
       'DELETE /v1/projects/:id',
       'GET /v1/projects/:id/removal',
       'GET /v1/projects/folders',
@@ -30,6 +32,8 @@ describe('projects manifest', () => {
     const caller = (key: string) => routes.find(route => route.key === key)?.caller;
     expect(caller('PATCH /v1/projects/:id')).toBe('person');
     expect(caller('DELETE /v1/projects/:id')).toBe('person');
+    expect(caller('POST /v1/projects/:id/move')).toBe('person');
+    expect(caller('GET /v1/projects/:id/folder')).toBe('person');
     // A suggestion is offered to a person, and only a person puts one off or asks for a scan.
     for (const key of [
       'GET /v1/projects/suggestions',
@@ -68,6 +72,18 @@ describe('projects launch roots', () => {
       ['launch.roots', 'projects'],
       ['ferret.started', undefined],
     ]);
+  });
+});
+
+describe('projects move route (P2)', () => {
+  const move = manifest.actions.routes.find(route => route.key === 'POST /v1/projects/:id/move');
+  test('is a person’s configure act, recorded in the audit log, and a repeat leaves the same record', () => {
+    expect(move).toMatchObject({
+      caller: 'person',
+      capability: { capability: 'filesystem', axis: 'configure' },
+      audit: { record: 'project.moved' },
+    });
+    expect(move?.naturallyIdempotent).toBeString();
   });
 });
 
