@@ -93,8 +93,16 @@ async function world(
     },
   };
   const said: string[] = [];
+  /** Every `codex queue` child `inject` ran, and its environment. */
+  const queueRuns: { args: readonly string[]; env: unknown }[] = [];
   const kernel = {
     roots,
+    spawn: {
+      run: async (_program: string, args: readonly string[], options?: { env?: unknown }) => {
+        queueRuns.push({ args, env: options?.env });
+        return { exitCode: 0, signal: null, stderr: '', stdout: `Queued message 0197-aa for thread ${args[2]}\n` };
+      },
+    },
     state: state.createStatePort({
       home,
       pluginId: 'codex',
@@ -136,7 +144,7 @@ async function world(
       instructions: [],
       parts: [],
     }) as unknown as LaunchSpec;
-  return { harness, runner, seen, said, agent, pool, specOf, moves, parent };
+  return { harness, runner, seen, said, agent, pool, specOf, moves, parent, queueRuns };
 }
 
 const exists = async (path: string) => (await lstat(path).catch(() => undefined)) !== undefined;
@@ -159,6 +167,33 @@ describe('the Codex harness and the shared history pool', () => {
     expect((await stat(w.pool('sqlite'))).isDirectory()).toBe(true);
     expect(w.said).toEqual([]);
   });
+
+  for (const pooled of [true, false]) {
+    test(`inject queues into the database the launch ran Codex on (${pooled ? 'the pool’s' : 'the home’s own'})`, async () => {
+      // 16 Dec 2026 (Codex 0.170.0): the TUI read the pool's queue_1.sqlite while `codex queue` wrote the home's, so two
+      // messages Codex acknowledged never reached the idle ferret.
+      const w = await world({ pooled });
+      const spec = w.specOf('f1');
+      expect((await w.harness.start(spec, w.runner, {} as never)).ok).toBe(true);
+      const id = '019fab95-c49a-7843-b42f-40a6390eefc3';
+      const day = pooled ? w.pool('sessions/2026/11/16') : join(w.agent('f1'), 'sessions/2026/11/16');
+      await mkdir(day, { recursive: true });
+      const meta = {
+        id,
+        cwd: '/work/project',
+        runtime_workspace_roots: [`${spec.home}/codex-correlation/unreachable`],
+      };
+      await writeFile(
+        join(day, `rollout-2026-11-16T12-00-00-${id}.jsonl`),
+        `${JSON.stringify({ timestamp: '2026-11-16T12:00:00.000Z', type: 'session_meta', payload: meta })}\n`,
+      );
+      expect(await w.harness.inject?.(spec.ferret, 'the second message')).toBe('handed');
+      const launchedWith = (w.seen[0]?.command ?? []).filter(part => /^CODEX_(HOME|SQLITE_HOME)=/u.test(part));
+      const queuedWith = Object.entries(w.queueRuns[0]?.env ?? {}).map(([key, value]) => `${key}=${String(value)}`);
+      expect(queuedWith).toEqual(launchedWith);
+      expect(queuedWith.some(part => part.startsWith('CODEX_SQLITE_HOME='))).toBe(pooled);
+    });
+  }
 
   test('a ferret that already holds a real sessions folder has it moved into the pool, and the other ferret reads it', async () => {
     const w = await world();

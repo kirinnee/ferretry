@@ -64,6 +64,8 @@ export class WardenSweepLoop<Result> {
   private armed: { readonly atMs: number; readonly intervalMs: number } | undefined;
   private pendingTrigger: (() => void) | undefined;
   private lastTriggeredAtMs: number | undefined;
+  /** An unattended sweep is queued and has not started yet: another would only read the same fleet again. */
+  private unattendedWaiting = false;
 
   constructor(
     private readonly runner: WardenSweepRunner<Result>,
@@ -96,6 +98,26 @@ export class WardenSweepLoop<Result> {
   }
 
   /**
+   * A sweep nobody is waiting on — the timer's, or one an event brought forward — unless one is already
+   * queued and has not started. Those callers want "a sweep soon", and a queued one that has not started
+   * yet will read the fleet as it is when it does.
+   *
+   * WHY. The timer fires whether or not the last sweep finished, and each fire used to append a run to
+   * the chain. On 2026-12-16 one sweep ran for over eighty minutes (a quadratic look at a lead's 20,000-send
+   * ledger), and every interval and every event added another full-fleet sweep behind it — a queue that
+   * only grew while the daemon was slowest, then ran back to back once it drained. A run someone asked
+   * for ({@link run}) is never coalesced: that caller is owed its own sweep's result.
+   */
+  private runUnattended(): void {
+    if (this.unattendedWaiting) return;
+    this.unattendedWaiting = true;
+    void this.exclusive(async () => {
+      this.unattendedWaiting = false;
+      return await this.runner.run({ force: false });
+    }).catch(() => undefined);
+  }
+
+  /**
    * Bring a sweep forward because something happened. Coalesced: while one event sweep is pending,
    * another event changes nothing, and two event sweeps are at least {@link WARDEN_TRIGGER_MIN_GAP_MS}
    * apart. Ignored before the loop is armed — a daemon that is not serving yet does not sweep.
@@ -110,7 +132,7 @@ export class WardenSweepLoop<Result> {
     this.pendingTrigger = this.scheduler.after(delay, () => {
       this.pendingTrigger = undefined;
       this.lastTriggeredAtMs = this.scheduler.nowMs();
-      void this.run(false).catch(() => undefined);
+      this.runUnattended();
     });
     return true;
   }
@@ -140,12 +162,12 @@ export class WardenSweepLoop<Result> {
   async arm(): Promise<() => void> {
     const intervalMs = await this.runner.intervalMs();
     const cancel = this.scheduler.every(intervalMs, () => {
-      void this.run(false).catch(() => undefined);
+      this.runUnattended();
     });
     this.armed = { atMs: this.scheduler.nowMs(), intervalMs };
     // Fired, not awaited: a daemon must not hold startup on a fleet read, and the
     // sweep it triggers goes through the same chain as every other.
-    void this.run(false).catch(() => undefined);
+    this.runUnattended();
     return () => {
       this.armed = undefined;
       this.pendingTrigger?.();

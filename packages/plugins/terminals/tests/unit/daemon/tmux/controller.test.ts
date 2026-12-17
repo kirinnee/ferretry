@@ -582,3 +582,18 @@ describe('releasing control clients before a kill', () => {
     ]);
   });
 });
+
+describe('reading the terminal server pid', () => {
+  it('reads the server pid from the session list, and nothing when there is no server', async () => {
+    // Arrange
+    const running = new FakeTmux([{ code: 0, stdout: '8737\n8737\n', stderr: '' }]);
+    const absent = new FakeTmux([{ code: 1, stdout: '', stderr: 'no server running on /tmp/sock' }]);
+    const garbled = new FakeTmux([{ code: 0, stdout: 'not a pid\n', stderr: '' }]);
+
+    // Act / Assert
+    should(await new TmuxController(running).serverPid()).equal(8737);
+    should(running.received).deepEqual([['list-sessions', '-F', '#{pid}']]);
+    should(await new TmuxController(absent).serverPid()).be.undefined();
+    should(await new TmuxController(garbled).serverPid()).be.undefined();
+  });
+});

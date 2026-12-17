@@ -66,6 +66,46 @@ describe('carrier control (R634)', () => {
     r.fx.layer.close();
   });
 
+  test('the control lane feeds the live stats nothing, so its introducer is never named beside a tunnel that carries the page', async () => {
+    // Arrange — a published tunnel the page walks ("Tunnel only"), while control rides an introducer.
+    const seen: string[] = [];
+    const r = await rig(
+      {
+        [new URL(TUNNEL).host]: { kind: 'carries', carrier: 'tunnel' },
+        [new URL(DIRECT).host]: { kind: 'carries', carrier: 'direct' },
+        [new URL(RELAY).host]: { kind: 'carries', carrier: 'relay' },
+      },
+      [
+        { kind: 'tunnel', url: TUNNEL },
+        { kind: 'direct', url: DIRECT },
+        { kind: 'relay', url: RELAY },
+      ],
+      'tunnel',
+      null,
+      undefined,
+      {
+        stats: {
+          pinged: kind => void seen.push(`ping ${kind}`),
+          ponged: kind => void seen.push(`pong ${kind}`),
+          carried: (_daemon, kind) => void seen.push(`bytes ${kind}`),
+        },
+      },
+    );
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+
+    // Act — a control request, then an ordinary read.
+    await transport.request({ method: 'GET', path: '/v1/tunnel' });
+    const afterControl = [...seen];
+    await transport.request({ method: 'GET', path: '/v1/carriers' });
+
+    // Assert — only the session that decides is counted; the control lane's direct bytes are not.
+    expect(afterControl).toEqual([]);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen.map(line => line.split(' ')[1]))).toEqual(new Set(['tunnel']));
+    r.fx.layer.close();
+  });
+
   test('R634 with neither a direct address nor a relay that answers, control is refused with today’s sentence', async () => {
     const r = await rig(
       { [new URL(TUNNEL).host]: { kind: 'carries', carrier: 'tunnel' } },
