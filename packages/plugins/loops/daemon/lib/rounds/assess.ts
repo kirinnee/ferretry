@@ -40,6 +40,22 @@ export interface CheckResult {
   readonly status: 'pass' | 'fail' | 'pending';
 }
 
+/**
+ * One result per EXACT name per commit. Two results for the same name on one sha (a re-run, or the same name read twice) resolve
+ * the way GitHub does: a COMPLETED result (pass or fail) beats a pending one, and among equals the LATER one in the list wins
+ * (the list is oldest first: the runner's own, then CI's, which collapsed its re-runs already). Names are compared exactly, so
+ * `lint` and `lint ` stay two checks. Never throws; the order of first appearance is kept.
+ */
+export const latestPerName = (results: readonly CheckResult[]): readonly CheckResult[] => {
+  const kept = new Map<string, CheckResult>();
+  for (const result of results) {
+    const key = `${result.sha}\u0000${result.name}`;
+    const held = kept.get(key);
+    if (held === undefined || held.status === 'pending' || result.status !== 'pending') kept.set(key, result);
+  }
+  return [...kept.values()];
+};
+
 // ── who reviews ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The performance spec a task's triage ranked, parsed: a blank or empty ranked parameter is refused here. */
@@ -111,10 +127,11 @@ export const gatherChecks = (input: {
     kind: 'ready',
     required: [...names],
     // CI results live in the `ci:` namespace and the runner's own in `local:`, so no name can be both.
-    checks: [
+    // Names are carried EXACTLY as CI and branch protection spell them; two results of one name resolve to the latest completed.
+    checks: latestPerName([
       ...input.local,
       ...remote.map(check => ({ name: `${CI_NAMESPACE}${check.name}`, sha: check.sha, status: check.status })),
-    ],
+    ]),
     notes,
   };
 };
@@ -122,7 +139,7 @@ export const gatherChecks = (input: {
 /** The required CI checks that have not settled on the head: reported `pending`, or not reported at all. */
 export const unsettledChecks = (verdict: Extract<ChecksVerdict, { kind: 'ready' }>, head: string): readonly string[] =>
   verdict.required.filter(name => {
-    const here = verdict.checks.filter(check => check.sha === head && check.name === name);
+    const here = latestPerName(verdict.checks).filter(check => check.sha === head && check.name === name);
     return here.length === 0 || here.some(check => check.status === 'pending');
   });
 
@@ -137,7 +154,9 @@ export const goalProofs = (
     const proved =
       naming.length > 0 &&
       naming.every(check =>
-        checks.some(result => result.sha === head && result.name === checkName(check) && result.status === 'pass'),
+        latestPerName(checks).some(
+          result => result.sha === head && result.name === checkName(check) && result.status === 'pass',
+        ),
       );
     return { id: goal.id, provedOn: proved ? head : null };
   });
@@ -219,8 +238,12 @@ export const judgeRound = (input: JudgementInput): Judgement => {
     headSha: input.head,
     openNeeds: [...needs],
     requiredChecks: [...input.checks.required],
-    checks: input.checks.checks.map(check => ({ name: check.name, sha: check.sha, status: check.status })),
-    goals: goalProofs(input.spec, input.checks.checks, input.head),
+    checks: latestPerName(input.checks.checks).map(check => ({
+      name: check.name,
+      sha: check.sha,
+      status: check.status,
+    })),
+    goals: goalProofs(input.spec, latestPerName(input.checks.checks), input.head),
     expectedReviewers: [...input.expectedReviewers],
     verdicts: input.verdicts.map(verdict => ({
       reviewer: verdict.reviewer,

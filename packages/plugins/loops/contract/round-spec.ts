@@ -53,10 +53,13 @@ const GOAL = /^(G[0-9]+)\b[\s:.)—–-]*(.*)$/u;
 const PROVES = /^(.*?)\s*\(\s*proves\s+(G[0-9]+(?:\s*,\s*G[0-9]+)*)\s*\)\s*$/iu;
 const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u2028\\u2029]', 'u');
 
-/** A value written between one pair of backticks reads as what is inside them. */
-const unticked = (value: string): string => {
+/**
+ * A value written between one pair of backticks reads as what is inside them. A CI check name keeps them EXACTLY (``lint `` names
+ * the check `lint `, which GitHub treats as another check than `lint`); a command or a goal is read trimmed.
+ */
+const unticked = (value: string, exact = false): string => {
   const match = /^`([^`]+)`$/u.exec(value);
-  return match?.[1] === undefined ? value : match[1].trim();
+  return match?.[1] === undefined ? value : exact ? match[1] : match[1].trim();
 };
 
 const readGoals = (text: string | undefined, problems: string[]): readonly SpecGoal[] => {
@@ -101,10 +104,10 @@ const readChecks = (text: string | undefined, problems: string[]): readonly Buil
       continue;
     }
     const proved = PROVES.exec(body[2]);
-    const subject = unticked((proved?.[1] ?? body[2]).trim());
-    const proves = proved?.[2] === undefined ? [] : [...new Set(proved[2].split(',').map(id => id.trim()))];
     const kind = body[1].toLowerCase() === 'run' ? 'run' : 'check';
-    if (subject === '' || CONTROL.test(subject)) {
+    const subject = unticked((proved?.[1] ?? body[2]).trim(), kind === 'check');
+    const proves = proved?.[2] === undefined ? [] : [...new Set(proved[2].split(',').map(id => id.trim()))];
+    if (subject.trim() === '' || CONTROL.test(subject)) {
       problems.push(`a \`${kind}:\` line in \`Built check\` is blank or holds a control character`);
       continue;
     }

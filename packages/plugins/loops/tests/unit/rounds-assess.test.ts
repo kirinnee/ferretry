@@ -6,6 +6,7 @@ import {
   gatherChecks,
   goalProofs,
   judgeRound,
+  latestPerName,
   performanceOf,
   reviewPlanOf,
   unsettledChecks,
@@ -191,6 +192,76 @@ describe('the findings the dampener leaves', () => {
     expect(second[0]?.needs.length).toBe(1);
     const same = dampenRounds([{ n: 1, findings: [finding()], missed: false }], [ruling], undefined);
     expect(same[0]?.needs).toEqual([]);
+  });
+});
+
+describe('CI names are carried exactly (finding 11)', () => {
+  const read = (checks: readonly CheckResult[], names: readonly string[] = ['lint']) =>
+    gatherChecks({
+      spec,
+      head: HEAD_A,
+      local: [pass('local:bun test packages/x')],
+      protection: { kind: 'required', names },
+      ci: { kind: 'read', checks: checks.map(c => ({ name: c.name, sha: c.sha, status: c.status })) },
+    });
+  const ci = (name: string, status: CheckResult['status'], sha = HEAD_A): CheckResult => ({ name, sha, status });
+
+  test('a green required `lint` and an unrelated failing `lint ` judge without throwing, and the failure does not block', () => {
+    const verdict = read([ci('lint', 'pass'), ci('lint ', 'fail')]);
+    if (verdict.kind !== 'ready') throw new Error('ready expected');
+    expect(verdict.checks.map(c => c.name)).toEqual(['local:bun test packages/x', 'ci:lint', 'ci:lint ']);
+    const judged = judgeRound({
+      head: HEAD_A,
+      spec,
+      checks: verdict,
+      rounds: [{ n: 1, findings: [], missed: false }],
+      rulings: [],
+      rankedParams: undefined,
+      expectedReviewers: ['fy-r1'],
+      verdicts: [{ reviewer: 'fy-r1', sha: HEAD_A, verdict: 'ready' }],
+      deadlineMs: undefined,
+      nowMs: 1,
+    });
+    expect(judged.outcome).toEqual({ outcome: 'pass' });
+  });
+
+  test('a REQUIRED `lint ` (branch protection) is its own name: a green `lint` does not satisfy it', () => {
+    const verdict = read([ci('lint', 'pass')], ['lint ']);
+    if (verdict.kind !== 'ready') throw new Error('ready expected');
+    expect(verdict.required).toContain('ci:lint ');
+    expect(unsettledChecks(verdict, HEAD_A)).toEqual(['ci:lint ']);
+  });
+
+  test('two results of one exact name on one sha resolve to the latest completed one, never a throw', () => {
+    expect(latestPerName([ci('x', 'fail'), ci('x', 'pass')])).toEqual([ci('x', 'pass')]);
+    expect(latestPerName([ci('x', 'pass'), ci('x', 'fail')])).toEqual([ci('x', 'fail')]);
+    // pending never replaces a completed result, and a completed one replaces pending
+    expect(latestPerName([ci('x', 'pass'), ci('x', 'pending')])).toEqual([ci('x', 'pass')]);
+    expect(latestPerName([ci('x', 'pending'), ci('x', 'fail')])).toEqual([ci('x', 'fail')]);
+    expect(latestPerName([ci('x', 'pending'), ci('x', 'pending')])).toEqual([ci('x', 'pending')]);
+    // another sha or another exact name is another result
+    expect(latestPerName([ci('x', 'pass', HEAD_B), ci('x', 'fail'), ci('x ', 'fail')]).length).toBe(3);
+  });
+
+  test('a duplicated local-and-CI result reaches the judge collapsed, so the judge never throws', () => {
+    const doubled: Extract<ReturnType<typeof gatherChecks>, { kind: 'ready' }> = {
+      ...READY,
+      checks: [...READY.checks, { name: 'ci:lint', sha: HEAD_A, status: 'fail' }, pass('ci:lint')],
+    };
+    const judged = judgeRound({
+      head: HEAD_A,
+      spec,
+      checks: doubled,
+      rounds: [{ n: 1, findings: [], missed: false }],
+      rulings: [],
+      rankedParams: undefined,
+      expectedReviewers: ['fy-r1'],
+      verdicts: [{ reviewer: 'fy-r1', sha: HEAD_A, verdict: 'ready' }],
+      deadlineMs: undefined,
+      nowMs: 1,
+    });
+    expect(judged.outcome).toEqual({ outcome: 'pass' });
+    expect(unsettledChecks({ ...doubled, checks: [...doubled.checks, ci('ci:lint', 'pending')] }, HEAD_A)).toEqual([]);
   });
 });
 

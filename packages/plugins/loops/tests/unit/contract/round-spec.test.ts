@@ -20,6 +20,19 @@ describe('readMakeSpec', () => {
     expect(read.value.checks[0]?.proves).toEqual(['G1']);
   });
 
+  test('a CI check name written in backticks keeps its spaces exactly; a command is read trimmed', () => {
+    const read = readMakeSpec(spec('- G1: a\n- G2: b', '- check: `lint ` (proves G1)\n- run: `bun test ` (proves G2)'));
+    if (!read.ok) throw new Error(read.error.join('; '));
+    expect(read.value.checks.map(checkName)).toEqual(['ci:lint ', 'local:bun test']);
+  });
+
+  test('a backticked CI check name of only spaces is blank, and `lint` and `lint ` are two distinct checks', () => {
+    const blank = readMakeSpec(spec('- G1: a', '- check: `  ` (proves G1)'));
+    expect(blank.ok).toBe(false);
+    const two = readMakeSpec(spec('- G1: a\n- G2: b', '- check: lint (proves G1)\n- check: `lint ` (proves G2)'));
+    expect(two.ok).toBe(true);
+  });
+
   test('a goal no check names is refused at the start, not after five rounds', () => {
     const read = readMakeSpec(spec('- G1: a\n- G2: b', '- run: bun test (proves G1)'));
     expect(read.ok).toBe(false);
