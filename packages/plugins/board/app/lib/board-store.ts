@@ -45,7 +45,7 @@ import {
   type TaskView,
   boardErr,
   boardOk,
-  type LaneCategory,
+  WORK_LANES,
   type LaneSet,
   type LaneSetActionRequestInput,
   type LaneSetChangeResponse,
@@ -53,6 +53,7 @@ import {
 } from '../../contract/index.ts';
 import type { BoardPort, BoardWriteError, LaneWriteError } from './board-client.ts';
 import { isPrivateTask } from './board-human.ts';
+import { laneNamed, showsCategory } from './board-work-lanes.ts';
 import {
   laneKeyOf,
   type BoardServerQuery,
@@ -78,8 +79,14 @@ export interface BoardMachineSlice {
   readonly quarantined: readonly BoardQuarantinedTask[];
   /** How many tasks each lane of each project holds (from the counts), whatever pages are read. */
   readonly laneCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** Of those counts, how many are snoozed old tasks (stored in that lane, read as Parked). */
+  readonly snoozedCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** How many DROPPED tasks each stored lane holds (the lane counts leave them out); each reads as Done. */
+  readonly droppedCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
   /** The lanes (`project\u0000lane`) that have another page to read. */
   readonly moreLanes: ReadonlySet<string>;
+  /** The lanes (`project\u0000lane`) a unit read: a lane the view did not read is not in it, whatever its count. */
+  readonly readLanes: ReadonlySet<string>;
   /** Some unit has another page to read: the view holds some of its tasks, not all. */
   readonly truncated: boolean;
   readonly version: string | null;
@@ -141,7 +148,10 @@ const IDLE_SLICE: BoardMachineSlice = Object.freeze({
   counts: null,
   quarantined: [],
   laneCounts: new Map<BoardProjectId, ReadonlyMap<string, number>>(),
+  snoozedCounts: new Map<BoardProjectId, ReadonlyMap<string, number>>(),
+  droppedCounts: new Map<BoardProjectId, ReadonlyMap<string, number>>(),
   moreLanes: new Set<string>(),
+  readLanes: new Set<string>(),
   truncated: false,
   version: null,
   readAt: null,
@@ -168,10 +178,6 @@ interface UnitRead {
 /** A children or ferrets scope reads up to this many pages at once (a task has a few dozen children); a lane reads one. */
 const SCOPE_PAGES = 4;
 const scopePages = (unit: BoardUnit): number => (unit.kind === 'lane' ? 1 : SCOPE_PAGES);
-
-/** Whether a state filter shows the lanes of a category: open hides closed lanes, closed shows only them. */
-const showsCategory = (state: BoardServerQuery['state'], category: LaneCategory): boolean =>
-  state === 'open' ? category !== 'closed' : state === 'closed' ? category === 'closed' : true;
 
 /** The unit a task a delta brought belongs to: the one a page read of this view would find it on. */
 const unitOfTask = (query: BoardServerQuery, task: TaskView): BoardUnit =>
@@ -214,10 +220,24 @@ const laneCountsOf = (counts: BoardCountsResponse): BoardMachineSlice['laneCount
     Object.entries(counts.lanes).map(([project, lanes]) => [project as BoardProjectId, new Map(Object.entries(lanes))]),
   );
 
+/** One per-lane share of the counts (snoozed, dropped) as a map per project; absent from the answer: none. */
+const sharesOf = (shares: BoardCountsResponse['snoozed']): BoardMachineSlice['snoozedCounts'] =>
+  new Map(
+    Object.entries(shares ?? {}).map(([project, lanes]) => [project as BoardProjectId, new Map(Object.entries(lanes))]),
+  );
+
 const moreOf = (units: ReadonlyMap<string, UnitState>): ReadonlySet<string> =>
   new Set(
     [...units.values()].flatMap(state =>
       state.next !== null && state.unit.kind === 'lane' ? [laneKeyOf(state.unit.project, state.unit.lane)] : [],
+    ),
+  );
+
+/** The lanes some unit of the view read (a page or more), whether or not another page waits. */
+const readOf = (units: ReadonlyMap<string, UnitState>): ReadonlySet<string> =>
+  new Set(
+    [...units.values()].flatMap(state =>
+      state.unit.kind === 'lane' ? [laneKeyOf(state.unit.project, state.unit.lane)] : [],
     ),
   );
 
@@ -479,9 +499,14 @@ export class DaemonBoardStore {
     // A lane with nothing in it is not asked for (the counts say so): a board of 30 lanes reads the handful that hold tasks.
     const countable = query.state === 'open' || query.state === 'closed';
     for (const [project, laneSet] of laneSets) {
-      if (laneSet === null || (query.project !== null && project !== query.project)) continue;
-      for (const lane of laneSet.lanes) {
-        if (query.laneIds !== null ? !query.laneIds.includes(lane.id) : !showsCategory(query.state, lane.category))
+      if (query.project !== null && project !== query.project) continue;
+      // The lane set's own lanes, then the nine Work lanes a Work task is stored under (the lane set names none of them).
+      const own = laneSet?.lanes ?? [];
+      const lanes = [...own, ...WORK_LANES.filter(work => own.every(lane => lane.id !== work.id))];
+      for (const lane of lanes) {
+        // The state filter always applies: a phone chip names a lane, and a closed board still reads no open lane.
+        if (!showsCategory(query.state, lane.category)) continue;
+        if (query.laneIds !== null && !query.laneIds.some(named => laneNamed(named, lane.id, laneSet, query.state)))
           continue;
         // The counts name the lanes that hold tasks: in a project they cover, a lane they leave out holds none. They
         // are as of `counts.version`, which the view's `since` never passes, so a task that lands in a lane skipped here
@@ -680,7 +705,10 @@ export class DaemonBoardStore {
       counts: read.counts?.counts ?? current.counts,
       quarantined: read.counts?.quarantined ?? current.quarantined,
       laneCounts: read.counts === null ? current.laneCounts : laneCountsOf(read.counts),
+      snoozedCounts: read.counts === null ? current.snoozedCounts : sharesOf(read.counts.snoozed),
+      droppedCounts: read.counts === null ? current.droppedCounts : sharesOf(read.counts.dropped),
       moreLanes: moreOf(after),
+      readLanes: readOf(after),
       truncated: [...after.values()].some(state => state.next !== null),
       version: read.version,
       readAt: this.#env.now(),
@@ -692,9 +720,14 @@ export class DaemonBoardStore {
     const view = this.#views.get(key);
     const machine = view?.machines.get(daemonId);
     if (view === undefined || machine === undefined) return;
+    const laneSet = this.#slice(view, daemonId).laneSets.get(project) ?? null;
+    // A Work lane is read by every stored lane that feeds it, an old lane's page included.
     const states = [...(view.units.get(daemonId)?.values() ?? [])].filter(
       state =>
-        state.next !== null && state.unit.kind === 'lane' && state.unit.project === project && state.unit.lane === lane,
+        state.next !== null &&
+        state.unit.kind === 'lane' &&
+        state.unit.project === project &&
+        laneNamed(lane, state.unit.lane, laneSet, view.query.state),
     );
     await this.#loadPages(view, daemonId, machine, states);
   }
@@ -752,6 +785,7 @@ export class DaemonBoardStore {
       ...current,
       cards: tasks,
       moreLanes: moreOf(units),
+      readLanes: readOf(units),
       truncated: [...units.values()].some(state => state.next !== null),
     });
   }

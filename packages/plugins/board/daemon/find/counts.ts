@@ -19,7 +19,7 @@ import type { BoardStore } from '../lib/board/index.ts';
 const COUNTS_TTL_MS = 30_000;
 
 export interface CountsPorts {
-  readonly store: Pick<BoardStore, 'laneCounts' | 'version'>;
+  readonly store: Pick<BoardStore, 'laneCounts' | 'snoozedCounts' | 'droppedCounts' | 'version'>;
   /** The board query over the open set: the header's counts and the tasks that could not be read. */
   readonly header: (query: ReturnType<typeof BoardQuerySchema.parse>) => Promise<{
     readonly counts: BoardCountsResponse['counts'];
@@ -60,8 +60,21 @@ export class CountsReader {
     );
     const projects = query.project === undefined ? await this.ports.projects() : [query.project];
     const lanes: Record<string, Record<string, number>> = {};
-    for (const project of projects) lanes[project] = { ...(await this.ports.store.laneCounts(project)) };
-    const answer: BoardCountsResponse = { counts: header.counts, lanes, version, quarantined: [...header.quarantined] };
+    const snoozed: Record<string, Record<string, number>> = {};
+    const dropped: Record<string, Record<string, number>> = {};
+    for (const project of projects) {
+      lanes[project] = { ...(await this.ports.store.laneCounts(project)) };
+      snoozed[project] = { ...(await this.ports.store.snoozedCounts(project, now)) };
+      dropped[project] = { ...(await this.ports.store.droppedCounts(project)) };
+    }
+    const answer: BoardCountsResponse = {
+      counts: header.counts,
+      lanes,
+      snoozed,
+      dropped,
+      version,
+      quarantined: [...header.quarantined],
+    };
     // Bounded by the number of distinct queries a person's filters make; a stale entry is replaced, never kept.
     if (this.cache.size >= 64) this.cache.clear();
     this.cache.set(key, { at: now, version, answer });
