@@ -6,6 +6,7 @@ describe('updates manifest', () => {
     expect(manifest.actions.routes.map(route => route.key).sort()).toEqual([
       'GET /v1/daemon/update',
       'PATCH /v1/daemon/update/settings',
+      'POST /v1/daemon/restart',
       'POST /v1/daemon/update',
     ]);
   });
