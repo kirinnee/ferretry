@@ -6,7 +6,9 @@ import {
   PluginSwitchAnswerSchema,
   PluginSwitchBodySchema,
   planSwitch,
+  simpleModeOf,
   switchedPluginsText,
+  switchedSimpleText,
   type GraphSubject,
 } from '../../../contract/plugin-switch.ts';
 
@@ -129,6 +131,30 @@ describe('the plugins.yaml text a switch leaves', () => {
     expect(switchedPluginsText('', ['board'], 'off')).toEqual({ kind: 'same' });
     const off = switchedPluginsText('work: on\n', ['board'], 'off');
     expect(off.kind === 'text' ? off.text : '').toContain('board: off');
+  });
+});
+
+describe('simple mode is one key', () => {
+  test('simpleModeOf reads it: on only when it says on, nothing when the file cannot be read', () => {
+    expect(simpleModeOf('simple: on\n')).toBe(true);
+    expect(simpleModeOf('simple: off\n')).toBe(false);
+    expect(simpleModeOf('')).toBe(false);
+    expect(simpleModeOf('plugins: [unclosed\n')).toBeUndefined();
+  });
+  test('turning it on edits only that key and keeps comments; turning it off from nothing changes nothing', () => {
+    const on = switchedSimpleText('# mine\nplugins:\n  voice: off # keep\n', 'on');
+    expect(on.kind === 'text' ? on.text : '').toContain('# mine');
+    expect(on.kind === 'text' ? on.text : '').toContain('voice: off # keep');
+    expect(on.kind === 'text' ? on.text : '').toContain('simple: on');
+    expect(switchedSimpleText('simple: on\n', 'on')).toEqual({ kind: 'same' });
+    expect(switchedSimpleText('plugins: {}\n', 'off')).toEqual({ kind: 'same' });
+    const off = switchedSimpleText('simple: on\n', 'off');
+    expect(off.kind === 'text' ? off.text : '').toContain('simple: off');
+    expect(switchedSimpleText('plugins: [unclosed\n', 'on')).toEqual({ kind: 'unreadable' });
+  });
+  test('a plugin switch leaves the simple key alone', () => {
+    const edit = switchedPluginsText('simple: on\n', ['a'], 'off');
+    expect(edit.kind === 'text' ? edit.text : '').toContain('simple: on');
   });
 });
 

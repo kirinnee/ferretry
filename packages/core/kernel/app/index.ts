@@ -7,6 +7,7 @@ import { ConfigFilesSurface } from './config-files/panel.tsx';
 import { DoctorSettings } from './doctor/doctor-settings.tsx';
 import { HostChecks } from './doctor/host-checks.tsx';
 import { NameSettings } from './name-settings.tsx';
+import { SimpleSettings } from './simple-settings.tsx';
 
 /**
  * The Kernel's app half (§2.3): the settings every daemon has whatever plugins it runs — the configuration FILES (the
@@ -20,6 +21,7 @@ export default provideToShell(
     build: ({ client }) => ({
       settings: {
         name: () => createElement(NameSettings, { client }),
+        simple: () => createElement(SimpleSettings, { client }),
         files: () => createElement(ConfigFilesSurface, { client }),
         doctor: () => createElement(DoctorSettings, { client }),
         'host-checks': () => createElement(HostChecks, { client }),

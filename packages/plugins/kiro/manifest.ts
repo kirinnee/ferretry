@@ -10,6 +10,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['harness'],
   uses: { logins: LoginsPort },
   data: { config: [KIRO_CONFIG as ConfigDef], state: [KIRO_HOMES] },

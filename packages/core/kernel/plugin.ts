@@ -21,6 +21,8 @@ import { AgentConfigCallSchemas, AGENT_CONFIG_TOOLS } from './contract/agent-con
  */
 export const PluginsYamlSchema = z.strictObject({
   work: z.enum(['on', 'off']).optional(),
+  /** Simple mode: `on` keeps only the core and the chat set (`chatSet` in the manifest); absent is off. */
+  simple: z.enum(['on', 'off']).optional(),
   plugins: z.record(z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/), z.enum(['on', 'off'])).default({}),
 });
 export type PluginsYaml = z.infer<typeof PluginsYamlSchema>;
@@ -29,10 +31,12 @@ export type PluginsYaml = z.infer<typeof PluginsYamlSchema>;
 export { WORK_PLUGINS };
 
 /**
- * Whether `config/plugins.yaml` leaves plugin `id` on. A work plugin is on only if `work: on` AND its own line is not
+ * Whether `config/plugins.yaml` leaves plugin `id` on. With `simple: on` exactly the chat set is on (`inChatSet`: the
+ * manifest's `chatSet`), whatever any other line says. Otherwise a work plugin is on only if `work: on` AND its own line is not
  * `off`; any other plugin is on unless its own line says `off`. A missing or unreadable file is read as an empty one.
  */
-export function pluginsYamlSaysOn(yaml: PluginsYaml | undefined, id: string): boolean {
+export function pluginsYamlSaysOn(yaml: PluginsYaml | undefined, id: string, inChatSet = false): boolean {
+  if (yaml?.simple === 'on') return inChatSet;
   if (WORK_PLUGINS.includes(id) && yaml?.work !== 'on') return false;
   return yaml?.plugins[id] !== 'off';
 }
@@ -48,6 +52,9 @@ export const PluginsConfig = defineConfig({
   personOnly: true,
   loosens: (before, after) =>
     (after.work === 'on' && before?.work !== 'on' ? ['turns work on (Board and Agenda start)'] : [])
+      .concat(
+        before?.simple === 'on' && after.simple !== 'on' ? ['turns simple mode off (every plugin starts again)'] : [],
+      )
       .concat(
         Object.entries(after.plugins)
           .filter(([id, state]) => state === 'on' && before?.plugins[id] === 'off')
@@ -302,6 +309,7 @@ export default definePlugin({
   ui: {
     settings: [
       settingsTab('name', { icon: 'tag', group: 'general', label: 'Name', order: 10 }),
+      settingsTab('simple', { icon: 'message-square', group: 'general', label: 'Simple mode', order: 11 }),
       settingsTab('doctor', { icon: 'stethoscope', group: 'health', label: 'Doctor', order: 80 }),
       settingsTab('host-checks', { icon: 'server', group: 'health', label: 'Host checks', order: 81 }),
       settingsTab('files', { icon: 'file-cog', group: 'advanced', label: 'Files', order: 90 }),

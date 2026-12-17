@@ -511,6 +511,12 @@ export interface Manifest extends ManifestKernelFields {
   readonly version: string;
   readonly api: PluginApi;
   readonly core: boolean;
+  /**
+   * In the fixed chat set (docs/code-plugins.md "Simple mode"): the plugins that stay on when simple mode turns every
+   * other plugin off. A chat-set plugin cannot be switched off and may only consume the contracts of core or of other
+   * chat-set plugins (`scripts/validate/chat-set-closed.ts`). Absent is false.
+   */
+  readonly chatSet?: boolean;
   readonly kinds: readonly PluginKind[];
   readonly words?: readonly Word[];
 

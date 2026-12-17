@@ -259,3 +259,24 @@ export function hookOrder(graph: StartGraph): ReadonlyMap<string, readonly { id:
     );
   return result;
 }
+
+/**
+ * `chat-set-closed` (docs/code-plugins.md "Simple mode"): a chat-set plugin NEEDS only the core or another chat-set
+ * plugin, because simple mode turns every other plugin off and the chat set must still run. The core is checked by
+ * `core-closed`; this is the same rule one ring out. Only a hard `needs` is closed: a `uses` or a taken hook is
+ * optional by definition (the plugin runs when the provider is off), and the simple-mode boot test is what proves the
+ * chat set really does run without them.
+ */
+export function chatSetClosedFindings(graph: StartGraph): Finding[] {
+  const check = 'chat-set-closed';
+  const findings: Finding[] = [];
+  const kept = (id: string): boolean => isCore(id) || graph.manifests.get(id)?.chatSet === true;
+  for (const id of graph.ids.filter(candidate => graph.manifests.get(candidate)?.chatSet === true)) {
+    const manifest = graph.manifests.get(id) as Manifest;
+    for (const token of tokens(manifest.needs))
+      for (const provider of graph.providers.get(token.name) ?? [])
+        if (!kept(provider))
+          findings.push({ check, where: id, message: `needs "${token.name}", provided by plugin ${provider}` });
+  }
+  return findings;
+}

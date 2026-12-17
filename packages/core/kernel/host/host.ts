@@ -673,8 +673,11 @@ async function bootLocked(
 
   // 1. Check the enabled graph.
   phases.mark('check');
+  // Simple mode (`simple: on`): only the core and the chat set run; every other plugin is off, in-tree ones included.
+  const chatSet = new Set(manifests.filter(manifest => manifest.chatSet === true).map(manifest => manifest.id));
+  const simple = pluginsYaml?.simple === 'on';
   const yamlEnabled = (id: string): boolean =>
-    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id));
+    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id, chatSet.has(id)));
   const planWith = (on: (id: string) => boolean) => {
     const planned = HookEngine.plan(
       manifests.filter(manifest => on(manifest.id)),
@@ -755,7 +758,7 @@ async function bootLocked(
       // `work` not on, Board and Agenda stay off here too. A work plugin's OWN `off` line is recovered like any other.
       const workOn = pluginsYaml?.work === 'on';
       const fallback = (id: string): boolean =>
-        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)));
+        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)) && (!simple || chatSet.has(id)));
       const kept = planWith(fallback);
       if (kept.stranded.length === 0) {
         const turnedOff = manifests.filter(

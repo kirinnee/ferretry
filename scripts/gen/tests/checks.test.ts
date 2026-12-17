@@ -15,6 +15,7 @@ import { bannedIn, check as bannedGlobals } from '../../validate/banned-globals.
 import { check as contextImports } from '../../validate/context-imports.ts';
 import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
+import { check as chatSetClosed } from '../../validate/chat-set-closed.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
 import { parity } from '../../../packages/core/kernel/testing/parity.ts';
 import { readChanges } from '../../validate/descriptor-parity.ts';
@@ -296,6 +297,34 @@ describe('core-closed', () => {
   test('a core that needs only core passes', async () => {
     const f = ws([{ id: 'gate', core: true }], { pending: ['gate'] });
     expect(messages(await run(coreClosed, f))).toBe('');
+  });
+});
+
+describe('chat-set-closed', () => {
+  const alpha = {
+    id: 'alpha',
+    contract: portContract('alpha'),
+    manifestImports: `import { alphaPort } from './contract/index.ts';`,
+    manifest: '  provides: { alpha: alphaPort },',
+  };
+  const needsAlpha = (extra: string) => ({
+    id: 'beta',
+    manifestImports: `import { alphaPort } from '../alpha/contract/index.ts';`,
+    manifest: `${extra}  needs: { alpha: alphaPort },`,
+  });
+  test('planted: a chat-set plugin needs a port a non-chat-set plugin provides', async () => {
+    const f = ws([alpha, needsAlpha('  chatSet: true,\n')], { pending: ['alpha', 'beta'] });
+    expect(messages(await run(chatSetClosed, f))).toContain('needs "alpha", provided by plugin alpha');
+  });
+  test('a chat-set plugin that needs another chat-set plugin passes', async () => {
+    const f = ws([{ ...alpha, manifest: `  chatSet: true,\n${alpha.manifest}` }, needsAlpha('  chatSet: true,\n')], {
+      pending: ['alpha', 'beta'],
+    });
+    expect(messages(await run(chatSetClosed, f))).toBe('');
+  });
+  test('a plugin outside the chat set may need anything', async () => {
+    const f = ws([alpha, needsAlpha('')], { pending: ['alpha', 'beta'] });
+    expect(messages(await run(chatSetClosed, f))).toBe('');
   });
 });
 

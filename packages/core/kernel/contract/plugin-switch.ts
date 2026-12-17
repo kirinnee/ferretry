@@ -15,6 +15,7 @@ import { WORK_PLUGINS } from './ids.ts';
 /** `config/plugins.yaml` as a reader of it sees it: the kernel's own strict schema is what refuses a bad write. */
 export const PluginsFileSchema = z.looseObject({
   work: z.enum(['on', 'off']).optional(),
+  simple: z.enum(['on', 'off']).optional(),
   plugins: z.record(z.string(), z.enum(['on', 'off'])).default({}),
 });
 export type PluginsFile = z.infer<typeof PluginsFileSchema>;
@@ -167,6 +168,25 @@ export function switchedPluginsText(existing: string, ids: readonly string[], to
     } else if (!(WORK_PLUGINS.includes(id) && work !== 'on')) plugins[id] = 'off';
   }
   const after = { ...before, ...(work === undefined ? {} : { work }), plugins };
+  if (sameConfigValue(before, after)) return { kind: 'same' };
+  return { kind: 'text', text: editConfigText(existing, after, before, undefined) };
+}
+
+/** Whether `plugins.yaml` says `simple: on`; `undefined` when it cannot be read as the file. */
+export function simpleModeOf(text: string): boolean | undefined {
+  const file = parsePluginsFile(text);
+  return file === undefined ? undefined : file.simple === 'on';
+}
+
+/**
+ * `plugins.yaml` with simple mode turned `to`, editing only that key (comments stay). Simple mode is one key, not a
+ * plugin: it is not part of `planSwitch`. Turning it ON tightens (immediate); OFF loosens (the kernel holds it).
+ */
+export function switchedSimpleText(existing: string, to: 'on' | 'off'): SwitchedText {
+  const before = parsePluginsFile(existing);
+  if (before === undefined) return { kind: 'unreadable' };
+  const after = { ...before, simple: to };
+  if (to === 'off' && before.simple === undefined) return { kind: 'same' };
   if (sameConfigValue(before, after)) return { kind: 'same' };
   return { kind: 'text', text: editConfigText(existing, after, before, undefined) };
 }
