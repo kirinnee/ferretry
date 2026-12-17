@@ -206,6 +206,7 @@ class FakeTerminal implements SendTerminal {
     this.by.push(by);
     if (this.occupied !== undefined) throw new SendComposerOccupied(this.occupied);
     if (this.unreadable) throw new SendComposerUnreadable();
+    if (this.queueNotReady !== undefined) throw this.queueNotReady;
     this.calls.push('queue');
     this.typed.push(text);
     if (this.queueFailure !== undefined) throw this.queueFailure;
@@ -223,6 +224,8 @@ class FakeTerminal implements SendTerminal {
   unreadable = false;
   /** Thrown by the idle transport before any key, as the terminal does at a pane that never comes to a prompt. */
   notReady: SendPaneNotReady | undefined;
+  /** Thrown by the queue before any key: the same refusals the idle transport meets, at the queue's own write. */
+  queueNotReady: SendPaneNotReady | undefined;
 
   async heldAt(_id: SessionId, text: string): Promise<SendHeldAt | undefined> {
     this.calls.push('heldAt');
@@ -992,6 +995,7 @@ describe('re-attempting a send under its original id', () => {
   it('keeps a retype retryable when a person starts typing during the write itself: nothing typed, the record restored', async () => {
     const built = await settled('accepted', { untyped: true, senderKind: 'daemon' });
     built.terminal.notReady = new SendPaneNotReady('a person is typing in the ferret’s terminal', 'busy');
+    built.terminal.queueNotReady = built.terminal.notReady;
     const before = { ...built.ledger.only() };
 
     const withheld = await built.service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
@@ -1017,6 +1021,119 @@ describe('re-attempting a send under its original id', () => {
     should(terminal.calls).not.containEql('queue');
     should(terminal.typed).be.empty();
     should(ledger.only()).containEql({ fate: 'accepted', untyped: true, attempt: 1 });
+  });
+
+  describe('a harness that takes messages through its own queue answers an idle prompt BUSY (Codex)', () => {
+    // 16 Dec 2026: `terminal.deliver` answers busy for every message of such a harness, so a retry that stopped at that
+    // answer never went out. A send nothing was typed for takes the road a first send takes (deliver → busy → queue).
+    const busy = new SendPaneNotReady('the agent takes this message through its own queue', 'busy');
+    const retries = (repository: { journal_: Array<{ event: string }> }) =>
+      repository.journal_.filter(entry => entry.event === 'control.send_retried');
+
+    it('queues a send nothing was typed for, once, marks it as sent to a queue before the keys, and journals one retry', async () => {
+      const { service, terminal, ledger, repository } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+      terminal.queueOutcome = 'unproven';
+
+      const record = await service.reattempt(ID, 'send-1', { by: 'daemon' });
+
+      should(terminal.calls.filter(call => call === 'queue')).have.length(1);
+      should(terminal.typed).eql(['ship it']);
+      should(record).match({ fate: 'accepted', attempt: 1, busyTyped: true });
+      should(record.untyped).be.undefined();
+      should(ledger.only()).match({ fate: 'accepted', busyTyped: true });
+      should(retries(repository)).have.length(1);
+      should(retries(repository)[0]).match({ data: { sendId: 'send-1', attempt: 1, by: 'daemon' } });
+    });
+
+    it('records the proof when the queue shows it held', async () => {
+      const { service, terminal } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+
+      should(await service.reattempt(ID, 'send-1', { by: 'daemon' })).match({ fate: 'queued', busyTyped: true });
+    });
+
+    it('never queues a send that already went anywhere again: it is invisible until it lands, so a second copy is the harm', async () => {
+      const { service, terminal, ledger, repository } = await settled('accepted', { busyTyped: true });
+      terminal.notReady = busy;
+      const before = { ...ledger.only() };
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should((withheld as SendRetypeWithheld).reason).equal('busy');
+      should(terminal.calls).not.containEql('queue');
+      should(terminal.typed).be.empty();
+      should(ledger.only()).match({ fate: 'accepted', attempt: before.attempt, busyTyped: true });
+      // Nothing was attempted, so nothing is journalled as a retry.
+      should(retries(repository)).be.empty();
+    });
+
+    it('does not journal a retry the pane refused before its first key, and puts the record back', async () => {
+      const { service, terminal, ledger, repository } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+      terminal.queueNotReady = new SendPaneNotReady('the agent is at a permission prompt', 'dialog');
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should(terminal.typed).be.empty();
+      // The mark made before the keys is taken back with the rest of the attempt.
+      should(ledger.only()).containEql({ fate: 'accepted', untyped: true, attempt: 1 });
+      should(ledger.only().busyTyped).be.undefined();
+      should(retries(repository)).be.empty();
+    });
+
+    it('does not journal a retry a first look found withheld (a composer that holds text)', async () => {
+      const { service, terminal, repository } = await settled('accepted', { untyped: true });
+      terminal.occupied = 'half a thought';
+
+      await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch(() => undefined);
+
+      should(retries(repository)).be.empty();
+    });
+
+    it('does not take a pane that shows work for an idle one: nothing is queued behind a running turn', async () => {
+      const { service, terminal } = await settled('accepted', { untyped: true }, [
+        pane({ promptReady: true, activeWork: true }),
+      ]);
+      terminal.notReady = busy;
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should(terminal.calls).not.containEql('queue');
+    });
+
+    it('does not queue a body that would ride the queue as a pointer to a file the ledger does not name', async () => {
+      const long = 'x'.repeat(1_500);
+      const { service, terminal } = await settled('accepted', { untyped: true, message: long, matchText: long });
+      terminal.notReady = busy;
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should(terminal.calls).not.containEql('queue');
+    });
+
+    it('queues only for the busy answer: a dialog at the idle write is still waited out', async () => {
+      const { service, terminal } = await settled('accepted', { untyped: true });
+      terminal.notReady = new SendPaneNotReady('the agent is at a permission prompt', 'dialog');
+
+      await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch(() => undefined);
+
+      should(terminal.calls).not.containEql('queue');
+    });
+
+    it('settles a queue write that could not prove its landing as unconfirmed, and still journals the attempt', async () => {
+      const { service, terminal, repository } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+      terminal.queueFailure = new SendLandingUnconfirmed('typed, and the composer never showed it');
+
+      await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch(() => undefined);
+
+      should(retries(repository)).have.length(1);
+    });
   });
 
   /**

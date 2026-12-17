@@ -12,6 +12,7 @@ import type { CodexCredentialLinks } from '../../lib/index.ts';
 import {
   CODEX_HISTORY_ENTRIES,
   CODEX_HOOKS,
+  CODEX_LAUNCH_SETTINGS,
   CODEX_POOL_SQLITE,
   CODEX_SETTINGS,
   type HarnessConfig,
@@ -81,15 +82,13 @@ export interface HarnessContext {
   readonly ensureHome: (spec: LaunchSpec) => Promise<RootHandle>;
   readonly poolHistory: (ferret: FerretId) => Promise<string | undefined>;
   /**
-   * The `CODEX_SQLITE_HOME` the ferret's running Codex was launched with, read without changing anything: the pool's
-   * `sqlite` folder when the home's `sessions` is linked to the pool (the rule {@link poolHistory} launched it by),
-   * `own` when it is not (Codex keeps its databases in `CODEX_HOME`), `unknown` when the home cannot be read.
+   * The `CODEX_SQLITE_HOME` the ferret's running Codex was launched with: the choice its last launch RECORDED
+   * (`CODEX_LAUNCH_SETTINGS`), read without changing anything. `undefined` when nothing is recorded (no launch record, a
+   * record written before it held this, or one that cannot be read or placed): the caller then does not know it, and
+   * says so.
    */
-  readonly sqliteHomeOf: (ferret: FerretId) => Promise<SqliteHome>;
+  readonly launchedSqliteHome: (ferret: FerretId) => Promise<string | undefined>;
 }
-
-/** Where a ferret's Codex keeps its SQLite databases: the pool's folder, its own home, or not knowable now. */
-type SqliteHome = { readonly pooled: string } | 'own' | 'unknown';
 
 /** One part of the harness: the members it owns, built from the shared context. */
 export type HarnessPart<Members extends keyof CodexHarness> = (context: HarnessContext) => Pick<CodexHarness, Members>;
@@ -173,24 +172,6 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     }
   };
 
-  /**
-   * Read-only: a launch decides `CODEX_SQLITE_HOME` from whether `sessions` ended up linked ({@link poolHistory}), and
-   * the link stays, so the home answers the same question afterwards. Every other program run against the ferret's
-   * Codex (`codex queue`) must use the same databases: a queue written into the home's own copy while the TUI reads
-   * the pool's is never seen (16 Dec 2026, Codex 0.170.0: two messages "handed" and never delivered).
-   */
-  const sqliteHomeOf = async (ferret: FerretId): Promise<SqliteHome> => {
-    try {
-      const home = homeRoot(ferret);
-      const sessions = home.resolve('sessions');
-      if (!sessions.ok) return 'unknown';
-      if ((await home.lstat(sessions.value))?.kind !== 'symlink') return 'own';
-      return { pooled: poolSqlite(kernel.roots.historyPool()) };
-    } catch {
-      return 'unknown';
-    }
-  };
-
   /** The ferret's own home handle: `state/codex/agent-homes/<ferret>` through this plugin's own root. */
   const homeRoot = (ferret: FerretId) => {
     if (!PLAIN_FERRET.test(ferret)) throw new Error('the ferret id must be one plain name');
@@ -216,6 +197,26 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     return home;
   };
 
+  /**
+   * A launch decides `CODEX_SQLITE_HOME` once and records it; every other program run against the ferret's Codex
+   * (`codex queue`) must use the same databases, so it reads the decision here and never works it out again from the
+   * home's links, which can disagree with what the launch did (a look at the home that failed mid-launch leaves the
+   * ferret on its own database while a stale link says "pooled"). A queue written into a copy the TUI does not read is
+   * never seen (16 Dec 2026, Codex 0.170.0: two messages "handed" and never delivered).
+   */
+  const launchedSqliteHome = async (ferret: FerretId): Promise<string | undefined> => {
+    try {
+      if (!PLAIN_FERRET.test(ferret)) return undefined;
+      const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
+      const chosen = recorded.ok ? recorded.value?.sqlite : undefined;
+      if (chosen === undefined) return undefined;
+      // The same two places the launch chose between: the pool's folder, or Codex's default, the ferret's own home.
+      return chosen === 'own' ? homeOf(ferret) : poolSqlite(kernel.roots.historyPool());
+    } catch {
+      return undefined;
+    }
+  };
+
   return {
     options,
     kernel,
@@ -233,7 +234,7 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     homeOf,
     ensureHome,
     poolHistory,
-    sqliteHomeOf,
+    launchedSqliteHome,
   };
 }
 

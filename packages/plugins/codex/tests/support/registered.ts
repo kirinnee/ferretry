@@ -32,8 +32,10 @@ export function registeredCodex() {
   let codexMissing = false;
   /** Every ferret home's `sessions` is a link into the history pool, so a launch is pooled (`CODEX_SQLITE_HOME`). */
   let sessionsPooled = false;
-  /** A look at a ferret home fails, as an unreadable home does. */
-  let homeLookFails = false;
+  /** The history pool is gone from now on (a record that says pooled can no longer be placed). */
+  let poolLost = false;
+  /** How a read of the launch record fails from now on: it answers not-ok, or it throws. */
+  let stateReadBreaks: 'answers' | 'throws' | undefined;
   const pool = `${home}/state/codex/history-pool`;
   /** Every `env …` child the harness ran (`codex queue`), and what the next one answers. */
   const queueRuns: { program: string; args: readonly string[]; env: unknown; timeout: unknown }[] = [];
@@ -119,7 +121,6 @@ export function registeredCodex() {
       },
       lstat: async path => {
         if (name !== 'agent-homes') return undefined;
-        if (homeLookFails) throw new Error('the home cannot be read');
         return sessionsPooled && path.endsWith('/sessions')
           ? { kind: 'symlink', size: 0, modified: at, mode: 0o777, links: 1 }
           : undefined;
@@ -139,7 +140,7 @@ export function registeredCodex() {
       root,
       // Absent unless pooled, as before: a launch then goes on unpooled.
       historyPool: () => {
-        if (!sessionsPooled) throw new Error('no history pool');
+        if (!sessionsPooled || poolLost) throw new Error('no history pool');
         return root('history-pool', { subfolder: pool });
       },
     },
@@ -152,7 +153,10 @@ export function registeredCodex() {
     },
     // One entry per declared file and name, as the kernel keeps them: two files never share a name's entry.
     state: {
-      read: async (def: { name: string }, name?: string) => ok(state.get(stateKey(def, name))),
+      read: async (def: { name: string }, name?: string) => {
+        if (stateReadBreaks === 'throws') throw new Error('the state cannot be read');
+        return stateReadBreaks === 'answers' ? err('damaged' as const) : ok(state.get(stateKey(def, name)));
+      },
       write: async (def: { name: string }, value: unknown, name?: string) => {
         state.set(stateKey(def, name), structuredClone(value));
       },
@@ -278,9 +282,13 @@ export function registeredCodex() {
     poolSessions: () => {
       sessionsPooled = true;
     },
-    /** Every look at a ferret home fails from now on. */
-    failHomeLook: () => {
-      homeLookFails = true;
+    /** The history pool can no longer be placed: a launch record that says pooled names nothing now. */
+    losePool: () => {
+      poolLost = true;
+    },
+    /** A read of any state file fails from now on, as the kernel answers a damaged file or throws. */
+    breakStateRead: (how: 'answers' | 'throws') => {
+      stateReadBreaks = how;
     },
     missingCodex: () => {
       codexMissing = true;
