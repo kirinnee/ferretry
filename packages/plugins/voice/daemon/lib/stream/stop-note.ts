@@ -32,7 +32,9 @@ export class StopNote {
   }
 
   /** Turn `turn` was a bare stop over the reply: the note goes with the instruction to wait when one waits already, or when a cut names `turn`. */
-  stopped(turn: number, noteWaits: boolean): void {
+  stopped(turn: number, noteWaits: boolean, idle = false): void {
+    // A bare stop with nothing playing (never dropped) is theirs too: it goes as the stop-and-wait message, not as the words.
+    if (idle) this.hushed = true;
     this.turn = turn;
     this.waits = noteWaits;
   }

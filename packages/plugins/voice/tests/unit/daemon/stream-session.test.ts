@@ -1849,7 +1849,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     },
   );
 
-  test.each(['Cancel.', 'Okay, cancel.', 'Pause.', 'Yes, wait.', 'Stop.', 'Stop, er.'])(
+  test.each(['Cancel.', 'Okay, cancel.', 'Pause.', 'Yes, wait.'])(
     'a bare %p once the reply played out, with nothing stopped by the page (an answer), is sent as their words',
     async said => {
       const r = await rig({ ...decoding(said), reply: voice() });
@@ -1863,6 +1863,61 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);
     },
   );
+
+  test.each(['Stop.', 'Stop!', 'Stop, er.', 'Okay, stop.'])(
+    'a bare %p with the reply already over and no hush from the page still goes as stop and wait, never as "(voice) Stop."',
+    async said => {
+      const r = await rig({ ...decoding(said), reply: voice() });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      say(r, 'Should I cancel the order?');
+      await r.talk(12_000);
+      await talkThenPause(r);
+      await r.talk(6_000);
+      expect(r.sent).toHaveLength(1);
+      const message = r.sent[0]?.message ?? '';
+      expect(
+        message.startsWith('[cut after: nothing] [interrupted: the person stopped you and said nothing else.'),
+      ).toBe(true);
+      expect(message).toContain('stop every background watcher, monitor, timer or loop you started');
+      expect(message).not.toContain('(voice');
+      expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    },
+  );
+
+  test('a bare "Stop." with no reply at all (the ferret idle, a timer running) goes as stop and wait', async () => {
+    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    await talkThenPause(r);
+    await r.talk(6_000);
+    expect(r.sent).toHaveLength(1);
+    const message = r.sent[0]?.message ?? '';
+    expect(message.startsWith('[cut after: nothing] [interrupted: the person stopped you and said nothing else.')).toBe(
+      true,
+    );
+    expect(message).not.toContain('(voice');
+  });
+
+  test('a sentence with "stop" in it, said with the ferret idle, is an ordinary message', async () => {
+    const r = await rig({ ...decoding('Stop the build and tell me why.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Stop the build and tell me why.');
+  });
+
+  test('a bare "Stop." that is the voice of a reply that never said stop, in its echo tail, is the person stopping the ferret', async () => {
+    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, 'Timer set.');
+    await r.talk(400);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message ?? '').toContain('[interrupted: the person stopped you and said nothing else.');
+  });
 
   test('the reply\'s own "Stop." coming back in its tail, which the page did not act on (echo), is never a stop and wait', async () => {
     const r = await rig({ ...decoding('Stop.'), reply: voice() });

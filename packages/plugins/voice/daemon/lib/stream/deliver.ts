@@ -149,9 +149,9 @@ export class Deliverer {
     this.stop.turnOver();
   }
 
-  /** Turn `turn` was a bare stop over the reply (see {@link StopNote.stopped}). */
-  bareStopped(turn: number): void {
-    this.stop.stopped(turn, this.host.out.said.note() !== undefined);
+  /** Turn `turn` was a bare stop over the reply, or `idle`: with nothing playing (see {@link StopNote.stopped}). */
+  bareStopped(turn: number, idle = false): void {
+    this.stop.stopped(turn, this.host.out.said.note() !== undefined, idle);
   }
 
   /** The person cut the reply and a note waits: `voiced` is the spoken turn whose words cut it (none for a tap or a mute). */

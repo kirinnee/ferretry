@@ -14,6 +14,7 @@ import {
   type ReplyState,
   type SpeechCut,
   ECHO_TAIL_MS,
+  isStopOnly,
   VoiceEngineError,
   decodeLineFrame,
 } from '../../../contract/index.ts';
@@ -240,6 +241,15 @@ export class ReplyOut {
     if (drop !== undefined || whole === undefined || whole === turn.text) return drop;
     // Trimmed to the caller's words, an echo can shrink below what the check recognises ("Cedar Hall" -> "Hall"): the whole is read too.
     return overReplyDrop({ ...input, text: whole }) === 'echo' ? 'echo' : undefined;
+  }
+
+  /**
+   * Whether a finished chat turn that began at `onset` and was NOT dropped over the reply is a bare "stop" with nothing playing to
+   * cut: the person stopping the ferret (its timers and watchers), never the reply's own "stop" coming back in the tail.
+   */
+  stopsIdle(text: string, purpose: string | undefined, onset: number | undefined): boolean {
+    if (purpose !== 'chat' || !isStopOnly(text)) return false;
+    return !(this.nearReply(onset) && this.echo.recent(onset).includes('stop'));
   }
 
   private extendRun(samples: number): void {
