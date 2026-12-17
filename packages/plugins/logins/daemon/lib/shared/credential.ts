@@ -19,7 +19,7 @@ import {
   hasHalves,
 } from './halves.ts';
 import { type HarnessKind, harnessKey, harnessKind, isKind } from './harness.ts';
-import { COPILOT_TYPE, copilotHalfIssues } from './copilot-half.ts';
+import { copilotHalfIssues } from './copilot-half.ts';
 import { opencodeHalfIssues } from './opencode-half.ts';
 
 export type Credential = Omit<LoginFile, 'harness'> & { readonly harness: HarnessKind };
@@ -71,12 +71,12 @@ export function credentialIssues(credential: Credential): readonly string[] {
   if (credential.copilot !== undefined) {
     if (credential.copilot.codexProvider !== undefined)
       issues.push('"codexProvider" points Codex at a model provider — it goes in "codex:", not "copilot:"');
-    issues.push(...copilotHalfIssues(Object.keys(credential.copilot.env), credential.copilot.env[COPILOT_TYPE]));
+    issues.push(...copilotHalfIssues(credential.copilot.env));
   }
   if (credential.opencode !== undefined) {
     if (credential.opencode.codexProvider !== undefined)
       issues.push('"codexProvider" points Codex at a model provider — it goes in "codex:", not "opencode:"');
-    issues.push(...opencodeHalfIssues(Object.keys(credential.opencode.env)));
+    issues.push(...opencodeHalfIssues(credential.opencode.env));
   }
   const all = credentialVariables(credential);
   if (

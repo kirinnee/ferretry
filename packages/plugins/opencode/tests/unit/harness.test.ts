@@ -356,3 +356,20 @@ describe('OpenCode on the owner’s own provider', () => {
     for (const name of ['ZHIPU_API_KEY', 'DEEPSEEK_API_KEY']) expect(unset).toContain(name);
   });
 });
+
+describe('what the OpenCode harness reserves for the login', () => {
+  test('provider key variables and OpenCode’s own selectors are the login’s alone; nothing else is', async () => {
+    const f = await fixture();
+    for (const name of [
+      'ZHIPU_API_KEY',
+      'NEWCO_API_KEY',
+      'ANTHROPIC_AUTH_TOKEN',
+      'AWS_BEARER_TOKEN_BEDROCK',
+      'OPENCODE_CONFIG',
+      'OPENCODE_SERVER',
+    ])
+      expect(f.harness.loginOwnedEnv?.(name)).toBe(true);
+    for (const name of ['PATH', 'HOME', 'AWS_REGION', 'GITHUB_TOKEN', 'COPILOT_PROVIDER_API_KEY'])
+      expect(f.harness.loginOwnedEnv?.(name)).toBe(name === 'COPILOT_PROVIDER_API_KEY');
+  });
+});

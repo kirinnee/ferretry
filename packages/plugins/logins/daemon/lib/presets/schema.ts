@@ -29,8 +29,8 @@ import { z } from 'zod';
 import { CodexProviderSchema } from '../shared/environment.ts';
 import { EnvNameSchema } from '../shared/config.ts';
 import { type HarnessKind, HarnessKindSchema, isKind, supportedKinds } from '../shared/harness.ts';
-import { COPILOT_TYPE, copilotHalfIssues } from '../shared/copilot-half.ts';
-import { opencodeHalfIssues } from '../shared/opencode-half.ts';
+import { copilotPresetIssues } from '../shared/copilot-half.ts';
+import { opencodePresetIssues } from '../shared/opencode-half.ts';
 
 const Text = z.string().min(1).max(600);
 
@@ -259,16 +259,13 @@ export const ProviderPresetFileSchema = z
         test.keyVariable,
       );
     }
-    // The tools of the provider's one key (GitHub Copilot, OpenCode): each half keeps to its tool's own variables and spends a
-    // secret another half of the preset spends.
+    // The tools of the provider's one key (GitHub Copilot, OpenCode): each half keeps to its tool's own rule (the one the login
+    // file is judged by) and spends a secret another half of the preset spends.
     for (const tool of ['copilot', 'opencode'] as const) {
       const toolHalf = preset[tool];
       if (toolHalf === undefined) continue;
       const env = toolHalf.env;
-      const messages =
-        tool === 'copilot'
-          ? copilotHalfIssues(Object.keys(env), env[COPILOT_TYPE]?.value)
-          : opencodeHalfIssues(Object.keys(env));
+      const messages = tool === 'copilot' ? copilotPresetIssues(env) : opencodePresetIssues(env);
       for (const message of messages) push(message, [tool, 'env'], env);
       const spent = new Set(
         Object.values(halves).flatMap(half => Object.values(half?.env ?? {}).flatMap(item => item.secretName ?? [])),

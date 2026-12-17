@@ -13,7 +13,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
-import { isolatedCommand, isolatedEnvironment, OPENCODE_HOME_ENV } from './lib/environment.ts';
+import { isolatedCommand, isolatedEnvironment, isLoginOwned, OPENCODE_HOME_ENV } from './lib/environment.ts';
 import { OPENCODE_FACTS, opencodeHomes } from './lib/home.ts';
 import { sessionStore } from './adapters/session-store.ts';
 import { OPENCODE_PROGRAM, OPENCODE_VERSION } from './lib/release.ts';
@@ -127,6 +127,8 @@ export function opencodeHarness(
     // Both of OpenCode's launch rules: prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
     stagesRelaunch: true,
     subscriptionRefusal: OPENCODE_SUBSCRIPTION_REFUSAL,
+    // OpenCode's provider keys and its own selectors are the LOGIN's alone: no launch part, plugin or shell may add, redirect or outrank one.
+    loginOwnedEnv: isLoginOwned,
     accepts: ['api-key', 'proxy', 'endpoint'],
     runtime: {
       get binary() {

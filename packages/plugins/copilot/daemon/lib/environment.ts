@@ -1,3 +1,5 @@
+import { COPILOT_HALF_NAMES } from '@ferretry/plugin-logins/contract';
+
 /** Paths relative to one ferret's private home; the descriptor and every native process share these names. */
 export const COPILOT_HOME_ENV = {
   COPILOT_HOME: '.',
@@ -22,23 +24,45 @@ export function isolatedEnvironment(home: string): Readonly<Record<string, strin
 }
 
 /**
- * The variables that choose the model provider Copilot talks to (bring-your-own-provider, docs/provider-presets.md § GitHub
- * Copilot on your own provider). A login made for it puts these in the child through the Vault; an inherited one is stripped,
- * so another provider's key or address never rides into a ferret that was not given it.
+ * Every variable Copilot 1.0.121 reads to choose, reach or authenticate a model provider (bring-your-own-provider,
+ * docs/provider-presets.md § GitHub Copilot on your own provider), taken from the pinned release's own bundle. Only the four a
+ * login's `copilot:` half may set (`COPILOT_HALF_NAMES`) can ever reach a launch, and only as the LOGIN gave them; every other one
+ * is unset in the child, so a bearer token, a headers value, a `providers.json` path or a key command from any other source
+ * (the host, a shell, a launch part) cannot outrank or replace the login's key.
  */
 const PROVIDER_ENVIRONMENT = [
   'COPILOT_PROVIDER_TYPE',
   'COPILOT_PROVIDER_BASE_URL',
   'COPILOT_PROVIDER_API_KEY',
+  'COPILOT_PROVIDER_BEARER_TOKEN',
+  'COPILOT_PROVIDER_API_KEY_COMMAND',
+  'COPILOT_PROVIDER_HEADERS',
+  'COPILOT_PROVIDER_WIRE_API',
+  'COPILOT_PROVIDER_WIRE_MODEL',
+  'COPILOT_PROVIDER_MODEL_ID',
+  'COPILOT_PROVIDER_AZURE_API_VERSION',
+  'COPILOT_PROVIDER_GHES_HOST',
+  'COPILOT_PROVIDER_GHES_TOKEN',
+  'COPILOT_PROVIDER_MAX_PROMPT_TOKENS',
+  'COPILOT_PROVIDER_MAX_OUTPUT_TOKENS',
+  'COPILOT_PROVIDER_TRANSPORT',
+  'COPILOT_PROVIDER_VISION',
+  'COPILOT_PROVIDERS_CONFIG',
+  'COPILOT_ENABLE_ALT_PROVIDERS',
   'COPILOT_MODEL',
 ] as const;
 
 /**
- * Inherited variables that would hand a launch somebody else's credential or another provider. `COPILOT_GITHUB_TOKEN` is
- * NOT here: it is the one the login's Vault reference puts in the child, and unsetting it would unsign every ferret. The
- * provider variables (`PROVIDER_ENVIRONMENT`) are unset too, except the ones the login itself sets (`isolatedCommand`'s
- * `provided`). The next group is never given by a login: a `providers.json` path, a key command and extra headers or limits
- * are other routes to a provider, and `COPILOT_PROVIDERS_CONFIG` outranks the variables a login sets.
+ * Whether Copilot would read `name` to choose a provider: a listed one, or any `COPILOT_PROVIDER…` name a later release adds.
+ * It is what Ferrets reserves for the login (`Harness.loginOwnedEnv`): no launch part, plugin or shell may set one.
+ */
+export const isProviderVariable = (name: string): boolean =>
+  name.startsWith('COPILOT_PROVIDER') || (PROVIDER_ENVIRONMENT as readonly string[]).includes(name);
+
+/**
+ * Inherited variables that would hand a launch somebody else's credential. `COPILOT_GITHUB_TOKEN` is NOT here: it is the one the
+ * login's Vault reference puts in the child, and unsetting it would unsign every ferret. The provider variables
+ * (`PROVIDER_ENVIRONMENT`) are unset too, except the four the login itself sets (`isolatedCommand`'s `provided`).
  */
 const UNSET = [
   'GH_TOKEN',
@@ -47,11 +71,6 @@ const UNSET = [
   'GH_CONFIG_DIR',
   'GH_ENTERPRISE_TOKEN',
   'GITHUB_ENTERPRISE_TOKEN',
-  'COPILOT_PROVIDERS_CONFIG',
-  'COPILOT_PROVIDER_API_KEY_COMMAND',
-  'COPILOT_PROVIDER_HEADERS',
-  'COPILOT_PROVIDER_MAX_PROMPT_TOKENS',
-  'COPILOT_PROVIDER_MAX_OUTPUT_TOKENS',
   'COPILOT_ALLOW_ALL',
   'CLAUDE_CODE_OAUTH_TOKEN',
   'CLAUDE_CONFIG_DIR',
@@ -63,8 +82,8 @@ const UNSET = [
 
 /**
  * Prefixing opaque Vault environments changes only public selectors; no credential is opened here. `provided` is the NAMES the
- * login's own environment sets (`ChildEnvironment.names`, never a value): those provider variables are left alone and every
- * other one is unset.
+ * login's own environment sets (`ChildEnvironment.names`, never a value): of those, only the four a `copilot:` half may set are
+ * left alone; every other provider variable is unset, whatever `provided` claims.
  */
 export function isolatedCommand(
   home: string,
@@ -72,7 +91,10 @@ export function isolatedCommand(
   args: readonly string[],
   provided: readonly string[] = [],
 ): readonly string[] {
-  const unset = [...UNSET, ...PROVIDER_ENVIRONMENT.filter(name => !provided.includes(name))];
+  const unset = [
+    ...UNSET,
+    ...PROVIDER_ENVIRONMENT.filter(name => !(COPILOT_HALF_NAMES.includes(name) && provided.includes(name))),
+  ];
   return [
     'env',
     ...unset.flatMap(name => ['-u', name]),

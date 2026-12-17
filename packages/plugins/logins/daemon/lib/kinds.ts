@@ -31,7 +31,8 @@ import {
 } from './shared/halves.ts';
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
 import { COPILOT_TOOL, isCopilotName } from './shared/copilot-half.ts';
-import { OPENCODE_TOOL, isOpencodeSelector } from './shared/opencode-half.ts';
+import { OPENCODE_TOOL } from './shared/opencode-half.ts';
+import { isOpencodeProviderVariable } from '../../contract/opencode-provider.ts';
 import {
   ANTHROPIC_SUBSCRIPTION_SENTENCE,
   ferretryHarnessKeys,
@@ -350,7 +351,7 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       if (harness === OPENCODE_TOOL && file.opencode !== undefined) {
         const own: Record<string, string> = {};
         for (const [name, value] of Object.entries(file.opencode.env)) {
-          if (!isOpencodeSelector(name) && !looksLikeRawSecret(name, value)) own[name] = value;
+          if (isOpencodeProviderVariable(name) && !looksLikeRawSecret(name, value)) own[name] = value;
         }
         return own;
       }

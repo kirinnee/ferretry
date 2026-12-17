@@ -1,3 +1,11 @@
+import { secretReference } from '@ferretry/core-vault/contract';
+import {
+  COPILOT_HALF_NAMES,
+  COPILOT_PROVIDER_ENV,
+  copilotEnvIssues,
+  copilotVariableIssue,
+} from '../../../contract/copilot-provider.ts';
+
 /**
  * GITHUB COPILOT ON THE OWNER'S OWN PROVIDER (docs/provider-presets.md § GitHub Copilot on your own provider).
  *
@@ -16,33 +24,45 @@ export const COPILOT_TOOL = 'copilot';
 /** What a person reads for the tool. */
 export const COPILOT_NAME = 'GitHub Copilot';
 
-/** The provider types Copilot CLI accepts for `COPILOT_PROVIDER_TYPE`. */
-const COPILOT_PROVIDER_TYPES = ['openai', 'azure', 'anthropic'] as const;
-
 /** The variable that names the provider's address: a half that sets none cannot run. */
-const COPILOT_BASE_URL = 'COPILOT_PROVIDER_BASE_URL';
+const COPILOT_BASE_URL = COPILOT_PROVIDER_ENV.baseUrl;
 
-/** The variable that names the provider type. */
-export const COPILOT_TYPE = 'COPILOT_PROVIDER_TYPE';
+/** Whether `name` is one a `copilot:` half may set: one of the four on the allowlist. */
+export const isCopilotName = (name: string): boolean => COPILOT_HALF_NAMES.includes(name);
 
-/** Whether `name` is one a `copilot:` half may set: every variable of the half is GitHub Copilot's own. */
-export const isCopilotName = (name: string): boolean => name.startsWith('COPILOT_');
+/** The sentences a login's half breaks: the shared rules (`contract/copilot-provider.ts`), and an address it must set. */
+export function copilotHalfIssues(env: Readonly<Record<string, string>>): readonly string[] {
+  return [
+    ...copilotEnvIssues(env),
+    ...(COPILOT_BASE_URL in env ? [] : [`the "copilot:" half must set ${COPILOT_BASE_URL}`]),
+  ];
+}
 
-/** The sentences a half breaks, for the variables it sets (`type` is the plain value of the type variable, when it has one). */
-export function copilotHalfIssues(names: readonly string[], type: string | undefined): readonly string[] {
-  const issues: string[] = [];
-  for (const name of names) {
-    if (!isCopilotName(name)) {
-      issues.push(
-        `the "copilot:" half sets GitHub Copilot variables only (COPILOT_…); ${name} belongs in another half`,
-      );
-    }
-  }
-  if (!names.includes(COPILOT_BASE_URL)) issues.push(`the "copilot:" half must set ${COPILOT_BASE_URL}`);
-  if (type !== undefined && !(COPILOT_PROVIDER_TYPES as readonly string[]).includes(type)) {
-    issues.push(
-      `${COPILOT_TYPE} in "copilot:" is "${type}"; ${COPILOT_NAME} takes ${COPILOT_PROVIDER_TYPES.slice(0, -1).join(', ')} or ${COPILOT_PROVIDER_TYPES.at(-1)}`,
-    );
-  }
-  return issues;
+/** What a preset's variable is once a login is made from it: its plain `value` (none yet when the person fills it in), or the reference its `secretName` becomes. */
+const presetWritten = (variable: PresetVariableShape): string | undefined =>
+  variable.secretName === undefined
+    ? variable.value === ''
+      ? undefined
+      : variable.value
+    : secretReference(variable.secretName);
+
+type PresetVariableShape = { readonly value?: string | undefined; readonly secretName?: string | undefined };
+
+/**
+ * The rule of a tool's half applied to a preset's variables (shared by the `copilot:` and `opencode:` halves): each is judged as the
+ * login file's variable it becomes, by the tool's own `issueOf`.
+ */
+export function presetEnvIssues(
+  env: Readonly<Record<string, PresetVariableShape>>,
+  issueOf: (name: string, value: string | undefined) => string | undefined,
+): readonly string[] {
+  return Object.entries(env).flatMap(([name, variable]) => issueOf(name, presetWritten(variable)) ?? []);
+}
+
+/** The same rules for a preset's half: a plain `value` is judged as a login's would be, a `secretName` as the reference it becomes. */
+export function copilotPresetIssues(env: Readonly<Record<string, PresetVariableShape>>): readonly string[] {
+  return [
+    ...presetEnvIssues(env, copilotVariableIssue),
+    ...(COPILOT_BASE_URL in env ? [] : [`the "copilot:" half must set ${COPILOT_BASE_URL}`]),
+  ];
 }

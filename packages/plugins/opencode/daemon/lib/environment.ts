@@ -1,3 +1,5 @@
+import { isOpencodeProviderVariable, isOpencodeSelector } from '@ferretry/plugin-logins/contract';
+
 /** Paths relative to one ferret's private home; the descriptor and every native process share these names. */
 export const OPENCODE_HOME_ENV = {
   HOME: 'home',
@@ -19,6 +21,13 @@ export function isolatedEnvironment(home: string): Readonly<Record<string, strin
     throw new Error('OpenCode needs a canonical absolute private home');
   return Object.fromEntries(Object.entries(OPENCODE_HOME_ENV).map(([name, relative]) => [name, `${home}/${relative}`]));
 }
+
+/**
+ * What Ferrets reserves for the login (`Harness.loginOwnedEnv`): OpenCode's own selectors (the login gives none, so the child gets
+ * none) and every provider key variable (the login's value, or none) — the SAME names an `opencode:` half may set, one rule
+ * (`@ferretry/plugin-logins/contract` `opencode-provider.ts`). No launch part, plugin variable or shell can add or outrank one.
+ */
+export const isLoginOwned = (name: string): boolean => isOpencodeSelector(name) || isOpencodeProviderVariable(name);
 
 /** These inherited selectors must never attach to a shared server or carry an Anthropic subscription. */
 const UNSET = [

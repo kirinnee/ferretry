@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { isolatedCommand, isolatedEnvironment } from '../../daemon/lib/environment.ts';
+import { isolatedCommand, isolatedEnvironment, isProviderVariable } from '../../daemon/lib/environment.ts';
 
 const PROVIDER_NAMES = [
   'COPILOT_PROVIDER_TYPE',
@@ -66,4 +66,48 @@ test('a login that gives only the model keeps the model and still has the other 
   const unset = unsetNames(isolatedCommand('/h/f1', '/bin/copilot', [], ['COPILOT_MODEL']));
   expect(unset).not.toContain('COPILOT_MODEL');
   expect(unset).toContain('COPILOT_PROVIDER_API_KEY');
+});
+
+/** Every provider variable Copilot 1.0.121 reads (extracted from the pinned release's own bundle). */
+const KNOWN_PROVIDER_VARIABLES = [
+  'COPILOT_PROVIDER_TYPE',
+  'COPILOT_PROVIDER_BASE_URL',
+  'COPILOT_PROVIDER_API_KEY',
+  'COPILOT_PROVIDER_BEARER_TOKEN',
+  'COPILOT_PROVIDER_API_KEY_COMMAND',
+  'COPILOT_PROVIDER_HEADERS',
+  'COPILOT_PROVIDER_WIRE_API',
+  'COPILOT_PROVIDER_WIRE_MODEL',
+  'COPILOT_PROVIDER_MODEL_ID',
+  'COPILOT_PROVIDER_AZURE_API_VERSION',
+  'COPILOT_PROVIDER_GHES_HOST',
+  'COPILOT_PROVIDER_GHES_TOKEN',
+  'COPILOT_PROVIDER_MAX_PROMPT_TOKENS',
+  'COPILOT_PROVIDER_MAX_OUTPUT_TOKENS',
+  'COPILOT_PROVIDER_TRANSPORT',
+  'COPILOT_PROVIDER_VISION',
+  'COPILOT_PROVIDERS_CONFIG',
+  'COPILOT_ENABLE_ALT_PROVIDERS',
+  'COPILOT_MODEL',
+];
+
+test('every provider variable Copilot reads is unset unless it is one of the four a login may set', () => {
+  const unset = unsetNames(isolatedCommand('/h/f1', '/bin/copilot', [], PROVIDER_NAMES));
+  for (const name of KNOWN_PROVIDER_VARIABLES)
+    if (PROVIDER_NAMES.includes(name)) expect(unset).not.toContain(name);
+    else expect(unset).toContain(name);
+});
+
+test('a name outside the four is never kept, whatever the launch says it provides', () => {
+  const unset = unsetNames(
+    isolatedCommand('/h/f1', '/bin/copilot', [], [...PROVIDER_NAMES, 'COPILOT_PROVIDER_BEARER_TOKEN']),
+  );
+  expect(unset).toContain('COPILOT_PROVIDER_BEARER_TOKEN');
+});
+
+test('only the login may set a provider variable: every name Copilot reads for a provider is reserved, nothing else is', () => {
+  for (const name of [...KNOWN_PROVIDER_VARIABLES, 'COPILOT_PROVIDER_SOMETHING_NEW'])
+    expect(isProviderVariable(name)).toBe(true);
+  for (const name of ['COPILOT_HOME', 'COPILOT_GITHUB_TOKEN', 'PATH', 'MODEL', 'COPILOT_MODEL_FAMILY'])
+    expect(isProviderVariable(name)).toBe(false);
 });

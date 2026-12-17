@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { secretReference } from '@ferretry/core-vault/contract';
-import { LoginFileSchema, type LoginFile } from '../../contract/index.ts';
+import {
+  isOpencodeProviderVariable,
+  keyReferenceIssue,
+  LoginFileSchema,
+  opencodeVariableIssue,
+  type LoginFile,
+} from '../../contract/index.ts';
 import { sampleLogin } from '../../contract/testing/index.ts';
 import { deriveLoginChange, LoginChangeRefusal, type LoginChangeFacts } from '../../daemon/lib/changes/derive.ts';
 import { loginKinds } from '../../daemon/lib/kinds.ts';
@@ -128,12 +134,12 @@ describe('what OpenCode is handed', () => {
           env: {
             ZHIPU_API_KEY: 'sk-live-0123456789abcdef0123456789abcdef',
             OPENCODE_CONFIG: '/tmp/x.json',
-            OTHER_PROVIDER_KEY: KEY,
+            OTHER_API_KEY: KEY,
           },
         },
       }),
     );
-    expect(await loginKinds(depsOf(dirty)).endpoint.env('dirty', 'opencode')).toEqual({ OTHER_PROVIDER_KEY: KEY });
+    expect(await loginKinds(depsOf(dirty)).endpoint.env('dirty', 'opencode')).toEqual({ OTHER_API_KEY: KEY });
   });
 });
 
@@ -305,5 +311,73 @@ describe('the add-login change', () => {
         ),
       ),
     ).toBe('OpenAI API key does not drive OpenCode');
+  });
+});
+
+/**
+ * ONE RULE FOR AN OPENCODE HALF (contract/opencode-provider.ts), the sibling of the copilot half's: the allowlist and the key as
+ * exactly one reference are judged the same way for a login file a person writes and for a preset, by the same helper.
+ */
+describe('one rule for an opencode half, in a login file and in a preset', () => {
+  const fileMessages = (env: Record<string, string>): string[] => {
+    const parsed = LoginFileSchema.safeParse(file({ opencode: { env } }));
+    return parsed.success ? [] : parsed.error.issues.map(issue => issue.message);
+  };
+  const presetMessages = (env: Record<string, unknown>): string[] => {
+    const parsed = ProviderPresetFileSchema.safeParse({
+      label: 'X',
+      summary: 'x',
+      docs: 'https://x.example/docs',
+      verified: '2026-12-17',
+      harness: 'claude',
+      env: { ANTHROPIC_AUTH_TOKEN: { secretName: 'X_KEY' }, ANTHROPIC_BASE_URL: { value: 'https://x.example' } },
+      opencode: { env },
+      test: { kind: 'none', reason: 'none' },
+      quota: { source: 'none', note: 'none' },
+    });
+    return parsed.success ? [] : parsed.error.issues.map(issue => issue.message);
+  };
+  const KEY_SENTENCE = (name: string) =>
+    `${name} in "opencode:" is written as exactly one secret reference, like \${secret:ZAI_API_KEY}, never a value`;
+
+  test('a literal, mixed or doubled key is refused; only one whole secret reference is a key', () => {
+    expect(fileMessages({ ZHIPU_API_KEY: 'none' })).toEqual([KEY_SENTENCE('ZHIPU_API_KEY')]);
+    expect(fileMessages({ ZHIPU_API_KEY: `Bearer ${KEY}` })).toHaveLength(1);
+    expect(fileMessages({ ZHIPU_API_KEY: `${KEY}${KEY}` })).toHaveLength(1);
+    expect(fileMessages({ ZHIPU_API_KEY: KEY })).toEqual([]);
+    expect(presetMessages({ X_API_KEY: { value: 'none' } })).toEqual([KEY_SENTENCE('X_API_KEY')]);
+    expect(presetMessages({ X_API_KEY: { secretName: 'X_KEY' } })).toEqual([]);
+  });
+
+  test('a half takes provider key variables and no other name, not a process variable or a selector', () => {
+    for (const name of ['PATH', 'NODE_OPTIONS', 'LD_PRELOAD', 'AWS_REGION', 'HOME'])
+      expect(fileMessages({ ZHIPU_API_KEY: KEY, [name]: 'x' })).toEqual([
+        `${name} is not a variable the "opencode:" half takes; it sets provider key variables only (…_API_KEY, …_AUTH_TOKEN or …_BEARER_TOKEN)`,
+      ]);
+    expect(fileMessages({ OPENCODE_API_KEY: KEY })).toEqual([
+      'the "opencode:" half sets provider variables only; OPENCODE_API_KEY selects OpenCode’s own configuration and is set by Ferretry',
+    ]);
+    expect(fileMessages({ AWS_BEARER_TOKEN_BEDROCK: KEY, ANTHROPIC_AUTH_TOKEN: KEY })).toEqual([]);
+    expect(presetMessages({ NODE_OPTIONS: { value: '--require x' } })).not.toEqual([]);
+    expect(presetMessages({ X_API_KEY: { secretName: 'X_KEY' }, AWS_REGION: { value: 'us-east-1' } })).not.toEqual([]);
+  });
+
+  test('a person’s value for a preset’s opencode variable is judged by the same rule', () => {
+    expect(presetLoginRefusal(zai(), { env: { ...ZAI_ENV, ZHIPU_API_KEY: 'none' } })).toBe(
+      'ZHIPU_API_KEY is a secret: store it in the secret store and write ${secret:NAME} here, never the value',
+    );
+    expect(presetLoginRefusal(zai(), { env: { ...ZAI_ENV, ZHIPU_API_KEY: `Bearer ${KEY}` } })).toBe(
+      KEY_SENTENCE('ZHIPU_API_KEY'),
+    );
+    expect(presetLoginRefusal(zai(), { env: ZAI_ENV })).toBeUndefined();
+  });
+
+  test('the shared helpers on their own', () => {
+    expect(opencodeVariableIssue('ZHIPU_API_KEY', undefined)).toBeUndefined();
+    expect(opencodeVariableIssue('NODE_OPTIONS', undefined)).toContain('is not a variable the "opencode:" half takes');
+    expect(keyReferenceIssue('X_API_KEY', KEY, 'opencode')).toBeUndefined();
+    expect(isOpencodeProviderVariable('NEWCO_API_KEY')).toBe(true);
+    expect(isOpencodeProviderVariable('OPENCODE_API_KEY')).toBe(false);
+    expect(isOpencodeProviderVariable('API_KEY')).toBe(false);
   });
 });

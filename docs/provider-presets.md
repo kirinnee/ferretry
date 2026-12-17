@@ -100,16 +100,23 @@ copilot: # what GitHub Copilot is given
 - **The key is a reference, never a value.** `COPILOT_PROVIDER_API_KEY` is `${secret:NAME}`: the value goes into that one child's
   environment at launch and nowhere else — not the descriptor, not the argv, not a route, not a log ([secrets.md](secrets.md): use,
   never read). The launch also asks Copilot to redact it from the shell tools and MCP servers it starts (`--secret-env-vars`).
-- **Only Copilot's own variables.** The half sets `COPILOT_…` names only, must set `COPILOT_PROVIDER_BASE_URL`, and a
-  `COPILOT_PROVIDER_TYPE` must be one of the three. A `codexProvider` in it is refused. Otherwise the file is refused, naming it, and
-  its last good version stays in effect.
+- **Four variables, judged by one rule.** The half sets `COPILOT_PROVIDER_TYPE`, `COPILOT_PROVIDER_BASE_URL`,
+  `COPILOT_PROVIDER_API_KEY` and `COPILOT_MODEL` and **no other name** (not another `COPILOT_…` one: a bearer token, headers or a
+  `providers.json` path would outrank the key). `COPILOT_PROVIDER_API_KEY` is exactly one `${secret:NAME}` and nothing around it (a
+  literal such as `none` is refused); the other three are **plain** values, so a secret reference in `COPILOT_MODEL` is refused.
+  The type is one of the three, the model a plain id (a provider/model id such as `acme/model-1` is fine) and the address HTTPS, or
+  HTTP to this machine (`localhost`, `127.0.0.1`, `[::1]`), with no password in it. The half must set the address, and a
+  `codexProvider` in it is refused. The rule lives once, in `contract/copilot-provider.ts` of Logins, and is read by the login file,
+  by a preset file and by a login made from a preset (what the person typed). A file that breaks it is refused, naming it, and its
+  last good version stays in effect.
 - **Copilot is handed that half alone.** Nothing of the `claude:` or `codex:` half reaches it, and Claude Code and Codex never see a
   `COPILOT_…` variable. A login without the half is refused for Copilot (the GitHub token login,
   is the other way in and is unchanged: it hands Copilot `COPILOT_GITHUB_TOKEN` and nothing else).
-- **Inherited provider settings never leak in.** A launch strips `COPILOT_PROVIDER_TYPE`, `COPILOT_PROVIDER_BASE_URL`,
-  `COPILOT_PROVIDER_API_KEY` and `COPILOT_MODEL` from what the daemon inherited — except the ones the login itself sets — and always
-  strips `COPILOT_PROVIDERS_CONFIG` (a `providers.json` outranks the variables), `COPILOT_PROVIDER_API_KEY_COMMAND`,
-  `COPILOT_PROVIDER_HEADERS` and the two `COPILOT_PROVIDER_MAX_*_TOKENS`.
+- **Provider settings from anywhere else never get in.** Every variable Copilot 1.0.121 reads to pick a provider is the login's
+  alone: Ferrets drops a value a launch part, a plugin's pane variable or a shell wrote for one (`Harness.loginOwnedEnv`), and the
+  launch `env -u`-strips all of them — `COPILOT_PROVIDER_*` (including `…BEARER_TOKEN`, `…HEADERS`, `…API_KEY_COMMAND`,
+  `…GHES_*`, `…WIRE_*`, `…MAX_*_TOKENS`), `COPILOT_PROVIDERS_CONFIG`, `COPILOT_ENABLE_ALT_PROVIDERS` and `COPILOT_MODEL` — except the
+  four the login itself set.
 - **Models.** The runtime lists the `copilot:` half of its preset's model catalog (z.ai's GLM models); a provider no preset knows
   offers the one model its login names in `COPILOT_MODEL`, and that model is the default when the list holds it.
 - **A preset's `copilot:` half** has the same shape as its other halves (`env` with plain `value`s and `secretName`s, optional
@@ -146,9 +153,18 @@ opencode: # what OpenCode is given
   launch and nowhere else — not the descriptor, not the argv, not OpenCode's `opencode.json` (which holds the model, the
   instructions, the skills and the MCP servers, and **never a key** — the provider needs no entry there because the variable enables
   it), not a log ([secrets.md](secrets.md): use, never read).
-- **Provider variables only.** The half sets the variables a provider reads its key from; an `OPENCODE_…` name is refused (those select
-  OpenCode's configuration, server, database and home, and Ferretry sets or clears them for every launch), a half that sets nothing is
-  refused, and so is a `codexProvider` in it. Otherwise the file is refused, naming it, and its last good version stays in effect.
+- **Provider key variables only, judged by the same rule as the Copilot half.** `contract/opencode-provider.ts` reuses
+  `copilot-provider.ts`'s key rule, so a login file, a preset file and a person's typed value get one verdict: the half sets provider
+  KEY variables (a name shaped `…_API_KEY`, `…_AUTH_TOKEN` or `…_BEARER_TOKEN[_…]`; models.dev's list is too long and too changeable
+  to be a list here) and each key is exactly one whole `${secret:NAME}`, never a literal or text around it. Any other name (`PATH`,
+  `NODE_OPTIONS`, a region) and an `OPENCODE_…` name (those select OpenCode's configuration, server, database and home, and Ferretry
+  sets or clears them for every launch) is refused, a half that sets nothing is refused, and so is a `codexProvider` in it. Otherwise
+  the file is refused, naming it, and its last good version stays in effect.
+- **The login's alone.** OpenCode reserves for the login the very names the half may set, and its own selectors
+  (`Harness.loginOwnedEnv`): Ferrets drops a value a launch part, a plugin's pane variable or a shell wrote for one, so none can add,
+  redirect or outrank the login's key — the child gets the login's value or none.
+- **Logins carries it.** The projection Runtimes and OpenCode read (`LoginsApi.environmentTemplates`) carries the `opencode:` half as
+  written (a reference, never a value); a raw secret in it withholds the whole login, naming only its variables.
 - **OpenCode is handed that half alone.** Nothing of the `claude:`, `codex:` or `copilot:` half reaches it, and none of them ever sees
   the `opencode:` variables. A login **without** the half keeps handing OpenCode the shared variables it always did.
 - **Inherited provider keys never leak in.** A launch strips every provider key variable the login does not give itself: a built-in
