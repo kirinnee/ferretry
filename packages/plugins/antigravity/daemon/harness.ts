@@ -221,18 +221,16 @@ export function antigravityHarness(
         reason: 'Antigravity messages are typed into its pane by Ferrets; it has no documented send path of its own',
       };
     },
-    // `session/cancel` over ACP, never a key; a pane keeps naming no stop. Never safe at an idle prompt, so an agy pane (should the
-    // setting be turned on after one started) is pressed only while it shows work.
-    get turnStop() {
-      return (config().acp ? { key: 'Escape', safeWhenIdle: false } : undefined) as {
-        key: 'Escape';
-        safeWhenIdle: false;
-      };
-    },
-    // The members below ask the ACP runner about THIS ferret: it answers only for a ferret it runs, so a pane ferret gets
-    // nothing from them whatever the setting says (a message is typed as always, there is no draft and no transcript).
-    // A message to an ACP ferret is a `session/prompt`, held in the runner's own queue while a turn runs.
-    inject: async (ferret, text) => (await acp()?.send(ferret, text)) ?? 'unavailable',
+    // Named for EVERY ferret, never from the live setting: Ferrets reads it as a property, with no ferret to ask, so a setting-shaped
+    // answer would give an ACP ferret no Stop once the setting is turned off. For an ACP ferret the runner turns the stop into
+    // `session/cancel` (never a key); for a pane ferret it is Escape, pressed only while the pane shows work (`safeWhenIdle: false`),
+    // where a pane agy had no Stop before (README: Known gaps).
+    turnStop: { key: 'Escape', safeWhenIdle: false },
+    // NO `inject`: Ferrets decides how a message is sent by whether the harness HAS one, so any `inject` would change every send to
+    // a default pane ferret (it would be answered busy and queued, and a Retry at an idle pane refused). An ACP ferret needs none:
+    // the ACP runner's own `deliver` and `queue` are `session/prompt`, held in its own queue while a turn runs.
+    // The members below ask the ACP runner about THIS ferret: it answers only for a ferret it runs, so a pane ferret gets nothing
+    // from them whatever the setting says (there is no draft and no transcript).
     // The reply agy is writing now, straight from the ACP runner's memory (reply streaming).
     async replyDraft(ferret) {
       return acp()?.draft(ferret);

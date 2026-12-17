@@ -419,7 +419,6 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     const { run } = await launched(f, 'start');
     expect(run.acp).toBeUndefined();
     expect(f.harness.runner).toBeUndefined();
-    expect(f.harness.turnStop).toBeUndefined();
     expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
     expect(await f.harness.transcript.find(f.spec.ferret, 'x')).toBeUndefined();
     // A follow of a ferret the ACP runner does not run yields nothing, and ends when its reader stops.
@@ -428,7 +427,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     for await (const _ of f.harness.transcript.follow(f.spec.ferret, abort.signal))
       throw new Error('nothing to follow');
     expect(await f.harness.usage.turns(f.spec.ferret)).toEqual([]);
-    expect(await f.harness.inject?.(f.spec.ferret, 'hi')).toBe('unavailable');
+    expect('inject' in f.harness).toBe(false);
     expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toBeUndefined();
     expect(f.acp.trusted).toEqual([]);
     await f.host.stop();
@@ -507,7 +506,6 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     }
     expect(seen).toHaveLength(2);
     expect(await f.harness.usage.turns(f.spec.ferret)).toMatchObject([{ inputTokens: 5, outputTokens: 2 }]);
-    expect(await f.harness.inject?.(f.spec.ferret, 'next')).toBe('handed');
     expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toEqual({
       id: 'f1:1',
       text: 'wri',
@@ -523,7 +521,6 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     expect(paneRun.command).toContain('chat');
     expect(paneRun.screenReader).toBeDefined();
     expect(await pane.harness.transcript.read(pane.spec.ferret)).toEqual([]);
-    expect(await pane.harness.inject?.(pane.spec.ferret, 'hi')).toBe('unavailable');
     expect(await pane.harness.replyDraft?.(pane.spec.ferret, new AbortController().signal)).toBeUndefined();
     // Turned OFF after an ACP ferret started: it stays an ACP ferret and its conversation still reads.
     const ferret = await fixture({ route: 'acp' });
@@ -534,14 +531,19 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
       'user',
       'assistant',
     ]);
-    expect(await ferret.harness.inject?.(ferret.spec.ferret, 'next')).toBe('handed');
     expect(ferret.harness.runner).toBeUndefined();
+    // Ferrets decides how a message is sent by whether the harness HAS an `inject`: none is offered, so a default pane ferret's
+    // sends are base's, and Stop is named for every ferret (never from the setting), so an ACP ferret keeps it with the setting off.
+    for (const f of [pane, ferret]) {
+      expect('inject' in f.harness).toBe(false);
+      expect(f.harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: false });
+    }
     await pane.host.stop();
     await ferret.host.stop();
   });
-  test('without the ACP runner a message is unavailable', async () => {
+  test('without the ACP runner a ferret has no draft', async () => {
     const f = await fixture({ acp: true, route: 'acp', noAcp: true });
-    expect(await f.harness.inject?.(f.spec.ferret, 'next')).toBe('unavailable');
+    expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toBeUndefined();
     await f.host.stop();
   });
 });

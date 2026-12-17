@@ -36,6 +36,8 @@ chat shows a real transcript and the reply can stream (`docs/reply-streaming.md`
   `settings/cli.json`; both are documented, neither was run against the pinned 3.8.1.
 - Permissions are ACP requests: `skip` takes the one-time allow, `auto` holds each one for a person. `--trust-all-tools` is not used (V3 refuses it on `acp`).
 - The login is unchanged: the Kiro API key in the child's environment.
+- **No lost-session fallback.** A relaunch asks `session/load` for the recorded session and nothing else: if Kiro has lost it, the start fails, where Antigravity falls back to a new conversation.
+- **Messages and Stop, per route.** No `inject` is offered (Ferrets picks how a message goes by whether the harness has one, and one would change every send to a default pane ferret); an ACP ferret's messages are the ACP runner's own `session/prompt`. `turnStop` is named for every ferret, because Ferrets reads it with no ferret to ask: an ACP ferret keeps Stop whatever the setting says, and a default pane ferret now gets Escape while its pane shows work, where base refused Stop. A per-ferret `turnStop` needs a Ferrets contract change and is not made here.
 
 ## Not done on purpose
 

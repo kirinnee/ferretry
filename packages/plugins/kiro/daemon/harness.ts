@@ -218,21 +218,19 @@ export function kiroHarness(
         reason: 'Kiro messages are sent through Conversation, which owns the send path',
       };
     },
-    // `session/cancel` over ACP, never a key; a pane keeps naming no stop. Never safe at an idle prompt, so a Kiro pane (should the
-    // setting be turned on after one started) is pressed only while it shows work.
-    get turnStop() {
-      return (config().acp ? { key: 'Escape', safeWhenIdle: false } : undefined) as {
-        key: 'Escape';
-        safeWhenIdle: false;
-      };
-    },
+    // Named for EVERY ferret, never from the live setting: Ferrets reads it as a property, with no ferret to ask, so a setting-shaped
+    // answer would give an ACP ferret no Stop once the setting is turned off. For an ACP ferret the runner turns the stop into
+    // `session/cancel` (never a key); for a pane ferret it is Escape, pressed only while the pane shows work (`safeWhenIdle: false`),
+    // where a pane Kiro had no Stop before (README: Known gaps).
+    turnStop: { key: 'Escape', safeWhenIdle: false },
+    // NO `inject`: Ferrets decides how a message is sent by whether the harness HAS one, so any `inject` would change every send to
+    // a default pane ferret. An ACP ferret needs none: the ACP runner's own `deliver` and `queue` are `session/prompt`.
     // The members below ask the ACP runner about THIS ferret: it answers only for a ferret it runs, so a pane ferret gets nothing
-    // from them whatever the setting says (a message is typed as always, there is no draft, and its conversation store is a SQLite
-    // database that has not been captured: empty answers, not guesses). Over ACP the transcript is Ferretry's own `acp-v1` record.
+    // from them whatever the setting says (there is no draft, and its conversation store is a SQLite database that has not been
+    // captured: empty answers, not guesses). Over ACP the transcript is Ferretry's own `acp-v1` record.
     async replyDraft(ferret) {
       return acp()?.draft(ferret);
     },
-    inject: async (ferret, text) => (await acp()?.send(ferret, text)) ?? 'unavailable',
     ...readers,
     conversations: { list: async () => [] },
   };

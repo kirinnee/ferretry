@@ -640,15 +640,13 @@ describe('Antigravity on one machine sign-in', () => {
       id: 'f1:1',
       text: 'wri',
     });
-    expect(await f.harness.inject?.(f.spec.ferret, 'next')).toBe('handed');
-    expect(f.acp.sent).toEqual([{ ferret: f.spec.ferret, text: 'next' }]);
+    expect(f.harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: false });
     await f.host.stop();
   });
   test('an ACP ferret is chosen once, at creation: the setting names the runner of a NEW ferret only, and a launch follows the record', async () => {
-    // Setting OFF (the default): new ferrets are panes, with no stop key named, and nothing the ACP runner has for a pane ferret.
+    // Setting OFF (the default): new ferrets are panes and nothing the ACP runner has is shown for a pane ferret.
     const off = await fixture({ acp: { runs: false } });
     expect(off.harness.runner).toBeUndefined();
-    expect(off.harness.turnStop).toBeUndefined();
     expect(off.harness.screenReader).toBeDefined();
     expect(await off.harness.transcript.read(off.spec.ferret)).toEqual([]);
     expect(await off.harness.transcript.find(off.spec.ferret, 'x')).toBeUndefined();
@@ -656,12 +654,10 @@ describe('Antigravity on one machine sign-in', () => {
     setTimeout(() => abort.abort(), 20);
     for await (const _ of off.harness.transcript.follow(off.spec.ferret, abort.signal)) throw new Error('nothing');
     expect(await off.harness.usage.turns(off.spec.ferret)).toEqual([]);
-    expect(await off.harness.inject?.(off.spec.ferret, 'hi')).toBe('unavailable');
     expect(await off.harness.replyDraft?.(off.spec.ferret, new AbortController().signal)).toBeUndefined();
     // Setting turned ON afterwards: a ferret that started as a pane relaunches as one (its record's runner is not the ACP one).
     const on = await fixture({ setting: true, acp: { runs: false } });
     expect(on.harness.runner).toBe('acp');
-    expect(on.harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: false });
     const pane = await launched(on, 'start');
     expect(pane.run.acp).toBeUndefined();
     expect(pane.run.command).not.toContain('acp');
@@ -672,13 +668,19 @@ describe('Antigravity on one machine sign-in', () => {
     const acpRun = await launched(kept, 'resume', 'c0ffee00-0000-4000-8000-000000000002');
     expect(acpRun.run.command.at(-1)).toBe('acp');
     expect((await kept.harness.transcript.read(kept.spec.ferret)).length).toBeGreaterThan(0);
-    expect(await kept.harness.inject?.(kept.spec.ferret, 'next')).toBe('handed');
+    // Ferrets decides how a message is sent by whether the harness HAS an `inject` (a pane ferret with one is answered busy and
+    // queued, and a Retry at an idle pane is refused): no setting adds one, so a default pane ferret's sends are base's.
+    // Stop is named for every ferret, never from the setting (Ferrets reads it as a property): an ACP ferret keeps its Stop with
+    // the setting off, and a pane ferret has it too.
+    for (const f of [off, on, kept]) {
+      expect('inject' in f.harness).toBe(false);
+      expect(f.harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: false });
+    }
     for (const f of [off, on, kept]) await f.host.stop();
   });
-  test('without the ACP runner a ferret has no transcript and a message is unavailable', async () => {
+  test('without the ACP runner a ferret has no transcript and no draft', async () => {
     const f = await fixture({ noAcp: true });
     expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
-    expect(await f.harness.inject?.(f.spec.ferret, 'next')).toBe('unavailable');
     expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toBeUndefined();
     await f.host.stop();
   });

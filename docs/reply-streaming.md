@@ -28,6 +28,8 @@ Both are **opt-in and chosen once per ferret**. `acp: true` (default `false`; tu
 CREATED afterwards run on the ACP runner; the choice is the ferret's own `runner` in its record, and every launch, resume, message,
 draft and transcript read follows that record, never the live setting. A ferret that started as a pane stays one, and a ferret that
 started on ACP stays on ACP, whatever the setting says later.
+The one exception is Stop, which Ferrets reads as a property of the harness with no ferret to ask: both harnesses name it for every
+ferret, so an ACP ferret keeps its Stop with the setting off, and a default pane ferret now gets Escape while its pane shows work.
 
 **Antigravity** (`agy acp`, F10086): with the route on, it has a chat transcript and, through the same ACP source as dsh, native
 streaming, ACP permission prompts and a resume after a relaunch; it loses the tmux terminal (the Console tab reads "Agent process").
