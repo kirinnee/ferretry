@@ -250,6 +250,11 @@ file is refused**, and every write edits only the changed keys so comments survi
 `fleet/config.yaml` is ignored, never read, converted or refused. The contract is
 [docs/config-files.md](docs/config-files.md).
 
+**Simple mode** (`simple: on` in `config/plugins.yaml`; `fy daemon simple on|off`; Settings › General) turns off every plugin,
+built-in ones too, and keeps only the core and a fixed chat set (`chatSet: true` in the manifest; closed by the
+`chat-set-closed` check): just a chat. Turning it off is a loosening, held for the owner. The exact lists, where the
+passkey UI lives and the declared gaps are [docs/simple-mode.md](docs/simple-mode.md).
+
 **Lessons** are rules learned from ferrets ([docs/lessons.md](docs/lessons.md)). The passive switch only
 decides whether a ferret is **instructed** to file them (`fy lesson suggest "<rule>" --scope global|repo`);
 the daemon attaches the evidence from the session credential, so it cannot be forged. **Accept never

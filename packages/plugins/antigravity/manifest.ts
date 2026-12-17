@@ -11,6 +11,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['harness'],
   /** The ACP runner: agy runs as `agy acp` on it, with no pane (docs/reply-streaming.md). */
   uses: { acp: AcpPort },

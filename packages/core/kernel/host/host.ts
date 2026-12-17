@@ -676,8 +676,10 @@ async function bootLocked(
 
   // 1. Check the enabled graph.
   phases.mark('check');
+  const chatSet = new Set(manifests.filter(manifest => manifest.chatSet === true).map(manifest => manifest.id));
+  const simpleKeeps = (id: string): boolean => pluginsYaml?.simple !== 'on' || chatSet.has(id);
   const yamlEnabled = (id: string): boolean =>
-    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id));
+    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id, chatSet.has(id)));
   const planWith = (on: (id: string) => boolean) => {
     const planned = HookEngine.plan(
       manifests.filter(manifest => on(manifest.id)),
@@ -758,7 +760,7 @@ async function bootLocked(
       // `work` not on, Board and Agenda stay off here too. A work plugin's OWN `off` line is recovered like any other.
       const workOn = pluginsYaml?.work === 'on';
       const fallback = (id: string): boolean =>
-        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)));
+        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)) && simpleKeeps(id));
       const kept = planWith(fallback);
       if (kept.stranded.length === 0) {
         const turnedOff = manifests.filter(

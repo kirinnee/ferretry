@@ -9,6 +9,7 @@
     "../validate/context-imports.ts",
     "../validate/contract-consumes.ts",
     "../validate/contract-graph.ts",
+    "../validate/chat-set-closed.ts",
     "../validate/core-closed.ts",
     "../validate/descriptor-parity.ts",
     "../validate/glossary.ts",

@@ -11,6 +11,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['harness'],
   /** The ACP runner (optional): used only when `harness-kiro.yaml` says `acp: true`. */
   uses: { logins: LoginsPort, acp: AcpPort },
