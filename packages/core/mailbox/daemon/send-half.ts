@@ -871,11 +871,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       })
       .finally(stopAccept);
   };
-  /**
-   * The sends that found their ferret already stopped when they were submitted: their revive is the sender's own act of the
-   * moment, not a delivery that waited and found the ferret stopped later. In memory and only while the send is awaited, so
-   * a restart in between reads as a wait (the cautious way: a stop the owner made since then holds).
-   */
+  /** Sends that found their ferret already stopped when submitted: their revive is the sender's own act, not a wait's (in memory; a restart reads as a wait, the cautious way). */
   const foundStopped = new Set<string>();
   /** Said when a send meant to revive a ferret handed the relaunch nothing to type: the id may go again. */
   const NOT_CARRIED =
@@ -899,8 +895,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       .resume(ferret, text, {
         // The origin of the send itself: the credential's, carried from the route or the port, so a revive keeps it.
         origin: request.origin,
-        // A delivery that WAITED in the queue is never a person's act of the moment: the ferret may have been stopped by its
-        // owner since. A send that found the ferret already stopped when it was submitted is that act.
+        // A delivery that WAITED in the queue is never a person's act of the moment (the owner may have stopped it since).
         ...(request.queued === true && !foundStopped.has(request.sendId) ? { queued: true as const } : {}),
         onCarried: typed => {
           told.typed = typed;

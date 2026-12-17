@@ -1238,13 +1238,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
           const launched = this.serial.run(id, async () => {
             try {
               // The cause is on disk before the ferret's record: a start with no cause is an unwanted one.
-              const unwritten = await this.ports.causes?.begin(
-                id,
-                'start',
-                startActorOf(request),
-                `started by ${request.by}`,
-              );
-              if (unwritten !== undefined) throw new Error(unwritten);
+              const no = await this.ports.causes?.begin(id, 'start', startActorOf(request), `started by ${request.by}`);
+              if (no !== undefined) throw new Error(no);
               await this.write(record, undefined, 'started');
               this.ports.started?.({
                 ferret: id,
@@ -1352,13 +1347,9 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     await this.ports.ready?.();
     const record = this.registry.get(ferret);
     if (record === undefined) return;
-    // The cause is on disk BEFORE anything is stopped. A stop always happens: with no cause kept the journal says so. Only
-    // the owner's stop changes anything for an already stopped ferret, so nobody else's is written for one (it would only
-    // grow the file).
-    if (
-      (record.state !== 'stopped' || by.kind === 'owner') &&
-      (await this.ports.causes?.stopped(ferret, by, reason?.trim() || DEFAULT_STOP_REASON)) === false
-    )
+    // The cause is on disk BEFORE anything is stopped; a stop always happens (no cause kept: the journal says so).
+    const said = reason?.trim() || DEFAULT_STOP_REASON;
+    if ((await this.ports.causes?.stopped(ferret, by, said, record.state === 'stopped')) === false)
       await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
     this.ports.stopping?.(ferret);

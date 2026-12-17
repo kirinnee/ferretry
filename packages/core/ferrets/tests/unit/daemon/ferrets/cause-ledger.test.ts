@@ -212,7 +212,7 @@ describe('beginning and stopping through the ledger', () => {
     expect(await ledger.begin(ferretId('fern'), 'revive', { kind: 'owner' }, 'go')).toBe(
       'its cause could not be written, so it was not revived',
     );
-    expect(await ledger.stopped(ferretId('fern'), { kind: 'owner' }, 'enough')).toBe(false);
+    expect(await ledger.stopped(ferretId('fern'), { kind: 'owner' }, 'enough', false)).toBe(false);
   });
 
   test('should answer nothing wrong and keep the line when it is written', async () => {
@@ -221,8 +221,21 @@ describe('beginning and stopping through the ledger', () => {
 
     // Act / Assert
     expect(await f.ledger.begin(ferretId('fern'), 'start', { kind: 'owner' }, 'go')).toBeUndefined();
-    expect(await f.ledger.stopped(ferretId('fern'), { kind: 'owner' }, 'enough')).toBe(true);
+    expect(await f.ledger.stopped(ferretId('fern'), { kind: 'owner' }, 'enough', false)).toBe(true);
     expect(f.lines.map(line => line.act)).toEqual(['start', 'stop']);
+  });
+
+  test("should write nothing for a non-owner stop of an already stopped ferret, and the owner's own still", async () => {
+    // Arrange
+    const f = ledger();
+
+    // Act
+    const lead = await f.ledger.stopped(ferretId('fern'), { kind: 'ferret', id: ferretId('lead') }, 'again', true);
+    const owner = await f.ledger.stopped(ferretId('fern'), { kind: 'owner' }, 'mine', true);
+
+    // Assert
+    expect([lead, owner]).toEqual([true, true]);
+    expect(f.lines.map(line => line.actor.kind)).toEqual(['owner']);
   });
 
   test.each([

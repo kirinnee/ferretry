@@ -53,8 +53,12 @@ export interface CauseLedger {
    * unwanted start) or `undefined` when it is on disk.
    */
   begin(ferret: FerretId, act: 'start' | 'revive', actor: CauseActor, reason: string): Promise<string | undefined>;
-  /** Writes the cause of a stop. A stop always happens: `false` says the cause could not be kept, never a refusal. */
-  stopped(ferret: FerretId, actor: CauseActor, reason: string): Promise<boolean>;
+  /**
+   * Writes the cause of a stop. A stop always happens: `false` says the cause could not be kept, never a refusal. Nothing is
+   * written for a ferret that is `alreadyStopped` unless the owner stops it (only the owner's stop changes anything there,
+   * and anyone else's would only grow the file).
+   */
+  stopped(ferret: FerretId, actor: CauseActor, reason: string, alreadyStopped: boolean): Promise<boolean>;
   /** The latest {@link RECENT_CAUSES} lines of a ferret's causes, oldest first. Rejects when they cannot be read. */
   recent(ferret: FerretId): Promise<readonly CauseRecord[]>;
   /**
@@ -101,7 +105,8 @@ export function createCauseLedger(deps: CauseLedgerDeps): CauseLedger {
         return `its cause could not be written, so it was not ${act === 'start' ? 'started' : 'revived'}`;
       }
     },
-    stopped: async (ferret, actor, reason) => {
+    stopped: async (ferret, actor, reason, alreadyStopped) => {
+      if (alreadyStopped && actor.kind !== 'owner') return true;
       try {
         await ledger.write(ferret, 'stop', actor, reason);
         return true;
