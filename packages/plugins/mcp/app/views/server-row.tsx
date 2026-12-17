@@ -182,8 +182,9 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
           ferretId,
           server.id,
           held.preview.digest,
-          // Already covered: no choice was shown, so none is sent and the server joins the trust that covers it.
-          held.preview.trust.covered === undefined ? pick : undefined,
+          // Covered by a repository or branch trust: no choice was shown, so none is sent and the server joins it. An
+          // organization's cover is the one a person may narrow to this repository, so the choice is sent.
+          held.preview.trust.covered === undefined || held.preview.trust.covered === 'org' ? pick : undefined,
         );
         settle(server.id, done.orgHeld === true ? { kind: 'org-held', org: held.preview.trust.org ?? '' } : undefined);
         // The row re-checks: it shows where the server stands now, never a guess made here.

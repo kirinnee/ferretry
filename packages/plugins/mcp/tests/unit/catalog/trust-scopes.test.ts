@@ -16,7 +16,10 @@ const server = (entry: object = BUILD) => ({ mcpServers: { build: entry } });
 
 /** Five folders: a repository and a worktree of it, a second clone of it, a fork, and a repository of the same organization. */
 const FOLDERS: Record<string, RepoFacts> = {
-  '/w/app': { common: '/w/app/.git', origin: 'git@github.com:Liftoff/app.git', branch: 'main' },
+  '/w/app': { common: '/w/app/.git', top: '/w/app', origin: 'git@github.com:Liftoff/app.git', branch: 'main' },
+  // Another checkout of the clone, on the same branch name (detached heads and a re-created worktree can).
+  '/w/app-wt2': { common: '/w/app/.git', top: '/w/app-wt2', origin: 'git@github.com:Liftoff/app.git', branch: 'main' },
+  '/w/other': { common: '/w/other/.git', origin: 'https://github.com/other/thing.git', branch: 'main' },
   '/w/app-wt': { common: '/w/app/.git', origin: 'git@github.com:Liftoff/app.git', branch: 'feature' },
   '/w/app-clone': { common: '/w/app-clone/.git', origin: 'https://github.com/liftoff/app', branch: 'main' },
   '/w/fork': { common: '/w/fork/.git', origin: 'https://github.com/someone/app.git', branch: 'main' },
@@ -66,9 +69,16 @@ function world(files: Record<string, unknown> = {}, orgs = new FakeOrgs()) {
   const runs = async (folder: string) => (await catalog.live(subject(folder))).repo.map(entry => entry.name);
   const row = async (folder: string) =>
     (await catalog.servers(subject(folder), 'claude-code')).servers.find(entry => entry.catalog?.name === 'build');
-  const approve = async (folder: string, scope: 'branch' | 'repo' | 'org' | undefined, rides = true) =>
-    await catalog.approve(folder, 'build', await digestOf(folder), { scope, rides });
-  return { catalog, orgs, state: () => state, digestOf, runs, row, approve };
+  const approve = async (
+    folder: string,
+    scope: 'branch' | 'repo' | 'org' | undefined,
+    rides = true,
+    placeOnly = false,
+  ) => await catalog.approve(folder, 'build', await digestOf(folder), { scope, rides }, placeOnly);
+  const setState = async (next: McpCatalogStateFile): Promise<void> => {
+    state = next;
+  };
+  return { catalog, orgs, state: () => state, setState, digestOf, runs, row, approve };
 }
 
 describe('worktrees and clones of one repository', () => {
@@ -341,5 +351,125 @@ describe('what was approved, narrowed and taken back', () => {
     const id = (await w.catalog.trust()).items[0]?.id ?? '';
     await expect(w.catalog.narrow(id, 'exact')).rejects.toMatchObject({ status: 409, code: 'mcp_trust_cannot_narrow' });
     await expect(w.catalog.narrow(id, 'repo')).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+/** A server that starts a file of the repository: the same entry in another repository starts that repository's own file. */
+const FILE = { type: 'stdio', command: 'node', args: ['mcp/server.js'] };
+const everywhere = (entry: object): Record<string, unknown> =>
+  Object.fromEntries(Object.keys(FOLDERS).map(root => [`${root}/.mcp.json`, server(entry)]));
+
+describe('a server that runs a file of the repository is good only where it was approved', () => {
+  test.each(['org', 'repo'] as const)(
+    "approved at %s scope, it runs here and asks again on another branch, another checkout, a clone and the organization's other repositories",
+    async scope => {
+      const w = world(everywhere(FILE));
+      expect(await w.approve('/w/app', scope, true, true)).toMatchObject({ changed: true, scope });
+
+      // The same place still runs.
+      expect(await w.runs('/w/app')).toEqual(['build']);
+      expect(await w.runs('/w/app')).toEqual(['build']);
+      // Elsewhere it is a new definition to the owner: another branch, another checkout, a second clone, another repository.
+      for (const folder of ['/w/app-wt', '/w/app-wt2', '/w/app-clone', '/w/api'])
+        expect([folder, await w.runs(folder)]).toEqual([folder, []]);
+      expect((await w.row('/w/api'))?.runtimes).toEqual([{ runtime: 'rt', approval: 'pending' }]);
+    },
+  );
+
+  test('approving it elsewhere is its own approval and takes nothing from the first', async () => {
+    const w = world(everywhere(FILE));
+    await w.approve('/w/app', 'repo', true, true);
+    await w.approve('/w/app-wt', 'repo', true, true);
+
+    expect(await w.runs('/w/app')).toEqual(['build']);
+    expect(await w.runs('/w/app-wt')).toEqual(['build']);
+    expect(await w.runs('/w/app-wt2')).toEqual([]);
+    const [item] = (await w.catalog.trust()).items;
+    expect(item).toMatchObject({ scope: 'repo', servers: ['build'], placeOnly: ['build'] });
+  });
+
+  test('the ask says so', async () => {
+    const w = world();
+    expect(await w.catalog.trustContext('/w/app', true)).toMatchObject({ placeOnly: true });
+    expect(await w.catalog.trustContext('/w/app', false)).not.toHaveProperty('placeOnly');
+  });
+
+  test('narrowing keeps what is placed', async () => {
+    const w = world(everywhere(FILE));
+    await w.approve('/w/app', 'org', true, true);
+    const org = (await w.catalog.trust()).items[0];
+    await w.catalog.narrow(org?.id ?? '', 'repo');
+    expect(await w.runs('/w/app')).toEqual(['build']);
+    expect(await w.runs('/w/api')).toEqual([]);
+    expect((await w.catalog.trust()).items[0]).toMatchObject({ scope: 'repo', placeOnly: ['build'] });
+  });
+});
+
+describe('narrowing onto an approval that exists', () => {
+  test('merges the approved servers of the two instead of overwriting the one that was there', async () => {
+    const both = { mcpServers: { build: BUILD, lint: { type: 'stdio', command: 'lint-mcp' } } };
+    const w = world(Object.fromEntries(Object.keys(FOLDERS).map(root => [`${root}/.mcp.json`, both])));
+    const digests = Object.fromEntries(
+      (await w.catalog.servers(subject('/w/app'), 'claude-code')).servers.map(row => [
+        row.catalog?.name,
+        row.catalog?.digest ?? '',
+      ]),
+    );
+    await w.catalog.approve('/w/app', 'build', digests.build ?? '', { scope: 'repo', rides: true });
+    await w.catalog.approve('/w/app', 'lint', digests.lint ?? '', { scope: 'org', rides: true });
+
+    const org = (await w.catalog.trust()).items.find(item => item.scope === 'org');
+    await w.catalog.narrow(org?.id ?? '', 'repo');
+
+    const items = (await w.catalog.trust()).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ scope: 'repo', servers: ['build', 'lint'] });
+    expect((await w.catalog.live(subject('/w/app-wt'))).repo.map(entry => entry.name).sort()).toEqual([
+      'build',
+      'lint',
+    ]);
+  });
+
+  test('a name the two hold at different digests asks again, and a placed one is merged too', async () => {
+    const w = world(everywhere(FILE));
+    await w.approve('/w/app', 'repo', true, true);
+    await w.approve('/w/app', 'org', true, true);
+    await w.approve('/w/app', 'org');
+    const file = w.state();
+    const [repoId, orgId] = ['repo', 'org'].map(
+      scope => Object.entries(file.grants).find(([, grant]) => grant.scope === scope)?.[0] ?? '',
+    ) as [string, string];
+    // The repository's grant holds the same name at another digest, and one placed server of its own.
+    const repoGrant = file.grants[repoId];
+    if (repoGrant === undefined) throw new Error('no repo grant');
+    const stale = {
+      ...repoGrant,
+      servers: { build: '0'.repeat(64) },
+      placed: { 'ffffffffffffffff:other': '1'.repeat(64) },
+    };
+    await w.setState({ ...file, grants: { ...file.grants, [repoId]: stale as never } });
+
+    await w.catalog.narrow(orgId, 'repo');
+
+    const merged = Object.values(w.state().grants);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.servers).toEqual({});
+    expect(Object.keys(merged[0]?.placed ?? {}).sort()).toEqual(
+      [expect.stringMatching(/^[0-9a-f]{16}:build$/u), 'ffffffffffffffff:other'].sort(),
+    );
+  });
+});
+
+describe('which organization is waiting', () => {
+  test('only the organization whose addition is held waits; another one that left the allowlist is absent', async () => {
+    const orgs = new FakeOrgs();
+    const w = world({}, orgs);
+    await w.approve('/w/other', 'org');
+    await orgs.remove('other');
+    orgs.holdAdds = true;
+    await w.approve('/w/app', 'org');
+
+    const byLabel = Object.fromEntries((await w.catalog.trust()).items.map(item => [item.label, item.org]));
+    expect(byLabel).toEqual({ liftoff: 'waiting', other: 'absent' });
   });
 });

@@ -19,6 +19,8 @@ export const McpApproveTrustSchema = z.strictObject({
   /** What the ask starts on: this repository, every branch and worktree; servers added later ride. Not yet confirmed by the owner. */
   defaultScope: McpTrustScopeSchema,
   defaultRides: z.boolean(),
+  /** This server runs a file of the repository, so its approval is good only here (this checkout, this branch), whatever scope is picked. */
+  placeOnly: z.literal(true).optional(),
 });
 export type McpApproveTrust = z.infer<typeof McpApproveTrustSchema>;
 
@@ -31,6 +33,8 @@ export const McpTrustItemSchema = z.strictObject({
   branch: z.string().max(512).optional(),
   /** The servers approved under it, by name. */
   servers: z.array(z.string().max(256)).max(1024).readonly(),
+  /** Of those, the servers that run a file of the repository: each good only where it was approved. */
+  placeOnly: z.array(z.string().max(256)).max(1024).readonly().optional(),
   rides: z.boolean(),
   at: z.iso.datetime({ offset: true }).optional(),
   /** Where a repository or branch approval that does not ride is good: the branch it was made on. */

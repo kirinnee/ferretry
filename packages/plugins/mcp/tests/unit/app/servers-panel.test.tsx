@@ -185,24 +185,71 @@ describe('DOM tests — approving a project server', () => {
     });
   });
 
-  it('a repository something already covers shows where it stands and sends no scope', async () => {
+  it('a repository a repository-wide trust covers shows where it stands and sends no scope', async () => {
     const calls: Call[] = [];
     const { root } = await panel(
       {
-        [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'org' } },
-        [APPROVE]: { name: 'lint', approval: 'approved', awaitingTrust: false, changed: true, scope: 'org' },
+        [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'repo' } },
+        [APPROVE]: { name: 'lint', approval: 'approved', awaitingTrust: false, changed: true, scope: 'repo' },
       },
       calls,
     );
     await click(root, '[data-mcp-approve="lint"]');
 
     expect(text(root, '[data-mcp-trust-covered]')).toBe(
-      'You already trust github.com/liftoff/app for its whole organization. This server joins that trust.',
+      'You already trust github.com/liftoff/app for every branch and worktree of it. This server joins that trust.',
     );
     expect(root.querySelector('[data-mcp-trust]')).toBeNull();
     await click(root, '[data-mcp-approve-go]');
 
     expect(calls.find(call => call.route === APPROVE)?.body).toEqual({ id: 'id-lint-project', digest: DIGEST });
+  });
+
+  it('a repository its organization covers also offers "this repository only", and sends the one picked', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'org' } },
+        [APPROVE]: { name: 'lint', approval: 'approved', awaitingTrust: false, changed: true, scope: 'repo' },
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    // The branch scope is narrower than anything asked here; the organization's own trust is the default.
+    expect(rows(root, 'data-mcp-trust-scope')).toEqual(['repo', 'org']);
+    expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-scope="org"]')?.checked).toBe(true);
+    expect(text(root, '[data-mcp-trust]')).toContain('already under your trusted organization');
+    expect(text(root, '[data-mcp-trust]')).toContain('This repository only');
+    expect(text(root, '[data-mcp-trust]')).toContain('Other repositories of liftoff still ask.');
+
+    await click(root, '[data-mcp-trust-scope="repo"]');
+    await click(root, '[data-mcp-approve-go]');
+
+    expect(calls.find(call => call.route === APPROVE)?.body).toEqual({
+      id: 'id-lint-project',
+      digest: DIGEST,
+      scope: 'repo',
+      rides: true,
+    });
+  });
+
+  it('says why a server that runs a repository file is good only here, covered or not', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'repo', placeOnly: true } },
+        [APPROVE]: { name: 'lint', approval: 'approved', awaitingTrust: false, changed: true, scope: 'repo' },
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+    expect(text(root, '[data-mcp-trust-place-only]')).toContain('This server runs a file from this repository');
+
+    const open = await panel({ [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, placeOnly: true } } }, []);
+    await click(open.root, '[data-mcp-approve="lint"]');
+    expect(text(open.root, '[data-mcp-trust-place-only]')).toContain('asks again on another branch');
+    expect(rows(open.root, 'data-mcp-trust-scope')).toEqual(['branch', 'repo', 'org']);
   });
 
   it('an organization the owner still has to confirm says nothing runs yet, until it is dismissed', async () => {

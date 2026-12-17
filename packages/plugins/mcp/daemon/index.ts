@@ -210,6 +210,15 @@ export default implementDaemon(manifest, {
     // ── every launch: renew the sign-ins it uses, then name them (today's launch environment, `modules/mcp.ts`) ──
     const accounts = async (): Promise<readonly McpInventoryAccount[]> =>
       accountsOf((await runtimes.current()?.homes()) ?? []);
+    // A folder's real path (links resolved), through a root handle. Neither a folder that cannot be resolved nor one whose real
+    // path cannot be found is answered with the folder as named: the catalog refuses a Codex launch on a throw, and a worktree
+    // that cannot be resolved is none.
+    const realFolder = async (folder: string): Promise<string> => {
+      const handle = kernel.roots.root('imports', { subfolder: folder, within: folder });
+      const at = handle.resolve('');
+      if (!at.ok) throw new Error(`The folder ${folder} cannot be resolved.`);
+      return String(await handle.realPath(at.value));
+    };
     // ── the merged catalog: every repository of the ferret's project, merged with this machine's servers ──────────────
     const catalog = new McpCatalog({
       folders,
@@ -221,18 +230,11 @@ export default implementDaemon(manifest, {
       mcpFormat: harness => ferrets.harnessFacts(harness)?.mcp.format,
       store: new StateMcpCatalogStore(kernel.state),
       // Which repository a folder is (git's common directory, origin and branch) and which organizations are trusted.
-      facts: gitRepoFacts(kernel.spawn),
+      facts: gitRepoFacts(kernel.spawn, realFolder),
       orgs: new ConfigTrustOrgs(kernel.config),
       now: () => new Date(kernel.clock.nowMs()).toISOString(),
       // Codex keys its project trust by the physical folder (a folder's name only: no repository file is read this way).
-      physical: async folder => {
-        const handle = kernel.roots.root('imports', { subfolder: folder, within: folder });
-        const at = handle.resolve('');
-        // Neither a folder that cannot be resolved nor one whose real path cannot be found is answered with the folder as
-        // named: the catalog refuses a Codex launch on a throw.
-        if (!at.ok) throw new Error(`The folder ${folder} cannot be resolved.`);
-        return String(await handle.realPath(at.value));
-      },
+      physical: realFolder,
       items,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       ferrets: {

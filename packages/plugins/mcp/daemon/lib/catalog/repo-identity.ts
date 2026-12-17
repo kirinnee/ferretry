@@ -50,9 +50,11 @@ export function githubOwner(origin: string | undefined): string | undefined {
   return parts?.length === 3 && parts[0] === 'github.com' ? parts[1] : undefined;
 }
 
-/** What git said about a folder: its common directory, the `origin` remote as written and the branch checked out (none: detached). */
+/** What git said about a folder: its common directory, the real top of its work tree, the `origin` remote as written and the branch checked out (none: detached). */
 export interface RepoFacts {
   readonly common: string;
+  /** The realpath of the work tree's top, proved to be a listed worktree of `common`; absent for a folder git does not know. */
+  readonly top?: string | undefined;
   readonly origin?: string | undefined;
   readonly branch?: string | undefined;
 }
@@ -62,6 +64,7 @@ export function repoIdentity(facts: RepoFacts): McpRepoIdentity {
   return {
     key: origin ?? `local:${facts.common}`,
     common: facts.common,
+    ...(facts.top === undefined ? {} : { top: facts.top }),
     ...(origin === undefined ? {} : { origin }),
     ...(facts.branch === undefined || facts.branch === '' ? {} : { branch: facts.branch }),
   };

@@ -2,7 +2,8 @@
  * Repository trust over fake data, in a real browser (REG-W1c): the REAL ferret MCP panel with a repository server waiting
  * for its first approval (the ask with its three scopes), and the REAL Settings › MCP › Trusted repositories list.
  *
- *   ?theme=<family>-<mode>&view=ask|settings
+ *   ?theme=<family>-<mode>&view=ask|ask-org|settings   (ask-org: the organization already covers the repository, and the
+ *   server runs a repository file)
  */
 import { createRoot } from 'react-dom/client';
 import { McpServersPanel } from '../../../../app/views/servers-panel.tsx';
@@ -32,7 +33,7 @@ const inventory = McpInventorySchema.parse({
   ],
 });
 
-const preview = {
+const basePreview = {
   name: 'lint',
   transport: 'stdio',
   command: 'npx',
@@ -53,6 +54,11 @@ const preview = {
   },
 };
 
+const preview =
+  view === 'ask-org'
+    ? { ...basePreview, trust: { ...basePreview.trust, covered: 'org', placeOnly: true } }
+    : basePreview;
+
 const trusted = {
   items: [
     {
@@ -68,7 +74,8 @@ const trusted = {
       id: '0000000000000002',
       scope: 'repo',
       label: 'github.com/example-org/app',
-      servers: ['lint'],
+      servers: ['lint', 'serve-local'],
+      placeOnly: ['serve-local'],
       rides: true,
       narrow: ['branch', 'exact'],
     },

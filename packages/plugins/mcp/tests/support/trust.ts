@@ -24,8 +24,8 @@ export class FakeOrgs implements McpTrustOrgs {
     return this.entries;
   }
 
-  held(): boolean {
-    return this.pending.length > 0;
+  held(org: string): boolean {
+    return this.pending.includes(org);
   }
 
   async add(org: string): Promise<'in-effect' | 'held'> {
@@ -56,8 +56,14 @@ export const trustDeps = (): Pick<McpCatalogDeps, 'facts' | 'orgs' | 'now'> => (
 
 /** A catalog whose `approve` goes into the repository scope, riding off, unless the test says otherwise. */
 export class RepoApprovingCatalog extends McpCatalog {
-  override async approve(root: string, name: string, digest: string, choice: McpTrustChoice = {}) {
-    return await super.approve(root, name, digest, { scope: choice.scope ?? 'repo', rides: choice.rides ?? false });
+  override async approve(root: string, name: string, digest: string, choice: McpTrustChoice = {}, placeOnly = false) {
+    return await super.approve(
+      root,
+      name,
+      digest,
+      { scope: choice.scope ?? 'repo', rides: choice.rides ?? false },
+      placeOnly,
+    );
   }
 }
 

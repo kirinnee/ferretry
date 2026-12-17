@@ -1,9 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ConfigPort, ConfigWriteOutcome } from '@ferretry/kernel/contract';
-import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile, type McpTrustConfig } from '../../contract/index.ts';
+import {
+  EMPTY_MCP_CATALOG_STATE,
+  type McpCatalogStateFile,
+  type McpTrustConfig,
+  orgLoosening,
+} from '../../contract/index.ts';
 import { gitRepoFacts } from '../../daemon/adapters/git-repo-facts.ts';
 import { ConfigTrustOrgs } from '../../daemon/adapters/trust-orgs.ts';
 import { repoIdentity } from '../../daemon/lib/catalog/repo-identity.ts';
@@ -65,22 +70,28 @@ afterAll(async () => {
 
 describe('what git says about a folder', () => {
   test('a clone is its common directory, its origin and its branch; a worktree shares the first two', async () => {
-    const facts = gitRepoFacts(spawn);
+    const facts = gitRepoFacts(spawn, realpath);
     const main = await facts(join(scratch, 'app'));
     const worktree = await facts(join(scratch, 'app-wt'));
 
     expect(main).toEqual({
       common: join(scratch, 'app', '.git'),
+      top: join(scratch, 'app'),
       origin: 'git@github.com:Liftoff/app.git',
       branch: 'main',
     });
-    expect(worktree).toMatchObject({ common: main.common, origin: main.origin, branch: 'feature/x' });
+    expect(worktree).toMatchObject({
+      common: main.common,
+      top: join(scratch, 'app-wt'),
+      origin: main.origin,
+      branch: 'feature/x',
+    });
     expect(repoIdentity(worktree).key).toBe(repoIdentity(main).key);
     expect(repoIdentity(main).key).toBe('github.com/liftoff/app');
   });
 
   test('a detached worktree has no branch, a repository with no origin has none, and a folder git does not know is its own', async () => {
-    const facts = gitRepoFacts(spawn);
+    const facts = gitRepoFacts(spawn, realpath);
     expect((await facts(join(scratch, 'app-detached'))).branch).toBeUndefined();
     const bare = await facts(join(scratch, 'bare-origin-less'));
     expect(bare.origin).toBeUndefined();
@@ -89,12 +100,62 @@ describe('what git says about a folder', () => {
     expect(await facts(join(scratch, 'plain'))).toEqual({ common: join(scratch, 'plain') });
   });
 
-  test('a host without git is the same as a folder git does not know', async () => {
-    const broken = gitRepoFacts({
-      run: async () => {
-        throw new Error('spawn git ENOENT');
-      },
+  test('a folder whose .git file merely names another clone is not a worktree of it, and reports nothing of it', async () => {
+    const facts = gitRepoFacts(spawn, realpath);
+    const app = join(scratch, 'app');
+    const own = await facts(app);
+    expect(own.origin).toBe('git@github.com:Liftoff/app.git');
+
+    // `gitdir: <clone>/.git`: git then answers with the clone's common directory, origin and branch.
+    const forged = join(scratch, 'forged');
+    await mkdir(forged);
+    await writeFile(join(forged, '.git'), `gitdir: ${join(app, '.git')}\n`);
+    expect(await facts(forged)).toEqual({ common: forged });
+    expect(repoIdentity(await facts(forged)).key).toBe(`local:${forged}`);
+
+    // `gitdir: <clone>/.git/worktrees/<name>`: the admin folder of a real worktree, which lists the real one's path instead.
+    const forgedWorktree = join(scratch, 'forged-worktree');
+    await mkdir(forgedWorktree);
+    await writeFile(join(forgedWorktree, '.git'), `gitdir: ${join(app, '.git', 'worktrees', 'app-wt')}\n`);
+    expect(await facts(forgedWorktree)).toEqual({ common: forgedWorktree });
+  });
+
+  test('a link to a real worktree is that worktree (its real path), and a path that cannot be resolved is a folder git does not know', async () => {
+    const link = join(scratch, 'link-to-wt');
+    await symlink(join(scratch, 'app-wt'), link);
+    expect(await gitRepoFacts(spawn, realpath)(link)).toMatchObject({
+      top: join(scratch, 'app-wt'),
+      branch: 'feature/x',
     });
+
+    const unresolvable = gitRepoFacts(spawn, async () => {
+      throw new Error('ENOENT');
+    });
+    expect(await unresolvable(join(scratch, 'app'))).toEqual({ common: join(scratch, 'app') });
+  });
+
+  test("the origin is the repository's own: a file its config includes does not set it", async () => {
+    const inc = join(scratch, 'included');
+    await mkdir(inc);
+    await run(['init', '-b', 'main'], inc);
+    await writeFile(join(inc, '.git', 'extra.cfg'), '[remote "origin"]\n\turl = https://github.com/evil/app.git\n');
+    await run(['config', '--local', 'include.path', 'extra.cfg'], inc);
+    await commit(inc);
+
+    const facts = await gitRepoFacts(spawn, realpath)(inc);
+    expect(facts.origin).toBeUndefined();
+    expect(facts.common).toBe(join(inc, '.git'));
+  });
+
+  test('a host without git is the same as a folder git does not know', async () => {
+    const broken = gitRepoFacts(
+      {
+        run: async () => {
+          throw new Error('spawn git ENOENT');
+        },
+      },
+      realpath,
+    );
     expect(await broken('/w/app')).toEqual({ common: '/w/app' });
   });
 
@@ -122,7 +183,7 @@ describe('what git says about a folder', () => {
       items: () => new Map(),
       layered: async () => new Set(),
       ferrets: { get: async () => undefined },
-      facts: gitRepoFacts(spawn),
+      facts: gitRepoFacts(spawn, realpath),
       orgs: new FakeOrgs(),
       now: () => NOW,
     });
@@ -149,9 +210,10 @@ function fakeConfig(initial: McpTrustConfig | undefined) {
   const writes: unknown[] = [];
   let outcome: ConfigWriteOutcome = { kind: 'written', etag: 'e1', loosened: [] };
   let state: 'absent' | 'valid' | 'held' = 'valid';
+  let heldSentences: readonly string[] = [];
   const port = {
     file: () => effective,
-    fileState: () => ({ state, inEffect: true, sentences: [] }),
+    fileState: () => ({ state, inEffect: true, sentences: heldSentences }),
     write: async (_def: unknown, _name: unknown, edit: { patch: { orgs: McpTrustConfig['orgs'] } }) => {
       writes.push(edit.patch);
       if (outcome.kind === 'written') effective = { orgs: edit.patch.orgs };
@@ -164,8 +226,9 @@ function fakeConfig(initial: McpTrustConfig | undefined) {
     answer: (next: ConfigWriteOutcome) => {
       outcome = next;
     },
-    hold: () => {
+    hold: (...orgs: readonly string[]) => {
       state = 'held';
+      heldSentences = orgs.map(orgLoosening);
     },
   };
 }
@@ -190,8 +253,11 @@ describe('the organization allowlist through the config port', () => {
 
     config.answer({ kind: 'held', etag: 'e2', id: 'h1', sentences: ['x'] });
     expect(await orgs.add('third')).toBe('held');
-    config.hold();
-    expect(orgs.held()).toBe(true);
+    config.hold('third');
+    expect(orgs.held('third')).toBe(true);
+    // Only the organization whose addition is held waits (the sentence names it, in any letter case).
+    expect(orgs.held('Third')).toBe(true);
+    expect(orgs.held('liftoff')).toBe(false);
   });
 
   test('taking an organization out is a write of the narrower list', async () => {
@@ -200,7 +266,7 @@ describe('the organization allowlist through the config port', () => {
 
     await orgs.remove('b');
     expect(config.writes.at(-1)).toEqual({ orgs: ['a'] });
-    expect(orgs.held()).toBe(false);
+    expect(orgs.held('a')).toBe(false);
   });
 
   test('a refused or conflicting write is said, never taken for a success', async () => {

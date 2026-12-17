@@ -124,6 +124,26 @@ describe('McpProjectApproval', () => {
       should(JSON.stringify(preview)).not.containEql('team=1');
     });
 
+    it('should say a server that runs a file of the repository is good only where it is approved, and keep its approval as such', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, { mcpServers: { local: { command: 'node', args: ['mcp/server.js'] } } });
+      const h = harness(files);
+      const id = await idOf(h, 'local');
+
+      // Act
+      const preview = await h.approval.preview('s1', id);
+      const answer = await h.approval.approve('s1', id, preview.digest);
+
+      // Assert — the ask names it; the approval is kept as a placed one, never as a digest that rides.
+      should(preview.trust.placeOnly).equal(true);
+      should(answer).containEql({ name: 'local', approval: 'approved', changed: true });
+      should(h.trusted()).deepEqual({});
+      should((await h.service.ferret('s1')).servers.find(server => server.name === 'local')?.runtimes).deepEqual([
+        { runtime: 'claude-work', approval: 'approved' },
+      ]);
+    });
+
     it('should read an entry with both a command and a url as the program Claude Code runs, and refuse to approve it', async () => {
       // Arrange — Claude reads stdio FIRST, `type` optional: this is /bin/echo, whatever the url says.
       const files = documents();

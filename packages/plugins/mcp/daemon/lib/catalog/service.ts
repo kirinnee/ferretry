@@ -29,6 +29,7 @@ import {
 } from '../inventory/service.ts';
 import { type CatalogEntry, mergeCatalog } from './merge.ts';
 import { type CatalogProject, catalogRepos, codexChain } from './repos.ts';
+import { runsRepoFile } from './repo-files.ts';
 import { githubOwner, type RepoFacts, repoIdentity } from './repo-identity.ts';
 import {
   type Cover,
@@ -212,7 +213,12 @@ export class McpCatalog {
     const serverRoots = [...new Set(reads.flatMap(read => read.servers.map(server => server.repo.root)))];
     const orgs = serverRoots.length === 0 ? [] : this.deps.orgs.effective();
     const covers = new Map<string, readonly Cover[]>();
-    for (const root of serverRoots) covers.set(root, coversOf(state.grants, await this.#identity(root), orgs));
+    const identities = new Map<string, McpRepoIdentity>();
+    for (const root of serverRoots) {
+      const identity = await this.#identity(root);
+      identities.set(root, identity);
+      covers.set(root, coversOf(state.grants, identity, orgs));
+    }
     const candidates = machineCandidates(this.deps.items(), layered, subject);
     const ferretOff = state.ferrets[subject.id] ?? {};
     const projectOff = state.projects[folder.project] ?? {};
@@ -221,7 +227,14 @@ export class McpCatalog {
       ...candidates,
       ...(this.deps.mcpFormat(subject.harness) === 'toml' ? { codex: loadedCodexNames(codexNames) } : {}),
       repo: reads.flatMap(read => read.servers),
-      approved: server => serverCovered(covers.get(server.repo.root) ?? [], server.declaration.name, server.digest),
+      // A server that runs a file of the repository is held to the place it was approved in (docs/mcp-scopes.md).
+      approved: server =>
+        serverCovered(
+          covers.get(server.repo.root) ?? [],
+          server.declaration.name,
+          server.digest,
+          runsRepoFile(server.declaration, server.repo.root) ? identities.get(server.repo.root) : undefined,
+        ),
       off: key => (ferretOff[key] ?? projectOff[key]) === false,
     });
     return {
@@ -338,7 +351,7 @@ export class McpCatalog {
   }
 
   /** What the tap shows for a repository: which repository it is, what already covers it, and the scopes it may pick. */
-  async trustContext(root: string): Promise<McpApproveTrust> {
+  async trustContext(root: string, placeOnly = false): Promise<McpApproveTrust> {
     const identity = await this.#identity(root);
     const state = await this.deps.store.read();
     const covered = coversOf(state.grants, identity, this.deps.orgs.effective())[0];
@@ -351,6 +364,7 @@ export class McpCatalog {
       scopes: scopesFor(identity),
       defaultScope: 'repo',
       defaultRides: true,
+      ...(placeOnly ? { placeOnly: true as const } : {}),
     };
   }
 
@@ -364,6 +378,7 @@ export class McpCatalog {
     name: string,
     digest: string,
     choice: McpTrustChoice = {},
+    placeOnly = false,
   ): Promise<{ readonly changed: boolean; readonly scope: McpTrustScope; readonly orgHeld?: boolean }> {
     const identity = await this.#identity(root);
     const orgs = this.deps.orgs.effective();
@@ -382,6 +397,7 @@ export class McpCatalog {
           rides: choice.rides ?? (cover?.scope === scope ? cover.rides : true),
           name,
           digest,
+          placeOnly,
           at: this.deps.now(),
         });
         return {
@@ -404,7 +420,6 @@ export class McpCatalog {
   async trust(): Promise<McpTrustList> {
     const state = await this.deps.store.read();
     const orgs = this.deps.orgs.effective();
-    const held = this.deps.orgs.held();
     const items: McpTrustItem[] = [];
     for (const [id, grant] of Object.entries(state.grants)) {
       const org: McpTrustItem['org'] =
@@ -412,7 +427,7 @@ export class McpCatalog {
           ? undefined
           : orgs.some(entry => entry.toLowerCase() === grant.org)
             ? 'active'
-            : held
+            : this.deps.orgs.held(grant.org)
               ? 'waiting'
               : 'absent';
       const rides = grant.scope === 'org' ? true : grant.rides;
@@ -422,7 +437,8 @@ export class McpCatalog {
         label: grant.scope === 'org' ? grant.org : (grant.via.origin ?? grant.via.common),
         ...(grant.scope === 'branch' ? { branch: grant.branch } : {}),
         ...(rides || grant.via.branch === undefined ? {} : { where: grant.via.branch }),
-        servers: Object.keys(grant.servers).sort(),
+        servers: [...new Set([...Object.keys(grant.servers), ...placedNames(grant)])].sort(),
+        ...(placedNames(grant).length === 0 ? {} : { placeOnly: [...new Set(placedNames(grant))].sort() }),
         rides,
         at: grant.at,
         ...(org === undefined ? {} : { org }),
@@ -472,7 +488,12 @@ export class McpCatalog {
       throw new McpInventoryRefusal(409, 'mcp_trust_cannot_narrow', 'That approval cannot be narrowed that way.');
     const via = grant.via;
     const rides = grant.scope === 'org' ? true : grant.rides;
-    const body = { via, servers: grant.servers, at: grant.at };
+    const body = {
+      via,
+      servers: grant.servers,
+      ...(grant.placed === undefined ? {} : { placed: grant.placed }),
+      at: grant.at,
+    };
     const narrower: McpGrant =
       to === 'repo'
         ? { scope: 'repo', repo: via.key, rides, ...body }
@@ -481,7 +502,8 @@ export class McpCatalog {
           : ({ ...grant, rides: false } as McpGrant);
     await this.#write(file => {
       const { [id]: _gone, ...rest } = file.grants;
-      return { file: { ...file, grants: { ...rest, [idOfGrant(narrower)]: narrower } }, result: undefined };
+      const into = idOfGrant(narrower);
+      return { file: { ...file, grants: { ...rest, [into]: mergeGrants(rest[into], narrower) } }, result: undefined };
     });
     if (grant.scope === 'org') await this.deps.orgs.remove(grant.org);
     return { changed: true };
@@ -543,4 +565,34 @@ function narrowing(grant: McpGrant): McpTrustItem['narrow'] {
     ...(grant.scope !== 'branch' && grant.via.branch !== undefined ? (['branch'] as const) : []),
     ...(grant.scope !== 'org' && grant.rides ? (['exact'] as const) : []),
   ];
+}
+
+/** The names of the servers a grant holds only for the place each was approved at. */
+const placedNames = (grant: McpGrant): readonly string[] =>
+  Object.keys(grant.placed ?? {}).map(key => key.slice(key.indexOf(':') + 1));
+
+/** The digests two maps agree on; a name they hold at different digests is left out, so it asks again. */
+const agreed = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): Record<string, string> => {
+  const merged: Record<string, string> = { ...a };
+  for (const [name, digest] of Object.entries(b)) {
+    if (merged[name] === undefined) merged[name] = digest;
+    else if (merged[name] !== digest) delete merged[name];
+  }
+  return merged;
+};
+
+/**
+ * A grant put where another may already be (narrowing lands on the id of an approval that exists): the two are merged, never
+ * one overwritten by the other. The earlier grant keeps where and when it was made.
+ */
+function mergeGrants(existing: McpGrant | undefined, incoming: McpGrant): McpGrant {
+  if (existing === undefined) return incoming;
+  const placed = agreed(existing.placed ?? {}, incoming.placed ?? {});
+  return {
+    ...incoming,
+    via: existing.via,
+    at: existing.at,
+    servers: agreed(existing.servers, incoming.servers),
+    ...(Object.keys(placed).length === 0 ? {} : { placed }),
+  } as McpGrant;
 }

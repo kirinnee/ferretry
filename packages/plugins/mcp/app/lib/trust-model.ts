@@ -27,8 +27,18 @@ export function trustScopeHelp(scope: McpTrustScope, trust: McpApproveTrust, roo
   return `Every repository of ${trust.org ?? 'the organization'} on GitHub, now and later. It joins your trusted organizations; you confirm that at the machine if it asks.`;
 }
 
+/** Why a server's approval is good only here: it starts a file of the repository, which differs in every other place. */
+export const TRUST_PLACE_ONLY =
+  'This server runs a file from this repository, so the approval is good only on this branch of this checkout. Whatever you pick below, it asks again on another branch, worktree or repository.';
+
+/** The scopes the ask offers: a repository an organization already covers can also be trusted by itself, never narrower than that here. */
+export const trustChoices = (trust: McpApproveTrust): readonly McpTrustScope[] =>
+  trust.covered === 'org' ? trust.scopes.filter(scope => scope !== 'branch') : trust.scopes;
+
 /** What the ask starts on: the default scope when it can be picked here, else the first that can. */
 export function trustPickFor(trust: McpApproveTrust): TrustPick {
+  // A repository an organization already covers starts on joining that trust, as before; "this repository only" is the other choice.
+  if (trust.covered === 'org') return { scope: 'org', rides: true };
   return {
     scope: trust.scopes.includes(trust.defaultScope) ? trust.defaultScope : (trust.scopes[0] as McpTrustScope),
     rides: trust.defaultRides,
@@ -41,6 +51,18 @@ export const TRUST_COVERED: Readonly<Record<McpTrustScope, string>> = {
   repo: 'every branch and worktree of it',
   org: 'its whole organization',
 };
+
+/** The same choices, for a repository the organization already covers. */
+export const TRUST_ORG_COVERED_TITLE: Readonly<Partial<Record<McpTrustScope, string>>> = {
+  org: 'Like the rest of the organization',
+  repo: 'This repository only',
+};
+
+export function trustOrgCoveredHelp(scope: McpTrustScope, trust: McpApproveTrust, root: string): string {
+  return scope === 'org'
+    ? `Every repository of ${trust.org ?? 'the organization'}, like the rest of your trust in it.`
+    : `Only ${repoName(trust, root)}, on every branch and worktree. Other repositories of ${trust.org ?? 'the organization'} still ask.`;
+}
 
 /** An approval's scope, in words, for Settings. */
 export function trustItemScope(item: McpTrustItem): string {

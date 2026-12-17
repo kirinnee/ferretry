@@ -20,13 +20,13 @@ export const McpTrustConfigSchema = z.strictObject({
 });
 export type McpTrustConfig = z.infer<typeof McpTrustConfigSchema>;
 
+/** The sentence the kernel holds an organization's addition under: what widened, by name (the held list is told apart by it). */
+export const orgLoosening = (org: string): string =>
+  `every repository of the GitHub organization ${org} may now run the MCP servers approved in one of them`;
+
 export const mcpTrustLoosens: Loosens<McpTrustConfig> = (before, after) => {
   const was = new Set((before?.orgs ?? []).map(org => org.toLowerCase()));
-  return (after?.orgs ?? [])
-    .filter(org => !was.has(org.toLowerCase()))
-    .map(
-      org => `every repository of the GitHub organization ${org} may now run the MCP servers approved in one of them`,
-    );
+  return (after?.orgs ?? []).filter(org => !was.has(org.toLowerCase())).map(orgLoosening);
 };
 
 /** The typed declaration (what the daemon reads and writes through); `MCP_TRUST_CONFIG` is the same widened for the manifest. */

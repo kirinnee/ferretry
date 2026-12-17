@@ -21,6 +21,8 @@ export interface Cover {
   readonly rides: boolean;
   /** The approved digest of each server, by name. */
   readonly servers: Readonly<Record<string, string>>;
+  /** The approved digest of each server that runs a repository file, by `<place>:<name>`: good only at that place. */
+  readonly placed: Readonly<Record<string, string>>;
 }
 
 const hash = (...parts: readonly string[]): string => sha256Hex(parts.join('\n')).slice(0, 16);
@@ -30,6 +32,10 @@ export const orgGrantId = (org: string): string => hash('org', org.toLowerCase()
 
 /** The place an approval was made: this clone, this branch. */
 const placeOf = (via: McpRepoIdentity): string => `${via.common}\n${via.branch ?? ''}`;
+
+/** What a place-only approval is filed under: this checkout of this clone, on this branch, then the server's name. */
+const placedKey = (via: McpRepoIdentity, name: string): string =>
+  `${hash(placeOf(via), via.top ?? via.common)}:${name}`;
 
 const atPlace = (via: McpRepoIdentity, here: McpRepoIdentity): boolean =>
   via.common === here.common && via.branch === here.branch;
@@ -64,20 +70,42 @@ export function coversOf(
   const owner = githubOwner(identity.origin)?.toLowerCase();
   if (owner !== undefined && orgs.some(org => org.toLowerCase() === owner)) {
     const id = orgGrantId(owner);
-    covers.push({ id, scope: 'org', rides: true, servers: grants[id]?.servers ?? {} });
+    covers.push({
+      id,
+      scope: 'org',
+      rides: true,
+      servers: grants[id]?.servers ?? {},
+      placed: grants[id]?.placed ?? {},
+    });
   }
   for (const [id, grant] of Object.entries(grants)) {
     if (grant.scope === 'org' || grant.repo !== identity.key) continue;
     if (grant.scope === 'branch' && grant.branch !== identity.branch) continue;
     if (!grant.rides && !atPlace(grant.via, identity)) continue;
-    covers.push({ id, scope: grant.scope, rides: grant.rides, servers: grant.servers });
+    covers.push({
+      id,
+      scope: grant.scope,
+      rides: grant.rides,
+      servers: grant.servers,
+      placed: grant.placed ?? {},
+    });
   }
   return covers.sort((a, b) => WIDTH[a.scope] - WIDTH[b.scope]);
 }
 
-/** Whether some cover holds exactly this definition of the server. */
-export const serverCovered = (covers: readonly Cover[], name: string, digest: string): boolean =>
-  covers.some(cover => cover.servers[name] === digest);
+/**
+ * Whether some cover holds exactly this definition of the server. A server that runs a repository file (`here` is the place it
+ * is asked about) is held only to an approval made at that place; it never rides.
+ */
+export const serverCovered = (
+  covers: readonly Cover[],
+  name: string,
+  digest: string,
+  here?: McpRepoIdentity,
+): boolean =>
+  here === undefined
+    ? covers.some(cover => cover.servers[name] === digest)
+    : covers.some(cover => cover.placed[placedKey(here, name)] === digest);
 
 /** What a person chose at the tap. */
 export interface Approval {
@@ -88,6 +116,8 @@ export interface Approval {
   readonly rides: boolean;
   readonly name: string;
   readonly digest: string;
+  /** The server runs a file of the repository: its approval is good only at the place it was made. */
+  readonly placeOnly?: boolean;
   readonly at: string;
 }
 
@@ -131,7 +161,13 @@ export function approveInto(
   const before = grants[id];
   const base = {
     via: before?.via ?? identity,
-    servers: { ...before?.servers, [approval.name]: approval.digest },
+    servers:
+      approval.placeOnly === true ? { ...before?.servers } : { ...before?.servers, [approval.name]: approval.digest },
+    ...(approval.placeOnly === true
+      ? { placed: { ...before?.placed, [placedKey(identity, approval.name)]: approval.digest } }
+      : before?.placed === undefined
+        ? {}
+        : { placed: before.placed }),
     at: before?.at ?? approval.at,
   };
   const grant: McpGrant =

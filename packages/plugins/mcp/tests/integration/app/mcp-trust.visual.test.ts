@@ -61,8 +61,8 @@ const VIEWPORTS = [
 describe('Repository trust (REG-W1c)', () => {
   for (const viewport of VIEWPORTS)
     for (const theme of ['studio-light', 'studio-dark'] as const)
-      for (const view of ['ask', 'settings'] as const)
-        it(`${view === 'ask' ? 'the ask names the three scopes' : 'the list shows each approval’s scope'} (${viewport.name}, ${theme})`, async () => {
+      for (const view of ['ask', 'ask-org', 'settings'] as const)
+        it(`${view === 'ask' ? 'the ask names the three scopes' : view === 'ask-org' ? 'an organization-covered repository offers this repository only, and a file-running server says it is good only here' : 'the list shows each approval’s scope'} (${viewport.name}, ${theme})`, async () => {
           const context = await browser.newContext({
             viewport: { width: viewport.width, height: viewport.height },
             deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -79,7 +79,18 @@ describe('Repository trust (REG-W1c)', () => {
             tab.on('console', message => void seen.push(message.text()));
             tab.on('pageerror', error => void seen.push(String(error)));
             await tab.goto(`${origin}/?theme=${theme}&view=${view}`);
-            if (view === 'ask') {
+            if (view === 'ask-org') {
+              await tab.locator('[data-mcp-approve="lint"]').click({ timeout: 8_000 });
+              await tab.locator('[data-mcp-trust]').waitFor({ state: 'visible', timeout: 8_000 });
+              expect(await tab.locator('[data-mcp-trust-scope]').count()).toBe(2);
+              expect(await tab.locator('[data-mcp-trust-scope="org"]').isChecked()).toBe(true);
+              expect(await tab.locator('[data-mcp-trust-place-only]').innerText()).toContain(
+                'runs a file from this repository',
+              );
+              expect((await tab.locator('[data-mcp-trust]').innerText()).toLowerCase()).toContain(
+                'this repository only',
+              );
+            } else if (view === 'ask') {
               await tab.locator('[data-mcp-approve="lint"]').click({ timeout: 8_000 });
               await tab.locator('[data-mcp-trust]').waitFor({ state: 'visible', timeout: 8_000 });
               expect(await tab.locator('[data-mcp-trust-scope]').count()).toBe(3);
@@ -95,6 +106,7 @@ describe('Repository trust (REG-W1c)', () => {
                 'only where you approved them',
               );
               expect(await tab.locator('[data-mcp-trust-state]').innerText()).toContain('Waiting for your confirm');
+              expect(await tab.locator('[data-mcp-trust-place-only]').innerText()).toContain('serve-local');
             }
             await tab.waitForTimeout(300);
             expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

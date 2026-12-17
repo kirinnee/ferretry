@@ -22,12 +22,14 @@ const ServerName = z.string().min(1).max(256);
 
 /**
  * Which repository a folder is: `key` is what two folders are compared by (the normalized origin, or `local:<common dir>`
- * for a folder with no origin), `common` is git's common directory (every worktree of one clone shares it), `origin` the
+ * for a folder with no origin), `common` is git's common directory (every worktree of one clone shares it), `top` the real path
+ * of the work tree (a listed worktree of `common`; absent for a folder git does not know), `origin` the
  * normalized origin as `host/owner/name` and `branch` the checked-out branch (none when detached).
  */
 export const McpRepoIdentitySchema = z.strictObject({
   key: z.string().min(1).max(4096),
   common: z.string().min(1).max(4096),
+  top: z.string().min(1).max(4096).optional(),
   origin: z.string().min(1).max(512).optional(),
   branch: z.string().min(1).max(512).optional(),
 });
@@ -37,6 +39,8 @@ const GrantBody = {
   /** The folder the person tapped in, so a grant can be narrowed to it later. */
   via: McpRepoIdentitySchema,
   servers: z.record(ServerName, Sha256),
+  /** Servers that run a file of the repository (docs/mcp-scopes.md › Trust scopes): good only at the place each was approved, keyed `<place>:<name>`. */
+  placed: z.record(z.string().min(1).max(1024), Sha256).optional(),
   at: z.iso.datetime({ offset: true }),
 };
 

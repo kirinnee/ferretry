@@ -84,6 +84,11 @@ export function McpTrustSection({ client, canChange }: { readonly client: McpCli
                   {item.servers.join(' · ')}
                 </span>
               )}
+              {item.placeOnly === undefined || item.placeOnly.length === 0 ? null : (
+                <span className="break-words text-meta text-muted" data-mcp-trust-place-only="">
+                  Runs a file from the repository, so good only where you approved it: {item.placeOnly.join(', ')}
+                </span>
+              )}
               {trustItemState(item) === undefined ? null : (
                 <span className="text-meta text-warn" data-mcp-trust-state="">
                   {trustItemState(item)}

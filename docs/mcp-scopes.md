@@ -163,18 +163,54 @@ what the organization scope is). Riding never lets an added or a changed server 
 **Which repository is this** (`daemon/lib/catalog/repo-identity.ts`, `daemon/adapters/git-repo-facts.ts`). Two folders are the
 SAME repository when their **key** is equal, and the key is the normalized `origin` remote: scheme, user, password, port, `www.`,
 `.git` and letter case are stripped, leaving `host/owner/name` (`git@github.com:Liftoff/App.git` and
-`https://token@github.com/liftoff/app` are both `github.com/liftoff/app`). So every worktree of a clone, and a second clone, are one
+`https://token@github.com/liftoff/app` are both `github.com/liftoff/app`). The port and `www.` are dropped for **every** host, not
+only GitHub: `git.example.org:8443/o/r` and `www.git.example.org/o/r` are `git.example.org/o/r` (right for GitHub; for a
+self-hosted forge two servers told apart only by a port would be one repository here, and an origin is a claim anyway — see the
+forged-origin gap). So every worktree of a clone, and a second clone, are one
 repository, and a fork — another origin — is not. The git **common directory** is read too (it is what every worktree of one
-clone shares, and the folder's name when there is no origin). A folder with no origin, or one that is not an address, is
+clone shares, and the folder's name when there is no origin), and so is the **real path of the work tree's top**
+(`git rev-parse --show-toplevel`, resolved), which is what tells one checkout of a clone from another. A folder with no origin, or one that is not an address, is
 identified by its common directory alone: it matches nothing else and can **never** be part of an organization. The
 organization of a repository is the owner of a `github.com/<owner>/<name>` origin; any other host has none. Git is read through
 the kernel's spawn port with the hardened arguments and scrubbed environment every git child of the product gets; nothing
-the repository's own configuration names is run.
+the repository's own configuration names is run. The `origin` is read from the repository's own configuration with
+`--no-includes`: a file its `include.path` names is no part of what the repository says about itself.
+
+**A folder must be a listed worktree of the repository it names.** A folder's `.git` can be a FILE saying
+`gitdir: <another clone>/.git`, and git then answers for that other clone: its common directory, its origin, its branch. So the
+folder's real top level must appear in `git worktree list --porcelain -z` of that common directory (both sides resolved to real
+paths; `-z` so a folder's name cannot write a line of its own into the list). A folder that does not is treated as a folder git
+does not know: its own identity, no origin, no branch, nothing of the other clone. What is left: a folder that really IS a
+worktree of a clone (made with `git worktree add`) is that clone, and its origin is whatever that clone's configuration says.
 
 **What is kept** (`state/mcp/catalog.json`, `grants`). One grant per scope of one repository (or organization): the digest of each
 server approved under it, `rides`, the folder it was approved in (`via`, so it can be narrowed to it later) and the time. A
 grant that does not ride is also one place (a clone and a branch), so approving the same repository somewhere else is a grant
-of its own and never widens the first.
+of its own and never widens the first. Narrowing onto an approval that already exists **merges** the two (a name the two hold at
+different digests is left out, so it asks again) and never overwrites the one that was there. A server that runs a repository file
+is kept apart, as `placed`: each entry is filed under the checkout and branch it was approved at.
+
+**A server that runs a repository file is place-only** (`daemon/lib/catalog/repo-files.ts`). The rule above is "a server runs
+only at a digest the owner approved", but a digest names a COMMAND, not the code behind it: `node mcp/server.js`, `./bin/mcp`,
+`uv run server.py` or a Codex `cwd` start whatever file the repository in front of them holds, so another branch, worktree,
+clone or repository of the organization that ships the same entry with a file of its own would run THAT file, with no ask. So
+such a definition **never rides**: it is approved for one place (this checkout of this clone, on this branch), whatever scope
+and riding the owner picked, and everywhere else it asks again. The ask says why ("This server runs a file from this
+repository…"), and Settings marks it. Detection is conservative — when unsure, place-only:
+
+- a `cwd` in the entry; any relative path, `..`, `~` or a file-looking bare name (`server.py`) in the command, arguments or the
+  environment values (`--config=./x`, `-v .:/w` and `KEY=./x` included); an absolute path inside the repository;
+- a program that runs or builds whatever the repository holds: `node`, `bun`, `deno`, `python*`, `uv`, `ruby`, `perl`, `php`,
+  `java`, `dotnet`, `go`, `cargo`, `make`, `just`, `npm`, `pnpm`, `yarn`, a shell, `env`, `sudo`, … — even with no such argument;
+- for an address server, a `headersHelper` command judged the same way.
+
+**What is left (declared):** a package fetched by name (`npx pkg`, `uvx pkg`, `bunx pkg`) and a binary found on PATH
+(`my-mcp`) are NOT place-only: they ride, and they run whatever that name resolves to on this machine — which a repository's own
+`.npmrc`, `node_modules/.bin` or local virtual environment can change when the ferret works inside it. An unpinned package
+version is whatever the registry serves that day. And at the one place it was approved, the digest names the command, not the
+file: a later commit on that branch that edits the file keeps the approval (the owner approved this checkout of this branch).
+
+Also declared: Docker-style `run mcp/foo` has a `/` in an argument and is place-only (a false positive, the safe side).
 
 **The organization allowlist** is `config/mcp-trust.yaml` (human-editable, [config-files.md](config-files.md)):
 
@@ -192,9 +228,13 @@ its repositories but approves no server by itself: the first server approved in 
 
 **The ask.** The tap appears only for a repository **nothing covers**. It names the scopes in plain words (this branch only;
 every branch and worktree; everything under the organization), starts on **every branch and worktree** with riding on (marked
-"default, not yet confirmed"), and shows the server's command or address as before. A repository something already covers shows
-where it stands and no choice: a changed or added server there asks with one tap, into the scope that covers it. Choosing the
-organization scope lists the organization; if the kernel holds that addition the ask says nothing runs on it yet.
+"default, not yet confirmed"), and shows the server's command or address as before. A repository a repository or branch grant
+covers shows where it stands and no choice: a changed or added server there asks with one tap, into the scope that covers it.
+A repository only its **organization** covers also offers **"this repository only"** next to joining the organization's trust (an
+organization is the widest cover, so the person may always keep a server to the repository). Choosing the
+organization scope lists the organization; if the kernel holds that addition the ask says nothing runs on it yet. An
+organization shows as "waiting" in Settings only when ITS OWN addition is the held one (the kernel's held sentence names it);
+another organization already listed, or one that left the list, is not waiting just because some addition is.
 
 **Narrow and revoke** (Settings › MCP › Trusted repositories; `GET /v1/mcp/trust`, `POST /v1/mcp/trust/revoke`,
 `POST /v1/mcp/trust/narrow`). Each approval is listed with its scope, the servers under it and where it is good. It can be taken
@@ -209,8 +249,8 @@ it" (riding off). Narrowing only tightens, so it applies at once. Widening is ne
   that a changed digest asks again and that approval is the owner's act, not that the origin is true. A repository whose origin the
   owner does not control should be approved at "this branch only", or not at all.
 - **Origin spellings that are not addresses.** An ssh nickname host (`github-work:o/r` from `~/.ssh/config`) is a different host from
-  `github.com`, so it matches neither an https clone of the same repository nor an organization. A `url.<base>.insteadOf` rewrite and
-  an included config file are not followed. A local-path origin is no origin.
+  `github.com`, so it matches neither an https clone of the same repository nor an organization. A `url.<base>.insteadOf` rewrite is not followed, and an included config file is not read (`git config --no-includes`: an `include.path` cannot set the origin). A
+  local-path origin is no origin.
 - **Org by name.** An organization is its GitHub owner name as the origin spells it; a renamed or re-created organization of the
   same name is the same organization here.
 - **Riding is a default not yet confirmed.** The owner has not yet confirmed riding on as the default; the ask says so.
@@ -451,7 +491,8 @@ server.
 | A malformed or unreadable `.mcp.json` is one named problem; the other servers still list                                                                                                                                                                   | `integration/mcp-inventory/unreadable-documents.test.ts`                                                |
 | Route governance and wire shapes                                                                                                                                                                                                                           | `unit/runtime/mounts/mcp-inventory.test.ts`                                                             |
 | Trust scopes (`packages/plugins/mcp/tests/`): worktrees and clones share an approval, a fork does not; an org match; a held org add has no effect until confirmed; an added or changed server re-asks; an approved digest rides, or not; narrow and revoke | `unit/catalog/trust-scopes.test.ts`, `unit/catalog/trust.test.ts`, `unit/catalog/repo-identity.test.ts` |
-| Real git: a worktree shares its clone's identity, a fork does not; the allowlist through the config port                                                                                                                                                   | `integration/trust-adapters.test.ts`                                                                    |
+| A server that runs a repository file is place-only; narrowing merges; only the held organization waits                                                                                                                                                     | `unit/catalog/repo-files.test.ts`, `unit/catalog/trust-scopes.test.ts`                                  |
+| Real git: a worktree shares its clone's identity, a fork does not; a forged `.git` file reports nothing of the clone it names; an included config sets no origin; the allowlist through the config port                                                    | `integration/trust-adapters.test.ts`                                                                    |
 
 The browser's end is `packages/pwa/tests/integration/mcp-project-sign-in.test.ts`: the PWA's own calls
 through the daemon's real routes, a fake MCP server and OAuth provider on loopback, and the local-scope

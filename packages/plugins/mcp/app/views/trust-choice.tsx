@@ -4,7 +4,17 @@
  * stands. Drawn with the app's own form controls; the default is this repository, riding on (the owner's pick, not yet confirmed).
  */
 import type { McpApproveTrust } from '../../contract/index.ts';
-import { repoName, TRUST_COVERED, TRUST_SCOPE_TITLE, type TrustPick, trustScopeHelp } from '../lib/trust-model.ts';
+import {
+  repoName,
+  TRUST_COVERED,
+  TRUST_ORG_COVERED_TITLE,
+  TRUST_PLACE_ONLY,
+  TRUST_SCOPE_TITLE,
+  type TrustPick,
+  trustChoices,
+  trustOrgCoveredHelp,
+  trustScopeHelp,
+} from '../lib/trust-model.ts';
 
 export function TrustChoice({
   trust,
@@ -17,16 +27,31 @@ export function TrustChoice({
   readonly pick: TrustPick;
   readonly onPick: (pick: TrustPick) => void;
 }) {
-  if (trust.covered !== undefined)
-    return (
-      <p className="m-0 text-meta text-muted" data-mcp-trust-covered={trust.covered}>
-        You already trust {repoName(trust, root)} for {TRUST_COVERED[trust.covered]}. This server joins that trust.
+  const placeOnly =
+    trust.placeOnly === true ? (
+      <p className="m-0 text-meta text-warn" data-mcp-trust-place-only="">
+        {TRUST_PLACE_ONLY}
       </p>
+    ) : null;
+  if (trust.covered !== undefined && trust.covered !== 'org')
+    return (
+      <>
+        {placeOnly}
+        <p className="m-0 text-meta text-muted" data-mcp-trust-covered={trust.covered}>
+          You already trust {repoName(trust, root)} for {TRUST_COVERED[trust.covered]}. This server joins that trust.
+        </p>
+      </>
     );
+  const orgCovered = trust.covered === 'org';
   return (
     <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0" data-mcp-trust="">
-      <legend className="p-0 text-cell text-fg">How far do you trust {repoName(trust, root)}?</legend>
-      {trust.scopes.map(scope => (
+      <legend className="p-0 text-cell text-fg">
+        {orgCovered
+          ? `${repoName(trust, root)} is already under your trusted organization. How far does this server go?`
+          : `How far do you trust ${repoName(trust, root)}?`}
+      </legend>
+      {placeOnly}
+      {trustChoices(trust).map(scope => (
         <label key={scope} className="flex min-w-0 items-start gap-2 text-cell">
           <input
             checked={pick.scope === scope}
@@ -37,8 +62,12 @@ export function TrustChoice({
             type="radio"
           />
           <span className="min-w-0">
-            <span className="block text-fg">{TRUST_SCOPE_TITLE[scope]}</span>
-            <span className="block break-words text-meta text-muted">{trustScopeHelp(scope, trust, root)}</span>
+            <span className="block text-fg">
+              {(orgCovered ? TRUST_ORG_COVERED_TITLE[scope] : undefined) ?? TRUST_SCOPE_TITLE[scope]}
+            </span>
+            <span className="block break-words text-meta text-muted">
+              {orgCovered ? trustOrgCoveredHelp(scope, trust, root) : trustScopeHelp(scope, trust, root)}
+            </span>
           </span>
         </label>
       ))}
