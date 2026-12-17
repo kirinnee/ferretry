@@ -26,6 +26,7 @@ describe('project routes: reads ask no passkey, writes keep it', () => {
     'DELETE /v1/projects/:id',
     'POST /v1/projects/folders',
     'PUT /v1/projects/:id/accounts',
+    'PUT /v1/projects/:id/repo-order',
     'POST /v1/projects/:id/repos',
   ])('%s keeps filesystem.configure', key => {
     expect(demandOf(key)).toEqual(filesystemConfigure);
