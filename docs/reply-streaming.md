@@ -72,5 +72,5 @@ While the chat is open, the phone path above speaks the draft.
 
 ## Status
 
-Built: the wire contract and the `Harness.replyDraft` member. In flight under &F10067: the daemon's `draft` frames, the
-ACP, Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
+Built: the wire contract, the `Harness.replyDraft` member and the Copilot source (it tail-reads the last 256 KiB of the proved `events.jsonl`, skipped when the file has not moved, and drafts nothing when a block began before that window). In flight under &F10067: the daemon's `draft` frames, the
+ACP and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
