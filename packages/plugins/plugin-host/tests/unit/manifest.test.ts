@@ -196,6 +196,14 @@ describe('an added manifest', () => {
     expect(problems(check({ whatChanged: '' })).join()).toContain('`whatChanged`');
   });
 
+  test('loadsCodeAtRunTime is off unless declared, and is a boolean', () => {
+    expect((check({}) as { manifest: AddedManifest }).manifest.loadsCodeAtRunTime).toBe(false);
+    expect((check({ loadsCodeAtRunTime: true }) as { manifest: AddedManifest }).manifest.loadsCodeAtRunTime).toBe(true);
+    expect(problems(check({ loadsCodeAtRunTime: 'yes' })).join()).toContain('`loadsCodeAtRunTime`');
+    const yaml = pluginYaml((check({ loadsCodeAtRunTime: true }) as { manifest: AddedManifest }).manifest, []);
+    expect(yaml).toContain('loadsCodeAtRunTime: true');
+  });
+
   test('osLimits is a boolean and programs a list of names', () => {
     expect(problems(check({ osLimits: 'yes' })).join()).toContain('`osLimits`');
     expect(problems(check({ programs: 'grafana' })).join()).toContain('`programs`');

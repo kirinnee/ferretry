@@ -89,3 +89,10 @@ export function utf8Text(bytes: Uint8Array): string | undefined {
     return undefined;
   }
 }
+
+/**
+ * The files Bun may load AS CODE: source, JSON and TOML (a `.json` imported `with { type: 'ts' }` runs as code). One fact: the
+ * build check refuses anything else loaded as code, and the source checks hold every one of these to the same readable
+ * shape (a capped line, advice). Case-insensitive: `A.TS` is a TypeScript file to Bun.
+ */
+export const CODE_INPUT = /\.(?:[cm]?[jt]sx?|json|toml)$/iu;

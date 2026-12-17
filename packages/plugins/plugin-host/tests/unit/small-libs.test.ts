@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { answeredHeaders, forwardedHeaders, proxyRequest } from '../../daemon/lib/proxy.ts';
 import { clientUrl, listEntries } from '../../daemon/lib/list.ts';
 import { matchRoute } from '../../daemon/lib/route-match.ts';
-import { reviewAsk, reviewTitle } from '../../daemon/lib/review.ts';
+import { RED_FLAG_SENTENCE, reviewAsk, reviewTitle } from '../../daemon/lib/review.ts';
 import { invisibleIn, specifierProblem } from '../../daemon/lib/source-checks.ts';
 import { starterFiles } from '../../daemon/lib/starter.ts';
 import { pluginYaml } from '../../daemon/lib/plugin-yaml.ts';
@@ -108,6 +108,7 @@ describe('the review ask', () => {
     hookPoints: ['route GET /v1/standup/hello'],
     programs: ['grafana-cli'],
     osLimits: true,
+    loadsCodeAtRunTime: false,
     stat: [
       { path: 'a.ts', added: 2, removed: 1, binary: false },
       { path: 'logo.png', added: 0, removed: 0, binary: true },
@@ -136,6 +137,18 @@ describe('the review ask', () => {
     expect(context).toContain('- grafana-cli');
     expect(ask.title).toBe('Approve the new plugin standup 1.0.0?');
     expect(ask.howToResolve).toContain('A ferret cannot approve');
+  });
+  test('a plugin that declares it loads code at run time opens the ask with a RED flag in plain words, before anything else', () => {
+    const flagged = reviewAsk({ ...facts, loadsCodeAtRunTime: true }).context as string;
+    expect(flagged.startsWith('## 🔴 This plugin can load and run code at run time that you did not review.')).toBe(
+      true,
+    );
+    expect(flagged).toContain('loadsCodeAtRunTime');
+    expect(flagged.indexOf('## 🔴')).toBeLessThan(flagged.indexOf('## What changed'));
+    expect(RED_FLAG_SENTENCE).toBe('This plugin can load and run code at run time that you did not review.');
+    expect(reviewAsk(facts).context as string).not.toContain('🔴');
+    // A refused manifest still shows the flag first when it declared one.
+    expect(reviewAsk({ ...facts, loadsCodeAtRunTime: true, refusal: 'bad' }).context as string).toContain('## 🔴');
   });
   test('advice is a section of its own, between who and where; it is shown with invisible characters written out, and absent when there is none', () => {
     const none = reviewAsk(facts).context as string;

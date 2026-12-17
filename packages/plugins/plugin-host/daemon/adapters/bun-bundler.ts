@@ -1,8 +1,8 @@
 import type { FencedPath, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { seconds } from '@ferretry/std';
-import { type BuildInput, buildProblem } from '../lib/build-check.ts';
+import { type BuildInput, buildProblem, outputProblem } from '../lib/build-check.ts';
 import { MAX_BUNDLE_BYTES } from '../lib/files.ts';
-import type { Bundled, Half, HalfBundler } from '../lib/ports.ts';
+import type { BuildOptions, Bundled, Half, HalfBundler } from '../lib/ports.ts';
 import { fenced } from './roots.ts';
 import { BUN, BUN_NO_INSTALL } from './bun-command.ts';
 
@@ -21,14 +21,17 @@ const HALVES: Readonly<Record<Half, { readonly entry: string; readonly target: s
  * that must neither share the daemon's address space nor stall its main loop. The child is sealed (the host's sealed
  * environment only), starts INSIDE the copy, is time-limited and byte-capped, installs nothing (a half that imports a package
  * the folder does not hold fails to build, and the row says so), reads no `.env`, and writes the bundle to its stdout, which
- * is the file. `--no-macros` makes the pinned Bun refuse a macro import outright; a Bun that ignored the flag would still run
+ * is the file. It is built with the daemon's own settings (`--tsconfig-override` names a file the daemon writes, beside the copy, holding
+ * `{}`): a `tsconfig.json` or `jsconfig.json` in the copy, and everything it `extends`, is never read, so unapproved bytes (a file in the
+ * editable folder's skipped `node_modules`) cannot shape what is built, and a `bunfig.toml` is refused before the ask. `--no-macros` makes the pinned Bun refuse a macro import outright; a Bun that ignored the flag would still run
  * the macro, but in the CHILD.
  *
  * THE BUILT FILE IS THE BOUNDARY (the one rule, `lib/build-check.ts`). `--metafile` makes Bun list every file it read (paths
  * relative to the copy, because the child starts there) and how it loaded each; a bundle that read ANY file outside the copy,
  * or loaded a file that is not a code file as code, is discarded and the half does not build. The list is written BESIDE the
  * copy (never inside it, so the copy still hashes to what was approved), read back and removed; a list that cannot be read is
- * a refusal too. What this answers is what is hashed, recorded, run and served: there is no second build.
+ * a refusal too. For the DAEMON half the built text is then read too (`outputProblem`): Bun's own scan of its imports, and the loads
+ * it left for run time. What this answers is what is hashed, recorded, run and served: there is no second build.
  */
 export class BunHalfBundler implements HalfBundler {
   constructor(
@@ -36,10 +39,12 @@ export class BunHalfBundler implements HalfBundler {
     private readonly root: RootHandle,
   ) {}
 
-  async build(directory: FencedPath, half: Half): Promise<Bundled> {
+  async build(directory: FencedPath, half: Half, options: BuildOptions = {}): Promise<Bundled> {
     const metafile = fenced(this.root, `${directory}.${half}.meta.json`);
+    const settings = fenced(this.root, `${directory}.${half}.tsconfig.json`);
     const { entry, target } = HALVES[half];
     try {
+      await this.root.writeText(settings, '{}');
       const result = await this.spawn.run(
         BUN,
         [
@@ -50,6 +55,7 @@ export class BunHalfBundler implements HalfBundler {
           target,
           '--format=esm',
           `--metafile=${metafile}`,
+          `--tsconfig-override=${settings}`,
           entry,
         ],
         { cwd: directory, sealed: true, timeout: BUILD_LIMIT, maxBytes: MAX_BUNDLE_BYTES },
@@ -66,12 +72,29 @@ export class BunHalfBundler implements HalfBundler {
         return { ok: false, error: 'the build did not say which files it read, so it cannot be trusted' };
       const problem = buildProblem(inputs);
       if (problem !== undefined) return { ok: false, error: problem };
+      if (half === 'daemon') {
+        const imports = importsOf(result.stdout);
+        if (imports === undefined)
+          return { ok: false, error: 'the built file could not be read back, so it cannot be trusted' };
+        const unkept = outputProblem(result.stdout, imports, options.loadsCodeAtRunTime === true);
+        if (unkept !== undefined) return { ok: false, error: unkept };
+      }
       return { ok: true, bytes: new TextEncoder().encode(result.stdout) };
     } catch (error) {
       return { ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500) };
     } finally {
       await this.root.remove(metafile).catch(() => undefined);
+      await this.root.remove(settings).catch(() => undefined);
     }
+  }
+}
+
+/** The specifiers a built JavaScript file still imports, by Bun's own reading of it, or `undefined` when it cannot be read. */
+function importsOf(built: string): readonly string[] | undefined {
+  try {
+    return new Bun.Transpiler({ loader: 'js' }).scanImports(built).map(found => found.path);
+  } catch {
+    return undefined;
   }
 }
 

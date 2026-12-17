@@ -27,6 +27,7 @@ const view = {
   },
   error: 'it printed an error',
   osLimits: true,
+  loadsCodeAtRunTime: true,
   programs: ['grafana-cli'],
   hookPoints: ['route GET /v1/standup/hello'],
   crashes: 2,
@@ -68,6 +69,9 @@ describe('what fy plugin prints', () => {
     expect(lines.join('\n')).toContain('halves     daemon and client');
     expect(lines.join('\n')).toContain('starts     grafana-cli');
     expect(lines.join('\n')).toContain('os limits  asked for; recorded, not enforced in this build');
+    expect(lines.join('\n')).toContain(
+      'RED FLAG   this plugin can load and run code at run time that you did not review',
+    );
     expect(lines.at(-1)).toBe('  route GET /v1/standup/hello');
   });
 
@@ -80,6 +84,7 @@ describe('what fy plugin prints', () => {
         reason: 'waiting for your yes',
         pending: { hash: 'd'.repeat(64), at: '2026-12-17T08:00:00.000Z', refusal: 'bad id' },
         osLimits: false,
+        loadsCodeAtRunTime: false,
         programs: [],
         hookPoints: [],
         crashes: 0,
@@ -89,14 +94,23 @@ describe('what fy plugin prints', () => {
     expect(bare.join('\n')).toContain('waiting    a version the daemon could not read (dddddddddddd)');
     expect(bare.join('\n')).toContain('cannot be reviewed yet: bad id');
     expect(bare.join('\n')).not.toContain('crashes');
+    expect(bare.join('\n')).not.toContain('RED FLAG');
   });
 
   test('the other answers are parsed strictly', () => {
     expect(parseCreated({ id: 'a', folder: 'plugins/a', files: ['manifest.ts'] }).folder).toBe('plugins/a');
     expect(parseLogs({ id: 'a', lines: ['x'] }).lines).toEqual(['x']);
     expect(
-      parseReview({ id: 'a', hash: 'e'.repeat(64), hookPoints: [], programs: [], osLimits: false, stat: [], diff: '' })
-        .diff,
+      parseReview({
+        id: 'a',
+        hash: 'e'.repeat(64),
+        hookPoints: [],
+        programs: [],
+        osLimits: false,
+        loadsCodeAtRunTime: false,
+        stat: [],
+        diff: '',
+      }).diff,
     ).toBe('');
     expect(() => parseLogs({ id: 'a' })).toThrow();
   });

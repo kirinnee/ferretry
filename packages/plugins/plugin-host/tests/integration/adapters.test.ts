@@ -4,7 +4,7 @@
  * is `real-host.test.ts`.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildHandle, FencedPath, SpawnPort, SpawnResult, StatePort } from '@ferretry/kernel/contract';
@@ -20,11 +20,11 @@ import { fenced } from '../../daemon/adapters/roots.ts';
 import { webSha256 } from '../../daemon/adapters/sha256.ts';
 import { RootSourceFolders } from '../../daemon/adapters/source-folders.ts';
 import { StdioChannel } from '../../daemon/adapters/stdio-channel.ts';
-import { files } from '../unit/support.ts';
+import { files, removeTree } from '../unit/support.ts';
 
 const parents: string[] = [];
 afterEach(async () => {
-  for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
+  for (const parent of parents.splice(0)) await removeTree(parent);
 });
 const temp = async (): Promise<string> => {
   const parent = await mkdtemp(join(tmpdir(), 'fy-plugin-host-adapters-'));
@@ -34,7 +34,7 @@ const temp = async (): Promise<string> => {
 
 describe('the plugin folders', () => {
   test('are listed, marked, read whole, created, given a generated file and removed, all through the fence', async () => {
-    const { root, folder } = await diskRoot(await temp());
+    const { root, folder } = await diskRoot(await temp(), undefined, { setMode: true });
     const folders = new RootSourceFolders(root);
     expect(await folders.ids()).toEqual([]);
     expect(await folders.create('standup', files({ 'manifest.ts': 'm', 'daemon/index.ts': 'd' }))).toBe(true);
@@ -58,7 +58,7 @@ describe('the plugin folders', () => {
   });
 
   test('a link, an odd file name and a folder that is too big are each refused with a sentence, and nothing is followed', async () => {
-    const { root, folder } = await diskRoot(await temp());
+    const { root, folder } = await diskRoot(await temp(), undefined, { setMode: true });
     const folders = new RootSourceFolders(root);
     await folders.create('linky', files({ 'manifest.ts': 'm' }));
     await symlink('/etc/passwd', join(folder, 'linky/secret.txt'));
@@ -82,7 +82,7 @@ describe('the plugin folders', () => {
 
 describe('the approved copies', () => {
   test('are written by hash, read back, pruned to one and removed whole', async () => {
-    const { root } = await diskRoot(await temp());
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const copies = new RootApprovedCopies(root);
     const set = files({ 'manifest.ts': 'm', 'daemon/index.ts': 'd', 'plugin.yaml': 'generated' });
     const directory = await copies.write('standup', 'a'.repeat(64), set);
@@ -99,7 +99,7 @@ describe('the approved copies', () => {
   });
 
   test('keep the built file of each half beside the copy by its hash, and prune a copy together with its built files', async () => {
-    const { root } = await diskRoot(await temp());
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const copies = new RootApprovedCopies(root);
     const one = 'a'.repeat(64);
     const two = 'b'.repeat(64);
@@ -128,19 +128,56 @@ describe('the approved copies', () => {
     expect(await copies.read('standup', three)).toBeDefined();
   });
 
+  test('a copy and its built files are READ-ONLY (files 0400, folders 0500), and are made writable only to be written over or removed', async () => {
+    const parent = await temp();
+    const { root } = await diskRoot(parent, undefined, { setMode: true });
+    const copies = new RootApprovedCopies(root);
+    const hash = 'a'.repeat(64);
+    const set = files({ 'manifest.ts': 'm', 'daemon/lib/deep.ts': 'd' });
+    const dir = String(await copies.write('standup', hash, set));
+    await copies.writeBuilt('standup', hash, 'daemon', new TextEncoder().encode('built'));
+    const mode = async (path: string): Promise<number> => (await stat(path)).mode & 0o777;
+    expect(await mode(join(dir, 'manifest.ts'))).toBe(0o400);
+    expect(await mode(join(dir, 'daemon/lib/deep.ts'))).toBe(0o400);
+    expect(await mode(dir)).toBe(0o500);
+    expect(await mode(join(dir, 'daemon'))).toBe(0o500);
+    expect(await mode(join(dir, 'daemon/lib'))).toBe(0o500);
+    expect(await mode(String(copies.builtPath('standup', hash, 'daemon')))).toBe(0o400);
+    // A write into the copy fails (not for root, which ignores modes).
+    if (process.getuid?.() !== 0) {
+      await expect(writeFile(join(dir, 'planted.ts'), 'x')).rejects.toThrow();
+      await expect(writeFile(join(dir, 'manifest.ts'), 'x')).rejects.toThrow();
+    }
+    // The same version approved again writes over a locked copy, and it reads back whole.
+    await copies.write('standup', hash, set);
+    expect([...((await copies.read('standup', hash))?.keys() ?? [])].sort()).toEqual([
+      'daemon/lib/deep.ts',
+      'manifest.ts',
+    ]);
+    // Pruning one copy and then the plugin turns the folders writable first.
+    const other = 'b'.repeat(64);
+    await copies.write('standup', other, set);
+    await copies.prune('standup', [hash]);
+    expect(await copies.read('standup', other)).toBeUndefined();
+    await copies.prune('standup');
+    expect(await copies.read('standup', hash)).toBeUndefined();
+  });
+
   test('a copy that holds a link is not a copy: it is not read through', async () => {
     const parent = await temp();
-    const { root } = await diskRoot(parent);
+    const { root } = await diskRoot(parent, undefined, { setMode: true });
     const copies = new RootApprovedCopies(root);
     const hash = 'a'.repeat(64);
     await copies.write('standup', hash, files({ 'manifest.ts': 'm' }));
     await writeFile(join(parent, 'outside.txt'), 'outside');
+    // The copy is read-only: only a hand that unlocks it can put a link in it.
+    await chmod(join(parent, 'files/plugins/standup', hash), 0o700);
     await symlink(join(parent, 'outside.txt'), join(parent, 'files/plugins/standup', hash, 'link.txt'));
     expect(await copies.read('standup', hash)).toBeUndefined();
   });
 
   test('fenced refuses a path that leaves the folder', async () => {
-    const { root } = await diskRoot(await temp());
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     expect(() => fenced(root, '../outside')).toThrow('outside the plugin');
   });
 });
@@ -239,7 +276,7 @@ describe('the approval record', () => {
 
 describe('the host programs', () => {
   test('are written once into the plugin’s own folder and named to Bun', async () => {
-    const { root } = await diskRoot(await temp());
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const programs = new RuntimePrograms(root);
     const [first, second] = [await programs.paths(), await programs.paths()];
     expect(second).toBe(first);
@@ -379,7 +416,7 @@ describe('the process channel', () => {
 
 describe('the launcher', () => {
   test('starts bun on the host program and the BUILT daemon file, inside the approved copy, with no .env, no macro, in its own group and sealed environment', async () => {
-    const { root } = await diskRoot(await temp());
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const child = fakeChild();
     const started: { program: string; args: readonly string[]; options: unknown }[] = [];
     const spawn = {
@@ -533,6 +570,23 @@ describe('the half bundler', () => {
     expect((await refused(METAFILE)).ok).toBe(true);
   });
 
+  test('the built DAEMON file is read back too: text that cannot be read, a load it left for run time and an import it did not resolve are each refused', async () => {
+    const daemonMeta = '{"inputs":{"daemon/index.ts":{"bytes":1}}}';
+    const built = async (stdout: string, declared = false) => {
+      const { bundler: one, copy: put } = await over(spawnWith(ran(stdout, 0, null, daemonMeta)).port);
+      return await one.build(await put('d', { 'daemon/index.ts': 'x' }), 'daemon', { loadsCodeAtRunTime: declared });
+    };
+    const unreadable = await built('export default {{{');
+    expect(unreadable).toEqual({ ok: false, error: 'the built file could not be read back, so it cannot be trusted' });
+    expect((await built('export default eval(code);')).ok).toBe(false);
+    expect((await built('export default eval(code);', true)).ok).toBe(true);
+    expect((await built('import x from "../../editable/p.ts";\nexport default x;', true)).ok).toBe(false);
+    expect((await built('import { hostname } from "os";\nexport default hostname;')).ok).toBe(true);
+    // The client half is a browser bundle: the output check is not run on it (nothing of it runs in the daemon).
+    const { bundler: one, copy: put } = await over(spawnWith(ran('export default eval(code);')).port);
+    expect((await one.build(await put('c', { 'app/index.ts': 'x' }), 'client')).ok).toBe(true);
+  });
+
   test('is a sealed, time-limited, byte-capped bun child that installs nothing, starts inside the copy, and says why it ended', async () => {
     const spawn = spawnWith(ran('export default 1;\n'));
     const { bundler, copy } = await over(spawn.port);
@@ -551,6 +605,7 @@ describe('the half bundler', () => {
         '--target=browser',
         '--format=esm',
         `--metafile=${dir}.client.meta.json`,
+        `--tsconfig-override=${dir}.client.tsconfig.json`,
         './app/index.ts',
       ],
       options: { cwd: dir, sealed: true, maxBytes: 8 * 1024 * 1024 },

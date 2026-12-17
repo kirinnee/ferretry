@@ -523,6 +523,8 @@ export interface Manifest extends ManifestKernelFields {
   readonly whatChanged?: string;
   /** The owner asked for OS limits (a memory cap, only the declared folders) on the plugin's own process. Default false; P1 records it and enforces nothing. */
   readonly osLimits?: boolean;
+  /** The daemon half may load or run code at run time that was not in the build (`import(name)`, `eval`, a Worker). Default false; true is shown to the owner in red at the yes. */
+  readonly loadsCodeAtRunTime?: boolean;
   /** Programs the daemon half may start besides itself (Go, Rust, anything). Declared so the review sheet names them. */
   readonly programs?: readonly string[];
 

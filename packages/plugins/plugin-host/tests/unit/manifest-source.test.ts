@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readManifest, SDK_BUILDERS } from '../../daemon/lib/manifest-source.ts';
+import { MAX_MANIFEST_CHARS, readManifest, SDK_BUILDERS } from '../../daemon/lib/manifest-source.ts';
 import { starterFiles } from '../../daemon/lib/starter.ts';
 
 const text = (value: Uint8Array | undefined): string => new TextDecoder().decode(value);
@@ -272,5 +272,17 @@ describe('what the text may be', () => {
     expect(problem(wrap("{ a: 'x\\"))).toContain('escape');
     expect(problem("export default definePlugin({ a: 'x")).toContain('never closed');
     expect(problem('export default definePlugin({}) // no newline at the end')).toBe('ACCEPTED');
+  });
+});
+
+describe('a manifest has a size', () => {
+  test('one longer than the cap is refused before it is read, one at the cap is read', () => {
+    const base =
+      "import { definePlugin } from '@ferretry/kernel/manifest';\nexport default definePlugin({ id: 'x' });\n";
+    const pad = (length: number): string => `${base}// ${'c'.repeat(length - base.length - 4)}\n`;
+    expect(readManifest(pad(MAX_MANIFEST_CHARS)).ok).toBe(true);
+    const refused = readManifest(pad(MAX_MANIFEST_CHARS + 1));
+    expect(refused.ok).toBe(false);
+    expect(refused.ok === false && refused.error).toContain('longer than 64 KiB');
   });
 });

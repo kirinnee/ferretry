@@ -8,6 +8,7 @@ import type {
   ApprovalRecord,
   ApprovedCopies,
   Bundled,
+  BuildOptions,
   BuiltHashes,
   Half,
   HalfBundler,
@@ -220,13 +221,13 @@ export class FakeBundler implements HalfBundler {
   /** The directory of every CLIENT build, in order. */
   builds: string[] = [];
   /** Every build, either half. */
-  built: { directory: string; half: Half }[] = [];
+  built: { directory: string; half: Half; options: BuildOptions | undefined }[] = [];
   /** What the client half builds to. */
   result: Bundled = { ok: true, bytes: encode('export default 1;') };
   /** What the daemon half builds to. */
   daemonResult: Bundled = { ok: true, bytes: encode('export default { routes: {} };') };
-  async build(directory: FencedPath, half: Half): Promise<Bundled> {
-    this.built.push({ directory, half });
+  async build(directory: FencedPath, half: Half, options?: BuildOptions): Promise<Bundled> {
+    this.built.push({ directory, half, options });
     if (half === 'daemon') return this.daemonResult;
     this.builds.push(directory);
     return this.result;
@@ -276,3 +277,10 @@ export function manifestText(id: string, overrides: Readonly<Record<string, unkn
 }
 
 export const fixedNow = (): Instant => NOW;
+
+/** Removes a test's temporary folder, approved copies included: those are read-only folders, made writable first so they can go. */
+export async function removeTree(directory: string): Promise<void> {
+  const { rm } = await import('node:fs/promises');
+  await Bun.spawn(['chmod', '-R', 'u+rwx', directory], { stdout: 'ignore', stderr: 'ignore' }).exited;
+  await rm(directory, { recursive: true, force: true });
+}

@@ -11,9 +11,16 @@
  * statement) is a refusal naming the thing, so what it cannot read it does not run, and there is no second reader to
  * disagree with it about where a comment or a line ends.
  *
+ * Size: a manifest is a short declaration, and it is read on the daemon's main loop, so one longer than `MAX_MANIFEST_CHARS` is
+ * refused before a character of it is read (a folder may hold a file of 1 MiB; reading that as a manifest cost tens of
+ * milliseconds, and no manifest is a hundredth of it).
+ *
  * Characters: only ASCII outside strings and comments, and no carriage return, U+2028 or U+2029 anywhere (JavaScript ends a
  * `//` comment at those, a reader that does not is a reader that disagrees with the engine).
  */
+
+/** The longest `manifest.ts` that is read at all: 64 KiB of text is a manifest of hundreds of routes. */
+export const MAX_MANIFEST_CHARS = 64 * 1024;
 
 /** The builders a manifest may call, and the only specifiers it may import them from. */
 export const SDK_BUILDERS: ReadonlySet<string> = new Set([
@@ -383,6 +390,11 @@ export type ReadManifest =
  * nothing is evaluated, imported or run, whatever the text holds.
  */
 export function readManifest(source: string): ReadManifest {
+  if (source.length > MAX_MANIFEST_CHARS)
+    return {
+      ok: false,
+      error: `manifest.ts is longer than ${String(MAX_MANIFEST_CHARS / 1024)} KiB; it is a short declaration of the plugin, and it is read on the daemon's main loop`,
+    };
   try {
     const reader = new Reader(tokens(source));
     imports(reader);

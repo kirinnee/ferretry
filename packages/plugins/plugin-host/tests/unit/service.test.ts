@@ -685,7 +685,8 @@ describe('what a save can run', () => {
       await w2.host.scan();
       const view = await w2.host.view('standup');
       expect(view.state).toBe('pending-approval');
-      expect(view.pending?.refusal).toContain('could not be read as data');
+      // A lone CR, U+2028 and U+2029 are refused by the source checks before the manifest is even read.
+      expect(view.pending?.refusal).toContain('holds a line break the diff does not show');
       await expect(w2.host.approve('standup', view.pending!.hash)).rejects.toMatchObject({ status: 409 });
       expect(w2.launcher.started).toHaveLength(0);
     }
@@ -918,11 +919,12 @@ describe('blocker 3: only the approved copy is ever bundled, run or served', () 
     expect(await advice({ 'tsconfig.json': '{"compilerOptions":{"paths"/**/:{"x":["../../o.ts"]}}}' })).toContain(
       'may redirect',
     );
-    expect(await advice({ 'tsconfig.json': '{"compilerOptions":{"pa\\u0074hs":{"x":["../../o.ts"]}}}' })).toContain(
-      'may redirect',
+    // A settings file that points at another one (`extends`, or an escape that could spell it) is refused outright.
+    expect(await refusal({ 'tsconfig.json': '{"compilerOptions":{"pa\\u0074hs":{"x":["../../o.ts"]}}}' })).toContain(
+      'points at another settings file',
     );
-    expect(await advice({ 'app/tsconfig.base.json': '{ "extends": "../../../other.json" }' })).toContain(
-      'may redirect',
+    expect(await refusal({ 'app/tsconfig.base.json': '{ "extends": "../../../other.json" }' })).toContain(
+      'points at another settings file',
     );
     expect(await advice({ 'jsconfig.json': '{"compilerOptions":{"baseUrl":"/"}}' })).toContain(
       'jsconfig.json may redirect',
@@ -1215,8 +1217,8 @@ describe('round 3: the BUILT files are the one boundary (hashed, recorded, run, 
     await w.host.approve('standup', first);
     const directory = `/approved/standup/${first}`;
     expect(w.bundler.built).toEqual([
-      { directory, half: 'client' },
-      { directory, half: 'daemon' },
+      { directory, half: 'client', options: { loadsCodeAtRunTime: false } },
+      { directory, half: 'daemon', options: { loadsCodeAtRunTime: false } },
     ]);
     expect(w.approvals.record.standup).toMatchObject({
       hash: first,
@@ -1350,15 +1352,77 @@ describe('round 3: the BUILT files are the one boundary (hashed, recorded, run, 
     expect((await next.host.view('standup')).state).toBe('running');
   });
 
-  test('what is pruned is read from the approval record, never from memory: a copy the record names survives a prune of an empty host', async () => {
+  test('what is pruned is read from the approval record, never from memory: a copy only the record names survives, a copy it does not name goes', async () => {
     w.folders.save('standup', BOTH);
     await w.host.scan();
     const first = (await waiting())!.hash;
     await w.host.approve('standup', first);
-    // A restarted host that has not booted yet knows nothing in memory; a successful boot prunes by the record.
+    // A copy of a third version that this host has never seen: only the record can say it is wanted.
+    const third = 'c'.repeat(64);
+    const stray = 'd'.repeat(64);
     const restarted = build({ reuse: w });
+    await restarted.copies.write('standup', third, files({ 'manifest.ts': 'third' }));
+    await restarted.copies.write('standup', stray, files({ 'manifest.ts': 'stray' }));
+    const real = restarted.approvals.all.bind(restarted.approvals);
+    let reads = 0;
+    // The first read is the boot's; the prune's read, after the version came ready, sees the record name `third` as the proven one.
+    restarted.approvals.all = async () => {
+      reads += 1;
+      const record = await real();
+      const mine = record.standup as NonNullable<(typeof record)['standup']>;
+      return reads === 1 ? record : { ...record, standup: { ...mine, running: { version: '9.9.9', hash: third } } };
+    };
     await restarted.host.boot();
-    expect(restarted.copies.pruned.at(-1)).toBe(`standup:${first}`);
+    expect(restarted.copies.pruned.at(-1)).toBe(`standup:${first},${third}`);
+    expect(restarted.copies.copies.has(`standup/${third}`)).toBe(true);
+    expect(restarted.copies.copies.has(`standup/${stray}`)).toBe(false);
+  });
+});
+
+describe('round 5: a plugin that loads code at run time says so, and the owner is told in red', () => {
+  const declaring = {
+    'manifest.ts': manifestText('standup', { loadsCodeAtRunTime: true }),
+    'daemon/index.ts': 'export default {}',
+    'app/index.ts': 'export default 1',
+  };
+
+  test('the ask opens with the red flag, the review and the row carry it, and the build is told', async () => {
+    w.folders.save('standup', declaring);
+    await w.host.scan();
+    const context = w.asks.raised[0]!.input.context as string;
+    expect(context.startsWith('## 🔴 This plugin can load and run code at run time that you did not review.')).toBe(
+      true,
+    );
+    expect((await w.host.review('standup')).loadsCodeAtRunTime).toBe(true);
+    expect((await w.host.view('standup')).loadsCodeAtRunTime).toBe(true);
+    await w.host.approve('standup', (await waiting())!.hash);
+    expect(w.bundler.built.map(built => built.options)).toEqual([
+      { loadsCodeAtRunTime: true },
+      { loadsCodeAtRunTime: true },
+    ]);
+    expect((await w.host.view('standup')).loadsCodeAtRunTime).toBe(true);
+  });
+
+  test('a plugin that does not declare it has no flag anywhere, and its build is told so', async () => {
+    w.folders.save('standup', { ...DAEMON, 'app/index.ts': 'export default 1' });
+    await w.host.scan();
+    expect(w.asks.raised[0]!.input.context as string).not.toContain('🔴');
+    expect((await w.host.review('standup')).loadsCodeAtRunTime).toBe(false);
+    await w.host.approve('standup', (await waiting())!.hash);
+    expect(w.bundler.built.map(built => built.options)).toEqual([
+      { loadsCodeAtRunTime: false },
+      { loadsCodeAtRunTime: false },
+    ]);
+  });
+
+  test('a build the daemon refuses for what it would load at run time leaves the approval standing and the plugin stopped, saying why', async () => {
+    w.bundler.daemonResult = { ok: false, error: 'the built file names eval; declare loadsCodeAtRunTime' };
+    w.folders.save('standup', DAEMON);
+    await w.host.scan();
+    const view = await w.host.approve('standup', (await waiting())!.hash);
+    expect(view.state).toBe('stopped');
+    expect(view.reason).toContain('its daemon half did not build');
+    expect(view.reason).toContain('loadsCodeAtRunTime');
   });
 });
 

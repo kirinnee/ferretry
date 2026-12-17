@@ -95,6 +95,8 @@ export const AddedPluginViewSchema = z.strictObject({
   /** The last start error, shown on the row while the old version keeps running. */
   error: z.string().min(1).max(1000).optional(),
   osLimits: z.boolean(),
+  /** The plugin's daemon half may load or run code at run time that nobody reviewed: shown in red wherever the plugin is shown. */
+  loadsCodeAtRunTime: z.boolean(),
   programs: z.array(z.string().min(1).max(200)).max(50),
   hookPoints: z.array(HookPointSchema).max(500),
   crashes: z.number().int().nonnegative(),
@@ -114,6 +116,8 @@ export const PluginReviewSchema = z.strictObject({
   hookPoints: z.array(HookPointSchema).max(500),
   programs: z.array(z.string().min(1).max(200)).max(50),
   osLimits: z.boolean(),
+  /** The plugin declares that it may load or run code at run time that nobody reviewed: the owner is told in red before the yes. */
+  loadsCodeAtRunTime: z.boolean(),
   /** Each changed file with its line counts: the overview that opens into the diff. */
   stat: z
     .array(

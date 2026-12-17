@@ -78,7 +78,13 @@ export interface BuiltHashes {
  * names a file outside the copy, or code from a file that is not a code file, is refused (`lib/build-check.ts`).
  */
 export interface HalfBundler {
-  build(directory: FencedPath, half: Half): Promise<Bundled>;
+  build(directory: FencedPath, half: Half, options?: BuildOptions): Promise<Bundled>;
+}
+
+/** What a build is told besides the copy: the owner reads the manifest's declaration at the yes, so the build holds it to that. */
+export interface BuildOptions {
+  /** The manifest declared `loadsCodeAtRunTime: true`: the built daemon file may load or run code at run time (the owner was told in red). */
+  readonly loadsCodeAtRunTime?: boolean;
 }
 
 /** The machine agenda, as this plugin uses it: one standing ask per plugin. */

@@ -18,24 +18,47 @@ read, not what the source says, decides. Each seam states this in code and is te
 - **Review** (`lib/source-checks.ts`, `lib/diff.ts`): the owner must be able to READ what they approve. Two things are
   refused with a sentence before the owner is asked, and shown as the reason instead of a diff: facts about reading, each answered
   exactly (no guess at what code means) — a file Bun could load that the diff could not show (not UTF-8, outside a short list of
-  image and font types), an invisible or direction-changing character in code, a file name or a manifest string, a code or
-  config line longer than 2 000 characters, a top-level `bunfig.toml`, or more than 50 000 lines of text. Everything pattern-based is **advice**
+  image and font types), an invisible or direction-changing character in code, a file name or a manifest string, **a line break
+  JavaScript reads and a diff does not show** (U+2028, U+2029, U+0085 or a lone CR, in any file read as text: CRLF is fine),
+  a code or config line longer than 2 000 characters (every extension Bun loads as code — `.ts`, `.json`, `.toml`, in any
+  case), a `bunfig.toml` in any letter case, a `tsconfig`/`jsconfig` that `extends` another file, or more than 50 000 lines of text.
+  A `manifest.ts` over 64 KiB is refused before it is read. Everything pattern-based is **advice**
   in a "Worth a look" section: a macro import or a file loaded as code by its import attribute (`with { type: 'ts' }`), an import
-  that leaves the folder or names an absolute path, `tsconfig`/`jsconfig` that may redirect imports, an environment file.
+  that leaves the folder or names an absolute path, a `tsconfig`/`jsconfig` (the build ignores it), an environment file.
   Every pass is linear, no line it runs on is over 2 000 characters, and a large folder is read in slices of 256 KiB with the
   main loop given back between them (a 1 MiB line of the pattern that took the old check minutes is refused in milliseconds).
   In a diff, invisible characters are written out (`\u{202E}`).
 - **Approve** (`PluginHost.approve` → `#bring`, `#halfOf`): the bytes that were hashed are the bytes copied. **Each half is built
-  once** from that copy by `bun build --target=browser|bun --no-macros --no-install --no-env-file --metafile` in a sealed child, with the
-  copy as its working directory. The metafile (`lib/build-check.ts`) must name **only files inside the copy** and may give a
+  once** from that copy by `bun build --target=browser|bun --no-macros --no-install --no-env-file --metafile --tsconfig-override` in a
+  sealed child, with the copy as its working directory. `--tsconfig-override` names a file the daemon writes beside the copy
+  (`{}`): **no `tsconfig.json` or `jsconfig.json` of the plugin, and nothing it `extends`, is read by the build**, so a file outside
+  the approved bytes cannot shape what is built (`paths` aliases and `jsxFactory` settings in a plugin's tsconfig do not apply). The metafile (`lib/build-check.ts`) must name **only files inside the copy** and may give a
   `format` (loaded as code) **only to a code file** (`.[cm]?[jt]sx?`, `.json`, `.toml`): a `daemon/logo.png` full of JavaScript imported
-  `with { type: 'ts' }` runs as code and is refused, in both halves. The built bytes are kept beside the copy, named by its hash
+  `with { type: 'ts' }` runs as code and is refused, in both halves.
+
+  **The built daemon file is read too** (`outputProblem`, on the file Bun wrote, after Bun normalised comments, escapes and
+  `['require']`). The metafile lists only what the build resolved; a load Bun leaves for run time is in the OUTPUT. The daemon
+  half is refused when Bun's own import scan of the output lists anything but a builtin (`bun:`, `node:`), when an import
+  attribute (`with { type: … }`) is left, and — unless the manifest declares `loadsCodeAtRunTime: true` — when it loads or runs code
+  at run time in any form: `import(x)`, `require(x)`, `import.meta.require(x)` or an alias of it, a literal load of anything that is not a
+  builtin (`import.meta.require('../../editable/payload.ts')` would resolve from beside the built file), `new Worker` /
+  `SharedWorker` or the name `Worker`, `eval`, `Function` / `new Function`, `Reflect.construct|get|apply`, `globalThis[…]`, a string given to
+  a timer, a `.constructor(…)` call, `process.dlopen`, and the builtins `vm`, `worker_threads`, `module`, `bun:ffi`. A builtin named by its
+  literal (`require('node:os')`) is not a load of anything unreviewed and is fine. The client half is a browser bundle that never
+  runs in the daemon, so the output check is for the daemon half only.
+  **`loadsCodeAtRunTime: true`** is the plugin's own declaration that it needs one of those: the build then keeps it, and the
+  review (the ask, `GET …/review`, `fy plugin inspect`, the row) says in plain words, in red, _"This plugin can load and run code at
+  run time that you did not review."_ The built bytes are kept beside the copy, named by its hash
   (`plugins/<id>/<hash>.client.js`, `<hash>.daemon.js`), and **their hashes are recorded with the approval** (`clientHash`,
   `daemonHash`) as soon as the build succeeds, so an approved version that never proved itself is still served and run from
   stored files, never rebuilt.
+
 - **Run** (`BunLauncher`): the process is started on **the built `<hash>.daemon.js` and nothing else**, inside the approved copy's
   folder (so no `bunfig.toml` or `.env` is read from anywhere else; the process also gets `--no-env-file`, `--no-macros`, `--no-install` and no
-  `--preload`). Nothing is resolved from the editable folder at run time, because the file is the whole program.
+  `--preload`). The built file is the whole program: it holds no load of a file by name (the output check above refuses one) unless
+  the manifest declared `loadsCodeAtRunTime`, and the approved copy it runs in is **read-only** (files `0400`, folders `0500`, the built
+  files `0400`), so a relative load can only reach approved bytes and an accidental write fails. Read-only is not a jail (the process
+  is the owner and can `chmod`); a copy changed anyway no longer hashes to its name, which is checked at every boot.
 - **Serve** (`PluginHost.clientHalf`): after a restart the kept built files are read back and used **only if each hashes to what
   was recorded**. There is no second build: a file that does not match, or is gone, is refused, the half is not run or served and
   the row says why. A half that was approved but never built (its build failed) is not built at a restart either; the owner
@@ -51,7 +74,7 @@ daemon half runs in (built in: the daemon; added: its own process). Core and sec
 an added plugin cannot take a built-in id.
 
 `Manifest` gained five optional fields, used by added plugins and free for built-in ones: `author`, `describe`,
-`whatChanged`, `osLimits` (default false) and `programs`. `plugin.yaml` is **generated** from the manifest after every
+`whatChanged`, `osLimits` (default false), `loadsCodeAtRunTime` (default false) and `programs`. `plugin.yaml` is **generated** from the manifest after every
 approval (a listing for the registry, written next to the folder, left out of the hash); it is never hand-written.
 
 ## The folder
@@ -240,9 +263,13 @@ are in [audit.md](audit.md): plugin ids only, never source.
   copy, or loaded a file that is not a code file as code, is discarded** (the bundler's own `--metafile` list is the judge, for both
   halves), the build child is sealed, and the pinned Bun also refuses macros (`--no-macros`). A bare package name is found by Bun's
   ordinary lookup, which also reaches above the copy: any such file is outside the copy and refuses the build.
-- **A built daemon half is not jailed at run time.** The build keeps the daemon file from needing the editable folder, but a
-  half that computes an import (`import(name)`), reads a file with `fs`, or starts a `Worker` can reach any file its owner-rights
-  process can. That is the no-jail gap above, stated for the one place a build cannot see.
+- **A built daemon half is not jailed at run time; the output check is lexical.** What it refuses is every spelling Bun can
+  produce for a dynamic load or code evaluation (list above), aliases included, unless the plugin declares
+  `loadsCodeAtRunTime`. What it cannot refuse: a program that assembles the name of such a thing from parts at run time with no
+  spelling of the above in the output (a name built from pieces, then looked up through something the list does not name), reads a
+  file with `fs`, or runs another program (`Bun.spawn`; `programs` are declared separately). The process is the owner and can reach any
+  file the owner can. The declaration and the red flag are the answer for a plugin that does this on purpose; a plugin that
+  does not declare it and gets past the list is a gap in the list, not a promise.
 - **A client half can import only what the copy holds.** No package is installed (`--no-install`) and `node_modules` is not part
   of a folder, so a half that needs a package carries it as source.
 - **Per-route governance is the catch-all's**, not the plugin's: a call is a person's at `operator`, `fleet.use` for GET and

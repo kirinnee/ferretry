@@ -6,7 +6,7 @@
  * stand-ins the other real-host tests use (the kernel cannot import their daemons); nothing else is faked.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
@@ -19,6 +19,7 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { owner, testArrival } from '@ferretry/kernel/testing';
 import { AddedPluginListSchema, PluginListSchema } from '../../contract/index.ts';
 import plugin from '../../daemon/index.ts';
+import { removeTree } from '../unit/support.ts';
 
 const gate = definePlugin({
   id: 'gate',
@@ -43,7 +44,7 @@ const parents: string[] = [];
 const hosts: RunningHost[] = [];
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.stop();
-  for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
+  for (const parent of parents.splice(0)) await removeTree(parent);
 });
 
 let standing: CallStanding = ownerStanding();
@@ -180,6 +181,9 @@ describe('an added plugin, from starter to running process', () => {
     hosts.splice(0);
     const copies = join(home, 'state/plugin-host/downloads/plugins/hello-there');
     const hash = (await readdir(copies))[0]!;
+    // The copy is read-only: whoever tampers with it has to unlock it first, and that is no defence (it is the same owner).
+    await chmod(join(copies, hash, 'daemon'), 0o700);
+    await chmod(join(copies, hash, 'daemon/index.ts'), 0o600);
     await writeFile(
       join(copies, hash, 'daemon/index.ts'),
       "export default { routes: { 'GET /v1/hello-there/hello': () => ({ json: { hello: 'tampered' } }) } };\n",

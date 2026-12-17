@@ -16,6 +16,7 @@ export function pluginYaml(manifest: AddedManifest, shapes: readonly ('daemon' |
     `describe: ${scalar(manifest.describe)}`,
     ...(manifest.whatChanged === undefined ? [] : [`whatChanged: ${scalar(manifest.whatChanged)}`]),
     `osLimits: ${scalar(manifest.osLimits)}`,
+    `loadsCodeAtRunTime: ${scalar(manifest.loadsCodeAtRunTime)}`,
     `shapes: [${shapes.map(scalar).join(', ')}]`,
     manifest.programs.length === 0 ? 'programs: []' : 'programs:',
     ...manifest.programs.map(program => `  - ${scalar(program)}`),

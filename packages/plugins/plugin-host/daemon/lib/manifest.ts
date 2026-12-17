@@ -40,6 +40,8 @@ export interface AddedManifest {
   readonly describe: string;
   readonly whatChanged?: string;
   readonly osLimits: boolean;
+  /** The plugin may load or run code at run time that was not in the build (`import(name)`, `eval`, a Worker): the owner is told in red, and the build keeps it. */
+  readonly loadsCodeAtRunTime: boolean;
   readonly programs: readonly string[];
   readonly kinds: readonly string[];
   readonly routes: readonly AddedRoute[];
@@ -223,6 +225,8 @@ export function checkAddedManifest(raw: unknown, context: ManifestContext): Mani
   if (list(actions?.memberRoutes).length > 0) problems.push('an added plugin cannot declare member routes');
   const osLimits = manifest.osLimits === undefined ? false : manifest.osLimits;
   if (typeof osLimits !== 'boolean') problems.push('`osLimits` must be true or false');
+  const loadsCodeAtRunTime = manifest.loadsCodeAtRunTime === undefined ? false : manifest.loadsCodeAtRunTime;
+  if (typeof loadsCodeAtRunTime !== 'boolean') problems.push('`loadsCodeAtRunTime` must be true or false');
   const programs = manifest.programs === undefined ? [] : ProgramsSchema.safeParse(manifest.programs);
   if (!Array.isArray(programs) && !programs.success) problems.push('`programs` must be a list of program names');
   const programList = Array.isArray(programs) ? programs : programs.success ? programs.data : [];
@@ -238,6 +242,7 @@ export function checkAddedManifest(raw: unknown, context: ManifestContext): Mani
       describe: describe as string,
       ...(whatChanged === undefined ? {} : { whatChanged }),
       osLimits: osLimits === true,
+      loadsCodeAtRunTime: loadsCodeAtRunTime === true,
       programs: programList,
       kinds,
       routes,

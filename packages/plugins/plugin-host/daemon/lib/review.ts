@@ -13,6 +13,8 @@ export interface ReviewFacts {
   readonly hookPoints: readonly string[];
   readonly programs: readonly string[];
   readonly osLimits: boolean;
+  /** The manifest declares that the daemon half may load or run code at run time that nobody reviewed. */
+  readonly loadsCodeAtRunTime: boolean;
   /** The files that changed with their line counts: the overview above the diff. */
   readonly stat: readonly FileStat[];
   /** The full diff against the approved version; a first version shows every file in full. */
@@ -24,6 +26,13 @@ export interface ReviewFacts {
   /** Why the manifest was refused, when it was: the owner then sees the problem, not a diff of an unusable plugin. */
   readonly refusal: string | undefined;
 }
+
+/**
+ * What the owner reads FIRST when a plugin declares it may load code at run time: red, and in plain words. The marker
+ * (`🔴`) is what the reading surfaces colour; the sentence stands without it.
+ */
+export const RED_FLAG_SENTENCE = 'This plugin can load and run code at run time that you did not review.';
+const RED_FLAG = `## 🔴 ${RED_FLAG_SENTENCE}\nIts manifest declares \`loadsCodeAtRunTime\`. What you read below is only the code it ships with: whatever it loads while it runs (another file, a downloaded program, code it builds as text) is not in this diff and is not checked by anything. Approve only if you trust whoever wrote it.`;
 
 /** The context an ask may hold is 64 000 characters; the diff gets what the rest leaves. */
 const CONTEXT_LIMIT = 60_000;
@@ -66,6 +75,7 @@ export function reviewTitle(facts: ReviewFacts): string {
 export function reviewAsk(facts: ReviewFacts): RaiseInput {
   // The shape the owner reads, top to bottom: what the author says changed, which files and by how much, then who, then the rest.
   const head = [
+    ...(facts.loadsCodeAtRunTime ? [RED_FLAG] : []),
     facts.refusal === undefined
       ? `## What changed\nThe author's own words, shown as plain text (nothing in it is a heading or a list of this review):\n${facts.whatChanged === undefined ? '_the author did not say_' : revealInvisible(fenced(facts.whatChanged, 'text'))}`
       : `## Why it cannot be reviewed yet\n${oneLine(facts.refusal)}`,

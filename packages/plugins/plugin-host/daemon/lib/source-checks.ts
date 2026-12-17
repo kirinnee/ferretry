@@ -1,4 +1,4 @@
-import { countedPaths, type FileSet, MAX_FOLDER_LINES, plainRelativePath, utf8Text } from './files.ts';
+import { CODE_INPUT, countedPaths, type FileSet, MAX_FOLDER_LINES, plainRelativePath, utf8Text } from './files.ts';
 
 /**
  * THE ONE RULE: the BUILT FILES are the security boundary. At the owner’s yes a sealed child builds each half of the approved
@@ -7,8 +7,9 @@ import { countedPaths, type FileSet, MAX_FOLDER_LINES, plainRelativePath, utf8Te
  *
  * So nothing in THIS file is a security gate. It does two cheap, linear things for the person reading the review:
  *
- *  - `sourceProblem`: what makes a folder UNREADABLE as what it is (a name or text with an invisible character, bytes that are
- *    not UTF-8 where Bun would still load them, a line too long to read, a folder with more lines than anyone reads). These
+ *  - `sourceProblem`: what makes a folder UNREADABLE as what it is (a name or text with an invisible character, a line break
+ *    JavaScript reads but a diff does not show, bytes that are not UTF-8 where Bun would still load them, a line too long to
+ *    read, a folder with more lines than anyone reads, a settings file the build would otherwise have read). These
  *    are facts about reading, answered exactly (no pattern that guesses at what code means), and a folder that fails them is
  *    never shown as a diff and never approved.
  *  - `sourceAdvice`: what is WORTH A LOOK, shown on the review screen: a macro import, an import that leaves the folder, config
@@ -19,10 +20,16 @@ import { countedPaths, type FileSet, MAX_FOLDER_LINES, plainRelativePath, utf8Te
  * daemon’s main loop wait: the cost is bounded by the folder limits (`FOLDER_LIMITS`), and the work yields between files.
  */
 
-/** Source files Bun transpiles or bundles. */
-const CODE_FILE = /\.[cm]?[jt]sx?$/u;
-/** Config Bun may read as code or as a redirect of where imports resolve. */
-const CONFIG_FILE = /(?:^|\/)(?:tsconfig[^/]*\.json|jsconfig[^/]*\.json|bunfig\.toml)$/u;
+/** Config Bun may read as a redirect of where imports resolve (case-insensitive: a case-insensitive disk finds `TSCONFIG.JSON`). */
+const CONFIG_FILE = /(?:^|\/)(?:tsconfig[^/]*\.json|jsconfig[^/]*\.json|bunfig\.toml)$/iu;
+/** The TypeScript settings files: the build ignores them (it names its own), and one that points at another file is refused. */
+const TS_SETTINGS_FILE = /(?:^|\/)(?:ts|js)config[^/]*\.json$/iu;
+/**
+ * The line ends JavaScript knows besides `\n`: U+2028, U+2029, U+0085 (not a JS terminator, but an editor and many tools break a
+ * line on it) and a carriage return not followed by `\n`. A diff splits on `\n` only, so code after one of them is run and
+ * not shown (Trojan Source). CRLF is fine: the `\n` is there.
+ */
+const HIDDEN_LINE_BREAK = /[\u2028\u2029\u0085]|\r(?!\n)/u;
 /** The files whose text is read as text by a person or by Bun, and so is checked for characters that hide. */
 const READ_AS_TEXT = /\.(?:[cm]?[jt]sx?|json|toml|ya?ml|txt|html?|css)$/iu;
 /** The only files that may hold bytes that are not UTF-8: Bun loads them as opaque assets, never as code. */
@@ -161,8 +168,9 @@ export async function sourceProblem(files: FileSet, pause: Pause): Promise<strin
     await tick((files.get(path) as Uint8Array).length);
     if (!plainRelativePath(path)) return `${path} is not a plain file name`;
     // Bun reads `bunfig.toml` from the folder it starts in, and both the build and the process start INSIDE the copy: a
-    // file by that exact name could add a preload or a plugin to either. The name is the whole check, nothing guesses.
-    if (path === 'bunfig.toml')
+    // file by that name could add a preload or a plugin to either. The name is the whole check, nothing guesses, and a
+    // case-insensitive disk (macOS) finds `BUNFIG.toml` as well, so the case does not matter.
+    if (path.toLowerCase() === 'bunfig.toml')
       return `${path} would change how Bun builds and runs this plugin; an added plugin cannot carry one`;
     const hidden = invisibleIn(path);
     if (hidden !== undefined)
@@ -187,7 +195,12 @@ export async function sourceProblem(files: FileSet, pause: Pause): Promise<strin
     const hidden = invisibleIn(text);
     if (hidden !== undefined)
       return `${path} holds an invisible or direction-changing character (${hidden.point}) on line ${String(hidden.line)}: it can make code read differently from how it runs`;
-    if (CODE_FILE.test(path) || CONFIG_FILE.test(path)) {
+    const broken = HIDDEN_LINE_BREAK.exec(text);
+    if (broken !== null)
+      return `${path} holds a line break the diff does not show (${codePoint(broken[0])}) on line ${String(text.slice(0, broken.index).split('\n').length)}: JavaScript ends a line there, so code after it runs without being shown; use plain line ends`;
+    if (TS_SETTINGS_FILE.test(path) && /extends|\\/u.test(text))
+      return `${path} points at another settings file (extends); the build uses its own settings and reads none from a plugin, so a file that points elsewhere is not accepted`;
+    if (CODE_INPUT.test(path) || CONFIG_FILE.test(path)) {
       const long = longLine(text);
       if (long !== undefined)
         return `${path} has a line (${String(long)}) longer than ${String(MAX_LINE_CHARS)} characters; nobody reads that, and a minified file is not a source the owner can approve`;
@@ -210,7 +223,7 @@ export async function sourceAdvice(files: FileSet, pause: Pause): Promise<readon
     const text = utf8Text(files.get(path) as Uint8Array);
     if (text === undefined) continue;
     await tick(text.length);
-    if (CODE_FILE.test(path)) {
+    if (CODE_INPUT.test(path)) {
       if (MACRO_ATTRIBUTE.test(text) || escapedTypeValue(text) || CODE_ATTRIBUTE.test(text))
         note(
           `${path} looks like it asks Bun to run code while it is built (a macro import) or to load a file as code whatever its name says; the build refuses both`,
@@ -223,7 +236,7 @@ export async function sourceAdvice(files: FileSet, pause: Pause): Promise<readon
     if (CONFIG_FILE.test(path)) {
       if (/paths|baseUrl|extends|rootDirs?|\\/u.test(text))
         note(
-          `${path} may redirect where imports resolve (paths, baseUrl or extends); the build still reads only files inside the folder`,
+          `${path} may redirect where imports resolve (paths, baseUrl or extends); the build ignores it and uses its own settings`,
         );
     }
     if (/(?:^|\/)\.env(?:\.|$)/u.test(path))

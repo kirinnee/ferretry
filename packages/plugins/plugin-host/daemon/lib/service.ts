@@ -272,6 +272,7 @@ export class PluginHost {
       hookPoints: checked.manifest?.hookPoints ?? [],
       programs: checked.manifest?.programs ?? [],
       osLimits: checked.manifest?.osLimits ?? false,
+      loadsCodeAtRunTime: checked.manifest?.loadsCodeAtRunTime ?? false,
       stat: changes.stat,
       diff: changes.text,
       replaces: entry.running?.version ?? entry.approved?.version,
@@ -364,6 +365,7 @@ export class PluginHost {
       hookPoints: [...(checked.manifest?.hookPoints ?? [])],
       programs: [...(checked.manifest?.programs ?? [])],
       osLimits: checked.manifest?.osLimits ?? false,
+      loadsCodeAtRunTime: checked.manifest?.loadsCodeAtRunTime ?? false,
       stat: [...changes.stat],
       diff: changes.text,
       advice: [...checked.advice],
@@ -440,7 +442,14 @@ export class PluginHost {
     const made: { client?: Extract<HalfResult, { ok: true }>; daemon?: Extract<HalfResult, { ok: true }> } = {};
     for (const half of ['client', 'daemon'] as const) {
       if (!(half === 'client' ? target.hasClient : target.hasDaemon)) continue;
-      const result = await this.#halfOf(id, target.hash, half, directory, readiness);
+      const result = await this.#halfOf(
+        id,
+        target.hash,
+        half,
+        directory,
+        readiness,
+        target.manifest?.loadsCodeAtRunTime === true,
+      );
       if (!result.ok) {
         target.problem = `version ${target.version} was approved but its ${half} half ${readiness.kind === 'build' ? 'did not build' : 'could not be made ready'}: ${result.error}${kept}`;
         return false;
@@ -493,9 +502,10 @@ export class PluginHost {
     half: Half,
     directory: FencedPath,
     readiness: Readiness,
+    loadsCodeAtRunTime: boolean,
   ): Promise<HalfResult> {
     if (readiness.kind === 'build') {
-      const built = await this.#deps.bundler.build(directory, half);
+      const built = await this.#deps.bundler.build(directory, half, { loadsCodeAtRunTime });
       if (!built.ok) return { ok: false, error: built.error };
       await this.#deps.copies.writeBuilt(id, hash, half, built.bytes);
       return { ok: true, hash: await this.#hex(built.bytes), bytes: built.bytes };
@@ -750,6 +760,7 @@ export class PluginHost {
         ...(pending === undefined ? {} : { pending }),
         ...(runtime.error === undefined ? {} : { error: runtime.error }),
         osLimits: manifest?.osLimits ?? false,
+        loadsCodeAtRunTime: manifest?.loadsCodeAtRunTime ?? false,
         programs: [...(manifest?.programs ?? [])],
         hookPoints: [...(manifest?.hookPoints ?? [])],
         crashes: runtime.crashes,

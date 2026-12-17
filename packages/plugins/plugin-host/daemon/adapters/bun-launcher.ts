@@ -8,12 +8,14 @@ import { StdioChannel } from './stdio-channel.ts';
 /**
  * Starts an added plugin’s daemon half: Bun, on the host program, on the BUILT daemon file the owner’s approval produced
  * (`<hash>.daemon.js`, checked against the hash the approval record holds before it gets here), never on the copy’s own
- * source: the file is the whole program, so nothing is resolved from the editable folder at run time. It starts INSIDE the
- * approved copy, so no `bunfig.toml` or `.env` is read from the daemon’s own directory, and reads no `.env` at all
- * (`--no-env-file`), runs no macro, installs nothing and preloads nothing. The process is its own (not a thread of the
- * daemon, not a worker), leads its own process group so a kill reaches what it started, and sees only the sealed environment:
- * it holds no credential the daemon holds. It runs with the owner’s rights all the same: there is no jail, and a computed
- * `import(x)` or a `Worker` it starts can reach any file the owner can (declared in docs/code-plugins.md).
+ * source: the file is the whole program. The build refused every literal load of a file by name in it and every dynamic load or
+ * evaluation of code (`lib/build-check.ts`) unless the manifest declared `loadsCodeAtRunTime` (the owner was told in red).
+ * It starts INSIDE the approved copy, which is read-only (files `0400`, folders `0500`), so no `bunfig.toml` or `.env` is read
+ * from the daemon’s own directory, and reads no `.env` at all (`--no-env-file`), runs no macro, installs nothing and preloads
+ * nothing. The process is its own (not a thread of the daemon, not a worker), leads its own process group so a kill reaches
+ * what it started, and sees only the sealed environment: it holds no credential the daemon holds. It runs with the owner’s
+ * rights all the same: there is no jail, and a plugin that declared `loadsCodeAtRunTime`, or that builds a name the output
+ * check cannot see, can reach any file the owner can (declared in docs/code-plugins.md).
  */
 export class BunLauncher implements Launcher {
   constructor(
