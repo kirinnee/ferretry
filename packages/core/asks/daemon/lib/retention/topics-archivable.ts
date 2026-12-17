@@ -39,10 +39,12 @@ export function withTopics(
     },
     archive: async (id: string): Promise<RetentionOutcome> => {
       if (!(await topics.isTopic(id))) return await base.archive(id);
-      // A topic this job never listed has no cutoff: the empty one is older than every instant, so it is never archived on this word.
+      // Every attempt (the first and each retry the runner makes without listing again) carries the version the job LISTED: a topic that
+      // moved needs a new listing.
+      // What the job never listed carries version 0 (no topic has it) and no cutoff: it is told `already` or `gone` as ever, never archived.
       const listed = seen.get(id);
-      seen.delete(id);
-      const outcome = await topics.archiveTopic(id, listed?.cutoff ?? '', listed?.version);
+      const outcome = await topics.archiveTopic(id, listed?.cutoff ?? '', listed?.version ?? 0);
+      if (outcome !== 'in_use') seen.delete(id);
       switch (outcome) {
         case 'archived':
           publish.archived({ ask: id as AskId });

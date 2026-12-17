@@ -1,8 +1,9 @@
 /**
- * A card put on a topic wakes it (the Work model: a task attached to a topic keeps it, or brings it back), read on the real store:
- * a top task given a topic, a child made under a topic's tree, and a card moved into one call `attached` ONCE with the topic's ask id,
- * and only while the card is open. A write that changes none of that, or a card that is closed, calls nothing; a wake that fails
- * never fails the write; a watch that starts wakes the topic of its card, whatever lane the card is in.
+ * A task write touches the topics it may have put to work (the Work model: a task attached to a topic keeps it, or brings it back),
+ * read on the real store. ONE rule, not a list of transitions: every write that changes what makes a card count (stage, lane,
+ * parent, topic, dropped, proof) calls `attached` ONCE per topic with the ask id of the topic the card was on BEFORE and the one it is
+ * on AFTER; the touch is a no-op unless the topic is archived and something runs on it (Asks decides). A write that changes none of
+ * that calls nothing; a wake that fails never fails the write; a watch that starts wakes the topic of its card, whatever lane.
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
@@ -93,24 +94,53 @@ describe('a card put on a topic', () => {
     should(woken).deepEqual([]);
   });
 
-  it('should wake nothing for a card that is closed, new or moved', async () => {
+  it('should touch the topic of a closed card too, new or moved: whether anything runs on it is Asks’ question, not this one', async () => {
     const { rig, woken } = await open();
     await put(rig, card('F1', { topic: A7, stage: 'done' }));
     await put(rig, card('F2', { stage: 'done', parent: 'F1' }));
     await put(rig, card('F3', { stage: 'done' }));
+    should(woken).deepEqual(['A7', 'A7']);
     await rewrite(rig, 'F3', stored => ({ ...stored, parent: { id: 'F1' } }));
-    should(woken).deepEqual([]);
+    should(woken).deepEqual(['A7', 'A7', 'A7']);
   });
 
-  it('should wake the topic once an open card is put on it after it was closed', async () => {
+  it('should touch the topic the card LEFT as well as the one it joined (before and after), once each', async () => {
     const { rig, woken } = await open();
     await put(rig, card('F1', { topic: A7 }));
+    await put(rig, card('F8', { topic: { ferret: 'lead', id: 'A8' } }));
+    await put(rig, card('F2', { parent: 'F1' }));
+    woken.length = 0;
+    await rewrite(rig, 'F2', stored => ({ ...stored, parent: { id: 'F8' } }));
+    should(woken.sort()).deepEqual(['A7', 'A8']);
+    woken.length = 0;
+    await rewrite(rig, 'F8', stored => ({ ...stored, work: { ...stored.work!, topic: A7 } }));
+    should(woken.sort()).deepEqual(['A7', 'A8']);
+  });
+
+  it('should touch the topic when a closed card is REOPENED, a dropped one is restored, and a card is dropped (r3 #2)', async () => {
+    const { rig, woken } = await open();
+    await put(rig, card('F1', { topic: A7, stage: 'done' }));
     await put(rig, card('F2', { stage: 'done', parent: 'F1' }));
     woken.length = 0;
-    await rewrite(rig, 'F2', stored => ({ ...stored, parent: null }));
-    should(woken).deepEqual([]);
-    await rewrite(rig, 'F2', stored => ({ ...stored, parent: { id: 'F1' }, work: { ...stored.work!, stage: 'work' } }));
+    await rewrite(rig, 'F1', stored => ({ ...stored, work: { ...stored.work!, stage: 'work' } }));
     should(woken).deepEqual(['A7']);
+    await rewrite(rig, 'F2', stored => ({ ...stored, work: { ...stored.work!, stage: 'work' } }));
+    should(woken).deepEqual(['A7', 'A7']);
+    await rewrite(rig, 'F2', stored => ({
+      ...stored,
+      dropped: { reason: 'not needed', at: '2026-12-01T00:00:00.000Z' } as never,
+    }));
+    should(woken).deepEqual(['A7', 'A7', 'A7']);
+    await rewrite(rig, 'F2', stored => ({ ...stored, dropped: null }));
+    should(woken).deepEqual(['A7', 'A7', 'A7', 'A7']);
+  });
+
+  it('should touch nothing for a write that moves none of stage, lane, parent, topic, dropped or proof', async () => {
+    const { rig, woken } = await open();
+    await put(rig, card('F1', { topic: A7 }));
+    woken.length = 0;
+    await rewrite(rig, 'F1', stored => ({ ...stored, title: 'other words' }));
+    should(woken).deepEqual([]);
   });
 
   it('should keep the write when the wake fails, and tell it once', async () => {

@@ -192,7 +192,7 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
     }
   });
 
-  test('GPT 1: an agenda closed while its answer was out records nothing when the raiser lands it', async () => {
+  test('GPT 1 (r3): an agenda cannot be closed while its answer is out: the close is refused and the answer is recorded when the raiser lands it', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id, [{ action: CHOICE, after: 'It goes out.' }]);
     const held = gate();
@@ -201,13 +201,15 @@ describe('an agenda round is open, answering, then answered (class A)', () => {
       return 'applied';
     });
     expect((await answer(made.id, made.etag, { type: 'choice', choice: 'now' })).status).toBe(503);
-    await rig
-      .service()
-      .view('asks')
-      .close(made.id as never, { reason: 'dismissed' }, { requestId: 'dismiss-late', by: 'host' });
+    await expect(
+      rig
+        .service()
+        .view('asks')
+        .close(made.id as never, { reason: 'dismissed' }, { requestId: 'dismiss-late', by: 'host' }),
+    ).rejects.toMatchObject({ code: 'busy' });
     held.release();
     await until(async () => (await readAgenda(made.id)).answering === undefined);
-    expect(await readAgenda(made.id)).toMatchObject({ state: 'dismissed', closedAs: 'dismissed' });
+    expect(await readAgenda(made.id)).toMatchObject({ state: 'answered', closedAs: 'answered' });
   });
 
   test('GPT 1: a late answer that can be recorded nowhere is said in the log, never thrown', async () => {
@@ -379,8 +381,13 @@ describe('archive is optimistic with one guarded check (class B)', () => {
     board = { runningOn: async () => 0 };
     const topic = await makeTopic();
     expect(await prune(topic.id)).toBe('archived');
+    // nothing runs on it: a touch (a task that just closed) leaves it archived; a task that runs on it brings it back
+    await topics.touch(topic.id as never);
+    expect(await readTopic(topic.id)).toMatchObject({ state: 'archived' });
+    board = { runningOn: async () => 1 };
     await topics.touch(topic.id as never);
     expect(await readTopic(topic.id)).toMatchObject({ state: 'open' });
+    board = { runningOn: async () => 0 };
     await topics.touch(topic.id as never);
     const agenda = await makeAgenda(topic.id);
     await topics.touch(agenda.id as never);
@@ -389,8 +396,10 @@ describe('archive is optimistic with one guarded check (class B)', () => {
     // woken, then archived again, then woken again: a stamp per archive, never a replay of the first wake
     await send('POST', `/v1/agendas/${agenda.id}/answer`, human, { etag: agenda.etag, reply: { type: 'got-it' } });
     expect(await prune(topic.id)).toBe('archived');
+    board = { runningOn: async () => 1 };
     await topics.touch(topic.id as never);
     expect(await readTopic(topic.id)).toMatchObject({ state: 'open' });
+    board = { runningOn: async () => 0 };
   });
 
   test('GPT 6: the view a plugin holds can touch a topic awake', async () => {
@@ -537,6 +546,7 @@ describe('an answer that finds the round moved as it starts is refused (class A)
     const moved = new AsksService({
       store: {
         ask: (id: number) => real.ask(id),
+        one: (plan: never) => real.one(plan),
         seen: (actor: string, requestId: string) => real.seen(actor, requestId),
         commit: async () => ({ ok: false, error: { kind: 'stale', statement: 0 } }),
       } as never,

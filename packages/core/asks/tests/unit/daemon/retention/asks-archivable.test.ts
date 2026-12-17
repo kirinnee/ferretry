@@ -22,6 +22,8 @@ const store = (
   archive: async ({ id, version }) => {
     versions.push(version);
     calls.push(`archive ${id}`);
+    // the store archives only an ask whose version is the one the job listed (3), as the real update does
+    if (version !== 3 && !['A9', 'A8', 'A7'].includes(id)) return { result: 'moved' };
     return id === 'A9'
       ? { result: 'open' }
       : id === 'A8'
@@ -86,8 +88,9 @@ describe('asks offer their archive to the kernel', () => {
 
   test('archive: a real one publishes a change and an archived event once; open is refused; unknown is gone', async () => {
     const retention = new FakeRetention();
-    const world = deps(rows);
+    const world = deps([...rows, ...[9, 8, 7, 6].map(n => ({ id: `A${n}`, at: T(n) }))]);
     retention.portFor('asks').offer(asksArchivable(world.deps as never));
+    await retention.due('ask', 'archive', T(3000) as Instant, 100);
     expect(await retention.archive('ask', 'A1')).toEqual({ done: true });
     expect(world.published).toEqual(['changed A1', 'archived A1 f1']);
     expect(await retention.archive('ask', 'A9')).toMatchObject({ done: false, why: 'refused' });
@@ -100,15 +103,20 @@ describe('asks offer their archive to the kernel', () => {
     expect(world.published.slice(2)).toEqual(['changed A6', 'archived A6 -']);
   });
 
-  test('archive carries the version the job listed the ask at, once; an ask that moved on since is not archived now (GPT 7)', async () => {
+  test('every archive attempt carries the version the job listed the ask at (GPT 7, r3 B ii); a moved ask needs a new listing', async () => {
     const retention = new FakeRetention();
     const versions: (number | undefined)[] = [];
-    retention.portFor('asks').offer(asksArchivable(deps(rows, [], versions).deps as never));
+    const more = [...rows, { id: 'A5', at: T(5) }];
+    retention.portFor('asks').offer(asksArchivable(deps(more, [], versions).deps as never));
     await retention.due('ask', 'archive', T(3000) as Instant, 10);
-    expect(await retention.archive('ask', 'A1')).toEqual({ done: true });
-    // not listed again: the second archive of the same id carries no version (the store reads the ask's own)
-    expect(await retention.archive('ask', 'A1')).toEqual({ done: true });
-    expect(versions).toEqual([3, undefined]);
+    // the store answers `moved` for A5: the retry the runner makes at once carries the SAME listed version, and is moved again
     expect(await retention.archive('ask', 'A5')).toMatchObject({ done: false, why: 'in_use' });
+    expect(await retention.archive('ask', 'A5')).toMatchObject({ done: false, why: 'in_use' });
+    expect(versions).toEqual([3, 3]);
+    // done: the listing is spent, and an ask that was never listed (or listed once and archived) carries version 0, which no ask has
+    expect(await retention.archive('ask', 'A1')).toEqual({ done: true });
+    expect(await retention.archive('ask', 'A1')).toMatchObject({ done: false, why: 'in_use' });
+    expect(await retention.archive('ask', 'A4')).toMatchObject({ done: false, why: 'in_use' });
+    expect(versions).toEqual([3, 3, 3, 0, 0]);
   });
 });

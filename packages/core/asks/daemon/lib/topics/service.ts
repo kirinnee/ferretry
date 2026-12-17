@@ -92,6 +92,8 @@ const reused = (requestId: string): AskRefusedError =>
 /** How many OPEN agendas, and then how many closed ones, one topic read lists; a list of agendas pages at most this many too. */
 const AGENDAS_LISTED = 50;
 const CLOSED_LISTED = 20;
+/** How many times a read that a writer split is made again before it is refused. */
+const SNAPSHOT_ATTEMPTS = 5;
 const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
 
 const numberOf = (ref: string): number => {
@@ -350,8 +352,6 @@ export class TopicsService {
       if (parsed.etag !== etagOf(idText(row.id), row.version))
         throw new AskRefusedError('the agenda changed since you read it: read it again, then reply', 'ask_changed');
       const object = await this.#object(row.id);
-      if (object.answering !== null && parsed.reply.type === 'later')
-        throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const problem = replyProblem((stored.rounds.at(-1) as AgendaRound).action, parsed.reply);
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
@@ -378,8 +378,9 @@ export class TopicsService {
    * when the closed ones go on). An old item reads as a topic too, its own pending ask the first of its agendas.
    */
   async readTopic(ref: AskRef, options: { readonly existing: boolean }): Promise<TopicRead | undefined> {
-    const row = await this.deps.store.ask(numberOf(ref));
-    if (row === undefined) return undefined;
+    const snapshot = await this.#snapshot(numberOf(ref));
+    if (snapshot === undefined) return undefined;
+    const { row, object } = snapshot;
     if (row.kind === 'agenda') return undefined;
     const listed = await this.#listed(row);
     if (row.kind !== 'topic') {
@@ -390,8 +391,7 @@ export class TopicsService {
         ...(listed.moreClosed === undefined ? {} : { moreClosed: listed.moreClosed }),
       };
     }
-    const object = await this.#object(row.id);
-    const stored = JSON.parse(object.body_json) as { tabs: TopicBody['tabs'] };
+    const stored = JSON.parse((object as ObjectDb).body_json) as { tabs: TopicBody['tabs'] };
     return {
       id: idText(row.id),
       etag: etagOf(idText(row.id), row.version),
@@ -405,10 +405,11 @@ export class TopicsService {
 
   /** An agenda: its words, thread and links, and the current action. An old ask reads as an agenda too (its own topic). */
   async readAgenda(ref: AskRef, options: { readonly existing: boolean }): Promise<AgendaRead | undefined> {
-    const row = await this.deps.store.ask(numberOf(ref));
-    if (row === undefined) return undefined;
+    const snapshot = await this.#snapshot(numberOf(ref));
+    if (snapshot === undefined) return undefined;
+    const { row } = snapshot;
     if (row.kind !== 'agenda') return options.existing && row.kind !== 'topic' ? existingAgenda(row) : undefined;
-    const object = await this.#object(row.id);
+    const object = snapshot.object as ObjectDb;
     const stored = JSON.parse(object.body_json) as StoredAgenda;
     // The owner's reply is stamped on the round it answered, and stays there once the agenda is archived: only a real answer is a
     // reply (a dismissal is not, and a dismissed agenda is read as one: `closedAs`).
@@ -561,7 +562,8 @@ export class TopicsService {
     const row = parsed.success ? await this.deps.store.ask(idNumber(parsed.data)) : undefined;
     if (row === undefined || row.kind !== 'topic') return 'gone';
     if (row.state === 'archived') return 'already';
-    if (!(await this.#idle(row.id))) return 'in_use';
+    // The topic as the listing saw it: one that moved since (or whose version is not the listed one) waits for a new listing.
+    if ((version ?? row.version) !== row.version || !(await this.#idle(row.id))) return 'in_use';
     const done = await this.deps.store.commit({
       request: {
         caller: 'asks',
@@ -581,11 +583,15 @@ export class TopicsService {
   }
 
   /**
-   * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted); any other
-   * topic, and an id that is no topic, is left alone. What the owner of the thing calls after it stored it.
+   * Something that may run on this topic changed (a task moved, reopened, was put on it, a watch started): a topic that is archived
+   * AND has something running is open again (nothing was deleted). A topic that is open, one nothing runs on (a task that just
+   * closed) and an id that is no topic are left alone. What the owner of the thing calls after it stored the change, for the topic
+   * the thing was on before and the one it is on now: it need not know which of them gained work.
    */
   async touch(ref: AskRef): Promise<void> {
-    await this.#wake(numberOf(ref));
+    const id = numberOf(ref);
+    const row = await this.deps.store.ask(id);
+    if (row?.kind === 'topic' && row.state === 'archived' && !(await this.#idle(id))) await this.#wake(id);
   }
 
   /** Nothing runs on the topic (a count of zero from BOTH owners); an owner that cannot say is "still running". */
@@ -631,6 +637,23 @@ export class TopicsService {
   #fits(write: ObjectWrite): void {
     const problem = sizeProblem(write, this.deps.clock.now());
     if (problem !== undefined) throw new AskRefusedError(problem, 'too_large');
+  }
+
+  /**
+   * An ask's row and its document as of ONE moment: a write that lands between the two reads moves the row's version (an answer, a
+   * rewrite and an archive all do), so the row is read again after the document and the pair is used only when its version and state
+   * are still what they were. A pair a writer split is read again; one that keeps moving is refused `busy`, never combined.
+   * `object` is undefined for an ask that is neither of the two objects (an old item).
+   */
+  async #snapshot(id: number): Promise<{ readonly row: AskDb; readonly object: ObjectDb | undefined } | undefined> {
+    for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt += 1) {
+      const row = await this.deps.store.ask(id);
+      if (row === undefined) return undefined;
+      const object = row.kind === 'topic' || row.kind === 'agenda' ? await this.#object(id) : undefined;
+      const after = await this.deps.store.ask(id);
+      if (after?.version === row.version && after.state === row.state) return { row, object };
+    }
+    throw new AskRefusedError(`${idText(id)} kept changing while it was read: read it again`, 'busy');
   }
 
   async #object(id: number): Promise<ObjectDb> {

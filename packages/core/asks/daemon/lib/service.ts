@@ -88,7 +88,16 @@ import {
   deleteTabs,
   wordingOf,
 } from './store/statements.ts';
-import { clearAnswering, markAnswering } from './topics/statements.ts';
+import { clearAnswering, markAnswering, planObject, type ObjectDb } from './topics/statements.ts';
+import {
+  type PendingAnswer,
+  agendaAnswerId,
+  pendingOf,
+  pendingRefusal,
+  recordedRefusal,
+  roundsIn,
+  sameReply,
+} from './agenda-answers.ts';
 import { deliveryText } from './delivery-text.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
@@ -160,6 +169,12 @@ const TOPIC_REFUSES: ReadonlySet<string> = new Set([
   'owner-snooze',
   'owner-unsnooze',
 ]);
+/** What a round says to a reply (see {@link AsksService.#roundGate}). */
+type RoundGate =
+  | { readonly kind: 'fresh'; readonly answerId: AnswerId }
+  | { readonly kind: 'retry'; readonly pending: PendingAnswer }
+  | { readonly kind: 'recorded' };
+
 const AGENDA_REFUSES: ReadonlySet<string> = new Set(['answer', 'snooze', 'patch', 'owner-resolve', 'owner-snooze']);
 
 /** Refuses a verb of the ask API on a topic or an agenda (see above); the agenda's own reply path (`via: 'agenda'`) is let through for an agenda only. */
@@ -347,15 +362,26 @@ export class AsksService {
     const answer = AnswerInputSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
+    let round: RoundGate = { kind: 'fresh', answerId: agendaAnswerId(ref, 0) };
     await this.#act(by, requestId, 'answer', ref, answer, {
       via: 'agenda',
       authorize: async row => {
         await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering');
-        await check(row);
+        // ONE ANSWER PER ROUND: the round's own state decides before the reply is looked at (see agenda-answers.ts).
+        round = await this.#roundGate(row, answer);
+        if (round.kind !== 'recorded') await check(row);
       },
       // An agenda's round holds its answer (open, answering, answered) in the same document the rewrite reads.
       decide: async (row, digest) =>
-        await this.#decideAnswer(by, requestId, row, answer, { digest, ref, durable: true }),
+        round.kind === 'recorded'
+          ? { statements: [] }
+          : await this.#decideAnswer(by, requestId, row, answer, {
+              digest,
+              ref,
+              durable: true,
+              answerId: round.kind === 'fresh' ? round.answerId : round.pending.answerId,
+              ...(round.kind === 'retry' ? { pending: round.pending } : {}),
+            }),
     });
   }
 
@@ -378,6 +404,7 @@ export class AsksService {
       via: 'agenda',
       authorize: async row => {
         await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'snoozing');
+        await this.#roundGate(row, undefined);
         await check(row);
       },
       // No time given: the agenda returns after LATER_DEFAULT_DAYS, counted from this clock at the moment it is parked
@@ -399,7 +426,13 @@ export class AsksService {
    * The agenda's whole writes run here, so a rewrite and a reply to the same agenda are never both half way through.
    */
   async exclusive<T>(ref: string, run: () => Promise<T>): Promise<T> {
-    return await this.#single(askNumber(ref), run);
+    const id = askNumber(ref);
+    return await this.#single(id, async () => {
+      // A round whose answer was left out (a restart) is settled with its raiser before anything rewrites the agenda.
+      const row = await this.#deps.store.ask(id);
+      if (row !== undefined) await this.#settle(row);
+      return await run();
+    });
   }
 
   async close(caller: string, ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void> {
@@ -662,9 +695,16 @@ export class AsksService {
         const again = await this.#replayed(by, requestId, digest);
         if (again !== undefined) return again;
         for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-          const row = await store.ask(id);
-          if (row === undefined) throw new AskNotFoundError(ref);
+          const found = await store.ask(id);
+          if (found === undefined) throw new AskNotFoundError(ref);
+          // An agenda's answer that was out when the daemon stopped is settled with its raiser before anything else writes the agenda.
+          const row = (await this.#settle(found)) ? ((await store.ask(id)) as AskDb) : found;
           refuseObject(row, verb, step.via);
+          // A withdrawal or a dismissal never takes an answer that is out with the raiser.
+          if (row.kind === 'agenda' && (verb === 'close' || verb === 'owner-dismiss')) {
+            const pending = await this.#pendingAnswer(row.id);
+            if (pending !== undefined) throw pendingRefusal(pending);
+          }
           await step.authorize(row);
           const decision = await step.decide(row, digest);
           const done = await store.commit({
@@ -746,13 +786,30 @@ export class AsksService {
     requestId: string,
     row: AskDb,
     answer: AnswerInput,
-    options: { readonly digest: string; readonly ref: AskRef; readonly durable: boolean },
+    options: {
+      readonly digest: string;
+      readonly ref: AskRef;
+      readonly durable: boolean;
+      /** An agenda's answer id: made from the round (agenda-answers.ts). */
+      readonly answerId?: AnswerId;
+      /** The answer this round is already applying: the reply is ITS retry, and it is applied under its own identity. */
+      readonly pending?: PendingAnswer;
+    },
   ): Promise<Decision> {
     if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
     if (answer.version !== undefined && answer.version !== row.version)
       throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
-    const at = this.#deps.clock.now();
-    const act = this.#act0(by, requestId, row, answer, at);
+    // What is applied and recorded: this request's answer, or (a retry of the round's pending one) that one, whoever retried it.
+    const given: PendingAnswer = options.pending ?? {
+      answerId: options.answerId ?? answerIdOf(by, requestId),
+      by,
+      at: this.#deps.clock.now(),
+      requestId,
+      answer,
+    };
+    ({ by, requestId, answer } = given);
+    const at = given.at;
+    const act = { ...this.#act0(by, requestId, row, answer, at), answerId: given.answerId };
     const message = answer.text ?? answer.choice;
     const talk = message === undefined ? [] : [insertMessage(row.id, by, message, at)];
     if (answer.effect === 'dismiss')
@@ -797,20 +854,10 @@ export class AsksService {
     // An AGENDA's round says it is answering BEFORE the raiser hears of the answer, durably and under this queue: no rewrite of the
     // agenda lands while it is, and a reply that outlives its deadline is recorded on this round whenever it lands.
     const holding = options.durable && source?.apply !== undefined;
-    if (holding) await this.#markAnswering(row, act.answerId, by, at);
+    if (holding && options.pending === undefined) await this.#markAnswering(row, given);
     const settled = holding
       ? (running: Promise<'applied' | { readonly refused: string }>): void =>
-          void this.#reconcile({
-            ...options,
-            by,
-            requestId,
-            answer,
-            answerId: act.answerId,
-            id: row.id,
-            running,
-          }).catch((error: unknown) =>
-            this.#deps.warn?.(`asks: the late answer to ${options.ref} could not be recorded: ${String(error)}`),
-          )
+          this.#lands(row.id, options.ref, given, running)
       : undefined;
     let applied: 'applied' | { readonly refused: string } | undefined;
     try {
@@ -858,15 +905,15 @@ export class AsksService {
   }
 
   /** Writes the round's "answering" mark (see {@link markAnswering}); a round that is no longer the one that was read refuses the answer. */
-  async #markAnswering(row: AskDb, answerId: string, by: string, at: string): Promise<void> {
+  async #markAnswering(row: AskDb, given: PendingAnswer): Promise<void> {
     const done = await this.#deps.store.commit({
       request: {
         caller: SELF_CALLER,
-        requestId: `answering:${answerId}:${randomUUID()}`,
+        requestId: `answering:${given.answerId}:${randomUUID()}`,
         digest: requestDigest('answering'),
         result: '{}',
       },
-      statements: [markAnswering(row.id, row.version, JSON.stringify({ answerId, by, at }))],
+      statements: [markAnswering(row.id, row.version, JSON.stringify(given))],
     });
     if (!done.ok && done.error.kind === 'stale')
       throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
@@ -888,49 +935,124 @@ export class AsksService {
     );
   }
 
+  /** The answer a round of this agenda is applying, if any. */
+  async #pendingAnswer(id: number): Promise<PendingAnswer | undefined> {
+    return pendingOf(((await this.#deps.store.one<ObjectDb>(planObject(id))) as ObjectDb).answering);
+  }
+
   /**
-   * What a reply that outlived the deadline did when the raiser settled it. LANDED: the answer is recorded on the round it
-   * answered (under the same request id, so a retry of the request is the one answer), before anything else may write the agenda
-   * (a rewrite is refused while the round is answering). REFUSED or FAILED, or the ask was closed meanwhile (nothing to record):
-   * the round is open again, and the request that was given up on stays unanswered.
+   * What a round says to a reply (or a `later`, `answer` undefined): OPEN, so its answer is the round's (an id made from the agenda and
+   * the round); answering and the reply is the pending answer's own words, so it is that answer's retry; the same words on a round
+   * already answered, so there is nothing to do; or any other reply, refused here naming the answer the round holds. Never a second answer.
    */
-  async #reconcile(input: {
-    readonly by: string;
-    readonly requestId: string;
-    readonly answer: AnswerInput;
-    readonly ref: AskRef;
-    readonly id: number;
-    readonly answerId: string;
-    readonly running: Promise<'applied' | { readonly refused: string }>;
-  }): Promise<void> {
-    const outcome = await input.running.then(
-      value => value,
-      () => 'failed' as const,
-    );
-    if (outcome === 'applied') {
-      try {
-        await this.#act(input.by, input.requestId, 'answer', input.ref, input.answer, {
-          via: 'agenda',
-          authorize: () => undefined,
-          decide: row => {
-            if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
-            const at = this.#deps.clock.now();
-            const act = this.#act0(input.by, input.requestId, row, input.answer, at);
-            const message = input.answer.text ?? input.answer.choice;
-            const talk = message === undefined ? [] : [insertMessage(row.id, input.by, message, at)];
-            return this.#answered(row, input.by, input.answer, act, talk, true);
-          },
-        });
-        return;
-      } catch {
-        // The ask was closed (or the write failed): the round is released below.
-      }
+  async #roundGate(row: AskDb, answer: AnswerInput | undefined): Promise<RoundGate> {
+    const object = (await this.#deps.store.one<ObjectDb>(planObject(row.id))) as ObjectDb;
+    const answerId = agendaAnswerId(idText(row.id), roundsIn(object.body_json) - 1);
+    const pending = pendingOf(object.answering);
+    if (pending !== undefined) {
+      if (answer !== undefined && sameReply(pending.answer, answer)) return { kind: 'retry', pending };
+      throw pendingRefusal(pending);
     }
-    await this.#act(input.by, `${input.requestId}:late`, 'answer', input.ref, input.answer, {
-      via: 'agenda',
-      authorize: () => undefined,
-      decide: row => ({ statements: [clearAnswering(row.id, input.answerId)] }),
+    if (row.state !== 'answered') return { kind: 'fresh', answerId };
+    const recorded = JSON.parse(row.answer_json as string) as AnswerInput;
+    if (answer !== undefined && sameReply(recorded, answer)) return { kind: 'recorded' };
+    throw recordedRefusal(answerId, recorded, row.answered_by);
+  }
+
+  /**
+   * An answer that was out when this daemon stopped (or whose settling was lost) is settled with its raiser, by its own answer id,
+   * BEFORE any other act on the agenda: the raiser applies it at most once, so asking again is safe, and the round is then answered
+   * or open again, never half way. `true` when the round changed. A raiser still holding it in this process settles it itself.
+   */
+  async #settle(row: AskDb): Promise<boolean> {
+    if (row.kind !== 'agenda') return false;
+    const pending = await this.#pendingAnswer(row.id);
+    if (pending === undefined || this.#late.get(row.id)?.answerId === pending.answerId) return false;
+    const ref = idText(row.id);
+    const source = this.#sources.get(row.raiser);
+    if (source?.apply === undefined) throw pendingRefusal(pending);
+    const applying: ApplyingAnswer = {
+      answerId: pending.answerId,
+      ask: ref,
+      by: pending.by,
+      answer: pending.answer,
+      at: pending.at as Instant,
+      ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+    };
+    let outcome: 'applied' | 'refused';
+    try {
+      const applied = await this.#withDeadline(row.raiser, row.id, pending.answerId, source.apply(applying), running =>
+        this.#lands(row.id, ref, pending, running),
+      );
+      outcome = applied === 'applied' ? 'applied' : 'refused';
+    } catch (error) {
+      if (error instanceof AskRefusedError && error.code === 'source_timeout') throw error;
+      outcome = 'refused';
+    }
+    await this.#resolve(row, ref, pending, outcome);
+    return true;
+  }
+
+  /** The raiser's answer to an `apply` that outlived its deadline comes: the round is settled under the ask's queue (a failure is told, never thrown). */
+  #lands(
+    id: number,
+    ref: AskRef,
+    pending: PendingAnswer,
+    running: Promise<'applied' | { readonly refused: string }>,
+  ): void {
+    void this.#landed(id, ref, pending, running).catch((error: unknown) =>
+      this.#deps.warn?.(`asks: the late answer to ${ref} could not be recorded: ${String(error)}`),
+    );
+  }
+
+  async #landed(
+    id: number,
+    ref: AskRef,
+    pending: PendingAnswer,
+    running: Promise<'applied' | { readonly refused: string }>,
+  ): Promise<void> {
+    const outcome = await running.then(
+      value => (value === 'applied' ? ('applied' as const) : ('refused' as const)),
+      () => 'refused' as const,
+    );
+    await this.#single(id, async () => {
+      const row = await this.#deps.store.ask(id);
+      if (row !== undefined) await this.#resolve(row, ref, pending, outcome);
     });
+  }
+
+  /**
+   * The raiser applied the round's answer: it is recorded on the round, under the request it first arrived under (so that request's
+   * retry is the one answer); the raiser refused or failed: the round is open again. A round already settled meanwhile (a retry of
+   * the same reply landed it) is left as it is.
+   */
+  async #resolve(row: AskDb, ref: AskRef, pending: PendingAnswer, outcome: 'applied' | 'refused'): Promise<void> {
+    if ((await this.#pendingAnswer(row.id))?.answerId !== pending.answerId) return;
+    if (outcome === 'refused') return await this.#unmark(row.id, pending.answerId);
+    const act = {
+      ...this.#act0(pending.by, pending.requestId, row, pending.answer, pending.at),
+      answerId: pending.answerId,
+    };
+    const message = pending.answer.text ?? pending.answer.choice;
+    const talk = message === undefined ? [] : [insertMessage(row.id, pending.by, message, pending.at)];
+    const decision = this.#answered(row, pending.by, pending.answer, act, talk, true);
+    const done = unwrap(
+      await this.#deps.store.commit({
+        request: {
+          caller: pending.by,
+          requestId: pending.requestId,
+          digest: digestOf('answer', [ref, pending.answer]),
+          result: '{}',
+        },
+        statements: decision.statements,
+        changes: decision.changes as ChangeMark[],
+        outbox: decision.outbox as NonNullable<Decision['outbox']>,
+      }),
+    );
+    if (!done.replayed) {
+      this.#deps.publish.changed({ ask: ref });
+      this.#deps.publish.answered({ ask: ref, ...(decision.answered as NonNullable<Decision['answered']>) });
+    }
   }
 
   /**

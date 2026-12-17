@@ -10,6 +10,7 @@ const base: Archivable = {
   remove: async () => ({ done: false, why: 'refused', sentence: 'kept' }),
 };
 
+const CUTOFF = '2026-12-10T00:00:00.000Z' as Instant;
 const wrap = (outcome: Awaited<ReturnType<TopicPruning['archiveTopic']>>, topic = true) => {
   const published: string[] = [];
   const calls: string[] = [];
@@ -23,8 +24,8 @@ const wrap = (outcome: Awaited<ReturnType<TopicPruning['archiveTopic']>>, topic 
       ];
     },
     isTopic: async () => topic,
-    archiveTopic: async (id, cutoff) => {
-      archived.push(`${id}@${cutoff}`);
+    archiveTopic: async (id, cutoff, version) => {
+      archived.push(`${id}@${cutoff}#${version}`);
       return outcome;
     },
   };
@@ -62,26 +63,43 @@ describe('the topics the retention runner is offered', () => {
     expect(published).toEqual([]);
   });
 
-  test('a topic is archived against the cutoff it was listed by; one this job never listed has none', async () => {
+  test('every attempt carries the cutoff AND the version the job listed (r3 B ii): the runner retries without listing again', async () => {
     const { archivable, archived } = wrap('in_use');
-    await archivable.due('archive', '2026-12-10T00:00:00.000Z' as Instant, 3);
+    await archivable.due('archive', CUTOFF, 3);
+    // the first attempt and the immediate retry the runner makes are the same listed topic
     await archivable.archive('A1');
-    await archivable.archive('A9');
-    expect(archived).toEqual(['A1@2026-12-10T00:00:00.000Z', 'A9@']);
+    await archivable.archive('A1');
+    expect(archived).toEqual([`A1@${CUTOFF}#1`, `A1@${CUTOFF}#1`]);
   });
 
-  test('a topic nothing runs on is archived and said so', async () => {
-    const { archivable, published } = wrap('archived');
+  test('a topic this job never listed carries version 0, which no topic has, and no cutoff (r3 B ii)', async () => {
+    const { archivable, archived } = wrap('in_use');
+    expect(await archivable.archive('A9')).toMatchObject({ done: false, why: 'in_use' });
+    expect(archived).toEqual(['A9@#0']);
+  });
+
+  test('a topic nothing runs on is archived and said so; it needs a new listing to be asked about again', async () => {
+    const { archivable, published, archived } = wrap('archived');
+    await archivable.due('archive', CUTOFF, 3);
     expect(await archivable.archive('A1')).toEqual({ done: true });
     expect(published).toEqual(['A1']);
+    // listed once, archived once: the listing is spent and the next attempt carries version 0
+    await archivable.archive('A1');
+    expect(archived).toEqual([`A1@${CUTOFF}#1`, 'A1@#0']);
   });
 
   test('a topic archived already is done; one that is gone is refused', async () => {
-    expect(await wrap('already').archivable.archive('A1')).toEqual({ done: true });
-    expect(await wrap('gone').archivable.archive('A1')).toMatchObject({ done: false, why: 'gone' });
+    const already = wrap('already');
+    await already.archivable.due('archive', CUTOFF, 3);
+    expect(await already.archivable.archive('A1')).toEqual({ done: true });
+    const gone = wrap('gone');
+    await gone.archivable.due('archive', CUTOFF, 3);
+    expect(await gone.archivable.archive('A1')).toMatchObject({ done: false, why: 'gone' });
   });
 
   test('a topic with an open agenda or a task is in use (asked again in an hour)', async () => {
-    expect(await wrap('in_use').archivable.archive('A1')).toMatchObject({ done: false, why: 'in_use' });
+    const used = wrap('in_use');
+    await used.archivable.due('archive', CUTOFF, 3);
+    expect(await used.archivable.archive('A1')).toMatchObject({ done: false, why: 'in_use' });
   });
 });

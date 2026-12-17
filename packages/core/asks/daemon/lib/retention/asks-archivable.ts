@@ -41,9 +41,11 @@ export const asksArchivable = (deps: AsksArchivableDeps): Archivable => {
       return rows.map(row => ({ id: row.id, due: row.at as Instant }));
     },
     archive: async (id: string): Promise<RetentionOutcome> => {
-      const version = seen.get(id);
-      seen.delete(id);
-      const outcome = await deps.store.archive({ id, ...(version === undefined ? {} : { version }) });
+      // Every attempt (the first and each retry the runner makes without listing again) carries the version the job LISTED: an ask that
+      // moved needs a new listing. What the job never listed carries version 0, which no ask has: it is told `already`, `gone` or
+      // `open` as ever, and is never archived on this word.
+      const outcome = await deps.store.archive({ id, version: seen.get(id) ?? 0 });
+      if (outcome.result !== 'moved') seen.delete(id);
       switch (outcome.result) {
         case 'archived': {
           const ask = id as AskId;

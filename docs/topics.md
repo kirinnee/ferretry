@@ -18,13 +18,23 @@ is checked against the round inside that queue, on the round the answer then app
 effect: whichever comes second is refused (a stale etag, or a frozen round), and the raiser's `apply` is never reached by a reply
 the round does not take.
 
-A round has a **durable outcome**: open, **answering**, then answered (or open again, when the raiser refused or failed). The mark
-(`ask_objects.answering`, `answering: true` on a read) is written in that queue BEFORE the raiser's `apply` starts and cleared in the
-same transaction that records the answer. While it is set a whole write of the agenda is refused (409 `an answer is being applied; read
-it again shortly`) and so is a `later`. A reply that outlives its deadline (503 `source_timeout`) leaves the round answering: if the
-raiser lands it later, the reply is recorded on THAT round (under the request's own id, so its retry is the one answer) before anything
-else may write; if it refuses or fails, or the agenda was closed meanwhile, the mark is released. A restart leaves the mark until the
-owner answers again (the new answer takes over) or dismisses, because whether the raiser applied is then unknown.
+**A round takes ONE answer**, whatever the requests that try. The answer id the raiser receives is made from the agenda and the round
+(`agendaAnswerId(agenda, round index)`), never from the request, so a raiser that applies an answer by its id applies at most one to a
+round, across restarts and fresh request ids. A round is open, **answering**, then answered (or open again, when the raiser refused or
+failed). The mark (`ask_objects.answering`, `answering: true` on a read) holds that answer's id, giver, time, request id and words; it is
+written in the agenda's queue BEFORE the raiser's `apply` starts and cleared in the same transaction that records the answer.
+
+- While the round is answering, **a different reply, a `later`, a withdrawal and an owner dismissal are refused** (409, naming the pending
+  answer), and so is a whole write of the agenda. The SAME reply under a fresh request id is that answer's own retry: it is applied under
+  the pending answer's id, giver and words, and is one application.
+- A round already answered refuses any other reply (409 `closed`, naming the recorded answer); the same reply is a no-op. A close of an
+  answered agenda stays a no-op: nothing is withdrawn and the recorded answer is untouched.
+- A reply that outlives its deadline (503 `source_timeout`) leaves the round answering: if the raiser lands it later, the reply is
+  recorded on THAT round (under the request's own id, so its retry is the one answer); if it refuses or fails, the mark is released.
+- **A restart settles it first.** Before ANY other act on the agenda (a reply, a close, a whole write), a round that is still answering
+  with no raiser holding it in this process is settled with the raiser, by that same answer id (a raiser's `apply` is safe to repeat):
+  applied, so the answer is recorded; refused or failed, so the round is open again; no answer within the deadline, so it stays answering
+  (503, and then 409 for any other reply). A raiser that is not registered yet leaves it answering (409).
 
 ## Topic
 
@@ -83,10 +93,14 @@ topics' too).
 - The write decides **again inside its own transaction** against what the job SAW: it archives only a topic whose `version` is the one
   listed (a topic written since is left alone), with no open agenda, and whose last activity is not newer than the cutoff. The archive
   of an ordinary ask carries its listed `version` the same way, so an agenda whose thread went on and was answered again after the
-  listing is not closed by an old candidate (`in_use`, asked again later).
+  listing is not closed by an old candidate. **Every attempt, the first and each retry the runner makes without listing again, carries
+  the listed version**; what the job never listed carries version 0, which nothing has, so a moved item needs a new eligible listing.
 - **After** the archive the activity is read **once more**: a task, watch or agenda that attached between the first read and the write
   un-archives the topic at once. Any attach after it wakes it too: a new agenda or a round (same transaction), and a task or watch
-  through `AsksApiV2.touchTopic(topic)`, which Board calls after it stores a task on the topic (or a watch starts on a task of it).
+  through `AsksApiV2.touchTopic(topic)`. **One rule, not a list of transitions:** Board calls it for the topic a task was on BEFORE and
+  the one it is on AFTER, for every task write that changes its stage, lane, parent, topic, dropped state or proof (a reopen, a move of
+  a closed root with an open child, a closed task holding an active watch), and when a watch starts. A touch wakes a topic only when it
+  is archived AND something runs on it (a task that just closed leaves it archived).
 - **An archived topic comes back when work arrives**: a new agenda on it, a round written after a reply, or the topic written again, in the
   same transaction (the topic's version moves, so a reader's etag is refused). It is then open again and its age restarts.
   An archived topic is read and searched like any other. Nothing is deleted.
@@ -129,6 +143,8 @@ effort: a topic that cannot be made never fails the input ask). No disk alert pr
 - No UI (E16, E21), no search (E22), no writing prompt (E19).
 - A topic rewritten while an old agenda of it is closed does not restart the topic's retention age (it is keyed to the last agenda close).
 - A topic has no lead when the owner wrote it: no ferret can post an agenda on it until a lead is assigned (the Work model's lead is not set by E7a).
+- A topic or agenda read assembles the row and the document from two reads; it verifies the version and state are unchanged after the
+  document and reads again if not (5 attempts, then 409 `busy`), so a read is never a row of one version with the document of another.
 - The CLI sends one request id per call and does not reconcile an unanswered write.
 - A topic read lists at most 50 open agendas (the per-ferret cap is 20 open asks, so a topic would need three ferrets to pass it).
 - Topic and agenda reads have no per-reader check beyond the route's own (any operator caller reads any new topic or agenda).
