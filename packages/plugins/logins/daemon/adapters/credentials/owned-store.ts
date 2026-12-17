@@ -296,7 +296,7 @@ export class OwnedLoginStore {
     /** The vault's secret NAMES (never a value): an environment login is Ready only when each name it holds is there. */
     readonly secretNames?: () => Promise<ReadonlySet<string> | undefined>;
     /** The person's own Claude sign-in file, for a `store: host` login (expiry and shape only; absent judges nothing). */
-    readonly hostMaterial?: CredentialStatusPorts['hostMaterial'];
+    readonly hostFacts?: CredentialStatusPorts['hostFacts'];
   }): CredentialStatusPorts {
     return {
       local: resolution => this.local(resolution),
@@ -321,7 +321,7 @@ export class OwnedLoginStore {
       },
       heads: new InMemoryCredentialStatusStore(),
       ...(options.secretNames === undefined ? {} : { secretNames: options.secretNames }),
-      ...(options.hostMaterial === undefined ? {} : { hostMaterial: options.hostMaterial }),
+      ...(options.hostFacts === undefined ? {} : { hostFacts: options.hostFacts }),
       now: this.now,
       usageIntervalMs: options.usageIntervalMs,
     };

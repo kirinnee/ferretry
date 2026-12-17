@@ -2608,7 +2608,7 @@ scoped handle:
     A name that is one of the home's private places by identity (a bind mount or alias kept under an innocent name) is
     `fenced`, as it is for `remove` and `rename`.
   - `kernel.roots.harnessFile(absolutePath)` (`permissions.harnessFiles`, by exact basename, Runtimes with
-    `harness-home` only, and Logins for its one `.credentials.json`, read for a `store: host` Claude login's expiry and shape) reads ONE file beside a harness home (`~/.claude.json` sits beside `~/.claude`), read-only.
+    `harness-home` only, and Logins for its one file, pinned to the owner's `<home>/.claude/.credentials.json` and no other path of that name, read for a `store: host` Claude login's expiry and shape; the adapter returns only those facts, never a token) reads ONE file beside a harness home (`~/.claude.json` sits beside `~/.claude`), read-only.
     Its folder is never listable. The leaf is never a link, never a second hard link, never a device, and the name
     is checked again after the open. A hard link (`GuardedFolder.link`) stays refused: copy, or `linkTo`.
 - `remove(path)` on a root: **the leaf is never followed.** The folder the name sits in is resolved and judged inside the

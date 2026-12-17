@@ -114,6 +114,7 @@ import {
   anchorWalk,
   chainFault,
   chainProblem,
+  harnessFileGrant,
   harnessFileRefusal,
   permittedMode,
   renameNamesRefusal,
@@ -152,16 +153,6 @@ const ROOT_OWNERS: Partial<Record<RootName, string>> = {
 export function mayHoldRoot(plugin: string, name: RootName): boolean {
   const owner = ROOT_OWNERS[name];
   return owner === undefined || owner === plugin;
-}
-
-/**
- * Whether a plugin may open ONE named file of a host harness home with `RootsPort.harnessFile` (read-only; no folder, no
- * listing). Runtimes, which owns the `harness-home` root, and Logins, which reads only the expiry and shape of the
- * person's own Claude sign-in file to say whether a `store: host` login is dead. Logins still cannot hold the
- * `harness-home` ROOT (`mayHoldRoot` stays Runtimes alone). One fact, read by the real roots port and the testing host.
- */
-export function mayReadHarnessFile(plugin: string): boolean {
-  return plugin === 'logins' || mayHoldRoot(plugin, 'harness-home');
 }
 
 /** Whether a root is an owner's own (`work`, `imports`, `harness-*`, `project-files`). One fact for both hosts. */
@@ -3221,6 +3212,8 @@ export interface RootsOptions {
   readonly shareTrees?: boolean;
   /** The manifest's `permissions.shareCredentials` (`RootsPort.shareCredential`); absent, every mint is refused. */
   readonly shareCredentials?: readonly string[];
+  /** The owner's home (`kernel.paths.home()`), which pins Logins' one `harnessFile` to `<home>/.claude/.credentials.json`; absent: it opens nothing. */
+  readonly ownerHome?: () => string;
   /** The person's own Codex home as the kernel names it (`hostCodexHomeOf`), for a host sign-in; none named: `absent`. */
   readonly hostCodexHome?: () => string | undefined;
   /** The manifest's `permissions.projectFiles`, for the `project-files` root; absent, every name of it is refused. */
@@ -3412,7 +3405,7 @@ export function rootsPortFor(
     harnessFile: absolutePath => {
       const refusal = harnessFileRefusal({
         plugin: layout.plugin,
-        mayHold: mayReadHarnessFile(layout.plugin),
+        ...harnessFileGrant(layout.plugin, mayHoldRoot(layout.plugin, 'harness-home'), options.ownerHome?.()),
         roots: declared,
         names: options.harnessFiles,
         home,

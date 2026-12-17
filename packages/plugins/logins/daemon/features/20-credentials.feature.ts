@@ -52,7 +52,7 @@ export default {
         usageIntervalMs: 60_000,
         secretNames: vaultNames,
         // A login kept in the terminal is judged from its own file's expiry and shape (never a token kept).
-        hostMaterial: async () => await readHostClaudeCredential(kernel.roots, kernel.paths.home()),
+        hostFacts: async () => await readHostClaudeCredential(kernel.roots, kernel.paths.home()),
       }),
     );
     const credentials = new FleetCredentialsService({

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { RootsPort } from '@ferretry/kernel/contract';
-import type { CredentialMaterial } from '../../lib/shared/identity.ts';
+import { type HostCredentialFacts, localCredentialFacts } from '../../lib/credentials/credential-status.ts';
 
 /**
  * The most a sign-in file may be before it is refused (64 KiB): a real Claude credential file is a few KiB, and one past
@@ -12,8 +12,9 @@ export const MAX_SIGN_IN_FILE_BYTES = 64 * 1024;
 const CLAUDE_CREDENTIAL_FILE = '.credentials.json';
 
 /**
- * The person's OWN Claude sign-in file (`store: host`, `<home>/.claude/.credentials.json`), as material for the status
- * rule and nothing else: the caller keeps its expiry and shape and drops the rest. Read through the kernel's
+ * The person's OWN Claude sign-in file (`store: host`, `<home>/.claude/.credentials.json`), reduced HERE, by the shared
+ * parser, to its expiry and shape (presence flags, the expiry instant, the ended word): the text and every token in it
+ * stay inside this function and never reach the caller. Read through the kernel's
  * `RootsPort.harnessFile`, which names this one file (never a folder, never a write, never a link) and refuses anything
  * the manifest did not declare.
  *
@@ -27,14 +28,15 @@ const CLAUDE_CREDENTIAL_FILE = '.credentials.json';
 export async function readHostClaudeCredential(
   roots: Pick<RootsPort, 'harnessFile'>,
   userHome: string,
-): Promise<CredentialMaterial> {
+): Promise<HostCredentialFacts> {
   try {
     const file = roots.harnessFile(join(userHome, '.claude', CLAUDE_CREDENTIAL_FILE));
     const stat = await file.stat();
     if (stat === undefined) return { outcome: 'absent' };
     if (stat.size > MAX_SIGN_IN_FILE_BYTES)
       return { outcome: 'unreadable', reason: 'the file is larger than a sign-in file can be' };
-    return { outcome: 'found', blob: await file.readText(MAX_SIGN_IN_FILE_BYTES) };
+    const text = await file.readText(MAX_SIGN_IN_FILE_BYTES);
+    return { outcome: 'found', facts: localCredentialFacts('claude', { outcome: 'found', blob: text }, undefined) };
   } catch {
     return { outcome: 'unreadable', reason: 'the file could not be read' };
   }

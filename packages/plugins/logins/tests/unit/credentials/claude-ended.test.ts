@@ -92,10 +92,10 @@ describe('decideClaudeStatus with an ended file', () => {
     should(decideClaudeStatus(input({ checking: true })).word).equal('checking');
   });
 
-  it('without an ended word, a blanked file is the old "not signed in" with no ended', () => {
+  it('without an ended word, a blanked file is dead and dated (expiresAt 0, no refresh token), with no ended', () => {
     const { endedReason: _unused, ...rest } = input();
     const status = decideClaudeStatus(rest);
-    should(status.reason).equal('not_signed_in');
+    should(status.reason).equal('access_expired_no_refresh');
     should(status.ended).be.undefined();
   });
 });

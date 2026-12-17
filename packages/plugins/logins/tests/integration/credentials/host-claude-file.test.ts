@@ -29,18 +29,44 @@ async function world() {
     { home: fyHome, plugin: 'logins', worktrees: `${fyHome}-worktrees` },
     ['credentials', 'harness-home'],
     () => undefined,
-    { harnessFiles: ['.credentials.json'] },
+    { harnessFiles: ['.credentials.json'], ownerHome: () => userHome },
   );
   return { roots, userHome, file: join(userHome, '.claude', '.credentials.json') };
 }
 
-test("reads the person's Claude sign-in file as found material", async () => {
+test("reads the person's Claude sign-in file as expiry and shape only: no token leaves the adapter", async () => {
   const { roots, userHome, file } = await world();
-  await writeFile(file, '{"claudeAiOauth":{"expiresAt":0}}', { mode: 0o600 });
-  expect(await readHostClaudeCredential(roots, userHome)).toEqual({
+  await writeFile(
+    file,
+    JSON.stringify({
+      claudeAiOauth: {
+        accessToken: 'fake-access-token',
+        refreshToken: 'fake-refresh-token',
+        expiresAt: 1_786_000_000_000,
+      },
+    }),
+    { mode: 0o600 },
+  );
+  const read = await readHostClaudeCredential(roots, userHome);
+  expect(read).toEqual({
     outcome: 'found',
-    blob: '{"claudeAiOauth":{"expiresAt":0}}',
+    facts: { shape: { kind: 'tokens', hasAccess: true, hasRefresh: true, expiresAt: 1_786_000_000_000 } },
   });
+  expect(JSON.stringify(read)).not.toContain('fake-');
+});
+
+test('an ended file is reduced to its ended facts, again without its tokens', async () => {
+  const { roots, userHome, file } = await world();
+  await writeFile(
+    file,
+    JSON.stringify({
+      claudeAiOauth: { accessToken: '', refreshToken: '', expiresAt: 0, loginEnded: 'time_limit', note: 'fake-secret' },
+    }),
+    { mode: 0o600 },
+  );
+  const read = await readHostClaudeCredential(roots, userHome);
+  expect(read).toMatchObject({ outcome: 'found', facts: { claude: { state: 'ended', reason: 'time_limit' } } });
+  expect(JSON.stringify(read)).not.toContain('fake-');
 });
 
 test('a missing file is absent (macOS keeps the login in the keychain)', async () => {

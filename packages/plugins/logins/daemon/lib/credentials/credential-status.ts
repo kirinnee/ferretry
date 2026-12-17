@@ -87,6 +87,17 @@ export const CREDENTIAL_STATUS_LABELS: Readonly<Record<CredentialStatusWord, str
 };
 
 /**
+ * What a login kept in the person's own terminal (`store: host`) reads when its file proves it dead: the person signed
+ * out of (or timed out of) Claude Code there, so "Needs sign-in" would not say what happened or where to fix it.
+ */
+const HOST_SIGNED_OUT_LABEL = 'Signed out — sign in again';
+
+/** The words a login's status is published with: the product's four, and the host login's own for a dead one. */
+export function credentialStatusLabel(word: CredentialStatusWord, store: string): string {
+  return word === 'needs_sign_in' && store === 'host' ? HOST_SIGNED_OUT_LABEL : CREDENTIAL_STATUS_LABELS[word];
+}
+
+/**
  * WHY the word is what it is, as a closed set: the daemon publishes a code and each surface owns the
  * sentence. Never a provider message, never anything derived from credential material.
  */
@@ -766,6 +777,12 @@ export interface ActiveUsageRead {
   readonly local: LocalCredentialFacts;
 }
 
+/** What reading a host login's file yields: facts with no token in them, or the reason there are none. */
+export type HostCredentialFacts =
+  | { readonly outcome: 'found'; readonly facts: LocalCredentialFacts }
+  | { readonly outcome: 'absent' }
+  | { readonly outcome: 'unreadable'; readonly reason: string };
+
 export interface CredentialStatusPorts {
   /**
    * The store's local facts (`CachedCredentialReads.local`): a classification's inputs and a digest,
@@ -783,10 +800,11 @@ export interface CredentialStatusPorts {
   readonly refresh: FleetTokenRefreshPort;
   readonly heads: CredentialStatusStore;
   /**
-   * The person's own Claude credential file (`store: host`), read once: expiry and shape are the only things taken from
-   * it. Absent when nothing is wired; `absent` / `unreadable` (macOS keeps it in the keychain) condemns nothing.
+   * The person's own Claude credential file (`store: host`), read once and already reduced to its expiry and shape by
+   * the adapter: no token reaches this service. Absent when nothing is wired; `absent` / `unreadable` (macOS keeps it in
+   * the keychain) condemns nothing.
    */
-  hostMaterial?(harness: 'claude'): Promise<CredentialMaterial>;
+  hostFacts?(harness: 'claude'): Promise<HostCredentialFacts>;
   /**
    * The NAMES the vault holds (never a value; `undefined` when it cannot be listed). An environment login is Ready only
    * when every `${secret:NAME}` it names is among them. Absent: that is not judged.
@@ -989,16 +1007,15 @@ export class CredentialStatusService {
 
   /** A Claude login kept in the terminal, from its own file; `undefined` when it cannot be read (then it is not condemned). */
   async #hostStatus(resolution: CredentialStoreResolution): Promise<CredentialStatus | undefined> {
-    if (resolution.store !== 'host' || !isKind(resolution.harness, 'claude') || this.ports.hostMaterial === undefined)
+    if (resolution.store !== 'host' || !isKind(resolution.harness, 'claude') || this.ports.hostFacts === undefined)
       return undefined;
-    let material: CredentialMaterial;
+    let read: HostCredentialFacts;
     try {
-      material = await this.ports.hostMaterial('claude');
+      read = await this.ports.hostFacts('claude');
     } catch {
       return undefined;
     }
-    if (material.outcome !== 'found') return undefined;
-    return decideHostClaudeStatus(localCredentialFacts('claude', material, undefined), this.ports.now());
+    return read.outcome === 'found' ? decideHostClaudeStatus(read.facts, this.ports.now()) : undefined;
   }
 
   /** The vault's secret names, or `undefined` when they cannot be listed (nothing is condemned for that). */

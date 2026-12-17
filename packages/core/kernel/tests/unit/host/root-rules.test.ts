@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { RootName } from '../../../contract/ports.ts';
 import {
+  harnessFileGrant,
   harnessFileRefusal,
   permittedMode,
   renameNamesRefusal,
@@ -157,5 +158,32 @@ describe('harnessFileRefusal', () => {
     expect(ask({ absolutePath: '/home/me/.fyhome/.claude.json' })).toBe('fenced');
     expect(ask({ absolutePath: '/home/me/.fyhome/config/.claude.json' })).toBe('fenced');
     expect(ask({ absolutePath: '/home/me/.fyhome-before-2026-01-01-0000/.claude.json' })).toBe('fenced');
+  });
+
+  test('a pinned plugin opens exactly its pinned path and nothing else, even of the same name', () => {
+    const pinned = '/home/me/.claude/.credentials.json';
+    const logins = { plugin: 'logins', names: ['.credentials.json'], pin: pinned };
+    expect(ask({ ...logins, absolutePath: pinned })).toBeUndefined();
+    for (const absolutePath of [
+      '/home/other/.claude/.credentials.json',
+      '/home/me/.codex/.credentials.json',
+      '/home/me/.credentials.json',
+    ])
+      expect(ask({ ...logins, absolutePath })).toBe('outside');
+    // A pin that names nothing (no owner home known) opens nothing.
+    expect(ask({ ...logins, pin: null, absolutePath: pinned })).toBe('outside');
+  });
+});
+
+describe('harnessFileGrant', () => {
+  test('the holder of the root is unpinned; Logins is pinned to the owner’s default Claude file; any other is refused', () => {
+    expect(harnessFileGrant('runtimes', true, '/home/me')).toEqual({ mayHold: true });
+    expect(harnessFileGrant('logins', false, '/home/me')).toEqual({
+      mayHold: true,
+      pin: '/home/me/.claude/.credentials.json',
+    });
+    expect(harnessFileGrant('logins', false, undefined)).toEqual({ mayHold: true, pin: null });
+    expect(harnessFileGrant('logins', false, 'relative/home')).toEqual({ mayHold: true, pin: null });
+    expect(harnessFileGrant('claude-code', false, '/home/me')).toEqual({ mayHold: false });
   });
 });

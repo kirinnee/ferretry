@@ -253,7 +253,12 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
       </div>
 
       <div className="fy-lg-group" data-login-status={word}>
-        <AccountStatus word={word} showLabel className="text-row font-semibold text-fg" />
+        <AccountStatus
+          word={word}
+          showLabel
+          {...(checking ? {} : { label: login.status.label })}
+          className="text-row font-semibold text-fg"
+        />
         <p className="m-0 text-cell leading-base text-muted">
           {checking ? (
             <Loading kind="bar" label={`Checking with ${harnessName(login.harness)}…`} />
@@ -410,7 +415,7 @@ function LoginRow({
           data-login-row={login.id}
           onClick={onOpen}
         >
-          <AccountStatus word={login.status.word} className="mt-1" />
+          <AccountStatus word={login.status.word} label={login.status.label} className="mt-1" />
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="block min-h-9 break-words pr-40 text-row text-fg" data-login-name="">
               {breakAtAt(loginName(login))}

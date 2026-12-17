@@ -49,7 +49,7 @@ import {
   type StoredCredentialResolution,
 } from './credentials.ts';
 import {
-  CREDENTIAL_STATUS_LABELS,
+  credentialStatusLabel,
   type CredentialStatusReason,
   type CredentialStatusView,
   type CredentialSubject,
@@ -960,7 +960,7 @@ export class FleetCredentialsService {
       sharedWithTerminal: entry.credential.store === 'host',
       status: {
         word: status.word,
-        label: CREDENTIAL_STATUS_LABELS[status.word],
+        label: credentialStatusLabel(status.word, entry.credential.store),
         reason: status.reason,
         explanation: REASON_SENTENCES[status.reason],
         ...(status.since === undefined ? {} : { since: instant(status.since) }),
