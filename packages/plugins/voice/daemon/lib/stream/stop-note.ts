@@ -1,0 +1,50 @@
+import type { ReplyOut } from './reply-out.ts';
+
+/**
+ * WHETHER THE PERSON'S BARE STOP IS A STOP, kept out of the deliverer: the page's hush while a turn is heard, and the cut-off
+ * note that goes alone with the instruction to wait. It is the person's only when the page acted on it (a hush) or names the turn.
+ */
+export class StopNote {
+  /** The page stopped the reply or the work for the person while this turn was being heard: a bare stop word is then theirs, never the reply's echo. */
+  private hushed = false;
+  /** The waiting note goes alone with the instruction to wait (a spoken bare stop; a mute or a tap does not). */
+  private waits = false;
+  /** The turn last dropped as a bare stop: a cut the page names it in is that stop's own (never a later tap's, which names none). */
+  private turn: number | undefined;
+
+  constructor(out: Pick<ReplyOut, 'onCut'>, idle: () => boolean) {
+    out.onCut(() => {
+      if (!idle()) this.hushed = true;
+    });
+  }
+
+  get hushedInTurn(): boolean {
+    return this.hushed;
+  }
+
+  get waitsToGo(): boolean {
+    return this.waits;
+  }
+
+  /** A turn is over (sent, dropped, cancelled or failed; never a held one): a hush in it never makes a LATER turn's bare stop a stop. */
+  turnOver(): void {
+    this.hushed = false;
+  }
+
+  /** Turn `turn` was a bare stop over the reply: the note goes with the instruction to wait when one waits already, or when a cut names `turn`. */
+  stopped(turn: number, noteWaits: boolean): void {
+    this.turn = turn;
+    this.waits = noteWaits;
+  }
+
+  /** The page cut the reply: the cut `voiced` (none for a tap or a mute) names is that stop's own when it is the turn dropped as a bare stop. */
+  cut(voiced: number | undefined): void {
+    if (voiced !== undefined && voiced === this.turn) this.waits = true;
+  }
+
+  /** Words went out after the stop: a note sent again later must not tell the ferret they said nothing else. */
+  sent(): void {
+    this.waits = false;
+    this.turn = undefined;
+  }
+}

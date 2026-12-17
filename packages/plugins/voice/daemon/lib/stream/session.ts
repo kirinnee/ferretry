@@ -189,7 +189,7 @@ export class VoiceStream implements SocketHandler {
     this.deliverer = new Deliverer({
       parts,
       announcer: this.announcer,
-      said: this.replyOut.said,
+      out: this.replyOut,
       ended: () => this.ended,
       ferretId: () => this.ferretId,
       idle: () => this.phase === 'idle' && !this.held.active,
@@ -592,16 +592,15 @@ export class VoiceStream implements SocketHandler {
     this.last = outcome;
     this.failures = 0;
     this.phase = 'idle';
+    this.deliverer.turnOver();
     if (outcome.outcome !== 'sent') this.deliverer.notSent(outcome);
   }
 
   private failTurn(code: string): void {
     if (this.ended) return;
     // A engine that cannot load or has no memory ends the stream: every turn would fail the same way.
-    if (code === 'voice_no_memory' || code === 'voice_not_ready' || code === 'engine_failed') {
-      this.refuse(code);
-      return;
-    }
+    if (code === 'voice_no_memory' || code === 'voice_not_ready' || code === 'engine_failed')
+      return void this.refuse(code);
     this.dropStream();
     this.failures += 1;
     this.words = undefined;
@@ -609,6 +608,7 @@ export class VoiceStream implements SocketHandler {
     this.seenLength = 0;
     this.last = { turn: this.turn, outcome: 'failed', code };
     this.phase = 'idle';
+    this.deliverer.turnOver();
     this.parts.log.info('voice.stream.turn_failed', { stream: this.parts.streamId, turn: this.turn, code });
     if (this.failures >= OVERLOAD_AFTER) this.refuse('engine_overloaded');
   }
