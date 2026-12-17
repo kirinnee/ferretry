@@ -28,6 +28,19 @@ const sources = [...new Bun.Glob('packages/**/*.{ts,tsx}').scanSync({ cwd: root 
     !/\.(test|spec)\.tsx?$/u.test(path),
 );
 
+/**
+ * THE EXEMPTIONS: two modules that import a computed specifier and are never on the page's main thread.
+ *   - the walled plugin frame's shell (docs/plugin-loading.md) imports a `blob:` URL it made itself from the plugin half's bytes,
+ *     which the parent sent as data. It runs only inside an opaque-origin `<iframe sandbox="allow-scripts">`, built as its own
+ *     standalone page, so it is not part of the app's module graph and cannot reach the parser on the page's thread.
+ *   - Plugin Host's child launcher imports the daemon half of an added plugin inside a daemon child process (docs/code-plugins.md):
+ *     there is no page, and so no main thread, in that process.
+ */
+const COMPUTED_IMPORT_OFF_THE_PAGE: ReadonlySet<string> = new Set([
+  'packages/app/scripts/plugin-frame-shell/bootstrap.ts',
+  'packages/plugins/plugin-host/daemon/programs/child-main.ts',
+]);
+
 interface Import {
   readonly specifier: string;
   readonly names: string;
@@ -192,6 +205,7 @@ describe('the Durian parser and the main thread', () => {
     const reachable = reaching([`${HYPERMEDIA}/parse-message.ts`, `${HYPERMEDIA}/durian.ts`]);
     for (const [path, { computed }] of modules)
       for (const each of computed) {
+        if (COMPUTED_IMPORT_OFF_THE_PAGE.has(path)) continue;
         expect(
           each.prefix,
           `${path} has a dynamic import with no literal start: it cannot be proved not to reach the parser`,
