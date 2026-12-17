@@ -52,6 +52,18 @@ export default definePlugin({
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
       }),
+      // Restart the daemon (the plugin switch's "Restart now"): admitted and recorded as an update is, because it too
+      // changes what runs on the machine. Started through the client's own `daemon restart`, never by the daemon alone.
+      route('POST /v1/daemon/restart', {
+        naturallyIdempotent:
+          'the client’s restart takes the lifecycle claim, so a repeat waits its turn and restarts a daemon that is already fresh; it changes nothing else',
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.fleet,
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+      }),
       route('PATCH /v1/daemon/update/settings', {
         minimum: 'operator',
         caller: 'person',

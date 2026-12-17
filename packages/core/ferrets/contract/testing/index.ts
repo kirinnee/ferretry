@@ -58,6 +58,7 @@ import {
   type FormKey,
   type PickerKey,
   type RunnerFormCapture,
+  type RunnerReplyPane,
   type TranscriptEntry,
   type RunnerHeldAt,
   type RunnerExit,
@@ -273,6 +274,12 @@ export class FakeRunner implements Runner {
     visible: '',
     history: '',
   };
+  /** What `replyPane` answers for a pane this fake owns (reply streaming): a test sets `screen` to the drawing it wants parsed. */
+  replyScreen: RunnerReplyPane | undefined = { alive: true, dead: false, activeWork: false, columns: 100, screen: '' };
+  async replyPane(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerReplyPane | undefined> {
+    this.#named('replyPane', ferret);
+    return this.#owns(handle, ferret) ? this.replyScreen : undefined;
+  }
   readonly formKeys: { readonly handle: RunnerHandle; readonly key: FormKey }[] = [];
   readonly formPastes: { readonly handle: RunnerHandle; readonly text: string }[] = [];
   /** Runs after each key or paste lands, so a test can redraw `form` the way a real form would. */

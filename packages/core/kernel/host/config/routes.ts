@@ -55,15 +55,18 @@ const TextSchema = z.string().refine(text => new TextEncoder().encode(text).leng
 const PutBodySchema = z.strictObject({ path: PathSchema, text: TextSchema, etag: z.string().min(1).optional() });
 const ConfirmBodySchema = z.strictObject({ path: PathSchema, etag: z.string().min(1) });
 
-type Resolved = ConfigTarget & { readonly path: string };
+export type Resolved = ConfigTarget & { readonly path: string };
 
-/** The four handlers, keyed as the kernel's manifest declares them. */
-export function configRoutes(sources: ConfigRouteSources): Readonly<{
-  'GET /v1/config/file': RouteHandler;
-  'PUT /v1/config/file': RouteHandler;
-  'DELETE /v1/config/file': RouteHandler;
-  'POST /v1/config/confirm': RouteHandler;
-}> {
+/**
+ * What every act on a configuration file asks first: the declared file a path names, Gate's verdict for this call on it,
+ * and the writer. One place, so `PUT /v1/config/file` and the plugin switch (`POST /v1/plugins/switch`) are admitted by
+ * the SAME judgement and write through the SAME writer.
+ */
+export function configAccess(sources: ConfigRouteSources): {
+  readonly resolve: (path: string) => Resolved | undefined;
+  readonly judge: (target: Resolved, act: ConfigAct) => ConfigAccessVerdict;
+  readonly writerOrFail: () => ConfigFilesWriter;
+} {
   const resolve = (path: string): Resolved | undefined => {
     const declarations = sources.writer()?.declarations() as readonly ConfigDeclaration[] | undefined;
     const found = declarations === undefined ? undefined : targetOfPath(declarations, path);
@@ -102,6 +105,17 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
     );
   };
   const writerOrFail = (): ConfigFilesWriter => sources.writer() ?? missingWriter();
+  return { resolve, judge, writerOrFail };
+}
+
+/** The four handlers, keyed as the kernel's manifest declares them. */
+export function configRoutes(sources: ConfigRouteSources): Readonly<{
+  'GET /v1/config/file': RouteHandler;
+  'PUT /v1/config/file': RouteHandler;
+  'DELETE /v1/config/file': RouteHandler;
+  'POST /v1/config/confirm': RouteHandler;
+}> {
+  const { resolve, judge, writerOrFail } = configAccess(sources);
 
   const issuesOf = (
     issues: readonly {

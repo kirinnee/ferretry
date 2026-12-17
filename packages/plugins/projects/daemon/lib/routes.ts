@@ -15,6 +15,7 @@ import { isHomeOrAbove } from '../features/folders/fence.ts';
 import type { ProjectJobs } from '../features/jobs/index.ts';
 import { actorOf, auditText } from './audit.ts';
 import { parseBody } from './body.ts';
+import type { ProjectFolders } from './ports.ts';
 import type { ProjectRegistry } from './registry.ts';
 
 /** `GET /v1/projects`: the registered folders, oldest first. */
@@ -120,4 +121,18 @@ export const renameRoute =
     const renamed = await registry.rename(id.data, body.name);
     if (!renamed.ok) throw new ApiError(404, renamed.error.message, 'not-found');
     return jsonResponse(renamed.value);
+  };
+
+/**
+ * `GET /v1/projects/:id/folder`: whether the folder the project was registered at is still a folder on this machine. A project
+ * whose folder was moved on disk answers `present: false`, and its page offers to point at the new folder.
+ */
+export const folderRoute =
+  (registry: ProjectRegistry, folders: Pick<ProjectFolders, 'isDirectory'>): RouteHandler =>
+  async call => {
+    const id = ProjectIdSchema.safeParse(decodeParameter(call.params.get('id') ?? ''));
+    if (!id.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_project_id');
+    const project = await registry.find(id.data);
+    if (project === undefined) throw new ApiError(404, `no project ${id.data}`, 'not-found');
+    return jsonResponse({ present: await folders.isDirectory(project.path) });
   };
