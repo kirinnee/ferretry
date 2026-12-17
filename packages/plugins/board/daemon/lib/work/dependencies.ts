@@ -41,9 +41,3 @@ export const waitingOn = async (task: Task, ports: DependencyPorts): Promise<rea
   );
   return blockedBy(task, index, laneSets).map(ref => ({ ref }));
 };
-
-/** {@link waitingOn} bound to its ports, for a writer that is handed only the task it holds (the GitHub move). */
-export const waitingBy =
-  (ports: DependencyPorts) =>
-  async (task: Task): Promise<readonly Waiting[]> =>
-    await waitingOn(task, ports);

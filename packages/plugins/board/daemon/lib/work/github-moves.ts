@@ -9,9 +9,9 @@
  * task is not where this expects it, or it still waits on something) leaves the outcome as it was.
  */
 import { sectionText, type Task, workLaneOfTask } from '../../../contract/index.ts';
-import type { PrUpdateOutcome } from '../board/pr-cache.ts';
+import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
-import type { Waiting } from './dependencies.ts';
+import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
 import { stagedWork } from './stage-rules.ts';
 
 /** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else. */
@@ -74,3 +74,15 @@ export const githubMoved = async (
   );
   return { ...applied, task: built };
 };
+
+/**
+ * What the watcher's poll does to a task: the PR cache and its lane moves (`applyPrUpdate`), then the stage move a green merge
+ * makes ({@link githubMoved}), asking what the task waits on of the task as the write holds it.
+ */
+export const githubUpdated = async (
+  task: Task,
+  update: PrUpdate,
+  context: TaskContext,
+  ports: DependencyPorts,
+): Promise<PrUpdateOutcome> =>
+  await githubMoved(task, applyPrUpdate(task, update, context), context, held => waitingOn(held, ports));
