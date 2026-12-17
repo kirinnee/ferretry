@@ -23,20 +23,25 @@ function foreground(line: string, column: number): string | undefined {
   return undefined;
 }
 
-/** The measured 2.4.2 full-screen composer. Unknown screens remain unreadable, with no automatic keys. */
+/** OpenCode's footer while a turn runs: 2.4.2 and the pinned 2.4.5 both say `esc interrupt` (measured). */
+const RUNNING = /\besc interrupt\b/u;
+const WORKING: HarnessScreenReading = { working: true, atPrompt: false, composer: null };
+
+/**
+ * The measured full-screen composer: 2.4.2's start screen (footer `shift+tab agents  ctrl+p commands`) and the pinned
+ * 2.4.5 after a turn (footer `<folder>:<branch>  <tokens>  ctrl+p commands`, `tests/fixtures/tui-2.4.5/`). A footer that
+ * says `esc interrupt` is a running turn, never a prompt. Unknown screens remain unreadable, with no automatic keys.
+ */
 export const opencodeScreen: HarnessScreenReader = {
   key: 'opencode',
   read({ visible, attributed, cursorX, cursorY }) {
     if (attributed !== undefined && stripVTControlCharacters(attributed) !== visible) return UNKNOWN;
     const lines = visible.replaceAll('\r\n', '\n').split('\n');
     const closing = lines.findLastIndex(line => /^\s*╹▀{3,}/u.test(line));
-    if (
-      closing < 2 ||
-      !lines
-        .slice(closing + 1, closing + 4)
-        .some(line => line.includes('shift+tab agents') && line.includes('ctrl+p commands'))
-    )
-      return UNKNOWN;
+    const footer =
+      closing < 2 ? undefined : lines.slice(closing + 1, closing + 4).find(line => line.includes('ctrl+p commands'));
+    if (footer === undefined) return UNKNOWN;
+    if (RUNNING.test(footer)) return WORKING;
     const status = lines[closing - 1];
     if (status === undefined || !/^\s*┃\s+Build\s+(?:auto\s+)?·/u.test(status)) return UNKNOWN;
     let first = closing - 2;

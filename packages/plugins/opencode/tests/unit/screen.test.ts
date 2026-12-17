@@ -51,3 +51,37 @@ test('an empty native composer is empty; a wrong status or cursor is unreadable'
   ).toBeNull();
   expect(opencodeScreen.read({ visible, cursorX: 1, cursorY: 0 }).composer).toBeNull();
 });
+
+// Real frames of the pinned 2.4.5 TUI at 80x24 after a finished turn (`capture-pane -p`; paths and ids replaced).
+const frame = async (name: string) => ({
+  visible: (await readFile(new URL(`../fixtures/tui-2.4.5/${name}.txt`, import.meta.url), 'utf8')).replace(/\n$/u, ''),
+});
+
+test('2.4.5: the idle composer after a turn is ready (its footer no longer says shift+tab agents)', async () => {
+  const { visible } = await frame('idle');
+  expect(visible).not.toContain('shift+tab agents');
+  expect(opencodeScreen.read({ visible, cursorX: 5, cursorY: 18 })).toEqual({
+    working: false,
+    atPrompt: true,
+    composer: { text: '', placeholder: false, pasted: false },
+  });
+});
+
+test('2.4.5: a typed follow-up is read back from the composer', async () => {
+  const { visible } = await frame('filled');
+  const read = opencodeScreen.read({ visible, cursorX: 41, cursorY: 18 });
+  expect(read.atPrompt).toBe(true);
+  expect(read.composer?.text).toBe('Reply with the single word ok again.');
+});
+
+test('2.4.5: a running turn (footer `esc interrupt`) is working, never a prompt', async () => {
+  const { visible } = await frame('working');
+  expect(opencodeScreen.read({ visible, cursorX: 5, cursorY: 18 })).toEqual({
+    working: true,
+    atPrompt: false,
+    composer: null,
+  });
+  // Also when the footer still lists the agents key (measured on 2.4.5 while it retried an overloaded provider).
+  const both = visible.replace('esc interrupt  ', 'esc interrupt  shift+tab agents');
+  expect(opencodeScreen.read({ visible: both, cursorX: 5, cursorY: 18 }).working).toBe(true);
+});
