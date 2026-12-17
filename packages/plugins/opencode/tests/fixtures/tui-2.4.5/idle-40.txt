@@ -1,0 +1,17 @@
+  New session         +
+  ┃  Read turn-001.md now, then
+  ┃  follow every instruction.
+  ┃
+
+  + 1 thought, 1 read
+
+  ok
+
+  Build · GLM-4.7-Flash · 1m 28s
+
+  ┃
+  ┃
+  ┃
+  ┃  auto GLM-4.7-Flash
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /work/project:main      6.2K (3%)

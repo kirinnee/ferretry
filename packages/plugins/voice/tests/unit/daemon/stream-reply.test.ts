@@ -57,6 +57,7 @@ interface Fake {
 async function rig(
   options: {
     reply?: 'fake' | 'none';
+    spotter?: StreamParts['spotter'];
     ready?: boolean;
     start?: object;
     fake?: Partial<Fake>;
@@ -122,6 +123,7 @@ async function rig(
       openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
     },
     reply,
+    spotter: options.spotter,
     clock,
     downstream,
     streamId: 's1',
@@ -185,6 +187,73 @@ async function rig(
 }
 
 const SESSION = 'vm-test-session';
+
+describe('the voice stream: the keyword spotter', () => {
+  /** A port that hears every unit and answers the hit it is given, once. */
+  const portFake = () => {
+    const port = {
+      fed: 0,
+      resets: 0,
+      closed: false,
+      hit: undefined as { keyword: string; agoS: number } | undefined,
+      async feed() {
+        port.fed += 1;
+        const hit = port.hit;
+        port.hit = undefined;
+        return hit;
+      },
+      async reset() {
+        port.resets += 1;
+      },
+      close() {
+        port.closed = true;
+      },
+    };
+    return port;
+  };
+
+  test('hears the uplink only while the reply plays, and a loud keyword with no turn open is a bare stop of its own', async () => {
+    const port = portFake();
+    const r = await rig({ spotter: async () => port });
+    await r.run(600);
+    expect(port.fed).toBe(0);
+    r.speak(0, 'Hello there my friend, how are you doing today?');
+    await r.run(2_800);
+    expect(port.fed).toBeGreaterThan(0);
+    port.hit = { keyword: 'STOP', agoS: 0.04 };
+    await r.clock.advance(40);
+    const latest = r.units().at(-1)?.snapshot.nonce;
+    r.stream.fromClient(uplink('clean', { loud: true, echo: latest }));
+    await settle();
+    const last = r.units().at(-1)?.snapshot;
+    expect(last?.last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+    expect(last?.words?.text).toBe('Stop.');
+    r.stream.close();
+    expect(port.closed).toBe(true);
+  });
+
+  test('a keyword over quiet sound, with no turn open, cuts nothing', async () => {
+    const port = portFake();
+    const r = await rig({ spotter: async () => port });
+    await r.run(600);
+    r.speak(0, 'Hello there my friend, how are you doing today?');
+    await r.run(2_800);
+    port.hit = { keyword: 'STOP', agoS: 0.04 };
+    await r.run(200);
+    expect(r.units().at(-1)?.snapshot.last).toBeUndefined();
+  });
+
+  test('a stream that ended before the spotter opened does not keep it', async () => {
+    const port = portFake();
+    let open: (value: typeof port) => void = () => undefined;
+    const r = await rig({ spotter: () => new Promise(resolve => (open = resolve)) });
+    await r.run(600);
+    r.stream.close();
+    open(port);
+    await settle();
+    expect(port.closed).toBe(true);
+  });
+});
 
 describe('the voice stream: the reply voice', () => {
   test('a stream that asks gets the larger unit from its very first one, and learns the voice is loading, then ready', async () => {

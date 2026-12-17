@@ -5,6 +5,7 @@ import type {
   FormKey,
   PickerKey,
   RunnerFormCapture,
+  RunnerReplyPane,
   PaneNotReadyReason,
   QueueOutcome,
   RunnerComposerCleared,
@@ -201,6 +202,13 @@ export interface FerretHarness {
    * `capture` answers `no_pane` / `plugin_unavailable` as `observe` does; `key` and `paste` answer as `deliver` does.
    */
   readonly form?: HarnessForm;
+  /**
+   * Additive (reply streaming, `docs/reply-streaming.md`): ONE masked capture of the ferret's pane for a harness's own
+   * PANE DRAFT parser (the runner's `replyPane`; reads only, nothing typed). `no_pane` when the ferret has no live pane
+   * or the read was refused or held, `plugin_unavailable` when the runner cannot capture. The capture goes to the
+   * harness's parser only and is never stored or quoted. Bound to the seam's own ferret.
+   */
+  replyPane?(): Promise<Result<RunnerReplyPane, HarnessRefusal>>;
   /**
    * Additive (ACP): answers the permission request the ferret's runner holds (its `RunnerLook.request`, digest
    * `requestId`) with a person's choice: the runner's `answerRequest`, no key pressed. `unsupported` when the ferret's

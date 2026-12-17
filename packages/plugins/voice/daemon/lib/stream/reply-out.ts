@@ -93,6 +93,14 @@ const none = (id: number, failed?: string): Outgoing => ({
 });
 
 /**
+ * Where the ids of the machine's OWN lines (the speaker lock's question and its re-learn sentence) begin. The device names the line it
+ * was playing by ITS id (its own counter, from 0, growing for the whole stream), so an own line takes an id from this range, which no
+ * device line reaches: a cut that names one is told apart from a cut of the reply without a guess, and the device still plays the line
+ * (it ignores only sound with an id below its last hush, and the device's counter stays far below this).
+ */
+const OWN_LINE_ID_BASE = 2_000_000_000;
+
+/**
  * How long after the first sound of a run went down the phone may still not be playing it (the downlink, its decoder and its
  * output). Speech that starts inside it may have begun before the person heard anything, so it is never counted as overlap.
  */
@@ -154,6 +162,8 @@ export class ReplyOut {
    * (a heard line is what the barge-in note reports). Bounded to the newest `BEGAN_MAX`: the machine holds far fewer waiting.
    */
   private nextId = 0;
+  /** The id of the next line of the machine's OWN ({@link OWN_LINE_ID_BASE}). */
+  private nextOwnId = OWN_LINE_ID_BASE;
   private readonly began = new Set<number>();
   /**
    * The runs of sound the phone plays, projected from what went down (newest last), for {@link playingAt}. A phone plays the
@@ -208,6 +218,11 @@ export class ReplyOut {
    */
   nearReply(atMs: number | undefined): boolean {
     return atMs !== undefined && this.runs.some(run => atMs >= run.start && atMs <= run.end + ECHO_TAIL_MS);
+  }
+
+  /** The words the reply's own sound said around `atMs` (the echo window): what a keyword heard there may be only the reply coming back. */
+  echoWords(atMs: number | undefined): readonly string[] {
+    return this.echo.recent(atMs);
   }
 
   /**
@@ -331,7 +346,7 @@ export class ReplyOut {
       this.queueSound(none(frame.id, refusal));
       return;
     }
-    this.enqueue(frame.id, frame.text);
+    this.enqueue(frame.id, frame.text, true);
   }
 
   private refusalFor(): string | undefined {
@@ -342,8 +357,8 @@ export class ReplyOut {
         : undefined;
   }
 
-  private enqueue(id: number, text: string): void {
-    this.said.line(id, text);
+  private enqueue(id: number, text: string, counted: boolean): void {
+    if (counted) this.said.line(id, text);
     this.spokenQueue.push({ id, text });
     void this.drain();
   }
@@ -356,8 +371,20 @@ export class ReplyOut {
     if (this.refusalFor() !== undefined) return undefined;
     const id = this.nextId;
     this.nextId += 1;
-    this.enqueue(id, text);
+    this.enqueue(id, text, true);
     return id;
+  }
+
+  /**
+   * A line that is the machine's OWN (the speaker lock's question and its re-learn sentence), not the ferret's reply: spoken like any
+   * line, but it takes an id from {@link OWN_LINE_ID_BASE} and is never counted in what the person heard of a reply, so a cut that
+   * names it makes no cut note and leaves the reply's lines as they were.
+   */
+  sayOwn(text: string): void {
+    if (this.refusalFor() !== undefined) return;
+    const id = this.nextOwnId;
+    this.nextOwnId += 1;
+    this.enqueue(id, text, false);
   }
 
   /** The machine takes a line it chose back (a newer line outdated it): nothing of it is sent unless the person already heard its start. */
@@ -379,7 +406,9 @@ export class ReplyOut {
   private hush(cut?: SpeechCut, voiced?: number): void {
     if (cut === undefined) this.said.clear();
     else {
-      if (this.said.cut(cut)) this.host.noteSoon(this.host.pauseMs(), voiced);
+      // A cut of the machine's own line is no cut of the reply: nothing is told and the reply's lines are left as they were.
+      const own = 'samples' in cut && cut.id >= OWN_LINE_ID_BASE;
+      if (!own && this.said.cut(cut)) this.host.noteSoon(this.host.pauseMs(), voiced);
       for (const listener of [...this.cutListeners]) listener();
     }
     this.hushes += 1;
