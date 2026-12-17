@@ -42,6 +42,15 @@ function fixture(
   logins.setModelSources(
     ModelCatalogSourcesSchema.parse({
       catalogs: {
+        gateway: {
+          id: 'gateway',
+          origin: 'built-in',
+          label: 'Your gateway',
+          docs: 'https://example.test/gateway',
+          verified: '2026-12-01',
+          customIds: true,
+          claude: half('claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'),
+        },
         zai: {
           id: 'zai',
           origin: 'built-in',
@@ -53,7 +62,10 @@ function fixture(
           ...(options.opencode === undefined ? {} : { opencode: options.opencode }),
         },
       },
-      presets: [{ id: 'zai-glm', catalog: 'zai', variables: {} }],
+      presets: [
+        { id: 'zai-glm', catalog: 'zai', variables: {} },
+        { id: 'custom-gateway', catalog: 'gateway', variables: {} },
+      ],
     }),
   );
   const lists = {
@@ -154,4 +166,29 @@ test('a catalog with only an unrelated half, and a Logins that cannot answer, of
 test('a recorded-list read that fails is no list: the catalog answers', async () => {
   const f = { ...fixture(), modelLists: async () => Promise.reject(new Error('down')) } as never;
   expect((await loginModelIds(f, 'glm', plan())).ids).toEqual(['glm-5.4', 'glm-5.3-flash']);
+});
+
+test('a generic gateway login borrows no stock catalog: only its live list and the plan default are offered', async () => {
+  const gateway = (live?: readonly string[]) => {
+    const f = fixture(live === undefined ? {} : { live });
+    f.setTemplates([
+      {
+        id: 'glm',
+        kind: 'templates',
+        harness: HarnessKeySchema.parse('ferretry-free'),
+        preset: 'custom-gateway',
+        env: { ZAI_API_KEY: '${secret:ZAI_API_KEY}' },
+      },
+    ]);
+    return f;
+  };
+  expect(await loginModelIds(gateway(), 'glm', plan('team-chat'))).toEqual({
+    ids: ['team-chat'],
+    defaultModel: 'team-chat',
+  });
+  expect(await loginModelIds(gateway(), 'glm', plan())).toEqual({ ids: [] });
+  expect(await loginModelIds(gateway(['team-chat']), 'glm', plan('team-chat'))).toEqual({
+    ids: ['team-chat'],
+    defaultModel: 'team-chat',
+  });
 });

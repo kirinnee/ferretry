@@ -249,3 +249,15 @@ test('the Z.ai coding-plan preset maps to its own models.dev provider when disco
     choices: [{ id: 'zai-coding-plan/glm-5.4', label: 'GLM-5.4' }],
   });
 });
+
+test('a borrowed Claude id the Coding Plan provider does not list (pay-as-you-go glm-5.3-flashx) is never prefixed into a choice or the default', async () => {
+  const claude = {
+    models: [
+      { id: 'glm-5.3-flashx', label: 'GLM-5.3-FLASHX', tier: 'balanced', efforts: [], default: true },
+      { id: 'glm-5.4', label: 'GLM-5.4', tier: 'best', efforts: [] },
+    ],
+  };
+  expect(await opencodeModels(hostedFixture({ halves: { claude } }), 'zai-key', now)).toEqual({
+    choices: [{ id: 'zai-coding-plan/glm-5.4', label: 'GLM-5.4' }],
+  });
+});

@@ -29,6 +29,13 @@ const HALF_OF_WIRE: Readonly<Record<Wire, string>> = {
   'openai-responses': 'codex',
 };
 
+/**
+ * The presets whose catalog is tied to the endpoint they resolve to (z.ai's catalog lists what z.ai's own endpoint serves).
+ * A generic gateway preset (custom gateway, LiteLLM, OpenRouter, Vercel) has a catalog of stock ids that its endpoint may not
+ * serve at all, so it never lends them to a login: only the login's live list and the plan default are offered.
+ */
+const CATALOG_TIED_PRESETS: ReadonlySet<string> = new Set(['zai-glm']);
+
 /** The ids a catalog half lists (id, label and the like are not lists of models). */
 const modelsOfHalf = (value: unknown): readonly string[] => {
   const models = (value as { readonly models?: unknown } | null)?.models;
@@ -50,6 +57,7 @@ async function catalogModelIds(
     const [templates, sources] = await Promise.all([logins.environmentTemplates(), logins.modelSources()]);
     const template = templates.find(item => item.id === login);
     if (template?.kind !== 'templates') return [];
+    if (template.preset === undefined || !CATALOG_TIED_PRESETS.has(template.preset)) return [];
     const catalogId = sources.presets.find(preset => preset.id === template.preset)?.catalog;
     const catalog = catalogId === undefined ? undefined : sources.catalogs[catalogId];
     return modelsOfHalf((catalog as Readonly<Record<string, unknown>> | undefined)?.[HALF_OF_WIRE[wire]]);

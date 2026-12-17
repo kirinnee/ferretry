@@ -38,6 +38,13 @@ const BORROWABLE_HALVES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * The model ids OpenCode's `zai-coding-plan` provider lists, read from https://models.dev/providers/zai-coding-plan/ on
+ * 2026-12-17. A borrowed Claude half is a mutable catalog that may also hold pay-as-you-go ids (`glm-5.3-flashx`) this
+ * provider does not serve, so a borrowed id is offered only when it is named here.
+ */
+const ZAI_CODING_PLAN_IDS: ReadonlySet<string> = new Set(['glm-5.3', 'glm-5.3-flash', 'glm-5.4']);
+
+/**
  * What the HOSTED catalog lists for the login's provider, when no models.dev discovery is held (the default install
  * has none until the signed document arrives, and it carries only the providers Ferretry has a preset for): the
  * OpenCode half, then a borrowed half only when the preset's mapping is verified.
@@ -49,16 +56,19 @@ function hostedChoices(
 ): HarnessRuntimeModels {
   const keys = ['opencode', ...(preset === undefined ? [] : (BORROWABLE_HALVES[preset] ?? []))];
   const halves = catalog as Readonly<Record<string, ModelHalf | undefined>> | undefined;
-  const half = keys.map(key => halves?.[key]).find(candidate => candidate !== undefined);
+  const key = keys.find(candidate => halves?.[candidate] !== undefined);
+  const half = key === undefined ? undefined : halves?.[key];
   if (half === undefined) return { choices: [] };
+  const borrowed = key !== 'opencode';
+  const models = borrowed ? half.models.filter(model => ZAI_CODING_PLAN_IDS.has(model.id)) : half.models;
   const named = (id: string): string => (id.startsWith(`${providerId}/`) ? id : `${providerId}/${id}`);
-  const choices = half.models.map(model => ({
+  const choices = models.map(model => ({
     id: named(model.id),
     label: model.label,
     ...(model.context === undefined ? {} : { context: model.context }),
     ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
   }));
-  const preferred = half.models.find(model => model.default === true);
+  const preferred = models.find(model => model.default === true);
   return { choices, ...(preferred === undefined ? {} : { default: named(preferred.id) }) };
 }
 
