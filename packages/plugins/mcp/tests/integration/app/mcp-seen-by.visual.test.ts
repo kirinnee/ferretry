@@ -94,7 +94,7 @@ describe('Settings › MCP servers: "Seen by" names runtimes in words (Q8a)', ()
 const withScene = async (
   viewport: (typeof VIEWPORTS)[number],
   theme: 'studio-light' | 'studio-dark',
-  data: 'healthy' | 'builtins' | 'twins',
+  data: 'healthy' | 'builtins' | 'twins' | 'parked',
   name: string,
   check: (tab: Awaited<ReturnType<Browser['newPage']>>) => Promise<void>,
 ): Promise<void> => {
@@ -158,6 +158,25 @@ describe('Settings › MCP servers: two runtimes on one profile (L231b)', () => 
           expect(seen).toContain('Claude · signed in on this machine — atomi@example.test');
           expect(seen).toContain('Claude · signed in on this machine — llm1@example.test');
           expect(await tab.locator('[data-settings="mcp"]').innerText()).not.toMatch(/claude-(atomi|llm1)/u);
+        });
+      });
+});
+
+describe('Settings › MCP servers: a parked wrapper (REG-W2)', () => {
+  for (const viewport of VIEWPORTS)
+    for (const theme of ['studio-light', 'studio-dark'] as const)
+      it(`reads "Wrapper stopped" with its reason and Sign in again, inside the screen (${viewport.name}, ${theme})`, async () => {
+        await withScene(viewport, theme, 'parked', 'wrapper-stopped', async tab => {
+          const row = tab.locator('[data-mcp-row]').first();
+          const text = (await row.innerText()).replaceAll('\n', ' ');
+          expect(text).toContain('Wrapper stopped');
+          expect(text).toContain('stopped 3 times in 10 minutes');
+          expect(
+            await tab
+              .locator('[data-settings="mcp"]')
+              .getByRole('button', { name: /Sign in again/u })
+              .count(),
+          ).toBeGreaterThan(0);
         });
       });
 });
