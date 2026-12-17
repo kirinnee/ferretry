@@ -375,6 +375,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
+      # The real-Codex tests (packages/plugins/mcp/tests/integration/codex-real-merge.test.ts) skip where `codex` is not on PATH, so
+      # without this step they would prove nothing in CI. The exact version they were measured with, from npm (the platform binary is an
+      # optional dependency, so no install script is needed), put on PATH for the groups below. Nothing here reads a login.
+      - name: Install the pinned Codex the real-Codex tests launch
+        run: |
+          set -euo pipefail
+          ./scripts/ci/in-devshell.sh npm install --prefix "${RUNNER_TEMP}/codex" --ignore-scripts --no-audit --no-fund --save-exact "@openai/codex@0.170.0"
+          echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
       - name: Run this part's integration groups
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage

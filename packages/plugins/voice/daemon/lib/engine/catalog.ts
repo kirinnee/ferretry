@@ -75,3 +75,64 @@ export const ENGINE_FILES: readonly EngineFile[] = [
     sha256: 'fd078a39438a65660fc6c9df8d42fc886b5bf2931d6dbdd8dc51a17b1221499f',
   },
 ];
+
+/**
+ * THE KEYWORD SPOTTER'S FILES (`daemon/lib/stream/keyword-spotter.ts`): the k2-fsa `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`
+ * streaming zipformer (English, BPE-500, chunk 16 / left 64), the int8 encoder and joiner and the fp32 decoder, fetched one file at a
+ * time from the model's ModelScope repository at ONE commit (the same bytes are the `kws-models` release tarball at
+ * https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models). They live in a folder of their own, so a machine that installed
+ * speech before they existed is still ready, and the stream never needs them (no file, no spotter: today's path runs alone).
+ * `keywords` is the model's own sample keyword file: the library insists on a keyword file that exists, and ours are given per stream.
+ *
+ * LICENCE (the owner ruled it fine for Ferretry as it is; revisit if it is ever sold): the weights are Apache-2.0 (the model’s page says `license: Apache License
+ * 2.0`), which an AGPL-3.0-only product may redistribute with attribution. They were trained on GigaSpeech XL, whose AUDIO is gated to
+ * "non-commercial research and educational purposes" (https://huggingface.co/datasets/speechcolab/gigaspeech; the GigaSpeech code is
+ * Apache-2.0). Whether a data term reaches weights trained on the data is unsettled; the weights' own stated licence is Apache-2.0.
+ */
+const KWS =
+  'https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/resolve/1fbfe6c5d370fa6c8d3b85b227133c1e16b19ff9';
+
+/** `state/voice/models/<KWS_DIR>/<role>`. */
+export const KWS_DIR = 'kws-zipformer-gigaspeech-3.3m';
+
+export const KWS_FILES: readonly EngineFile[] = [
+  {
+    role: 'kws-encoder',
+    label: 'Keyword spotter encoder',
+    url: `${KWS}/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx`,
+    bytes: 4_807_159,
+    sha256: '1e721676515bcd42a186979733981213c66c80db680e1cc582dfedf3be76e678',
+  },
+  {
+    role: 'kws-decoder',
+    label: 'Keyword spotter decoder',
+    url: `${KWS}/decoder-epoch-12-avg-2-chunk-16-left-64.onnx`,
+    bytes: 1_063_189,
+    sha256: 'f61ebd3eed3773a44d088d53dfae92dbb6aec4839f4dcaee2d402414741663a3',
+  },
+  {
+    role: 'kws-joiner',
+    label: 'Keyword spotter joiner',
+    url: `${KWS}/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx`,
+    bytes: 163_380,
+    sha256: 'eae9da0c7e1e6c6a3f4cc42d167899c388f6c6701b94cb96320e4f55df79624c',
+  },
+  {
+    role: 'kws-tokens',
+    label: 'Keyword spotter vocabulary',
+    url: `${KWS}/tokens.txt`,
+    bytes: 5_006,
+    sha256: 'fd2ded4050a55d2b1578870ba8697d02371980217806b7558bd0a5cc60f3ba53',
+  },
+  {
+    role: 'kws-keywords',
+    label: 'Keyword spotter sample keywords',
+    url: `${KWS}/keywords.txt`,
+    bytes: 184,
+    sha256: 'b1740c4925d7c83337de2cffa04e8d35450fab2af8f583e65c54aad6257c4bd6',
+  },
+];
+
+/** The credit and licence of the keyword model, said wherever the model is named (docs/voice/host.md carries the same words). */
+export const KWS_NOTICE =
+  'Keyword spotting uses k2-fsa sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models; model page https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01), weights licensed Apache-2.0. It was trained on GigaSpeech, whose audio is gated to non-commercial research and educational use (https://huggingface.co/datasets/speechcolab/gigaspeech); whether that term reaches the weights is unsettled; the owner ruled the licence fine for Ferretry as it is, to be revisited if it is ever sold.';

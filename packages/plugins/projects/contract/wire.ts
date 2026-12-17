@@ -217,3 +217,18 @@ export type ProjectRefusal = z.infer<typeof ProjectRefusalSchema>;
  */
 export const RenameProjectRequestSchema = z.strictObject({ name: z.string().trim().min(1) });
 export type RenameProjectRequest = z.infer<typeof RenameProjectRequestSchema>;
+
+/**
+ * `POST /v1/projects/:id/move` (Projects design, "Folder moved"): the person moved the project's folder on disk and says where it
+ * is now. The project keeps its id, name, board, settings and accounts; only the folder changes. `confirmHome` is a PERSON's
+ * explicit "use my home folder anyway", as at registration.
+ */
+export const MoveProjectRequestSchema = z.strictObject({
+  folder: ProjectPathSchema,
+  confirmHome: z.boolean().optional(),
+});
+export type MoveProjectRequest = z.infer<typeof MoveProjectRequestSchema>;
+
+/** `GET /v1/projects/:id/folder`: whether the folder the project was registered at is still a folder on this machine. */
+export const ProjectFolderStatusSchema = z.strictObject({ present: z.boolean() });
+export type ProjectFolderStatus = z.infer<typeof ProjectFolderStatusSchema>;

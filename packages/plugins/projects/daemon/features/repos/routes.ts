@@ -20,7 +20,7 @@ import { folderPolicy } from '../folders/policy.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
 import { isScannableRepoName, type ScanDeps, scanRepos } from './scan.ts';
 
-const projectId = (raw: string | undefined) => {
+export const projectId = (raw: string | undefined) => {
   const id = ProjectIdSchema.safeParse(decodeParameter(raw ?? ''));
   if (!id.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_project_id');
   return id.data;
@@ -109,7 +109,7 @@ export const scanJobRoute =
   };
 
 /** Scans the project folder, keeps what it found on the record and answers it; the gate is the call's one outside-home decision. */
-const keepScan = async (
+export const keepScan = async (
   registry: ProjectRegistry,
   scan: ScanDeps,
   listChanged: (id: ProjectId) => void,

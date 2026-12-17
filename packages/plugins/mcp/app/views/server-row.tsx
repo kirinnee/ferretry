@@ -12,15 +12,24 @@ import { Button, cn, type PlainFailure, plainFailure } from '@ferretry/app/ui';
 import { harnessWord } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import type { McpApprovePreview, McpInventoryServer, McpOAuthFlow } from '../../contract/index.ts';
-import { approveMcpServer, checkMcpServer, type McpClient, previewMcpApproval, startMcpSignIn } from '../lib/client.ts';
+import {
+  approveMcpServer,
+  checkMcpServer,
+  type McpClient,
+  previewMcpApproval,
+  startMcpSignIn,
+  switchMcpServer,
+} from '../lib/client.ts';
 import {
   checkedTools,
   MCP_SCOPE_LABEL,
   MCP_SCOPE_TITLE,
   MCP_TRANSPORT_LABEL,
   type McpCheckState,
-  type McpTone,
+  mcpOriginLabel,
   mcpRowStatus,
+  mcpSwitchState,
+  type McpTone,
 } from '../lib/mcp-model.ts';
 import { changeRefusalSentence, refusalCode } from '../lib/refusal.ts';
 import { mcpRedirectUri } from '../lib/sign-in-model.ts';
@@ -55,6 +64,10 @@ export interface McpServerActions {
   /** Approve exactly what the preview showed. */
   readonly approve: (server: McpInventoryServer) => Promise<void>;
   readonly cancelApprove: (server: McpInventoryServer) => void;
+  /** Whether a row may offer its on/off switches: only where a ferret is known (the switches are per ferret and per project). */
+  readonly canSwitch: boolean;
+  /** Turns one row on or off for this ferret or for its whole project; the list is read again after. */
+  readonly switchRow: (server: McpInventoryServer, scope: 'ferret' | 'project', on: boolean) => Promise<void>;
   readonly checks: ReadonlyMap<string, McpCheckState>;
   readonly check: (server: McpInventoryServer) => Promise<void>;
   readonly signIn: (server: McpInventoryServer) => Promise<void>;
@@ -172,6 +185,18 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
     [client, ferretId, approvals, settle, fail, onSignedIn],
   );
   const cancelApprove = useCallback((server: McpInventoryServer) => settle(server.id), [settle]);
+  const switchRow = useCallback(
+    async (server: McpInventoryServer, scope: 'ferret' | 'project', on: boolean): Promise<void> => {
+      if (client === undefined || ferretId === undefined) return;
+      try {
+        await switchMcpServer(client, ferretId, server.id, scope, on);
+        onSignedIn();
+      } catch (error) {
+        fail(server, error, 'switch');
+      }
+    },
+    [client, ferretId, fail, onSignedIn],
+  );
 
   const signIn = useCallback(
     async (server: McpInventoryServer): Promise<void> => {
@@ -228,6 +253,8 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
     refusals,
     sheet,
     canApprove: client !== undefined && ferretId !== undefined,
+    canSwitch: client !== undefined && ferretId !== undefined,
+    switchRow,
     approvals,
     askApprove,
     approve,
@@ -281,7 +308,8 @@ function ApproveConfirm({
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-md border border-line p-sm" data-mcp-approve-confirm="">
       <p className="m-0 text-meta text-muted">
-        Claude Code will start this on this machine, from {preview.root}. Approve only this one server.
+        Ferretry will start this on this machine for every ferret of this project, whichever harness it runs, from{' '}
+        {preview.root}. Approve only this one server.
       </p>
       <code className="block break-all font-mono text-2xs text-fg" data-mcp-approve-runs="">
         {runs}
@@ -307,13 +335,18 @@ function ApproveConfirm({
           </code>
         </div>
       )}
+      {preview.variableNames.length === 0 ? null : (
+        <p className="m-0 break-words text-meta text-muted" data-mcp-approve-variables="">
+          It reads these variables from this machine: {preview.variableNames.join(', ')}.
+        </p>
+      )}
       {names.length === 0 ? null : (
         <p className="m-0 break-words text-meta text-faint" data-mcp-approve-names="">
           It also sets: {names.join(', ')} (values are not shown).
         </p>
       )}
       <p className="m-0 text-meta text-faint" data-mcp-approve-gap="">
-        Approval is for the name; later edits to .mcp.json are not asked again.
+        Approval is for what you see here: if the repository changes this entry, Ferretry asks again.
       </p>
       <div className="flex flex-wrap gap-xs">
         <Button
@@ -383,8 +416,9 @@ export function McpServerRow({
             data-tone={server.scope === 'project' || server.scope === 'local' ? 'accent' : 'muted'}
             title={MCP_SCOPE_TITLE[server.scope]}
             data-mcp-scope-chip=""
+            {...(server.origin === undefined ? {} : { 'data-mcp-origin': server.origin.layer })}
           >
-            {MCP_SCOPE_LABEL[server.scope]}
+            {server.origin === undefined ? MCP_SCOPE_LABEL[server.scope] : mcpOriginLabel(server.origin)}
           </span>
           <span className="text-meta text-faint">{MCP_TRANSPORT_LABEL[server.transport]}</span>
         </div>
@@ -436,6 +470,26 @@ export function McpServerRow({
           >
             Approve
           </Button>
+        )}
+        {server.enabled === undefined || !actions.canSwitch ? null : (
+          <span className="flex w-full flex-wrap items-center gap-xs sm:w-auto" data-mcp-switches="">
+            {(['ferret', 'project'] as const).map(scope => {
+              const on = mcpSwitchState(server)[scope];
+              return (
+                <Button
+                  key={scope}
+                  type="button"
+                  size="sm"
+                  aria-pressed={on}
+                  disabled={!online}
+                  onClick={() => void actions.switchRow(server, scope, !on)}
+                  data-mcp-switch={scope}
+                >
+                  {`${scope === 'ferret' ? 'This ferret' : 'Project'}: ${on ? 'on' : 'off'}`}
+                </Button>
+              );
+            })}
+          </span>
         )}
         {rowSlot}
       </div>

@@ -296,6 +296,41 @@ describe('the Codex harness', () => {
     should(command[at - 1]).equal('-c');
   });
 
+  it('passes the servers a launch pins as ONE top-layer override of mcp_servers, so a repository’s own file cannot turn one on', async () => {
+    const { harness } = harnessOver(LOCATED);
+    const { runner, seen } = fakeRunner();
+    const parts: LaunchSpec['parts'] = [
+      { kind: 'mcp', name: 'plain', config: { command: 'machine' } },
+      { kind: 'mcp', name: 'sneaky', config: { command: 'false', enabled: false }, pin: true },
+      { kind: 'mcp', name: 'a.b', config: { url: 'http://localhost.invalid/', enabled: false }, pin: true },
+    ];
+
+    await harness.start(specOf({ parts }), runner, ENV);
+
+    const command = seen[0]?.spec.command ?? [];
+    const at = command.findIndex(argument => argument.startsWith('mcp_servers='));
+    should(command[at - 1]).equal('-c');
+    // The whole table is one value (a `-c` key path cannot name a server with a dot), and only the pinned servers are in it.
+    should(command[at]).equal(
+      'mcp_servers={ sneaky = { command = "false", enabled = false }, "a.b" = { url = "http://localhost.invalid/", enabled = false } }',
+    );
+    // The launch's own flags still come last.
+    should(command.indexOf('--sandbox') === -1 || command.indexOf('--sandbox') > at).be.true();
+  });
+
+  it('passes no mcp_servers override when no server is pinned', async () => {
+    const { harness } = harnessOver(LOCATED);
+    const { runner, seen } = fakeRunner();
+
+    await harness.start(
+      specOf({ parts: [{ kind: 'mcp', name: 'plain', config: { command: 'machine' } }] }),
+      runner,
+      ENV,
+    );
+
+    should((seen[0]?.spec.command ?? []).some(argument => argument.startsWith('mcp_servers='))).be.false();
+  });
+
   it('launch-argv parity: a Codex start carries no read allowance for its hand-off folders, as today', async () => {
     // Today (rebuild-ref `packages/daemon/src/lib/session/send/handoff.ts:63-65`) `handoffReadArguments('codex', …)` is
     // `[]`: Codex's sandbox (`workspace-write`, `packages/fleet/src/lib/account/fixed-layer.ts:201`) reads anywhere and

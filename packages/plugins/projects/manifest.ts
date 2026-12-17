@@ -13,6 +13,7 @@ import {
   PROJECT_EXTRA_REPO_ADDED_AUDIT,
   PROJECT_EXTRA_REPO_REMOVED_AUDIT,
   PROJECT_FOLDER_CREATED_AUDIT,
+  PROJECT_MOVED_AUDIT,
   PROJECT_REGISTERED_AUDIT,
   PROJECT_REPO_CLONED_AUDIT,
   PROJECT_REMOVED_AUDIT,
@@ -137,6 +138,25 @@ export default definePlugin({
           'a rename sets the name to the one asked for, so a repeat after a lost answer leaves the same record',
         audit: { record: PROJECT_RENAMED_AUDIT },
         guard: { none: 'answers the project record: its id, name and folder; no pane, page or vault text' },
+      }),
+      // NEW in P2 (Projects design, "Folder moved"): the project’s folder was moved on disk; its id, name, board and settings stay.
+      route('POST /v1/projects/:id/move', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent:
+          'a move sets the folder to the one asked for, so a repeat after a lost answer leaves the same record',
+        audit: { record: PROJECT_MOVED_AUDIT },
+        guard: { none: 'answers the project record: its id, name and folder; no pane, page or vault text' },
+      }),
+      route('GET /v1/projects/:id/folder', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a read of whether one registered folder still exists' },
+        guard: { none: 'one yes or no; no folder name, no pane, page or vault text' },
       }),
       // NEW in 5.0 (`fy project remove`, §2.3): a person's act, never a ferret's.
       route('DELETE /v1/projects/:id', {
@@ -283,6 +303,17 @@ export default definePlugin({
         summary: 'every registered project: name, id and folder',
         args: [],
         options: [{ flag: '--json', help: 'print the registry as JSON' }],
+      }),
+      verb('project move', {
+        summary: 'point a project at the folder you moved it to; it keeps its id, name, board and settings',
+        args: [
+          { name: 'project', help: 'the project’s name, id or old folder' },
+          { name: 'folder', help: 'the folder it is in now, such as `.`' },
+        ],
+        options: [
+          { flag: '--confirm-home', help: 'say yes to making your whole home folder the project' },
+          { flag: '--json', help: 'print the project as JSON' },
+        ],
       }),
       verb('project remove', {
         summary: 'forget a registered project, showing its worktrees first; the folder itself is left alone',

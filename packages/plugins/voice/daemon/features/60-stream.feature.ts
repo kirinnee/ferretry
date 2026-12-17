@@ -1,3 +1,4 @@
+import { DEFAULT_VOICE_CONFIG, VOICE_CONFIG } from '../../contract/index.ts';
 import { codecOverThread, type CodecPort, type OpusThread } from '../lib/stream/opus.ts';
 import { type VoiceStreamDeps, voiceStreamAccept } from '../lib/stream/accept.ts';
 import { StreamRegistry } from '../lib/stream/registry.ts';
@@ -45,6 +46,11 @@ export default {
           codecs,
           reply: built(f.late.replyVoice, 'reply voice'),
           speaker: f.late.speaker,
+          // Read at each stream: the person's switch in voice.yaml (default on) and the engine's spotter, when this machine has one.
+          spotter: async () =>
+            (kernel.config.file(VOICE_CONFIG) ?? DEFAULT_VOICE_CONFIG).keywordSpotter
+              ? await built(f.late.engine, 'speech engine').spotter()
+              : undefined,
           clock: kernel.clock,
           registry,
           send,

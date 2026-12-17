@@ -9,6 +9,7 @@ import { defineSealedDocument } from '@ferretry/core-vault/contract';
 import { ITEM_NAME_PATTERN } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
+import { McpCatalogStateFileSchema } from './catalog-state.ts';
 import { McpOAuthStateFileSchema } from './oauth-state.ts';
 import { type McpWrapperAddress, McpWrapperAddressSchema } from './wrapper.ts';
 import {
@@ -19,6 +20,7 @@ import {
   McpItemSchema,
 } from './wire.ts';
 
+export * from './catalog-state.ts';
 export * from './oauth-state.ts';
 export * from './rules.ts';
 export * from './slots.ts';
@@ -79,6 +81,16 @@ export const MCP_OAUTH_STATE = defineState({
   schema: McpOAuthStateFileSchema,
 });
 
+/** What a person decided about the merged catalog: which repository servers they approved, and every on/off switch. */
+export const MCP_CATALOG_STATE = defineState({
+  name: 'catalog',
+  path: 'catalog.json',
+  store: 'json',
+  format: 1,
+  maxBytes: 1024 * 1024,
+  schema: McpCatalogStateFileSchema,
+});
+
 /**
  * `state/mcp/oauth-secrets.json`: today's `state/mcp-oauth-secrets.json` — the refresh tokens and registered client
  * secrets, sealed under the Vault's key (vault-shaped: the name is the AAD, entries stamped). `store: 'secret'`, so
@@ -121,10 +133,12 @@ export const MCP_AUDIT = {
   addProject: 'fleet.configured:mcp-add-project',
   /** `scope: 'login'`: a component appended to the runtime's profile. */
   addLogin: 'fleet.configured:mcp-add-login',
-  /** One project server approved in the project's `.claude/settings.local.json`: the server's name and the project, never its command. */
+  /** One repository server approved (its definition's digest kept in `state/mcp/catalog.json`): the server's name and the repository, never its command. */
   approveProject: 'fleet.configured:mcp-approve-project',
   /** `scope: 'machine'`: an item on for every ferret. The server's NAME only. */
   addMachine: 'fleet.configured:mcp-add-machine',
+  /** A repository server's on/off switch for one ferret or one project: the row's name and which switch, never its command. */
+  switchServer: 'fleet.configured:mcp-switch',
 } as const;
 
 /** The hosts a wrapper binds that only this machine can reach. */

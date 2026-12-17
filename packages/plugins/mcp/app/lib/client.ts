@@ -44,6 +44,9 @@ import {
   McpOAuthSignedOutSchema,
   type McpOAuthStartRequest,
   McpOAuthStartRequestSchema,
+  McpSwitchRequestSchema,
+  type McpSwitched,
+  McpSwitchedSchema,
   type SessionMcpAdded,
   SessionMcpAddedSchema,
   type SessionMcpMachineAdded,
@@ -117,6 +120,21 @@ export const approveMcpServer = async (
     await client.call('POST /v1/ferrets/:ferretId/mcp/servers/approve', {
       params: { ferretId },
       body: McpApproveRequestSchema.parse({ id, digest }),
+    }),
+  );
+
+/** Switches one catalog row on or off for one ferret or its whole project (`null` clears the switch). */
+export const switchMcpServer = async (
+  client: McpClient,
+  ferretId: string,
+  id: string,
+  scope: 'ferret' | 'project',
+  on: boolean | null,
+): Promise<McpSwitched> =>
+  McpSwitchedSchema.parse(
+    await client.call('POST /v1/ferrets/:ferretId/mcp/servers/switch', {
+      params: { ferretId },
+      body: McpSwitchRequestSchema.parse({ id, scope, on }),
     }),
   );
 

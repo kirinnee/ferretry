@@ -81,6 +81,8 @@ export async function rig(
     /** The words the engine heard WITH their times (ms from the turn's start): the text is then these words. */
     timed?: readonly [text: string, startMs: number][];
     reply?: StreamParts['reply'];
+    /** The keyword spotter of a playing reply. */
+    spotter?: StreamParts['spotter'];
     decode?: () => Promise<void>;
   } = {},
 ) {
@@ -120,6 +122,7 @@ export async function rig(
       }),
     },
     ...(options.reply === undefined ? {} : { reply: options.reply }),
+    ...(options.spotter === undefined ? {} : { spotter: options.spotter }),
     ...('speaker' in options && options.speaker !== undefined ? { speaker: options.speaker } : {}),
     clock,
     downstream,

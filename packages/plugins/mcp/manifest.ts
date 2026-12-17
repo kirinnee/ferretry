@@ -16,6 +16,7 @@ import {
 } from '@ferretry/plugin-runtimes/contract';
 import {
   MCP_AUDIT,
+  MCP_CATALOG_STATE,
   MCP_CONFIG,
   MCP_INVENTORY_STATE,
   MCP_OAUTH_SECRETS,
@@ -127,6 +128,18 @@ export default definePlugin({
         guard: {
           none: 'the server name, whether it is approved now, and whether Claude Code still asks to trust the folder',
         },
+      }),
+
+      // ── on/off for one row, per ferret or per project (REG-W1): a setting of the fleet, so fleet.configure ───────────
+      route('POST /v1/ferrets/:ferretId/mcp/servers/switch', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.switchServer),
+        guard: { none: 'the server name, which switch and its value; no command, address or value' },
+        naturallyIdempotent:
+          'sets one switch to a value (or clears it); setting it again to the same value changes nothing',
       }),
 
       // ── sign-in (docs/mcp-oauth.md): fleet.configure for every act, fleet.use for the read ───────────────────────
@@ -366,7 +379,7 @@ export default definePlugin({
     ],
   },
   data: {
-    state: [MCP_INVENTORY_STATE, MCP_OAUTH_STATE, MCP_OAUTH_SECRETS.state, MCP_PAYLOADS_STATE],
+    state: [MCP_INVENTORY_STATE, MCP_CATALOG_STATE, MCP_OAUTH_STATE, MCP_OAUTH_SECRETS.state, MCP_PAYLOADS_STATE],
     config: [MCP_CONFIG, MCP_WRAPPER_CONFIG],
     readModels: MCP_READ_MODELS,
     publishes: [McpSignInChanged, McpServerAdded],

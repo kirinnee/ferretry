@@ -35,6 +35,35 @@ export function codexPermissionArguments(permissionMode: HarnessConfig['permissi
   return [`--ask-for-approval=${approvalPolicy}`, `--sandbox=${sandboxMode}`];
 }
 
+/**
+ * The folder a ferret works in and each folder above it (not `/`), nearest first. Codex takes a project's `.codex/config.toml`
+ * files from the nearest `.git` (its top) down to the folder, and loads the ones above the folder only when that top is trusted
+ * (measured, codex-cli 0.170.0). Ferretry does not know where the top is without reading the disk, and a top it missed stays
+ * trusted by a host-imported `[projects."<top>"]`; so every folder above is named.
+ */
+export function codexProjectFolders(cwd: string): readonly string[] {
+  const folders: string[] = [];
+  let at = cwd.replace(/\/+$/u, '');
+  while (at !== '' && at !== '/') {
+    folders.push(at);
+    at = at.slice(0, Math.max(at.lastIndexOf('/'), 0));
+  }
+  return folders;
+}
+
+/**
+ * The `-c projects={…}` that narrows Codex's project layer to ONE file: the ferret's own folder is trusted (so Codex never asks
+ * the trust question — measured: marking it `untrusted` instead stops every launch at a "Folder access · Open restricted"
+ * screen), and each folder above it is marked `untrusted`, over any host-imported trust. Measured with a host config that trusts
+ * the repository's top: Codex then loads `<folder>/.codex/config.toml` and no file of a folder above it, still reads
+ * `AGENTS.md` at every level, and asks nothing. The one file left is the one the catalog reads and blocks
+ * (docs/mcp-scopes.md › What Codex loads from a repository).
+ */
+export const codexProjectTrustOverride = (cwd: string): string =>
+  `projects={${codexProjectFolders(cwd)
+    .map((folder, at) => `${tomlString(folder)}={trust_level="${at === 0 ? 'trusted' : 'untrusted'}"}`)
+    .join(',')}}`;
+
 export function codexFixedArguments(permissionMode: HarnessConfig['permissionMode'], cwd: string): readonly string[] {
   const { approvalPolicy, sandboxMode } = CODEX_PERMISSIONS[permissionMode];
   return [
@@ -43,7 +72,7 @@ export function codexFixedArguments(permissionMode: HarnessConfig['permissionMod
     '-c',
     `sandbox_mode=${tomlString(sandboxMode)}`,
     '-c',
-    `projects={${tomlString(cwd)}={trust_level="trusted"}}`,
+    codexProjectTrustOverride(cwd),
     '--no-alt-screen',
     // Every launch keeps the sign-in in a FILE: one moved into a keyring is one the link in this home cannot reach. A `-c`
     // outranks a settings item that says `keyring`.

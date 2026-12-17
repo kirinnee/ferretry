@@ -6,6 +6,8 @@ import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import { type McpItem, mcpOAuthSecretNames, mcpWrapperUrl } from '../../contract/index.ts';
 import { claudeServers, codexServers } from '../../daemon/lib/inventory/declarations.ts';
 import { McpLaunchParts, type McpLaunchWrappers } from '../../daemon/lib/launch-parts.ts';
+import type { LiveCatalog } from '../../daemon/lib/catalog/service.ts';
+import type { RepoServer } from '../../daemon/lib/catalog/repo-servers.ts';
 
 /**
  * A signed-in server goes to every harness as the plain address of ITS WRAPPER under the server's own name: no header, no
@@ -68,7 +70,6 @@ function rig(
             : undefined,
     mcpAcp: () => options.acp === true,
     layered: async () => new Set(ITEMS.keys()),
-    project: async () => ({ root: '', servers: {}, env: {} }),
     wrappers,
   });
   return { launch, asked };
@@ -176,5 +177,105 @@ describe('the token route’s read of a ferret’s launch', () => {
     });
     expect(asked).toEqual([]);
     expect([...bound.keys()]).toEqual([SSE_NAMES.variable]);
+  });
+});
+
+describe('a repository server the person signed in to goes through its wrapper too', () => {
+  const REPO_URL = 'https://repo.example.test/mcp';
+  const REPO_SSE = 'https://repo.example.test/sse';
+  const SUBJECT = 'grafana..0123456789ab';
+  const REPO_NAMES = mcpOAuthSecretNames(SUBJECT, REPO_URL);
+  const REPO_SSE_NAMES = mcpOAuthSecretNames(SUBJECT, REPO_SSE);
+
+  const repoServer = (entry: Record<string, unknown>): RepoServer => {
+    const [declaration] = claudeServers({ mcpServers: { x: entry } }).servers;
+    if (declaration === undefined) throw new Error('not a server');
+    return {
+      repo: { name: 'infra', root: '/work/app' },
+      file: '/work/app/.mcp.json',
+      format: 'json',
+      declaration,
+      digest: 'd'.repeat(64),
+    };
+  };
+  const live: LiveCatalog = {
+    items: new Map(),
+    blocked: [],
+    repo: [
+      {
+        name: 'grafana',
+        subject: SUBJECT,
+        server: repoServer({
+          type: 'http',
+          url: REPO_URL,
+          headers: { 'X-Team': 'infra', Authorization: 'Bearer ${TEAM_TOKEN}' },
+        }),
+      },
+      { name: 'legacy', subject: SUBJECT, server: repoServer({ type: 'sse', url: REPO_SSE }) },
+      { name: 'build', subject: undefined, server: repoServer({ command: 'npx', args: ['build'] }) },
+    ],
+  } as unknown as LiveCatalog;
+
+  function repoRig(options: { held?: readonly SecretName[]; parked?: boolean; renew?: boolean } = {}) {
+    const asked: Ask[] = [];
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map(),
+      held: async () => new Set(options.held ?? [REPO_NAMES.access, REPO_SSE_NAMES.access]),
+      renewal: { refreshForLaunch: async () => {} },
+      mcpFormat: harness => (harness === 'codex' ? 'toml' : 'json'),
+      layered: async () => new Set(),
+      catalog: { live: async () => live },
+      wrappers: {
+        endpoint: async request => {
+          asked.push(request);
+          return options.parked === true ? undefined : mcpWrapperUrl('127.0.0.1', 41_000, credentialOf(request.ferret));
+        },
+      },
+    });
+    return { launch, asked };
+  }
+
+  test('Claude gets the wrapper’s plain address: none of the repository’s own headers, and no token anywhere', async () => {
+    const { launch, asked } = repoRig();
+    const parts = await launch.parts(specFor('claude-code'));
+    expect(configOf(parts, 'grafana')).toEqual({ type: 'http', url: WRAPPER });
+    expect(asked[0]).toEqual({ server: 'grafana', url: REPO_URL, access: REPO_NAMES.access, ferret: 'f1' });
+    const written = JSON.stringify(parts);
+    expect(written).not.toContain(REPO_NAMES.variable);
+    expect(written).not.toContain('TEAM_TOKEN');
+    expect(parts.some(part => part.kind === 'env' && REPO_NAMES.variable in part.env)).toBe(false);
+  });
+
+  test('Codex gets only the address, pinned as the rest of a Codex launch is', async () => {
+    const { launch } = repoRig();
+    const part = (await launch.parts(specFor('codex'))).find(each => each.kind === 'mcp' && each.name === 'grafana');
+    expect(part).toMatchObject({ config: { url: WRAPPER }, pin: true });
+    expect(JSON.stringify(part)).not.toContain('bearer_token_env_var');
+  });
+
+  test('a parked wrapper leaves the server out; a server nobody signed in to stays plain; a legacy /sse one keeps its header', async () => {
+    const parked = await repoRig({ parked: true }).launch.parts(specFor('claude-code'));
+    expect(configOf(parked, 'grafana')).toBeUndefined();
+    const unsigned = await repoRig({ held: [] }).launch.parts(specFor('claude-code'));
+    expect(configOf(unsigned, 'grafana')).toMatchObject({ type: 'http', url: REPO_URL });
+    const sse = repoRig();
+    expect(configOf(await sse.launch.parts(specFor('claude-code')), 'legacy')).toMatchObject({
+      type: 'sse',
+      headers: { Authorization: `Bearer \${${REPO_SSE_NAMES.variable}}` },
+    });
+    expect(sse.asked.map(ask => ask.server)).toEqual(['grafana']);
+  });
+
+  test('the token route’s read starts no wrapper for it', async () => {
+    const { launch, asked } = repoRig();
+    const bound = await launch.bindings({
+      ferret: ferretId('f1'),
+      harness: 'claude-code' as KnownHarnessKey,
+      runtime: 'rt' as RuntimeId,
+      folder: '/work/app' as never,
+    });
+    expect(asked).toEqual([]);
+    expect([...bound.keys()]).toEqual([REPO_SSE_NAMES.variable]);
   });
 });
