@@ -3,7 +3,11 @@ import { type FyEventStreamFrame, FyEventStreamFrameSchema } from '../../../../.
 import type { SessionLiveActivity } from '../../../../../daemon/lib/protocol/session-live.ts';
 import should from 'should';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
+import { SESSION_DRAFT_MAX_CHARS } from '../../../../../daemon/lib/protocol/session-live.ts';
 import {
+  DRAFT_SAMPLE_MS,
+  type DraftAnswer,
+  type DraftSource,
   EVENT_STREAM_IDLE_MS,
   EVENT_STREAM_MAX_BUFFER_BYTES,
   EVENT_STREAM_MAX_PENDING,
@@ -1381,5 +1385,310 @@ describe('an event stream whose evidence or plumbing breaks mid-flight', () => {
     // Assert
     should(harness.downstream.closes).deepEqual([[1011, 'event evidence unavailable']]);
     should(harness.transcriptFrames()).be.empty();
+  });
+});
+
+type DraftAnswerScript = DraftAnswer | Error;
+
+/** A draft source that answers from a script and remembers what it was asked. */
+class ScriptedDrafts implements DraftSource {
+  provided = true;
+  readonly asked: Array<{ readonly sessionId: string; readonly signal: AbortSignal }> = [];
+  private readonly answers: DraftAnswerScript[];
+  gate: Promise<void> | undefined;
+
+  constructor(answers: readonly DraftAnswerScript[]) {
+    this.answers = [...answers];
+  }
+
+  available(): boolean {
+    return this.provided;
+  }
+
+  async draft(sessionId: string, signal: AbortSignal): Promise<DraftAnswer> {
+    this.asked.push({ sessionId, signal });
+    await this.gate;
+    const answer = this.answers.shift() ?? { at: at(0), draft: undefined };
+    if (answer instanceof Error) throw answer;
+    return answer;
+  }
+}
+
+const DRAFT_SESSION = { kind: 'session', sessionId: 's1', after: 0, draft: true } as const;
+const drafted = (seconds: number, id: string, text: string): DraftAnswer => ({ at: at(seconds), draft: { id, text } });
+
+function draftSubject(scope: FleetEventStreamScope, drafts: DraftSource | undefined, script: SourceScript = {}) {
+  const source = new ScriptedSource(script);
+  const scheduler = new TimerBoard();
+  const downstream = new RecordingDownstream();
+  return {
+    source,
+    scheduler,
+    downstream,
+    handler: new FleetEventStreamService(source, scheduler, undefined, undefined, drafts).handler(scope, downstream),
+    tick: async (delay: number = DRAFT_SAMPLE_MS) => {
+      scheduler.fire(delay);
+      await Bun.sleep(0);
+    },
+    draftFrames: () => downstream.frames().flatMap(frame => (frame.kind === 'draft' ? [frame.draft] : [])),
+  };
+}
+
+describe('the reply draft on a per-session event stream', () => {
+  it('should ask first straight after the replay, not before it', async () => {
+    // Arrange
+    const drafts = new ScriptedDrafts([drafted(1, 'a', 'Hi')]);
+    const harness = draftSubject(DRAFT_SESSION, drafts, { pages: [[stored('s1', 1)]] });
+
+    // Act
+    await harness.handler.open();
+
+    // Assert
+    should(harness.downstream.events()).deepEqual(['s1/1']);
+    should(drafts.asked).be.empty();
+    should(harness.scheduler.armed).deepEqual([EVENT_STREAM_IDLE_MS, 0]);
+  });
+
+  it('should send the first piece whole, then only what grew, and nothing when nothing changed', async () => {
+    // Arrange
+    const drafts = new ScriptedDrafts([
+      drafted(1, 'a', 'Hello'),
+      drafted(2, 'a', 'Hello'),
+      drafted(3, 'a', 'Hello, world'),
+    ]);
+    const harness = draftSubject(DRAFT_SESSION, drafts);
+    await harness.handler.open();
+
+    // Act
+    await harness.tick(0);
+    await harness.tick();
+    await harness.tick();
+
+    // Assert
+    should(harness.draftFrames()).deepEqual([
+      { sessionId: 's1', id: 'a', at: at(1), from: 0, text: 'Hello' },
+      { sessionId: 's1', id: 'a', at: at(3), from: 5, text: ', world' },
+    ]);
+    should(harness.scheduler.armed.filter(delay => delay === DRAFT_SAMPLE_MS)).have.length(3);
+  });
+
+  it('should end the draft once when the source has none, and start a new id from 0', async () => {
+    // Arrange
+    const drafts = new ScriptedDrafts([
+      drafted(1, 'a', 'one'),
+      { at: at(2), draft: undefined },
+      { at: at(3), draft: undefined },
+      drafted(4, 'b', 'two'),
+    ]);
+    const harness = draftSubject(DRAFT_SESSION, drafts);
+    await harness.handler.open();
+
+    // Act
+    await harness.tick(0);
+    await harness.tick();
+    await harness.tick();
+    await harness.tick();
+
+    // Assert
+    should(harness.draftFrames()).deepEqual([
+      { sessionId: 's1', id: 'a', at: at(1), from: 0, text: 'one' },
+      { sessionId: 's1', id: 'a', at: at(2), end: true },
+      { sessionId: 's1', id: 'b', at: at(4), from: 0, text: 'two' },
+    ]);
+  });
+
+  it('should count a draft frame as traffic, so a streaming reply never carries an idle proof', async () => {
+    // Arrange
+    const harness = draftSubject(DRAFT_SESSION, new ScriptedDrafts([drafted(1, 'a', 'Hi')]));
+    await harness.handler.open();
+
+    // Act
+    await harness.tick(0);
+
+    // Assert
+    should(harness.scheduler.armed.filter(delay => delay === EVENT_STREAM_IDLE_MS)).have.length(2);
+    should(harness.scheduler.waiting.filter(delay => delay === EVENT_STREAM_IDLE_MS)).have.length(1);
+  });
+
+  it('should skip a tick when the source throws, and keep going', async () => {
+    // Arrange
+    const drafts = new ScriptedDrafts([new Error('the pane is gone'), drafted(2, 'a', 'back')]);
+    const harness = draftSubject(DRAFT_SESSION, drafts);
+    await harness.handler.open();
+
+    // Act
+    await harness.tick(0);
+    const afterThrow = harness.draftFrames();
+    await harness.tick();
+
+    // Assert
+    should(afterThrow).be.empty();
+    should(harness.downstream.closes).be.empty();
+    should(harness.draftFrames()).deepEqual([{ sessionId: 's1', id: 'a', at: at(2), from: 0, text: 'back' }]);
+  });
+
+  it('should not forget what a throwing tick left: the next answer diffs against what the socket was told', async () => {
+    // Arrange
+    const drafts = new ScriptedDrafts([drafted(1, 'a', 'abc'), new Error('blip'), drafted(3, 'a', 'abcdef')]);
+    const harness = draftSubject(DRAFT_SESSION, drafts);
+    await harness.handler.open();
+
+    // Act
+    await harness.tick(0);
+    await harness.tick();
+    await harness.tick();
+
+    // Assert
+    should(harness.draftFrames().map(frame => [frame.from, frame.text])).deepEqual([
+      [0, 'abc'],
+      [3, 'def'],
+    ]);
+  });
+
+  it('should drop a piece the protocol refuses, remember nothing of it and keep going', async () => {
+    // Arrange — an id past the schema's 200 characters is not a shape the wire can carry.
+    const drafts = new ScriptedDrafts([drafted(1, 'x'.repeat(201), 'bad'), drafted(2, 'a', 'good')]);
+    const harness = draftSubject(DRAFT_SESSION, drafts);
+    await harness.handler.open();
+
+    // Act
+    await harness.tick(0);
+    await harness.tick();
+
+    // Assert
+    should(harness.downstream.closes).be.empty();
+    should(harness.draftFrames()).deepEqual([{ sessionId: 's1', id: 'a', at: at(2), from: 0, text: 'good' }]);
+  });
+
+  it('should end a draft that outgrows the cap once, and say nothing more for it', async () => {
+    // Arrange
+    const drafts = new ScriptedDrafts([
+      drafted(1, 'a', 'short'),
+      drafted(2, 'a', 'x'.repeat(SESSION_DRAFT_MAX_CHARS + 1)),
+      drafted(3, 'a', 'x'.repeat(SESSION_DRAFT_MAX_CHARS + 2)),
+    ]);
+    const harness = draftSubject(DRAFT_SESSION, drafts);
+    await harness.handler.open();
+
+    // Act
+    await harness.tick(0);
+    await harness.tick();
+    await harness.tick();
+
+    // Assert
+    should(harness.draftFrames()).deepEqual([
+      { sessionId: 's1', id: 'a', at: at(1), from: 0, text: 'short' },
+      { sessionId: 's1', id: 'a', at: at(2), end: true },
+    ]);
+  });
+
+  it('should hand the source the session it follows and a signal that dies with the stream', async () => {
+    // Arrange
+    const drafts = new ScriptedDrafts([drafted(1, 'a', 'Hi')]);
+    const harness = draftSubject(DRAFT_SESSION, drafts);
+    await harness.handler.open();
+
+    // Act
+    await harness.tick(0);
+    const signal = drafts.asked[0]?.signal;
+    const before = signal?.aborted;
+    harness.handler.close();
+
+    // Assert
+    should(drafts.asked[0]?.sessionId).equal('s1');
+    should(before).be.false();
+    should(signal?.aborted).be.true();
+  });
+
+  it('should not stack asks: the next is scheduled only when the last one settles', async () => {
+    // Arrange
+    let release: () => void = () => undefined;
+    const drafts = new ScriptedDrafts([drafted(1, 'a', 'Hi')]);
+    drafts.gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const harness = draftSubject(DRAFT_SESSION, drafts);
+    await harness.handler.open();
+
+    // Act
+    harness.scheduler.fire(0);
+    await Bun.sleep(0);
+    const whileAsking = harness.scheduler.waiting.filter(delay => delay === DRAFT_SAMPLE_MS);
+    release();
+    await Bun.sleep(0);
+
+    // Assert
+    should(whileAsking).be.empty();
+    should(harness.scheduler.waiting).containEql(DRAFT_SAMPLE_MS);
+  });
+
+  it('should send nothing and ask nothing more once the stream closed during an ask', async () => {
+    // Arrange
+    let release: () => void = () => undefined;
+    const drafts = new ScriptedDrafts([drafted(1, 'a', 'Hi')]);
+    drafts.gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const harness = draftSubject(DRAFT_SESSION, drafts);
+    await harness.handler.open();
+    harness.scheduler.fire(0);
+    await Bun.sleep(0);
+
+    // Act
+    harness.handler.close();
+    release();
+    await Bun.sleep(0);
+
+    // Assert
+    should(harness.draftFrames()).be.empty();
+    should(harness.scheduler.waiting).be.empty();
+  });
+
+  it('should stop asking once the transport refuses a draft frame', async () => {
+    // Arrange
+    const harness = draftSubject(DRAFT_SESSION, new ScriptedDrafts([drafted(1, 'a', 'Hi'), drafted(2, 'a', 'Hi!')]));
+    await harness.handler.open();
+    harness.downstream.result = -1;
+
+    // Act
+    await harness.tick(0);
+
+    // Assert
+    should(harness.scheduler.waiting).be.empty();
+    should(harness.source.unsubscribed).equal(1);
+  });
+
+  it('should start no sampler at all while nothing provides drafts (the Live replies plugin is off)', async () => {
+    // Arrange
+    const drafts = new ScriptedDrafts([drafted(1, 'a', 'Hi')]);
+    drafts.provided = false;
+    const harness = draftSubject(DRAFT_SESSION, drafts);
+
+    // Act
+    await harness.handler.open();
+
+    // Assert — no timer, no ask, no frame.
+    should(harness.scheduler.armed).deepEqual([EVENT_STREAM_IDLE_MS]);
+    should(drafts.asked).be.empty();
+    should(harness.draftFrames()).be.empty();
+  });
+
+  it('should carry no draft frames when the daemon has no source, or the stream did not ask', async () => {
+    // Arrange
+    const none = draftSubject(DRAFT_SESSION, undefined);
+    const drafts = new ScriptedDrafts([drafted(1, 'a', 'Hi')]);
+    const unasked = draftSubject({ kind: 'session', sessionId: 's1', after: 0 }, drafts);
+    const fleet = draftSubject(FLEET, drafts);
+
+    // Act
+    await none.handler.open();
+    await unasked.handler.open();
+    await fleet.handler.open();
+
+    // Assert
+    should(none.scheduler.armed).deepEqual([EVENT_STREAM_IDLE_MS]);
+    should(unasked.scheduler.armed).deepEqual([EVENT_STREAM_IDLE_MS]);
+    should(fleet.scheduler.armed).deepEqual([EVENT_STREAM_IDLE_MS]);
+    should(drafts.asked).be.empty();
   });
 });

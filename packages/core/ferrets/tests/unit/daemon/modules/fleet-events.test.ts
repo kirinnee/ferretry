@@ -197,6 +197,22 @@ describe('R537 the query rules are today’s', () => {
     expect(refusal([['after', '3']])).toEqual({ status: 400, code: 'fleet_cursor_unavailable' });
     expect(refusal([['live', '1']])).toEqual({ status: 400, code: 'live_needs_session' });
     expect(refusal([['transcript', '1']])).toEqual({ status: 400, code: 'transcript_needs_session' });
+    expect(refusal([['draft', '1']])).toEqual({ status: 400, code: 'draft_needs_session' });
+  });
+
+  test('one ferret: the reply-draft flag is carried on the scope, and any other value is refused', () => {
+    expect(
+      scope([
+        ['sessionId', 'wren'],
+        ['draft', '1'],
+      ]),
+    ).toEqual({ kind: 'session', sessionId: 'wren', after: 0, draft: true });
+    expect(
+      refusal([
+        ['sessionId', 'wren'],
+        ['draft', '2'],
+      ]),
+    ).toEqual({ status: 400, code: 'invalid_query' });
   });
 
   test('one ferret: its own cursor, live and transcript flags, and its refusals', () => {
@@ -503,7 +519,7 @@ describe('G161 live frames widen nothing', () => {
     });
 
     // A live readout and a transcript signal are refused before any frame (the refusal is raised by the accept itself).
-    for (const flag of ['live', 'transcript'])
+    for (const flag of ['live', 'transcript', 'draft'])
       await expect(
         accept(
           call([
@@ -515,8 +531,49 @@ describe('G161 live frames widen nothing', () => {
     // The journal stream and the fleet stream are not asked: only a live readout and a transcript signal are.
     await accept(call([['sessionId', 'wren']]));
     await accept(call([]));
-    expect(asked).toEqual(['wren', 'wren']);
+    expect(asked).toEqual(['wren', 'wren', 'wren']);
     expect(sampled).toBe(0);
+  });
+
+  test('a ?draft=1 stream carries draft frames from the wired draft source, and none without the flag', async () => {
+    const { source } = world();
+    const asked: string[] = [];
+    const timers: (() => void)[] = [];
+    const accept = fleetEventsAccept(
+      source,
+      { after: (_ms, action) => (timers.push(action), { cancel: () => undefined }) },
+      id => id === 'wren',
+      {
+        draft: {
+          available: () => true,
+          draft: async sessionId => {
+            asked.push(sessionId);
+            return { at: NOW, draft: { id: 'reply-1', text: 'Hello' } };
+          },
+        },
+      },
+    );
+    const open = async (query: [string, string][]) => {
+      timers.length = 0;
+      const feed = downstream();
+      const handler = await (await accept(call(query)))(feed.port);
+      await handler.open();
+      for (const run of timers.splice(0)) run();
+      await Bun.sleep(5);
+      return feed.frames.map(frame => FyEventStreamFrameSchema.parse(frame));
+    };
+
+    const withFlag = await open([
+      ['sessionId', 'wren'],
+      ['draft', '1'],
+    ]);
+    const without = await open([['sessionId', 'wren']]);
+
+    expect(withFlag.flatMap(frame => (frame.kind === 'draft' ? [frame.draft] : []))).toEqual([
+      { sessionId: 'wren', id: 'reply-1', at: NOW, from: 0, text: 'Hello' },
+    ]);
+    expect(without.map(frame => frame.kind)).not.toContain('draft');
+    expect(asked).toEqual(['wren']);
   });
 
   test('G161 a reading the schema refuses is dropped, never sent', async () => {

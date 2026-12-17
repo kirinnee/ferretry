@@ -255,6 +255,13 @@ export interface RedactionScope {
   /** {@link text} for a text of any size, sliced by work with the event loop handed back between slices. Absent on a provider without the optimization: its `text` is then unbounded and the caller uses it. */
   textAsync?(s: string): Promise<string>;
   /**
+   * How many trailing characters of `s` could be the START of a known value that a longer text would complete, so a
+   * caller streaming a GROWING text (a reply draft) masks the text first and sends it only up to `s.length - heldBack(s)`.
+   * A prefix of 12 or more characters is found by the matcher; a shorter one cannot be, so the answer is never below
+   * min(11, `s.length`). Synchronous (at most 64 KiB, throws above). Absent on a provider without it: such a caller sends nothing.
+   */
+  heldBack?(s: string): number;
+  /**
    * Same-width `*` over exactly the matched cells. Synchronous, so the vault's accepts at most 64 KiB of joined cells and
    * throws above that; a terminal capture (up to 5,000 lines of scrollback) is masked through {@link cellsAsync}.
    */
