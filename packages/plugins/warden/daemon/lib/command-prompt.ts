@@ -163,12 +163,17 @@ function locate(frame: ClearFrame, read: CommandPromptRead) {
  * command was unreadable is judged on its title and question alone: it is only ever declined, and a decline needs no
  * command. A prompt with a second line (`detail`) is only ever declined too, so its lines may have wrapped mid-word and are
  * compared without whitespace.
+ *
+ * When `approve` is set (a Yes is about to be pressed) the body must be exactly ONE line after the chrome is dropped: the
+ * record is a cached observation that can lag the pane, and a stale record `cat git push origin main` would otherwise equal
+ * a newly shown two-line prompt `cat` / `git push origin main` once the lines are joined. A Yes is never pressed on that.
  */
-export function showsPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
+export function showsPrompt(frame: ClearFrame, read: CommandPromptRead, approve = false): boolean {
   const at = locate(frame, read);
   if (at === undefined) return false;
   if (read.command === undefined) return true;
   const body = at.shown.slice(at.titleAt + 1, at.questionAt).filter(line => !CHROME.test(line));
+  if (approve && body.length !== 1) return false;
   if (read.detail !== undefined) return squash(body.join('')) === squash(`${read.command}${read.detail}`);
   return collapse(body.join(' ')) === collapse(read.command);
 }
@@ -299,7 +304,7 @@ export class WardenCommandPrompts {
     const fresh = await this.ports.read(sessionId);
     if (fresh === undefined || fresh.id !== read.id || episodeOf(fresh) !== episodeOf(read)) return 'stale';
     const stillOn = (live: ClearFrame): boolean =>
-      showsPrompt(live, fresh) && (!approve || (recordSaysYes(fresh) && yesIsSelected(live, fresh)));
+      showsPrompt(live, fresh, approve) && (!approve || (recordSaysYes(fresh) && yesIsSelected(live, fresh)));
     const before = await this.ports.frame(sessionId);
     if (before === undefined || !stillOn(before)) return 'stale';
     if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', stillOn))) return 'failed';

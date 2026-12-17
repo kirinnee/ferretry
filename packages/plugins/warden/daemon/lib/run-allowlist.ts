@@ -19,7 +19,7 @@
  *    that word, so `git -c`, `-C`, `--config-env`, `--git-dir`, `--work-tree` and `--exec-path` can never come first.
  * 3. PATHS. Every other argument is a relative path or a revision: not absolute, no `..`, not a bare `-`, not led by `:`
  *    or `=`, and never anything that names a secret place (`.git`, `.env*`, `.ssh`, `*.pem`, `*.key`, `id_*`, history
- *    files, `auth.json`, `hosts.yml`, credentials, secrets, tokens, `proc/`). Over-refusing is the point.
+ *    files, `auth.json`, `hosts.yml`, credentials, secrets, tokens, `proc/`, `.pgpass`, `.s3cfg`, `.boto`, `*.tfstate`, `kubeconfig`, `.terraformrc`, `wallet.dat`, `.htpasswd`). Over-refusing is the point.
  *
  * ═══ PROOF LIMIT ═══
  *
@@ -39,12 +39,15 @@ const TOKEN = /^[A-Za-z0-9_./:=,@%+-]+$/u;
 /** A path or revision that names a place secrets live (lower-cased before testing). Broad on purpose. */
 const SECRET_PLACE = new RegExp(
   [
-    String.raw`(?:^|[/:=])\.(?:git(?![a-z0-9_-])|gitconfig|gitmodules|ssh|aws|gnupg|netrc|npmrc|pypirc|kube|docker|codex|claude|ferretry|config|local|env|zsh|bash|profile)`,
+    String.raw`(?:^|[/:=])\.(?:git(?![a-z0-9_-])|gitconfig|gitmodules|ssh|aws|gnupg|netrc|npmrc|pypirc|pgpass|s3cfg|boto|terraformrc|htpasswd|kube|docker|codex|claude|ferretry|config|local|env|zsh|bash|profile)`,
     String.raw`\.(?:pem|key|p12|pfx|crt|cer|keystore|kdbx)$`,
     'id_',
     'history',
     String.raw`auth\.json`,
     String.raw`hosts\.ya?ml`,
+    String.raw`kubeconfig`,
+    String.raw`wallet\.dat`,
+    String.raw`\.tfstate`,
     'credential',
     'secret',
     'token',

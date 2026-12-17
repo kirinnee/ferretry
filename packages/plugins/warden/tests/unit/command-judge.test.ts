@@ -77,14 +77,20 @@ describe('judgeCommand: refused, by kind', () => {
 
 describe('judgeCommand: the shape of the prompt', () => {
   it('never approves a prompt with a second line, whatever the first line says', () => {
-    should(kindOf('ls', 'rm -rf ~')).equal('script');
-    should(kindOf('ls', 'List the folder')).equal('script');
-    should(kindOf('ls aaaa', '&& rm -rf ~')).equal('script');
+    should(kindOf('ls', 'rm -rf ~')).equal('described');
+    should(kindOf('ls', 'List the folder')).equal('described');
+    should(kindOf('ls aaaa', '&& rm -rf ~')).equal('described');
     should(kindOf('ls\npwd')).equal('script');
   });
 
-  it('tells the ferret to split a refused shape into plain commands', () => {
-    const judged = judgeCommand('ls', 'rm -rf ~');
-    should(judged.safe ? undefined : judged.hint).match(/Split it into plain commands/u);
+  it('picks the hint of the command itself, and tells a described plain command to be sent again without one', () => {
+    const plain = judgeCommand('ls', 'rm -rf ~');
+    should(plain.safe ? undefined : plain.hint).match(/Send the same command again with no description/u);
+    should(plain.safe ? undefined : plain.hint).match(/optional/u);
+    const rm = judgeCommand('rm -rf build', 'Remove it');
+    should(rm.safe ? undefined : rm.hint).match(/safe delete/u);
+    should(kindOf('bash ./x.sh', 'Run it')).equal('script');
+    should(kindOf('curl x', 'Fetch it')).equal('network');
+    should(kindOf('shutdown now', 'Stop it')).equal('other');
   });
 });

@@ -24,7 +24,7 @@
 import { isAllowedRun } from './run-allowlist.ts';
 
 /** Why a command is not safe: the closed set the nudge is chosen by. */
-export type RefusalKind = 'unreadable' | 'delete' | 'script' | 'network' | 'install' | 'write' | 'other';
+export type RefusalKind = 'unreadable' | 'described' | 'delete' | 'script' | 'network' | 'install' | 'write' | 'other';
 
 export type CommandJudgement =
   | { readonly safe: true }
@@ -33,6 +33,8 @@ export type CommandJudgement =
 /** What the ferret is told after each refusal: fixed words, one way that is safer. Never the command, never pane text. */
 export const REFUSAL_HINTS: Readonly<Record<RefusalKind, string>> = {
   unreadable: 'Send it again in plain commands.',
+  described:
+    'Send the same command again with no description (the description is optional), on one short line, so the prompt is one line and can be approved.',
   delete: "Use Ferretry's safe delete instead of rm (it deletes only inside your own folders).",
   script: 'Split it into plain commands: one program per call, no scripts, no substitutions.',
   network: 'Use your web tools instead of curl, wget or ssh; network commands are not approved on the spot.',
@@ -86,6 +88,8 @@ export function judgeCommand(command: string | undefined, detail?: string): Comm
   const text = command?.trim() ?? '';
   // A command that fills the shown limit (or ends in the clip mark) was cut: what is left proves nothing.
   if (text === '' || text.length >= COMMAND_SHOWN_LIMIT || text.endsWith('…')) return refused('unreadable');
-  if (detail !== undefined) return refused('script');
+  // A second line could be command text, so it is never approved; the hint follows the command itself: one that passes the
+  // allowlist is told to resend it with no description, any other gets the hint of its own kind.
+  if (detail !== undefined) return refused(isAllowedRun(text) ? 'described' : refusalKindOf(text));
   return isAllowedRun(text) ? { safe: true } : refused(refusalKindOf(text));
 }

@@ -73,6 +73,8 @@ const watched = (over: Partial<WatchedDialog> = {}): WatchedDialog => ({
 
 interface Setup {
   command: string | undefined;
+  /** What the pane shows when it is not what the record says (the record is a cached observation that can lag). */
+  paneCommand?: string;
   tool: string;
   /** The countdown now on the pane (and in the recorded question). */
   countdown?: string;
@@ -117,7 +119,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   const currentFrame = (): ClearFrame | undefined => {
     if (setup.frameUnreadable) return undefined;
     if (setup.gone) return IDLE;
-    return shown(setup.command ?? '', {
+    return shown(setup.paneCommand ?? setup.command ?? '', {
       cursor: setup.cursor,
       ...(setup.detail === undefined ? {} : { detail: setup.detail }),
       ...(setup.countdown === undefined ? {} : { countdown: setup.countdown }),
@@ -216,19 +218,28 @@ describe('a safe command is answered Yes', () => {
 
 describe('a prompt that is not exactly one command line is never answered Yes', () => {
   // Ferrets records the LAST body line as a description whenever the body has two lines: a second command hides there.
-  for (const [name, command, detail] of [
-    ['a two-line command', 'ls', 'rm -rf ~'],
-    ['a long command that wrapped', 'ls aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '&& rm -rf ~'],
-    ['a harmless description', 'ls', 'Look at it'],
+  const again = /Send the same command again with no description/u;
+  for (const [name, command, detail, hint] of [
+    ['a two-line command', 'ls', 'rm -rf ~', again],
+    ['a long command that wrapped', 'ls aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '&& rm -rf ~', again],
+    ['a harmless description', 'ls', 'Look at it', again],
+    [
+      'a delete with a description',
+      'rm -rf build',
+      'Remove the build folder',
+      /safe delete.*only inside your own folders/u,
+    ],
+    ['a script with a description', 'bash ./deploy.sh', 'Run the deploy', /Split it into plain commands/u],
+    ['a network call with a description', 'curl -s example.com', 'Fetch it', /web tools/u],
   ] as const)
-    it(`presses Esc and sends the split-it hint on ${name}`, async () => {
+    it(`presses Esc and sends the hint of its own kind on ${name}`, async () => {
       const run = stand({ command, detail });
       const result = await run.prompts.handle([watched()]);
       should(run.pressed).eql(['Escape']);
       should(result).eql({ toTell: [], pressed: 1 });
       should(run.nudges).have.length(1);
-      should(run.nudges[0]?.text).match(/Split it into plain commands/u);
-      should(run.nudges[0]?.text).not.match(/rm -rf/u);
+      should(run.nudges[0]?.text).match(hint);
+      should(run.nudges[0]?.text).not.match(/rm -rf|deploy|example\.com/u);
     });
 
   it('declines a wrapped prompt whose lines broke in the middle of a word', async () => {
@@ -283,6 +294,28 @@ describe('the record is read again before the key', () => {
       should(run.pressed).eql([]);
       should(result).eql({ toTell: [], pressed: 0 });
     }
+  });
+
+  it('never presses Yes when the record is one line and the pane shows two (a stale record)', async () => {
+    for (const [record, pane] of [
+      ['cat git push origin main', 'cat\ngit push origin main'],
+      ['rg x shutdown now', 'rg x\nshutdown now'],
+      ['rg x shutdown now', 'rg\nx shutdown now'],
+    ] as const) {
+      const run = stand({ command: record, paneCommand: pane });
+      const result = await run.prompts.handle([watched()]);
+      should(run.pressed).eql([]);
+      should(result).eql({ toTell: [], pressed: 0 });
+      should(run.acts).eql([]);
+    }
+  });
+
+  it('wants exactly one body line to approve, and still sees a wrapped prompt when declining', () => {
+    const read = { id: ID, tool: 'Bash', question: QUESTION, command: 'cat git push origin main', selected: 1 };
+    const two = shown('cat\ngit push origin main');
+    should(showsPrompt(two, read)).equal(true);
+    should(showsPrompt(two, read, true)).equal(false);
+    should(showsPrompt(shown('cat git push origin main'), read, true)).equal(true);
   });
 
   it('compares commands with whitespace folded, never removed', () => {

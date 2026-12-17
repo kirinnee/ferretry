@@ -273,16 +273,16 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   `-C`, `--config-env`, `--exec-path`, `--git-dir`, `--work-tree`, `--output`, `--ext-diff`, `--textconv`, `-O`, `--open-files-in-pager`). No
   env assignment, wrapper (`env`, `time`, `watch`, `nohup`, `timeout`…), `awk`, `sed`, `find`, `jq`, `tmux`, `ps` or anything else. Every other
   argument is a relative path or revision: no `..`, no leading `/`, `-`, `:` or `=`, and nothing that names a secret place (`.git`, `.env*`,
-  `.ssh`, `*.pem`, `*.key`, `id_*`, history files, `auth.json`, `hosts.yml`, credentials, secrets, tokens, `proc/`). Anything else, and anything
+  `.ssh`, `*.pem`, `*.key`, `id_*`, history files, `auth.json`, `hosts.yml`, credentials, secrets, tokens, `proc/`, `.pgpass`, `.s3cfg`, `.boto`, `*.tfstate`, `kubeconfig`, `.terraformrc`, `wallet.dat`, `.netrc`, `.npmrc`, `.pypirc`, `.htpasswd`). Anything else, and anything
   unknown, is **not safe**. A prompt whose body is more than ONE line (Ferrets records the last line as a description, which could
   itself be command text) is never approved, and neither is one with no record of the cursor on row 1 as a plain allow. A decision
   API and then the smart model plug in through `CommandPromptPorts.later`, asked only where the rules refuse as "other".
 - **Safe**: the live frame must still be the SAME prompt (its title, question and the whole command, whitespace folded not removed),
-  and among the option rows AFTER the question there must be exactly one cursor row, on the exact row `1. Yes` (never "Yes, and
+  and the body must be exactly ONE line (a record can lag the pane, so a two-line prompt never matches a one-line record), and among the option rows AFTER the question there must be exactly one cursor row, on the exact row `1. Yes` (never "Yes, and
   don't ask again"), with Ferrets' recorded `selected === 1` and option 1 an allow; the record is read again right before the key
   and must be the same prompt; then Enter, guarded in the write path by a fresh read of the pane.
 - **Not safe**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script or a prompt with
-  a second line: split it into plain commands; a command nobody could read: send it again in plain commands).
+  a second line is told by the kind of its command: a delete the safe delete, a script to split it, and a command that would pass the allowlist to send the same command again with no description, since the description is optional; a command nobody could read: send it again in plain commands).
 - **One prompt, one episode**: the episode ignores Claude's countdown text. Prompts raise no owner ask; keys that did not take
   are handed back to the notice path once.
 - **Never in a ferret the owner drives** (this slice): nothing is pressed, declined or typed; the existing notice path keeps it.
