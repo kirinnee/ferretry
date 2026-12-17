@@ -235,6 +235,32 @@ describe('a route draws and settles without moving anything that was already on 
         });
 });
 
+// The Projects page reads the registry and the suggested folders separately. The suggestions sit BELOW the registry, so the
+// registry's own late answer (its loader, then its cards) must never carry an already-drawn suggestions block with it.
+describe('the projects page, while the machine is slow to say what is registered', () => {
+  for (const [viewport, dark] of [
+    [VIEWPORTS[0], false],
+    [VIEWPORTS[1], true],
+  ] as const)
+    journey(
+      `moves nothing when the registry arrives late at ${viewport.name}, ${dark ? 'dark' : 'light'}`,
+      async () => {
+        const { tab, context, problems } = await open(viewport, dark, origins.app, '/d/ws/projects?holdProjects=1300');
+        try {
+          await tab.waitForSelector('.fy-main', { timeout: 30_000 });
+          // Measured from the first paint, so the loader and the registry that replaces it are both inside the act.
+          await still(tab, `projects, registry held ${viewport.name}`, async () => {
+            await tab.waitForTimeout(100);
+            await tab.waitForSelector('[data-project-cards]', { timeout: 30_000 });
+          });
+          expect(problems, 'the page threw').toEqual([]);
+        } finally {
+          await context.close();
+        }
+      },
+    );
+});
+
 describe('the ferret page side panel', () => {
   const CHAT = '/d/ws/ferrets/zoe/chat?agenda=off&asks=0';
   /** The pane must really be there: a pane that fails to render (or draws no box) fails here instead of passing as "nothing moved". */
