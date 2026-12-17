@@ -518,12 +518,15 @@ describe('Codex rollouts: where the newest turn stands (reply streaming)', () =>
   const FERRET = 'f1' as FerretId;
 
   test('names the turn by its start, counts the agent messages it holds, and keeps the newest one’s front MASKED', async () => {
+    // A person's own message in the rollout is neither a turn start nor an agent reply: it is left out of the count.
+    const userAt = (stamp: string, text: string) =>
+      `${JSON.stringify({ timestamp: stamp, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } })}\n`;
     const w = await world('sk-PLANTED');
     await w.rollouts.launched(w.specOf('f1'));
     await w.write(
       'f1',
       'rollout-a.jsonl',
-      `${header('native-a', w.agent('f1'))}${started(at(0))}${saidAt(at(1), 'old turn reply')}${started(at(2))}${saidAt(at(3), 'Let me look.')}${saidAt(at(4), 'The key is sk-PLANTED, noted')}`,
+      `${header('native-a', w.agent('f1'))}${started(at(0))}${saidAt(at(1), 'old turn reply')}${started(at(2))}${userAt(at(2), 'go')}${saidAt(at(3), 'Let me look.')}${saidAt(at(4), 'The key is sk-PLANTED, noted')}`,
     );
 
     expect(await w.rollouts.replyTurn(FERRET)).toEqual({
