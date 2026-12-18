@@ -73,6 +73,7 @@ class SendFerrets extends FakeFerrets {
   readonly files: { readonly sendId: string; readonly payload: string }[] = [];
   markersCleared = 0;
   busy = false;
+  typing = false;
   /** The person's own unsent words the composer holds: every typing is refused around them (409 `composer_occupied`). */
   occupiedBy: string | undefined;
   /** What the harness plugin reads of the conversation. */
@@ -149,7 +150,11 @@ class SendFerrets extends FakeFerrets {
       },
       interrupt: async () => ok({ pressed: true, working: false }),
       observe: async () =>
-        ok({ ...(this.busy ? BUSY_PANE : IDLE_PANE), ...(this.draft === undefined ? {} : { draft: this.draft }) }),
+        ok({
+          typing: this.typing,
+          ...(this.busy ? BUSY_PANE : IDLE_PANE),
+          ...(this.draft === undefined ? {} : { draft: this.draft }),
+        }),
       heldAt: async text => {
         this.heldAtAsked.push(text);
         return ok(undefined);
@@ -266,6 +271,91 @@ async function conversation(
 }
 
 const long = (length: number): string => 'x'.repeat(length);
+
+describe('Warden lead notices use the real Mailbox without reviving', () => {
+  test('a stop while the Mailbox waits for the lifecycle lock is checked again under that lock', async () => {
+    const w = await conversation();
+    const exclusive = w.ferrets.exclusive.bind(w.ferrets);
+    let entered = 0;
+    w.ferrets.exclusive = async (ferret, work) => {
+      entered++;
+      await w.ferrets.stop(ferret, 'polite', 'done');
+      return await exclusive(ferret, work);
+    };
+    const sent = await w
+      .warden()
+      .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'notice', sendId: 'live-lock-race' });
+    expect(entered).toBe(1);
+    expect(sent.ok).toBe(false);
+    expect(w.ferrets.resumed).toEqual([]);
+    expect(w.ferrets.typed).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('a surface that becomes held while its document is written leaves no deferred send', async () => {
+    const w = await conversation();
+    const turns = w.ferrets.turns.bind(w.ferrets);
+    w.ferrets.turns = async ferret => {
+      const writer = await turns(ferret);
+      if (writer?.write === undefined) return writer;
+      const write = writer.write;
+      return {
+        ...writer,
+        write: async request => {
+          const written = await write(request);
+          w.ferrets.typing = true;
+          return written;
+        },
+      };
+    };
+    const sent = await w
+      .warden()
+      .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'notice', sendId: 'live-late-hold' });
+    expect(sent.ok).toBe(false);
+    expect(w.ferrets.typed).toEqual([]);
+    expect((await w.stored('live-late-hold'))?.untyped).not.toBe(true);
+    await w.host.stop();
+  });
+  test('a stop after the snapshot and before delivery never resumes the lead', async () => {
+    const w = await conversation();
+    await w.ferrets.stop(F1, 'polite', 'done');
+    const sent = await w
+      .warden()
+      .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'notice', sendId: 'live-stop' });
+    expect(sent.ok).toBe(false);
+    expect(w.ferrets.resumed).toEqual([]);
+    expect(w.ferrets.typed).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('an interactive lead and a person typing are refused without a deferred send', async () => {
+    for (const mode of ['interactive', 'auto'] as const) {
+      const w = await conversation(f => {
+        f.add({ id: F1, state: 'idle', mode });
+        f.typing = true;
+      });
+      const sent = await w
+        .warden()
+        .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'notice', sendId: 'live-held' });
+      expect(sent.ok).toBe(false);
+      expect(w.ferrets.resumed).toEqual([]);
+      expect(w.ferrets.typed).toEqual([]);
+      await w.host.stop();
+    }
+  });
+
+  test('retrying the incident id after a lost receipt types exactly once', async () => {
+    const w = await conversation();
+    for (let n = 0; n < 2; n++) {
+      const sent = await w
+        .warden()
+        .send(F1, { kind: 'warden', delivery: 'live-lead' }, { message: 'notice', sendId: 'incident-id' });
+      expect(sent.ok).toBe(true);
+    }
+    expect(w.ferrets.typed).toEqual(['notice']);
+    await w.host.stop();
+  });
+});
 
 describe('BG-051 a direct send that today goes as a turn file writes the file and types its pointer', () => {
   test('BG-051 a 600-character send to a non-interactive ferret writes one turn document and types only the pointer', async () => {

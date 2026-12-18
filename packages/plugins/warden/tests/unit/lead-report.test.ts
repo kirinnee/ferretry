@@ -43,7 +43,7 @@ describe('what a lead is told about a ferret that died', () => {
     should(message).containEql('died because it was killed by a signal (SIGKILL) at Dec 18, 2:00 AM PST');
     should(message).containEql('started it again');
     should(message).containEql('`fy stop wren-1`');
-    should(message).containEql('The Warden did not raise this with the owner');
+    should(message).containEql('Respect any owner decision');
   });
 
   const CASES: readonly (readonly [string, LeftWhy, string])[] = [
@@ -123,7 +123,7 @@ describe('what a lead is told about a move that was refused', () => {
     because: 'claude-a hit its usage limit',
   } as const;
 
-  it('should say the owner said No, and offer to move it by hand', () => {
+  it('should say the owner said No, and exclude the rejected move', () => {
     // Act
     const report = buildLeadReport(WREN, { ...base, why: { code: 'owner_declined' } });
     const message = leadMessage(report);
@@ -132,7 +132,7 @@ describe('what a lead is told about a move that was refused', () => {
     should(report.happened).containEql('not moved from claude-a to claude-b');
     should(report.happened).containEql('although claude-a hit its usage limit');
     should(report.why).containEql('owner said No');
-    should(message).containEql('`fy ferret move wren-1 -a claude-b`');
+    should(message).not.containEql('`fy ferret move wren-1 -a claude-b`');
     should(message).containEql('`fy stop wren-1`');
     should(message).not.containEql('Wait for the owner');
   });
@@ -325,6 +325,30 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
 });
 
 describe('what the owner reads when there is no lead', () => {
+  it('should say investigations need approval even when both logins are allowed', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'move_rejected',
+      from: 'a',
+      to: 'b',
+      because: 'investigation',
+      why: { code: 'investigation' },
+    });
+    should(report.why).containEql('Investigation moves always need');
+    should(leadMessage(report)).containEql('Wait for the owner');
+    should(leadMessage(report)).not.containEql('not both marked');
+  });
+  it('should respect an owner rejection and never suggest that rejected move', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'move_rejected',
+      from: 'a',
+      to: 'b',
+      because: 'a is full',
+      why: { code: 'owner_declined' },
+    });
+    should(leadMessage(report)).not.containEql('fy ferret move wren-1 -a b');
+    should(leadMessage(report)).not.containEql('The Warden did not raise this with the owner');
+    should(leadMessage(report)).containEql('different login');
+  });
   it('should fit one subject line and a reason that lists the options', () => {
     // Act
     const notice = leadOwnerNotice(buildLeadReport(WREN, died({ code: 'hourly_cap', times: 3, cap: 3 })));

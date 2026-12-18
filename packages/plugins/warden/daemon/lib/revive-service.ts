@@ -294,9 +294,8 @@ export class WardenReviveService {
       sessionId: subject.id,
       causeKey: deathKey(subject),
       cause: { kind: 'died', dying: `died because ${causeText(subject.cause)}`, diedAt: subject.diedAt, outcome },
-      // A revive that worked is news for a lead only (an owner's list is not told of every ferret that came back), and a ferret
-      // left at the hourly cap already has the owner's own notice.
-      ...(outcome.status === 'revived' || outcome.why.code === 'hourly_cap' ? { ownerFallback: false } : {}),
+      // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
+      ...(outcome.status === 'left' && outcome.why.code === 'hourly_cap' ? { ownerFallback: false } : {}),
     });
   }
 

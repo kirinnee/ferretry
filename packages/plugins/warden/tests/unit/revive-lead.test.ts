@@ -84,8 +84,8 @@ function harness(
 const outcomeOf = (request: LeadRequest | undefined) =>
   request?.cause.kind === 'died' ? request.cause.outcome : undefined;
 
-describe('a revive that worked is told to the lead, and only to a lead', () => {
-  it('should tell once, with the death as its key and no owner fallback', async () => {
+describe('a revive that worked is reported', () => {
+  it('should tell once, with the death as its key and a quiet owner fallback', async () => {
     // Arrange
     const h = harness({ a: [gone(ago(60))] });
 
@@ -95,7 +95,8 @@ describe('a revive that worked is told to the lead, and only to a lead', () => {
     // Assert
     should(h.resumed).eql(['a']);
     should(h.told).have.length(1);
-    should(h.told[0]).containEql({ sessionId: 'a', causeKey: `a@${ago(60)}`, ownerFallback: false });
+    should(h.told[0]).containEql({ sessionId: 'a', causeKey: `a@${ago(60)}` });
+    should(h.told[0]).not.have.property('ownerFallback');
     should(h.told[0]?.cause).containEql({ kind: 'died', dying: 'died because its terminal disappeared' });
     should(outcomeOf(h.told[0])).eql({ status: 'revived' });
   });

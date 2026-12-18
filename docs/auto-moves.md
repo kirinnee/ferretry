@@ -58,7 +58,9 @@ An investigation's verdict that names a login (`MOVE`) is not a trigger and stay
 
 When a ferret is only proposed a move, the owner says No, a move is refused, or nothing can take the ferret, its **lead** is told
 once, with the real reason and the commands it can run (`fy ferret move <id> -a <runtime>`, `fy resume <id>`, `fy stop <id>`).
-The owner's own items for these do not change. The rule, the dedupe and the other causes are in
+An owner's No excludes the rejected move from the advice. An unreachable lead gets a quiet owner fallback unless an
+existing item for that incident is verified; a lead finishing hands unresolved incidents to the next lead once.
+The rule, the dedupe and the other causes are in
 [the Warden port brief](rebuild/ports/warden.md#telling-the-lead-owner-decision-17-dec-2026).
 
 ## Where it is recorded

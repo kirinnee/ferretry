@@ -80,6 +80,7 @@ const nowhere = facts({
 const job: AgentJob = { pid: 4242, command: 'bun run dev' };
 
 interface Options {
+  readonly mask?: (text: string) => Promise<string>;
   readonly facts?: () => Promise<ReturnType<typeof facts>>;
   readonly jobs?: readonly AgentJob[];
   readonly survivors?: readonly AgentJob[];
@@ -99,6 +100,7 @@ function rig(options: Options = {}) {
   const agents = new Map([['s1', 'claude-a-wrapper']]);
   let ledger: unknown = options.ledger;
   const service = new WardenAutoMoveService({
+    ...(options.mask === undefined ? {} : { mask: options.mask }),
     facts: options.facts ?? (async () => markedPair),
     ownerHold: async () => options.hold,
     blockingJobs: async () => options.jobs ?? [],
@@ -144,6 +146,18 @@ const why = (request: LeadRequest | undefined) =>
   request?.cause.kind === 'move_rejected' || request?.cause.kind === 'cannot_move' ? request.cause.why : undefined;
 
 describe('a move that was only proposed: the lead hears why', () => {
+  it('should distinguish a later episode on the same pair and its structured refusal reason', async () => {
+    let current = unreadPair;
+    const r = rig({ facts: async () => current });
+    await r.run([limited(NOW + HOUR)]);
+    await r.run([{ ...limited(), state: { status: 'running' } }]);
+    current = unmarkedPair;
+    await r.run([limited(NOW + 2 * HOUR)]);
+    should(r.told).have.length(2);
+    should(r.told[0]?.causeKey).not.equal(r.told[1]?.causeKey);
+    should(why(r.told[0])).containEql({ code: 'no_fresh_reading' });
+    should(why(r.told[1])).containEql({ code: 'not_allowed' });
+  });
   it('should say the pair is not both marked "Allow automatic moves", and tell once however many sweeps see it', async () => {
     // Arrange
     const r = rig({ facts: async () => unmarkedPair });
@@ -157,7 +171,7 @@ describe('a move that was only proposed: the lead hears why', () => {
     should(r.told).have.length(1);
     should(r.told[0]).containEql({
       sessionId: 's1',
-      causeKey: 'claude-a-wrapper->claude-b-wrapper',
+      causeKey: 'claude-a-wrapper->claude-b-wrapper:h499338:{"code":"not_allowed"}',
       ownerFallback: false,
     });
     should(r.told[0]?.cause).containEql({
@@ -259,6 +273,24 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
     episode: 'r1',
   };
 
+  it('should report one structured refusal when an approved move fails', async () => {
+    const r = rig({
+      move: async () => {
+        throw new Error('pane refused');
+      },
+    });
+    await r.service.approve(proposal, config(), NOW);
+    should(r.told).have.length(1);
+    should(why(r.told[0])).eql({ code: 'move_refused', to: proposal.to, reason: 'pane refused' });
+  });
+
+  it('should report jobs from an approved move once', async () => {
+    const r = rig({ jobs: [job] });
+    await r.service.approve(proposal, config(), NOW);
+    should(r.told).have.length(1);
+    should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)' });
+  });
+
   it('should hear the owner’s No, once, in the words of the limit', async () => {
     // Arrange
     const r = rig();
@@ -270,7 +302,9 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
     await r.service.declined({ ...proposal, trigger: 'verdict' });
 
     // Assert
-    should(r.told.map(request => request.causeKey)).eql(Array(4).fill('claude-a-wrapper->claude-b-wrapper:declined'));
+    should(r.told.map(request => request.causeKey)).eql(
+      Array(4).fill('claude-a-wrapper->claude-b-wrapper:r1:declined:{"code":"owner_declined"}'),
+    );
     should(r.told.map(request => (request.cause as { because: string }).because)).eql([
       'claude-a-wrapper hit its usage limit',
       'claude-a-wrapper passed its hard spend budget on this machine',
@@ -293,7 +327,7 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
     // Assert
     should(refused).eql({ refused: 'it is no longer on claude-a-wrapper, so it was not moved' });
     should(gone.told).have.length(1);
-    should(gone.told[0]?.causeKey).startWith('claude-a-wrapper->claude-b-wrapper:approve:it is no longer on');
+    should(gone.told[0]?.causeKey).startWith('claude-a-wrapper->claude-b-wrapper:r1:approve:');
     should(why(gone.told[0])).eql({
       code: 'refused',
       reason: 'it is no longer on claude-a-wrapper, so it was not moved',
@@ -304,6 +338,34 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
 });
 
 describe('a ferret that cannot be moved: the lead hears why', () => {
+  it('should mask provider detail before clipping an existing owner notice', async () => {
+    const secret = 'PRIVATE_SENTINEL_'.repeat(30);
+    const r = rig({
+      mask: async text => text.replaceAll(secret, '[masked]'),
+      move: async () => {
+        throw new Error(secret);
+      },
+    });
+    await r.run([limited()]);
+    should(r.notices).have.length(1);
+    should(r.notices[0]).not.containEql('PRIVATE_SENTINEL_');
+    should(r.notices[0]).containEql('[masked]');
+  });
+
+  it('should preserve the refusal while emitting no raw owner notice if masking is unavailable', async () => {
+    const r = rig({
+      mask: async () => {
+        throw new Error('vault unavailable');
+      },
+      move: async () => {
+        throw new Error('private refusal');
+      },
+    });
+    await r.run([limited()]);
+    should(r.notices).have.length(0);
+    should(r.told).have.length(1);
+    should(why(r.told[0])).containEql({ code: 'move_refused' });
+  });
   it('should say no login could take it, with every login tried, and the reset it waits for', async () => {
     // Arrange
     const reset = NOW + 3 * HOUR;
@@ -397,7 +459,7 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
       resumesItself: true,
     });
     should(why(r.told[0])).eql({ code: 'move_refused', to: 'claude-b-wrapper', reason: 'the pane is busy' });
-    should(r.told[0]?.causeKey).endWith('>claude-b-wrapper');
+    should(r.told[0]?.causeKey).containEql('>claude-b-wrapper:');
     should(r.notices).have.length(1);
   });
 
@@ -526,7 +588,7 @@ describe('a login that ended', () => {
 
     // Assert
     should(r.told).have.length(1);
-    should(r.told[0]?.causeKey).equal(`${key}:resume`);
+    should(r.told[0]?.causeKey).startWith(`${key}:resume:`);
     should(why(r.told[0])).eql({ code: 'resume_refused', reason: 'the pane is gone' });
     should(r.told[0]?.cause).containEql({ because: 'claude-4-wrapper was signed in again' });
     should(r.told[0]).not.have.property('ownerFallback');
@@ -553,7 +615,7 @@ describe('a verdict’s move (an investigation named a login)', () => {
       to: 'claude-b-wrapper',
       because: "the Warden's investigation found it stuck on claude-a-wrapper",
     });
-    should(why(r.told[0])).eql({ code: 'not_allowed' });
+    should(why(r.told[0])).eql({ code: 'investigation' });
   });
 
   it('should say the target has no fresh reading when it has none', async () => {

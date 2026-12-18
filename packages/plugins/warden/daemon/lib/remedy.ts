@@ -49,7 +49,7 @@ export const WARDEN_SWEEP_ORIGIN: LaunchOrigin = AGENT_ORIGIN;
 
 /** Carrying out a verdict. Each method throws when the act did not take. */
 export interface WardenRemedyPort {
-  nudge(sessionId: string, message: string): Promise<void>;
+  nudge(sessionId: string, message: string, delivery?: 'live-lead'): Promise<void>;
   /**
    * Resume the ferret. `message`, when given, is the turn it is handed instead of the resume domain's default
    * one: the Warden gives one only to a ferret with a focus card, naming the card (`focus-card.ts`).

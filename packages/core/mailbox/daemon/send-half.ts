@@ -730,6 +730,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     readonly senderSessionId?: string | undefined;
     /** The Warden is speaking (`ConversationCaller` `warden`): typed bare, recorded as the daemon's own. */
     readonly warden?: true;
+    /** A courtesy to a live autonomous lead: delivered under the lifecycle lock, never queued for later or revived. */
+    readonly liveLead?: true;
     /** Agenda's turn-end check is speaking (`ConversationCaller` `agenda`): typed bare, recorded as the daemon's own. */
     readonly agenda?: true;
     /** The loops runner is speaking (`ConversationCaller` `loops`): typed bare, recorded as the daemon's own, never reviving. */
@@ -1021,7 +1023,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
   const neverRevives = (request: TypedSend): SessionSendError =>
     new SessionSendError(
       'refused',
-      `the ferret is stopped and ${request.monitor === true ? 'a wake' : request.loops === true ? 'a loops message' : 'an Agenda message'} never revives it, so nothing was typed`,
+      `the ferret is stopped and ${request.liveLead === true ? 'a lead notice' : request.monitor === true ? 'a wake' : request.loops === true ? 'a loops message' : 'an Agenda message'} never revives it, so nothing was typed`,
     );
   const typeLocked = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
     // A ferret that has stopped has no pane to type into: the message revives it (see {@link reviveLocked}).
@@ -1030,7 +1032,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
       // Agenda's own words and a monitor's wake never revive: a nudge is no reason to start a ferret the owner (or its own end)
       // stopped, and a wake queued behind a gate reaches here after the stop. Refused before any record, so nothing is typed,
       // nothing is kept, and nothing is recorded under the owner's name.
-      if (request.agenda === true || request.loops === true || request.monitor === true) throw neverRevives(request);
+      if (request.liveLead === true || request.agenda === true || request.loops === true || request.monitor === true)
+        throw neverRevives(request);
       // OUTSIDE the ferret's mutation queue: the revive IS a resume, which takes that queue itself (it is not re-entrant).
       return await reviveLocked(ferret, request);
     }
@@ -1038,7 +1041,19 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // owner's answer to an ask included, is never typed between two keys of a stop or onto a pane a resume is replacing.
     // The order is always lane, then queue (the revive above takes only the queue, inside its resume), so it cannot deadlock.
     // Ferrets offering no queue (a unit fixture) leaves the lane as the only guard, as before.
-    const typed = async (): Promise<SendResult> => await typeOnPane(ferret, request, first);
+    const typed = async (): Promise<SendResult> => {
+      // Re-read INSIDE Ferrets' lifecycle lock: a stop/mode change while waiting cannot revive or wake this recipient.
+      const current = request.liveLead === true ? await readTarget(ferret) : first;
+      if (
+        request.liveLead === true &&
+        (TERMINAL_SEND_STATUSES.has(current.status) ||
+          current.status === 'login_ended' ||
+          current.status === 'starting' ||
+          current.mode !== 'auto')
+      )
+        throw new SessionSendError('refused', 'a lead notice requires a live autonomous ferret; nothing was typed');
+      return await typeOnPane(ferret, request, current);
+    };
     return ferrets.exclusive === undefined
       ? await typed()
       : await ferrets.exclusive(ferret, timing.waited(ferret, request.sendId, 'mutationWaitMs', typed));
@@ -1049,6 +1064,22 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // to Ferrets: a send has no target rule (the path names where it goes, as for every caller); a ferret is a SENDER.
     const bound = await terminal.bind(ferret, typingSenderOf(request));
     await refuseWhileAsking(ferret);
+    if (request.liveLead === true) {
+      const pane = await bound.observe();
+      // Explicit owner-held-surface check before accepting a row (no deferred retry on an owner's held pane).
+      // Vault's runner act also checks holds immediately before any keys, including a takeover after this look.
+      if (
+        pane === undefined ||
+        !pane.alive ||
+        pane.dead ||
+        pane.typing === true ||
+        pane.blockingPrompt !== undefined ||
+        pane.compacting === true ||
+        pane.startupParked === true ||
+        (pane.draft?.trim() ?? '') !== ''
+      )
+        throw new SessionSendError('refused', 'the lead surface is held or cannot be proved safe; nothing was typed');
+    }
     const { text, fromName } = await typedText(ferret, request);
     // SEND-NOW: the turn is stopped FIRST and BEFORE the record exists: a stop that is refused (a hold, a gone pane, a
     // runner that cannot stop) types nothing and keeps nothing, so the id starts over. The pane is READ before any key.
@@ -1057,7 +1088,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const repeated = await keptSend(ferret, request.sendId, request.queued === true);
     if (repeated !== undefined) return repeated;
     // A Claude ferret whose MCP server is listening takes a ferret's or the daemon's own message through its channel: nothing is typed.
-    if (deps.claude !== undefined && channelled(ferret, first, request)) {
+    if (request.liveLead !== true && deps.claude !== undefined && channelled(ferret, first, request)) {
       const sentThrough = await accepting(ferret, request, text, fromName, { path: 'channel', matchText: text });
       if (!sentThrough.created) return (await keptSend(ferret, request.sendId)) ?? { ferret, disposition: 'sent' };
       const from = deps.claude.senderName(request, fromName);
@@ -1095,6 +1126,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // THE PANE MUST BE SAFE BEFORE A KEY GOES (2026-11-15): an unsafe one keeps the send `untyped` for the tracker's next look.
     const unsafe = await unsafePane(bound, request);
     if (unsafe !== undefined) {
+      if (request.liveLead === true) {
+        await ledger.withdraw(ferret, request.sendId, 'lead surface held');
+        throw new SessionSendError('refused', 'the lead surface became held; nothing was typed');
+      }
       const kept = await keepUntyped(ferret, request.sendId, unsafe);
       if (kept !== undefined) return kept;
     }
@@ -1131,7 +1166,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
       // NEVER DROPPED: a box that could not be proven empty, or a person typing (the hold), typed nothing: the send is KEPT
       // `untyped` and typed once it reads clear. The typing hold keeps the Warden's and a notice too; an unreadable box ends them.
       const typing = error instanceof TypingHeld;
-      if (typing || (error instanceof UnreadableComposer && request.warden !== true && request.notice !== true)) {
+      if (
+        request.liveLead !== true &&
+        (typing || (error instanceof UnreadableComposer && request.warden !== true && request.notice !== true))
+      ) {
         const kept = await keepUntyped(ferret, request.sendId, typing ? 'typing' : 'unreadable');
         if (kept !== undefined) return kept;
       }
@@ -1406,6 +1444,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * typed by the deliverer on its turn. A daemon notice to an interactive chat keeps the direct path (R3).
    */
   const submit = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
+    if (request.liveLead === true) return await typeMessage(ferret, request);
     const stopped = TERMINAL_SEND_STATUSES.has((await readTarget(ferret)).status);
     // Agenda's own words and a monitor's wake never revive a stopped ferret: refused before anything is kept.
     if ((request.agenda === true || request.loops === true || request.monitor === true) && stopped)

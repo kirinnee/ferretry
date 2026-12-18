@@ -2,13 +2,13 @@
  * TELLING THE LEAD, ONCE: the one place a Warden finding that a lead should hear is sent, deduplicated and routed.
  *
  * `lead-report.ts` makes the message; this sends it. The route is `lead.ts`'s: the live AUTONOMOUS ancestor is typed one
- * ordinary message (the same send path every Warden nudge takes); when there is none — a top-level ferret, an interactive
+ * message through Mailbox’s live-lead route (never a revive or a deferred wake); when there is none — a top-level ferret, an interactive
  * lead (the owner's own chat, never typed into), a lead that is gone — the owner gets a QUIET notice on their agenda, never a
  * buzz on their phone.
  *
  * ONE MESSAGE PER FERRET AND CAUSE. Every cause has a key (`<ferret>:<kind>:<cause key>`: the death, the proposal's
- * from→to, the move attempt). The key is remembered in the Warden's state, and pruned after a day like a revive refusal,
- * so the same death seen every sweep is told once, and a new death (a new `diedAt`) is told again. A lead that was told and
+ * episode and structured refusal, the move attempt). Attempts and masked reports are persisted before delivery.
+ * Resolved receipts expire after a day; unresolved reports survive until reconciled, independently of action dedupe. A lead that was told and
  * has FINISHED since no longer reads it, so the cause is told again — to the next lead, else the owner — once more.
  * A message that could not be typed is journalled, falls back to the owner's quiet notice, and is remembered as tried:
  * a refusal that repeats every time is not retried every sweep.
@@ -16,20 +16,39 @@
  * It never throws at the caller: telling is a courtesy that must not stop a revive or a move.
  */
 
+import { createHash } from 'node:crypto';
+import { isTerminalStatus } from './types.ts';
 import { type LeadCause, buildLeadReport, leadMessage, leadOwnerNotice, leadReportKey } from './lead-report.ts';
 import { leadGoneFrom, leadOf } from './lead.ts';
 import { instantMs, isoFromMs } from './time.ts';
 import type { WardenSessionView } from './types.ts';
 
-/** How long a told cause is remembered: like a revive refusal, a day. */
+/** How long a resolved receipt is remembered. Pending and unresolved incidents survive until reconciliation. */
 export const LEAD_TOLD_RETENTION_MS = 24 * 60 * 60_000;
 
-/** Where a cause was last told. `owner` also stands for "left to the list Logins keeps"; `unsent` for "could not be told". */
+/** Masked report retained for delivery recovery and handoff when its recipient finishes. */
+interface LeadPayload {
+  readonly sessionId: string;
+  readonly message: string;
+  readonly subject: string;
+  readonly why: string;
+  readonly sourceRef: string;
+  readonly ownerItem?: string;
+  readonly anomalyKind: string;
+  readonly unresolved: boolean;
+  readonly from?: string;
+  readonly status?: string;
+  readonly diedAt?: string;
+}
+
+/** The durable delivery attempt/receipt for an incident. */
 interface LeadToldRecord {
   readonly at: string;
   readonly to: 'lead' | 'owner' | 'unsent';
   /** The lead that was typed, when `to` is `lead`: the cause is told again once that lead has finished. */
   readonly lead?: string;
+  readonly pending?: true;
+  readonly payload?: LeadPayload;
 }
 
 export type LeadToldMemory = Readonly<Record<string, LeadToldRecord>>;
@@ -44,17 +63,36 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
   for (const [key, entry] of Object.entries(raw)) {
     if (!isRecord(entry) || typeof entry.at !== 'string') continue;
     if (entry.to !== 'lead' && entry.to !== 'owner' && entry.to !== 'unsent') continue;
-    memory[key] = { at: entry.at, to: entry.to, ...(typeof entry.lead === 'string' ? { lead: entry.lead } : {}) };
+    const p = entry.payload;
+    const payload =
+      isRecord(p) &&
+      ['sessionId', 'message', 'subject', 'why', 'sourceRef', 'anomalyKind'].every(
+        field => typeof p[field] === 'string',
+      ) &&
+      typeof p.unresolved === 'boolean' &&
+      (p.from === undefined || typeof p.from === 'string')
+        ? (p as unknown as LeadPayload)
+        : undefined;
+    memory[key] = {
+      at: entry.at,
+      to: entry.to,
+      ...(typeof entry.lead === 'string' ? { lead: entry.lead } : {}),
+      ...(entry.pending === true ? { pending: true } : {}),
+      ...(payload === undefined ? {} : { payload }),
+    };
   }
   return memory;
 }
 
-/** What was told within the last day. A record with no readable time is dropped. */
+/** Recent resolved receipts, and all pending/unresolved incidents. Invalid timestamps are dropped. */
 export function pruneLeadTold(memory: LeadToldMemory, nowMs: number): LeadToldMemory {
   return Object.fromEntries(
     Object.entries(memory).filter(([, record]) => {
       const at = instantMs(record.at);
-      return at !== undefined && nowMs - at < LEAD_TOLD_RETENTION_MS;
+      return (
+        at !== undefined &&
+        (record.pending === true || record.payload?.unresolved === true || nowMs - at < LEAD_TOLD_RETENTION_MS)
+      );
     }),
   );
 }
@@ -65,11 +103,10 @@ export interface LeadRequest {
   readonly cause: LeadCause;
   /** What tells this cause from a later one on the same ferret: the death key, the proposal's from→to, the attempt. */
   readonly causeKey: string;
-  /**
-   * `false` when nobody leads the ferret and the owner already has an item for it (a login's end is ONE item for the whole login,
-   * never one per ferret): then only a lead is told.
-   */
+  /** Legacy caller hint; never suppresses fallback without a verified ownerItem. */
   readonly ownerFallback?: boolean;
+  /** Exact existing approval/notice for this incident, checked at delivery; a boolean alone is never coverage. */
+  readonly ownerItem?: string;
 }
 
 /** The quiet notice the owner gets when no ferret leads this one. */
@@ -83,8 +120,12 @@ interface LeadOwnerNotice {
 export interface WardenLeadTellerPorts {
   /** The fleet as it is now, to find the lead. */
   fleet(): Promise<readonly WardenSessionView[]>;
-  /** Type one message to a ferret, the ordinary send path. Throws when it could not be typed. */
-  nudge(lead: string, message: string): Promise<void>;
+  /** Deliver through Mailbox’s live-lead route using the incident’s id. Throws if live delivery is refused. */
+  nudge(lead: string, message: string, sendId?: string): Promise<void>;
+  /** Vault masking at the notification boundary. A failure sends and stores nothing unmasked. */
+  mask(text: string): Promise<string>;
+  /** Whether the exact existing owner item still covers this incident. Unknown counts as absent. */
+  ownerItemExists?(key: string): Promise<boolean>;
   /** A quiet notice for the owner. `rejected`: it was refused. Total. */
   noteOwner(notice: LeadOwnerNotice): Promise<'created' | 'unchanged' | 'refreshed' | 'rejected'>;
   /** What was told, kept in the Warden's state. */
@@ -111,10 +152,11 @@ export async function sendToLead(
     readonly lead: string;
     readonly message: string;
     readonly anomalyKind: string;
+    readonly sendId?: string;
   },
 ): Promise<boolean> {
   const { sessionId, lead, anomalyKind } = told;
-  const typed = await ports.nudge(lead, told.message).then(
+  const typed = await ports.nudge(lead, told.message, told.sendId).then(
     () => true,
     () => false,
   );
@@ -128,9 +170,7 @@ export async function sendToLead(
 
 /** A short stable word for a cause key, so each cause has its own notice on the owner's agenda. */
 function wordOf(text: string): string {
-  let hash = 0x811c9dc5;
-  for (const char of text) hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193) >>> 0;
-  return hash.toString(16).padStart(8, '0');
+  return createHash('sha256').update(text).digest('hex');
 }
 
 export class WardenLeadTeller {
@@ -141,7 +181,7 @@ export class WardenLeadTeller {
 
   /** Tell the lead (or the owner, quietly) about this cause, once. Total. */
   async tell(request: LeadRequest): Promise<LeadOutcome> {
-    const run = this.chain.then(() => this.once(request));
+    const run = this.chain.then(() => this.once(request)).catch(() => this.unsent(request, 'delivery'));
     this.chain = run.catch(() => undefined);
     return await run;
   }
@@ -170,49 +210,181 @@ export class WardenLeadTeller {
     } catch {
       return this.unsent(request, 'fleet');
     }
-    const key = leadReportKey(request.sessionId, request.cause.kind, request.causeKey);
+    let safeCauseKey: string;
+    try {
+      safeCauseKey = await this.ports.mask(request.causeKey);
+    } catch {
+      return this.unsent(request, 'redaction');
+    }
+    const key = leadReportKey(
+      request.sessionId,
+      request.cause.kind,
+      request.cause.kind === 'died' ? safeCauseKey : wordOf(request.causeKey),
+    );
     const told = memory[key];
     // Told already — unless it went to a lead that has finished since, who can no longer look.
-    if (told !== undefined && !(told.to === 'lead' && told.lead !== undefined && leadGoneFrom(fleet)(told.lead)))
+    if (
+      told !== undefined &&
+      told.pending !== true &&
+      (told.payload?.unresolved === false ||
+        !(told.to === 'lead' && told.lead !== undefined && leadGoneFrom(fleet)(told.lead)))
+    )
       return 'already';
 
-    const byId = new Map(fleet.map(session => [session.config.id, session]));
-    const ferret = { id: request.sessionId, name: byId.get(request.sessionId)?.config.teammate ?? request.sessionId };
-    const report = buildLeadReport(ferret, request.cause);
-    const at = isoFromMs(nowMs);
-    const lead = leadOf(request.sessionId, byId);
-    const anomalyKind = `lead_${request.cause.kind}`;
-
-    let record: LeadToldRecord | undefined;
-    if (
-      lead !== undefined &&
-      (await sendToLead(this.ports, { sessionId: request.sessionId, lead, message: leadMessage(report), anomalyKind }))
-    )
-      record = { at, to: 'lead', lead };
-    else if (request.ownerFallback === false) record = { at, to: 'unsent' };
-    else {
-      const notice = leadOwnerNotice(report);
-      const written = await this.ports
-        .noteOwner({
-          sessionId: request.sessionId,
-          sourceRef: `warden-lead-report.${request.cause.kind}.${wordOf(request.causeKey)}`,
-          ...notice,
-        })
-        .catch((): 'rejected' => 'rejected');
-      if (written === 'rejected')
-        this.ports.journal.record('fleet.warden_lead_unsent', {
-          sessionId: request.sessionId,
-          anomalyKind,
-          why: 'owner_notice',
-        });
-      else this.ports.journal.record('fleet.warden_lead_owner_noted', { sessionId: request.sessionId, anomalyKind });
-      record = { at, to: written === 'rejected' ? 'unsent' : 'owner' };
-    }
+    let payload: LeadPayload;
     try {
-      await this.ports.memory.write({ ...memory, [key]: record });
+      const byId = new Map(fleet.map(session => [session.config.id, session]));
+      const maskFields = async (fields: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> =>
+        Object.fromEntries(
+          await Promise.all(
+            Object.entries(fields).map(async ([name, value]) => [
+              name,
+              typeof value === 'string'
+                ? await this.ports.mask(value)
+                : isRecord(value)
+                  ? await maskFields(value)
+                  : value,
+            ]),
+          ),
+        );
+      const cause = (await maskFields(request.cause)) as unknown as LeadCause;
+      const report = buildLeadReport(
+        { id: request.sessionId, name: byId.get(request.sessionId)?.config.teammate ?? request.sessionId },
+        cause,
+      );
+      const notice = leadOwnerNotice(report);
+      payload = {
+        sessionId: request.sessionId,
+        message: await this.ports.mask(leadMessage(report)),
+        subject: await this.ports.mask(notice.subject),
+        why: await this.ports.mask(notice.why),
+        sourceRef: 'warden-lead-report.' + request.cause.kind + '.' + wordOf(request.causeKey).slice(0, 40),
+        ...(request.ownerItem === undefined ? {} : { ownerItem: request.ownerItem }),
+        anomalyKind: 'lead_' + request.cause.kind,
+        unresolved: request.cause.kind !== 'died' || request.cause.outcome.status === 'left',
+        status: byId.get(request.sessionId)?.state.status,
+        ...(request.cause.kind === 'died'
+          ? { diedAt: request.cause.diedAt }
+          : { from: await this.ports.mask(request.cause.from) }),
+      };
     } catch {
-      this.unsent(request, 'remember');
+      return this.unsent(request, 'redaction');
     }
-    return record.to === 'lead' ? 'lead' : record.to === 'owner' ? 'owner' : 'unsent';
+    return await this.deliver(key, payload, memory, fleet);
+  }
+
+  /** Re-route retained incidents independently of revive/move action deduplication. */
+  async reconcile(): Promise<void> {
+    const run = this.chain.then(async () => {
+      let memory = pruneLeadTold(parseLeadToldMemory(await this.ports.memory.read()), this.ports.nowMs());
+      const fleet = await this.ports.fleet();
+      for (const [key, record] of Object.entries(memory)) {
+        const payload = record.payload;
+        if (payload === undefined) continue;
+        const child = fleet.find(session => session.config.id === payload.sessionId);
+        // Resolved incidents are no longer handed off. They keep their receipt for deduplication.
+        const resolved =
+          child === undefined ||
+          (payload.from === undefined
+            ? !isTerminalStatus(child.state.status) ||
+              (payload.diedAt !== undefined &&
+                child.state.finishedAt !== undefined &&
+                payload.diedAt !== child.state.finishedAt)
+            : child.config.agent !== payload.from ||
+              (['rate_limited', 'budget_exceeded', 'login_ended'].includes(payload.status ?? '') &&
+                child.state.status !== payload.status));
+        if (payload.unresolved && resolved) {
+          const { pending: _pending, ...settled } = record;
+          memory = { ...memory, [key]: { ...settled, payload: { ...payload, unresolved: false } } };
+          await this.ports.memory.write(memory);
+          continue;
+        }
+        if (!payload.unresolved && record.pending !== true) continue;
+        if (
+          record.pending !== true &&
+          !(record.to === 'lead' && record.lead !== undefined && leadGoneFrom(fleet)(record.lead))
+        )
+          continue;
+        await this.deliver(key, payload, memory, fleet);
+        memory = pruneLeadTold(parseLeadToldMemory(await this.ports.memory.read()), this.ports.nowMs());
+      }
+    });
+    this.chain = run.catch(() => undefined);
+    await this.chain;
+  }
+
+  private async deliver(
+    key: string,
+    payload: LeadPayload,
+    memory: LeadToldMemory,
+    fleet: readonly WardenSessionView[],
+  ): Promise<LeadOutcome> {
+    const at = isoFromMs(this.ports.nowMs());
+    const previous = memory[key];
+    const lead =
+      previous?.pending === true && previous.to === 'owner'
+        ? undefined
+        : leadOf(payload.sessionId, new Map(fleet.map(session => [session.config.id, session])));
+    const remember = async (record: LeadToldRecord): Promise<boolean> => {
+      try {
+        await this.ports.memory.write({ ...memory, [key]: record });
+        return true;
+      } catch {
+        this.ports.journal.record('fleet.warden_lead_unsent', {
+          sessionId: payload.sessionId,
+          anomalyKind: payload.anomalyKind,
+          why: 'remember',
+        });
+        return false;
+      }
+    };
+    // The attempt is durable BEFORE the side effect. A crash retries the SAME Mailbox id, never a fresh send.
+    if (lead !== undefined) {
+      if (!(await remember({ at, to: 'lead', lead, pending: true, payload }))) return 'unsent';
+      const sendId =
+        'warden-lead-' +
+        createHash('sha256')
+          .update(JSON.stringify([key, lead]))
+          .digest('hex');
+      const message = await this.ports.mask(payload.message);
+      if (
+        await sendToLead(this.ports, {
+          sessionId: payload.sessionId,
+          lead,
+          message,
+          anomalyKind: payload.anomalyKind,
+          sendId,
+        })
+      ) {
+        await remember({ at, to: 'lead', lead, payload });
+        return 'lead';
+      }
+    }
+    // A caller's boolean is not evidence that the owner actually has an item for this exact cause. The notice's
+    // stable sourceRef deduplicates it; every unreachable report gets a quiet fallback, including failed sends.
+    if (!(await remember({ at, to: 'owner', pending: true, payload }))) return 'unsent';
+    const covered =
+      payload.ownerItem === undefined
+        ? false
+        : await this.ports.ownerItemExists?.(payload.ownerItem).catch(() => false);
+    const written =
+      covered === true
+        ? 'unchanged'
+        : await this.ports
+            .noteOwner({
+              sessionId: payload.sessionId,
+              sourceRef: payload.sourceRef,
+              subject: await this.ports.mask(payload.subject),
+              why: await this.ports.mask(payload.why),
+            })
+            .catch((): 'rejected' => 'rejected');
+    const to = written === 'rejected' ? 'unsent' : 'owner';
+    this.ports.journal.record(written === 'rejected' ? 'fleet.warden_lead_unsent' : 'fleet.warden_lead_owner_noted', {
+      sessionId: payload.sessionId,
+      anomalyKind: payload.anomalyKind,
+      ...(written === 'rejected' ? { why: 'owner_notice' } : {}),
+    });
+    await remember({ at, to, payload });
+    return to;
   }
 }

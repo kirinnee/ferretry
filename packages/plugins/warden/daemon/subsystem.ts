@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { milliseconds } from '@ferretry/std';
-import { type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, isOwner, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, type FerretsApi, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
@@ -217,6 +217,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     acted,
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
+    leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
   });
   const fleetNow = async () => await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
 
@@ -257,19 +258,30 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   // ferret (top-level, an interactive lead, a lead gone) the owner gets a QUIET notice on their agenda, never a phone buzz.
   const leadTeller = new WardenLeadTeller({
     fleet: fleetNow,
-    nudge: async (lead, message) => {
-      await remedies.nudge(lead, message);
+    nudge: async (lead, message, sendId) => {
+      // Accounts' owner hold includes handed-over surfaces and pending owner input. Unknown is held, never typed blind.
+      if (host.accounts?.()?.ownerHold?.(lead) !== false)
+        throw new Error('lead surface held or hold check unavailable');
+      const sent = await conversation.send(
+        lead as FerretId,
+        { kind: 'warden', delivery: 'live-lead' },
+        { message, ...(sendId === undefined ? {} : { sendId }), label: 'action' },
+      );
+      if (!sent.ok) throw new Error('lead notice could not be delivered');
     },
+    mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     noteOwner: async notice =>
       (
         await agenda.noticeOutcome(notice.sessionId, {
           sourceRef: notice.sourceRef,
           subject: notice.subject,
-          why: notice.why,
-          context: 'A ferret died, or could not be moved, and no ferret leads it, so the Warden is telling you.',
+          why: await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(notice.why)),
+          context: 'A ferret died, or could not be moved, and no live autonomous lead could receive this notice.',
           howToResolve: 'Nothing to answer. The commands above are yours to run if you want to act on it.',
         })
       ).write,
+    ownerItemExists: async key =>
+      (await asks.find({ key: RaiseKeySchema.parse(key), state: ['open'], limit: 1 })).rows.length > 0,
     memory: new StateLeadTold(kernel.state),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
     nowMs,
@@ -302,7 +314,9 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         notice.kind === 'cap'
           ? {
               sourceRef: 'warden-revive-cap',
-              subject: `${notice.title}: ${notice.subject}`,
+              subject: await maskedRedactor(kernel.redaction).batch(
+                async scrub => await scrub.text(`${notice.title}: ${notice.subject}`),
+              ),
               why: notice.why,
               context: 'Auto-revive left one ferret stopped after it died four times in an hour.',
               howToResolve: 'Nothing to answer. Look at why it keeps dying, then resume it yourself.',
@@ -396,7 +410,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     nowIso,
   );
   const autoMove = new WardenAutoMoveService({
-    failed: async (sessionId, detail, quiet) => await autoMoveFailures.note(sessionId, detail, quiet),
+    mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
+    failed: async (sessionId, detail, quiet) =>
+      await autoMoveFailures.note(
+        sessionId,
+        await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(detail)),
+        quiet,
+      ),
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
     movedByItself: async sessionId => await agenda.withdrawMoveProposals(sessionId),
@@ -662,6 +682,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const loop = new WardenSweepLoop(
     {
       run: async options => {
+        await leadTeller.reconcile();
         const view = await service.run(options);
         announce(view);
         return view;

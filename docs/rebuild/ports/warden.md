@@ -32,16 +32,20 @@ the exact command.
 | `move_rejected` | A move was refused or only proposed: the owner said No, the pair is not both marked "Allow automatic moves", the target has no fresh reading, the hourly cap, background jobs in the way, or an approved move was refused.                                                                                          |
 | `cannot_move`   | No login can take it, its login ended and nothing can take it, Ferrets refused the move or the resume at the reset, or the move failed for a reason the Warden did not expect.                                                                                                                                      |
 
-**Who is told.** The live autonomous lead (`lead.ts`), through the ordinary send path. When nobody leads the ferret (it is
-top-level, its lead is an interactive chat, or its lead is gone), the **owner's agenda** gets a quiet notice: never a phone
-buzz, and never typed into an interactive ferret. Where the owner already holds an item for the same thing (a move proposal,
-a login's end, the hourly-cap notice, the failed-move list), only a lead is told.
+**Who is told.** The live autonomous lead (`lead.ts`), through Mailbox's `live-lead` delivery mode. Eligibility is checked
+again under the recipient's lifecycle lock: telling never revives a stopped lead or types into an owner-held surface.
+When there is no reachable lead, the **owner's agenda** gets a quiet notice, including when a top-level ferret was revived:
+never a phone buzz. An existing owner item suppresses that fallback only after its exact key is verified still open.
 
-**Never a flood.** One message per ferret and cause. The key is `<ferret>:<kind>:<cause>` (the death, the proposal's
-from→to, the move attempt). It is kept in the Warden's state (`leadTold`) and forgotten after a day, like a revive refusal. A
-lead that was told and has finished since no longer reads it, so the next lead (else the owner) is told once. A message that
-cannot be typed is journalled (`fleet.warden_lead_unreached`), falls back to the owner's quiet notice and is not retried every
-sweep.
+**Never a flood.** One message per incident and recipient. Move incidents include the proposal's episode and structured
+refusal reason. Before sending, the teller persists its masked report and attempt in `leadTold`; a retry uses the same
+Mailbox send ID. Unresolved incidents are reconciled independently of revive/move deduplication: when the recipient
+finishes, the next lead (else the owner) is told once. Resolved receipts expire after a day. A refused delivery is journalled
+(`fleet.warden_lead_unreached`) and falls back quietly.
+
+**Respect the owner and protect secrets.** Investigation moves always need approval, even between allowed logins. After
+an owner's No, the lead is offered choices consistent with that decision, never the rejected move. Provider refusal text
+passes through the Warden's Vault redactor before report formatting, persistence or notification.
 
 **The commands offered** are all real verbs: `fy resume <id>`, `fy ferret move <id> -a <runtime>` (with `--conversation
 fresh` when another writer holds the conversation), `fy stop <id>`, `fy recommend`, `fy login signin <login>` and `fy login

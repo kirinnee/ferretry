@@ -3196,7 +3196,7 @@ export class WardenSweepService {
     const typed = await sendToLead(
       {
         nudge: async (to, message) => {
-          await this.ports.remedies.nudge(to, message);
+          await this.ports.remedies.nudge(to, message, 'live-lead');
         },
         journal: this.ports.journal,
       },

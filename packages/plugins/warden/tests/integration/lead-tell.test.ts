@@ -25,10 +25,19 @@ function world(
     readonly parent?: { readonly state?: FerretSummary['state']; readonly mode?: 'auto' | 'interactive' };
     /** The dead ferret's own parent id; absent: it is a top-level ferret. */
     readonly orphan?: boolean;
+    readonly refusedResume?: boolean;
+    readonly grandparent?: boolean;
+    readonly held?: boolean;
+    readonly sentinel?: string;
   } = {},
 ) {
   const fake = fakeKernel({ config: wardenConfig(), start: '2026-11-07T12:00:00.000Z' });
   const ferrets = new FakeFerrets();
+  if (options.refusedResume)
+    ferrets.resume = async () => ({
+      ok: false,
+      error: { code: 'failed', reason: options.sentinel ?? 'its folder is gone' },
+    });
   const conversation = fakeConversation();
   const { store, asks } = wardenAsks();
   if (options.parent !== undefined)
@@ -36,7 +45,9 @@ function world(
       id: ferretId('boss'),
       mode: options.parent.mode ?? 'auto',
       state: options.parent.state ?? 'working',
+      ...(options.grandparent ? { parent: ferretId('top') } : {}),
     });
+  if (options.grandparent) ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'working' });
   ferrets.add({
     id: ferretId('dead'),
     mode: 'auto',
@@ -48,7 +59,21 @@ function world(
   const runtimes = fakeRuntimes();
   runtimes.setAutoResume(options.autoResume ?? true);
   const subsystem = createWardenSubsystem({
-    kernel: fake.kernel,
+    kernel: {
+      ...fake.kernel,
+      redaction: {
+        read: async work =>
+          await fake.kernel.redaction.read(
+            async scope =>
+              await work({
+                ...scope,
+                text: text =>
+                  scope.text(options.sentinel === undefined ? text : text.replaceAll(options.sentinel, '[masked]')),
+              }),
+          ),
+      },
+    },
+    accounts: () => ({ ownerHold: () => options.held ?? false }) as never,
     ferrets,
     conversation,
     asks,
@@ -80,6 +105,37 @@ function world(
 }
 
 describe('a ferret that died, and its lead', () => {
+  it('should mask provider refusal secrets through the existing Warden redactor for lead and owner reports', async () => {
+    const sentinel = 'SENTINEL_PRIVATE_PROVIDER_VALUE';
+    for (const parent of [undefined, {}]) {
+      const w = world({ refusedResume: true, sentinel, ...(parent === undefined ? {} : { parent }) });
+      await w.sweep();
+      const texts =
+        parent === undefined
+          ? await Promise.all((await findAll(w.asks, { state: ['open'] })).map(async row => await w.asks.show(row.id)))
+          : await w.typedTo('boss');
+      should(JSON.stringify(texts)).not.containEql(sentinel);
+      should(JSON.stringify(texts)).containEql('[masked]');
+      should(JSON.stringify(await new StateLeadTold(w.kernel.state).read())).not.containEql(sentinel);
+    }
+  });
+  it('should hand a normal refused revival to the next lead without retrying the revival', async () => {
+    const w = world({ refusedResume: true, parent: {}, grandparent: true });
+    await w.sweep();
+    should(await w.typedTo('boss')).have.length(1);
+    await w.ferrets.stop(ferretId('boss'), 'polite', 'done');
+    await w.sweep();
+    await w.sweep();
+    should(await w.typedTo('top')).have.length(1);
+    should((await w.typedTo('top'))[0]).containEql('its folder is gone');
+  });
+
+  it('should leave an owner-held lead surface alone and fall back quietly', async () => {
+    const w = world({ autoResume: false, parent: {}, held: true });
+    await w.sweep();
+    should(await w.typedTo('boss')).have.length(0);
+    should(await w.notices()).have.length(1);
+  });
   it('should tell its live autonomous lead once, with the real reason and the commands, however many sweeps see it', async () => {
     // Arrange
     const w = world({ autoResume: false, parent: {} });
@@ -143,7 +199,7 @@ describe('a ferret that died, and its lead', () => {
     should(await w.notices()).eql([]);
   });
 
-  it('should tell the owner nothing when a top-level ferret was revived', async () => {
+  it('should tell the owner quietly when a top-level ferret was revived', async () => {
     // Arrange
     const w = world();
 
@@ -152,7 +208,7 @@ describe('a ferret that died, and its lead', () => {
 
     // Assert
     should(w.ferrets.resumes).have.length(1);
-    should(await w.notices()).eql([]);
+    should(await w.notices()).have.length(1);
   });
 
   it('should tell the owner quietly, once, when the lead it told has finished', async () => {

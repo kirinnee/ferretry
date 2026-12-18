@@ -46,6 +46,7 @@ export type LeftWhy =
 type MoveRejectedWhy =
   | { readonly code: 'owner_declined' }
   | { readonly code: 'not_allowed' }
+  | { readonly code: 'investigation' }
   | { readonly code: 'no_fresh_reading'; readonly reading: string }
   | { readonly code: 'cap'; readonly moves: number; readonly max: number }
   | { readonly code: 'jobs'; readonly jobs: string }
@@ -231,6 +232,8 @@ const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): 
   switch (why.code) {
     case 'owner_declined':
       return `The owner said No to moving it from ${from} to ${to}, so the Warden will not move it off ${from} by itself again while this limit lasts.`;
+    case 'investigation':
+      return 'Investigation moves always need the owner’s approval, even between logins marked allowed; the Warden asked the owner instead of moving it.';
     case 'not_allowed':
       return `${from} and ${to} are not both marked "Allow automatic moves", so the Warden asked the owner to approve the move instead of making it.`;
     case 'no_fresh_reading':
@@ -248,7 +251,7 @@ const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): 
 
 function moveRejectedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'move_rejected' }>): LeadReport {
   const { from, because, why } = cause;
-  const waiting = why.code === 'not_allowed' || why.code === 'no_fresh_reading';
+  const waiting = why.code === 'not_allowed' || why.code === 'no_fresh_reading' || why.code === 'investigation';
   const options: LeadOption[] = [
     ...(waiting
       ? [
@@ -258,9 +261,14 @@ function moveRejectedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind
           },
         ]
       : []),
-    cause.to === undefined
-      ? MOVE_TO_ANOTHER_FOR(ferret)
-      : { label: `Move it to ${cause.to} yourself now`, commands: [moveTo(ferret, cause.to)] },
+    why.code === 'owner_declined'
+      ? {
+          label: `Ask the owner before choosing a different login (the rejected login stays excluded)`,
+          commands: [RECOMMEND],
+        }
+      : cause.to === undefined
+        ? MOVE_TO_ANOTHER_FOR(ferret)
+        : { label: `Move it to ${cause.to} yourself now`, commands: [moveTo(ferret, cause.to)] },
     ...resetOption(ferret, from, cause.resetAt, cause.resumesItself),
     { label: 'Stop it', commands: [stop(ferret)] },
   ];
@@ -352,8 +360,7 @@ const optionLine = (option: LeadOption, at: number): string =>
   `${at}. ${option.label}${option.commands.length === 0 ? '.' : `: ${option.commands.map(command => `\`${command}\``).join(', then ')}`}`;
 
 /**
- * The message the lead is typed (one ordinary message; the sender is the Warden). It says that the owner was not told,
- * and asks for no reply.
+ * One Warden message. It preserves owner decisions and approvals already mentioned, and asks for no reply.
  */
 export function leadMessage(report: LeadReport): string {
   return [
@@ -361,7 +368,7 @@ export function leadMessage(report: LeadReport): string {
     `Why: ${report.why}`,
     'What you can do:',
     ...report.options.map((option, index) => optionLine(option, index + 1)),
-    'The Warden did not raise this with the owner; you lead this ferret, so the choice is yours. No reply is needed.',
+    'You lead this ferret. Respect any owner decision or approval above when choosing what to do. No reply is needed.',
   ].join('\n');
 }
 
@@ -373,7 +380,7 @@ export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
       report.why,
       'You can:',
       ...report.options.map((option, index) => optionLine(option, index + 1)),
-      'Nothing to answer: no ferret leads this one, so the Warden is telling you.',
+      'Nothing to answer: no live autonomous lead could receive this notice, so the Warden is telling you.',
     ].join('\n'),
   });
 }
