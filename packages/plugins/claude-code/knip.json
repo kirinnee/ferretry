@@ -1,4 +1,5 @@
 {
   "entry": ["tests/**/*.test.{ts,tsx}", "tests/**/fixtures/**/*.{ts,tsx}", "app/views/*.tsx"],
-  "project": ["**/*.{ts,tsx}"]
+  "project": ["**/*.{ts,tsx}"],
+  "ignore": ["tail/index.ts"]
 }
