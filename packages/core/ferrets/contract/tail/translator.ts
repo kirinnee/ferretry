@@ -9,7 +9,11 @@ import type { TailGap, UnifiedRecord } from './unified.ts';
  * are the plugin's type `E`. TYPES ONLY here.
  */
 
-/** Where a translator stopped, opaque to everyone but that translator. It must survive a restart (persist as JSON). */
+/**
+ * Where a translator stopped, opaque to everyone but that translator. It must survive a restart (persist as JSON).
+ * A cursor must be a position, never carry harness text; an unfinished secret prefix inside an opaque cursor cannot
+ * be detected. FT-8/FT-9 must keep their cursors position-only.
+ */
 export type TranslatorCursor = string;
 
 /** One piece of input. */

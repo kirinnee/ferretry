@@ -7,14 +7,18 @@
  * - **One row per record id** (T2). The same thing seen by a second source (protocol first, transcript later) adds where
  *   it was seen and adds no row. The memory of seen ids is bounded; past it the log's own unique `(ferret, record_id)`
  *   refuses a repeat.
- * - **A gap is a record** (`gap:<reason>`), so a hole in the conversation is shown, never silent.
+ * - **A gap is a record** (`gap:<reason>:<source-anchor>`), so a hole in the conversation is shown, never silent.
  */
+import { requestDigest } from '@ferretry/kernel/worker-db';
 import type { RecordSourceKind, RegisterOp, TailGap, UnifiedRecord } from '../../../contract/index.ts';
 
 /** The redaction, as the tail needs it. `longest` is the length of the longest secret `mask` can hide. */
 export interface Masker {
   readonly longest: number;
   mask(text: string): string;
+  /** Masks the full original once, emitting only matches/text wholly before this original-text cutoff.
+   * A match crossing the cutoff is held whole. Without position-aware masking the partial is held whole. */
+  maskPartial?(text: string, visibleThrough: number): string;
 }
 
 export const maskRecord = (masker: Masker, record: UnifiedRecord): UnifiedRecord => ({
@@ -22,11 +26,9 @@ export const maskRecord = (masker: Masker, record: UnifiedRecord): UnifiedRecord
   text: record.text === undefined ? undefined : masker.mask(record.text),
 });
 
-/** The masked text with the last `L − 1` characters held back. */
-export const holdBack = (masker: Masker, text: string): string => {
-  const masked = masker.mask(text);
-  return masked.slice(0, Math.max(0, masked.length - (masker.longest - 1)));
-};
+/** The last L − 1 ORIGINAL characters stay private, even when a replacement expands. */
+export const holdBack = (masker: Masker, text: string): string =>
+  masker.maskPartial?.(text, Math.max(0, text.length - Math.max(0, masker.longest - 1))) ?? '';
 
 export function maskOps(masker: Masker, ops: readonly RegisterOp[]): RegisterOp[] {
   return ops.map(op => {
@@ -38,9 +40,9 @@ export function maskOps(masker: Masker, ops: readonly RegisterOp[]): RegisterOp[
   });
 }
 
-/** A marker for records known to be missing. Stable for one place in the source (`cursor`), so a re-read adds no second marker. */
-export const gapRecord = (gap: TailGap, cursor: string): UnifiedRecord => ({
-  recordId: `gap:${gap.reason}:${cursor}`,
+/** A marker for records known to be missing. Stable for one place in the source and gap index, so a re-read adds no second marker. */
+export const gapRecord = (gap: TailGap, anchor: string, index = 0): UnifiedRecord => ({
+  recordId: `gap:${gap.reason}:${requestDigest([anchor, index])}`,
   kind: 'turn',
   text: gap.filledBy === undefined ? `gap:${gap.reason}` : `gap:${gap.reason}:${gap.filledBy}`,
 });

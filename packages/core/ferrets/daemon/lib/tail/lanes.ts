@@ -1,8 +1,6 @@
 /**
- * The effect lanes of one ferret's tail (FT-7a): `translate`, `send`, `stop`, `approval` and `mcp`. Each lane has its own
- * bounded places, so a harness that never answers a send fills the SEND lane and nothing else: Stop, approvals and tool
- * calls still go. A lane never waits for room (a full one answers `busy` at once) and never waits for ever (a task that
- * outlives its deadline is aborted and answers `timeout`; its place is freed and a late answer is dropped).
+ * Bounded effect lanes for one tail. A deadline answers the caller and aborts its token; the running slot stays occupied
+ * until the actual work settles. A non-cancellable send therefore cannot accumulate replacements or delay Stop.
  */
 import type { Clock } from '@ferretry/kernel/contract';
 import { type Result, err, milliseconds, ok } from '@ferretry/std';
@@ -11,11 +9,8 @@ export const LANES = ['translate', 'send', 'stop', 'approval', 'mcp'] as const;
 export type LaneName = (typeof LANES)[number];
 
 export interface LaneLimit {
-  /** Tasks that may run at once. */
   readonly running: number;
-  /** Tasks that may wait behind them; one more is refused `busy`. */
   readonly waiting: number;
-  /** How long one task may run before it is aborted. */
   readonly deadlineMs: number;
 }
 export type LaneLimits = Readonly<Record<LaneName, LaneLimit>>;
@@ -34,8 +29,8 @@ export type LaneFailure =
   | { readonly kind: 'failed'; readonly lane: LaneName; readonly message: string };
 
 export interface Lanes {
-  /** Runs `task` in `lane` when a place is free. The signal aborts at the lane's deadline. */
   run<T>(lane: LaneName, task: (signal: AbortSignal) => Promise<T>): Promise<Result<T, LaneFailure>>;
+  /** Includes timed-out work until it has actually stopped. */
   depth(lane: LaneName): { readonly running: number; readonly waiting: number };
 }
 
@@ -47,56 +42,68 @@ export interface LanesDeps {
 interface Waiting {
   readonly start: () => void;
 }
-
-const messageOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
+interface LaneState {
+  running: number;
+  readonly queue: Waiting[];
+}
 
 export function createLanes(deps: LanesDeps): Lanes {
   const limits = deps.limits ?? LANE_LIMITS;
-  const running = new Map<LaneName, number>(LANES.map(lane => [lane, 0]));
-  const queues = new Map<LaneName, Waiting[]>(LANES.map(lane => [lane, []]));
-
-  const startNext = (lane: LaneName): void => {
-    const next = queues.get(lane)?.shift();
-    next?.start();
-  };
+  const states = Object.fromEntries(
+    LANES.map((lane): [LaneName, LaneState] => [lane, { running: 0, queue: [] }]),
+  ) as Record<LaneName, LaneState>;
 
   const execute = <T>(
     lane: LaneName,
     task: (signal: AbortSignal) => Promise<T>,
     settle: (result: Result<T, LaneFailure>) => void,
   ): void => {
-    running.set(lane, (running.get(lane) ?? 0) + 1);
+    const state = states[lane];
+    state.running += 1;
     const controller = new AbortController();
-    let done = false;
-    const finish = (result: Result<T, LaneFailure>): void => {
-      if (done) return;
-      done = true;
+    let answered = false;
+    const answer = (result: Result<T, LaneFailure>): void => {
+      if (answered) return;
+      answered = true;
       cancel();
-      running.set(lane, (running.get(lane) ?? 1) - 1);
       settle(result);
-      startNext(lane);
     };
     const cancel = deps.clock.after(milliseconds(limits[lane].deadlineMs), () => {
       controller.abort();
-      finish(err({ kind: 'timeout', lane }));
+      answer(err({ kind: 'timeout', lane }));
     });
-    // `task` may throw before it returns a promise, so it runs inside the promise chain.
+    const complete = (result: Result<T, LaneFailure>): void => {
+      answer(result);
+      state.running -= 1;
+      state.queue.shift()?.start();
+    };
     Promise.resolve()
       .then(() => task(controller.signal))
       .then(
-        value => finish(ok(value)),
-        (cause: unknown) => finish(err({ kind: 'failed', lane, message: messageOf(cause) })),
+        value => complete(ok(value)),
+        () => complete(err({ kind: 'failed', lane, message: 'the lane task failed' })),
       );
   };
 
   return {
     run: (lane, task) =>
       new Promise(settle => {
-        if ((running.get(lane) ?? 0) < limits[lane].running) return execute(lane, task, settle);
-        const queue = queues.get(lane) ?? [];
-        if (queue.length >= limits[lane].waiting) return settle(err({ kind: 'busy', lane }));
-        queue.push({ start: () => execute(lane, task, settle) });
+        const state = states[lane];
+        if (state.running < limits[lane].running) return execute(lane, task, settle);
+        if (state.queue.length >= limits[lane].waiting) return settle(err({ kind: 'busy', lane }));
+        // Waiting also has a deadline: a permanently occupied slot cannot leave its queue pending forever.
+        const waiting: Waiting = {
+          start: () => {
+            cancel();
+            execute(lane, task, settle);
+          },
+        };
+        const cancel = deps.clock.after(milliseconds(limits[lane].deadlineMs), () => {
+          state.queue.splice(state.queue.indexOf(waiting), 1);
+          settle(err({ kind: 'timeout', lane }));
+        });
+        state.queue.push(waiting);
       }),
-    depth: lane => ({ running: running.get(lane) ?? 0, waiting: queues.get(lane)?.length ?? 0 }),
+    depth: lane => ({ running: states[lane].running, waiting: states[lane].queue.length }),
   };
 }

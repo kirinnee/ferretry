@@ -62,7 +62,7 @@ describe('effect lanes', () => {
     expect(lanes.depth('send')).toEqual({ running: 0, waiting: 0 });
   });
 
-  test('a task that outlives its deadline is aborted, answers timeout and frees its place', async () => {
+  test('a deadline aborts and answers timeout while retaining the real work slot', async () => {
     const time = fixedClock();
     const lanes = createLanes({ clock: time, limits: small });
     let seen: AbortSignal | undefined;
@@ -77,9 +77,10 @@ describe('effect lanes', () => {
 
     expect(await slow).toEqual({ ok: false, error: { kind: 'timeout', lane: 'send' } });
     expect(seen?.aborted).toBe(true);
-    expect(await next).toEqual({ ok: true, value: 'next' });
+    expect(await next).toEqual({ ok: false, error: { kind: 'timeout', lane: 'send' } });
+    expect(lanes.depth('send')).toEqual({ running: 1, waiting: 0 });
     hung.release(0); // a late answer is ignored
-    await Promise.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(lanes.depth('send')).toEqual({ running: 0, waiting: 0 });
   });
 
@@ -90,18 +91,18 @@ describe('effect lanes', () => {
     expect(time.pending()).toBe(0);
   });
 
-  test('a task that throws answers failed with its sentence and the lane keeps going', async () => {
+  test('a task that throws answers failed with a safe diagnostic and the lane keeps going', async () => {
     const lanes = createLanes({ clock: fixedClock() });
     expect(
       await lanes.run('mcp', () => {
         throw new Error('boom');
       }),
-    ).toEqual({ ok: false, error: { kind: 'failed', lane: 'mcp', message: 'boom' } });
+    ).toEqual({ ok: false, error: { kind: 'failed', lane: 'mcp', message: 'the lane task failed' } });
     expect(
       await lanes.run('mcp', async () => {
         throw 'plain';
       }),
-    ).toEqual({ ok: false, error: { kind: 'failed', lane: 'mcp', message: 'plain' } });
+    ).toEqual({ ok: false, error: { kind: 'failed', lane: 'mcp', message: 'the lane task failed' } });
     expect(await lanes.run('mcp', async () => 'fine')).toEqual({ ok: true, value: 'fine' });
   });
 });

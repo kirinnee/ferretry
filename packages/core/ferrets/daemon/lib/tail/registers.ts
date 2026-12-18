@@ -21,9 +21,12 @@ export interface RegisterTable {
   /** Applies the changes in order and names the registers whose value actually changed (a repeat of a value is no change). */
   apply(ops: readonly RegisterOp[]): readonly RegisterName[];
   snapshot(): RegisterSnapshot;
+  /** An independent staged copy, retaining versions until the log accepts it. */
+  fork(): RegisterTable;
 }
 
 /** Whether `a` should replace what a holder has at `b`: another boot always does, the same boot only when counted higher. */
+// FT-7b must reject old-boot updates outside an authoritative snapshot.
 export const newerVersion = (a: RegisterVersion, b: RegisterVersion): boolean => a.boot !== b.boot || a.n > b.n;
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -35,11 +38,16 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
  */
 export function createRegisterTable(boot: string, restored: RegisterSnapshot = {}): RegisterTable {
   const stamp = <T>(value: T): Versioned<T> => ({ version: { boot, n: 1 }, value });
-  let state: RegisterSnapshot = {
+  const state: RegisterSnapshot = {
     ...(restored.turn === undefined ? {} : { turn: stamp(restored.turn.value) }),
     ...(restored.approvals === undefined ? {} : { approvals: stamp(restored.approvals.value) }),
     ...(restored.usage === undefined ? {} : { usage: stamp(restored.usage.value) }),
   };
+  return tableFrom(boot, state);
+}
+
+function tableFrom(boot: string, initial: RegisterSnapshot): RegisterTable {
+  let state = initial;
 
   const bump = <T>(held: Versioned<T> | undefined, value: T): Versioned<T> => ({
     version: { boot, n: (held?.version.n ?? 0) + 1 },
@@ -86,6 +94,7 @@ export function createRegisterTable(boot: string, restored: RegisterSnapshot = {
       return changed;
     },
     snapshot: () => state,
+    fork: () => tableFrom(boot, state),
   };
 }
 

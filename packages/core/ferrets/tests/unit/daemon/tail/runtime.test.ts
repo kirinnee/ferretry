@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { literalMasker } from './masking.ts';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
 import { err, instantFromEpochMs, ok } from '@ferretry/std';
@@ -17,10 +18,10 @@ import type { Masker } from '../../../../daemon/lib/tail/conversation.ts';
 import { LANE_LIMITS } from '../../../../daemon/lib/tail/lanes.ts';
 import { BODY_KEEP_OVER, createTailRuntime, type TailRuntimeDeps } from '../../../../daemon/lib/tail/runtime.ts';
 import { parseSavedRegisters, savedRegisters } from '../../../../daemon/lib/tail/registers.ts';
-import type { TailAppended, TailEntry } from '../../../../daemon/lib/tail-log/writer.ts';
+import type { TailAppended, TailCheckpoint, TailEntry } from '../../../../daemon/lib/tail-log/writer.ts';
 
 const ferret = 'oak' as FerretId;
-const masker: Masker = { longest: 9, mask: text => text.replaceAll('sk-secret', '***') };
+const masker: Masker = literalMasker();
 
 const rec = (recordId: string, over: Partial<UnifiedRecord> = {}): UnifiedRecord => ({
   recordId,
@@ -69,6 +70,16 @@ const fakeLog = () => {
   return {
     entries,
     fail,
+    checkpoint: async (saved: TailCheckpoint) => {
+      const last = entries.at(-1);
+      if (last !== undefined)
+        entries[entries.length - 1] = {
+          ...last,
+          sourceOffset: saved.sourceOffset,
+          view: { registers: saved.registers, cursors: saved.cursors },
+        };
+      return ok(undefined);
+    },
     hold,
     append: async (entry: TailEntry): Promise<DbResult<TailAppended>> => {
       await hold.gate;
@@ -136,7 +147,7 @@ describe('ingest: translate → mask → log', () => {
       },
     });
     expect(log.entries.map(e => [e.recordId, e.sourceOffset, e.atMs])).toEqual([
-      ['r1', 1_000, time.nowMs()],
+      ['r1', 0, time.nowMs()],
       ['r2', 1_120, 5_000],
     ]);
     expect(JSON.parse(log.entries[0]!.body)).toEqual({
@@ -146,7 +157,9 @@ describe('ingest: translate → mask → log', () => {
       seenVia: ['transcript'],
     });
     expect(log.entries[0]!.view).toBeUndefined();
-    expect(log.entries[1]!.view?.cursors).toBe('c-9');
+    expect(Object.values(JSON.parse(log.entries[1]!.view!.cursors!).sources)).toEqual([
+      { offset: 1_120, cursor: 'c-9' },
+    ]);
     expect(parseSavedRegisters(log.entries[1]!.view!.registers!).turn?.value.state).toBe('working');
   });
 
@@ -186,11 +199,11 @@ describe('ingest: translate → mask → log', () => {
     const gapped = out({ gaps: [{ reason: 'reconnect', filledBy: 'item-3' }], records: [rec('item-3')], cursor: 'c5' });
     const { runtime, log } = rig(scripted(gapped, gapped));
 
-    const first = await runtime.ingest(protocol('e'));
-    await runtime.ingest(protocol('e'));
+    const first = await runtime.ingest({ ...protocol('e'), cursor: 'gap-start' });
+    await runtime.ingest({ ...protocol('e'), cursor: 'gap-start' });
 
     expect(first).toMatchObject({ ok: true, value: { stored: 2, gaps: 1 } });
-    expect(log.entries.map(e => e.recordId)).toEqual(['gap:reconnect:c5', 'item-3']);
+    expect(log.entries.map(e => e.recordId)).toEqual([expect.stringMatching(/^gap:reconnect:[a-f0-9]{64}$/), 'item-3']);
     expect(JSON.parse(log.entries[0]!.body).text).toBe('gap:reconnect:item-3');
   });
 
@@ -211,15 +224,15 @@ describe('ingest: translate → mask → log', () => {
     // Assert
     expect(heard).toEqual([proof]);
     expect(result).toMatchObject({ ok: true, value: { proofs: 1, changed: ['partial'] } });
-    expect(runtime.registers().partial?.value?.text).toBe('say **');
+    expect(runtime.registers().partial?.value?.text).toBe('say ');
     stop();
   });
 
-  test('a translator that throws answers with its sentence and writes nothing', async () => {
+  test('a translator that throws answers with a safe diagnostic and writes nothing', async () => {
     const { runtime, log } = rig(scripted(new Error('bad line'), out()));
     expect(await runtime.ingest(protocol('e'))).toEqual({
       ok: false,
-      error: { kind: 'translator', message: 'bad line' },
+      error: { kind: 'translator', message: 'the translator could not read this input' },
     });
     expect(log.entries).toHaveLength(0);
     expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true });
@@ -232,23 +245,23 @@ describe('ingest: translate → mask → log', () => {
 
     expect(await runtime.ingest(protocol('e'))).toEqual({
       ok: false,
-      error: { kind: 'log', failure: { kind: 'failed', message: 'disk' } },
+      error: { kind: 'log', failure: { kind: 'failed', message: 'the tail log could not store this input' } },
     });
     expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 1 } });
   });
 
-  test('a conflict means the batch is already stored: it is counted as stored before and ingest goes on', async () => {
+  test('an existing receipt conflict means the same record ids are durable; checkpointing may proceed', async () => {
     const same = out({ records: [rec('a')] });
     const { runtime, log } = rig(scripted(same, same));
     log.fail.push({ kind: 'conflict' } as DbFailure);
 
     expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 0, duplicates: 1 } });
-    // It is remembered: the repeat is not even sent.
+    // The conflict's receipt already proves durability of these ids.
     expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 0, duplicates: 0 } });
     expect(log.entries).toHaveLength(0);
   });
 
-  test('where the source stands: a transcript is from+consumed, others count on from the resume point', async () => {
+  test('row offsets remain transcript bytes while protocol and pane count separately', async () => {
     const { runtime, log } = rig(
       scripted(
         out({ records: [rec('a')], consumed: 3 }),
@@ -260,7 +273,7 @@ describe('ingest: translate → mask → log', () => {
     await runtime.ingest(protocol('x'));
     await runtime.ingest(protocol('y'));
     await runtime.ingest({ input: { source: 'pane', look: 'screen', at: instantFromEpochMs(1) } });
-    expect(log.entries.map(e => e.sourceOffset)).toEqual([13, 15, 15]);
+    expect(log.entries.map(e => e.sourceOffset)).toEqual([10, 10, 10]);
   });
 
   test('the translator is given the cursor it returned last time, unless the caller names one', async () => {
@@ -269,7 +282,7 @@ describe('ingest: translate → mask → log', () => {
     await runtime.ingest(protocol('a'));
     await runtime.ingest(protocol('b'));
     await runtime.ingest({ ...protocol('c'), cursor: 'explicit' });
-    expect(translator.asked.map(a => a.cursor)).toEqual(['saved', 'one', 'explicit']);
+    expect(translator.asked.map(a => a.cursor)).toEqual([undefined, 'one', 'explicit']);
   });
 
   test('a body over 64 KiB keeps its first and last 4 KiB and says where the whole of it is (T5)', async () => {
@@ -368,13 +381,13 @@ describe('send and the other lanes', () => {
     ]);
   });
 
-  test('a send the channel throws on is unknown with its sentence', async () => {
+  test('a send the channel throws on is unknown with a safe diagnostic', async () => {
     const { runtime, channel } = rig(scripted());
     channel.answer = () => Promise.reject(new Error('socket reset'));
     const settled = settledOf(runtime);
     await runtime.deliver(request('x'));
     await flush();
-    expect(settled[0]?.result).toEqual({ result: 'unknown', reason: 'socket reset' });
+    expect(settled[0]?.result).toEqual({ result: 'unknown', reason: 'the channel could not confirm the send' });
   });
 
   test('a send lane with no room refuses at once: provably nothing left', async () => {

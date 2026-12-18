@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { literalMasker } from './masking.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { RegisterOp, UnifiedRecord } from '../../../../contract/index.ts';
 import {
@@ -11,7 +12,7 @@ import {
 } from '../../../../daemon/lib/tail/conversation.ts';
 
 /** Hides the word `sk-secret` and knows that the longest secret it can hide is 9 characters. */
-const masker: Masker = { longest: 9, mask: text => text.replaceAll('sk-secret', '***') };
+const masker: Masker = literalMasker();
 
 const record = (recordId: string, over: Partial<UnifiedRecord> = {}): UnifiedRecord => ({
   recordId,
@@ -35,7 +36,7 @@ describe('masking', () => {
   test('a partial holds back the last L − 1 characters, so no prefix of a secret leaves', () => {
     // 'sk-secre' is 8 characters = L − 1: the longest prefix of the secret that has not yet become a whole secret.
     expect(holdBack(masker, 'hello sk-secre')).toBe('hello ');
-    // Once whole, it is masked and only the tail of the MASKED text is held.
+    // The cutoff is in original coordinates; the completed secret is masked once.
     expect(holdBack(masker, 'hello sk-secret and more words')).toBe('hello *** and mo');
     // Shorter than the hold-back: nothing leaves yet.
     expect(holdBack(masker, 'sk-')).toBe('');
@@ -55,7 +56,7 @@ describe('masking', () => {
       upsert: { id: 'a', kind: 'command', summary: 'curl ***', options: ['accept'] },
     });
     expect(masked[1]).toEqual(ops[1]!);
-    expect(masked[2]).toEqual({ register: 'partial', value: { recordId: 'r', text: 'say **' } });
+    expect(masked[2]).toEqual({ register: 'partial', value: { recordId: 'r', text: 'say ' } });
     expect(masked.slice(3)).toEqual(ops.slice(3));
   });
 });
@@ -63,10 +64,11 @@ describe('masking', () => {
 describe('gap markers', () => {
   test('a gap is a visible record, never a silent hole, and its id is stable for the same cursor', () => {
     const first = gapRecord({ reason: 'reconnect' }, 'c1');
-    expect(first).toEqual({ recordId: 'gap:reconnect:c1', kind: 'turn', text: 'gap:reconnect' });
+    expect(first).toMatchObject({ kind: 'turn', text: 'gap:reconnect' });
+    expect(first.recordId).toMatch(/^gap:reconnect:[a-f0-9]{64}$/);
     expect(gapRecord({ reason: 'reconnect' }, 'c1').recordId).toBe(first.recordId);
     expect(gapRecord({ reason: 'too-large', filledBy: 'item-9' }, 'c2')).toEqual({
-      recordId: 'gap:too-large:c2',
+      recordId: expect.stringMatching(/^gap:too-large:[a-f0-9]{64}$/),
       kind: 'turn',
       text: 'gap:too-large:item-9',
     });
