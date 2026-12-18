@@ -5,8 +5,16 @@
 import { readdir, readFile, readlink, realpath, stat, statfs } from 'node:fs/promises';
 import { availableParallelism, totalmem } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
-import type { CgroupFile, HostFactsPort, HostLaunchGuard, ProcPidFile, ProcSystemFile } from '../../contract/ports.ts';
+import type {
+  CgroupFile,
+  HostFactsPort,
+  HostLaunchGuard,
+  HostNeutralLaunch,
+  ProcPidFile,
+  ProcSystemFile,
+} from '../../contract/ports.ts';
 import { UNDECIDED_LAUNCH_GUARD } from './launch-guard.ts';
+import { UNDECIDED_NEUTRAL_LAUNCH } from './neutral-launch-facts.ts';
 
 const SEGMENT = /^[A-Za-z0-9_.@:+-]+$/u;
 const PROC_PID_FILES: ReadonlySet<ProcPidFile> = new Set(['stat', 'status', 'comm', 'cmdline', 'cgroup', 'statm']);
@@ -71,6 +79,8 @@ export function nodeHostFacts(
     readonly proc?: string;
     readonly sys?: string;
     readonly launchGuard?: () => HostLaunchGuard;
+    /** Decided by the kernel (`neutralLaunchFactsFor`); left out, no `env` is found and a neutral launch is refused. */
+    readonly neutralLaunch?: () => Promise<HostNeutralLaunch>;
     /** Default `process.platform`; a suite names `'darwin'` to see the no-procfs answers. */
     readonly platform?: string;
   } = {},
@@ -131,6 +141,7 @@ export function nodeHostFacts(
       }
     },
     launchGuard: roots.launchGuard ?? UNDECIDED_LAUNCH_GUARD,
+    neutralLaunch: roots.neutralLaunch ?? UNDECIDED_NEUTRAL_LAUNCH,
   };
   return Object.freeze(port);
 }
@@ -161,5 +172,6 @@ export function undeclaredHostFacts(plugin: string, base: HostFactsPort): HostFa
     launchGuard: () => {
       throw new Error(`${plugin} did not declare permissions.hostFacts, so it reads no launch-guard fact.`);
     },
+    neutralLaunch: refuse,
   });
 }

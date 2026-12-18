@@ -134,10 +134,12 @@ describe('the catalog at launch', () => {
       neutral: true,
       places: ['/work/infra'],
     };
-    const NEUTRAL = {
+    const NEUTRAL: NonNullable<ConstructorParameters<typeof McpLaunchParts>[0]['neutral']> = {
       folder: async (key: string) => `/fy/downloads/neutral-${key}`,
       home: () => '/home/person',
       path: () => '/usr/bin:/work/infra/node_modules/.bin:bin:/bin',
+      facts: async () => ({ envProgram: '/usr/bin/env', ordinary: { LANG: 'C.UTF-8' } }),
+      platform: () => 'linux',
     };
     const launch = async (harness: KnownHarnessKey, neutral: typeof NEUTRAL | undefined) =>
       await new McpLaunchParts({
@@ -150,33 +152,43 @@ describe('the catalog at launch', () => {
         catalog: { live: async () => live({ repo: [riding] }) },
         ...(neutral === undefined ? {} : { neutral }),
       }).parts(spec(harness));
+    const ENTRY = { command: '/usr/bin/env', env: { LD_PRELOAD: '', LD_AUDIT: '', LD_LIBRARY_PATH: '' } };
     const ARGS = [
+      '-i',
+      'LANG=C.UTF-8',
+      'MODE=fast',
+      'HOME=/home/person',
+      'PATH=/usr/bin:/bin',
+      '/bin/sh',
       '-c',
       NEUTRAL_SCRIPT,
       'sh',
       `/fy/downloads/neutral-${'d'.repeat(32)}`,
-      'MODE=fast',
-      'HOME=/home/person',
-      'PATH=/usr/bin:/bin',
       'npx',
       '-y',
       'build-mcp@1.0.0',
     ];
 
-    test('Claude: sh -c changes into the folder and starts env -i with only the launch’s variables', async () => {
-      expect(configs(await launch('claude-code', NEUTRAL))).toEqual({ build: { command: 'sh', args: ARGS } });
+    test('Claude: the absolute env starts /bin/sh, which changes into the folder, with only the daemon’s own variables', async () => {
+      expect(configs(await launch('claude-code', NEUTRAL))).toEqual({ build: { ...ENTRY, args: ARGS } });
     });
 
     test('Codex: the same entry, pinned, with the folder as its working directory', async () => {
       const parts = await launch('codex', NEUTRAL);
       expect(configs(parts)).toEqual({
-        build: { command: 'sh', args: ARGS, cwd: `/fy/downloads/neutral-${'d'.repeat(32)}` },
+        build: { ...ENTRY, args: ARGS, cwd: `/fy/downloads/neutral-${'d'.repeat(32)}` },
       });
       expect(pinned(parts)).toEqual(['build']);
     });
 
     test('a machine that cannot make the folder refuses the launch, never writes the checkout as its folder', async () => {
       await expect(launch('claude-code', undefined)).rejects.toThrow('empty folder Ferretry keeps');
+    });
+
+    test('a machine with no env refuses the launch rather than starting the program some other way', async () => {
+      await expect(launch('claude-code', { ...NEUTRAL, facts: async () => ({ ordinary: {} }) })).rejects.toThrow(
+        'this machine has none at /usr/bin/env or /bin/env',
+      );
     });
   });
 

@@ -429,7 +429,8 @@ export default definePlugin({
     roots: ['work', 'imports', 'project-files', 'downloads'],
     // `downloads`: the neutral folders a riding server is started in (`daemon/adapters/neutral-folder.ts`), emptied and narrowed to `0500`.
     setMode: true,
-    // The daemon's own PATH, which a riding server is given (without an entry in a repository), and nothing else of it.
+    // The daemon's own PATH, which a riding server is given (without an entry in a repository), the absolute `env` and the daemon's
+    // ordinary variables (user, locale, proxy and certificate settings) the neutral launch passes (`hostFacts.neutralLaunch()`), and nothing else of it.
     hostFacts: true,
     // A catalog install adds a server to a project's `.mcp.json` (the root of a project or worktree the daemon knows) and nothing else there.
     projectFiles: ['.mcp.json'],

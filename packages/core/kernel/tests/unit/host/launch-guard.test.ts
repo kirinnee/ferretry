@@ -133,9 +133,10 @@ describe('K3 hostFacts.launchGuard is gated like the other hostFacts', () => {
     await host.stop();
   });
 
-  test('K3 the undeclared wrapper refuses the guard fact and still names the plain ones', () => {
+  test('K3 the undeclared wrapper refuses the guard fact and still names the plain ones', async () => {
     const refused = undeclaredHostFacts('x', base);
     expect(() => refused.launchGuard()).toThrow('x did not declare permissions.hostFacts');
+    await expect(refused.neutralLaunch()).rejects.toThrow('x did not declare permissions.hostFacts');
     expect(refused.platform).toBe(base.platform);
   });
 });

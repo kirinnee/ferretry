@@ -10,8 +10,9 @@
  * - an address server (`url`, http or https, no `headersHelper`) rides: it starts nothing;
  * - a stdio server rides when nothing in its command, arguments and environment names a path of the repository — an absolute
  *   path into any of its places, a relative path (it would be looked for in the empty folder, so the server needs the checkout),
- *   a `$` the harness expands from an environment the repository can influence — and it does not set a variable the neutral
- *   launch owns (`HOME`, `PATH`, `XDG_*`, …);
+ *   a `$` the harness expands from an environment the repository can influence, a `file:` address (however chained, `git+file:`)
+ *   into one of its places, any `/proc` path (it is the checkout seen through the process's own root) — and it does not set a
+ *   variable the neutral launch owns (`HOME`, `PATH`, `XDG_*`, …);
  * - everything else is place-only: approved for the one place it was approved (this checkout, this branch), started in the
  *   checkout as before, and asking again anywhere else.
  *
@@ -31,8 +32,17 @@ const FILE_LIKE =
 /** `@scope/name`, with an optional version: a registry package, not a path. */
 const SCOPED_PACKAGE = /^@[A-Za-z0-9][A-Za-z0-9._~-]*\/[A-Za-z0-9][A-Za-z0-9._~-]*(?:@[^/]*)?$/u;
 
-/** Where a URL starts: its scheme. `file:` is a path, so it is read as one below. */
+/** Where a URL starts: its scheme. */
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u;
+
+/** A `file:` scheme, bare or the last part of a chain (`git+file:`, `pip+file:`): a path on this machine, read as one below. */
+const FILE_SCHEME = /^(?:[A-Za-z][A-Za-z0-9.-]*\+)*file:(?:\/\/)?/iu;
+
+/** A path that is never a server's own: `/proc` reaches the checkout through the process's own root and working folder. */
+const PROCESS_PATH = /^\/proc(?:\/|$)/u;
+
+/** A variable name `env` reads as an assignment: letters, digits and underscores, not starting with a digit. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 /** The folders a repository may be reached at: as named and as git proved, every repository of the project, and the main checkout of a worktree. */
 export function repoPlaces(
@@ -59,16 +69,24 @@ export const inPlaces = (path: string, places: readonly string[]): boolean => {
 /** Whether one word names something of the repository: an absolute path into its places, or a relative path. */
 function namesRepository(word: string, places: readonly string[]): boolean {
   if (word.includes('$')) return true;
-  // A `file:` URL is a path; any other URL names a host and no folder.
-  const file = /^file:(?:\/\/)?/iu.exec(word);
+  // A `file:` URL, however it is chained (`git+file:`), is a path; any other URL names a host and no folder.
+  const file = FILE_SCHEME.exec(word);
   if (file === null && URL_SCHEME.test(word)) return false;
-  const text = file === null ? word : word.slice(file[0].length);
-  if (file !== null && !text.startsWith('/')) return true;
+  let text = file === null ? word : word.slice(file[0].length);
+  if (file !== null) {
+    // A tool reads the path percent-decoded: `/work/%69nfra` is `/work/infra`. One that cannot be read is not judged.
+    try {
+      text = decodeURIComponent(text);
+    } catch {
+      return true;
+    }
+    if (!text.startsWith('/')) return true;
+  }
   return text
     .split(/[=:,;\s'"]/u)
     .filter(piece => piece !== '' && !piece.startsWith('-'))
     .some(piece => {
-      if (piece.startsWith('/')) return inPlaces(piece, places);
+      if (piece.startsWith('/')) return PROCESS_PATH.test(posix.normalize(piece)) || inPlaces(piece, places);
       if (SCOPED_PACKAGE.test(piece)) return false;
       return piece.startsWith('.') || piece.includes('/') || (piece === text && FILE_LIKE.test(piece));
     });
@@ -79,13 +97,13 @@ function ridesNeutral(
   declaration: Extract<McpDeclaration, { transport: 'stdio' }>,
   places: readonly string[],
 ): boolean {
-  if (declaration.command.trim() === '') return false;
+  if (declaration.command.trim() === '' || declaration.command.startsWith('-')) return false;
   // A command is a bare name (looked up on the host's PATH) or an absolute path outside the repository.
   if (declaration.command.includes('/') && !declaration.command.startsWith('/')) return false;
   if (namesRepository(declaration.command, places)) return false;
   if (declaration.args.some(arg => namesRepository(arg, places))) return false;
   return Object.entries(declaration.env).every(
-    ([key, value]) => !LAUNCH_OWNED_ENV.test(key) && !namesRepository(value, places),
+    ([key, value]) => ENV_NAME.test(key) && !LAUNCH_OWNED_ENV.test(key) && !namesRepository(value, places),
   );
 }
 

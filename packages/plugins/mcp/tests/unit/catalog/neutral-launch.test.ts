@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  NEUTRAL_PASSED,
   NEUTRAL_SCRIPT,
+  NEUTRAL_SHELL,
   neutralConfig,
+  neutralLoaderEnvironment,
   neutralPath,
 } from '../../../daemon/lib/catalog/neutral-launch.ts';
 import type { McpDeclaration } from '../../../daemon/lib/inventory/declarations.ts';
@@ -11,7 +12,14 @@ import type { McpDeclaration } from '../../../daemon/lib/inventory/declarations.
 
 const stdio = (command: string, args: readonly string[] = [], env: Record<string, string> = {}) =>
   ({ name: 'x', transport: 'stdio', command, args, env }) as McpDeclaration & { transport: 'stdio' };
-const LAUNCH = { folder: '/fy/state/mcp/downloads/neutral-abc', home: '/home/person', path: '/usr/bin:/bin' };
+const LAUNCH = {
+  folder: '/fy/state/mcp/downloads/neutral-abc',
+  env: '/usr/bin/env',
+  home: '/home/person',
+  path: '/usr/bin:/bin',
+  passed: { LANG: 'C.UTF-8', USER: 'someone' },
+  platform: 'linux',
+};
 
 describe('the PATH a riding server is given', () => {
   test('the daemon’s own, without an entry that is relative, empty, odd, or inside the repository', () => {
@@ -43,40 +51,56 @@ describe('the PATH a riding server is given', () => {
 
 describe('the entry both harnesses are given', () => {
   const declaration = stdio('npx', ['-y', 'pkg@1.0.0'], { MODE: 'fast' });
+  const LOADER = { LD_PRELOAD: '', LD_AUDIT: '', LD_LIBRARY_PATH: '' };
 
-  test('Claude: sh changes into the folder and starts env -i; the launch’s HOME and PATH come after the server’s own variables', () => {
+  test('Claude: the absolute env starts /bin/sh; passed variables, then the server’s own, then the launch’s HOME and PATH', () => {
     expect(neutralConfig(declaration, 'json', LAUNCH)).toEqual({
-      command: 'sh',
+      command: '/usr/bin/env',
       args: [
+        '-i',
+        'LANG=C.UTF-8',
+        'USER=someone',
+        'MODE=fast',
+        'HOME=/home/person',
+        'PATH=/usr/bin:/bin',
+        '/bin/sh',
         '-c',
         NEUTRAL_SCRIPT,
         'sh',
         LAUNCH.folder,
-        'MODE=fast',
-        'HOME=/home/person',
-        'PATH=/usr/bin:/bin',
         'npx',
         '-y',
         'pkg@1.0.0',
       ],
+      env: LOADER,
     });
   });
 
   test('Codex: the same entry, with the folder as its own working directory too', () => {
-    const entry = neutralConfig(declaration, 'toml', LAUNCH) as { command: string; args: string[]; cwd: string };
+    const entry = neutralConfig(declaration, 'toml', LAUNCH) as Record<string, unknown>;
     expect(entry.cwd).toBe(LAUNCH.folder);
-    expect(entry.args).toEqual((neutralConfig(declaration, 'json', LAUNCH) as { args: string[] }).args);
+    expect(entry).toEqual({
+      ...(neutralConfig(declaration, 'json', LAUNCH) as Record<string, unknown>),
+      cwd: LAUNCH.folder,
+    });
   });
 
   test('a harness with no MCP format on record gets the Claude shape', () => {
     expect(neutralConfig(declaration, undefined, LAUNCH)).toEqual(neutralConfig(declaration, 'json', LAUNCH));
   });
 
-  test('the script goes to the folder first and fails closed, passes only the ordinary variables, and clears the rest', () => {
-    expect(NEUTRAL_SCRIPT.startsWith('cd "$1" || exit 1; shift;')).toBe(true);
-    expect(NEUTRAL_SCRIPT.endsWith('exec env -i "$@"')).toBe(true);
-    for (const name of NEUTRAL_PASSED) expect(NEUTRAL_SCRIPT).toContain(name);
-    for (const owned of ['HOME', 'PATH', 'TMPDIR', 'NODE_OPTIONS', 'XDG_CONFIG_HOME'])
-      expect(NEUTRAL_PASSED).not.toContain(owned);
+  test('on macOS the entry also clears the DYLD loader variables', () => {
+    const entry = neutralConfig(declaration, 'json', { ...LAUNCH, platform: 'darwin' }) as { env: object };
+    expect(entry.env).toEqual({ ...LOADER, DYLD_INSERT_LIBRARIES: '', DYLD_LIBRARY_PATH: '' });
+    expect(neutralLoaderEnvironment('linux')).toEqual(LOADER);
+  });
+
+  test('nothing is looked up when it runs: no program by name, no printenv, no variable asked of the harness', () => {
+    const entry = neutralConfig(declaration, 'json', LAUNCH) as { command: string; args: string[] };
+    expect(entry.command.startsWith('/')).toBe(true);
+    expect(entry.args[entry.args.indexOf('-c') - 1]).toBe(NEUTRAL_SHELL);
+    expect(NEUTRAL_SHELL).toBe('/bin/sh');
+    expect(NEUTRAL_SCRIPT).toBe('cd "$1" || exit 1; shift; exec "$@"');
+    for (const word of ['printenv', 'env ', '$(', '`']) expect(NEUTRAL_SCRIPT).not.toContain(word);
   });
 });

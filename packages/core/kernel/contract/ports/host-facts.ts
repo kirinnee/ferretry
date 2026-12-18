@@ -33,6 +33,17 @@ export interface HostLaunchGuard {
 }
 
 /**
+ * What the MCP neutral launch (docs/mcp-scopes.md › The neutral launch) takes from the daemon's own machine, decided by the
+ * kernel so no plugin reads the environment or a file for it: the absolute `env` it started (never looked up on a PATH),
+ * and the daemon's own value of each ordinary variable (user, locale, proxy and certificate settings) that is set.
+ */
+export interface HostNeutralLaunch {
+  /** The absolute path of `env` (`/usr/bin/env`, else `/bin/env`); absent when the machine has neither. */
+  readonly envProgram?: string;
+  readonly ordinary: Readonly<Record<string, string>>;
+}
+
+/**
  * The machine reads today's Terminals made through `node:fs` (its interim `adapters/host/fs.ts`), as narrow methods
  * that each name one kind of file: a pid is a whole number, a descriptor is digits, a cgroup path is plain segments,
  * and no method takes a free path. Each throws as the read it replaces did (a vanished process, a missing file), so
@@ -87,4 +98,6 @@ export interface HostFactsPort {
   diskFreeBytes(folder: string): Promise<number | undefined>;
   /** The launch-guard fact (see {@link HostLaunchGuard}); like every host fact, refused to a plugin without `permissions.hostFacts`. */
   launchGuard(): HostLaunchGuard;
+  /** The neutral-launch fact (see {@link HostNeutralLaunch}); like every host fact, refused to a plugin without `permissions.hostFacts`. */
+  neutralLaunch(): Promise<HostNeutralLaunch>;
 }

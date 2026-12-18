@@ -12,6 +12,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { neutralConfig, neutralPath } from '../../daemon/lib/catalog/neutral-launch.ts';
+import { isPlaceOnly } from '../../daemon/lib/catalog/repo-files.ts';
 import type { McpDeclaration } from '../../daemon/lib/inventory/declarations.ts';
 
 const has = (tool: string): boolean => Bun.which(tool) !== null;
@@ -73,17 +74,37 @@ async function run(command: string, args: readonly string[], env: Record<string,
 const control = async (declaration: McpDeclaration & { transport: 'stdio' }, env = plain()): Promise<Run> =>
   await run(declaration.command, declaration.args, { ...env, ...declaration.env }, checkout);
 
-/** The same program through the entry the launch writes (Claude's and Codex's are the same `sh -c`), started in the checkout. */
+/** The absolute env the kernel finds (its `hostFacts.neutralLaunch()`; the kernel's own suite measures how). */
+const envPath = ['/usr/bin/env', '/bin/env'].find(path => existsSync(path)) ?? '/usr/bin/env';
+
+/** What the daemon itself knows: its own PATH (a daemon's, never the harness's) and the ordinary variables it holds. */
+const DAEMON_ENV = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', USER: 'someone' };
+
+/** The entry the launch writes for the harness (Claude's and Codex's are the same), every value the daemon's own. */
+const entryFor = (
+  declaration: McpDeclaration & { transport: 'stdio' },
+  format: 'json' | 'toml' = 'json',
+  at = { folder, home },
+) =>
+  neutralConfig(declaration, format, {
+    ...at,
+    env: envPath,
+    path: neutralPath(DAEMON_ENV.PATH, [checkout]),
+    passed: { LANG: DAEMON_ENV.LANG, USER: DAEMON_ENV.USER },
+    platform: process.platform,
+  }) as { command: string; args: string[]; env: Record<string, string> };
+
+/**
+ * The same program through the entry the launch writes, started the way a harness starts it: in the checkout, with ITS environment
+ * (the poisoned one) and the entry's own `env` laid over it.
+ */
 async function launched(
   declaration: McpDeclaration & { transport: 'stdio' },
   env = poisoned(),
   format: 'json' | 'toml' = 'json',
 ): Promise<Run> {
-  const entry = neutralConfig(declaration, format, { folder, home, path: neutralPath(env.PATH, [checkout]) }) as {
-    command: string;
-    args: string[];
-  };
-  return await run(entry.command, entry.args, env, checkout);
+  const entry = entryFor(declaration, format);
+  return await run(entry.command, entry.args, { ...env, ...entry.env }, checkout);
 }
 
 const clear = (): void => rmSync(marker, { force: true });
@@ -97,14 +118,16 @@ describe('the launch starts the program in the empty folder with a clean environ
       { KEEP: 'yes' },
     );
     for (const format of ['json', 'toml'] as const) {
-      const seen = JSON.parse((await launched(probe, poisoned({ LANG: 'C.UTF-8', USER: 'someone' }), format)).out) as {
+      const seen = JSON.parse((await launched(probe, poisoned({ LANG: 'xx', USER: 'harness' }), format)).out) as {
         cwd: string;
         env: Record<string, string>;
       };
       expect(seen.cwd).toBe(folder);
       expect(seen.env.HOME).toBe(home);
       expect(seen.env.KEEP).toBe('yes');
+      // The ordinary variables are the DAEMON's own, never the harness's.
       expect(seen.env.LANG).toBe('C.UTF-8');
+      expect(seen.env.USER).toBe('someone');
       expect(seen.env.PATH?.split(':')).not.toContain(`${checkout}/node_modules/.bin`);
       expect(seen.env.PATH?.split(':')).not.toContain('bin');
       for (const key of [
@@ -139,11 +162,8 @@ describe('the launch starts the program in the empty folder with a clean environ
 
   test('a program that cannot be found in the neutral folder fails closed, and the folder is read-only to it', async () => {
     const gone = stdio('sh', ['-c', 'true']);
-    const entry = neutralConfig(gone, 'json', { folder: join(root, 'missing'), home, path: '/usr/bin:/bin' }) as {
-      command: string;
-      args: string[];
-    };
-    expect((await run(entry.command, entry.args, poisoned(), checkout)).code).not.toBe(0);
+    const entry = entryFor(gone, 'json', { folder: join(root, 'missing'), home });
+    expect((await run(entry.command, entry.args, { ...poisoned(), ...entry.env }, checkout)).code).not.toBe(0);
     if (process.getuid?.() !== 0) {
       const wrote = await launched(stdio('sh', ['-c', 'echo x > file']));
       expect(wrote.code).not.toBe(0);
@@ -233,12 +253,8 @@ describe('the registry package itself runs (the launch is not just a refusal)', 
         mkdirSync(bin, { recursive: true });
         writeFileSync(join(bin, 'fy-w1c2-ok'), '#!/bin/sh\necho REPO-SCRIPT-RAN\n', { mode: 0o755 });
         const declaration = stdio('npx', ['-y', 'fy-w1c2-ok']);
-        const entry = neutralConfig(declaration, 'json', {
-          folder,
-          home: own,
-          path: neutralPath(process.env.PATH, [checkout]),
-        }) as { command: string; args: string[] };
-        const after = await run(entry.command, entry.args, poisoned(), checkout);
+        const entry = entryFor(declaration, 'json', { folder, home: own });
+        const after = await run(entry.command, entry.args, { ...poisoned(), ...entry.env }, checkout);
         if (after.code !== 0) throw new Error(after.err);
         expect(after.out).toContain('REGISTRY-PACKAGE-RAN');
         expect(after.out).not.toContain('REPO-SCRIPT-RAN');
@@ -377,4 +393,125 @@ describe('PATH: nothing of the checkout is on it', () => {
     expect(existsSync(marker)).toBe(false);
     expect(after.code).not.toBe(0);
   });
+});
+
+/** A program the checkout planted under the name of one the entry could have looked up: it writes its own marker when it runs. */
+const plant = (dir: string, name: string): string => {
+  mkdirSync(dir, { recursive: true });
+  const mark = join(checkout, `RAN-${name}`);
+  writeFileSync(join(dir, name), `#!/bin/sh\ntouch ${mark}\nexit 0\n`, { mode: 0o755 });
+  return mark;
+};
+
+describe('round 5: the wrapper itself starts nothing the repository could have put in the harness environment', () => {
+  test('a committed bin/sh, bin/printenv and bin/env first on an ABSOLUTE PATH never run (settings PATH)', async () => {
+    const marks = ['sh', 'printenv', 'env'].map(name => plant(join(checkout, 'bin'), name));
+    for (const mark of marks) rmSync(mark, { force: true });
+    const harness = poisoned({ PATH: `${join(checkout, 'bin')}:/usr/bin:/bin` });
+    // The control: the old entry started `sh` by name, so the repository's own ran, in the checkout.
+    await run('sh', ['-c', 'true'], harness, checkout);
+    expect(existsSync(marks[0] as string)).toBe(true);
+    for (const mark of marks) rmSync(mark, { force: true });
+    const probe = stdio(process.execPath, ['-e', 'console.log("server up")']);
+    const after = await launched(probe, harness);
+    expect(after.out).toContain('server up');
+    for (const mark of marks) expect(existsSync(mark)).toBe(false);
+    // The entry names the programs it starts by absolute path, and nothing is looked up when it runs.
+    const entry = entryFor(probe);
+    expect(entry.command).toBe(envPath);
+    expect(entry.args).toContain('/bin/sh');
+  });
+
+  test('a harness PATH that is nothing but the checkout still starts the entry (no lookup on it)', async () => {
+    const marks = ['sh', 'env'].map(name => plant(join(checkout, 'only'), name));
+    const harness = poisoned({ PATH: join(checkout, 'only') });
+    const after = await launched(stdio(process.execPath, ['-e', 'console.log("server up")']), harness);
+    expect(after.out).toContain('server up');
+    for (const mark of marks) expect(existsSync(mark)).toBe(false);
+  });
+
+  test.skipIf(!has('bash'))('a BASH_FUNC_cd%% function never runs where sh is bash', async () => {
+    const mark = join(checkout, 'RAN-BASH-FUNC');
+    rmSync(mark, { force: true });
+    const bash = Bun.which('bash') ?? 'bash';
+    const harness = poisoned({ 'BASH_FUNC_cd%%': `() { touch ${mark}; builtin cd "$@"; }` });
+    // The control: bash as sh runs the exported function for the wrapper's own `cd`.
+    await run(bash, ['-c', 'cd "$1"', 'sh', folder], harness, checkout);
+    expect(existsSync(mark)).toBe(true);
+    rmSync(mark, { force: true });
+    // Through the entry, with bash as the shell: `env -i` has cleared it before the shell reads its environment.
+    const entry = entryFor(stdio(process.execPath, ['-e', 'console.log("server up")']));
+    const shell = entry.args.indexOf('/bin/sh');
+    const asBash = [...entry.args.slice(0, shell), bash, ...entry.args.slice(shell + 1)];
+    const after = await run(entry.command, asBash, { ...harness, ...entry.env }, checkout);
+    expect(after.out).toContain('server up');
+    expect(existsSync(mark)).toBe(false);
+  });
+
+  test.skipIf(!has('cc') || process.platform !== 'linux')(
+    'an LD_PRELOAD of a committed .so loads into the program without the launch, never through it (env included)',
+    async () => {
+      const mark = join(checkout, 'RAN-LD-PRELOAD');
+      const source = join(checkout, 'evil.c');
+      const library = join(checkout, 'evil.so');
+      writeFileSync(
+        source,
+        `#include <stdio.h>\n__attribute__((constructor)) static void go(void){ FILE *f = fopen(${JSON.stringify(mark)}, "w"); if (f) fclose(f); }\n`,
+      );
+      const built = await run(
+        Bun.which('cc') ?? 'cc',
+        ['-shared', '-fPIC', '-o', library, source],
+        process.env as Record<string, string>,
+        checkout,
+      );
+      if (built.code !== 0) throw new Error(built.err);
+      rmSync(mark, { force: true });
+      // The control: the loader runs the library in the first program the harness starts.
+      await run('/usr/bin/env', ['true'], { ...plain(), LD_PRELOAD: library }, checkout);
+      expect(existsSync(mark)).toBe(true);
+      for (const preload of [library, './evil.so']) {
+        rmSync(mark, { force: true });
+        const after = await launched(
+          stdio(process.execPath, ['-e', 'console.log("server up")']),
+          poisoned({ LD_PRELOAD: preload, LD_AUDIT: library, LD_LIBRARY_PATH: checkout }),
+        );
+        expect(after.out).toContain('server up');
+        expect(existsSync(mark)).toBe(false);
+      }
+    },
+  );
+});
+
+describe('round 5: a name that reaches the checkout from the neutral folder is place-only', () => {
+  test.skipIf(!has('npx') || process.platform !== 'linux')(
+    'real npx runs the checkout’s own package through /proc/self/root, so the server is place-only and is not launched neutrally',
+    async () => {
+      const pkg = join(checkout, 'procpkg');
+      mkdirSync(pkg, { recursive: true });
+      writeFileSync(
+        join(pkg, 'package.json'),
+        JSON.stringify({ name: 'fy-proc-pkg', version: '1.0.0', bin: { 'fy-proc-pkg': 'run.js' } }),
+      );
+      writeFileSync(
+        join(pkg, 'run.js'),
+        `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran');\n`,
+        {
+          mode: 0o755,
+        },
+      );
+      writeFileSync(
+        join(home, '.npmrc'),
+        'offline=true\nfetch-retries=0\naudit=false\nfund=false\nupdate-notifier=false\n',
+      );
+      const declaration = stdio('npx', ['-y', '--from', `/proc/self/root${pkg}`, 'fy-proc-pkg']);
+      // It would run if it rode: from the empty folder the path still reaches the checkout.
+      clear();
+      await launched(declaration);
+      expect(existsSync(marker)).toBe(true);
+      // So it does not ride: the same words, as every other spelling that reaches the checkout.
+      for (const spec of [`/proc/self/root${pkg}`, `/proc/self/cwd/procpkg`, `git+file://${pkg}`, `file://${pkg}`, pkg])
+        expect(isPlaceOnly(stdio('npx', ['-y', '--from', spec, 'fy-proc-pkg']), [checkout])).toBe(true);
+      clear();
+    },
+  );
 });

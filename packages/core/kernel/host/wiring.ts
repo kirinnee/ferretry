@@ -11,6 +11,7 @@ import { configTreeEvents, type FileEvents, nodeFileEvents } from './adapters/fi
 import { workerLoopWatchdog } from './adapters/loop-watchdog.ts';
 import { procIoPressure } from './adapters/proc-io-pressure.ts';
 import { launchGuardFor } from './adapters/launch-guard.ts';
+import { neutralLaunchFactsFor } from './adapters/neutral-launch-facts.ts';
 import { NodeGzip } from './adapters/node-gzip.ts';
 import { updateHostFor } from './adapters/update-host.ts';
 import { createConfigFiles } from './config/index.ts';
@@ -253,7 +254,7 @@ export function realAdapters(
     executable: nodeExecutableProbe,
     pinner: platformRootPinner(),
     scratch: scratchPort(),
-    hostFacts: nodeHostFacts({ launchGuard: launchGuardFor({ home }) }),
+    hostFacts: nodeHostFacts({ launchGuard: launchGuardFor({ home }), neutralLaunch: neutralLaunchFactsFor() }),
     ...(options.loopHealth === undefined
       ? {}
       : { loopHealth: loopHealthFor(clock, options.loopHealth.watchdogLimitMs) }),
