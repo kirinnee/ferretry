@@ -1,38 +1,51 @@
 import type { StatePort } from '@ferretry/kernel/contract';
 import { REMINDER_ZONE_STATE } from '../../../contract/index.ts';
 
+/** What the file said when it was first read: a zone, nothing (no file), or damage. */
+type Found = { readonly zone: string | undefined; readonly damaged: boolean };
+
 /**
  * The zone of the owner device last in use, kept in Usage's state folder (never in `config/usage.yaml`). Read once, then
- * held in memory; a report that changes nothing writes nothing. A damaged file reads as "nothing reported" and the kernel
- * refuses to write over it, so a report made meanwhile lasts until restart (a reminder clock is not worth a failure).
+ * held in memory; a report that changes nothing writes nothing.
+ *
+ * A DAMAGED file fails closed: `current()` answers `undefined` ("no zone", so the evening job stays quiet) until a device
+ * reports in this run, because falling back to the host's zone would ask at the wrong local hour. The kernel refuses to
+ * write over the damaged file, so that report lasts until restart. A fresh install (no file, nothing reported) is not
+ * damage: it answers the host's zone, as it always did.
  */
 export class StateReminderZone {
-  private loaded: Promise<string | undefined> | undefined;
+  private loaded: Promise<Found> | undefined;
 
   constructor(
     private readonly state: StatePort,
     private readonly host: () => string,
   ) {}
 
-  async current(): Promise<string> {
-    return (await this.known()) ?? this.host();
+  async current(): Promise<string | undefined> {
+    const found = await this.known();
+    return found.zone ?? (found.damaged ? undefined : this.host());
   }
 
   async report(timeZone: string): Promise<void> {
-    if ((await this.known()) === timeZone) return;
-    this.loaded = Promise.resolve(timeZone);
+    if ((await this.known()).zone === timeZone) return;
+    this.loaded = Promise.resolve({ zone: timeZone, damaged: false });
     await this.state.write(REMINDER_ZONE_STATE, { timeZone }).catch(error => {
       if (!(error instanceof Error && error.name === 'StoreDamagedError')) throw error;
     });
   }
 
-  private known(): Promise<string | undefined> {
+  private known(): Promise<Found> {
     this.loaded ??= this.read();
     return this.loaded;
   }
 
-  private async read(): Promise<string | undefined> {
+  private async read(): Promise<Found> {
     const read = await this.state.read(REMINDER_ZONE_STATE).catch(() => undefined);
-    return read?.ok === true ? read.value?.timeZone : undefined;
+    if (read?.ok !== true) return { zone: undefined, damaged: true };
+    if (read.value !== undefined) return { zone: read.value.timeZone, damaged: false };
+    // A narrower file that is damaged reads as `ok` with no value, exactly like a missing one: only a file that exists yet
+    // yields nothing is damage (and a look that fails is treated as one: fail closed).
+    const there = await this.state.version(REMINDER_ZONE_STATE).catch(() => ({}));
+    return { zone: undefined, damaged: there !== undefined };
   }
 }

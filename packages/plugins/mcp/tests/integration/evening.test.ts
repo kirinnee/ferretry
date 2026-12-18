@@ -50,3 +50,34 @@ test('the daemon job reads OAuth expiry metadata, raises the machine ask, and ke
     await h.stop();
   }
 });
+
+test('no known zone (Usage answers undefined while its zone file is damaged) keeps the evening job quiet until a zone exists', async () => {
+  const at = '2026-12-18T05:00:00Z';
+  const w = world({ expiresIn: 5 * 3600 });
+  w.clock.at = Date.parse(at);
+  const flow = await w.service.start('linear', { redirectUri: PWA_REDIRECT });
+  await w.service.complete(flow.flowId, { callback: await w.provider.approve(flow.authorizeUrl) });
+  const vault = new FakeVault();
+  for (const [name, value] of w.secrets.entries) await vault.put(name, value);
+  const record = w.state.document.connections.linear!;
+  const document = { ...w.state.document, connections: { linear: { ...record, renewable: false } } };
+  const asks = new StubAsksV2Store().view('mcp');
+  let zone: string | undefined;
+  const h = await testHost({
+    plugins: [mcp],
+    clock: fixedClock(at),
+    fakes: { ferrets: new FakeFerrets(), vault, sealed: new FakeSealedDocuments(), asks },
+    uses: { usage: { ...fakeUsage(), reminderTimeZone: async () => zone } },
+  });
+  try {
+    h.state('mcp').plant(MCP_OAUTH_STATE, JSON.stringify(document));
+    await h.runJob('evening-sign-ins');
+    expect((await asks.find({ in: 'machine' })).rows).toHaveLength(0);
+    expect(h.state('mcp').raw(MCP_EVENING_STATE)).toBeUndefined();
+    zone = 'America/Los_Angeles';
+    await h.runJob('evening-sign-ins');
+    expect((await asks.find({ in: 'machine' })).rows).toHaveLength(1);
+  } finally {
+    await h.stop();
+  }
+});

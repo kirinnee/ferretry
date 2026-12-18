@@ -16,6 +16,10 @@ interface World {
   readonly stopped: () => boolean;
 }
 
+const settle = async (): Promise<void> => {
+  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+};
+
 function world(): World {
   const calls: unknown[] = [];
   const signals: AbortSignal[] = [];
@@ -65,10 +69,32 @@ test('a page in the foreground reports on mount, again at once for a new zone, a
   w.zone = 'Asia/Tokyo';
   w.use();
   expect(w.calls).toEqual([{ timeZone: 'America/Los_Angeles' }, { timeZone: 'Asia/Tokyo' }]);
-  await Promise.resolve();
+  await settle();
   stop();
   expect(w.stopped()).toBe(true);
   expect(w.signals.every(signal => signal.aborted)).toBe(true);
+});
+
+test('a refused report is tried again on the next use, a report in flight is not doubled, and a taken one is remembered', async () => {
+  const w = world();
+  reportDeviceTimeZone(
+    w.client,
+    () => w.zone,
+    w.foreground,
+    () => w.now,
+  );
+  w.use();
+  expect(w.calls).toHaveLength(1);
+  await settle();
+  w.use();
+  expect(w.calls).toHaveLength(2);
+  w.fail = false;
+  await settle();
+  w.use();
+  expect(w.calls).toHaveLength(3);
+  await settle();
+  w.use();
+  expect(w.calls).toHaveLength(3);
 });
 
 test('an idle background page reports nothing on mount, on a reconnect-like wake or on any event, until it is used', () => {
@@ -87,7 +113,7 @@ test('an idle background page reports nothing on mount, on a reconnect-like wake
   expect(w.calls).toEqual([{ timeZone: 'America/Los_Angeles' }]);
 });
 
-test('a device in continuous use says its zone again only after the resend period', () => {
+test('a device in continuous use says its zone again only after the resend period', async () => {
   const w = world();
   w.fail = false;
   reportDeviceTimeZone(
@@ -96,6 +122,7 @@ test('a device in continuous use says its zone again only after the resend perio
     w.foreground,
     () => w.now,
   );
+  await settle();
   w.now += 299_000;
   w.use();
   expect(w.calls).toHaveLength(1);

@@ -63,15 +63,35 @@ test('a report with usage.yaml unreadable still lands, in runtime state only: no
     });
     expect(reported.status).toBe(200);
     // The owner mid-edit: the stored file is replaced by something the schema refuses. A report neither reads nor patches it.
-    h.setConfig('usage.yaml', 'budgets: [unterminated');
+    const broken = 'budgets: [unterminated';
+    h.setConfig('usage.yaml', broken);
+    const moves = h.configChanges.length;
     const again = await h.request('POST', '/v1/usage/time-zone', {
       body: { timeZone: 'Europe/Paris' },
       as: device,
     });
     expect(again.status).toBe(200);
     expect(await h.provided(UsagePort).reminderTimeZone()).toBe('Europe/Paris');
+    // The report moved no config file and held no edit: usage.yaml stays as the owner left it.
+    expect(h.configChanges).toHaveLength(moves);
+    expect(h.configChanges.some(change => change.state === 'held')).toBe(false);
     const probe = h.state('usage').raw(REMINDER_ZONE_STATE);
     expect(JSON.parse(probe!)).toMatchObject({ timeZone: 'Europe/Paris' });
+  } finally {
+    await h.stop();
+  }
+});
+
+test('a damaged reminder-zone.json reads as no zone, never the host zone; a report this run answers', async () => {
+  const h = await testHost({
+    plugins: [usage],
+    clock: fixedClock('2026-12-18T05:15:00Z'),
+    fakes: { ferrets: new FakeFerrets(), conversation: fakeConversation(), logins: fakeLogins() },
+    config: { 'usage.yaml': BUDGETS },
+  });
+  try {
+    h.state('usage').plant(REMINDER_ZONE_STATE, '{ garbage');
+    expect(await h.provided(UsagePort).reminderTimeZone()).toBeUndefined();
   } finally {
     await h.stop();
   }

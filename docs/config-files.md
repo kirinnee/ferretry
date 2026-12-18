@@ -1084,4 +1084,8 @@ day/week boundaries: its first set, change or removal remains a held loosening. 
 reports is a reported fact, not an owner setting, so it is kept in Usage's runtime state
 (`state/usage/reminder-zone.json`) and **never written to `usage.yaml`**: the file and its loosening check stay as
 the owner left them, and a report while the file is mid-edit or broken writes nothing to it and asks Gate nothing. It
-schedules reminders such as the evening sign-in prompt and is read by no budget.
+schedules reminders such as the evening sign-in prompt and is read by no budget. **A damaged
+`reminder-zone.json` fails closed**: Usage answers "no zone" (the evening job stays quiet; it never falls back to the host's
+zone, which would ask at the wrong local hour) until a device reports in the running daemon. The kernel never writes over the
+damaged file, so that report lasts until a restart, and repairing or removing the file restores it. A fresh install (no file,
+nothing reported) is not damage: it answers the host's own zone.

@@ -24,7 +24,7 @@ export const browserForeground: ForegroundSource = {
 /**
  * Says this device's zone to the machine only while the owner is using it: once on mount if the page is in the
  * foreground, then on focus, becoming visible or input. A feed reconnect of an idle laptop reports nothing, so the
- * evening prompt follows the device the owner last used. Uses the background client, so a locked device raises no prompt.
+ * evening prompt follows the device the owner last used. A report is remembered only once it succeeds. Uses the background client, so a locked device raises no prompt.
  */
 export function reportDeviceTimeZone(
   client: Pick<PluginClient, 'call'>,
@@ -34,15 +34,23 @@ export function reportDeviceTimeZone(
 ): () => void {
   const controller = new AbortController();
   let last: { readonly zone: string; readonly at: number } | undefined;
+  let sending: string | undefined;
   const use = (): void => {
     if (!foreground.active()) return;
     const zone = timeZone();
     const at = nowMs();
-    if (last !== undefined && last.zone === zone && at - last.at < RESEND_MS) return;
-    last = { zone, at };
+    if (sending === zone || (last !== undefined && last.zone === zone && at - last.at < RESEND_MS)) return;
+    sending = zone;
+    // Remembered only once the machine took it: a refused report (a locked machine) is tried again on the next use.
     void client
       .call('POST /v1/usage/time-zone', { body: { timeZone: zone }, signal: controller.signal })
-      .catch(() => undefined);
+      .then(() => {
+        last = { zone, at };
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        sending = undefined;
+      });
   };
   use();
   const stop = foreground.onUse(use);

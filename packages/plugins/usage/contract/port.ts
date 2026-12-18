@@ -42,8 +42,8 @@ export interface PaneLimitView {
  * catalog. Nothing returns a token: a provider is asked inside Usage and only the reading comes out.
  */
 export interface UsageApi {
-  /** The zone of the owner device last in use, from Usage's runtime state (never usage.yaml); the host zone until one reports. */
-  reminderTimeZone(): Promise<string>;
+  /** The zone of the owner device last in use, from Usage's runtime state (never usage.yaml); the host zone on a fresh install until one reports; `undefined` while the stored file is damaged and no device has reported this run (reminders stay quiet). */
+  reminderTimeZone(): Promise<string | undefined>;
   /** Percent of the 5-hour/weekly quota left for a login (the tighter of the two), or `undefined` when unknown. */
   headroomPercent(login: string): Promise<number | undefined>;
   /** The account-health feed: one cached reading per daemon, shared by every reader. */

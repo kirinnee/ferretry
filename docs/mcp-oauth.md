@@ -619,6 +619,6 @@ second ask for that date. Calendar arithmetic preserves the 09:00 cutoff through
 window without repeating a calendar date already checked. The ledger retains the most recent 32 checks.
 
 The reminder zone is read live from Usage’s runtime state (`state/usage/reminder-zone.json`, never `usage.yaml`), which
-follows the owner device last in use (reported on foreground use, not on reconnect). The budget's `timeZone` is separate, owner-confirmed and never changed by a device report. With Usage
+follows the owner device last in use (reported on foreground use, not on reconnect). A fresh install with no file and no report uses the host zone; a **damaged** file means no zone, so the job stays quiet until a device reports. The budget's `timeZone` is separate, owner-confirmed and never changed by a device report. With Usage
 disabled the evening job does nothing. Tool installs are not on this Registry base yet: `EveningPorts.tools` is the
 metadata-only seam for their expiry source, and contributes to the same snapshot and ask when bound.
