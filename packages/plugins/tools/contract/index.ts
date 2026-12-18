@@ -1,0 +1,48 @@
+/**
+ * @ferretry/plugin-tools/contract (REG-W4a): the tool package, a project's installs of it, the wire, the port, the state and
+ * config declarations. A tool is a package (a locked Nix flake, a skill, its sign-in, its secrets, an expiry rule),
+ * installed per project and as often as wanted. Running a tool and watching its expiry are 4b and 4c.
+ */
+import type { Word } from '@ferretry/kernel/contract';
+import { defineConfig, definePort, defineState, neverLoosens } from '@ferretry/kernel/contract';
+import type { ConfigDef } from '@ferretry/kernel/contract';
+import { PROJECT_FILE_NAME, ProjectToolsFileSchema } from './install.ts';
+import type { ToolListAnswer, ToolSignInRow } from './wire.ts';
+
+export * from './install.ts';
+export * from './package.ts';
+export * from './wire.ts';
+
+export const TOOLS_WORDS: readonly Word[] = [
+  { word: 'tool', means: 'a package: a locked Nix flake, a skill, its sign-in, its secrets and an expiry rule' },
+  { word: 'install', means: 'one project’s copy of a tool, with its own name and its own secrets' },
+];
+
+/** What others and the app may read. Never a secret, only names and pointers. */
+export interface ToolsApi {
+  /** Every package, and every install of it (of one project when named: an id, a name or a folder). */
+  list(project?: string): Promise<ToolListAnswer>;
+  /** One row per install for the sign-in list (the seam wave 3's list reads). */
+  signInRows(): Promise<readonly ToolSignInRow[]>;
+}
+export const ToolsPort = definePort<ToolsApi>('tools');
+
+/** `state/tools/packages/<tool>/package.json` and `…/files.json` (the skill's paths): the package as it was added. Opaque to the kernel. */
+export const TOOLS_PACKAGES_STATE = defineState({ name: 'packages', path: 'packages/*', store: 'opaque', format: 1 });
+
+/** `state/tools/skills/<tool>/…`: the skill folder itself, the one source a launch shares from. */
+export const TOOLS_SKILLS_STATE = defineState({ name: 'skills', path: 'skills/*', store: 'opaque', format: 1 });
+
+/**
+ * `config/tool-installs/<project-id>.yaml`. An install maps secret slots to pointers, so the file is a credential record
+ * (the vault's spend rule and the raw-secret refusal read it so). An install widens nothing by itself: a ferret still uses a
+ * secret only through the daemon's wrapper (4b), and a pointer a non-owner adds is held for the owner by the kernel writer.
+ */
+export const TOOL_INSTALLS_CONFIG: ConfigDef = defineConfig({
+  collection: 'tool-installs',
+  name: PROJECT_FILE_NAME,
+  schema: ProjectToolsFileSchema,
+  axis: 'configure',
+  loosens: neverLoosens,
+  credentialRecords: true,
+}) as ConfigDef;
