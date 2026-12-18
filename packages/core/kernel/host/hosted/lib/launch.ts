@@ -53,7 +53,7 @@ export function decodeLaunched(
   return { ok: true, launched: { identity, build: value.build as BuildHash } };
 }
 
-type Confinement =
+export type Confinement =
   /** Inside a transient systemd scope in its own slice, with the kind's limits. */
   | { readonly kind: 'scope'; readonly slice: string }
   /** Not confined, and the one sentence that says why (shown by the doctor). */

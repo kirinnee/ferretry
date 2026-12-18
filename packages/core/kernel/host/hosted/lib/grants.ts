@@ -1,3 +1,4 @@
+import { fail, type EngineMethod, type RawHandler } from '../../../bus/index.ts';
 import {
   HOST_METHODS,
   type HostMethodName,
@@ -32,7 +33,11 @@ const NEEDS: Readonly<Partial<Record<HostMethodName, (declaration: OwnerDeclarat
   'secret.use': declaration => (declaration.permissions?.secrets?.length ?? 0) > 0,
 };
 
-/** The host methods one owner may call: what it named, that exists, and that its permissions allow. In `HOST_METHODS` order. */
+/**
+ * The host methods one owner may call: what it named, that exists, and that its permissions allow. In `HOST_METHODS` order.
+ * This decides WHICH methods, never what a call's arguments may reach: inside a granted method (`fetch`: declared hosts,
+ * `spawn`: declared programs, `secret.use`: declared names) each handler narrows its own arguments (FT-7b).
+ */
 export function hostMethodsFor(declaration: OwnerDeclaration): readonly HostMethodName[] {
   const named = new Set(declaration.hostMethods ?? []);
   return HOST_METHODS.filter(method => named.has(method) && (NEEDS[method]?.(declaration) ?? true));
@@ -44,4 +49,31 @@ export function grantsFor(declaration: OwnerDeclaration): ProcessGrants {
     masks: declaration.masks ?? false,
     state: declaration.state ?? [],
   };
+}
+
+/**
+ * What the engine is given to answer a process's own requests, held to the grant: a granted method keeps its registered
+ * method and handler, a HOST method that is not granted answers `not-granted` (as a value, and its handler never runs),
+ * and any other name is dropped, so it answers `unknown-method`. The engine itself never reads the welcome's list.
+ */
+export function confineHostMethods(
+  declaration: OwnerDeclaration,
+  methods: Readonly<Record<string, EngineMethod>>,
+  handlers: Readonly<Record<string, RawHandler>>,
+): { readonly methods: Record<string, EngineMethod>; readonly handlers: Record<string, RawHandler> } {
+  const granted = new Set<string>(hostMethodsFor(declaration));
+  const refused: RawHandler = async () => fail('not-granted');
+  const confined = { methods: {} as Record<string, EngineMethod>, handlers: {} as Record<string, RawHandler> };
+  for (const name of HOST_METHODS) {
+    const method = methods[name];
+    const handler = handlers[name];
+    if (granted.has(name) && method !== undefined && handler !== undefined) {
+      confined.methods[name] = method;
+      confined.handlers[name] = handler;
+    } else if (!granted.has(name)) {
+      confined.methods[name] = { effect: 'none' };
+      confined.handlers[name] = refused;
+    }
+  }
+  return confined;
 }

@@ -23,11 +23,11 @@ import {
   type RawHandler,
 } from '../../../bus/index.ts';
 import { backoffMs, HostedBudget, type RunEnd } from './budget.ts';
-import { grantsFor, hostMethodsFor, type OwnerDeclaration } from './grants.ts';
+import { confineHostMethods, grantsFor, hostMethodsFor, type OwnerDeclaration } from './grants.ts';
 import { admitHello, type Launched } from './hello.ts';
 import { closedPeer } from './closed-peer.ts';
 import type { HostedKind } from './kinds.ts';
-import type { LaunchPlan } from './launch.ts';
+import type { Confinement, LaunchPlan } from './launch.ts';
 
 /** One started process, as the supervisor sees it: the bytes to and from it, when it is gone, and a way to end it. */
 export interface HostedChild {
@@ -41,6 +41,12 @@ export interface HostedChild {
 /** The port that starts a process from a plan. A rejection means it could not be started. */
 export interface HostedSpawn {
   start(plan: LaunchPlan): Promise<HostedChild>;
+}
+
+/** The contract's status, and how the process is confined: the doctor reads the sentence of an unconfined one here. */
+export interface HostedStatus extends ProcessStatus {
+  /** From the plan of the latest start; absent until one has been planned. */
+  readonly confinement?: Confinement;
 }
 
 export interface SupervisorOptions {
@@ -77,6 +83,12 @@ export class HostedSupervisor {
   private engine: BusEngine | undefined;
   private run: Run | undefined;
   private timer: Cancel | undefined;
+  /** The confinement of the latest planned start (the sentence a doctor shows when limits are not enforced). */
+  private confinement: Confinement | undefined;
+  /** The start in flight, if any: a stop that arrives during it waits for it to notice. */
+  private starting: Promise<void> | undefined;
+  /** An owner stop came in while a start was in flight: that start ends itself at its next step. */
+  private stopAsked = false;
 
   constructor(private readonly options: SupervisorOptions) {
     this.budget = new HostedBudget(() => options.clock.nowMs());
@@ -94,6 +106,12 @@ export class HostedSupervisor {
     const run = this.run;
     this.timer?.();
     this.timer = undefined;
+    if (this.current === 'starting') {
+      // The start in flight (the probe, or the program being started) has not made a run yet: tell it, and wait for it.
+      this.stopAsked = true;
+      await this.starting;
+      return;
+    }
     if (run === undefined || run.over) {
       if (this.current !== 'parked') this.current = 'stopped';
       return;
@@ -112,7 +130,7 @@ export class HostedSupervisor {
     return this.engine.peer<Remote>(who);
   }
 
-  status(): ProcessStatus {
+  status(): HostedStatus {
     const identity: ProcessIdentity = this.launched?.identity ?? {
       kind: this.options.kind.kind,
       owner: this.options.owner,
@@ -125,12 +143,22 @@ export class HostedSupervisor {
       state: this.current,
       budget: this.budget.state,
       ...(last === undefined ? {} : { lastExit: last }),
+      ...(this.confinement === undefined ? {} : { confinement: this.confinement }),
     };
   }
 
   // ─── one start ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async launch(): Promise<void> {
+  private launch(): Promise<void> {
+    this.stopAsked = false;
+    const starting = this.begin().finally(() => {
+      if (this.starting === starting) this.starting = undefined;
+    });
+    this.starting = starting;
+    return starting;
+  }
+
+  private async begin(): Promise<void> {
     const { options } = this;
     // An epoch is larger than every earlier one, across daemon restarts too: the clock's own millisecond count.
     this.epoch = Math.max(this.epoch + 1, options.clock.nowMs());
@@ -146,16 +174,31 @@ export class HostedSupervisor {
     this.launched = launched;
     this.current = 'starting';
     let child: HostedChild;
+    let declaration: OwnerDeclaration;
     try {
-      child = await options.spawn.start(await options.planFor(launched));
+      declaration = options.declaration();
+      const plan = await options.planFor(launched);
+      this.confinement = plan.confinement;
+      if (this.stopAsked) {
+        this.settle({ cause: 'asked' });
+        return;
+      }
+      child = await options.spawn.start(plan);
     } catch {
       // Could not even start: a crash like any other, so a program that never starts parks instead of looping.
-      this.settle({ cause: 'exit', code: 'not-started' });
+      // Unless the owner stopped it meanwhile: then it is the stop that ended this start.
+      this.settle(this.stopAsked ? { cause: 'asked' } : { cause: 'exit', code: 'not-started' });
+      return;
+    }
+    if (this.stopAsked) {
+      // Started after the owner said stop: end it, wait until it is gone, and settle as a stop (never a crash).
+      child.kill();
+      await child.exited;
+      this.settle({ cause: 'asked' });
       return;
     }
     const run = new Run(child);
     this.run = run;
-    const declaration = options.declaration();
     const unwell = { said: false };
     const engine = new BusEngine({
       side: 'host',
@@ -173,8 +216,7 @@ export class HostedSupervisor {
         if (admission.ok) this.current = 'up';
         return admission;
       },
-      methods: options.methods ?? {},
-      handlers: options.handlers ?? {},
+      ...confineHostMethods(declaration, options.methods ?? {}, options.handlers ?? {}),
       lanes: options.kind.lanes,
       hooks: {
         onUnwell: () => {

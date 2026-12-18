@@ -1,7 +1,6 @@
 import type { z } from 'zod';
 import type { Op } from '../contract/act.ts';
 import type { ConfigDef, EventDef, HookDef, PortToken, StateFileDef } from '../contract/define.ts';
-import type { HostMethodName } from '../contract/bus/index.ts';
 import type { ItemKind, PluginApi } from '../contract/ids.ts';
 import type { ManifestKernelFields } from '../contract/kernel.ts';
 import type { PublicDoorPermission, RootName, RouteKey } from '../contract/ports.ts';
@@ -10,6 +9,7 @@ import type { SocketDescriptor } from '../contract/socket.ts';
 import type { InstructionWhen, Word } from '../contract/snapshot.ts';
 import type { SettingsGroupId } from './settings-groups.ts';
 import type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
+import type { TailHalfDecl } from './tail.ts';
 export type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
 import type { WritePinPermission } from '../contract/root-write.ts';
 
@@ -500,20 +500,6 @@ export interface PrivacyDecl {
   readonly private?: readonly string[];
   /** Secret-named files that are not secret, each with a written reason. */
   readonly public?: readonly PublicFileDecl[];
-}
-
-/**
- * The plugin's TAIL half: code the Tail host loads and runs for it (translators, channels). It runs in the host's own
- * process, never the daemon's, and gets only what its `welcome` grants: the host methods named here, each also held to
- * the plugin's `permissions`. A plugin with no `tail` runs nothing there.
- */
-export interface TailHalfDecl {
-  /** The module the Tail host loads, relative to the plugin folder. */
-  readonly entry: string;
-  readonly translators?: readonly string[];
-  readonly channels?: readonly string[];
-  /** The host methods the half may call. Absent: none. */
-  readonly hostMethods?: readonly HostMethodName[];
 }
 
 // the manifest ─────────────────────────────────────────────────────────────────────────────────────────────────────

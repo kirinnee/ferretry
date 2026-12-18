@@ -295,12 +295,22 @@ says hello, beats, and drains when asked. The code is `host/hosted/`; the superv
   build. The welcome carries the kind's beat pair, the grants and the host methods.
 - **Grants.** A process gets only the host methods its owner's manifest `tail` half names, and `fetch`, `spawn` and `secret.use` also need the
   owner's `network`, `spawn` or `secrets` permission. No default of "all".
+  The host holds the engine to that list: a host method that is not granted answers `not-granted` and its handler never runs, and a
+  name that is not a host method answers `unknown-method`. Inside a granted method each handler narrows its own arguments (declared hosts,
+  programs, secret names); the grant list does not.
+- **Stop while starting.** An owner stop that arrives during the probe or the start waits for it, ends the new child if there is one, and
+  settles as a stop: never counted, never restarted.
+- **Confinement.** The latest plan's confinement is on the supervisor's status, so the sentence of an unconfined start (`limits not enforced: …`)
+  is there for the doctor to show.
 - **Crashes.** Every end the host did not ask for counts: an exit, missed beats (the hello timeout too), `unwell`, `overflow`, a refused
   hello and a broken wire. A stop on request never counts. A restart waits 1 s, doubling to 30 s, and **waits for the old process to exit first**
   (a new Tail host started while the old one was being torn down died on a locked database). The third crash in ten minutes parks it.
 - **Numbers (S4).** The Tail host's slice: `MemoryHigh` 1.5 GiB and `MemoryMax` 2 GiB (G: one worst-case probe-load peak was 1.31 GB, never run
   in a slice), the default beat (the longest loop stall seen was ~110 ms, M). Lanes `translate 5, send 5, approval 2, mcp 3, stop 4` (G): the lanes
   other than `stop` add up to less than the 16 per caller, so a caller's own `stop` always has a slot. The Work host's numbers are guesses until it runs something.
+
+**GAP:** the build check is as good as the process's honesty. `fyd tails` and `fyd work` read the build from the `FYD_HOSTED` the host wrote and
+repeat it, so a replaced `fyd` binary passes `build-mismatch`. The kernel has no compiled build hash to compare against yet.
 
 ## What CORE-30 builds
 
