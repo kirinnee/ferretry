@@ -7,12 +7,13 @@ Owner order, 2026-12-17: "those that can stream, should stream".
 
 ## Where the words come from
 
-| Harness                     | Source                                                                                                                                      | Why                                                                                                                                                                                                                       |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends                                                                       | native, every chunk                                                                                                                                                                                                       |
-| Antigravity, Kiro           | **opt-in:** ACP chunks when the ferret was created with `acp: true` (`harness-antigravity.yaml` / `harness-kiro.yaml`); **none by default** | the default run is a pane whose conversation Ferretry cannot read, so there is nothing to grow. The ACP route streams like any ACP agent but has not run live (Antigravity: no verified-account run; Kiro: fixtures only) |
-| Copilot                     | the `assistant.message_delta` pieces in its `events.jsonl`                                                                                  | native, in the file it already writes                                                                                                                                                                                     |
-| Claude Code, Codex          | the harness's own reply as its TUI paints it in the pane (a **pane draft**)                                                                 | their transcript files get a message only when it is finished                                                                                                                                                             |
+| Harness                     | Source                                                                      | Why                                                                                             |
+| --------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends       | native, every chunk                                                                             |
+| Antigravity                 | **opt-in:** ACP chunks when created with `acp: true`; none by default       | the pane has no readable conversation; streaming still needs a verified-account measurement     |
+| Kiro                        | ACP chunks when its creation selects protocol; none on the pane             | measured streaming on 3.11.1; a default runtime stays on the pane while `trustWorkspace: false` |
+| Copilot                     | the `assistant.message_delta` pieces in its `events.jsonl`                  | native, in the file it already writes                                                           |
+| Claude Code, Codex          | the harness's own reply as its TUI paints it in the pane (a **pane draft**) | their transcript files get a message only when it is finished                                   |
 
 Measured 2026-12-17 with a fake model streaming ~3.7k characters over ~15 s: the Claude Code TUI painted text 0.42 s after
 Enter and repainted about every 0.55 s; Codex painted at 0.32 s and repainted about every 0.1 s; both transcript files got
@@ -37,8 +38,8 @@ It is only ever shown until the real message replaces it.
 
 ### Antigravity and Kiro
 
-Both are **opt-in and chosen once per ferret**. `acp: true` (default `false`; turning it on is held for the owner) makes ferrets
-CREATED afterwards run on the ACP runner; the choice is the ferret's own `runner` in its record, and every launch, resume, message,
+Both choose their runner **once per ferret**. For Antigravity, `acp: true` (default `false`; turning it on is held for the owner) makes ferrets
+CREATED afterwards run on the ACP runner; Kiro uses its runtime channel and workspace-trust rule below. In either case, the choice is the ferret's own `runner` in its record, and every launch, resume, message,
 draft and transcript read follows that record, never the live setting. A ferret that started as a pane stays one, and a ferret that
 started on ACP stays on ACP, whatever the setting says later.
 The one exception is Stop, which Ferrets reads as a property of the harness with no ferret to ask: both harnesses name it for every
@@ -54,11 +55,14 @@ at start in one plain sentence), and a verified-account run shows real chunked s
 prompt with one chunk, "Verification Required", so whether agy sends many chunks per message is still unknown.
 
 **Kiro** has an ACP mode (`kiro-cli acp`, documented at kiro.dev/docs/cli/acp, streaming `agent_message_chunk`, `session/load`,
-`session/set_config_option` for `model` and `effortLevel`). It is **untested live**: only run against fixtures (no Kiro is installed
-on the machine it was built on), the runner's launch guard cannot pass `--agent-engine=v3` or `--workspace-trust` (so the engine comes
-from a `acp.agentEngine` setting and the folder is trusted, Kiro's documented ACP default), and the documented flags post-date the
-pinned 3.8.1. Without the opt-in Kiro stays a pane with no readable conversation, so it cannot stream; a pane draft for it would
-need a working Kiro TUI to fixture, which is out of scope.
+`session/set_config_option` for `model` and `effortLevel`) and it **streams: measured live** on kiro-cli 3.11.1 (2026-12-17, the host's
+login, one prompt): a 1047-character reply arrived as 9 chunks about 0.25 s apart, the first at 1.46 s. Kiro declares that as
+`HarnessFacts.protocol` (`streams: true`, with a pane to fall back to), so **the route is its runtime's `channel`, not an `acp` switch**:
+`harness-kiro.yaml` has no `acp` key any more (a leftover line is dropped on read, never converted; set `channel: protocol` on the
+runtime instead). A NEW ferret whose runtime resolves to the protocol is created on ACP when it explicitly asks for `protocol`, or when `trustWorkspace: true` permits the default; the choice is the record's own `runner`, so a ferret never changes route when the runtime's channel
+changes later. The runner's launch guard cannot pass `--agent-engine=v3` or `--workspace-trust` (the engine comes from a
+`acp.agentEngine` setting and the folder is trusted, Kiro's documented ACP default). With `trustWorkspace: false`, a `default` runtime stays on the pane; only an explicit `channel: protocol` selects ACP. Both routes pass the [repository files approval](repo-trust.md) before starting. Over the pane Kiro has no readable conversation,
+so it cannot stream; a pane draft for it would need a working Kiro TUI to fixture, which is out of scope.
 
 ## Live or Normal, per runtime
 
@@ -75,17 +79,18 @@ Only a protocol that was **measured to stream** is ever offered. A harness decla
 | any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked |
 | any        | the protocol is its **only** route | any          | protocol, never typed                               |
 
-| Harness                              | Protocol            | Streams (measured 2026-12-17)                 | Control shown                                                    |
-| ------------------------------------ | ------------------- | --------------------------------------------- | ---------------------------------------------------------------- |
-| Codex                                | app-server          | yes: 628 deltas over 16.6 s, first at 126 ms  | Live (default) / Normal                                          |
-| Claude Code                          | none                | n/a                                           | one line: shows live text from its screen, nothing to switch     |
-| Ferretry harness                     | ACP, the only route | yes: 139 chunks over 14.7 s                   | one line: replies always stream live                             |
-| dsh                                  | ACP, the only route | **no**: one chunk, the whole reply at the end | one line: sends its reply when it is finished                    |
-| Antigravity, Kiro, OpenCode, Copilot | none declared yet   | not declared                                  | one line: has no live route in Ferretry yet, so it runs normally |
+| Harness                        | Protocol            | Streams (measured 2026-12-17)                 | Control shown                                                              |
+| ------------------------------ | ------------------- | --------------------------------------------- | -------------------------------------------------------------------------- |
+| Codex                          | app-server          | yes: 628 deltas over 16.6 s, first at 126 ms  | Live (default) / Normal                                                    |
+| Claude Code                    | none                | n/a                                           | one line: shows live text from its screen, nothing to switch               |
+| Ferretry harness               | ACP, the only route | yes: 139 chunks over 14.7 s                   | one line: replies always stream live                                       |
+| dsh                            | ACP, the only route | **no**: one chunk, the whole reply at the end | one line: sends its reply when it is finished                              |
+| Kiro                           | ACP                 | yes: 9 chunks over about 1.9 s                | Live / Normal; a default runtime stays on the pane without workspace trust |
+| Antigravity, OpenCode, Copilot | none declared yet   | not declared                                  | one line: has no live route in Ferretry yet, so it runs normally           |
 
 A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. With the machine's Live replies switch off, Live is held on a Codex runtime that follows the default (and says why); an explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
 
-**Declared GAP:** the resolver and the control are built; no launch reads the resolved channel yet (the Codex app-server route and the ACP runner choice are later changes), and Live replies reads as on until the streaming plugin provides it to Runtimes. A Codex ferret follows its runtime's channel at every launch; an ACP harness at creation only.
+**Declared GAP:** the resolver and the control are built; Kiro reads the resolved channel with the trust guard above, while the Codex app-server route and other ACP runner choices are later changes, and Live replies reads as on until the streaming plugin provides it to Runtimes. A Codex ferret follows its runtime's channel at every launch; an ACP harness at creation only.
 
 ## The wire
 
@@ -177,7 +182,7 @@ ends that reader's wait. A ferret nobody has asked about for 60 s is forgotten, 
 Built: the wire contract, the `Harness.replyDraft` member, the daemon's `draft` frames (`?draft=1`, sampled every 150 ms
 while a turn works, diffed per socket, split into frames of at most 8 000 characters, `end` once per id), the Live
 replies plugin with its switch, the ACP drafts (`AcpApi.draft`, served by the Ferretry harness and dsh;
-Antigravity and Kiro only for a ferret created with `acp: true`), the pane
+Antigravity for a ferret created with `acp: true`, and Kiro when its runtime channel and workspace trust select ACP), the pane
 drafts for Claude Code and Codex (the runner's `replyPane` capture, one pure parser per harness, `replyDraft` in both
 harnesses), the Copilot source (it tail-reads the last 256 KiB of the proved `events.jsonl`, skipped when the file has
 not moved, and drafts nothing when a block began before that window), the chat's draft row, the `covered` rule and

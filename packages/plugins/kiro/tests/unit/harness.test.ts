@@ -20,9 +20,11 @@ import {
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
+import { fakeMcp } from '@ferretry/plugin-mcp/contract/testing';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import daemon from '../../daemon/index.ts';
 import { kiroHarness } from '../../daemon/harness.ts';
-import { KIRO_CONFIG } from '../../contract/index.ts';
+import { HarnessConfigSchema, KIRO_CONFIG } from '../../contract/index.ts';
 
 const SESSION = 'kiro-session-0001';
 const at = (second: number) => `2026-12-17T09:00:${String(second).padStart(2, '0')}.000Z`;
@@ -94,6 +96,25 @@ const harnessOwner = implementDaemon(
   },
 );
 
+/** The Runtimes half as Kiro reads it: the published list, each runtime carrying the channel Runtimes resolved for it. */
+function fakeRuntimes(options: {
+  channels?: Record<string, 'typed' | 'protocol'>;
+  catalogFails?: boolean;
+  asked?: 'default' | 'typed' | 'protocol';
+}) {
+  if (options.channels === undefined && options.catalogFails !== true) return undefined;
+  return {
+    catalog: async () => {
+      if (options.catalogFails === true) throw new Error('the catalog is not readable');
+      return Object.entries(options.channels ?? {}).map(([name, resolved]) => ({
+        name,
+        harness: 'kiro',
+        channel: { asked: options.asked ?? 'protocol', resolved, replies: { control: 'line', line: 'x' } },
+      }));
+    },
+  } as unknown as RuntimesApi;
+}
+
 /** `binary: null` searches: the program is on PATH, or ONLY in `~/.local/bin` (`local`, never on the daemon PATH), or `nowhere`. */
 const LOCAL_KIRO = '/home/owner/.local/bin/kiro-cli';
 
@@ -103,12 +124,20 @@ async function fixture(
     refusal?: string;
     local?: boolean;
     nowhere?: boolean;
-    acp?: boolean;
-    /** The runner the ferret's record names: `acp` for a ferret created on the ACP route, else a pane (`tmux`). Independent of `acp`, the live setting. */
+    /** A file that still says the old `acp: true` line: it is dropped on read, never obeyed. */
+    staleAcpLine?: boolean;
+    /** What the runtimes catalog says each runtime's channel resolved to; `undefined` is no Runtimes half at all. */
+    channels?: Record<string, 'typed' | 'protocol'>;
+    /** The runtimes catalog read fails. */
+    catalogFails?: boolean;
+    asked?: 'default' | 'typed' | 'protocol';
+    trustWorkspace?: boolean;
+    /** The runner the ferret's record names: `acp` for a ferret created on the ACP route, else a pane (`tmux`). Independent of the runtime's channel. */
     route?: 'acp' | 'tmux';
     /** Whether the ACP runner runs this ferret at all (a pane ferret is not one of its). */
     acpRuns?: boolean;
     noAcp?: boolean;
+    noMcp?: boolean;
     session?: string | undefined;
     permissionMode?: 'auto' | 'skip';
   } = {},
@@ -121,7 +150,12 @@ async function fixture(
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-12-02T08:00:00Z'),
-    uses: { logins: { launchRefusal: async () => options.refusal }, acp: options.noAcp === true ? undefined : acp.api },
+    uses: {
+      logins: { launchRefusal: async () => options.refusal },
+      acp: options.noAcp === true ? undefined : acp.api,
+      runtimes: fakeRuntimes(options),
+      mcp: options.noMcp ? undefined : fakeMcp(),
+    },
     ...(options.binary === null && options.local !== true && options.nowhere !== true
       ? { executables: [FAKE_KIRO], searchPath: dirname(FAKE_KIRO) }
       : {}),
@@ -129,8 +163,9 @@ async function fixture(
     config: {
       'harness-kiro.yaml': {
         ...(options.binary === null ? {} : { binary: options.binary ?? FAKE_KIRO }),
-        ...(options.acp === true ? { acp: true } : {}),
+        ...(options.staleAcpLine === true ? { acp: true } : {}),
         ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
+        ...(options.trustWorkspace === undefined ? {} : { trustWorkspace: options.trustWorkspace }),
       },
     },
     spawn(program, args, spawnOptions) {
@@ -202,14 +237,16 @@ describe('Kiro on the harness kit', () => {
     expect(f.harness.runtime?.installer?.command).toContain('3.8.1');
     const installed = kiroHarness(
       f.probe.kernel(),
-      () => ({ permissionMode: 'skip', trustWorkspace: false, acp: false }),
+      () => ({ permissionMode: 'skip', trustWorkspace: false }),
+      () => undefined,
       () => undefined,
       async () => ({ installed: true, binary: '/b' }),
     );
     expect(await installed.runtime?.installer?.run()).toMatchObject({ installed: true });
     const refused = kiroHarness(
       f.probe.kernel(),
-      () => ({ permissionMode: 'skip', trustWorkspace: false, acp: false }),
+      () => ({ permissionMode: 'skip', trustWorkspace: false }),
+      () => undefined,
       () => undefined,
       async () => ({ installed: false, sentence: 'nope' }),
     );
@@ -392,15 +429,9 @@ describe('Kiro on the harness kit', () => {
     await f.host.stop();
   });
   test('loosening the binary, the permission mode or workspace trust is held; tightening is not', () => {
-    const config = (over: {
-      permissionMode?: 'auto' | 'skip';
-      trustWorkspace?: boolean;
-      binary?: string;
-      acp?: boolean;
-    }) => ({
+    const config = (over: { permissionMode?: 'auto' | 'skip'; trustWorkspace?: boolean; binary?: string }) => ({
       permissionMode: 'skip' as const,
       trustWorkspace: false,
-      acp: false,
       ...over,
     });
     expect(KIRO_CONFIG.loosens(config({ permissionMode: 'auto' }), config({ permissionMode: 'skip' }))).toHaveLength(1);
@@ -408,8 +439,6 @@ describe('Kiro on the harness kit', () => {
     expect(KIRO_CONFIG.loosens(config({}), config({ trustWorkspace: true }))).toHaveLength(1);
     expect(KIRO_CONFIG.loosens(config({ trustWorkspace: true }), config({}))).toHaveLength(0);
     expect(KIRO_CONFIG.loosens(config({}), config({ binary: '/other' }))).toHaveLength(1);
-    expect(KIRO_CONFIG.loosens(config({}), config({ acp: true }))).toHaveLength(1);
-    expect(KIRO_CONFIG.loosens(config({ acp: true }), config({}))).toHaveLength(0);
   });
 });
 
@@ -432,11 +461,10 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     expect(f.acp.trusted).toEqual([]);
     await f.host.stop();
   });
-  test('with acp: true a start runs `kiro-cli acp` on the ACP runner with its own model and effort options', async () => {
-    const f = await fixture({ acp: true, route: 'acp' });
+  test('on the ACP runner a start runs `kiro-cli acp` on the ACP runner with its own model and effort options', async () => {
+    const f = await fixture({ route: 'acp' });
     f.spec = { ...f.spec, effort: 'high' } as typeof f.spec;
     const { answer, run } = await launched(f, 'start');
-    expect(f.harness.runner).toBe('acp');
     expect(run.command.at(-1)).toBe('acp');
     expect(run.command).not.toContain('chat');
     expect(run.command).not.toContain('--trust-all-tools');
@@ -458,7 +486,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     await f.host.stop();
   });
   test('a start with neither model nor effort sets no option; auto asks a person; a resume keeps its session', async () => {
-    const f = await fixture({ acp: true, route: 'acp', permissionMode: 'auto', session: undefined });
+    const f = await fixture({ route: 'acp', permissionMode: 'auto', session: undefined });
     const { model: _model, ...rest } = f.spec;
     f.spec = rest as typeof f.spec;
     const started = await launched(f, 'start');
@@ -470,7 +498,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     await f.host.stop();
   });
   test('a model only, and the refusals: no runner, a bad effort, a bad model, a bad session, no program', async () => {
-    const f = await fixture({ acp: true, route: 'acp' });
+    const f = await fixture({ route: 'acp' });
     const modelOnly = await launched(f, 'start');
     expect(modelOnly.run.acp?.config).toEqual({ model: 'auto' });
     const start = (patch: object) =>
@@ -480,11 +508,11 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     await expect(f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), '--bad')).rejects.toThrow(
       'valid session ID',
     );
-    const none = await fixture({ acp: true, route: 'acp', noAcp: true });
+    const none = await fixture({ route: 'acp', noAcp: true });
     await expect(none.harness.start(none.spec, none.runner, emptyChildEnvironment())).rejects.toThrow(
       'ACP runner is not available',
     );
-    const missing = await fixture({ acp: true, route: 'acp', binary: '/nonexistent/kiro-cli' });
+    const missing = await fixture({ route: 'acp', binary: '/nonexistent/kiro-cli' });
     expect(await missing.harness.start(missing.spec, missing.runner, emptyChildEnvironment())).toEqual({
       ok: false,
       error: 'unavailable',
@@ -494,7 +522,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     await missing.host.stop();
   });
   test('the transcript, usage, a message and a stop come from the ACP session', async () => {
-    const f = await fixture({ acp: true, route: 'acp' });
+    const f = await fixture({ route: 'acp' });
     const entries = await f.harness.transcript.read(f.spec.ferret);
     expect(entries.map(entry => entry.role)).toEqual(['user', 'assistant']);
     expect(await f.harness.transcript.find(f.spec.ferret, entries[1]?.id ?? '')).toEqual(entries[1]);
@@ -515,7 +543,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
   });
   test('each ferret follows the runner its record names, not the live setting', async () => {
     // Turned ON after a pane ferret started: it relaunches as the pane it is, and the ACP runner has nothing of it.
-    const pane = await fixture({ acp: true, acpRuns: false });
+    const pane = await fixture({ acpRuns: false });
     const paneRun = (await launched(pane, 'start')).run;
     expect(paneRun.acp).toBeUndefined();
     expect(paneRun.command).toContain('chat');
@@ -542,7 +570,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     await ferret.host.stop();
   });
   test('without the ACP runner a ferret has no draft', async () => {
-    const f = await fixture({ acp: true, route: 'acp', noAcp: true });
+    const f = await fixture({ route: 'acp', noAcp: true });
     expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toBeUndefined();
     await f.host.stop();
   });
@@ -634,4 +662,119 @@ describe('Kiro’s start decision: a Kiro API-key login, or one plain sentence',
     expect(await probe.decide({ ...ask(undefined), harness: 'claude-code' })).toEqual({ allow: true });
     await host.stop();
   });
+});
+
+describe('Kiro picks its runner from the runtime’s channel (docs/reply-streaming.md)', () => {
+  test('it declares what was measured: Kiro 3.11.1 streams over ACP and has a pane to fall back to', async () => {
+    const f = await fixture();
+    expect(f.harness.facts.protocol).toEqual({
+      kind: 'acp',
+      streams: true,
+      typedRoute: true,
+      evidence: expect.stringContaining('3.11.1'),
+    });
+    await f.host.stop();
+  });
+  test('a runtime whose channel resolved to protocol gets the ACP runner, one that resolved to typed gets the pane', async () => {
+    const f = await fixture({ channels: { live: 'protocol', normal: 'typed' } });
+    expect(await f.harness.runnerFor?.('live')).toBe('acp');
+    expect(await f.harness.runnerFor?.('normal')).toBeUndefined();
+    await f.host.stop();
+  });
+  test('no answer means the pane: no runtime, an unknown runtime, no Runtimes half, a failed read, no ACP runner', async () => {
+    const f = await fixture({ channels: { live: 'protocol' } });
+    expect(await f.harness.runnerFor?.(undefined)).toBeUndefined();
+    expect(await f.harness.runnerFor?.('other')).toBeUndefined();
+    const alone = await fixture();
+    expect(await alone.harness.runnerFor?.('live')).toBeUndefined();
+    const broken = await fixture({ catalogFails: true });
+    await expect(broken.harness.runnerFor?.('live')).rejects.toThrow('not readable');
+    const noAcp = await fixture({ channels: { live: 'protocol' }, noAcp: true });
+    expect(await noAcp.harness.runnerFor?.('live')).toBeUndefined();
+    for (const x of [f, alone, broken, noAcp]) await x.host.stop();
+  });
+  test('an `acp:` line in harness-kiro.yaml is dropped on read, and turns nothing on', async () => {
+    const f = await fixture({ staleAcpLine: true, channels: { normal: 'typed' } });
+    expect(await f.harness.runnerFor?.('normal')).toBeUndefined();
+    expect((await launched(f, 'start')).run.acp).toBeUndefined();
+    expect(HarnessConfigSchema.parse({ acp: true, permissionMode: 'auto' })).toEqual({
+      permissionMode: 'auto',
+      trustWorkspace: false,
+    });
+    expect(() => HarnessConfigSchema.parse({ nonsense: true })).toThrow();
+    await f.host.stop();
+  });
+  test('a ferret created on ACP keeps its runner after the runtime says typed', async () => {
+    const channels: Record<string, 'typed' | 'protocol'> = { live: 'protocol' };
+    const f = await fixture({ channels, route: 'acp' });
+    expect(await f.harness.runnerFor?.('live')).toBe('acp');
+    channels.live = 'typed';
+    expect(await f.harness.runnerFor?.('live')).toBeUndefined();
+    // Its launch reads the runner its record names, never the runtime again.
+    const started = await launched(f, 'start');
+    expect(started.run.command.at(-1)).toBe('acp');
+    expect(started.run.acp?.resume).toBe('session/load');
+    const resumed = await launched(f, 'resume', 'kiro-session-0002');
+    expect(resumed.run.command.at(-1)).toBe('acp');
+    await f.host.stop();
+  });
+});
+
+test('a default runtime keeps the untrusted pane; trusted defaults follow the resolved channel', async () => {
+  for (const trustWorkspace of [false, true]) {
+    const f = await fixture({ channels: { live: 'protocol', normal: 'typed' }, asked: 'default', trustWorkspace });
+    expect(await f.harness.runnerFor?.('live')).toBe(trustWorkspace ? 'acp' : undefined);
+    expect(await f.harness.runnerFor?.('normal')).toBeUndefined();
+    await f.host.stop();
+  }
+});
+test('an explicitly requested protocol may use ACP with workspace trust off', async () => {
+  const f = await fixture({ channels: { live: 'protocol' }, asked: 'protocol', trustWorkspace: false });
+  expect(await f.harness.runnerFor?.('live')).toBe('acp');
+  await f.host.stop();
+});
+
+test('MCP disabled refuses Kiro on both routes before the runner starts', async () => {
+  for (const route of ['acp', 'tmux'] as const) {
+    const f = await fixture({ route, noMcp: true });
+    await expect(f.harness.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toThrow('enable the MCP plugin');
+    await expect(f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), 'session')).rejects.toThrow(
+      'enable the MCP plugin',
+    );
+    expect(f.runner.starts).toBe(0);
+    await f.host.stop();
+  }
+});
+
+test('a harness without the gate availability port fails closed', async () => {
+  const f = await fixture();
+  const bare = kiroHarness(
+    f.probe.kernel(),
+    () => ({ permissionMode: 'skip', trustWorkspace: false }),
+    () => undefined,
+    () => undefined,
+  );
+  await expect(bare.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toThrow('enable the MCP plugin');
+  expect(f.runner.starts).toBe(0);
+  await f.host.stop();
+});
+
+test('missing MCP refuses Kiro in the resume preflight before a live runner is released', async () => {
+  const f = await fixture({ noMcp: true });
+  const before = f.runner.starts;
+  const live = f.runner.adoptable(f.spec.ferret);
+  const answer = await f.probe.decide({
+    ferret: f.spec.ferret,
+    name: 'Fern',
+    role: 'lead',
+    harness: 'kiro',
+    folder: '/work',
+    login: 'key',
+    by: 'resume',
+  });
+  expect(await f.runner.alive(live, f.spec.ferret)).toBe(true);
+  expect(answer.allow).toBe(false);
+  expect(answer.reason).toContain('leave Simple mode');
+  expect(f.runner.starts).toBe(before);
+  await f.host.stop();
 });

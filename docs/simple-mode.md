@@ -28,7 +28,7 @@ It is on exactly the seventeen plugins above; the CLI test `daemon-simple.test.t
 | `ferretry-harness` | Harness adapter: Ferretry's own harness.                                                                                             |
 | `opencode`         | Harness adapter: runs an OpenCode ferret.                                                                                            |
 | `copilot`          | Harness adapter: runs a Copilot ferret.                                                                                              |
-| `kiro`             | Harness adapter: runs a Kiro ferret.                                                                                                 |
+| `kiro`             | Harness adapter remains visible; new starts and relaunches require leaving Simple mode and enabling MCP for repository approval.     |
 | `antigravity`      | Harness adapter: runs an Antigravity ferret.                                                                                         |
 | `terminals`        | The `tmux` runner every pane-based harness launches on, and the Placement port that puts each ferret in its memory-capped slice.     |
 | `runtimes`         | Which login, model and profile a ferret runs with.                                                                                   |
@@ -50,7 +50,7 @@ away from those screens is a follow-up, not part of this change.
   simply absent in simple mode and the chat set runs without them, which
   `packages/core/kernel/tests/integration/host/simple-mode.test.ts` proves on the real host. (Today those optional edges are:
   `accounts` and `logins` use `browsers`, `board`, `projects`, `feed`; `claude-code` uses `projects` and takes Warden's dialog rules; `codex` takes Warden's;
-  `runtimes` uses `usage`.)
+  `runtimes` uses `usage`; `kiro` uses `mcp` and refuses starts/relaunches while that required approval gate is absent.)
 - **Remote devices keep connecting.** `connections` is in the set, so all four carriers (direct, relay, tunnel, WebRTC) and the
   direct socket route stay on; a paired device reaches a simple-mode daemon the way it did before, and `access` pairs a new one.
 - **Sign-ins keep working** through the secret store, which is core, and `logins` and `chatgpt-signin`.

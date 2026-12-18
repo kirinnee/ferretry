@@ -1,7 +1,7 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { KIRO_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
-import { kiroHarness } from './harness.ts';
+import { kiroHarness, KIRO_NEEDS_REPO_GATE } from './harness.ts';
 
 /** What a start without a Kiro login answers, instead of starting a ferret that prints "Not logged in". */
 const KIRO_NO_LOGIN =
@@ -12,13 +12,25 @@ export default implementDaemon(manifest, {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(KIRO_CONFIG) ?? {});
     return {
       hooks: {
-        'harnesses:kiro': kiroHarness(ctx.kernel, config, () => ctx.uses.acp.current()),
+        'harnesses:kiro': kiroHarness(
+          ctx.kernel,
+          config,
+          () => ctx.uses.acp.current(),
+          () => ctx.uses.runtimes.current(),
+          undefined,
+          () => ctx.uses.mcp.current() !== undefined,
+        ),
         'start.decide': async input => {
           if (input.harness !== 'kiro') return { allow: true };
           const logins = ctx.uses.logins.current();
           if (input.login === undefined || logins === undefined) return { allow: false, reason: KIRO_NO_LOGIN };
           const reason = await logins.launchRefusal(input.login, input.harness);
           if (reason !== undefined) return { allow: false, reason };
+          if (ctx.uses.mcp.current() === undefined)
+            return {
+              allow: false,
+              reason: KIRO_NEEDS_REPO_GATE,
+            };
           if (input.fast === true)
             return { allow: false, reason: 'Kiro does not offer Ferretry fast mode', code: 'unservable_model' };
           return { allow: true };
