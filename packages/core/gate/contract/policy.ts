@@ -360,6 +360,10 @@ export type StepUpSubjectOf<A extends EveryCallerStepUpAct> =
 export const STEP_UP_REQUIRED_CODE = 'grant_step_up_required' as const;
 /** The error code when the unlock is on and this holder has not unlocked. */
 export const UNLOCK_REQUIRED_CODE = 'unlock_required' as const;
+/** A worker machine called a route that is not a worker route (`403 worker_not_admitted`). */
+export const WORKER_NOT_ADMITTED_CODE = 'worker_not_admitted' as const;
+/** Anyone but a worker machine called a worker route (`403 worker_only`). */
+export const WORKER_ONLY_CODE = 'worker_only' as const;
 /** A person route refused to a ferret (`403 owner_only`). */
 export const OWNER_ONLY_CODE = 'owner_only' as const;
 /** Today's `ownerOnlyWords`. */

@@ -547,6 +547,7 @@ export class AccessRuntime {
         kind: 'device',
         holder,
         grants,
+        platform: wired.pairing.isWorker(holder) ? 'worker' : 'browser',
         ...(until === undefined || until <= epochMs(now) ? {} : { unlockedUntil: instantFromEpochMs(until) }),
       };
     },

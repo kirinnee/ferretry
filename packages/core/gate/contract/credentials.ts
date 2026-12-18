@@ -24,9 +24,17 @@ export const HolderKindSchema = z.enum(['device', 'member']);
 export type HolderKind = z.infer<typeof HolderKindSchema>;
 
 /** A device as its provider answers for it right now. */
+/** The two things a paired holder can be (`DevicePlatformSchema` in Access is the same list, spelled where it is stored). */
+export type HolderPlatform = 'browser' | 'worker';
+
 export interface DeviceHolderStanding {
   readonly kind: 'device';
   readonly holder: HolderId;
+  /**
+   * What the record says this holder is: a person's `browser`, or a `worker` machine. Required, so a provider cannot leave
+   * a worker looking like a browser by omission; Gate admits a worker ONLY on a `principal: 'worker'` route.
+   */
+  readonly platform: HolderPlatform;
   /** The device half of the grants; the effective grant is daemon-wide ∧ this (G139). */
   readonly grants: CapabilityGrants;
   /** Absent = locked. */

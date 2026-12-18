@@ -20,6 +20,25 @@ that gated the command line would add friction and no safety — and it would sl
 feature cannot brick a machine. `fy` authenticates with the admin token, and reading that file already
 requires being on the host.
 
+## A worker machine reaches only its own route
+
+A **worker** ([pairing.md](pairing.md#workers-another-machine-that-dials-in)) is a paired record with `platform: "worker"` and every
+grant off. Gate answers what it is from `credentials:device` (`DeviceHolderStanding.platform`, required, so a provider cannot
+leave a worker looking like a browser by omission) and applies one rule, **before the unlock, the grants and any handler**:
+
+- **A route declares `principal: 'worker'` to admit a worker.** A worker session is admitted ONLY there, and refused on EVERY
+  other route — the `unlockExempt` ones (`/v1/unlock`, `/v1/step-up`, `GET /v1/plugins`), the pairing mint (`POST /v1/pair/code`),
+  every passkey route and the public reads alike — `403 worker_not_admitted`. A route that declares nothing is not a worker route,
+  so a route nobody thought about fails closed.
+- **A worker route admits ONLY a worker.** A browser device, the admin token, a ferret, a warden and a connector get
+  `403 worker_only` there, and `minimum: 'none'` does not make it public. The route asks no unlock for a worker: a worker holds no
+  passkey and could never open one, and no other caller reaches it. An added plugin cannot declare `principal` (as it cannot
+  declare `unlockExempt`).
+- **It holds for streams.** A re-ask of an open stream runs the same rule, so a worker link ends the moment its record does.
+- **Declared gap.** A route with `privilegedOnly` or `minimum: 'admin-token'` answers its own `403 forbidden` to a worker first;
+  the outcome is the same refusal, only the code differs. No shipped route declares `principal: 'worker'` yet; the link route
+  arrives with the Remotes plugin.
+
 ## A browser on the host is an ordinary device
 
 A **browser is a paired device wherever it runs**, including on the machine itself, and it is **governed like
