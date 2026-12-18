@@ -43,13 +43,33 @@ const FERRETRY_CHANNEL_SERVER = 'ferretry';
 /** What Claude writes as the person's message when its turn is cut short. */
 const INTERRUPT_PREFIX = '[Request interrupted by user';
 
-/** The words inside Ferretry's own channel wrapper, or the text unchanged when it is no such wrapper. */
-function unwrapChannel(text: string): string {
-  const found = /^\s*<channel((?:\s+[^\s=>]+="[^"]*")*)\s*>\n?([\s\S]*?)\n?<\/channel>\s*$/u.exec(text);
-  if (found === null) return text;
-  const source = [...(found[1] ?? '').matchAll(/([^\s=>]+)="([^"]*)"/gu)].find(one => one[1] === 'source');
-  return source?.[2] === FERRETRY_CHANNEL_SERVER ? (found[2] ?? '') : text;
+/** What a person's message is once Ferretry's channel wrapper is taken off: the words, and the wrapper's `send_id`. */
+interface Unwrapped {
+  readonly text: string;
+  readonly sendId?: string;
 }
+
+/** The words inside Ferretry's own channel wrapper (and its `send_id`), or the text unchanged when it is no such wrapper. */
+function unwrapChannel(text: string): Unwrapped {
+  const found = /^\s*<channel((?:\s+[^\s=>]+="[^"]*")*)\s*>\n?([\s\S]*?)\n?<\/channel>\s*$/u.exec(text);
+  if (found === null) return { text };
+  // Attribute by attribute, so a value that merely contains `send_id="` is not the attribute.
+  const attributes = [...(found[1] ?? '').matchAll(/([^\s=>]+)="([^"]*)"/gu)];
+  const attribute = (name: string): string | undefined => attributes.find(one => one[1] === name)?.[2];
+  if (attribute('source') !== FERRETRY_CHANNEL_SERVER) return { text };
+  const sendId = attribute('send_id');
+  return { text: found[2] ?? '', ...(sendId === undefined || sendId === '' ? {} : { sendId }) };
+}
+
+/**
+ * The key a send is proven by. A CHANNEL send is keyed by the wrapper's `send_id`: Ferretry's send ledger minted that id
+ * before it sent, so it can match the proof to its attempt. A TYPED send (no wrapper, or one with no id) is keyed by the
+ * Claude user-message uuid (`base`), which a later step links to the typed attempt.
+ */
+const proofKey = (sendId: string | undefined, base: string): string => sendId ?? base;
+
+/** The tags Claude writes around a local slash command (`/cost`, `/model`) and its output in the user channel. */
+const LOCAL_COMMAND = /^\s*<(?:command-name|command-message|command-args|local-command-stdout)>/u;
 
 /** The text blocks of a content value (a string, or a list of blocks), joined; `undefined` when there is none. */
 function textOf(content: unknown): string | undefined {
@@ -67,12 +87,13 @@ const blocksOf = (content: unknown): readonly Json[] =>
 
 /** Whether a user line is the person's (or Ferretry's channel's) words, not the harness writing into the user channel. */
 function isPersonsWords(record: Json): boolean {
+  const origin = asObject(record.origin);
+  // Ferretry's own channel is written as a meta record but carries a ferret's or the daemon's words: checked first.
+  if (origin?.kind === 'channel' && origin.server === FERRETRY_CHANNEL_SERVER) return true;
   if (record.isMeta === true || record.isVisibleInTranscriptOnly === true || record.isCompactSummary === true)
     return false;
-  const origin = asObject(record.origin);
   const kind = asString(origin?.kind);
-  if (kind === undefined || kind === '' || kind === 'human') return true;
-  return kind === 'channel' && origin?.server === FERRETRY_CHANNEL_SERVER;
+  return kind === undefined || kind === '' || kind === 'human';
 }
 
 /** Ids for the records of one line: the line's uuid when it gives one record, `<uuid>:<n>` when it gives several. */
@@ -83,10 +104,18 @@ function userRecords(
   record: Json,
   base: string,
   at: Instant | undefined,
-): { readonly records: UnifiedRecord[]; readonly proofs: SendProof[]; readonly text?: string } {
+): {
+  readonly records: UnifiedRecord[];
+  readonly proofs: SendProof[];
+  readonly text?: string;
+  readonly local: boolean;
+} {
   const content = asObject(record.message)?.content;
   const results = blocksOf(content).filter(block => block.type === 'tool_result');
-  const words = isPersonsWords(record) ? textOf(content) : undefined;
+  const said = isPersonsWords(record) ? textOf(content) : undefined;
+  // A local slash command and its output are the harness writing into the user channel: no record, no proof, no turn.
+  const local = said !== undefined && LOCAL_COMMAND.test(said);
+  const words = local ? undefined : said;
   const total = results.length + (words === undefined ? 0 : 1);
   const idOf = idsFor(base, total);
   const records: UnifiedRecord[] = [];
@@ -104,11 +133,11 @@ function userRecords(
   }
   if (words !== undefined) {
     const recordId = idOf(records.length);
-    const text = unwrapChannel(words);
+    const { text, sendId } = unwrapChannel(words);
     records.push({ recordId, kind: 'user', text, ...(at === undefined ? {} : { at }) });
-    proofs.push({ key: base, recordId, via: 'transcript' });
+    proofs.push({ key: proofKey(sendId, base), recordId, via: 'transcript' });
   }
-  return { records, proofs, ...(words === undefined ? {} : { text: words }) };
+  return { records, proofs, local, ...(words === undefined ? {} : { text: words }) };
 }
 
 interface Part {
@@ -173,10 +202,10 @@ export function interpretLine(record: Json, offset: number): Interpreted | undef
   }
 
   if (type === 'user') {
-    const { records, proofs, text } = userRecords(record, base, at);
-    // The summary after a compaction is the harness tidying its context: it neither starts a turn nor is one.
+    const { records, proofs, text, local } = userRecords(record, base, at);
+    // The summary after a compaction, and a local slash command, are the harness tidying: neither starts a turn nor is one.
     const turn: TurnDecision | undefined =
-      record.isCompactSummary === true
+      record.isCompactSummary === true || local
         ? undefined
         : {
             state: text?.startsWith(INTERRUPT_PREFIX) === true ? 'idle' : 'working',
@@ -196,10 +225,10 @@ export function interpretLine(record: Json, offset: number): Interpreted | undef
     const prompt = fromPerson ? textOf(attachment.prompt) : undefined;
     if (prompt === undefined) return undefined;
     const recordId = base;
-    const text = unwrapChannel(prompt);
+    const { text, sendId } = unwrapChannel(prompt);
     return {
       records: [{ recordId, kind: 'user', text, ...(at === undefined ? {} : { at }) }],
-      proofs: [{ key: base, recordId, via: 'transcript' }],
+      proofs: [{ key: proofKey(sendId, base), recordId, via: 'transcript' }],
       ...(at === undefined ? {} : { at }),
     };
   }

@@ -317,6 +317,82 @@ describe('Claude transcript: what a line is', () => {
     ).toBe('no wrapper');
   });
 
+  it('shows and proves a channel send Claude wrote as a meta record, keyed by the wrapper’s send id', () => {
+    const channel = (content: string, extra: Record<string, unknown> = {}): Record<string, unknown> =>
+      line('user', {
+        isMeta: true,
+        origin: { kind: 'channel', server: 'ferretry' },
+        message: { content },
+        ...extra,
+      });
+    const out = one(channel('<channel source="ferretry" send_id="send-7">\nGo on.\n</channel>'));
+    expect<unknown>(out.records.map(record => [record.kind, record.text])).toEqual([['user', 'Go on.']]);
+    expect<unknown>(out.proofs).toEqual([{ key: 'send-7', recordId: 'user-3', via: 'transcript' }]);
+    expect<unknown>(turnOf(out)).toBe('working');
+    // No send id (or an empty one): the Claude user-message uuid is the key, like a typed send.
+    for (const wrapper of [
+      '<channel source="ferretry">\nGo on.\n</channel>',
+      '<channel source="ferretry" send_id="">\nGo on.\n</channel>',
+      'bare words',
+    ])
+      expect<unknown>(one(channel(wrapper)).proofs.map(proof => proof.key)).toEqual(['user-3']);
+    // Another server's channel stays the harness's own writing, meta or not.
+    const other = one(
+      channel('<channel source="other" send_id="x">\nhi\n</channel>', { origin: { kind: 'channel', server: 'other' } }),
+    );
+    expect<unknown>([other.records, other.proofs]).toEqual([[], []]);
+  });
+
+  it('keys a typed send by the Claude user-message uuid, and a drained channel prompt by its send id', () => {
+    const typed = one(line('user', { uuid: 'u-typed', message: { content: 'typed words' } }));
+    expect<unknown>(typed.proofs).toEqual([{ key: 'u-typed', recordId: 'u-typed', via: 'transcript' }]);
+    const queued = (prompt: string, origin: Record<string, unknown>): TranslatorOutput =>
+      one(
+        line('attachment', {
+          uuid: 'att-1',
+          attachment: { type: 'queued_command', commandMode: 'prompt', origin, prompt },
+        }),
+      );
+    expect<unknown>(
+      queued('<channel source="ferretry" send_id="send-9">\nlater\n</channel>', {
+        kind: 'channel',
+        server: 'ferretry',
+      }).proofs,
+    ).toEqual([{ key: 'send-9', recordId: 'att-1', via: 'transcript' }]);
+    expect<unknown>(queued('typed later', { kind: 'human' }).proofs).toEqual([
+      { key: 'att-1', recordId: 'att-1', via: 'transcript' },
+    ]);
+  });
+
+  it('treats a local slash command and its output as the harness’s writing: no record, no proof, no turn change', () => {
+    for (const text of [
+      '<command-name>/cost</command-name>\n<command-message>cost</command-message>\n<command-args></command-args>',
+      '<command-message>model</command-message>',
+      '<command-args>opus</command-args>',
+      '<local-command-stdout>Total cost: $0.00</local-command-stdout>',
+      '  <local-command-stdout></local-command-stdout>',
+    ]) {
+      for (const content of [text, [{ type: 'text', text }]]) {
+        const out = one(line('user', { message: { content } }));
+        expect<unknown>([out.records, out.proofs, out.registers]).toEqual([[], [], []]);
+      }
+    }
+    // A person's words that merely mention a tag are still the person's.
+    expect<unknown>(one(line('user', { message: { content: 'what does <command-name> mean?' } })).records).toHaveLength(
+      1,
+    );
+    // A slash command at an idle prompt leaves the register where the reply put it.
+    const out = read(
+      bytesOf(
+        line('user', { uuid: 'a', message: { content: 'hi' } }),
+        line('assistant', { uuid: 'b', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] } }),
+        line('user', { uuid: 'c', message: { content: '<command-name>/cost</command-name>' } }),
+        line('user', { uuid: 'd', message: { content: '<local-command-stdout>x</local-command-stdout>' } }),
+      ),
+    );
+    expect<unknown>(turnOf(out)).toBe('idle');
+  });
+
   it('gives a tool result with a body of text blocks, an empty one, or no id', () => {
     const out = one(
       line('user', {
