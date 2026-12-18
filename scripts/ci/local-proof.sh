@@ -79,8 +79,12 @@ for group in "${groups[@]}"; do
   ran="$(grep -E '^Ran [0-9]+ tests? across [0-9]+ files?' "${work}/unit-${group}.log" | tail -n 1 || true)"
   [[ -n ${ran} ]] ||
     { echo "❌ unit group ${group} printed no 'Ran N tests across M files' line; no proof recorded" >&2 && exit 1; }
+  ran_files="$(sed -E 's/^Ran [0-9]+ tests? across ([0-9]+) files?.*/\1/' <<<"${ran}")"
+  # Bun exits 0 and reports fewer files when it was handed a path it ignored or could not find: that is not a proof.
+  [[ ${ran_files} -eq ${#files[@]} ]] ||
+    { echo "❌ unit group ${group} was given ${#files[@]} files but bun ran ${ran_files}; no proof recorded" >&2 && exit 1; }
   tests=$((tests + $(sed -E 's/^Ran ([0-9]+) tests? across .*/\1/' <<<"${ran}")))
-  nfiles=$((nfiles + $(sed -E 's/^Ran [0-9]+ tests? across ([0-9]+) files?.*/\1/' <<<"${ran}")))
+  nfiles=$((nfiles + ran_files))
 done
 [[ ${grouped} -eq ${#listed[@]} ]] ||
   { echo "❌ the unit groups ran ${grouped} of ${#listed[@]} listed files; no proof recorded" >&2 && exit 1; }
