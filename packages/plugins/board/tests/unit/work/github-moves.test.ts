@@ -27,7 +27,6 @@ const SPEC = [
   '',
   '## Built check',
   '',
-  '<!-- the command that says it is built -->',
   'merged green',
   '',
   '## Proven check',
@@ -65,7 +64,28 @@ const moved = async (task: Task, applied: { task: Task | null } = { task: null }
   await githubMoved(task, { ...applied, nudges: [] }, context, async () => waiting);
 
 describe('asksMergedGreen', () => {
-  it('should read the phrase from the Built check section only, ignoring comments', () => {
+  const section = (words: string): string => `## Built check\n${words}\n`;
+
+  it.each([
+    ['plain line', 'merged green', true],
+    ['case and final period', 'MeRgEd GrEeN.', true],
+    ['three spaces', '   merged green', true],
+    ['four spaces', '    merged green', false],
+    ['tab', '\tmerged green', false],
+    ['blank edges', '\n\nmerged green\n\n', true],
+    ['round 1 negation', 'not merged green yet', false],
+    ['second sentence', 'merged green. Run the smoke test.', false],
+    ['round 5 indented example', 'merged green\n\n    bun test', false],
+    ['round 6 indented continuation', 'merged green\n    and the staging smoke test passes.', false],
+    ['fenced example beside the phrase', 'merged green\n```sh\nbun test\n```', false],
+    ['empty fence beside the phrase', 'merged green\n```\n```', false],
+    ['comment beside the phrase', 'merged green\n<!-- more -->', false],
+    ['comment before the phrase', '<!-- more -->\nmerged green', false],
+  ])('requires exactly one non-blank source line: %s', (_name, words, expected) => {
+    should(asksMergedGreen(section(words))).equal(expected);
+  });
+
+  it('should read the phrase from the Built check section only', () => {
     // Arrange
     const elsewhere = SPEC.replace('merged green', 'Run the suite.').replace('none', 'merged green');
     const commented = SPEC.replace('merged green', '<!-- merged green -->\nRun the suite.');
@@ -95,7 +115,7 @@ describe('asksMergedGreen', () => {
     should(asksMergedGreen(section('merged green.'))).equal(true);
     should(asksMergedGreen(section('Merged Green.'))).equal(true);
     should(asksMergedGreen(section('merged green..'))).equal(false);
-    should(asksMergedGreen(section('merged green\n\n```sh\nbun test\n```'))).equal(true);
+    should(asksMergedGreen(section('merged green\n\n```sh\nbun test\n```'))).equal(false);
     should(asksMergedGreen(SPEC.replace('## Built check', '## Something else'))).equal(false);
   });
 });
@@ -116,8 +136,8 @@ describe('asksMergedGreen: an example in a code block is not the criterion', () 
     should(asksMergedGreen(only('Do not mark built when merged green. Run the local smoke test first.'))).equal(false);
   });
 
-  it('should ask when the phrase is said in the open and the example is the code beside it', () => {
-    should(asksMergedGreen(only('merged green\n\n    bun test'))).equal(true);
+  it('should leave an indented example beside the phrase to a human (round 5)', () => {
+    should(asksMergedGreen(only('merged green\n\n    bun test'))).equal(false);
   });
 });
 
@@ -242,6 +262,22 @@ describe('the watcher write', () => {
     runningVersion: null,
   });
   const open = (): Task => makeTask({}, [pr({ state: 'open', checks: 'pending', mergedAt: null, mergeSha: null })]);
+
+  it('should skip an archived board without an event or error, then move on the next poll after unarchive (round 6)', async () => {
+    let archived = true;
+    const before = open();
+    const world = workWorld([before], { archived: async () => (archived ? 'Old project' : undefined) });
+
+    const skipped = await world.board.recordPullRequests('F1' as TaskId, update('passing'), before.history.at(-1)!.seq);
+    should(skipped).deepEqual({ task: null, nudges: [] });
+    should(world.store.cards.get('F1' as TaskId)).deepEqual(before);
+    should(world.store.cards.get('F1' as TaskId)?.history.filter(event => event.type === 'staged')).deepEqual([]);
+
+    archived = false;
+    const next = await world.board.recordPullRequests('F1' as TaskId, update('passing'), before.history.at(-1)!.seq);
+    should(next.task?.work?.stage).equal('built');
+    should(world.store.cards.get('F1' as TaskId)?.history.filter(event => event.type === 'staged').length).equal(1);
+  });
 
   it('should move the task in the same write that records the merge, once', async () => {
     // Arrange

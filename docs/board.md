@@ -1602,9 +1602,10 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   `staged` event (from, to, why, lane). They are their own events because `moved` is a lane move and refuses one that changes
   no lane, while two stages share a lane. Both set the task's landing fact like any move.
 - **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
-  (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` section (read by the spec contract: `plainLines`, outside comments and outside ANY code
-  block, fenced or indented four columns or a tab) has **exactly one** non-blank line and it is "merged green" (any case, an optional final
-  full stop). A phrase shown in a code block is an example, never the criterion. And every pull request the task still has (one closed without merging is let go) is
+  (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` section (read by the spec contract: `specSectionLines`) has
+  **exactly one** non-blank source line in total and it is "merged green" (any case, an optional final
+  full stop, at most three leading spaces, no leading tab). Comments, fence delimiters, indented examples and continuations
+  all count; another non-blank line leaves the move to a person. And every pull request the task still has (one closed without merging is let go) is
   merged with its checks passing **on the head** (the checks rollup is of the PR's head commit, carried as `checksRevision`; a rollup of
   another commit, or none, is not green), and the task waits on nothing (the shared dependency rule). Any other words, a second check or
   a negation leave the move to a person. The watcher judges a Work task at `work` on a stable cache too, and keeps polling a

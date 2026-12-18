@@ -137,9 +137,6 @@ const indentOf = (line: string): number =>
     0,
   );
 
-/** The indent (in columns) at which CommonMark reads a line as code. */
-const CODE_INDENT = 4;
-
 const COMMENT_OPEN = '<!--';
 const COMMENT_CLOSE = '-->';
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -148,16 +145,14 @@ const ANY_HEADING = /^ {0,3}#{1,2}(?:[ \t]|$)/;
 const CLOSING_HASHES = /[ \t]+#+$/;
 
 /**
- * One line of a section: whether it sat inside a code fence, whether it IS a fence's own opening or closing line (a
- * delimiter is fenced too) and whether it is INDENTED CODE (CommonMark: four columns or a tab of indent, outside a fence).
- * The list and the words readers skip delimiters and read an indented line as the list detail it also is; `plainLines`
- * keeps neither a fenced nor an indented line, for a criterion that must be said in the open.
+ * One line of a section: the original source, its words outside comments, and whether it is a fence delimiter.
+ * The words and list readers skip delimiters; the source reader counts every line without interpreting its content.
  */
 interface SpecLine {
   readonly text: string;
+  readonly source: string;
   readonly fenced: boolean;
   readonly delimiter: boolean;
-  readonly indented: boolean;
 }
 
 interface Fence {
@@ -207,15 +202,14 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
   let current: string | null = null;
   let fence: Fence | null = null;
   let inComment = false;
-  const put = (text: string, fenced: boolean, delimiter: boolean): void => {
-    const indented = !fenced && text.trim() !== '' && indentOf(text) >= CODE_INDENT;
-    if (current !== null) sections.get(current)?.push({ text, fenced, delimiter, indented });
+  const put = (source: string, text: string, fenced: boolean, delimiter: boolean): void => {
+    if (current !== null) sections.get(current)?.push({ source, text, fenced, delimiter });
   };
   for (const raw of markdown.split(/\r?\n/)) {
     if (fence !== null) {
       const closes = closesFence(raw, fence);
       if (closes) fence = null;
-      put(raw, true, closes);
+      put(raw, raw, true, closes);
       continue;
     }
     const stripped = stripComments(raw, inComment);
@@ -225,7 +219,7 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
     // A backtick fence's info string may not hold a backtick; otherwise it is not a fence.
     if (opener?.[1] !== undefined && !(opener[1].startsWith('`') && (opener[2] ?? '').includes('`'))) {
       fence = { char: opener[1].slice(0, 1), length: opener[1].length };
-      put(line, true, true);
+      put(raw, line, true, true);
       continue;
     }
     const heading = HEADING.exec(line);
@@ -238,7 +232,7 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
       current = null;
       continue;
     }
-    put(line, false, false);
+    put(raw, line, false, false);
   }
   return sections;
 };
@@ -265,16 +259,13 @@ export const specSection = (markdown: string, name: string): string | undefined 
 };
 
 /**
- * The non-blank lines under one `## Section` of a spec (its name read without case), trimmed, outside comments and outside
- * ANY code block: what the spec SAYS there in the open, for a rule that must read a criterion and not just see that one
- * exists. A line inside a fence (its delimiters too) or indented as code (four columns, or a tab) is an example, never a
- * criterion, and is not returned. `undefined` when the spec has no such section.
+ * Every source line under a section, unchanged: comments, fence delimiters, indentation and blank lines all count.
+ * Section boundaries use the same scanner as the words and list readers; missing sections return `undefined`.
  */
-export const plainLines = (markdown: string, name: string): readonly string[] | undefined =>
+export const specSectionLines = (markdown: string, name: string): readonly string[] | undefined =>
   readSectionEntries(markdown)
     .get(name.toLowerCase())
-    ?.filter(line => !line.fenced && !line.indented && line.text.trim() !== '')
-    .map(line => line.text.trim());
+    ?.map(line => line.source);
 
 /**
  * The required sections this spec lacks, in template order; empty means it passes. A heading with nothing under it

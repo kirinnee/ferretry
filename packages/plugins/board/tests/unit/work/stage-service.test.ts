@@ -1163,6 +1163,43 @@ describe('WorkService: a hold is a recorded fact, never a dependency edge', () =
     should(closed.card.work?.discovery?.outcome).deepEqual({ outcome: 'clear' });
   });
 
+  it('should accept a fan-out after the owner overrides the reverse wait (round 6)', async () => {
+    const world = workWorld([discovering(), child('F2', { kind: 'act', stage: 'triage' })]);
+    await world.board.act(
+      'F2' as TaskId,
+      {
+        action: 'depend',
+        task: { id: 'F1' },
+        until: 'done-after',
+        override: { reason: 'Child can run independently' },
+      },
+      OWNER,
+    );
+
+    const result = await world.work.move(F1, fanOut(['F2']), OWNER);
+
+    should(result.card.work?.discovery?.outcome).deepEqual({ outcome: 'fanned-out', children: ['F2'] });
+    should(stored(world, F1).dependsOn).containEql({ task: { id: 'F2' }, until: 'done-after', since: NOW });
+  });
+
+  it('should accept a fan-out after the reverse wait is explicitly freed (round 6)', async () => {
+    const world = workWorld([
+      discovering(),
+      child(
+        'F2',
+        { kind: 'act', stage: 'triage' },
+        {
+          dependsOn: [{ task: { id: 'F1' }, until: 'done-after', freedAt: NOW }],
+        },
+      ),
+    ]);
+
+    const result = await world.work.move(F1, fanOut(['F2']), OWNER);
+
+    should(result.card.work?.discovery?.outcome).deepEqual({ outcome: 'fanned-out', children: ['F2'] });
+    should(stored(world, F1).dependsOn).containEql({ task: { id: 'F2' }, until: 'done-after', since: NOW });
+  });
+
   it('should refuse a fan-out that closes a loop through tasks far from it, and write nothing (G3)', async () => {
     // Arrange: F3 waits on F4, F4 waits on F1; both are top-level, so F1 -> F2 -> F3 -> F4 -> F1 would be four tasks round
     const wait = (on: string) => [{ task: { id: on }, until: 'shipped' as const }];

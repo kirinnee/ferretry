@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { BoardError, BoardService } from '../../../daemon/lib/board/index.ts';
+import { skipArchived } from '../../../daemon/lib/board/archived.ts';
 import { boardTask, MemoryBoardStore, PROJECT, world } from './support.ts';
 
 /**
@@ -11,6 +12,16 @@ const archivedOnly = (name: string) => async (projectId: string) => (projectId =
 const owner = { kind: 'owner' } as const;
 
 describe('an archived project’s board', () => {
+  it('does not hide another kind of refusal in a background write', async () => {
+    const error = new BoardError('invalid', 'bad update');
+    await skipArchived(async () => {
+      throw error;
+    }, null).then(
+      () => should.fail(undefined, undefined, 'another error was hidden'),
+      (caught: unknown) => should(caught).equal(error),
+    );
+  });
+
   it('refuses a change to one of its tasks, leaves the task where it was, and says how to undo it', async () => {
     const store = new MemoryBoardStore([boardTask({ laneId: 'implement' })]);
     const service = new BoardService(world({ store, archived: archivedOnly('old-site') }));

@@ -15,7 +15,7 @@
  *   own row in the same transaction as the mutation, and every answer (the first request's too, and a replay's, sequential or
  *   concurrent) is that stored response, never a fresh read of a task a later write may have moved; a twin that commits
  *   between the probe and the write is answered by probing again.
- * - **An archived project takes no Work write**: both writes ask the board's own `refuseArchived` of the task they hold.
+ * - **An archived project takes no Work write**: the board's one task write refuses it before deciding a change.
  * - **A route's child is stored BY the parent's own write**: the record, the child and the parent's wait on it are one
  *   store transaction after every check has run, so a refusal (or a crash) leaves no child, and a retry of the same
  *   request is answered from the first write's stored answer.
@@ -38,16 +38,16 @@ import {
   kindOfUntil,
   workLaneOfTask,
 } from '../../../contract/index.ts';
-import { refuseArchived } from '../board/archived.ts';
 import type { BoardCaller, BoardStanding } from '../board/authority.ts';
 import { BoardError, BoardUnavailableError } from '../board/errors.ts';
-import { dependencyCycle, taskCategory, BoardIndex } from '../board/graph.ts';
+import { taskCategory, BoardIndex } from '../board/graph.ts';
 import { helperRefusal, NO_HELPERS } from '../board/helper-limits.ts';
 import type { BoardWrite, WriteOptions, WriteStamp } from '../board/ports.ts';
 import { DEPENDENCY_SECTION, type BoardServiceDependencies } from '../board/service.ts';
 import { newTask, requireStanding, withEvent } from '../board/task-actions.ts';
 import { workingIndex, writeStamp } from '../board/working-index.ts';
 import { defaultFreedBy } from './blocks.ts';
+import { blockCycle } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
 import { stagedWork, triageChildOf, triagedWork, type TriageChild, type WorkRefusal } from './stage-rules.ts';
@@ -148,7 +148,6 @@ export class WorkService {
       id,
       async (current, reserved) => {
         const held = this.requireCard(current, id);
-        await refuseArchived(this.ports.archived, held.projectId);
         const decided = triagedWork(held, record, await this.triageFacts(held));
         if (!decided.ok) throw refusal(decided.error);
         const child = triageChildOf(held, decided.value.route);
@@ -224,7 +223,6 @@ export class WorkService {
         id,
         async current => {
           const held = this.requireCard(current, id);
-          await refuseArchived(this.ports.archived, held.projectId);
           const now = this.ports.clock.now();
           // What the task waits on is read on the task this write holds, so a dependency added a moment ago still counts.
           const waiting = await waitingOn(held, this.ports);
@@ -438,7 +436,7 @@ export class WorkService {
     // The whole open board and every task the new edges reach: a cycle through tasks far from this one is found too.
     const index = await workingIndex(this.ports.store, this.requireMachine(), task.id, fresh);
     for (const child of fresh) {
-      const cycle = dependencyCycle(index, task.id, { id: child });
+      const cycle = blockCycle(index, task.id, { id: child });
       if (cycle !== null) throw new BoardError('invalid', `waiting on &${child} would close a loop: ${cycle}`);
     }
     return fresh.flatMap(child => found.get(child) ?? []);

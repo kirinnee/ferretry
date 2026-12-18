@@ -8,26 +8,25 @@
  * dependency rule the stage service applies (`waitingOn`, asked here of the task the write holds): a refusal there (the
  * task is not where this expects it, or it still waits on something) leaves the outcome as it was.
  */
-import { plainLines, type Task, workLaneOfTask } from '../../../contract/index.ts';
+import { specSectionLines, type Task, workLaneOfTask } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
 import { stagedWork } from './stage-rules.ts';
 
 /** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed). */
-const MERGED_GREEN = /^merged green\.?$/i;
+const MERGED_GREEN = /^ {0,3}merged green\.?\s*$/i;
 
 /** The spec section the criterion is read from. */
 const BUILT_CHECK = 'Built check';
 
 /**
- * Whether the spec's built check asks for nothing but a green merge: the section, read by the spec contract outside comments
- * and outside ANY code block (a fence or an indented example is shown, never asked), has exactly one non-blank line and it is
- * the phrase in any case. Any other words (a second check, a negation, punctuation a person may have meant otherwise) leave
- * the move to a person.
+ * Whether the built check has exactly one non-blank source line, the phrase with at most three leading spaces.
+ * Every line counts, including comments, fences and indented examples. Any other content leaves the move to a person.
  */
 export const asksMergedGreen = (markdown: string | undefined): boolean => {
-  const lines = markdown === undefined ? undefined : plainLines(markdown, BUILT_CHECK);
+  const lines =
+    markdown === undefined ? undefined : specSectionLines(markdown, BUILT_CHECK)?.filter(line => line.trim() !== '');
   return lines?.length === 1 && MERGED_GREEN.test(lines[0] ?? '');
 };
 

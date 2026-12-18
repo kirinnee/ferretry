@@ -118,7 +118,7 @@ import {
   workingIndex,
   writeStamp,
 } from './working-index.ts';
-import { type ArchivedBoards, refuseArchived } from './archived.ts';
+import { type ArchivedBoards, refuseArchived, skipArchived } from './archived.ts';
 import { BoardOutbox } from './board-outbox.ts';
 import { BoardReads, type Snapshot } from './board-reads.ts';
 import { holderOnly, subFerretDoing, subFerretMay } from './sub-ferret-rules.ts';
@@ -306,6 +306,7 @@ export class BoardService {
     const result = await this.ports.store.write(
       id,
       async (current, reserved) => {
+        if (current !== undefined) await refuseArchived(this.ports.archived, current.projectId);
         const decision = await decide(current, reserved);
         const next = decision.task;
         landed = undefined;
@@ -846,7 +847,6 @@ export class BoardService {
         id,
         async current => {
           const task = this.requireCard(current, id);
-          await refuseArchived(this.ports.archived, task.projectId);
           if (expect !== undefined && (task.laneId !== expect.laneId || gateEntry(task) !== expect.entry)) {
             throw new BoardError('invalid', `${formatTaskRef(task)} has moved on from the gate the answer was about`);
           }
@@ -1580,14 +1580,13 @@ export class BoardService {
     ifReplayed: T,
     decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
   ): Promise<T> {
-    if (key === undefined) return await this.write(id, decide);
-    let replayed = false;
-    const result = await this.write(
-      id,
-      decide,
-      daemonStamp(key, asked, () => (replayed = true)),
-    );
-    return replayed ? ifReplayed : result;
+    return await skipArchived(async () => {
+      if (key === undefined) return await this.write(id, decide);
+      let replayed = false;
+      const stamp = daemonStamp(key, asked, () => (replayed = true));
+      const result = await this.write(id, decide, stamp);
+      return replayed ? ifReplayed : result;
+    }, ifReplayed);
   }
 
   private warn(what: string, error: unknown): void {
