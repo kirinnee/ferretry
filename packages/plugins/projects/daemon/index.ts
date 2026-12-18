@@ -3,8 +3,6 @@ import path from 'node:path';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
-  homeProfileOf,
-  mergeConsentOf,
   PROJECT_SETTINGS_CONFIG,
   ProjectAccountsChanged,
   ProjectChanged,
@@ -33,6 +31,7 @@ import { archiveRoute, folderRoute, goneRoutes, listRoute, registerRoute, rename
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
 import { settingsCopyFeature } from './features/settings-copy/index.ts';
+import { projectsPort } from './projects-port.ts';
 
 /**
  * Projects' daemon half: the registry of folders Ferretry knows by name (`state/projects/projects.json`), the three
@@ -183,18 +182,7 @@ export const implementProjects = (
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.
           'ferret.started': async started => await noteStartedFolder(started, machine, registry, suggested.suggestions),
         },
-        provides: {
-          projects: {
-            list: () => registry.list(),
-            find: id => registry.find(id),
-            register: request => registry.register(request),
-            remove: id => registry.remove(id),
-            mergeConsent: async id => mergeConsentOf(kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
-            settings: async id => kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
-            homeProfileOf: async id => homeProfileOf(kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
-            setAccounts: (id, accounts) => registry.setAccounts(id, accounts),
-          },
-        },
+        provides: { projects: projectsPort(registry, kernel.config) },
       };
     },
   });
