@@ -19,6 +19,7 @@
  *  - a term with digits ("Train2") is a target only when the person said a digit or a number word, and a single heard word is
  *    judged by its own length: "train" and "speaker" are everyday speech, not a mishearing of "Train2" and "speaker2";
  *  - a term that is nothing but everyday words ("user_id") is never a target, and a term the glossary would change is never one;
+ *  - a heard word that is a term plus or minus an ending ("boards", "renders", "reviewing") is that word, not a mishearing;
  *  - a word that already IS a term is left as it is; a finalized turn is repaired once, then sent and displayed unchanged;
  *  - a term that is not in the conversation can never appear: the words come from the messages, nowhere else.
  * Bounded: at most 8 messages, 2000 characters, 64 terms of 120 characters, 600 heard words, runs of at most 8 words, and a
@@ -106,6 +107,18 @@ const termOf = (text: string): Term => {
 
 /** Edits a near miss may have: none under 6 sounds, then a quarter, never more than 3. */
 const allowedEdits = (length: number): number => (length < 6 ? 0 : Math.min(3, Math.floor(length / 4)));
+
+/** What may follow the stem of an everyday word: "board" / "boards", "render" / "rendering", "review" / "reviewer". */
+const ENDINGS = new Set(['', 's', 'es', 'ed', 'd', 'er', 'ers', 'r', 'ing', 'ings', 'ly', 'y', 'ies']);
+
+/** One heard word that differs from a term only by such an ending is that word inflected, not a mishearing of it. */
+const inflected = (heard: string, term: string): boolean => {
+  // The same letters is not an ending: a name heard in the wrong case is still put right.
+  if (heard === term) return false;
+  let shared = 0;
+  while (shared < heard.length && shared < term.length && heard[shared] === term[shared]) shared += 1;
+  return ENDINGS.has(heard.slice(shared)) && ENDINGS.has(term.slice(shared));
+};
 
 /** What is left of a turn's work budget. */
 interface Work {
@@ -396,6 +409,10 @@ const nearest = (
   for (const term of bucket) {
     work.left -= 1;
     if (term.digits && !counted) continue;
+    // "boards", "renders", "reviewing": the term with an ending is everyday speech, whatever the edit limit says.
+    if (spoken === 1 && inflected(norm, term.norm)) continue;
+    // "the worker is slow" next to Workers: the first word is already the term inflected, the rest is speech.
+    if (spoken > 1 && inflected(run[0]?.norm ?? '', term.norm)) continue;
     // One heard word is judged by its own length; several words by the longer side.
     const limit = allowedEdits(spoken === 1 ? sound.length : Math.max(term.sound.length, sound.length));
     if (Math.abs(term.sound.length - sound.length) > limit) continue;
