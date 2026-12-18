@@ -1,12 +1,17 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude, WardenDialogRulesCodex } from '../contract/dialog-rules.ts';
+import { WARDEN_CONFIG } from '../contract/state.ts';
+import type { WardenFile } from '../contract/wire.ts';
 import manifest from '../manifest.ts';
 import { isLaunchChange } from './lib/launch-change.ts';
 import { wardenSignalTrigger } from './lib/triggers.ts';
 import { wardenFlags } from './lib/protocol.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
-import { createWardenSubsystem } from './subsystem.ts';
+import { kernelSecretSender } from './adapters/index.ts';
+import { CallBudget, WardenDecisions } from './lib/decisions.ts';
+import { maskedRedactor } from './lib/masked-redactor.ts';
+import { createWardenSubsystem, stopwatch } from './subsystem.ts';
 
 /**
  * Warden (§2.3): the sweep that watches ferrets, flags trouble and applies the remedies the owner allowed.
@@ -88,6 +93,14 @@ export default implementDaemon(manifest, {
     return {
       routes: wardenRoutes(subsystem, ferrets, subsystem.dialogs),
       provides: {
+        decisions: new WardenDecisions({
+          config: () => ((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile).decisionApi,
+          authorizer: kernelSecretSender(kernel.secrets),
+          stopwatch,
+          redactor: maskedRedactor(kernel.redaction),
+          budget: new CallBudget(() => kernel.clock.nowMs()),
+          warn: (what, detail) => kernel.log.warn(`warden: ${what}`, detail),
+        }),
         warden: {
           flags: async () => wardenFlags(await subsystem.status()).map(toWireFlag),
           config: async () => (await subsystem.config()).config,

@@ -1735,6 +1735,19 @@ key**, which writes that one reference (`POST /v1/warden/jev-key`, no body, no v
 when the caller is the owner, otherwise held for the owner and shown as "Waiting for your approval". The settings read
 says only `jevKey: named | not_named`.
 
+**The decision API is the same key.** Work's watches ask the Warden's decision port ([config-files.md](config-files.md#the-decision-api))
+a yes/no question when their fixed rules leave a doubt. It spends the same `JEV_API_KEY` on the same host, named by the
+owner in the same way:
+
+```yaml
+decisionApi:
+  key: ${secret:JEV_API_KEY}
+```
+
+Without that line the port answers "no answer" and nothing leaves the machine. Naming it, aiming it at another address,
+asking another model, answering at a lower confidence and allowing more asks an hour are each held for the owner. The
+reading is masked by the Vault before it is sent, and the caller never sees the key.
+
 ## A secret a plugin minted, placed on its request by the Vault
 
 A plugin that FILES a secret itself (MCP's sign-in access tokens, `permissions.mintedSecrets`) has no configuration that

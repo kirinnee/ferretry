@@ -7,6 +7,7 @@ import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
 import {
+  DecisionPort,
   LOOP_CEILING_CONFIG,
   LOOP_PROJECTS_CONFIG,
   LOOPS_CONFIG,
@@ -46,13 +47,14 @@ export default definePlugin({
   // E10: the round runner reads the task (Board), CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
   // commands inside the lead's limits (Placement), and names who MAKES each reviewer runtime (Runtimes), so two reviewers of one maker
   // are refused at the start. Each is optional: a plugin that is off leaves a run waiting, never failing.
-  /** Also Conversation: the wake of a watch (E12, caller `loops`); Placement: the lead's limits slice for a probe. */
+  /** Also Conversation: the wake of a watch (E12, caller `loops`); Placement: the lead's limits slice for a probe; Decisions (E13): the Warden's decision API and cheap model, asked only when a watch's rules leave a doubt. */
   uses: {
     board: BoardPort,
     pulls: PullsPort,
     conversation: ConversationPort,
     placement: PlacementPort,
     runtimes: RuntimesPort,
+    decisions: DecisionPort,
   },
   provides: { loops: LoopsPort },
 

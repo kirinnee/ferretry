@@ -154,7 +154,7 @@ export interface WardenSubsystem {
 }
 
 /** A turn's wall-clock is the kernel's: monotonic time for the guard's latency. */
-const stopwatch = { monotonicMs: (): number => performance.now() };
+export const stopwatch = { monotonicMs: (): number => performance.now() };
 
 /** How often the liveness monitor looks at every working ferret: kteam's own tick (today's). */
 export const WARDEN_LIVENESS_TICK_SECONDS = 30;
