@@ -33,11 +33,22 @@ describe('browserPageCloseAsk', () => {
     });
   });
 
-  test('asks when a ferret opened the page, and not for the person’s own page', () => {
-    expect(browserPageCloseAsk(page('P2', { ownerSessionId: 'kit', ownerName: 'Kit' }), null)?.message).toBe(
+  test('asks when the daemon says a ferret opened the page', () => {
+    const opened = page('P2', { ownerSessionId: 'kit', ownerName: 'Kit', openedBy: { by: 'agent', sessionId: 'kit' } });
+    expect(browserPageCloseAsk(opened, null)?.message).toBe(
       'Kit opened this page. Closing it ends what Kit is doing there.',
     );
-    expect(browserPageCloseAsk(page('P3'), null)).toBeUndefined();
+  });
+
+  test('never asks for a page the person opened, though the daemon stamps its owner session on every page', () => {
+    // The daemon lists a session's pages with `ownerSessionId` set on ALL of them, the person's own included.
+    const own = { ownerSessionId: 'kit', ownerName: 'Kit' };
+    expect(
+      browserPageCloseAsk(page('P3', { ...own, openedBy: { by: 'human', deviceId: 'phone' } }), null),
+    ).toBeUndefined();
+    expect(browserPageCloseAsk(page('P4', { ...own, openedBy: { by: 'local' } }), null)).toBeUndefined();
+    expect(browserPageCloseAsk(page('P5', own), null)).toBeUndefined();
+    expect(browserPageCloseAsk(page('P6'), null)).toBeUndefined();
   });
 });
 
@@ -87,6 +98,27 @@ describe('useBrowserPageClose', () => {
     await requestClose(page('P3'));
     expect(dialog()).toBeNull();
     expect(acted).toEqual([{ action: 'close-page', pageId: 'P3' }]);
+    await view.unmount();
+  });
+
+  test('closes an owner-opened idle page at once, with no dialog, though the daemon stamped its owner session', async () => {
+    const { view, requestClose, acted } = await open(null);
+    await requestClose(
+      page('P3', { ownerSessionId: 'kit', ownerName: 'Kit', openedBy: { by: 'human', deviceId: 'phone' } }),
+    );
+    expect(dialog()).toBeNull();
+    expect(acted).toEqual([{ action: 'close-page', pageId: 'P3' }]);
+    await view.unmount();
+  });
+
+  test('asks once for an agent-opened page nobody is driving, then closes it once', async () => {
+    const { view, requestClose, acted } = await open(null);
+    await requestClose(
+      page('P2', { ownerSessionId: 'kit', ownerName: 'Kit', openedBy: { by: 'agent', sessionId: 'kit' } }),
+    );
+    expect(dialog()?.textContent).toContain('Kit opened this page.');
+    await press('[data-close-ask-close]');
+    expect(acted).toEqual([{ action: 'close-page', pageId: 'P2' }]);
     await view.unmount();
   });
 

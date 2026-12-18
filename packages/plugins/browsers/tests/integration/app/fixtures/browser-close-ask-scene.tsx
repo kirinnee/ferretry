@@ -22,8 +22,16 @@ const page = (id: string, name: string, extra: Partial<BrowserPageSummary> = {})
   title: name,
   ...extra,
 });
-const APP = page('p1', 'app', { ownerSessionId: 'kit', ownerName: 'Kit' });
-const DOCS = page('p2', 'docs');
+const APP = page('p1', 'app', {
+  ownerSessionId: 'kit',
+  ownerName: 'Kit',
+  openedBy: { by: 'agent', sessionId: 'kit' },
+});
+const DOCS = page('p2', 'docs', {
+  ownerSessionId: 'kit',
+  ownerName: 'Kit',
+  openedBy: { by: 'human', deviceId: 'phone' },
+});
 const OLD = page('p3', 'old', { ownerSessionId: 'kit', ownerName: 'Kit' });
 
 const Scene = () => {
