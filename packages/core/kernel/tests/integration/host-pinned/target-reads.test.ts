@@ -191,6 +191,28 @@ describe.each(PINNERS)('a file or folder opened through the pin, %s', (_label, p
     });
   });
 
+  test('a folder of nothing but fifos still stops when the budget runs out, instead of being walked to its end', async () => {
+    const { root } = await tree('list-fifos');
+    await mkdir(path.join(root, 'pipes'));
+    const many = Array.from({ length: 600 }, (_, at) => path.join(root, 'pipes', `fifo-${String(at)}`));
+    expect(Bun.spawnSync(['mkfifo', ...many]).exitCode).toBe(0);
+    await withPin(pinner(), root, async pinned => {
+      const directory = await pinned.open('pipes', { wantDirectory: true });
+      let asked = 0;
+      const listing = await directory.list(50, {
+        expired: () => {
+          asked += 1;
+          return true;
+        },
+      });
+      await directory.close();
+      expect(listing.truncated).toBe(true);
+      expect(listing.entries).toEqual([]);
+      // Asked once, after the first SKIPPED_PER_ASK fifos: the walk stops there instead of reading all 600.
+      expect(asked).toBe(1);
+    });
+  });
+
   test('a link at the leaf is refused, as leaving the tree when it does and as not served when it does not', async () => {
     const { root } = await tree('refusal');
     await withPin(pinner(), root, async pinned => {
