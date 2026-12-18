@@ -581,6 +581,23 @@ never in `tests/unit/`.
   The shared helper owns the arithmetic; a test does not compute its own percentile. This replaces "p99 of ≥ 101
   samples, ≤ 2 over, none over 10×". The [merge train](../ci-cd/merge-train.md) is where it blocks, once the shared
   helper carries the rule; until then a train runs perf report-only, as a pull request does today.
+- **One process per perf file** (`scripts/ci/perf-run-files.sh`). A perf file is measured on a fresh heap: each file runs in
+  its own `bun test` process (swept and stall-watched like every tier process), one after the other inside each of the
+  `FY_CI_PERF_PARALLEL` shares, and the reports are merged into the one `junit.xml` `perf-tier.sh` reads (a process that failed
+  with no failed test named gets one synthetic failed case, so it never passes by omission). Why: in ONE process a major
+  collection of the heap earlier files left lands inside a later file's measured slice (`turn-watch-budget`, file 46 of 60:
+  one 403 ms slice against 50 ms; a fresh heap has none, 3 M inherited objects make 517 ms), and `Bun.gc(true)` in a test is
+  not the answer (it is forbidden below). Cost: about 0.3 s a file (the sweep and stall watch around each `bun` start,
+  measured 0.22-0.34 s), so ~18 s a share of ~60 files, against ~600 s of tests. The blocking re-run of failing files on
+  `main` is unchanged.
+- **The clock is shared, and what it cannot see is declared** (`packages/std/testing/slice-clock.ts`). A gap, a call and a slice are all read from
+  the one slice clock: wall time minus run-queue wait (always), minus cgroup v2 `cpu.stat` `throttled_usec` (this cgroup and
+  its ancestors; never below the CPU the thread really used, because the counter is the cgroup's, summed over its CPUs).
+  Hypervisor steal (`/proc/stat`) is **not** subtracted: it is machine-wide, in 10 ms ticks, and cannot be attributed to one
+  slice, so a sample in which it advanced is counted starved and the gap helper prints
+  `perf-note: <file>:<line>: N of M gaps were starved by the host (...)`. Without schedstat (macOS) or a cgroup quota
+  counter, that part is plain wall time. A runner that starves a process for seconds (CPU quota at 30%, a stolen vCPU) is
+  therefore either corrected (quota) or named (steal), never silently charged to the code.
 - **The correctness half stays in unit at a small size.** A file that proved both "the answer is right" and "it came
   fast" splits: the answer is checked in unit on an input small enough to be instant, the budget moves to perf at the
   size that makes it meaningful. The unit coverage ledger must stay green without the perf tier - perf has no ledger.
