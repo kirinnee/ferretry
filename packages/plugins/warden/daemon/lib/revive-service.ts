@@ -134,11 +134,15 @@ const REVIVE_TMUX_WAIT_MS = 5_000;
 /** Candidates are read from sessions that failed within this many windows: older ones are not read at all. */
 const CANDIDATE_WINDOWS = 2;
 const DAY_MS = 24 * 60 * 60_000;
+/** With revive off, the dead are looked for (a read of each one's events) at most this often: a report is told once anyway. */
+const LEFT_SCAN_MS = 5 * 60_000;
 
 /** Persist after each wave: the sweep applies the actions and writes the document. */
 export type WardenRevivePersist = (revive: ReviveState, actions: readonly WardenAction[]) => Promise<void>;
 
 export class WardenReviveService {
+  private leftScanAt: number | undefined;
+
   constructor(private readonly ports: WardenRevivePorts) {}
 
   async run(input: WardenReviveInput, persist: WardenRevivePersist): Promise<WardenReviveResult> {
@@ -283,6 +287,9 @@ export class WardenReviveService {
     why: LeftWhy,
   ): Promise<WardenReviveResult> {
     if (this.ports.lead === undefined) return none;
+    // Every sweep would otherwise read the events of every recently failed ferret to tell what was already told.
+    if (this.leftScanAt !== undefined && input.nowMs - this.leftScanAt < LEFT_SCAN_MS) return none;
+    this.leftScanAt = input.nowMs;
     const found = await this.candidates(input, input.revive ?? EMPTY_REVIVE_STATE, false);
     await this.tellEnded(found.ended);
     for (const subject of found.subjects) await this.tellDied(subject, { status: 'left', why });

@@ -82,6 +82,8 @@ export interface SendRecord {
   readonly passive?: true | undefined;
   /** Passive inbox ids carried by this independently requested turn; acceptance consumes them atomically. */
   readonly passiveNotices?: readonly string[] | undefined;
+  /** The daemon-authored block typed after the sender's own `message`, kept apart so a notice is never the sender's words. */
+  readonly passiveBlock?: string | undefined;
   /** The caller's idempotency key. A retry with the same one must never become a second message. */
   readonly sendId: string;
   readonly acceptedAt: string;

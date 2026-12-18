@@ -229,6 +229,21 @@ describe('a ferret that died, and its lead', () => {
     should(await w.notices()).have.length(1);
   });
 
+  it('should ask Mailbox whether the lead read its notice, and tell no one again when that cannot be known', async () => {
+    // Arrange
+    const w = world({ autoResume: false, parent: {} });
+    await w.sweep();
+
+    // Act: the notice sits for more than 30 minutes, and Conversation has no way to say whether it was read.
+    await w.clock.advance(31 * 60_000);
+    await w.sweep();
+    await w.sweep();
+
+    // Assert
+    should(await w.typedTo('boss')).have.length(1);
+    should(await w.notices()).eql([]);
+  });
+
   it('should tell the owner quietly, once, when the lead it told has finished', async () => {
     // Arrange
     const w = world({ autoResume: false, parent: {} });

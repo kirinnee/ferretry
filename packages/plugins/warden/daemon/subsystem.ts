@@ -273,6 +273,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       if (!sent.ok || sent.value.fate !== 'delivered')
         throw new Error('lead notice has no confirmed passive inbox receipt');
     },
+    passiveRead: async (lead, sendId) => (await conversation.passiveRead?.(lead as FerretId, sendId)) ?? 'absent',
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     noteOwner: async notice =>
       (

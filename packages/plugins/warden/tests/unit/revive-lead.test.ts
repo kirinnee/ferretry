@@ -74,9 +74,14 @@ function harness(
           },
         }),
   });
-  const run = async (fleet: readonly WardenSessionView[], revive?: ReviveState, settings: WardenConfig = config()) => {
+  const run = async (
+    fleet: readonly WardenSessionView[],
+    revive?: ReviveState,
+    settings: WardenConfig = config(),
+    nowMs = NOW,
+  ) => {
     const persist = async () => {};
-    return await service.run({ fleet, config: settings, revive, nowMs: NOW }, persist);
+    return await service.run({ fleet, config: settings, revive, nowMs }, persist);
   };
   return { run, told, resumed };
 }
@@ -278,6 +283,28 @@ describe('the Warden may not start it: the lead still hears that it died, and wh
     should(h.told[0]?.causeKey).equal(`a@${ago(60)}`);
   });
 
+  it('should not read the events of every failed ferret on every sweep while it may not start anything', async () => {
+    // Arrange
+    let reads = 0;
+    const events = {
+      get a() {
+        reads += 1;
+        return [gone()];
+      },
+    };
+    const h = harness(events);
+
+    // Act
+    for (const minutes of [0, 1, 4])
+      await h.run([view('a')], undefined, config({ enabled: false }), NOW + minutes * 60_000);
+    const quiet = reads;
+    await h.run([view('a')], undefined, config({ enabled: false }), NOW + 6 * 60_000);
+
+    // Assert
+    should(quiet).equal(1);
+    should(reads).equal(2);
+  });
+
   it('should say warden.yaml does not let the Warden resume alone', async () => {
     // Arrange
     const h = harness({ a: [gone()] });
@@ -313,7 +340,7 @@ describe('the Warden may not start it: the lead still hears that it died, and wh
 
     // Act
     await h.run([view('a')]);
-    await h.run([view('a')]);
+    await h.run([view('a')], undefined, config(), NOW + 6 * 60_000);
 
     // Assert
     should(h.told.map(request => request.causeKey)).eql([`a@${ago(60)}`, `a@${ago(60)}`]);

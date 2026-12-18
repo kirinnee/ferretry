@@ -315,7 +315,11 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
       expect(second.ferrets.typed).toEqual([]);
       await second.api().send(F1, { kind: 'owner' }, { message: 'next requested work', sendId: 'next' });
       expect(second.ferrets.documents[0]?.document).toContain(request.message);
-      expect(await second.stored('next')).toMatchObject({ passiveNotices: [request.sendId] });
+      // The row keeps the owner's own words; the Warden's text rides in its own daemon-authored field.
+      const carried = await second.stored('next');
+      expect(carried).toMatchObject({ message: 'next requested work', passiveNotices: [request.sendId] });
+      expect(carried?.passiveBlock).toContain(request.message);
+      expect(carried?.message).not.toContain(request.message);
     } finally {
       await second.host.stop();
       await rm(home, { recursive: true, force: true });

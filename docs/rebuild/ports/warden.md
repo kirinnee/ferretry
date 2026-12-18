@@ -47,6 +47,17 @@ inbox append confirms delivery, so there is no accepted-before-first-key window.
 finishes, the next lead (else the owner) is told once. Resolved receipts expire after a day. A refused delivery is journalled
 (`fleet.warden_lead_unreached`) and falls back quietly.
 
+**A notice nobody reads is not a notice.** A passive notice rides the next turn typed into the lead for any other
+reason. It never starts one, so an idle lead with nothing scheduled may not see it. The drain therefore asks Mailbox
+(`passiveRead`, a read of the send ledger: no pane, no key) whether a turn that landed carried the notice. One still
+unread after 30 minutes, for an incident that is still open, gets the owner's quiet agenda notice (never a buzz), and
+the record says so (`unreadBy`, journal `fleet.warden_lead_unread`). A notice that was read is remembered and not asked
+about again. A turn that carried it but was withdrawn, cancelled or never proven to land did not carry it: the notice stays
+pending and rides the next turn. The carried notices are stored on that turn's row in their own field (`passiveBlock`),
+apart from `message`, so a Warden notice is never recorded as the owner's or a peer's own words. The answer feed starts at
+its tail on a machine's first run, so old rejections are never reported. Listing pending notices in `fy wait` or
+`fy status` is a follow-up; it is not built.
+
 **Respect the owner and protect secrets.** Investigation moves always need approval, even between allowed logins. After
 an owner's No commits, the drain reads it from Asks' durable answer feed, queues the rejection, and supersedes the
 proposal receipt before any handoff. Apply never waits for delivery. The closing approval cannot count as open owner

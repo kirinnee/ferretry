@@ -1,7 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { passiveReceipt, passiveText } from '../../daemon/lib/passive-lead.ts';
+import {
+  carriedFields,
+  liveLeadTarget,
+  passiveBlock,
+  passiveReceipt,
+  passiveSend,
+  passiveState,
+  quietCaller,
+  quietNoun,
+} from '../../daemon/lib/passive-lead.ts';
 import type { SendRecord } from '../../contract/stores.ts';
-import { retractedText, strandablePointer, strandableText } from '../../contract/index.ts';
+import { retractedText, strandablePointer, strandableText, type SendTarget } from '../../contract/index.ts';
 
 const receipt = passiveReceipt('incident', 'notice', '2026-12-18T18:00:00.000Z');
 describe('passive lead inbox', () => {
@@ -12,17 +21,131 @@ describe('passive lead inbox', () => {
     expect(strandableText(receipt)).toBeUndefined();
     expect(retractedText(receipt, [receipt])).toBeUndefined();
   });
-  test('the next independently requested turn carries each pending notice once', () => {
-    const next = passiveText('owner work', [receipt]);
-    expect(next.text).toContain('notice');
+  test('the next independently requested turn carries each pending notice once, apart from its sender’s words', () => {
+    const next = passiveBlock([receipt]);
+    expect(next.block).toContain('notice');
+    expect(next.block.startsWith('\n\n')).toBe(true);
     expect(next.notices).toEqual(['incident']);
+    // The row keeps the daemon-authored block in its own field; `message` stays the sender's words.
+    const fields = carriedFields(next);
+    expect(fields).toEqual({ passiveBlock: next.block, passiveNotices: ['incident'] });
+    expect(fields).not.toHaveProperty('message');
+    expect(carriedFields(undefined)).toEqual({});
+    expect(carriedFields({ block: '', notices: [] })).toEqual({});
     const normal: SendRecord = { ...receipt, passive: undefined, sendId: 'normal', passiveNotices: next.notices };
-    expect(passiveText('next work', [receipt, normal])).toEqual({ text: 'next work', notices: [] });
-    expect(passiveText('retry work', [receipt, { ...normal, fate: 'withdrawn' }]).notices).toEqual(['incident']);
-    expect(passiveText('retry work', [receipt, { ...normal, fate: 'cancelled' }]).notices).toEqual(['incident']);
+    expect(passiveBlock([receipt, normal])).toEqual({ block: '', notices: [] });
   });
-  test('a failed normal acceptance leaves the report available; a legacy nonpassive row is never an inbox receipt', () => {
-    expect(passiveText('work', [{ ...receipt, passive: undefined }])).toEqual({ text: 'work', notices: [] });
-    expect(passiveText('retry', [receipt]).notices).toEqual(['incident']);
+  test('a turn that was withdrawn, cancelled or never proven to land leaves the notices pending', () => {
+    const normal: SendRecord = { ...receipt, passive: undefined, sendId: 'normal', passiveNotices: ['incident'] };
+    for (const fate of ['withdrawn', 'cancelled', 'unaccounted'] as const)
+      expect(passiveBlock([receipt, { ...normal, fate }]).notices).toEqual(['incident']);
+    expect(passiveBlock([receipt, { ...normal, fate: 'accepted' }]).notices).toEqual([]);
+  });
+  test('a legacy nonpassive row is never an inbox receipt', () => {
+    expect(passiveBlock([{ ...receipt, passive: undefined }])).toEqual({ block: '', notices: [] });
+  });
+  test('a notice is unread until a landed turn carried it', () => {
+    const normal: SendRecord = { ...receipt, passive: undefined, sendId: 'normal', passiveNotices: ['incident'] };
+    expect(passiveState([], 'incident')).toBe('absent');
+    expect(passiveState([{ ...receipt, passive: undefined }], 'incident')).toBe('absent');
+    expect(passiveState([receipt], 'incident')).toBe('unread');
+    expect(passiveState([receipt, { ...normal, fate: 'unaccounted' }], 'incident')).toBe('unread');
+    expect(passiveState([receipt, { ...normal, fate: 'withdrawn' }], 'incident')).toBe('unread');
+    expect(passiveState([receipt, normal], 'incident')).toBe('read');
+  });
+  test('quiet callers never revive, and say what they are', () => {
+    expect(quietCaller({})).toBe(false);
+    for (const flag of ['liveLead', 'agenda', 'loops', 'monitor'] as const)
+      expect(quietCaller({ [flag]: true })).toBe(true);
+    expect(quietNoun({ liveLead: true })).toBe('a lead notice');
+    expect(quietNoun({ monitor: true })).toBe('a wake');
+    expect(quietNoun({ loops: true })).toBe('a loops message');
+    expect(quietNoun({ agenda: true })).toBe('an Agenda message');
+  });
+});
+
+const target = (fields: Partial<SendTarget>): SendTarget =>
+  ({ status: 'running', mode: 'auto', ...fields }) as SendTarget;
+describe('the live-lead gate', () => {
+  test('any other send keeps the target it read; a lead is read again and must be live and autonomous', async () => {
+    const first = target({});
+    const read = async () => target({ status: 'failed' });
+    expect(await liveLeadTarget({}, first, read)).toBe(first);
+    expect(await liveLeadTarget({ liveLead: true }, first, async () => target({}))).toMatchObject({
+      status: 'running',
+    });
+    for (const changed of [
+      { status: 'failed' },
+      { status: 'login_ended' },
+      { status: 'starting' },
+      { mode: 'interactive' },
+    ])
+      await expect(
+        liveLeadTarget({ liveLead: true }, first, async () => target(changed as Partial<SendTarget>)),
+      ).rejects.toThrow('live autonomous ferret');
+  });
+});
+
+describe('the passive append', () => {
+  const free = { alive: true, dead: false, typing: false, startupParked: false, draft: '  ' };
+  const ledgerOf = (kept: (record: SendRecord) => SendRecord) => ({
+    accept: async (_ferret: unknown, record: SendRecord) => ({ created: true, record: kept(record) }),
+  });
+  test('a pane nobody holds takes one append and answers delivered', async () => {
+    const appended: SendRecord[] = [];
+    const sent = await passiveSend(
+      ledgerOf(record => {
+        appended.push(record);
+        return record;
+      }) as never,
+      { observe: async () => free },
+      'f1' as never,
+      'incident',
+      'notice',
+      '2026-12-18T18:00:00.000Z',
+    );
+    expect(sent).toEqual({ ferret: 'f1' as never, disposition: 'delivered', sendId: 'incident', fate: 'delivered' });
+    expect(appended).toHaveLength(1);
+    expect(appended[0]).toMatchObject({ passive: true, message: 'notice' });
+  });
+  test('a held, unreadable or typed-into pane is refused before anything is written', async () => {
+    const held: unknown[] = [
+      undefined,
+      { ...free, alive: false },
+      { ...free, dead: true },
+      { ...free, typing: true },
+      { ...free, blockingPrompt: 'dialog' },
+      { ...free, startupParked: true },
+      { ...free, draft: 'half a sentence' },
+    ];
+    for (const pane of held) {
+      let wrote = false;
+      await expect(
+        passiveSend(
+          ledgerOf(record => {
+            wrote = true;
+            return record;
+          }) as never,
+          { observe: async () => pane as never },
+          'f1' as never,
+          'incident',
+          'notice',
+          '2026-12-18T18:00:00.000Z',
+        ),
+      ).rejects.toThrow('held or cannot be proved safe');
+      expect(wrote).toBe(false);
+    }
+  });
+  test('an earlier nonpassive row under the same id is refused, never confirmed', async () => {
+    await expect(
+      passiveSend(
+        ledgerOf(record => ({ ...record, passive: undefined })) as never,
+        { observe: async () => free },
+        'f1' as never,
+        'incident',
+        'notice',
+        '2026-12-18T18:00:00.000Z',
+      ),
+    ).rejects.toThrow('nonpassive send is uncertain');
   });
 });

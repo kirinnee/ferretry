@@ -378,6 +378,12 @@ export function leadMessage(report: LeadReport): string {
   ].join('\n');
 }
 
+/** The closing line of an owner notice for a report nobody could receive, and the one for a lead that never read it. */
+export const NO_LEAD_TAIL =
+  'Nothing to answer: no live autonomous lead could receive this notice, so the Warden is telling you.';
+export const UNREAD_TAIL =
+  'Nothing to answer: the lead did not read its notice in 30 minutes, so the Warden is telling you.';
+
 /** The same report as a quiet notice for the owner, when nobody leads the ferret: one line, and the rest as the reason. */
 export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
   return fitOwnerNotice({
@@ -386,7 +392,7 @@ export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
       report.why,
       'You can:',
       ...report.options.map((option, index) => optionLine(option, index + 1)),
-      'Nothing to answer: no live autonomous lead could receive this notice, so the Warden is telling you.',
+      NO_LEAD_TAIL,
     ].join('\n'),
   });
 }

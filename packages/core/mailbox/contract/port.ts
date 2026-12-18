@@ -103,6 +103,11 @@ export interface MailboxApi extends MailboxQueueApi {
    * that fails answers nothing. The Warden's `inbox_stuck` sweep asks it before it judges a queue.
    */
   deliveryLook?(ferret: FerretId): Promise<void>;
+  /**
+   * Additive: whether a ferret has read a passive inbox notice (see {@link MailboxCaller}): `read` once a turn that landed
+   * carried it, `unread` while none did, `absent` when there is no such notice. A pure read of the send ledger: no pane, no key.
+   */
+  passiveRead?(ferret: FerretId, sendId: string): Promise<'read' | 'unread' | 'absent'>;
 }
 
 /** What the Mailbox serves: its queue and the send path. */

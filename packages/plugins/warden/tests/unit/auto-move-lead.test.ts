@@ -132,7 +132,10 @@ function rig(options: Options = {}) {
       ? {}
       : {
           lead: async (request: LeadRequest): Promise<LeadOutcome> => {
-            told.push(request);
+            // The teller tells one report once: the same cause key and words are one report, however often it is offered.
+            const same = (earlier: LeadRequest) =>
+              earlier.causeKey === request.causeKey && JSON.stringify(earlier.cause) === JSON.stringify(request.cause);
+            if (!told.some(same)) told.push(request);
             return 'lead';
           },
         }),
@@ -246,8 +249,8 @@ describe('a move that was only proposed: the lead hears why', () => {
     // Assert
     should(r.told).have.length(1);
     should(why(r.told[0])).eql({
-      code: 'refused',
-      reason: 'it could not be proposed to the owner: the board is full',
+      code: 'proposal_refused',
+      reason: 'the board is full',
     });
   });
 
