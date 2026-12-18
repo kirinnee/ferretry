@@ -396,6 +396,26 @@ describe('a notification tap opens its page on the machine that sent it', () => 
       });
   }, 180_000);
 
+  test('a Request’s tap lands on Beta’s home AT the ask, not its chat — with the app closed or open on another machine', async () => {
+    const REQUEST = { ...ASK, url: '/?ask=A3', tag: 'pa-pa_1' } as const;
+    const HOME_AT_ASK = '/d/beta?ask=A3';
+    await inProfile(async browserProfile => {
+      await push(browserProfile, 'beta', REQUEST);
+      await retire(browserProfile);
+      const { opened } = await (await tap(browserProfile, 'beta'))();
+      expect(opened).toEqual([`${origin()}${HOME_AT_ASK}`]);
+    });
+    await inProfile(async browserProfile => {
+      const app = await appAt(browserProfile, ALPHA_CHAT);
+      await retire(browserProfile);
+      await push(browserProfile, 'beta', REQUEST);
+      await tap(browserProfile, 'beta');
+      const landed = await settledOn(app, HOME_AT_ASK);
+      expect(landed.route).toEqual({ path: HOME_AT_ASK, daemon: 'beta' });
+      expect(landed.heard).toEqual([{ daemon: 'beta', url: HOME_AT_ASK, tag: REQUEST.tag }]);
+    });
+  }, 180_000);
+
   test('a window still starting when the tap lands is routed once the app is up, without a second window', async () => {
     await inProfile(async browserProfile => {
       // The store is still loading — the router is not mounted — for as long as the test holds it.
