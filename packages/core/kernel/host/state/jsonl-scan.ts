@@ -64,9 +64,12 @@ export interface JsonlSink {
   tornTail(): void;
 }
 
+/** ONE decoder for every line: a decoder per line is a native object per line, which a long journal piles up faster than the collector reclaims. */
+const LINE_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 function decodeLine(bytes: Uint8Array): string | undefined {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return LINE_DECODER.decode(bytes);
   } catch {
     return undefined;
   }
