@@ -30,7 +30,7 @@ describe('CFG-LEAK (ii) the netted text of a component file is linear', () => {
     ['many short lines', size => 'ab\n'.repeat(size / 3), 30_000],
     ['many lines each holding a long value', size => `key: ${LONG40}\n`.repeat(Math.ceil(size / 47)), 15_000],
     ['many short lines that all differ', size => distinct(size, index => `l${index}\n`), 30_000],
-    ['many lines of a key and its value that all differ', size => distinct(size, i => `key${i}: v${i}\n`), 30_000],
+    ['many lines of a key and its value that all differ', size => distinct(size, i => `key${i}: v${i}\n`), 15_000],
     [
       'many lines of a flag and its value that all differ',
       size => distinct(size, i => `use --opt${i} v${i}\n`),

@@ -18,11 +18,11 @@ const MIN_REPEATED_IN_PROBE = PROBE_QUESTIONS / 2;
  *
  * Pure.
  */
-export function answeredOnce<V>(judge: (text: string, before?: string) => V): (text: string, before?: string) => V {
+export function answeredOnce<V>(judge: (text: string, before?: string) => V): Answers<V> {
   let answers: Map<string | undefined, Map<string, V>> | undefined = new Map();
   let asked = 0;
   let repeated = 0;
-  return (text, before) => {
+  const ask = (text: string, before?: string): V => {
     if (answers === undefined) return judge(text, before);
     const known = answers.get(before) ?? new Map<string, V>();
     answers.set(before, known);
@@ -34,4 +34,12 @@ export function answeredOnce<V>(judge: (text: string, before?: string) => V): (t
     if (asked === PROBE_QUESTIONS && repeated < MIN_REPEATED_IN_PROBE) answers = undefined;
     return answer;
   };
+  return Object.defineProperty(ask, 'remembering', { get: () => answers !== undefined }) as Answers<V>;
 }
+
+/**
+ * What {@link answeredOnce} gives back: the judgment, and whether it still remembers answers. Once it does not (the
+ * probe found a text that does not repeat), a caller that asks it for every word of a long text can call the plain
+ * judge from there on and pay for no wrapper at all.
+ */
+export type Answers<V> = ((text: string, before?: string) => V) & { readonly remembering: boolean };

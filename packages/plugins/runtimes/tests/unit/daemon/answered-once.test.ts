@@ -57,6 +57,7 @@ describe('answeredOnce', () => {
     // Assert
     should(before).equal(PROBE_QUESTIONS / 2);
     should(asked).equal(before);
+    should(judge.remembering).be.true();
   });
 
   it('should stop remembering when fewer than half of the first questions are repeats, and judge as asked', () => {
@@ -78,6 +79,7 @@ describe('answeredOnce', () => {
     should(answers).eql(texts.map(text => text.length));
     should(again).eql([2, 2]);
     should(asked).equal(before + 2);
+    should(judge.remembering).be.false();
   });
 
   it('should decide on the last question of the probe and not before it', () => {
@@ -98,5 +100,6 @@ describe('answeredOnce', () => {
     // Assert
     should(afterProbe).equal(PROBE_QUESTIONS - 1);
     should(asked).equal(afterProbe + 2);
+    should(judge.remembering).be.false();
   });
 });
