@@ -54,7 +54,6 @@ export interface FakeDeck {
   readonly copied: string[];
   /** Stream URLs the deck resolved, so a test can prove daemon binding. */
   readonly urls: string[];
-  confirm: boolean;
   /** Every hyperlink the deck asked about, and the answer it is given. */
   readonly linkQuestions: { visible: string; href: string }[];
   confirmLinks: boolean;
@@ -135,7 +134,6 @@ export const fakeDeck = (
     urls: [],
     linkQuestions: [],
     confirmLinks: true,
-    confirm: true,
     dependencies: undefined as unknown as TerminalDeckDependencies,
   };
   deck.dependencies = {
@@ -164,7 +162,6 @@ export const fakeDeck = (
     // around it. A test that wants the load to FAIL patches this.
     loadXterm: async () => fakeXterm(),
     watchTheme: () => () => {},
-    confirmClose: () => deck.confirm,
     confirmLink: (visible, href) => {
       deck.linkQuestions.push({ visible, href });
       return deck.confirmLinks;

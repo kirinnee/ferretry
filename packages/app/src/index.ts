@@ -335,6 +335,8 @@ export {
 
 // ─── shared browser facilities used by app halves ─────────────────────────────────────────────────────────────
 export { Badge, Button, cn, FullscreenToggle, useDocumentVisible, useFullscreen } from './ui/index.ts';
+export { readAskBeforeClosing, useAskBeforeClosing, writeAskBeforeClosing } from './ui/ask-before-closing.ts';
+export { type CloseAskRequest, CloseSurfaceAsk, useCloseSurfaceAsk } from './ui/close-surface-ask.tsx';
 export { describeSurfaceOwnership, type SurfaceOwnership, type SurfaceOwnershipLabel } from './references/ownership.ts';
 export { FY_REQUEST_ID_HEADER } from './client/request-id.ts';
 // The device's link class (clean / A / B), read from Connections' port and held 30 s; Voice reads it to size its stream (V-2).

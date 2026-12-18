@@ -466,3 +466,35 @@
   background: var(--warn-bg);
   color: var(--warn);
 }
+
+/* ENDED: the shell is gone (it exited or was closed). Quiet and hollow: a finished thing, not a fault. */
+.kt-webterm__lamp[data-state='ended'] {
+  border-color: var(--muted);
+  background: transparent;
+}
+
+.kt-webterm__ended {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  border-bottom: var(--border-width) solid var(--code-border);
+  padding: 4px 10px 5px;
+  background: var(--code-bg);
+  color: var(--muted);
+  font-size: var(--chrome-font-size);
+  line-height: 1.4;
+}
+
+.kt-webterm__ended > span {
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+@media (max-width: 767px) {
+  .kt-webterm__ended .kt-btn {
+    min-height: 44px;
+  }
+}

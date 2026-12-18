@@ -32,7 +32,7 @@
  * rather than leaving an empty box.
  */
 
-import type { TerminalListView, TerminalView } from '../../contract/index.ts';
+import { TERMINAL_ENDED_CLOSE_CODE, type TerminalListView, type TerminalView } from '../../contract/index.ts';
 import './web-terminals.css';
 import { Check, Clipboard, Pencil, Plus, RefreshCw, SquareTerminal, Trash2, X } from 'lucide-react';
 import {
@@ -47,6 +47,7 @@ import {
   describeSurfaceOwnership,
   RECONNECTING_GRACE_MS,
   type SurfaceOwnership,
+  useCloseSurfaceAsk,
   useDocumentVisible,
   useFullscreen,
   usePanelIntent,
@@ -68,6 +69,7 @@ import {
   terminalReopenDelayMs,
   terminalResizeFrame,
 } from '../lib/terminal-co-control.ts';
+import { terminalCloseAsk } from '../lib/terminal-close-ask.ts';
 import { terminalFontFamily } from '../lib/terminal-font.ts';
 import {
   describeHyperlinkMismatch,
@@ -115,11 +117,15 @@ export interface TerminalDeckDependencies {
     id: string,
     handlers: TerminalStreamHandlers,
   ): Promise<TerminalStream>;
+  /**
+   * SEAM, NOT WIRED YET: told after the owner closed a terminal that a ferret or a job was using, so the ferret can be
+   * told "closed by you" (a mailbox notice). The notice is a daemon piece of its own; until it lands this is absent and
+   * the deck simply does not call it.
+   */
+  closedByYou?(daemon: DaemonConnection, scope: DaemonSessionScope, terminal: TerminalView): void | Promise<void>;
   loadXterm(): Promise<XtermModules>;
   /** Subscribes to the document theme attributes and returns its cleanup. */
   watchTheme(repaint: () => void): () => void;
-  /** Confirmation before a shell is killed. Injected so a test never blocks. */
-  confirmClose(title: string): boolean;
   /** Confirmation before a hyperlink whose text does not name its target is opened. Injected so a test never blocks. */
   confirmLink(visible: string, href: string): boolean;
   writeClipboard(text: string): Promise<void>;
@@ -133,7 +139,7 @@ export interface TerminalDeckDependencies {
 /** The parts of a deck's dependencies that are this browser's, not the daemon's: emulator, theme, dialogs, clipboard. */
 export type TerminalDeckHost = Pick<
   TerminalDeckDependencies,
-  'loadXterm' | 'watchTheme' | 'confirmClose' | 'confirmLink' | 'writeClipboard'
+  'loadXterm' | 'watchTheme' | 'confirmLink' | 'writeClipboard'
 >;
 
 export const browserTerminalDeckHost = (): TerminalDeckHost => ({
@@ -150,7 +156,6 @@ export const browserTerminalDeckHost = (): TerminalDeckHost => ({
     });
     return () => observer.disconnect();
   },
-  confirmClose: title => globalThis.confirm(`Close “${title}”? This ends its shell process.`),
   confirmLink: (visible, href) => globalThis.confirm(describeHyperlinkMismatch(visible, href)),
   writeClipboard: async text => await navigator.clipboard.writeText(text),
 });
@@ -581,6 +586,13 @@ function TerminalCanvas({
           // sealed `stream-close` record and a `4440` follows it as expected teardown; handing that
           // `4440` here would read as "retry" against a stream the daemon deliberately ended, and
           // the reader would watch a shell reopen and die at the backoff cap forever.
+          if (code === TERMINAL_ENDED_CLOSE_CODE) {
+            // THE SHELL IS GONE, not refused: there is nothing to reconnect to and nothing wrong. The pane keeps its
+            // scrollback and the deck says "ended" with a one-tap clear.
+            endQuiet();
+            onLinkRef.current('ended');
+            return;
+          }
           if (!shouldReopenTerminalStream(code)) {
             // The daemon has judged this client. Retrying asks it the same
             // question, so the reader is told instead of watching a loop.
@@ -675,6 +687,12 @@ export function SessionTerminalDeck({
   const [busy, setBusy] = useState(false);
   const fullscreen = useFullscreen<HTMLElement>();
   const [error, setError] = useState<string | null>(null);
+  // Terminals whose shell ended while this deck was attached: the listing no longer has them, so the deck keeps the last
+  // view it had of each until the person clears it (one tap). Their scrollback stays readable until then.
+  const [endedTerminals, setEndedTerminals] = useState<Readonly<Record<string, TerminalView>>>({});
+  const endedRef = useRef(endedTerminals);
+  endedRef.current = endedTerminals;
+  const closeAsk = useCloseSurfaceAsk();
 
   // `explicit` is the person pressing Retry: that read is not quiet, so a refused step-up can be answered.
   const refresh = useCallback(
@@ -689,7 +707,7 @@ export function SessionTerminalDeck({
         }
         setList(next);
         setActiveId(current =>
-          current !== null && next.terminals.some(terminal => terminal.id === current)
+          current !== null && (next.terminals.some(terminal => terminal.id === current) || current in endedRef.current)
             ? current
             : (next.terminals[0]?.id ?? null),
         );
@@ -707,7 +725,8 @@ export function SessionTerminalDeck({
     return () => clearInterval(timer);
   }, [refresh]);
 
-  const listed = list?.terminals ?? [];
+  const live = list?.terminals ?? [];
+  const listed = [...live, ...Object.values(endedTerminals).filter(gone => !live.some(item => item.id === gone.id))];
   // A solo body shows its one shell or nothing; it never falls back to whichever shell is first.
   const terminals = solo ? listed.filter(terminal => terminal.id === focusTerminalId) : listed;
 
@@ -722,7 +741,7 @@ export function SessionTerminalDeck({
   }, [focusTerminalId, terminals]);
 
   const active = terminals.find(terminal => terminal.id === (solo ? focusTerminalId : activeId)) ?? null;
-  const atSessionCap = list === null ? false : listed.length >= list.limits.perSession;
+  const atSessionCap = list === null ? false : live.length >= list.limits.perSession;
   const atGlobalCap = list === null ? false : list.limits.runningGlobal >= list.limits.global;
   const activeLink = active === null ? 'idle' : (link[active.id] ?? 'idle');
   const ownership = ownershipOf(active);
@@ -777,14 +796,40 @@ export function SessionTerminalDeck({
     }
   };
 
+  const isEnded = (id: string): boolean => (link[id] ?? 'idle') === 'ended' || id in endedTerminals;
+
+  /**
+   * THE ONE CLOSE ASK of this deck: the toolbar's close, and the workspace tab's × (workspace instance tabs call this
+   * same function), both go through it. It asks ONCE and only when a ferret or a job is using the shell; an idle prompt
+   * or an ended shell closes at once.
+   */
+  const requestClose = async (terminal: TerminalView): Promise<boolean> => {
+    const request = terminalCloseAsk(terminal, isEnded(terminal.id));
+    return request === undefined ? true : await closeAsk.ask(request);
+  };
+
+  /** An ended shell is already gone on the daemon: clearing it only forgets it here (no second DELETE). */
+  const clearEnded = (id: string): void => {
+    const fallbackId = listed.find(item => item.id !== id)?.id ?? null;
+    setEndedTerminals(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
+    setLink(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
+    setList(current => current && { ...current, terminals: current.terminals.filter(item => item.id !== id) });
+    setActiveId(current => (current === id ? fallbackId : current));
+    setRenaming(false);
+  };
+
   const closeTerminal = async (): Promise<void> => {
     if (active === null || busy) return;
-    if (!dependencies.confirmClose(active.title)) return;
+    if (isEnded(active.id)) return clearEnded(active.id);
+    if (!(await requestClose(active))) return;
+    const wasInUse = active.inUse !== undefined;
     const index = terminals.findIndex(item => item.id === active.id);
     const fallbackId = terminals[index + 1]?.id ?? terminals[index - 1]?.id ?? null;
     setBusy(true);
     try {
       await dependencies.close(connection, scope, active.id);
+      // Best effort: the shell is already closed, so a notice that fails changes nothing the person did.
+      if (wasInUse) void Promise.resolve(dependencies.closedByYou?.(connection, scope, active)).catch(() => undefined);
       setList(
         current =>
           current && {
@@ -1038,6 +1083,15 @@ export function SessionTerminalDeck({
             {standing.sharing}
           </p>
 
+          {activeLink !== 'ended' ? null : (
+            <div className="kt-webterm__ended" data-terminal-ended="" role="status">
+              <span>This terminal has ended. What it printed stays here until you clear it.</span>
+              <Button onClick={() => clearEnded(active.id)} size="sm" type="button" variant="ghost">
+                Clear
+              </Button>
+            </div>
+          )}
+
           <div className="kt-webterm__stage">
             {terminals.map(terminal => (
               <div
@@ -1054,11 +1108,12 @@ export function SessionTerminalDeck({
                   dependencies={dependencies}
                   interceptInput={interceptInput}
                   onInputPort={onInputPort}
-                  onLink={state =>
+                  onLink={state => {
+                    if (state === 'ended') setEndedTerminals(current => ({ ...current, [terminal.id]: terminal }));
                     setLink(current =>
                       current[terminal.id] === state ? current : { ...current, [terminal.id]: state },
-                    )
-                  }
+                    );
+                  }}
                   onSelection={value =>
                     setSelection(current =>
                       current[terminal.id] === value ? current : { ...current, [terminal.id]: value },
@@ -1073,6 +1128,7 @@ export function SessionTerminalDeck({
           </div>
         </>
       )}
+      {closeAsk.element}
     </section>
   );
 }
