@@ -188,7 +188,7 @@ describe('the board task search', () => {
     should(await ids(rig, 'broken')).deepEqual([]);
   });
 
-  it('should refuse a search, and warn once from the job, when the vault cannot name its saved secrets, over the real worker', async () => {
+  it('should report building, and warn once from the job, when the vault cannot name its saved secrets, over the real worker', async () => {
     const rig = await open();
     await put(rig, boardTask({ id: 'F1', title: 'Sable ledger' }));
     const warned: string[] = [];
@@ -197,9 +197,12 @@ describe('the board task search', () => {
       mask: { ...vault, version: async () => Promise.reject(new Error('vault.json is damaged')) } as never,
       warn: message => warned.push(message),
     });
-    await should(broken.find({ q: 'sable', state: 'all', limit: 20, deadline: deadlineIn(5_000) })).be.rejectedWith(
-      BoardUnavailableError,
-    );
+    should(await broken.find({ q: 'sable', state: 'all', limit: 20, deadline: deadlineIn(5_000) })).deepEqual({
+      rows: [],
+      more: false,
+      partial: true,
+      building: true,
+    });
     broken.kick();
     await broken.settled();
     should(warned).have.length(1);

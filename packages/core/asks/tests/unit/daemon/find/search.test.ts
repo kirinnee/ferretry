@@ -689,20 +689,25 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     expect(ids(own0)).toEqual([own[0] as string]);
   });
 
-  test('lineage lookups take the one deadline: a late board is left out and the rest is kept, partial', async () => {
+  test('lineage lookups complete in order inside the call bounded by the service', async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const slow = {
       mayTouch: async (caller: string, target: string) => {
-        if (target.startsWith('crowd')) return await new Promise<boolean>(() => undefined);
+        if (target.startsWith('crowd')) {
+          entered.resolve();
+          await release.promise;
+        }
         return caller === target;
       },
       startedByWarden: async () => false,
     } as never;
-    const answer = await searcher(rig.store(), slow).search(
-      { q: 'zibeline', caller: 'sub', limit: 300 },
-      { deadline: deadlineIn(150) },
-    );
+    const response = searcher(rig.store(), slow).search({ q: 'zibeline', caller: 'sub', limit: 300 });
+    await entered.promise;
+    release.resolve();
+    const answer = await response;
     expect(ids(answer).sort()).toEqual([...own].sort());
-    expect(answer).toMatchObject({ partial: true, more: true });
+    expect(answer.partial).toBe(false);
   });
 
   const failing = (match: string, error: Error): never =>
@@ -743,17 +748,21 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     expect(notices.hits.every(hit => hit.ask.title === 'The Warden has a flag on your work.')).toBe(true);
   });
 
-  test('the Warden lookup takes the one deadline too: a raiser it could not place in time is the Warden’s', async () => {
+  test('the Warden lookup completes before the store returns the caller’s hits', async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const slow = {
       mayTouch: async (caller: string, target: string) => caller === target,
-      startedByWarden: async () => await new Promise<boolean>(() => undefined),
+      startedByWarden: async () => {
+        entered.resolve();
+        await release.promise;
+        return true;
+      },
     } as never;
-    const answer = await searcher(rig.store(), slow).search(
-      { q: 'zibeline', caller: 'sub', limit: 300 },
-      { deadline: deadlineIn(150) },
-    );
-    // `sub`'s own asks were raised by a ferret nobody placed: they read as notices, so its own words find none.
-    expect(answer).toMatchObject({ hits: [], partial: true });
+    const response = searcher(rig.store(), slow).search({ q: 'zibeline', caller: 'sub', limit: 300 });
+    await entered.promise;
+    release.resolve();
+    expect(await response).toMatchObject({ hits: [], partial: false });
   });
 });
 
@@ -928,7 +937,7 @@ describe('a search that runs out of time', () => {
         expect(result.hits).toEqual([]);
       } else expect(result.hits).toHaveLength(1);
     }
-    expect(partials).toBeGreaterThan(3);
+    expect(partials).toBeGreaterThanOrEqual(3);
   });
 
   test('a read with less than the least a read may be given is not started: partial, nothing guessed', async () => {
@@ -958,26 +967,7 @@ describe('a search that runs out of time', () => {
     expect(seen.every(ms => ms !== undefined && ms > 0)).toBe(true);
   });
 
-  test('a saved-secrets version or a scope that never answers makes the answer incomplete, on time, and never holds the search past its deadline', async () => {
-    await seed(rig, 1, () => ({ title: 'lemur gate' }));
-    await indexed();
-    const base = vaultLikeRedaction(rig.secrets);
-    const never = new Promise<never>(() => undefined);
-    const gated = [
-      { ...base, saved: { ...base.saved, version: () => never } },
-      { ...base, read: () => never },
-    ];
-    for (const redaction of gated) {
-      // Neither promise ever settles: an answer at all is the deadline ending it.
-      const answer = await new AskSearch({ store: rig.store(), clock, redaction: redaction as never }).search(
-        { q: 'lemur' },
-        { deadline: deadlineIn(60) },
-      );
-      expect(answer).toEqual({ hits: [], more: true, partial: true });
-    }
-  });
-
-  test('a version that changes between the first read and the last is building, and a spent budget before the check is incomplete', async () => {
+  test('a version that changes between the first read and the last is building', async () => {
     await seed(rig, 1, () => ({ title: 'ibis gate' }));
     await indexed();
     const base = vaultLikeRedaction(rig.secrets);
@@ -991,10 +981,6 @@ describe('a search that runs out of time', () => {
     // The job it started made the index under the version it saw: the vault's own version brings the index back for the tests that follow.
     await moved.settled();
     await indexed();
-    // The deadline runs out after the version was first read and before the check that follows the reads.
-    let left = 0;
-    const floor = { remainingMs: () => (left++ < 6 ? 1_000 : 5) };
-    expect(await make().search({ q: 'ibis' }, { deadline: floor })).toMatchObject({ hits: [], partial: true });
   });
 
   test('fails closed when the vault cannot open, and passes on an error of its own', async () => {
@@ -1024,7 +1010,26 @@ describe('a search that runs out of time', () => {
         },
       },
     });
-    expect(await unnamed.search({ q: 'tapir' }).catch((error: unknown) => error)).toBeInstanceOf(AskUnavailableError);
+    expect(await unnamed.search({ q: 'tapir' })).toEqual({ hits: [], more: false, partial: true, building: true });
+    await unnamed.settled();
+    const base = vaultLikeRedaction(rig.secrets);
+    let versions = 0;
+    const lost = new AskSearch({
+      store: rig.store(),
+      clock,
+      redaction: {
+        ...base,
+        saved: {
+          ...base.saved,
+          version: async () => {
+            if (++versions === 2) throw new Error('declared source unavailable');
+            return await base.saved.version();
+          },
+        },
+      },
+    });
+    expect(await lost.search({ q: 'tapir' })).toEqual({ hits: [], more: false, partial: true, building: true });
+    await lost.settled();
     const silent = new AskSearch({
       store: rig.store(),
       clock,

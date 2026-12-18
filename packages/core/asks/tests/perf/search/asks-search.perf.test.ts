@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { AskSearchQuerySchema } from '../../../contract/v2/index.ts';
-import { AskSearch, searchPlans } from '../../../daemon/find/search.ts';
+import { type AsksApiV2, AskSearchQuerySchema } from '../../../contract/v2/index.ts';
+import { searchPlans } from '../../../daemon/find/search.ts';
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
-import { vaultLikeRedaction } from '../../support/daemon/vault-like-scope.ts';
 
 /**
  * THE AGENDA SEARCH BENCH (Work wiring E22): 2,000 agendas, each with a body and two tabs, in the REAL `asks.sqlite` on its REAL
@@ -18,7 +17,7 @@ const WARMUP = 30;
 const WORDS = Array.from({ length: 400 }, (_, n) => `word${n}`);
 
 let rig: AsksRig;
-let search: AskSearch;
+let search: NonNullable<AsksApiV2['search']>;
 
 beforeAll(async () => {
   rig = await asksRig({ secrets: ['sk-live-0123456789abcdef'] });
@@ -39,21 +38,17 @@ beforeAll(async () => {
       { requestId: `perf-${n}` },
     );
   }
-  search = new AskSearch({
-    store: rig.store(),
-    clock: {
-      now: () => '2030-01-01T00:00:00.000Z',
-      nowMs: () => Date.now(),
-      after: (ms, fn) => {
-        const timer = setTimeout(fn, ms);
-        return () => clearTimeout(timer);
-      },
-    },
-    redaction: vaultLikeRedaction(rig.secrets),
-  });
-  // The index is made before a search is timed: the job masks and writes in the background, a search never waits for it.
-  search.kick();
-  await search.settled();
+  // Seed and measure through the SAME service and its one index job, with one fixture vault.
+  if (api.search === undefined) throw new Error('the seeding service has no search');
+  search = api.search;
+  await rig.service().settled();
+  const ready = await search({ q: 'numb', limit: 1 });
+  expect(ready).not.toHaveProperty('building');
+  expect(ready.partial).toBe(false);
+  expect(
+    (await rig.store().rows<{ n: number }>({ sql: 'SELECT count(*) AS n FROM asks_fts_dirty LIMIT 1', params: [] }))[0]
+      ?.n,
+  ).toBe(0);
 }, 600_000);
 afterAll(async () => await rig.dispose());
 
@@ -73,7 +68,7 @@ describe('the agenda search at 2,000 agendas', () => {
     for (let n = 0; n < WARMUP + CALLS; n += 1) {
       const started = performance.now();
       // The whole window of candidates (300), read, authorized, masked and judged: not only the index statement.
-      await search.search({ ...(queries[n % queries.length] as object), limit: 300 } as never);
+      await search({ ...(queries[n % queries.length] as object), limit: 300 } as never);
       if (n >= WARMUP) samples.push(performance.now() - started);
     }
     const p99 = p99Of(samples);

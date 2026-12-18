@@ -41,7 +41,12 @@ const searching = (
     excerpts: async ids => {
       calls.push(`excerpts ${ids.join(',')}`);
       return new Map(
-        ids.filter(id => id !== 'F9').map(id => [id, { id, fbody: `around ${id}`, fnotes: 'around notes' }]),
+        ids
+          .filter(id => id !== 'F9')
+          .map(id => [
+            id,
+            { id, ftitle: `title ${id}`, fsummary: 'around summary', fbody: `around ${id}`, fnotes: 'around notes' },
+          ]),
       );
     },
   };
@@ -65,6 +70,8 @@ describe('Board as an indexed work source', () => {
         [
           'F1',
           [
+            ['title', 'title F1'],
+            ['summary', 'around summary'],
             ['body', 'around F1'],
             ['note', 'around notes'],
           ],
@@ -112,10 +119,18 @@ describe('Board as an indexed work source', () => {
     });
   });
 
-  it('should still answer the tasks when the lane names are not read in time: they stand under their lane id', async () => {
-    const { source } = searching([row()], undefined, () => new Promise(() => undefined));
-    const answer = await source.search?.({ ...ask, deadline: deadlineIn(5) });
-    expect(answer?.works.map(ranked => ranked.work.identity.standing)).toEqual(['doing']);
+  it('should await lane names inside the store call bounded by the service', async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const { source } = searching([row()], undefined, async () => {
+      entered.resolve();
+      await release.promise;
+      return new Map();
+    });
+    const response = source.search?.(ask);
+    await entered.promise;
+    release.resolve();
+    expect((await response)?.works.map(ranked => ranked.work.identity.standing)).toEqual(['doing']);
   });
 });
 

@@ -1,4 +1,4 @@
-import { type Deadline, instantFromEpochMs, raceDeadline } from '@ferretry/std';
+import { type Deadline, instantFromEpochMs } from '@ferretry/std';
 import type {
   RawWork,
   WorkSource,
@@ -153,6 +153,8 @@ export class BoardWorkSource implements WorkSource {
               [...read].map(([id, row]) => [
                 id,
                 [
+                  ['title', row.ftitle],
+                  ['summary', row.fsummary],
                   ['body', row.fbody],
                   ['note', row.fnotes],
                 ],
@@ -174,13 +176,8 @@ export class BoardWorkSource implements WorkSource {
               ...(request.project === undefined ? {} : { project: request.project }),
               ...(request.topic === undefined ? {} : { topic: request.topic }),
             });
-            // The lane names say where a task stands; a board that cannot answer them in time still has its tasks found,
-            // standing under the lane's id (as a task on a board with no lanes does).
-            const laneSets = await raceDeadline(
-              indexed.laneSets([...new Set(hits.rows.map(row => row.project))]),
-              request.deadline,
-              new Map() as LaneSets,
-            );
+            // The service bounds this whole store call, including the lane names that say where each task stands.
+            const laneSets = await indexed.laneSets([...new Set(hits.rows.map(row => row.project))]);
             return {
               works: hits.rows.map(row => ({
                 work: candidateWork(row, laneSets.get(row.project as never)),

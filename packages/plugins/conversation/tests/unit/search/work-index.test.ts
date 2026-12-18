@@ -173,3 +173,34 @@ describe('documents a store’s index matched for this very search (ranked direc
     expect(new WorkIndex().search(query('relay', { all: true }), NOW_MS, [hit(old, 5)]).total).toBe(1);
   });
 });
+
+// Indexed evidence is authoritative even when the JavaScript tokenizer disagrees with SQLite.
+describe('indexed field evidence', () => {
+  test('summary evidence keeps the SQLite final-sigma match and word', () => {
+    const document = doc(
+      taskWork({ id: 'F1', title: 'Quarterly plan', fields: { summary: 'The word μέσος is in this summary' } }),
+    );
+    const answer = new WorkIndex().search(query('μέσοσ'), NOW_MS, [
+      { document, score: 10, named: false, excerpted: ['summary'] },
+    ]);
+    expect(answer.hits[0]?.match).toEqual({ field: 'summary', line: 'The word μέσος is in this summary' });
+  });
+
+  test('indexed summary evidence wins before a title that only the JavaScript matcher finds', () => {
+    const document = doc(
+      taskWork({ id: 'F1', title: 'Quartz plan', fields: { summary: 'SQLite matched this summary' } }),
+    );
+    const answer = new WorkIndex().search(query('quartz'), NOW_MS, [
+      { document, score: 10, named: false, excerpted: ['summary'] },
+    ]);
+    expect(answer.hits[0]?.match.field).toBe('summary');
+  });
+
+  test('absent indexed evidence falls back to the legacy matcher', () => {
+    const document = doc(taskWork({ id: 'F1', title: 'Quarterly plan', fields: { summary: 'Quartz summary' } }));
+    const answer = new WorkIndex().search(query('quartz'), NOW_MS, [
+      { document, score: 10, named: false, excerpted: [] },
+    ]);
+    expect(answer.hits[0]?.match).toEqual({ field: 'summary', line: 'Quartz summary' });
+  });
+});

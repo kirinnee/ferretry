@@ -546,10 +546,14 @@ const matchOf = (
   tokens: readonly string[],
   excerpted: readonly WorkField[],
 ): WorkHit['match'] => {
+  // Indexed evidence is authoritative across ALL fields before the legacy matcher is considered.
   for (const field of MATCH_ORDER) {
     const found = document.fields.find(candidate => candidate.field === field);
     if (found !== undefined && excerpted.includes(field))
       return { field, line: snippetOf(found.text.replace(/\s+/gu, ' ')) };
+  }
+  for (const field of MATCH_ORDER) {
+    const found = document.fields.find(candidate => candidate.field === field);
     const line = found === undefined ? undefined : matchLine(found.text, tokens);
     if (line !== undefined) return { field, line };
   }

@@ -1071,4 +1071,19 @@ describe('round 8: the index holds masked text, so a long text is judged whole b
       rig.secrets.splice(rig.secrets.indexOf('μέσοσ'), 1);
     }
   });
+  test('Board title and summary matches carry SQLite final-sigma evidence through the displayed answer', async () => {
+    const db = boardDb();
+    put(db, boardTask({ id: 'F991', title: 'Quarterly plan', summary: 'The word μέσος is in this summary' }));
+    put(db, boardTask({ id: 'F992', title: 'The word μέσος is in this title', summary: 'Quarterly summary' }));
+    const answer = await serviceOf(db).search(query('μέσοσ'));
+    expect(answer).not.toHaveProperty('partial');
+    expect(answer.hits.find(hit => hit.id === 'F991')?.match).toEqual({
+      field: 'summary',
+      line: 'The word μέσος is in this summary',
+    });
+    expect(answer.hits.find(hit => hit.id === 'F992')?.match).toEqual({
+      field: 'title',
+      line: 'The word μέσος is in this title',
+    });
+  });
 });

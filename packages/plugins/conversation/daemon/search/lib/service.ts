@@ -184,39 +184,78 @@ export class WorkSearchService {
       ? [[], []]
       : await Promise.all([ask(false), query.all === false ? ask(true) : Promise.resolve([])]);
     let keys: readonly string[] = [];
+    let listedLate = false;
     if (listed.length > 0) {
-      await this.current();
-      await this.adoptNamed(query.q);
-      const held = new Set(listed.flatMap(source => [...(this.seen.get(source.id)?.keys() ?? [])]));
-      keys = this.index.matchingKeys(query).filter(key => held.has(key));
+      const read = await raceDeadline(
+        (async () => {
+          await this.current();
+          await this.adoptNamed(query.q);
+          const held = new Set(listed.flatMap(source => [...(this.seen.get(source.id)?.keys() ?? [])]));
+          return this.index.matchingKeys(query).filter(key => held.has(key));
+        })(),
+        deadline,
+        undefined,
+      );
+      listedLate = read === undefined;
+      keys = read ?? [];
     }
     // The read opens for every query, matched or not, so a redaction that fails refuses them all the same way.
-    const { found, hidden } = await this.ports.redaction.batch(async scrub => {
-      const now = new WorkIndex();
-      for (const document of (await this.rescrubbed(keys, scrub)).values()) now.put(document);
-      // What a store's index matched for THIS search is ranked where it stands (its relevance, then open and recent): it is never
-      // matched again and never put into an index.
-      const asking = (list: readonly WorkSourceAnswer[]) =>
-        list.flatMap((answer, at) => (asked[at] === undefined ? [] : [{ source: asked[at], answer }]));
-      let direct = await entriesOf(asking(answers), scrub);
-      const before = await entriesOf(asking(older), scrub);
-      let found = now.search(query, nowMs, hitsOf(direct));
-      // The few hits of the page show the line their words are on: the store's index cuts an excerpt around them from text the vault
-      // already masked, so no cut can land inside a secret. An excerpt never decides what is a hit, so one that is late costs only a line.
-      const onPage = new Set(found.hits.map(hit => `${hit.kind}:${hit.id}`));
-      const excerpts = await this.excerptsOf(direct, onPage, query, caller, deadline);
-      if (excerpts.size > 0) {
-        direct = await excerpted(direct, onPage, excerpts, scrub);
-        found = now.search(query, nowMs, hitsOf(direct));
-      }
-      return {
-        found,
-        // The older matches are counted as they stand now (masked, and under the query's own filters), never by the window.
-        hidden: new WorkIndex().search({ ...query, all: true, offset: 0, limit: 1 }, nowMs, hitsOf(before)).total,
-      };
-    });
-    const partial = [...answers, ...older].some(answer => answer.partial) || topic.kind === 'late';
+    let masked: { readonly found: ReturnType<WorkIndex['search']>; readonly hidden: number } | undefined;
+    const displayed = await raceDeadline(
+      this.ports.redaction.batch(async scrub => {
+        const now = new WorkIndex();
+        for (const document of (await this.rescrubbed(keys, scrub)).values()) now.put(document);
+        // What a store's index matched for THIS search is ranked where it stands (its relevance, then open and recent): it is never
+        // matched again and never put into an index.
+        const asking = (list: readonly WorkSourceAnswer[]) =>
+          list.flatMap((answer, at) => (asked[at] === undefined ? [] : [{ source: asked[at], answer }]));
+        let direct = await entriesOf(asking(answers), scrub);
+        const before = await entriesOf(asking(older), scrub);
+        let found = now.search(query, nowMs, hitsOf(direct));
+        const hidden = new WorkIndex().search(
+          { ...query, all: true, offset: 0, limit: 1 },
+          nowMs,
+          hitsOf(before),
+        ).total;
+        // Excerpts are optional. Once the live scope has masked every candidate, this safe result can be returned even if
+        // an excerpt is late; a scope that never opens or never finishes masking has no such fallback.
+        masked = { found, hidden };
+        // The few hits of the page show the line their words are on: the store's index cuts an excerpt around them from text the vault
+        // already masked, so no cut can land inside a secret. An excerpt never decides what is a hit, so one that is late costs only a line.
+        const onPage = new Set(found.hits.map(hit => `${hit.kind}:${hit.id}`));
+        const excerpts = await this.excerptsOf(direct, onPage, query, caller, deadline);
+        if (excerpts.size > 0) {
+          direct = await excerpted(direct, onPage, excerpts, scrub);
+          found = now.search(query, nowMs, hitsOf(direct));
+        }
+        return {
+          found,
+          // The older matches are counted as they stand now (masked, and under the query's own filters), never by the window.
+          hidden,
+        };
+      }),
+      deadline,
+      undefined,
+    );
+    const partial =
+      [...answers, ...older].some(answer => answer.partial) ||
+      topic.kind === 'late' ||
+      listedLate ||
+      displayed === undefined;
     const building = [...answers, ...older].some(answer => answer.building === true);
+    // No text may leave without the live display mask, including values typed during this search. A scope that did not
+    // open (or finish shaping) in time refuses the whole display; late work can settle but can never change this answer.
+    const safe = displayed ?? masked;
+    if (safe === undefined)
+      return {
+        hits: [],
+        total: 0,
+        indexed: this.index.size,
+        ...(query.all === undefined ? {} : { olderHidden: 0 }),
+        partial: true,
+        ...(building ? { building } : {}),
+      };
+    const { found, hidden } = safe;
     // `total` counts what the cursor can reach (every candidate of every store, at most MAX_WORK_SEARCH_REACH), so `more` and `next`
     // are the same fact: another page exists, and it can be asked for. A window that was full (or a reach that was cut) says
     // `truncated` instead, and only when something survived the masking, so a redacted word reads like an absent one.
@@ -261,12 +300,16 @@ export class WorkSearchService {
         try {
           return [
             source,
-            (await source.excerpts?.({
-              ids,
-              q: query.q,
-              ...(caller.ferret === undefined ? {} : { caller: caller.ferret }),
+            (await raceDeadline(
+              source.excerpts?.({
+                ids,
+                q: query.q,
+                ...(caller.ferret === undefined ? {} : { caller: caller.ferret }),
+                deadline,
+              }) ?? Promise.resolve(undefined),
               deadline,
-            })) ?? new Map<string, RawWork['fields']>(),
+              undefined,
+            )) ?? new Map<string, RawWork['fields']>(),
           ] as const;
         } catch (error) {
           this.ports.warn(`work search could not read the excerpts of ${source.id}: ${message(error)}`);
@@ -344,7 +387,9 @@ export class WorkSearchService {
     readonly request: WorkSourceSearch;
   }): Promise<WorkSourceAnswer> {
     try {
-      return await (source.search?.(request) ?? Promise.resolve(NO_ANSWER));
+      // The service owns the deadline for the ENTIRE store call: scope, versions, worker query, hydration and masking.
+      // A late store contributes no candidates, even when it later finishes; the other stores keep their safe hits.
+      return await raceDeadline(source.search?.(request) ?? Promise.resolve(NO_ANSWER), request.deadline, NO_ANSWER);
     } catch (error) {
       this.ports.warn(`work search could not search ${source.id}: ${message(error)}`);
       return NO_ANSWER;

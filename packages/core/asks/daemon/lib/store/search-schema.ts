@@ -11,7 +11,7 @@
  *   if the ask did not change since it read it. `stale = 1` says the row was masked under an OLDER set of values (or never indexed): a
  *   search says `building` until none is left. A mark with `stale = 0` is an ordinary write: the row keeps its last masked text for
  *   the moment until the job replaces it.
- * - `asks_fts_state` holds `saved-version`: the vault's DURABLE version of its saved secrets that the index was last made under (a counter the vault persists; never a digest of a value).
+ * - `asks_fts_state` holds `saved-version`: the DURABLE identity of the saved values (the vault's secrets and the Accounts logins) that the index was last made under (a digest of the sealed entries of both; never of a value).
  * - `asks_fts` is a standalone FTS5 table whose rowid IS the ask's id, so a write finds its row by rowid. It holds each ask for
  *   TWO AUDIENCES, both written by the job and so both found by the index alone:
  *   - the OWNER's text (`ident`, `title`, `body`, `tabs`): the ask WHOLE, masked (its title, why, recommendation, how-to-resolve,

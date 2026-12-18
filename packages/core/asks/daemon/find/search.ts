@@ -2,10 +2,8 @@ import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
 import {
   type Deadline,
   deadlineIn,
-  deadlineShare,
   excerptSql,
   ftsMatch,
-  raceDeadline,
   readBudgetMs,
   savedVersionOf,
   searchTerms,
@@ -37,13 +35,6 @@ const READ_AT_FIRST = 50;
  * 200 x (6 x 128 + 40) = 163,200 bytes against the worker's 262,144-byte page cap, so a listing never comes back too large.
  */
 const LIST_PAGE = 200;
-/**
- * The share of what is left of the search's budget that each of the two lookups (the boards a caller may touch, the raisers the
- * Warden started) may spend. They end on lineage reads nobody can bound, so a lookup that hangs costs its share and no more: the
- * window and the text reads keep the rest, and the answer is partial.
- */
-const LOOKUP_SHARE = 0.25;
-
 /** The columns of `asks_fts`, in order, for `bm25`'s weights: ident, title, body, tabs, notice, then the unindexed ones. */
 const OWNER_WEIGHTS = '20, 10, 3, 2, 0, 0, 0, 0, 0, 0, 0';
 const NOTICE_WEIGHTS = '20, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0';
@@ -260,9 +251,9 @@ const isTooLarge = (error: unknown): boolean =>
  * - **Small windows.** The window answers ids and ranks (about 25,000 bytes for 301 rows against a 262,144-byte page cap);
  *   rows are read only for the window's rows (at most the query's limit and one more), in chunks halved while one comes back too large.
  *   An `excerpts` read adds the stretch of body and tabs around the words, cut by the index, for the few asks of an answer's page.
- * - **One deadline.** The boards, the Warden lookups and every read take what is left of it. A lookup that is late keeps what
- *   completed: boards not judged in time are not read (the safe side) and a raiser not placed in time counts as the Warden's;
- *   the answer is `partial`, never an error. Anything else the store says is the store's own `unavailable`.
+ * - **One deadline owner.** The service bounds this whole store call, including lineage, version reads and masking. Only
+ *   SQLite worker calls use the remaining budget and its worker floor. A late worker makes the answer `partial`; anything
+ *   else the store says is the store's own `unavailable`.
  */
 export class AskSearch {
   readonly #job: AskIndexJob;
@@ -296,8 +287,8 @@ export class AskSearch {
     if (ftsMatch(terms) === undefined) return NONE;
     const deadline = options.deadline ?? deadlineIn(this.deps.budgetMs ?? ASK_SEARCH_BUDGET_MS);
     // The index is trusted only when it was made under the saved secrets the vault holds NOW and no ask is waiting to be masked again.
-    const [state, version] = await Promise.all([this.#state(deadline), this.#version(deadline)]);
-    if (state === undefined || version === undefined) return { hits: [], more: true, partial: true };
+    const [state, version] = await Promise.all([this.#state(deadline), this.#version()]);
+    if (state === undefined) return { hits: [], more: true, partial: true };
     if (state.fp === null || state.stale === 1 || state.fp !== version) return this.#building();
     // An ask written a moment ago is masked by the job, started now, and keeps its last masked text meanwhile.
     if (state.dirty === 1) {
@@ -331,8 +322,7 @@ export class AskSearch {
     late ||= read.late;
     // The saved secrets are named AFTER the reads: what the index matched was masked under the secrets it was made under, and is shown only
     // if those are still the saved secrets now. A secret saved while this search ran makes it `building`, never a hit.
-    const kept = await this.#shown(cut, read.rows, namedIds, state.fp, deadline);
-    if (kept === 'late') return { hits: [], more: true, partial: true };
+    const kept = await this.#shown(cut, read.rows, namedIds, state.fp);
     if (kept === undefined) return this.#building();
     // `more` says the window held asks beyond the page, or that a read ran out of time before they were all read.
     return {
@@ -368,35 +358,33 @@ export class AskSearch {
   }
 
   /**
-   * The durable version of the vault's saved secrets, in the search's time: `undefined` when it cannot be read before the deadline. A vault that
-   * cannot name it fails the search closed.
+   * The durable version of the vault's saved secrets. The service bounds the whole store call; a vault that cannot name it
+   * fails the search closed.
    */
-  async #version(deadline: Deadline): Promise<string | undefined> {
-    if (readBudgetMs(deadline) <= 0) return undefined;
+  async #version(): Promise<string | undefined> {
     try {
-      return await raceDeadline<string | undefined>(savedVersionOf(this.#saved), deadline, undefined);
+      return await savedVersionOf(this.#saved);
     } catch {
-      throw new AskUnavailableError({ kind: 'failed', message: 'the vault could not name its saved secrets' });
+      // The job reports the unavailable durable source and retries; no previously indexed row is trusted meanwhile.
+      return undefined;
     }
   }
 
   /**
    * The candidates in the order of `matches`, masked for display with the LIVE scope (a typed value too: its title and its excerpts), or
    * `undefined` when the saved secrets are no longer the version the index was made under (`version`): then nothing the index matched may be
-   * shown. `'late'` when the version or the scope could not be had before the deadline: the answer is then incomplete.
+   * shown. The service's deadline bounds the version read and live mask with the rest of this store call.
    */
   async #shown(
     matches: readonly Match[],
     rows: ReadonlyMap<number, Candidate>,
     namedIds: ReadonlySet<number>,
     version: string,
-    deadline: Deadline,
-  ): Promise<AskSearchHit[] | undefined | 'late'> {
+  ): Promise<AskSearchHit[] | undefined> {
     const now = this.deps.clock.now();
-    const current = await this.#version(deadline);
-    if (current === undefined) return 'late';
+    const current = await this.#version();
     if (current !== version) return undefined;
-    const shown = await this.#masked(async scope => {
+    return await this.#masked(async scope => {
       const kept: AskSearchHit[] = [];
       for (const match of matches) {
         const row = rows.get(match.id);
@@ -416,8 +404,7 @@ export class AskSearch {
         });
       }
       return kept;
-    }, deadline);
-    return shown ?? 'late';
+    });
   }
 
   /** The matches a statement names (ids and ranks, no text), in its order; one that is late or finds the worker busy names none and says so. */
@@ -457,9 +444,8 @@ export class AskSearch {
 
   /**
    * What `caller` reads: the boards it may touch, and the ferrets whose asks it would read as notices. `mayTouch` stays the
-   * authority (the lineage cannot be listed), so it is asked once per distinct board that asks stand on, all together, under the
-   * ONE deadline; boards judged before it ran out are kept, the rest are left out. Likewise the Warden lookups: a raiser not placed
-   * in time counts as the Warden's, the safe side.
+   * authority (the lineage cannot be listed), so it is asked once per distinct board that asks stand on, all together. The service
+   * bounds this whole call: every lineage and Warden lookup completes before this store returns its audience.
    */
   async #audience(
     caller: string,
@@ -470,49 +456,32 @@ export class AskSearch {
     if (reach === undefined) return { audience: { boards: [], wardens: [] }, late: false };
     let late = false;
     // The boards: which exist, and which of them the caller may touch.
-    const boardsBy = deadlineShare(deadline, LOOKUP_SHARE);
     let candidates: readonly string[];
     if (query.topic !== undefined) candidates = [query.topic.slice(0, query.topic.indexOf('/'))];
     else {
-      const listed = await this.#listed(boardsAfter, boardsBy);
+      const listed = await this.#listed(boardsAfter, deadline);
       late ||= listed.late;
       candidates = listed.values;
     }
     const readable: string[] = [];
-    const judged = Promise.all(
+    await Promise.all(
       candidates.map(async board => {
         if (await reach.mayTouch(caller, board).catch(() => false)) readable.push(board);
       }),
     );
-    const judgedLate = await raceDeadline(
-      judged.then(() => false),
-      boardsBy,
-      true,
-    );
-    late ||= judgedLate;
     const boards = [...readable].sort();
     if (boards.length === 0) return { audience: { boards, wardens: [] }, late };
     // The raisers on those boards, and which of them the Warden started.
-    const raisersBy = deadlineShare(deadline, LOOKUP_SHARE);
-    const raisers = await this.#listed(after => raisersAfter(boards, after), raisersBy);
+    const raisers = await this.#listed(after => raisersAfter(boards, after), deadline);
     if (raisers.late) return { audience: { boards, wardens: 'all' }, late: true };
     const started = new Set<string>();
-    const placed = new Set<string>();
-    const asked = Promise.all(
+    await Promise.all(
       raisers.values.map(async raiser => {
         const warden = await reach.startedByWarden(raiser).catch(() => true);
-        placed.add(raiser);
         if (warden) started.add(raiser);
       }),
     );
-    const askedLate = await raceDeadline(
-      asked.then(() => false),
-      raisersBy,
-      true,
-    );
-    late ||= askedLate;
-    // A raiser the Warden lookup did not place in time is the Warden's: its asks are notices to this caller, never plain.
-    const wardens = raisers.values.filter(raiser => started.has(raiser) || !placed.has(raiser));
+    const wardens = raisers.values.filter(raiser => started.has(raiser));
     return { audience: { boards, wardens }, late };
   }
 
@@ -549,16 +518,8 @@ export class AskSearch {
     return { rows, late };
   }
 
-  /**
-   * Runs `body` inside one redaction read, in the search's time: `undefined` when the scope cannot open before the deadline. A vault that cannot
-   * open fails the search closed as `unavailable`.
-   */
-  async #masked<T>(body: (scope: RedactionScope) => Promise<T>, deadline: Deadline): Promise<T | undefined> {
-    if (readBudgetMs(deadline) <= 0) return undefined;
-    return await raceDeadline<T | undefined>(this.#maskedUntimed(body), deadline, undefined);
-  }
-
-  async #maskedUntimed<T>(body: (scope: RedactionScope) => Promise<T>): Promise<T> {
+  /** Opens one live mask for the answer. The service bounds this with the rest of the store call. */
+  async #masked<T>(body: (scope: RedactionScope) => Promise<T>): Promise<T> {
     let inner: { readonly value: T } | { readonly error: unknown } | undefined;
     try {
       await this.deps.redaction.read(async scope => {

@@ -126,10 +126,15 @@ export default implementDaemon(manifest, {
     });
     // The vault is matched by digest (one matcher per vault version); only the contributed values are opened per read.
     const maskSources = combinedValues(vault, contributedMasks);
+    const durableMasks = combinedValues(vault, { values: async () => await contributedMasks.durableValues() });
     const masks = new EphemeralAwareRedactor(new SecretRedactor(maskSources), values);
-    // An index of masked text is made under the SAVED secrets only: no typed value, no contributed login, and a durable version that moves
-    // exactly when a saved secret is added, changed or deleted. Typed values are masked in the answer, by the live redaction below.
-    const redaction = new VaultRedaction(maskSources, scrub => masks.scope(scrub), savedRedaction(vault));
+    // An index of masked text is made under every DURABLE value: the vault's secrets AND the logins' passwords and seeds Accounts contributes,
+    // named by one identity over both stores' sealed entries. Typed values and unsaved memory-only stages are masked in the live answer below.
+    const redaction = new VaultRedaction(
+      maskSources,
+      scrub => masks.scope(scrub),
+      savedRedaction(durableMasks, { vault, contributed: contributedMasks }),
+    );
     const redact = async (text: string): Promise<string> => await masks.redact(text);
     const secretStore = directory;
     // Ferrets already needs Vault: lifecycle events carry status without a reverse needs edge (I108).

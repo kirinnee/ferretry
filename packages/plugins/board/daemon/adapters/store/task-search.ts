@@ -25,7 +25,6 @@ import {
   indexBatchOf,
   maskForIndex,
   milliseconds,
-  raceDeadline,
   readBudgetMs,
   readSliced,
   savedVersionOf,
@@ -85,9 +84,11 @@ export interface TaskCandidate {
   readonly updated_at: string;
 }
 
-/** The excerpts of one task, cut from the MASKED index: what a hit shows of the long texts that matched. */
+/** The excerpts of one task, cut from the MASKED index: what a hit shows of the fields that matched. */
 export interface TaskExcerpts {
   readonly id: string;
+  readonly ftitle: string;
+  readonly fsummary: string;
   readonly fbody: string;
   readonly fnotes: string;
 }
@@ -168,12 +169,14 @@ const candidatesOf = (ids: readonly string[]): Statement => ({
 });
 
 /** The columns of `tasks_fts`, in order: ident 0, title 1, summary 2, body 3, notes 4. */
+const TITLE_COLUMN = 1;
+const SUMMARY_COLUMN = 2;
 const BODY_COLUMN = 3;
 const NOTES_COLUMN = 4;
 
 /** The excerpts of these task ids, cut from the masked index by SQLite around the words (the statement MATCHes, so `snippet` reads the index row). */
 const excerptsOf = (ids: readonly string[], match: string): Statement => ({
-  sql: `SELECT task_id AS id, ${excerptSql('tasks_fts', BODY_COLUMN)} AS fbody, ${excerptSql('tasks_fts', NOTES_COLUMN)} AS fnotes
+  sql: `SELECT task_id AS id, ${excerptSql('tasks_fts', TITLE_COLUMN)} AS ftitle, ${excerptSql('tasks_fts', SUMMARY_COLUMN)} AS fsummary, ${excerptSql('tasks_fts', BODY_COLUMN)} AS fbody, ${excerptSql('tasks_fts', NOTES_COLUMN)} AS fnotes
   FROM tasks_fts WHERE tasks_fts MATCH ? AND rowid IN (SELECT n.id FROM tasks_fts_ids n WHERE n.task_id IN (SELECT value FROM json_each(?))) LIMIT ${ids.length}`,
   params: [match, JSON.stringify(ids)],
 });
@@ -229,10 +232,10 @@ export class TaskSearch {
         },
         request.deadline,
       ),
-      this.#version(request.deadline),
+      this.#version(),
     ]);
     const at = state.ok ? state.value[0] : undefined;
-    if (at === undefined || version === undefined) return { rows: [], more: false, partial: true };
+    if (at === undefined) return { rows: [], more: false, partial: true };
     if (at.fp === null || at.stale === 1 || at.fp !== version) return this.#building();
     // A task written a moment ago is masked by the job, started now, and keeps its last masked text meanwhile.
     if (at.dirty === 1) this.kick();
@@ -256,9 +259,8 @@ export class TaskSearch {
         : await this.#candidates([...ranked.keys()], request.deadline);
     // The saved secrets are named AFTER the reads: what the index matched was masked under the secrets it was made under, and is shown only
     // if those are still the saved secrets now. A secret saved while this search ran makes it `building`, never a hit. A vault that cannot
-    // name them in the search's time leaves the answer incomplete (nothing is shown that was not checked).
-    const current = await this.#version(request.deadline);
-    if (current === undefined) return { rows: [], more: false, partial: true };
+    // name them is handled by the service's deadline, which bounds this whole store call.
+    const current = await this.#version();
     if (current !== at.fp) return this.#building();
     // The window's own order, the named task first: the same for every page.
     const rows = [...ranked.values()].flatMap(({ id, rank }): TaskHit[] => {
@@ -291,17 +293,15 @@ export class TaskSearch {
   }
 
   /**
-   * The durable version of the vault's saved secrets, in the search's time: `undefined` when it cannot be read before the deadline. A vault
-   * that cannot name it fails the search closed.
+   * The durable version of the vault's saved secrets. The service bounds the whole store call; a vault that cannot name it
+   * fails the search closed.
    */
-  async #version(deadline: Deadline): Promise<string | undefined> {
-    if (readBudgetMs(deadline) <= 0) return undefined;
+  async #version(): Promise<string | undefined> {
     try {
-      return await raceDeadline<string | undefined>(savedVersionOf(this.options.mask), deadline, undefined);
-    } catch (error) {
-      throw new BoardUnavailableError(
-        `the task search could not name the vault's values: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      return await savedVersionOf(this.options.mask);
+    } catch {
+      // The index cannot prove its masks are current. Its job reports the unavailable source and retries; reads stay building.
+      return undefined;
     }
   }
 

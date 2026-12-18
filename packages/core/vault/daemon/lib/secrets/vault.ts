@@ -14,12 +14,12 @@
  * property; adding a getter here quietly deletes it.
  */
 
-import { createHash } from 'node:crypto';
 import type { Clock } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import { MAX_SECRETS_PER_DAEMON, type SecretName, type SecretSummary } from '../../../contract/index.ts';
 
 import { KeyedMatcher } from './keyed-matcher.ts';
+import { sealedIdentity } from './sealed-identity.ts';
 import {
   type SealedSecret,
   type SecretCipherPort,
@@ -270,6 +270,9 @@ export class SecretDirectory {
 export class SecretVault {
   private cache: { readonly version: string; readonly matcher: KeyedMatcher } | undefined;
   private building: { readonly version: string; readonly pending: Promise<KeyedMatcher> } | undefined;
+  private saved:
+    | { readonly version: number | undefined; readonly signature: string; readonly identity: string }
+    | undefined;
 
   constructor(
     private readonly store: SecretDocumentStore,
@@ -290,15 +293,21 @@ export class SecretVault {
   }
 
   /**
-   * The durable name of the SAVED secrets: it changes whenever one is added, changed or deleted and is the same after a restart of the daemon.
-   * Nothing typed and nothing a provider contributes is in it, and it is never a digest of a value (it may be written to a file). A store that is
-   * damaged raises, as {@link values}.
+   * The durable identity of the SAVED secrets ({@link sealedIdentity}): a digest of the sorted sealed entries, so it changes whenever one is
+   * added, changed or deleted by ANY writer and is the same after a restart of the daemon. Nothing typed and nothing a provider contributes
+   * is in it, and it holds ciphertext only (it may be written to a file). A store that is damaged raises, as {@link values}.
    */
   async savedVersion(): Promise<string> {
-    if (this.store.revision !== undefined) return await this.store.revision();
-    return createHash('sha256')
-      .update(signatureOf(await this.store.read()))
-      .digest('hex');
+    if (this.store.identity !== undefined) return await this.store.identity();
+    const version = this.store.version?.();
+    if (version !== undefined && this.saved?.version === version) return this.saved.identity;
+    const document = await this.store.read();
+    const signature = signatureOf(document);
+    const identity =
+      this.saved?.signature === signature ? this.saved.identity : sealedIdentity(document?.entries ?? {});
+    // Stores without a durable port are compared on load; an unchanged document is never hashed again.
+    this.saved = { version, signature, identity };
+    return identity;
   }
 
   /**

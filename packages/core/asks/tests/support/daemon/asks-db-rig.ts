@@ -7,7 +7,7 @@ import type { WorkerHandle, WorkersPort } from '@ferretry/kernel/contract';
 import { type WorkerDb, openWorkerDb } from '@ferretry/kernel/worker-db';
 import { AsksDbFile } from '../../../contract/v2/state.ts';
 import type { AskLineage } from '../../../contract/v2/index.ts';
-import { AsksService } from '../../../daemon/lib/service.ts';
+import { AsksService, type AsksServiceDeps } from '../../../daemon/lib/service.ts';
 import { AsksStore } from '../../../daemon/adapters/store/asks-store.ts';
 import { vaultLikeRedaction } from './vault-like-scope.ts';
 
@@ -46,6 +46,7 @@ export interface RigOptions {
   readonly clockSkewMs?: number;
   /** The values the rig's vault masks to begin with (see {@link AsksRig.secrets}). */
   readonly secrets?: readonly string[];
+  readonly reach?: AsksServiceDeps['reach'];
 }
 
 export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
@@ -90,6 +91,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
         changed: payload => void published.changed.push(payload),
       },
       tellers: options.tellers ?? new Set(['vault', 'accounts']),
+      ...(options.reach === undefined ? {} : { reach: options.reach }),
       ...(options.applyDeadlineMs === undefined ? {} : { applyDeadlineMs: options.applyDeadlineMs }),
       ...(options.warn === undefined ? {} : { warn: options.warn }),
     });

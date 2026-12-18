@@ -33,6 +33,20 @@ const ask = (n: number, extra: Partial<RaiseInput> = {}): RaiseInput => ({
 const OWNER = { by: 'host' } as const;
 const PAST = '2026-12-08T12:00:00.500Z' as never;
 
+test('settling the seeding service waits for its own indexer and searches are ready', async () => {
+  const rig = await fresh();
+  rig.secrets.push('fixtureSavedPassword');
+  const api = rig.service().view('plugin-a');
+  const ref = await api.raise(ask(1, { title: 'Quartz fixture', why: 'fixtureSavedPassword' }), { requestId: 'seed' });
+  await rig.service().settled();
+  if (api.search === undefined) throw new Error('the seeding service has no search');
+  const found = await api.search({ q: 'quartz' });
+  expect(found.hits.map(hit => hit.ask.id)).toEqual([ref]);
+  expect(found.partial).toBe(false);
+  expect(found).not.toHaveProperty('building');
+  expect((await api.search({ q: 'fixtureSaved' })).hits).toEqual([]);
+});
+
 describe('wake', () => {
   test('a snooze that ran out is cleared, the version moves and a change is published; a second wake finds nothing', async () => {
     const rig = await fresh();

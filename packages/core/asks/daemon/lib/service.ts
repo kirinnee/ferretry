@@ -186,6 +186,11 @@ export class AsksService {
     });
   }
 
+  /** Waits for this service's index job before shutdown or a fixture starts measuring ready searches. */
+  async settled(): Promise<void> {
+    await this.#search.settled();
+  }
+
   /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
   view(caller: string): AsksApiV2 {
     const api: AsksApiV2 = {

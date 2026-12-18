@@ -3,9 +3,9 @@ import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Glob } from 'bun';
 import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AskSearch } from '../../../../../core/asks/daemon/find/search.ts';
+import { deadlineIn } from '@ferretry/std';
 import { type AsksRig, asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
 import { vaultLikeRedaction } from '../../../../../core/asks/tests/support/daemon/vault-like-scope.ts';
 import { WorkSearchQuerySchema } from '../../../../conversation/contract/index.ts';
@@ -74,7 +74,14 @@ beforeAll(async () => {
   db.close();
   board = await boardDbRig(home);
 
-  asks = await asksRig();
+  asks = await asksRig({
+    secrets: ['sk-live-0123456789abcdef'],
+    reach: {
+      // The seeding service owns the ONLY Asks indexer, with the same vault and audience as the measured searches.
+      mayTouch: async (caller: string, target: string) => caller === target || caller === 'lead',
+      startedByWarden: async () => false,
+    },
+  });
   for (let n = 1; n <= AGENDAS; n += 1) {
     const pick = (offset: number): string => WORDS[(n * 7 + offset * 13) % WORDS.length] as string;
     // The NORMAL case: agenda items are raised by ferrets, so every ask stands on SOME ferret's board (200 ferrets, ten asks each) and
@@ -98,36 +105,32 @@ beforeAll(async () => {
         { requestId: `perf-${n}` },
       );
   }
-  const askSearch = new AskSearch({
-    store: asks.store(),
-    clock: {
-      now: () => '2030-01-01T00:00:00.000Z',
-      nowMs: () => Date.now(),
-      after: (ms: number, fn: () => void) => {
-        const timer = setTimeout(fn, ms);
-        return () => clearTimeout(timer);
-      },
-    },
-    redaction: vaultLikeRedaction(['sk-live-0123456789abcdef']),
-    reach: {
-      // A ferret reads its own board; `lead` is the lead of all 200 (the widest reach, the one that used to read the whole agenda).
-      mayTouch: async (caller: string, target: string) => caller === target || caller === 'lead',
-      startedByWarden: async () => false,
-    },
-  });
-  const taskSearch = new TaskSearch(board.db, { clock: systemClock(), mask: vaultLikeRedaction([]).saved as never });
+  const taskSearch = new TaskSearch(board.db, { clock: systemClock(), mask: vaultLikeRedaction(asks.secrets).saved });
   // Both indexes are made before a search is timed: a search never runs or waits for the job.
-  askSearch.kick();
   taskSearch.kick();
-  await Promise.all([askSearch.settled(), taskSearch.settled()]);
+  await Promise.all([asks.service().settled(), taskSearch.settled()]);
+  // Setup is part of the gate: timing a building index would measure an empty response and hide fixture races.
+  const askPort = asks.service().view('plugin-a');
+  if (askPort.search === undefined) throw new Error('the seeding service has no search');
+  const ready = await Promise.all([
+    askPort.search({ q: 'numb', limit: 1 }),
+    taskSearch.find({ q: 'numb', state: 'all', limit: 1, deadline: deadlineIn(1_000) }),
+  ]);
+  for (const answer of ready) {
+    expect(answer).not.toHaveProperty('building');
+    expect(answer.partial).toBe(false);
+  }
+  expect(
+    (await asks.store().rows<{ n: number }>({ sql: 'SELECT count(*) AS n FROM asks_fts_dirty LIMIT 1', params: [] }))[0]
+      ?.n,
+  ).toBe(0);
+  const boardDirty = await board.db.page<{ n: number }>('SELECT count(*) AS n FROM tasks_fts_dirty LIMIT 1', []);
+  expect(boardDirty.ok && boardDirty.value[0]?.n).toBe(0);
   const redaction = new FakeRedaction();
-  redaction.values = ['sk-live-0123456789abcdef'];
+  redaction.values = asks.secrets;
   service = new WorkSearchService({
     sources: [
-      asksSource({
-        ...asks.service().view('plugin-a'),
-        search: (q: never, o?: never) => askSearch.search(q, o),
-      } as never),
+      asksSource(askPort),
       new BoardWorkSource(
         { snapshot: async () => ({ cards: [], laneSets: new Map() }) },
         {
@@ -181,19 +184,21 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
       if (n >= WARMUP) samples.push(performance.now() - started);
     }
     const p99 = p99Of(samples);
-    console.log(`GATE combined search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)})`);
+    console.log(
+      `GATE combined search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)}), load ${loadavg()[0]?.toFixed(2) ?? 'unknown'}`,
+    );
     expect(p99).toBeLessThanOrEqual(P99_MS);
   });
 
-  test('a ferret caller is as fast as the owner on an agenda where every ask stands on a ferret board (p99 <= 50 ms each)', async () => {
-    // The common word matches every agenda item: the owner reads 300 of them, a ferret reads the ten on its own board (and
-    // judges the other 1,990 on their board columns, never reading their text).
-    for (const [label, ferret] of [
-      ['owner', undefined],
-      ['ferret', ferretId(4)],
-      ['lead of all 200 boards', 'lead'],
-      ['stranger', 'nobody'],
-    ] as const) {
+  for (const [label, ferret] of [
+    ['owner', undefined],
+    ['ferret', ferretId(4)],
+    ['lead of all 200 boards', 'lead'],
+    ['stranger', 'nobody'],
+  ] as const)
+    test(`${label} on an agenda where every ask stands on a ferret board (p99 <= 50 ms)`, async () => {
+      // The common word matches every agenda item: the owner reads 300 of them, a ferret reads the ten on its own board (and
+      // judges the other 1,990 on their board columns, never reading their text).
       const samples: number[] = [];
       for (let n = 0; n < WARMUP + CALLS; n += 1) {
         const started = performance.now();
@@ -208,10 +213,11 @@ describe('the whole search at 5,000 tasks and 2,000 agenda items', () => {
           );
       }
       const p99 = p99Of(samples);
-      console.log(`GATE ${label} agenda search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)})`);
+      console.log(
+        `GATE ${label} agenda search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)}), load ${loadavg()[0]?.toFixed(2) ?? 'unknown'}`,
+      );
       expect(p99).toBeLessThanOrEqual(P99_MS);
-    }
-  });
+    });
 
   test('the deep legal page is a full page, and the topic filter finds only the topic’s tasks', async () => {
     const deep = await service.search(ask('numb', { offset: 250, limit: 50 }));

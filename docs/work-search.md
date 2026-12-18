@@ -89,8 +89,8 @@ characters, an agenda's context 64,000, a task's brief 64 KiB), so a word anywhe
 **The index holds the vault's MASKED text and nothing else.** SQL cannot call the vault, so a trigger never writes text: it only MARKS a task or an ask as
 changed (`tasks_fts_dirty`, `asks_fts_dirty`: an id, a version and a `stale` flag, no text), inside the very write that changed it. A background **index job**
 (`TaskSearch.kick`, `AskIndexJob`) takes the marked rows in batches bounded by WORK (`indexBatchOf`: at most 128 KiB of text and 200 rows, one short transaction
-each, the worker given back between them), reads their texts unmasked, has the vault mask the WHOLE text of every field in ONE read-scoped redaction over the vault's
-**saved secrets only** (`Redaction.saved`; `maskForIndex`: the text is never cut before it is masked, so a secret is replaced exactly, a neighbour of it is never touched, and the two sides can never disagree
+each, the worker given back between them), reads their texts unmasked, has the vault mask the WHOLE text of every field in ONE read-scoped redaction over **every durable saved value**: the
+vault's secrets AND the Accounts logins' passwords and 2FA seeds (`Redaction.saved`; a declared store that cannot be opened makes the job fail closed: it indexes nothing and the search says `building`; `maskForIndex`: the text is never cut before it is masked, so a secret is replaced exactly, a neighbour of it is never touched, and the two sides can never disagree
 about what a secret is), and writes only the masked text, **every C0 control character except tab and newline made a space** (a control is never part of a word, so nothing searchable
 is lost, and SQLite's own excerpt marker, which is two controls, can never be mistaken for a character of the text). A row that does not fit the worker's page (a tab set of three-byte characters can be 600 KB) is read
 in halves and then in **byte slices** of 48,000 bytes (`hex(substr(CAST(text AS BLOB), ?, n))`: SQLite's `substr` of a TEXT stops at a NUL, a BLOB does not), the slices joined as bytes and decoded ONCE
@@ -105,9 +105,10 @@ secret one character at a time. What a hit shows of a long text is an **excerpt 
 column the words were in, and the service shows that line as the store cut it: no second tokenizer is asked whether SQLite's match is there (SQLite's own equivalences, a Greek final sigma, are the
 matcher's). An excerpt that is late leaves its hit with a line from its short texts, else its title; it never decides what is a hit.
 
-**When a saved secret changes** (one is added, changed or deleted), the job marks every row `stale` and records the new **saved-secrets version** (`Redaction.saved.version()`) in `*_fts_state`. That version is
-a token the vault persists in its own document (`vault.json`'s `revision`: drawn afresh on every write, kept across restarts); it is never the per-process keyed digest of the values (`scope.fingerprint()`), which
-is not written to a file, and nothing from `EphemeralValues` is in it. So **a value typed into a ferret, the end of its window and a restart of the daemon leave the indexes current**: search never goes `building` for them. A search that finds the stored version apart from the vault's, or any row stale, or the index never built, answers
+**When a saved value changes** (one is added, changed or deleted in the vault or in Accounts' sealed logins, by any writer), the job marks every row `stale` and records the new **saved-values identity** (`Redaction.saved.version()`) in `*_fts_state`. That identity is
+ONE SHA-256 over the sorted sealed entries of both stores (the vault's names, nonces and ciphertext; Accounts' ids and ciphertext), computed once when each document is loaded or written and kept, with one small port per store (`SecretDocumentStore.identity`, `SealedDocumentHandle.identity`, `MaskSource.identity`).
+It trusts no counter or token a file carries: an older binary after a rollback that removes one entry and adds another, with or without a revision field, gives a new identity and both indexes are made again, while the same entries after a restart give the same one and the indexes stay ready. It is never the per-process keyed digest of the values (`scope.fingerprint()`), which
+is not written to a file, it holds ciphertext only, and nothing from `EphemeralValues` is in it. So **a value typed into a ferret, the end of its window and a restart of the daemon leave the indexes current**: search never goes `building` for them. A search that finds the stored version apart from the vault's, or any row stale, or the index never built, answers
 empty, `partial: true` and `building: true` ("the index is still being built") with the other store's hits kept, and starts the job; a search that read the
 version BEFORE a secret was saved and shows its hits after is made `building` too, never a hit. The version read and the opening of the mask scope are each bounded by what is left of the search's deadline: a vault that cannot answer in time leaves that store `partial` (its hits not shown, the other store's kept), never a wait. A write that only marks a row (`stale = 0`) keeps the row's last
 masked text until the job replaces it, so a search is still answered. **No search or read ever runs the job, and none waits for it**: a point read behind it waits
@@ -201,13 +202,14 @@ index named `ask`, `premise` and the like; `indexed` counts only the in-memory i
   `packages/pwa/src/lib/agenda-inbox-find.ts`; the rows are `features/agenda/inbox-find-results.tsx`.
 - **Composer `&` / `!` autocomplete:** asks with `open: true` and shows each hit's `standing` as its chip.
 
-**Secrets.** Every text of the two indexed stores passes the vault's redactor over its **saved secrets** before it enters the index, and every answer is masked again on the way out with the
-**live** scope (the saved secrets, the logins and 2FA seeds the providers contribute, and the values typed into a ferret). The indexes are made again when a saved secret is added, changed or deleted (the
-vault's durable version above), so text containing a newly saved value stops being findable by that value on the next search.
+Unsaved, memory-only staged 2FA seeds are masked only in live answers, like typed ephemeral values; saving one changes the sealed-entry identity and rebuilds both indexes.
 
-**Declared gap:** values the daemon has only just typed into a terminal (`EphemeralValues`), and logins and seeds the providers contribute, are masked **in answers only**: the title and the short excerpts of a
-hit are masked with the live scope at answer time, and never enter an index, so a search for such a word still finds the text that holds it (the hit exists; its words are never shown while the value is held). An excerpt is 300
-characters cut from the index, so a typed value cut by the edge of an excerpt can leave a fragment of itself at that edge.
+**Secrets.** Every text of the two indexed stores passes the redactor over **every durable saved value** before it enters the index: the vault's secrets AND the logins' passwords and 2FA seeds Accounts holds. A search matches by prefix, so a value
+left in the index could be read back a character at a time; none is, and the same holds for both stores. Every answer is masked again on the way out with the **live** scope (all of those, and the values typed into a ferret). The indexes are made again when a
+saved value is added, changed or deleted in either store (the saved-values identity above), so text containing a newly saved value stops being findable by that value on the next search. If a declared source cannot be opened or cannot name its identity, the job writes nothing and a search refuses: text is never indexed unmasked.
+
+Transient values — ones **typed into a ferret** (`EphemeralValues`) and unsaved memory-only 2FA stages — never rest on disk, so they are masked **in answers only**: the title and the short excerpts of a
+hit are masked with the live scope at answer time. An excerpt is 300 characters cut from the index, so a typed value cut by the edge of an excerpt can leave a fragment of itself at that edge.
 
 ## Matching and ranking
 
@@ -256,7 +258,7 @@ after boot, away from the boot's own reads.
 | An agenda change                | Committed changes reach the agenda change fan-out, and the next search re-reads that session's ledger first.                                                                                                                                                                                                                                        |
 | An agenda ledger edited by hand | Every 5 s, a search starts a background sweep of every ledger. The ledger repository answers it from its cache, which it checks against each file's identity. The edit is found within one sweep.                                                                                                                                                   |
 | A lane renamed or recategorized | The same sweep re-reads lane sets and re-indexes that board's tasks.                                                                                                                                                                                                                                                                                |
-| A new saved secret              | The vault's saved-secrets version changes. The agenda's and the board's indexes are marked stale and made again by their jobs; their searches say `building` meanwhile, and the in-memory index rebuilds before the next search answers. A value typed into a ferret, or a restart, changes nothing.                                                |
+| A new saved value               | The saved-values identity (the vault's and Accounts' sealed entries) changes. The agenda's and the board's indexes are marked stale and made again by their jobs; their searches say `building` meanwhile, and the in-memory index rebuilds before the next search answers. A value typed into a ferret, or a restart, changes nothing.             |
 
 **Known limits.**
 

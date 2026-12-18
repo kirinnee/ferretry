@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { sealedIdentity } from '../../lib/secrets/sealed-identity.ts';
 import { SecretStoreError, type SecretDocumentStore, type SecretVaultDocument } from '../../lib/secrets/types.ts';
 import type { SealedFiles } from './kernel-sealed-files.ts';
 
@@ -34,8 +34,13 @@ export const SECRETS_KEY = 'vault.key';
 export class FileSecretDocumentStore implements SecretDocumentStore {
   /** Counted around every write (before it starts and after it settles, however it ends), so nothing derived from a half-written document is kept. */
   private writes = 0;
-  /** The revision of the document on disk, once it has been read or written here (a write that fails leaves it unknown again). */
-  private revisionOf: string | undefined;
+  /**
+   * The identity of the sealed entries on disk, kept from the one time they were loaded or written here (a write that fails leaves it
+   * unknown again). It is valid because this daemon is the ONLY writer while it runs (one constructor, `vault/daemon/index.ts`); a
+   * second writer in the same process (a CLI, say) would have to reset it. Another writer between two runs (an older binary after a
+   * rollback) is seen by the next process's first load.
+   */
+  private identityOf: string | undefined;
 
   constructor(private readonly files: SealedFiles) {}
 
@@ -43,35 +48,44 @@ export class FileSecretDocumentStore implements SecretDocumentStore {
     return this.writes;
   }
 
-  /** The durable name of the saved secrets: the document's revision token ('empty' while nothing was ever saved, 'unnumbered' before it had one). */
-  async revision(): Promise<string> {
-    if (this.revisionOf !== undefined) return this.revisionOf;
-    const document = await this.read();
-    const found = document === undefined ? 'empty' : (document.revision ?? 'unnumbered');
-    this.revisionOf ??= found;
-    return this.revisionOf;
+  /** The durable identity of the saved secrets: a digest of the sorted sealed entries (nothing saved is an empty set), loaded once and kept. */
+  async identity(): Promise<string> {
+    if (this.identityOf !== undefined) return this.identityOf;
+    await this.read();
+    if (this.identityOf === undefined)
+      throw new SecretStoreError('unreadable', `${SECRETS_DOCUMENT} changed while its sealed identity was loaded`);
+    return this.identityOf;
   }
 
   async read(): Promise<SecretVaultDocument | undefined> {
+    const before = this.writes;
     const raw = await this.files.readText('vault');
-    if (raw === undefined) return undefined;
-    const parsed = parseVaultDocument(raw);
+    const parsed = raw === undefined ? undefined : parseVaultDocument(raw);
     // Ciphertext with no key is the one state that MUST NOT look like an empty store: the entries
     // are still there, and a person told the vault is empty will write new secrets over them.
-    if (Object.keys(parsed.entries).length > 0 && (await this.files.readText('key')) === undefined)
+    if (
+      parsed !== undefined &&
+      Object.keys(parsed.entries).length > 0 &&
+      (await this.files.readText('key')) === undefined
+    )
       throw new SecretStoreError('key_missing', `${SECRETS_DOCUMENT} holds sealed secrets and ${SECRETS_KEY} is gone`);
+    // Cache only a settled load. A read overlapping a write cannot leave that write's predecessor as the durable identity.
+    if (before === this.writes && before % 2 === 0 && this.identityOf === undefined)
+      this.identityOf = sealedIdentity(parsed?.entries ?? {});
     return parsed;
   }
 
   async write(document: SecretVaultDocument): Promise<void> {
     // The kernel writes a `secret` file atomically and `0600` (today's `writeTextAtomic` + `setMode`).
     this.writes += 1;
-    // Unknown while the write is in flight: a reader that asks now reads the document (the old one or the new one), never a stale token.
-    this.revisionOf = undefined;
-    const revision = randomUUID();
+    // Unknown while the write is in flight: a reader that asks now reads the document (the old one or the new one), never a stale identity.
+    this.identityOf = undefined;
     try {
-      await this.files.writeText('vault', `${JSON.stringify({ ...document, revision }, undefined, 2)}\n`);
-      this.revisionOf = revision;
+      await this.files.writeText('vault', `${JSON.stringify(document, undefined, 2)}\n`);
+      this.identityOf = sealedIdentity(document.entries);
+    } catch (error) {
+      this.identityOf = undefined;
+      throw error;
     } finally {
       this.writes += 1;
     }
@@ -121,10 +135,5 @@ export function parseVaultDocument(raw: string): SecretVaultDocument {
       updatedAt: fields.updatedAt,
     };
   }
-  return {
-    format: 1,
-    cipher: candidate.cipher,
-    entries: sealed,
-    ...(typeof candidate.revision === 'string' ? { revision: candidate.revision } : {}),
-  };
+  return { format: 1, cipher: candidate.cipher, entries: sealed };
 }

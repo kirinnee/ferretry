@@ -703,47 +703,78 @@ describe('a value the vault learns', () => {
     expect((await search.find(request('quokka'))).rows.map(row => row.id).toSorted()).toEqual(['F1', 'F2']);
   });
 
-  it('should answer incomplete, on time, when the vault cannot name its saved secrets before the deadline, and never wait for it', async () => {
+  it('should complete both version reads in order, returning F1 hydrated with 24 ms remaining', async () => {
+    let left = 1_000;
+    let checks = 0;
+    const hydrated = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const search = new RealTaskSearch(
+      {
+        page: (async (sql: string) => {
+          if (sql.includes('tasks_fts_state')) return ok([{ fp: 'v1', stale: 0, dirty: 0 }]);
+          if (sql.includes('bm25(')) return ok([{ id: 'F1', rank: -1 }]);
+          left = 24;
+          hydrated.resolve();
+          await release.promise;
+          return ok([
+            {
+              id: 'F1',
+              title: 'Quartz plan',
+              summary: '',
+              project: 'P1',
+              dropped: 0,
+              category: 'active',
+              updated_at: '2026-12-10T12:00:00.000Z',
+            },
+          ]);
+        }) as never,
+      } as never,
+      {
+        ...optionsOf(),
+        mask: {
+          ...vault(),
+          version: async () => {
+            checks++;
+            return 'v1';
+          },
+        },
+      },
+    );
+    const response = search.find({ ...request('quartz'), deadline: { remainingMs: () => left } });
+    await hydrated.promise;
+    expect(checks).toBe(1);
+    release.resolve();
+    const answer = await response;
+    expect(answer.rows.map(row => row.id)).toEqual(['F1']);
+    expect(answer.partial).toBe(false);
+    expect(checks).toBe(2);
+  });
+
+  it('should await a gated version before continuing: the service owns the whole-call deadline', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'Pika gate' }));
     await indexedBy(db);
-    const gated = new RealTaskSearch(portOf(db) as never, {
-      ...optionsOf(),
-      mask: { ...vault(), version: () => new Promise<never>(() => undefined) },
-    });
-    // The vault never answers: only the deadline can end the read, so an answer at all is the proof.
-    expect(await gated.find({ ...request('pika'), deadline: deadlineIn(60) })).toEqual({
-      rows: [],
-      more: false,
-      partial: true,
-    });
-  });
-
-  it('should answer incomplete, never a hit, when the budget is spent before the vault is asked again after the reads', async () => {
-    const db = open();
-    put(db, boardTask({ id: 'F1', title: 'Pika again' }));
-    await indexedBy(db);
-    let spent = false;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const base = vault();
     const search = new RealTaskSearch(portOf(db) as never, {
       ...optionsOf(),
       mask: {
         ...base,
         version: async () => {
-          const named = await base.version?.();
-          // The first answer is on time; the budget is gone by the time the search asks again, after its reads.
-          queueMicrotask(() => {
-            spent = true;
-          });
-          return named ?? '';
+          entered.resolve();
+          await release.promise;
+          return (await base.version?.()) ?? '';
         },
       },
     });
-    const deadline = { remainingMs: () => (spent ? 5 : 1_000) };
-    expect(await search.find({ ...request('pika'), deadline })).toEqual({ rows: [], more: false, partial: true });
+    const response = search.find(request('pika'));
+    await entered.promise;
+    release.resolve();
+    expect((await response).rows.map(row => row.id)).toEqual(['F1']);
   });
 
-  it('should fail the search, not guess, when the vault cannot say what it holds', async () => {
+  it('should stay building, with no hits, when a durable mask source cannot say what it holds', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'Pika one' }));
     await indexedBy(db);
@@ -758,8 +789,8 @@ describe('a value the vault learns', () => {
         },
       },
     });
-    const refused = await closed.find(request('pika')).catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(BoardUnavailableError);
+    expect(await closed.find(request('pika'))).toEqual(BUILDING);
+    await closed.settled();
     const silent = new RealTaskSearch(portOf(db) as never, {
       ...optionsOf(),
       mask: {
@@ -771,7 +802,28 @@ describe('a value the vault learns', () => {
         },
       },
     });
-    expect(await silent.find(request('pika')).catch((error: unknown) => error)).toBeInstanceOf(BoardUnavailableError);
+    expect(await silent.find(request('pika'))).toEqual(BUILDING);
+    await silent.settled();
+  });
+
+  it('should discard hydrated rows if the durable mask source becomes unavailable at final validation', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Pika one' }));
+    await indexedBy(db);
+    const base = vault();
+    let reads = 0;
+    const search = new RealTaskSearch(portOf(db) as never, {
+      ...optionsOf(),
+      mask: {
+        ...base,
+        version: async () => {
+          if (++reads === 2) throw new Error('declared source unavailable');
+          return (await base.version?.()) ?? '';
+        },
+      },
+    });
+    expect(await search.find(request('pika'))).toEqual(BUILDING);
+    await search.settled();
   });
 });
 
@@ -1065,6 +1117,26 @@ describe('what a hit shows is cut from the masked index', () => {
     expect(greek.get('F2')?.fbody).toContain('μέσος');
     // The column no word matched in has no excerpt: a non-empty one says which column the words were in.
     expect(greek.get('F2')?.fnotes).toBe('');
+  });
+
+  it('should carry SQLite column evidence for title and summary, including final sigma', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Quarterly plan', summary: 'The word μέσος is in this summary' }));
+    put(db, boardTask({ id: 'F2', title: 'The word μέσος is in this title', summary: 'Quarterly summary' }));
+    const search = await indexedBy(db);
+    const cuts = await search.excerpts(['F1', 'F2'], 'μέσοσ', deadlineIn(10_000));
+    expect(cuts.get('F1')).toMatchObject({
+      ftitle: '',
+      fsummary: 'The word μέσος is in this summary',
+      fbody: '',
+      fnotes: '',
+    });
+    expect(cuts.get('F2')).toMatchObject({
+      ftitle: 'The word μέσος is in this title',
+      fsummary: '',
+      fbody: '',
+      fnotes: '',
+    });
   });
 
   it('should write no control character into the index: each is a space, so a word on either side of one is two words', async () => {

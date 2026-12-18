@@ -38,7 +38,7 @@ export class VaultRedaction implements Redaction {
   constructor(
     private readonly source: MaskInput,
     private readonly compose: (scrub: Scrub) => Scrub = scrub => scrub,
-    /** The same masks over the SAVED secrets only, with their durable version (see {@link Redaction.saved}); absent: this one cannot say. */
+    /** The same masks over every DURABLE saved value (no typed one), with their durable identity (see {@link Redaction.saved}); absent: this one cannot say. */
     readonly saved?: SavedRedaction,
   ) {}
 

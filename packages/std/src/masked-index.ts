@@ -1,13 +1,14 @@
 /**
  * What a store needs of the vault to keep a MASKED full-text index (docs/work-search.md § Indexed search).
  *
- * THE INDEX HOLDS MASKED TEXT ONLY, masked under the vault's SAVED secrets only. A store's index job reads the text of a piece of work,
- * has the vault mask the WHOLE text of each field (a secret is replaced by its marker, never cut through), and writes only the masked
- * text into the index: a saved secret never enters it, so a search judges nothing at read time. A hit, its count and its excerpt all come
+ * THE INDEX HOLDS MASKED TEXT ONLY, masked under EVERY DURABLE saved value (the vault's secrets and the Accounts logins' passwords and
+ * seeds). A store's index job reads the text of a piece of work, has the vault mask the WHOLE text of each field (a secret is replaced by its
+ * marker, never cut through), and writes only the masked text into the index: a saved value never enters it, so a search judges nothing at read
+ * time and a prefix search recovers none a character at a time. A hit, its count and its excerpt all come
  * from masked indexed text. A value TYPED into a ferret is never masked into the index (it is masked in the ANSWER, with the live scope).
  *
- * The saved set changes only when a secret is added, changed or deleted. {@link savedVersionOf} names it by a DURABLE token the vault
- * persists (never a digest of the values, never anything per process); the index records it, and an index built under another version is not
+ * The saved set changes only when a sealed value is added, changed or deleted in either store. {@link savedVersionOf} names it by ONE
+ * durable identity (a digest of both stores' sorted sealed entries: never of a value, never anything per process); the index records it, and an index built under another version is not
  * trusted: it is built again in the background and a search says `building` until it has been.
  */
 
@@ -29,7 +30,7 @@ export interface IndexMask {
 /** The version of a redactor that cannot name its set of values: the index is then built once and trusted until it is rebuilt by hand. */
 export const UNVERSIONED = 'unversioned';
 
-/** The durable name of the set of saved secrets `mask` masks. A mask that cannot be read rejects: the caller fails closed. */
+/** The durable identity of the set of saved values `mask` masks. A mask that cannot be read rejects: the caller fails closed. */
 export const savedVersionOf = async (mask: IndexMask): Promise<string> => (await mask.version?.()) ?? UNVERSIONED;
 
 /** One text masked WHOLE (a long one sliced by work). A text that cannot be masked throws: the raw text is never the fallback. */
