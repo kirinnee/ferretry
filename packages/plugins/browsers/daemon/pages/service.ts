@@ -843,7 +843,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         if (run === undefined || run.closed || run.driver !== driver) return;
         const page = run.seen.get(pageId);
         if (page !== undefined) this.release(run, this.ownerOf(run, page), pageId);
-        void this.stopIfEmpty(run);
+        void this.reconcileClose(run, pageId).catch(() => undefined);
       });
       const initial = pageOf(await driver.location());
       const snapshot = { ...initial, pages: initial.pages.filter(page => !closedPages.has(page.id)) };
@@ -858,6 +858,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         closingPages: 0,
         viewers: new Set(),
         owners: new Map(),
+        closedOwners: new Map(),
         names: new Map(),
         openers: new Map(),
         viewed: new Map(),
@@ -914,18 +915,37 @@ export class BrowserSessionService implements BrowserSubsystem {
     // Native close events precede the request's reply. Keep the worker until all close replies arrive,
     // without queueing a person's Close behind an agent act it may need to unstick (e.g. a dialog).
     run.closingPages += 1;
+    let reconciled = false;
     try {
-      const before = run.seen.generation;
       const result = await run.driver.closePage(pageId);
       // A successful daemon close confirms this id ended even when its answer carries an older page list.
       run.closedPages.add(pageId);
+      this.observe(run, pageOf(result));
+      // Keep the opener's ownership until a live list has attributed any newly reported popup.
+      await this.refresh(run);
+      reconciled = true;
       if (run.seen.has(pageId) || run.owners.has(pageId)) this.release(run, sessionId, pageId);
-      this.observe(run, pageOf(result), before);
       this.touch(run);
     } finally {
       run.closingPages -= 1;
-      await this.stopIfEmpty(run);
+      if (reconciled) await this.stopIfEmpty(run);
     }
+  }
+
+  /** Native closes can precede the first list containing a popup. Reconcile before forgetting its opener. */
+  private async reconcileClose(run: Running, pageId: string): Promise<void> {
+    run.closingPages += 1;
+    try {
+      await this.refresh(run);
+      const page = run.seen.get(pageId);
+      if (page !== undefined) this.release(run, this.ownerOf(run, page), pageId);
+    } catch {
+      // An unreadable list cannot prove the profile is empty; a later refresh can reconcile its pages.
+      return;
+    } finally {
+      run.closingPages -= 1;
+    }
+    await this.stopIfEmpty(run);
   }
 
   /** The disk lease is still owned by Chrome; its existing teardown releases it only after both children die. */
@@ -958,6 +978,7 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   /** A page ended, however it ended: its records, its viewers, and who watches for a close all hear of it. */
   private release(run: Running, sessionId: string | undefined, pageId: string, confirmed = true): void {
+    if (sessionId !== undefined) run.closedOwners.set(pageId, sessionId);
     // A live popup is its opener's only by lineage; with the opener gone nothing resolves its session, so a stop or a
     // crash would skip it and leave its takeover standing. It keeps its session's ownership on itself before the
     // opener's records go.
@@ -1155,17 +1176,18 @@ export class BrowserSessionService implements BrowserSubsystem {
     const own = run.owners.get(page.id);
     if (own !== undefined || page.openerId === undefined || depth > 8) return own;
     const opener = run.seen.get(page.openerId);
-    return opener === undefined ? undefined : this.ownerOf(run, opener, depth + 1);
+    return opener === undefined ? run.closedOwners.get(page.openerId) : this.ownerOf(run, opener, depth + 1);
   }
 
   /** Pages that belong to some session (popups included) — what the machine cap counts. */
   private sessionPages(run: Running): number {
-    return run.snapshot.pages.filter(page => this.ownerOf(run, page) !== undefined).length;
+    return run.snapshot.pages.filter(page => !run.closedPages.has(page.id) && this.ownerOf(run, page) !== undefined)
+      .length;
   }
 
   /** This session's pages, among the pages the browser reported last. */
   private owned(run: Running, sessionId: string): BrowserPageSummary[] {
-    return run.snapshot.pages.filter(page => this.ownerOf(run, page) === sessionId);
+    return run.snapshot.pages.filter(page => !run.closedPages.has(page.id) && this.ownerOf(run, page) === sessionId);
   }
 
   /** This session's page with this name or id — never another session's. */

@@ -43,6 +43,8 @@ export interface Running {
   readonly viewers: Set<Viewer>;
   /** Page id → the session it belongs to. A popup belongs to its opener's session. */
   readonly owners: Map<string, string>;
+  /** Closed opener ids never repeat within a run; late popup observations still need their ownership. */
+  readonly closedOwners: Map<string, string>;
   /** Page id → human name. */
   readonly names: Map<string, string>;
   /** Page id → who opened it by name. */
