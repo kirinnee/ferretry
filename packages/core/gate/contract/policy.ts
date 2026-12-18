@@ -263,6 +263,7 @@ export const STEP_UP_ACT_NAMES = [
   'approve-connector',
   'approve-plugin',
   'approve-account-default',
+  'relocate-ferret',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -298,6 +299,7 @@ export const STEP_UP_ACTS = {
   approveConnector: act('approve-connector'),
   approvePlugin: act('approve-plugin'),
   approveAccountDefault: act('approve-account-default'),
+  relocateFerret: act('relocate-ferret'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 

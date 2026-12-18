@@ -120,6 +120,11 @@ describe('policy vocabulary', () => {
     expect(subject.safeParse('ad_0123456789abcdef0123456').success).toBe(false);
     expect(subject.safeParse('st_0123456789abcdef01234567').success).toBe(false);
   });
+  test('ferret relocation is a named act the machine itself is never asked for, stamped per machine (lead ruling 2026-12-18)', () => {
+    expect(StepUpActSchema.parse('relocate-ferret')).toBe(STEP_UP_ACTS.relocateFerret);
+    expect(stepUpSkippableAtMachine(STEP_UP_ACTS.relocateFerret)).toBe(true);
+    expect(stepUpKeepsProof(STEP_UP_ACTS.relocateFerret)).toBe(false);
+  });
   test('G79 only the owner’s per-act switch asks every act: turning the unlock off does not (owner ruling 2026-12-17)', () => {
     const settings = DEFAULT_SECURITY_SETTINGS;
     expect(asksStepUpPerAction(settings)).toBe(false);

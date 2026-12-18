@@ -84,7 +84,10 @@ A move also refuses if another ferret shares its folder; put the ferret in a sep
 ## 4. Who may do it
 
 Every relocate route that moves a ferret is a person's (`caller: 'person'`) and needs `fleet.configure` and `filesystem.use` on **both** machines. The recovery check (the explicit held read, then Release) concerns only the source: it needs those two on the source machine alone, and works while the target is offline or the only paired machine. A
-governed device steps up with its passkey, as for any `fleet.configure` act. A limited device is refused on both. A ferret can
+governed device steps up with its passkey, as for any `fleet.configure` act, **and always proves a fresh `relocate-ferret`
+passkey on each machine before the move opens there** (the target's `POST /v1/relocate/offers`, the source's
+`POST /v1/relocate/:ferretId/preflight`), whatever the unlock and per-act step-up settings say (lead ruling 2026-12-18: a
+move is a cross-machine act, one of the lasting acts in [grants.md](grants.md)). The machine's own owner is asked nothing. A limited device is refused on both. A ferret can
 never move itself or another ([grants.md](grants.md)). Reading the stub ledger needs only `fleet.use`.
 
 ## 5. What is guaranteed
