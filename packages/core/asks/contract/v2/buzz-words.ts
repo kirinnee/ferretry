@@ -1,12 +1,6 @@
-import {
-  type AgendaId,
-  agendaNotificationPath,
-  AGENDA_PUSH_TITLE_LENGTH,
-  ASK_LINK_PARAMETER,
-  isMachineAgendaId,
-  requestNotificationPath,
-} from '../snapshot/agenda.ts';
+import { type AgendaId, AGENDA_PUSH_TITLE_LENGTH, isMachineAgendaId } from '../snapshot/agenda.ts';
 import { clipAtWord } from '../snapshot/agenda-task.ts';
+import { agendaNotificationPath, ASK_LINK_PARAMETER, requestNotificationPath } from '../snapshot/notification-paths.ts';
 /** The most a buzz's body says: a lock screen shows a line, not a paragraph. */
 export const AGENDA_PUSH_BODY_LENGTH = 120;
 
