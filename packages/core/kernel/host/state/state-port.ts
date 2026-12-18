@@ -113,6 +113,8 @@ export interface PrivatePin {
 
 /** The contract's {@link StatePort} plus what only the host needs. */
 export interface HostStatePort extends StatePort {
+  /** Host-only recovery: strictly revalidate at most one single JSON file's current I/O marker. */
+  revalidateIoDamage(): Promise<void>;
   /** Files that are damaged but read as their narrower value (`onDamaged: { narrower }`): never the subsystem. */
   narrowed(): readonly StateDamage[];
   /** Where a DECLARED sqlite file lives, for a worker to open itself; anything else throws. */
@@ -231,10 +233,14 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
    * found damaged is never in it, so it is looked at again by the next read (a repaired file clears at once).
    */
   const verified = new Set<string>();
-  const verifying = new Map<string, Promise<StateDamage | undefined>>();
+  /** One strict pass over a member: what it found, and whether it may clear the member's own standing structural marker. */
+  const verifying = new Map<string, Promise<{ damage: StateDamage | undefined; clears: boolean }>>();
   const damaged = new Map<string, StateDamage>((options.initialDamage ?? []).map(damage => [damage.file, damage]));
   const narrowed = new Map<string, StateDamage>((options.initialNarrowed ?? []).map(damage => [damage.file, damage]));
+  // Note memory is independent of write guards: successful reads reset reporting, never permission to overwrite.
+  const noted = new Map([...damaged, ...narrowed]);
   const tracker = options.upgrade?.tracker ?? new UpgradeTracker();
+  let revalidationAt = 0;
 
   /**
    * A plain name, or, for an opaque NAMED TREE (a def whose path ends `/*`, today's Conversation files under
@@ -270,14 +276,26 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     return { path: `${root}/${relative}`, relative, label: stateLabel(pluginId, relative) };
   };
 
+  /**
+   * A damage is said ONCE per file, until a successful read or repair forgets its note, or another damage is found (a
+   * different reason or sentence): a standing damage that a look finds every ten seconds is one fact, not 720 lines an hour.
+   */
   const note = (def: StateFileDef, damage: StateDamage): void => {
     const policy = def.onDamaged === 'subsystem' ? 'subsystem' : 'narrower';
-    if (policy === 'subsystem') damaged.set(damage.file, damage);
-    else narrowed.set(damage.file, damage);
-    if (policy === 'subsystem') options.changed?.([...damaged.values()]);
+    const guards = policy === 'subsystem' ? damaged : narrowed;
+    const guarded = guards.get(damage.file);
+    // A later I/O fault cannot turn structural damage into an automatically recoverable marker.
+    const next = damage.reason === 'io' && guarded !== undefined && guarded.reason !== 'io' ? guarded : damage;
+    guards.set(damage.file, next);
+    if (policy === 'subsystem' && (guarded?.reason !== next.reason || guarded.sentence !== next.sentence))
+      options.changed?.([...damaged.values()]);
+    const known = noted.get(damage.file);
+    if (known?.reason === damage.reason && known.sentence === damage.sentence) return;
+    noted.set(damage.file, damage);
     options.report?.({ damage, policy, ...(options.clock === undefined ? {} : { at: options.clock.now() }) });
   };
   const healthy = (label: string): void => {
+    noted.delete(label);
     const repaired = damaged.delete(label);
     narrowed.delete(label);
     if (repaired) options.changed?.([...damaged.values()]);
@@ -330,13 +348,29 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     if (def.store !== 'jsonl' || !def.path.includes('*') || verified.has(at.label)) return undefined;
     let pass = verifying.get(at.label);
     if (pass === undefined) {
-      pass = inspectStateFile(fs, def, at.path, at.label, sqliteFiles).finally(() => verifying.delete(at.label));
+      const marker = damaged.get(at.label) ?? narrowed.get(at.label);
+      pass = (async () => {
+        const before = await fs.info(at.path);
+        const damage = await inspectStateFile(fs, def, at.path, at.label, sqliteFiles);
+        const after = await fs.info(at.path);
+        // Only a strict pass over the SAME incarnation may clear the STRUCTURAL marker that stood when it began (an io marker has its own recovery); a lenient read never does.
+        const clears =
+          damage === undefined &&
+          marker !== undefined &&
+          marker.reason !== 'io' &&
+          before?.regularFile === true &&
+          after?.regularFile === true &&
+          versionOf(before).etag === versionOf(after).etag &&
+          (damaged.get(at.label) ?? narrowed.get(at.label)) === marker;
+        return { damage, clears };
+      })().finally(() => verifying.delete(at.label));
       verifying.set(at.label, pass);
     }
-    const damage = await pass;
+    const { damage, clears } = await pass;
     if (damage === undefined) {
       verified.add(at.label);
-      healthy(at.label);
+      if (clears) healthy(at.label);
+      else noted.delete(at.label);
     } else note(def, damage);
     return damage;
   };
@@ -360,6 +394,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       if (def.onDamaged === 'subsystem') throw new StoreDamagedError(read.error);
       return { records: [], unreadable: 0 };
     }
+    noted.delete(at.label);
     return read.value;
   };
 
@@ -457,6 +492,37 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   };
 
   const port: HostStatePort = {
+    async revalidateIoDamage() {
+      const candidates = options.files.filter(
+        def =>
+          def.store === 'json' && !def.path.includes('*') && damaged.get(locate(def, undefined).label)?.reason === 'io',
+      );
+      const def = candidates[revalidationAt++ % candidates.length];
+      if (def === undefined) return;
+      const at = locate(def, undefined);
+      const marker = damaged.get(at.label);
+      await serial.run(at.path, async () => {
+        if (damaged.get(at.label) !== marker) return;
+        try {
+          const before = await fs.info(at.path);
+          if (before === undefined ? def.required === true : !before.regularFile) return;
+          const result = await readJson(def, at);
+          if (!result.ok) {
+            if (damaged.get(at.label) === marker) note(def, result.error);
+            return;
+          }
+          const after = await fs.info(at.path);
+          // The same marker AND incarnation (or optional absence) must survive the strict, bounded read.
+          const sameFile =
+            before === undefined
+              ? after === undefined && result.value === undefined
+              : after?.regularFile === true && versionOf(before).etag === versionOf(after).etag;
+          if (sameFile && damaged.get(at.label) === marker) healthy(at.label);
+        } catch {
+          // A failed stat or an over-cap document keeps the guard; the kernel can retry later.
+        }
+      });
+    },
     async stat(def, name) {
       const at = locateTree(def, name);
       if (!(await treeParents(at.path, false))) return undefined;
@@ -505,7 +571,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
           throw new StoreDamagedError(damage);
         }
         verified.add(at.label);
-        healthy(at.label);
+        noted.delete(at.label);
       }
       return { path: at.path, label: at.label };
     },
@@ -515,7 +581,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       if (stale !== undefined) return def.onDamaged === 'subsystem' ? err(stale) : ok(undefined);
       const result = await readRaw(def, at);
       if (result.ok) {
-        healthy(at.label);
+        noted.delete(at.label);
         return result;
       }
       note(def, result.error);
@@ -613,7 +679,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
           if (!step.value.ok) {
             note(def, step.value.error);
             if (def.onDamaged === 'subsystem') throw new StoreDamagedError(step.value.error);
-          }
+          } else noted.delete(at.label);
           return;
         }
       } finally {
@@ -659,6 +725,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
         note(def, damage);
         throw new StoreDamagedError(damage);
       }
+      noted.delete(at.label);
       const atEnd = offset + read.bytes.byteLength >= read.info.size;
       const window = scanJsonlWindow(read.bytes, offset, atEnd);
       let unreadable = window.problems;
