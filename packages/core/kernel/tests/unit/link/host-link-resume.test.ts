@@ -73,12 +73,18 @@ describe('H17: the host link drops mid-reply', () => {
     const hostBuses: BusEngine[] = [];
     const heard: number[] = [];
     let last: StreamVersion | undefined;
+    let droppedAt: number | undefined;
     const follow = (): void => {
       if (follower === undefined) return;
       follower.open('tail' as never, last ?? { epoch: 1, seq: 0 }, ((event: StreamEvent<BusPayload, BusPayload>) => {
         if (event.kind !== 'item') return;
         heard.push(event.body as number);
         last = event.version;
+        if (heard.length === 10 && droppedAt === undefined) {
+          droppedAt = heard.length;
+          reachable = false;
+          connections[0]?.drop();
+        }
       }) as never);
     };
     const link = new HostLink({
@@ -120,8 +126,9 @@ describe('H17: the host link drops mid-reply', () => {
     await until(() => attached.length === 1, 'the first link');
     for (let n = 1; n <= 20; n += 1) tail.append(n);
     await until(() => heard.length >= 10, 'part of the reply');
-    reachable = false;
-    connections[0]?.drop();
+    expect(droppedAt).toBe(10);
+    expect(droppedAt).toBeLessThan(20);
+    expect(heard).toHaveLength(10);
     for (let n = 21; n <= 60; n += 1) tail.append(n);
     // Thirty seconds down, a second at a time, the host retrying on its backoff the whole while
     for (let second = 0; second < 30; second += 1) {

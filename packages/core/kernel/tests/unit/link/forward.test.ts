@@ -1,3 +1,4 @@
+import { parseProcessFrame, parseHostFrame } from '../../../bus/lib/parse.ts';
 import { describe, expect, test } from 'bun:test';
 import type { BusClosed } from '../../../contract/bus/index.ts';
 import {
@@ -99,10 +100,10 @@ describe('rewrite', () => {
     expect(rewrite('h1', 'inward', res('1'))).toEqual({ ok: false });
   });
 
-  test('the other direction of each pair, and every other frame, crosses unchanged', () => {
+  test('the reverse exchanges use the same trusted namespace, and events cross unchanged', () => {
     // Act + Assert
-    expect(rewrite('h1', 'inward', req('7'))).toEqual({ ok: true, frame: req('7') });
-    expect(rewrite('h1', 'outward', res('7'))).toEqual({ ok: true, frame: res('7') });
+    expect(rewrite('h1', 'inward', req('h1/7'))).toEqual({ ok: true, frame: req('7') });
+    expect(rewrite('h1', 'outward', res('7'))).toEqual({ ok: true, frame: res('h1/7') });
     expect(rewrite('h1', 'outward', { t: 'evt', topic: 'x', body: 1 })).toEqual({
       ok: true,
       frame: { t: 'evt', topic: 'x', body: 1 },
@@ -146,12 +147,12 @@ describe('Forwarder', () => {
 
     // Act
     outer.hear(res('h1/1'));
-    outer.hear(req('9'));
+    outer.hear(req('h1/9'));
     inner.hear(res('9'));
 
     // Assert
     expect(inner.sent).toEqual([res('1'), req('9')]);
-    expect(outer.sent).toEqual([res('9')]);
+    expect(outer.sent).toEqual([res('h1/9')]);
   });
 
   test('only exchange frames cross: a hello or a beat belongs to one bus', () => {
@@ -170,7 +171,7 @@ describe('Forwarder', () => {
     expect(inner.sent).toEqual([]);
   });
 
-  test('an answer that is not this crossings closes BOTH buses malformed', () => {
+  test('an answer for another crossing does not close the shared transport', () => {
     // Arrange
     const { inner, outer } = setup();
 
@@ -179,9 +180,9 @@ describe('Forwarder', () => {
     outer.hear(res('h1/2'));
 
     // Assert
-    expect(inner.closedWith?.code).toBe('malformed');
-    expect(outer.closedWith?.code).toBe('malformed');
-    expect(inner.sent).toEqual([]);
+    expect(inner.closedWith).toBeUndefined();
+    expect(outer.closedWith).toBeUndefined();
+    expect(inner.sent).toEqual([res('2')]);
   });
 
   test('a full destination holds frames in order and sends them when it drains', () => {
@@ -194,7 +195,6 @@ describe('Forwarder', () => {
     inner.hear(req('2'));
     outer.answer = 'sent';
     outer.drain();
-    inner.drain();
 
     // Assert
     expect(outer.sent).toEqual([req('h1/1'), req('h1/2')]);
@@ -244,5 +244,151 @@ describe('Forwarder', () => {
   test('a name with a slash, or none, is refused at construction', () => {
     expect(() => new Forwarder('a/b', new Port(), new Port())).toThrow(RangeError);
     expect(() => new Forwarder('', new Port(), new Port())).toThrow(RangeError);
+    expect(() => new Forwarder('x'.repeat(65), new Port(), new Port())).toThrow(RangeError);
+  });
+});
+
+describe('shared forwarding regressions', () => {
+  const stream = (id: string) => ({
+    t: 'stream-open',
+    stream: id,
+    caller: 'work',
+    topic: 'tail',
+    from: 'none',
+    window: 2,
+  });
+  const item = (id: string, body: unknown) => ({ t: 'stream-item', stream: id, version: { epoch: 1, seq: 1 }, body });
+
+  test('two callers exchange requests and stream data concurrently through one shared outer transport', () => {
+    // Arrange
+    const one = new Port();
+    const two = new Port();
+    const outer = new Port();
+    new Forwarder('h1', one, outer);
+    new Forwarder('h2', two, outer);
+    const answer = (id: string, value: string) => ({ ...(res(id) as object), result: { ok: true, value } });
+    // Act: both links originate the same ids.
+    one.hear(req('same'));
+    two.hear(req('same'));
+    one.hear(stream('same'));
+    two.hear(stream('same'));
+    outer.hear(answer('h1/same', 'one answer'));
+    outer.hear(item('h2/same', 'two'));
+    outer.hear(answer('h2/same', 'two answer'));
+    outer.hear(item('h1/same', 'one'));
+    // Concurrent requests and streams in the other direction are explicitly addressed to their link.
+    const requestOne = { ...(req('h1/server') as object), body: 'one request', principal: { kind: 'owner' } };
+    const requestTwo = { ...(req('h2/server') as object), body: 'two request', principal: { kind: 'owner' } };
+    outer.hear(requestOne);
+    outer.hear(requestTwo);
+    outer.hear(stream('h1/server-tail'));
+    outer.hear(stream('h2/server-tail'));
+    one.hear(answer('server', 'one response'));
+    two.hear(answer('server', 'two response'));
+    two.hear(item('server-tail', 'two reply'));
+    one.hear(item('server-tail', 'one reply'));
+    // Assert: no answer or stream item leaks to the other caller, and nobody closes the shared bus.
+    expect(one.sent).toEqual([
+      answer('same', 'one answer'),
+      item('same', 'one'),
+      { ...requestOne, id: 'server' },
+      stream('server-tail'),
+    ]);
+    expect(two.sent).toEqual([
+      item('same', 'two'),
+      answer('same', 'two answer'),
+      { ...requestTwo, id: 'server' },
+      stream('server-tail'),
+    ]);
+    expect(outer.sent.slice(0, 4)).toEqual([req('h1/same'), req('h2/same'), stream('h1/same'), stream('h2/same')]);
+    expect(outer.sent.slice(-4)).toEqual([
+      answer('h1/server', 'one response'),
+      answer('h2/server', 'two response'),
+      item('h2/server-tail', 'two reply'),
+      item('h1/server-tail', 'one reply'),
+    ]);
+    expect([one.closedWith, two.closedWith, outer.closedWith]).toEqual([undefined, undefined, undefined]);
+    for (const frame of outer.sent) expect(parseProcessFrame(frame)).toBeDefined();
+    for (const frame of [...one.sent, ...two.sent]) expect(parseHostFrame(frame)).toBeDefined();
+    // A peer-supplied namespace can only become content inside its own trusted namespace.
+    one.hear(res('h2/server'));
+    expect(outer.sent.at(-1)).toEqual(res('h1/h2/server'));
+  });
+
+  test.each(['outward', 'inward'])('only the destination drain releases %s frames', direction => {
+    // Arrange
+    const inner = new Port();
+    const outer = new Port();
+    new Forwarder('h1', inner, outer);
+    const destination = direction === 'outward' ? outer : inner;
+    destination.answer = 'full';
+    // Act
+    if (direction === 'outward') inner.hear(req('1'));
+    else outer.hear(res('h1/1'));
+    destination.answer = 'sent';
+    destination.drain();
+    // Assert
+    expect(destination.sent).toEqual([direction === 'outward' ? req('h1/1') : res('1')]);
+  });
+
+  test.each(['x'.repeat(128), '😺'.repeat(64)])('a full-length request id survives forwarding (%s)', id => {
+    // Arrange + Act
+    const outward = rewrite('n'.repeat(64), 'outward', req(id));
+    // Assert
+    if (!outward.ok) throw new Error('not rewritten');
+    expect(parseProcessFrame(outward.frame)).toBeDefined();
+    expect(rewrite('n'.repeat(64), 'inward', res(prefixed('n'.repeat(64), id)))).toEqual({ ok: true, frame: res(id) });
+  });
+
+  test('a full-length stream id survives forwarding and still rejects overlong raw ids', () => {
+    // Arrange + Act
+    const name = 'n'.repeat(64);
+    const id = 's'.repeat(64);
+    const outward = rewrite(name, 'outward', stream(id));
+    // Assert
+    if (!outward.ok) throw new Error('not rewritten');
+    expect(parseProcessFrame(outward.frame)).toBeDefined();
+    expect(parseHostFrame(item(prefixed(name, id), 1))).toBeDefined();
+    expect(parseProcessFrame(stream('s'.repeat(65)))).toBeUndefined();
+    expect(parseProcessFrame(req('r'.repeat(129)))).toBeUndefined();
+    expect(parseProcessFrame(req(prefixed(name, 'r'.repeat(129))))).toBeUndefined();
+  });
+});
+
+describe('forwarding admission boundaries', () => {
+  test.each([{ t: 'req' }, { t: 'res', id: 1 }, { t: 'stream-credit' }])(
+    'an unreadable outward exchange closes both endpoints (%j)',
+    input => {
+      // Arrange
+      const inner = new Port();
+      const outer = new Port();
+      new Forwarder('h1', inner, outer);
+      // Act
+      inner.hear(input);
+      // Assert
+      expect(inner.closedWith?.code).toBe('malformed');
+      expect(outer.closedWith?.code).toBe('malformed');
+    },
+  );
+  test('unaddressed outer exchanges are not delivered or treated as failures of unrelated links', () => {
+    // Arrange
+    const inner = new Port();
+    const outer = new Port();
+    new Forwarder('h1', inner, outer);
+    // Act
+    outer.hear(res('unaddressed'));
+    outer.hear({ t: 'stream-item' });
+    // Assert
+    expect(inner.sent).toEqual([]);
+    expect(inner.closedWith).toBeUndefined();
+    expect(outer.closedWith).toBeUndefined();
+  });
+  test('a longer namespaced id still requires a valid crossing name and bounded raw part', () => {
+    // Arrange + Act + Assert
+    expect(parseProcessFrame(req(prefixed('bad name', 'x'.repeat(128))))).toBeUndefined();
+    expect(parseProcessFrame(req(prefixed('n', 'x'.repeat(129))))).toBeUndefined();
+    expect(parseProcessFrame({ t: 'stream-close', stream: prefixed('n', 's'.repeat(65)) })).toBeUndefined();
+    expect(parseProcessFrame({ t: 'stream-close', stream: prefixed('bad name', 's'.repeat(64)) })).toBeUndefined();
+    expect(splitId('name/part/last')).toEqual({ name: 'name', id: 'part/last' });
   });
 });

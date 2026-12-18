@@ -1,40 +1,14 @@
 /**
- * THE ID FORWARDER (docs/relay-protocol.md §18, docs/process-bus.md "Ids are matched by caller, principal and id").
- *
- * Several processes on several machines reach ONE engine on the daemon, and each picks its own ids ("1", "2", …). The
- * engine keys its answer memory, its caps and the store's `requests` row by (caller, principal, id), so two hosts that
- * both ask with id "1" must never share a key. The fix lives in ONE place, here: a frame that crosses OUTWARD, towards the
- * shared engine, has the id it ORIGINATED rewritten to `<name>/<id>`; the answer comes back INWARD with the same prefixed id
- * and is stripped to what its asker chose. The engine reads an id as opaque text and never splits it.
- *
- * WHO ORIGINATED decides, never the frame's direction alone:
- *
- * - frames the ORIGINATOR sends (`req`, `cancel`, `stream-open`, `stream-credit`, `stream-close`) are PREFIXED going outward;
- * - frames the RESPONDER sends (`res`, `stream-item`, `stream-reset`, `stream-end`) are STRIPPED coming inward, and a
- *   response that does not carry this name is refused: it answers nothing this forwarder sent;
- * - everything else, and the other direction of each pair, crosses unchanged (an outer-originated request already has an id
- *   unique to its caller).
- *
- * `name` is the caller's own name for the crossing: a host's link id on the host side, the plugin id on the daemon side. It
- * may not contain `/`, so an id splits on the FIRST one and an inner id may contain any number of them.
+ * The trusted link namespace at a shared bus crossing. Every outward exchange id, including replies and stream items,
+ * is stamped with this crossing's configured name. Every inward exchange is addressed to exactly one such name and
+ * stripped there; unrelated forwarders ignore it. Requests in either direction therefore have the same isolation as
+ * their replies. A peer cannot choose another crossing by putting a namespace in its own raw id.
  */
 import type { BusClosed, BusCloseCode } from '../../../contract/bus/index.ts';
 import type { Cancel } from '../../../contract/ports/clock.ts';
 
-/** What a crossing may be called: no `/`, so the first one always ends the name. */
-const FORWARD_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
-
-const SEPARATOR = '/';
-
-/** The prefixed spelling of an id. `name` is trusted to match {@link FORWARD_NAME_PATTERN}: the forwarder checks it once. */
-export const prefixed = (name: string, id: string): string => `${name}${SEPARATOR}${id}`;
-
-/** The caller and the inner id of a prefixed id, split on the FIRST `/`. `undefined` for no `/`, an empty name or an empty id. */
-export function splitId(id: string): { readonly name: string; readonly id: string } | undefined {
-  const at = id.indexOf(SEPARATOR);
-  if (at <= 0 || at === id.length - 1) return undefined;
-  return { name: id.slice(0, at), id: id.slice(at + 1) };
-}
+import { prefixed, splitId, validForwardName } from '../../../contract/bus/forward-id.ts';
+export { prefixed, splitId } from '../../../contract/bus/forward-id.ts';
 
 const ORIGINATOR_FRAMES: ReadonlySet<string> = new Set([
   'req',
@@ -46,6 +20,8 @@ const ORIGINATOR_FRAMES: ReadonlySet<string> = new Set([
 const RESPONDER_FRAMES: ReadonlySet<string> = new Set(['res', 'stream-item', 'stream-reset', 'stream-end']);
 
 /** The field that names the originator's id on each frame: a request's `id`, a stream's `stream`. */
+const ID_FRAMES: ReadonlySet<string> = new Set([...ORIGINATOR_FRAMES, ...RESPONDER_FRAMES]);
+
 const idField = (t: string): 'id' | 'stream' => (t.startsWith('stream-') ? 'stream' : 'id');
 
 export type Rewritten = { readonly ok: true; readonly frame: unknown } | { readonly ok: false };
@@ -59,8 +35,7 @@ export function rewrite(name: string, direction: 'outward' | 'inward', frame: un
   const loose = frame as Loose;
   const t = loose.t;
   if (typeof t !== 'string') return { ok: false };
-  const wanted = direction === 'outward' ? ORIGINATOR_FRAMES : RESPONDER_FRAMES;
-  if (!wanted.has(t)) return { ok: true, frame };
+  if (!ID_FRAMES.has(t)) return { ok: true, frame };
   const field = idField(t);
   const id = loose[field];
   if (typeof id !== 'string') return { ok: false };
@@ -94,7 +69,7 @@ const malformed: BusClosed = {
 /**
  * Bridge two live buses, rewriting ids at the crossing. `inner` is the side whose ids need a namespace; `outer` is the shared
  * engine's. It carries only EXCHANGE frames (requests, answers, cancels, events, streams): a hello, a beat or a drain belongs to
- * ONE bus and never crosses. A frame that cannot be rewritten (a response that is not this crossing's, a frame with no id) closes
+ * ONE bus and never crosses. An outward frame that cannot be rewritten (a frame with no id) closes
  * BOTH buses `malformed`; a destination that stays full past {@link FORWARD_HELD_FRAMES} frames closes both `overflow`. Neither side waits.
  */
 export class Forwarder {
@@ -107,13 +82,12 @@ export class Forwarder {
     private readonly inner: ForwardTransport,
     private readonly outer: ForwardTransport,
   ) {
-    if (!FORWARD_NAME_PATTERN.test(name))
-      throw new RangeError('a forwarding name has no "/" and is 1 to 64 plain characters');
+    if (!validForwardName(name)) throw new RangeError('a forwarding name has no "/" and is 1 to 64 plain characters');
     this.stops = [
       inner.onFrame(frame => this.cross('outward', frame)),
       outer.onFrame(frame => this.cross('inward', frame)),
-      inner.onDrain(() => this.flush('outward')),
-      outer.onDrain(() => this.flush('inward')),
+      inner.onDrain(() => this.flush('inward')),
+      outer.onDrain(() => this.flush('outward')),
       inner.onClosed(closed => this.end(closed, outer)),
       outer.onClosed(closed => this.end(closed, inner)),
     ];
@@ -123,6 +97,12 @@ export class Forwarder {
     if (this.done) return;
     const t = (frame as { readonly t?: unknown } | null)?.t;
     if (!ORIGINATOR_FRAMES.has(String(t)) && !RESPONDER_FRAMES.has(String(t)) && t !== 'evt') return;
+    // The shared transport broadcasts to every crossing. Only this trusted namespace belongs to this link.
+    if (direction === 'inward' && t !== 'evt') {
+      const id = (frame as Loose)[idField(String(t))];
+      const owner = typeof id === 'string' ? splitId(id) : undefined;
+      if (owner?.name !== this.name) return;
+    }
     const rewritten = rewrite(this.name, direction, frame);
     if (!rewritten.ok) {
       this.closeBoth(malformed);

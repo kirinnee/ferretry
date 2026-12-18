@@ -4285,7 +4285,9 @@ session at once (`4403`). The twelve-hour cap on one session applies: the link e
 
 ### Reconnecting
 
-The host owns reconnection. It walks the carriers in order, **direct first, then the relay**, gives each ten seconds to dial, handshake and be
+The host owns reconnection. Each attempt owns its cancellation signal and deadline; timeout or stop cancels it, and a non-cooperative dial
+that returns a carrier later is closed before a handshake. Old attempts cannot clear a restarted walk's deadline.
+It walks the carriers in order, **direct first, then the relay**, gives each ten seconds to dial, handshake and be
 accepted, and after a failed walk waits 0.5 s, doubling to 30 s, before the next. A link that opens resets the wait.
 
 Each connection is a **new session and a new bus** with the **same hello**: same identity, same epoch. The epoch is the process's, not the
@@ -4298,16 +4300,22 @@ or a replayed record ends it (§7), and the answer to every end is a new session
 Several hosts reach one engine, and each picks its own ids. The bus keys its answer memory, its caps and the store's `requests` row by
 (caller, principal, id), so two hosts that both ask with id `1` must never share a key. The **forwarder** is the one place that guarantees it:
 
-| frame (sent by its originator, going outward)                      | rewritten to                 |
-| ------------------------------------------------------------------ | ---------------------------- |
-| `req`, `cancel`                                                    | `id` → `<name>/<id>`         |
-| `stream-open`, `stream-credit`, `stream-close`                     | `stream` → `<name>/<stream>` |
-| `res`, `stream-item`, `stream-reset`, `stream-end` (coming inward) | the prefix is **stripped**   |
+Every outward exchange is stamped with the crossing's **trusted link identity**, including replies and stream items:
 
-`<name>` is the crossing's own name: the link id on the host side, the plugin id on the daemon side. It contains no `/`, so an id splits on the
-**first** one and an inner id may hold any number. An answer that does not carry the crossing's name answers nothing the forwarder sent, and the
-forwarder closes both buses `malformed`. Frames the other way (a request the engine originated, the answer to it) cross unchanged: an id the
-engine chose is already unique to its caller. A hello, beat or drain belongs to one bus and never crosses.
+| direction             | request and cancel id          | stream id                      |
+| --------------------- | ------------------------------ | ------------------------------ |
+| inner → shared engine | `<name>/<id>`                  | `<name>/<stream>`              |
+| shared engine → inner | match this name, then strip it | match this name, then strip it |
+
+The engine also addresses requests and streams it originates with that namespace. A forwarder ignores exchanges addressed to another
+link, so a shared transport can deliver them to every forwarder without cross-delivery or closing an unrelated link. Outward replies and
+stream items receive the configured name just like requests: a peer-supplied prefix becomes part of its raw id and cannot impersonate a
+different link. Events keep their existing broadcast behaviour; hello, beat and drain belong to one bus and never cross.
+
+The name is 1–64 plain characters (letters, digits, underscore, dot, colon or hyphen), chosen from the proven link identity by the caller
+that constructs the crossing, never from an exchange frame. The first slash ends it; raw ids may contain any characters, including slashes.
+The bus parser keeps the complete raw budgets of **128 characters for request ids and 64 for stream ids**, plus one bounded namespace;
+the extra allowance requires a valid name and a raw part within its original bound. Longer bare ids remain refused. That stable spelling also survives reconnect for answer-ledger replay.
 
 ### What a relay can see
 

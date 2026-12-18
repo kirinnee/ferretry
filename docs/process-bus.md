@@ -267,7 +267,7 @@ The engine is library code. Nothing boots it yet. It implements the frames above
 - **Nothing blocks.** A transport that is `full` gets an outbox of 256 frames **or 8 MiB** (eight maximum frames),
   whichever comes first, then the bus is closed with the `overflow` code. That is a local close, not the other side
   ending it, and the supervisor (FT-3) must not count it as a crash. Events, beats and stream items are never held.
-- **Ids are matched by caller, principal and id.** Over the host link a forwarder prefixes its own name onto an id (FT-4); the engine reads an id as opaque text.
+- **Ids are matched by caller, principal and id.** The host link forwarder stamps every outward request, reply and stream id with its trusted crossing name and routes inward exchanges only to that name (relay protocol §18). The parser keeps the full raw request-id budget (128 characters) and stream-id budget (64), with one bounded 64-character namespace in addition.
 
 ## What the transports do
 

@@ -281,3 +281,95 @@ describe('the link and the bus cap', () => {
     expect(closes).toEqual(['too-large']);
   });
 });
+
+describe('attempt cancellation regressions', () => {
+  test('a carrier arriving after its deadline is closed before any handshake', async () => {
+    // Arrange
+    let finish = (_carrier: ClientCarrier | undefined) => {};
+    let signal: AbortSignal | undefined;
+    const h = await harness((rig, connections) => [
+      {
+        carrier: 'direct',
+        dial: input => {
+          signal = input;
+          return new Promise(resolve => {
+            finish = resolve;
+          });
+        },
+      },
+      { ...direct(rig, connections), carrier: 'relay' },
+    ]);
+    // Act
+    h.link.start();
+    await h.rig.clock.advance(milliseconds(LINK_ATTEMPT_DEADLINE_MS));
+    await until(() => h.connected.length === 1, 'relay fallback');
+    const late = h.rig.connect();
+    finish(late.carrier);
+    await until(() => late.ended !== undefined, 'late carrier cleanup');
+    // Assert
+    expect(late.sent).toEqual([]);
+    expect(signal?.aborted).toBe(true);
+    expect(h.connected[0]?.carrier).toBe('relay');
+    expect(h.link.state.state).toBe('linked');
+    h.link.stop();
+  });
+
+  test('a carrier arriving after stop is closed before any handshake', async () => {
+    // Arrange
+    let finish = (_carrier: ClientCarrier | undefined) => {};
+    let signal: AbortSignal | undefined;
+    const h = await harness(() => [
+      {
+        carrier: 'direct',
+        dial: input => {
+          signal = input;
+          return new Promise(resolve => {
+            finish = resolve;
+          });
+        },
+      },
+    ]);
+    // Act
+    h.link.start();
+    h.link.stop();
+    const late = h.rig.connect();
+    finish(late.carrier);
+    await until(() => late.ended !== undefined, 'stopped carrier cleanup');
+    // Assert
+    expect(late.sent).toEqual([]);
+    expect(signal?.aborted).toBe(true);
+    expect(h.connected).toEqual([]);
+    expect(h.link.state.state).toBe('idle');
+  });
+
+  test('old stopped work cannot cancel or replace a restarted walks deadline', async () => {
+    // Arrange
+    const finishes: ((carrier: ClientCarrier | undefined) => void)[] = [];
+    const signals: (AbortSignal | undefined)[] = [];
+    const h = await harness(() => [
+      {
+        carrier: 'direct',
+        dial: signal => {
+          signals.push(signal);
+          return new Promise(resolve => finishes.push(resolve));
+        },
+      },
+    ]);
+    // Act
+    h.link.start();
+    h.link.stop();
+    h.link.start();
+    finishes[0]?.(undefined);
+    await new Promise(resolve => setImmediate(resolve));
+    // Assert: the old work did not turn the new walk into a wait.
+    expect(h.link.state.state).toBe('connecting');
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    expect(signals[0]).not.toBe(signals[1]);
+    await h.rig.clock.advance(milliseconds(LINK_ATTEMPT_DEADLINE_MS));
+    await until(() => h.link.state.state === 'waiting', 'new attempts own deadline');
+    expect(h.link.state).toMatchObject({ state: 'waiting', retryInMs: 500 });
+    expect(signals[1]?.aborted).toBe(true);
+    h.link.stop();
+  });
+});

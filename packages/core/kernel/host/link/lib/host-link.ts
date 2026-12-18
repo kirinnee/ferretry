@@ -12,7 +12,7 @@
 import { milliseconds } from '@ferretry/std';
 import type { Cancel, Clock } from '../../../contract/ports/clock.ts';
 import { type ByteLink, FramedTransport } from '../../../bus/lib/framed.ts';
-import { SessionClient, type ClientCarrier } from '../../session/client/lib/client.ts';
+import { SessionClient, type CarrierEnd, type ClientCarrier } from '../../session/client/lib/client.ts';
 import { APP_SESSION_BYTES, SESSION_CLOSE_CODES, type SessionCrypto, toBase64Url } from '../../session/wire/index.ts';
 import { type HostKeySigner, openHostLink } from './open-link.ts';
 
@@ -22,7 +22,7 @@ export type LinkCarrierName = 'direct' | 'relay';
 /** One way to reach the daemon. `dial` answers a carrier, or `undefined` when this way has nothing to offer right now. */
 export interface LinkDial {
   readonly carrier: LinkCarrierName;
-  dial(): Promise<ClientCarrier | undefined>;
+  dial(signal?: AbortSignal): Promise<ClientCarrier | undefined>;
 }
 
 export interface Backoff {
@@ -60,7 +60,11 @@ export interface HostLinkOptions {
 
 interface Attempt {
   carrier: ClientCarrier | undefined;
+  readonly controller: AbortController;
+  cancel(end: CarrierEnd): void;
 }
+const STOPPED: CarrierEnd = { code: SESSION_CLOSE_CODES.protocolError, reason: 'the host stopped its link' };
+const TIMED_OUT: CarrierEnd = { code: SESSION_CLOSE_CODES.heartbeatTimeout, reason: 'the link did not open in time' };
 
 interface Opened {
   readonly client: SessionClient;
@@ -73,7 +77,8 @@ export class HostLink {
   private attempt = 0;
   private delayMs = 0;
   private cancelWait: Cancel | undefined;
-  private cancelDeadline: Cancel | undefined;
+  private active: Attempt | undefined;
+  private generation = 0;
   private closeLink: (() => void) | undefined;
 
   constructor(private readonly options: HostLinkOptions) {}
@@ -86,16 +91,17 @@ export class HostLink {
     if (this.running) return;
     this.running = true;
     this.delayMs = 0;
-    void this.connect();
+    void this.connect(++this.generation);
   }
 
   /** End the link and stop walking. Safe to call at any time, any number of times. */
   stop(): void {
     this.running = false;
     this.cancelWait?.();
-    this.cancelDeadline?.();
+    this.generation += 1;
+    this.active?.cancel(STOPPED);
+    this.active = undefined;
     this.cancelWait = undefined;
-    this.cancelDeadline = undefined;
     this.closeLink?.();
     this.closeLink = undefined;
     this.set({ state: 'idle' });
@@ -106,73 +112,87 @@ export class HostLink {
     this.options.onState?.(state);
   }
 
-  private async connect(): Promise<void> {
+  private live(generation: number): boolean {
+    return this.running && this.generation === generation;
+  }
+
+  private async connect(generation: number): Promise<void> {
     this.attempt += 1;
     this.set({ state: 'connecting', attempt: this.attempt });
     for (const dial of this.options.dials) {
-      if (!this.running) return;
-      const linked = await this.tryDial(dial);
+      if (!this.live(generation)) return;
+      const linked = await this.tryDial(dial, generation);
       if (linked) return;
     }
-    if (this.running) this.wait('no way to reach the daemon is open right now');
+    if (this.live(generation)) this.wait('no way to reach the daemon is open right now', generation);
   }
 
   /** One carrier: dial, handshake, prove, open. `true` once linked; a failure of any step is "try the next". */
-  private async tryDial(dial: LinkDial): Promise<boolean> {
-    const attempt: Attempt = { carrier: undefined };
-    const timedOut = new Promise<undefined>(resolve => {
-      this.cancelDeadline = this.options.clock.after(milliseconds(LINK_ATTEMPT_DEADLINE_MS), () => {
+  private async tryDial(dial: LinkDial, generation: number): Promise<boolean> {
+    const attempt: Attempt = { carrier: undefined, controller: new AbortController(), cancel: () => undefined };
+    let cancelDeadline: Cancel | undefined;
+    const cancelled = new Promise<undefined>(resolve => {
+      attempt.cancel = end => {
+        if (attempt.controller.signal.aborted) return;
+        attempt.controller.abort(end);
+        cancelDeadline?.();
+        attempt.carrier?.close(end.code, end.reason);
         resolve(undefined);
-      });
+      };
     });
+    this.active = attempt;
+    cancelDeadline = this.options.clock.after(milliseconds(LINK_ATTEMPT_DEADLINE_MS), () => attempt.cancel(TIMED_OUT));
     const work = this.openOn(dial, attempt).catch((): undefined => undefined);
-    const opened = await Promise.race([work, timedOut]);
-    this.cancelDeadline?.();
-    this.cancelDeadline = undefined;
-    if (opened === undefined) {
-      // Closing the carrier ends the session at whatever step it had reached, so late work opens nothing.
-      attempt.carrier?.close(SESSION_CLOSE_CODES.heartbeatTimeout, 'the link did not open in time');
+    const opened = await Promise.race([work, cancelled]);
+    // Cleanup belongs to this attempt alone, even if stop/start installed a new active attempt meanwhile.
+    cancelDeadline();
+    if (this.active === attempt) this.active = undefined;
+    if (opened === undefined || attempt.controller.signal.aborted || !this.live(generation)) {
+      attempt.cancel(this.live(generation) ? TIMED_OUT : STOPPED);
       return false;
     }
-    return this.linked(opened, dial.carrier);
+    return this.linked(opened, dial.carrier, generation);
   }
 
   private async openOn(dial: LinkDial, attempt: Attempt): Promise<Opened | undefined> {
-    const carrier = await dial.dial();
+    const signal = attempt.controller.signal;
+    const carrier = await dial.dial(signal);
     if (carrier === undefined) return undefined;
+    if (signal.aborted) {
+      const end = signal.reason as CarrierEnd;
+      carrier.close(end.code, end.reason);
+      return undefined;
+    }
     attempt.carrier = carrier;
     const client = new SessionClient({ crypto: this.options.crypto, daemonId: this.options.daemonId, carrier });
-    if (!(await client.handshake()).ok) return undefined;
+    if (!(await client.handshake()).ok || signal.aborted) return undefined;
     const appSession = toBase64Url(this.options.crypto.randomBytes(APP_SESSION_BYTES));
     const link = await openHostLink(client, this.options.signer, appSession);
-    return link.ok ? { client, link: link.link } : undefined;
+    return link.ok && !signal.aborted ? { client, link: link.link } : undefined;
   }
 
-  private linked(opened: Opened, carrier: LinkCarrierName): boolean {
-    if (!this.running) {
-      opened.client.close(SESSION_CLOSE_CODES.protocolError, 'the host stopped its link');
-      return true;
-    }
+  private linked(opened: Opened, carrier: LinkCarrierName, generation: number): boolean {
     const transport = new FramedTransport<unknown>(opened.link, LINK_MAX_FRAME_BYTES);
     this.closeLink = () => opened.client.close(SESSION_CLOSE_CODES.protocolError, 'the host stopped its link');
     this.delayMs = 0;
     this.set({ state: 'linked', carrier });
     transport.onClosed(closed => {
+      if (!this.live(generation)) return;
       this.closeLink = undefined;
-      if (this.running) this.wait(closed.sentence);
+      this.wait(closed.sentence, generation);
     });
     this.options.onConnected(transport, carrier);
     return true;
   }
 
   /** Say why, wait the backoff the clock owns, and walk again. */
-  private wait(sentence: string): void {
+  private wait(sentence: string, generation: number): void {
     const backoff = this.options.backoff ?? DEFAULT_LINK_BACKOFF;
     this.delayMs = this.delayMs === 0 ? backoff.initialMs : Math.min(this.delayMs * 2, backoff.maxMs);
     this.set({ state: 'waiting', sentence, retryInMs: this.delayMs });
     this.cancelWait = this.options.clock.after(milliseconds(this.delayMs), () => {
       this.cancelWait = undefined;
-      if (this.running) void this.connect();
+      if (this.live(generation)) void this.connect(generation);
     });
   }
 }
