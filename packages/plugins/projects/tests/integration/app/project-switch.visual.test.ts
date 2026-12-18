@@ -197,7 +197,11 @@ describe('Switch project and pins', () => {
             expect(await shortcuts.count()).toBe(0);
             await tab.locator('[data-project-switch-open]').click();
             await tab.locator('[data-switch-row="docs"] [data-switch-pin]').click();
-            await tab.getByRole('button', { name: 'Close the project switcher', exact: true }).click();
+            await tab
+              .locator('[data-project-switch="sheet"]')
+              .getByRole('button', { name: 'Close the project switcher', exact: true })
+              .click();
+            await tab.locator('[data-bottom-sheet="project-switch"]').waitFor({ state: 'detached' });
             await tab.waitForSelector('.fy-nav--bottom .fy-nav__shortcut');
             expect(await shortcuts.allTextContents()).toEqual(['docs']);
             expect(await shortcuts.first().getAttribute('href')).toContain('/d/ws/projects/');
@@ -208,8 +212,13 @@ describe('Switch project and pins', () => {
             await tab.waitForSelector('[data-project-switch-open][aria-label="docs, switch project"]');
             await tab.locator('[data-project-switch-open]').click();
             await tab.locator('[data-switch-row="docs"] [data-switch-pin]').click();
-            await tab.getByRole('button', { name: 'Close the project switcher', exact: true }).click();
+            await tab
+              .locator('[data-project-switch="sheet"]')
+              .getByRole('button', { name: 'Close the project switcher', exact: true })
+              .click();
+            await tab.locator('[data-bottom-sheet="project-switch"]').waitFor({ state: 'detached' });
             expect(await shortcuts.count()).toBe(0);
+            await noSideways(tab);
             await shot('phone-unpinned-nav');
           }));
     }

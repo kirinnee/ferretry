@@ -99,6 +99,18 @@ if (view === 'nav') {
         phone: { nav: { side: 'bottom' } },
       },
       answer: request => {
+        if (request.path.endsWith('/repos/scan'))
+          return {
+            status: 202,
+            headers: {},
+            body: {
+              id: id(99),
+              kind: 'scan',
+              phase: 'done',
+              repos: { repos: [], truncated: false },
+              startedAt: '2026-09-20T10:00:00.000Z',
+            },
+          };
         const body = request.path === '/v1/projects' ? PROJECTS : request.path === '/v1/ferrets' ? [] : undefined;
         return body === undefined ? undefined : { status: 200, headers: {}, body };
       },
