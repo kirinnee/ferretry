@@ -156,6 +156,26 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
     signIn: SignInIdSchema,
     identity: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
   }),
+  /**
+   * ONE approval for a whole sign-in chain, asked under the chain's ROOT (W1-6): the profile and the root sign-in. The
+   * children it covers never raise their own, and a root that expired is one ask however many sites hang off it.
+   */
+  z.strictObject({
+    kind: z.literal('sign-in-chain'),
+    profile: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
+    root: SignInIdSchema,
+  }),
+  /**
+   * THE JUST-IN-TIME GRANT (W1-8): the one yes a ferret asks for to sign in through a chain in a browser profile. One ask per
+   * ferret, profile and chain root; the card is STANDING, so a second site on the same root joins the open card and a root
+   * that expired is a new card. It names ids only.
+   */
+  z.strictObject({
+    kind: z.literal('sign-in-grant'),
+    ferret: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/u),
+    profile: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
+    root: SignInIdSchema,
+  }),
   /** A staged 2FA seed waiting for the owner's passkey (S101): the stage alone, never the account. */
   z.strictObject({ kind: z.literal('two-factor-seed'), stage: TwoFactorStageIdSchema }),
 ]);
@@ -174,6 +194,8 @@ const DefaultsMapSchema = z
  * the permission, and a line can only choose among the sign-ins the daemon matched. So no edit loosens anything.
  */
 export const AccountsConfigSchema = z.strictObject({
+  /** How strong a just-in-time grant's yes is (W1-8); absent is `app`. Turning it DOWN is a loosening ({@link signInApprovalDifferences}). */
+  signInApproval: z.enum(['app', 'passkey', 'off']).optional(),
   /** Machine-wide: the starred account per key. */
   sites: DefaultsMapSchema.optional(),
   /** Per board project, by its id or its exact name. */

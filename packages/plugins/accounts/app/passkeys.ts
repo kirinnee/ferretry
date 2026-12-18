@@ -34,6 +34,8 @@ export interface AccountsPasskeys {
   readonly taskPlan: (stage: TaskPlanStageId, words: PasskeyWords) => Promise<boolean>;
   /** `add-2fa-key`, bound to the staged seed; the words name the account from the daemon's own list. */
   readonly addKey: (stage: TwoFactorStageId, words: string) => Promise<boolean>;
+  /** `approve-sign-in-grant`: the passkey a just-in-time grant's yes takes at strength `passkey` (no stage: the card is the ask). */
+  readonly signInGrant: () => Promise<boolean>;
 }
 
 /** Today's `store.stepUp.require(daemon, words.does, 'explicit', act, stage, words)`, one per act. */
@@ -45,6 +47,7 @@ export function bindPasskeys(ask: ShellAsk, daemon: string): AccountsPasskeys {
     pasteRule: (stage: PasteRuleStageId, words, act) => bound(act, stage, words),
     taskPlan: (stage, words) => bound('approve-task-plan', stage, words),
     addKey: (stage, words) => ask(daemon, { actId: 'add-2fa-key', act: words, subject: stage }),
+    signInGrant: () => ask(daemon, { actId: 'approve-sign-in-grant', act: 'let a ferret sign in' }),
   };
 }
 

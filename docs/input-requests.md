@@ -95,6 +95,25 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
 - **Agendas are unchanged**: an agenda item is still answered on its own page; the modal is only for a Request that needs a
   typed or tapped answer now. `<html data-fy-input-modal="open">` is the one plain signal that the modal is up.
 
+- **Sign-in approvals are Requests too.** Accounts registers a second kind (`accounts.sign-in`, a background view in its
+  app half, `features/sign-in-approval/request-kind.tsx`) for the three Requests an owner answers with a yes or a number: an
+  approve-on-phone, a ferret's recipe suggestion and a staged 2FA key. It lists this machine's open asks that
+  Accounts raised (the Agenda's one machine-wide read, quiet; each raise key names its Request and is read once). A phone
+  approval is rank 0 (it expires in seconds), the others rank 1. **Every such Request opens with one line saying which ferret
+  wants which account, on which site and profile** (`ferret · account · site · profile`), built from facts the daemon
+  told the app (the approval, the account list, the 2FA stage), never from the ask's text; a part nothing names is
+  left out, and a machine that wants the owner's unlock for those reads leaves them out and names only the ferret. The
+  profile part has no fact to read yet, so none names one today. Task plans and rule suggestions stay on their ask page.
+  The ask page draws the daemon's words for these three and one **Open to answer** button that calls `openRequest`; an app
+  that cannot name the ask or the machine draws it inline as before.
+  These Requests use the shell's **background** client, so every read and write is a background call: a step-up refusal after
+  the unlock runs out shows as a refusal, never a prompt. The one prompt they raise is the explicit one: **saving a 2FA key
+  always takes a passkey** (`add-2fa-key`, the shell's one prompt bound to this machine and the staged key, asked before
+  the commit), here as on the ask page and in Settings.
+- **Plugin install and update approvals** are standing asks Plugin Host raises, answered in Settings › Plugins. They have no
+  Request of their own yet: the yes there needs the plugin hash and the passkey for the lasting act (W0-9), so it
+  arrives with that piece.
+
 The dialog is one call site (`requests-host.tsx`); the full-screen variant is a change to that call alone.
 
 ## The shapes
@@ -1237,7 +1256,8 @@ caller must prove, the admin token on loopback included (the others are `approve
 > **The app draws it.** The agenda shows the input only for a daemon that reports `input.phone-approval.1`
 > (`DAEMON_FEATURES.phoneApproval`); an older daemon refuses `push: true` and the app shows nothing.
 > The Accounts app draws it (`packages/plugins/accounts/app/features/sign-in-approval/`) and decides what it shows in
-> that feature's `lib/` module.
+> that feature's `lib/` module. It is drawn in the Requests modal (see above), under the line naming the ferret, the
+> account and the site; the ask page shows its words and a button that opens the modal.
 
 A sign-in that waits for a push the owner approves on their phone has its own input, a `PhoneApproval`. It is
 not an input request, because nothing is typed.
@@ -1657,6 +1677,106 @@ pair forgotten.
 identity is not listed until a ferret uses that sign-in there. A provider's chooser-only sign-in (no direct row after recovery) is a declared gap, and so is a forgotten
 link on a machine whose owner never sees the ask (it simply stays forgotten). The Browsers list shows what Accounts says and works nothing out
 itself: on a machine without Accounts, or for a device that may not read it, the list is simply absent.
+
+### The sign-in tree of a profile, and one approval per chain
+
+Design: [Signing in](https://ferretry-secrets.pages.dev/sign-in/#tree). Today's "signs in with" link (`method.via`) is read as a
+**tree per browser profile**: Google is the root, GitHub hangs off it, another site hangs off GitHub. A node is one sign-in,
+tagged with its account and the profile, with its parent (the provider sign-in) and whether it is **signed in** now: an edge
+above is live in the profile and no page has shown it signed out since. The tree is built from the links Accounts already holds
+and nothing else (`signInTree`, `contract/routes/sign-in-tree.ts`); a provider the profile has not signed in yet still shows, as
+a node that needs it. It holds names, ids, places and times only. (The tree **view** is a later piece; this is the daemon half.)
+
+**The chain.** `signInChain(profile, host)` answers the ordered chain one login runs: the provider sign-ins root first, the site's
+own sign-in last, and `needs`, what must still run. A node already signed in is skipped, and so is everything above it: Vercel
+via GitHub via Google asks nothing about Google while GitHub is live.
+
+**One approval, keyed by the root.** `chainAsk` keys the ask `accounts.sign-in-chain:<profile>:<root sign-in>` (ref
+`sign-in-chain`), never by a child. Every site on the same tree in the same profile is the **same ask**, and the ask covers
+every node that must run, root first. A root that expired is therefore one ask at the root, however many sites hang off it, and a
+site that is already signed in asks nothing. The key names ids only, never an account or a value, and only the daemon raises it.
+
+**Refused in words, never guessed.** No chain is drawn when: nobody signs in at the host (`unknown-site`); two accounts hold it and
+none is signed in under the profile (`ambiguous-account`: a second account at a site needs its own profile); the `via` links go
+round in a circle (`cycle`; saving such a link is already refused, and the walk ends anyway); a provider has no sign-in of its own
+on a site (`no-provider`); the chain is longer than nine nodes (`too-long`); or a node that must run
+is at a site where this profile is **already signed in as a different account** (`other-profile`: one account per site per profile,
+so use another profile for this site). A sign-in held only in **another** profile is never a reason to refuse: the node says
+`elsewhere` as information, and a provider that is not needed (the next node down is live) is not touched at all.
+
+**Honest limits.** "Signed in" is what Accounts last saw, not a live check of the browser, so a session that ended unseen shows as
+signed in until a page says otherwise. The chain's own ask (`sign-in-chain`) is not raised by anything: the just-in-time grant below
+reads the chain's root and nodes from `chainAsk` and raises its own request, which adds the ferret to the key.
+
+### The just-in-time grant
+
+Design: [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/) (owner ruling 17 Dec 2026). Before a ferret signs in through
+a chain in a browser profile it needs **one yes for that chain**. The yes is a plain yes or no in the Requests modal: **no passkey by
+default**, the unlocked phone is the check. The daemon half is `daemon/lib/just-in-time/`; the request in the Requests modal is described last, below.
+
+- **One request per ferret, profile and chain root**, raised by the daemon under `accounts.sign-in-grant:<ferret>:<profile>:<root
+sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words name the sites, never an account). It is a
+  **standing** ask (a task): while it is open a second site on the same root is **merged** into the request, which is re-worded in
+  place to list every sign-in it covers, root first; once it closes, the next need raises a **new** request (so a root that expired,
+  or a no, asks again). Every raise of a standing request carries the episode it opened in, so a new request is never a replay of the old.
+- **A yes binds the request the owner saw.** The answer names the request and the sign-ins it listed; if the request was merged and
+  re-worded since, or closed and a new one opened, the answer is `changed`: nothing is granted and the request stays open to be
+  read again. Needs on one root are taken one at a time, so a merge always builds on the last raise. A request Asks shows as closed
+  (dismissed in the agenda, retired) is never granted on and the next need raises a new one; a request left open by a restart is
+  closed as `source-gone` at boot.
+- **An answer is taken in the same line as the needs, and it grants only when Asks says THIS call consumed the revision the owner saw.**
+  An answer waits its turn behind any need on the same root, so it never closes a request a need is re-wording. The owner's answer
+  carries the revision (Asks' `version`) they read, and Asks closes the request in **one step** only if it is open at exactly that
+  revision (`closeIfRevision`, the check and the close in one decision on the ask's own queue), answering whether THIS call did it. An
+  edit in the agenda since the owner read the request moves its revision, so the close is refused, nothing is granted and the request
+  stays open to be read again (`changed`); a request the owner dismissed meanwhile grants nothing either (the answer reads as gone).
+- **A stop or a revoke wins over everything that began before it.** A ferret's stop and a profile or chain revoke move a generation
+  (per ferret, per profile and per request) and drop EVERY affected request **before any close is awaited**; they close them after.
+  A need or an answer takes the generations when it is called and may publish a request or grant only while they still hold, checked
+  again after each wait on Asks: an answer on any root from before the stop (or arriving while the first close is still pending)
+  grants nothing, and a raise in flight across a stop closes the request it raised and publishes no answerable one.
+  **A request a stop or a revoke dropped is voided for good, and its replacement is a NEW request.** Its ask id goes on a voided list
+  (memory only) and is never registered or answered again, and the generation rides in the request's raise key, so while the old
+  one is still open in Asks (its close pending) a repeat need cannot be handed it back: it raises a new ask. If Asks still returns a
+  voided id, the need closes it, publishes nothing and answers `unavailable`; the ferret's next need raises fresh.
+- **A yes binds the listed sign-ins only.** It covers THAT ferret in THAT profile, for those nodes, **until the ferret stops, or
+  8 hours, whichever comes first** (a stopped or gone ferret ends its grants and closes its requests; a restart forgets every grant,
+  so a ferret asks again, never the other way round). A node the request did not list asks again, on its own merged request; **a second yes on the same root never shortens an earlier one**: the sign-ins it already covered keep their original expiry, and only the newly approved ones get the new 8 hours. The owner
+  can take a grant back at any time (`revoke`: one chain's, or every grant of a ferret in a profile).
+- **The grant gates the PROFILE.** While it stands the ferret can use **every site already signed in there**, not only the ones the
+  request named. The owner accepted this on 17 Dec; the answer to wanting less is secure mode (a fresh, empty profile).
+- **Strength** is one line in `accounts.yaml`, `signInApproval`: `app` (the default, a plain yes), `passkey` (a yes, then the
+  owner's passkey: an answer without a verified proof grants nothing and leaves the request open) or `off` (no request; an **Ask first**
+  account is used with no ask). **Use automatically** accounts never ask and **Never** accounts never fill, whatever it says.
+  Turning it **up** is free; turning it **down** (`passkey`→`app`, anything→`off`, or removing a `passkey` line) is a loosening,
+  so it is in effect at once only for somebody at the machine or a device that proved a passkey for the act, and held for the owner
+  otherwise ([config-files.md](config-files.md)). The acts that **outlast one login** (Use automatically, a code seed, In every
+  terminal, reveal or export, a plugin install) always take a passkey, whatever this says.
+- **Asks approves nothing.** The owner's yes or no reaches `JustInTimeGrants.answer`, never Asks' generic answer; the route that calls
+  it is below.
+
+**The grant in the Requests modal** (W1-9; Accounts registers it as its own request kind beside the sign-in kind, so Asks draws the
+queue and Accounts draws and answers it). Design: [The modal](https://ferretry-secrets.pages.dev/grant/#modal).
+
+- **One screen says which ferret wants which accounts, on which site and profile.** The header line is the sign-in kind's (ferret, then the
+  account and site the chain ENDS at, then the profile); every word comes from what the daemon lists (ids, labels, places), never the
+  ask's text. A chain lists **every sign-in, root first**, and takes **one Yes for all of it**. A grant waits on a blocked ferret, so it
+  comes after a code and before a suggestion. The ask page keeps the daemon's words and a button that opens the modal on that ask.
+- **Two person routes**, both `secrets.use` (a request names accounts): `GET /v1/sign-in-grants` lists the open requests (ask id, the revision
+  Asks holds now, ferret, profile, root, strength, the steps root first, and any first-seen forms) and `POST /v1/sign-in-grants/:ask/answer`
+  takes the yes or no. A ferret is refused `owner_only` on both, and no tool, verb or generic ask answer reaches the grant.
+- **The yes sends what the screen SHOWED**: the ask, the revision and the sign-ins it listed. A moved request (merged and re-worded, edited in the
+  agenda, or closed and raised again) answers `changed`: nothing is granted and the modal reads the list again and draws the request that
+  stands now. A request that has ended is answered as gone.
+- **Strength.** `app` (the default) is a plain Yes / No. At `passkey` the app asks the shell's one passkey prompt for the act
+  `approve-sign-in-grant` right after the yes and sends nothing if it is dismissed (a device that cannot ask offers no yes and says why);
+  the route then claims that one fresh proof, lazily, so a stale yes or a no spends none ([grants.md](grants.md#a-just-in-time-grant-is-not-a-device-grant)).
+  The owner at the machine (the ungoverned admin token) is the check itself. A yes at `off` strength never reaches the modal, because no
+  request is raised.
+- **A first-seen sign-in form shows a picture**, approved by the same yes and never asked again for that form. The screen draws a form's
+  picture (`forms`: the sign-in it belongs to and a PNG) as soon as the daemon lists one. **Declared GAP:** nothing lists one yet. The daemon
+  half that SEES a form (the recipe that reads each page, W1-16) and keeps which forms were approved ("never again") comes with it, so
+  today `forms` is always empty and the screen shows no picture.
 
 ## Who reads the terminal
 

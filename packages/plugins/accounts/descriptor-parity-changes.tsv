@@ -24,3 +24,5 @@ route	POST /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage/confirm-in-a
 route	POST /v1/sessions/:sessionId/task-plans/:planId/revoke	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	POST /v1/ferrets/:ferretId/task-plans/:planId/revoke	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 tool	signin_plan	added	the new name of task_plan (O18, owner !A539): task_plan stays as the old name on the same handler
+route	GET /v1/sign-in-grants	added	new in 5.0: the just-in-time grant requests the Requests modal reads (W1-9; no v4 route)
+route	POST /v1/sign-in-grants/:ask/answer	added	new in 5.0: the owner's yes or no to one just-in-time grant request, with a fresh approve-sign-in-grant passkey at strength passkey (W1-9; no v4 route)

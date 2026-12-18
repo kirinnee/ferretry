@@ -1071,6 +1071,23 @@ request schemas are empty objects. That is a real weakening and it is stated rat
   and forward its code can bind this fleet to a provider account THEY control. That is a change to how the
   host behaves, so it sits on `fleet.configure` and the step-up is what stands in front of it.
 
+## A just-in-time grant is not a device grant
+
+A ferret's **just-in-time grant** ([input-requests.md](input-requests.md#the-just-in-time-grant)) is a different thing from every grant
+above. It does not widen what a caller may do on Gate's capabilities; it is the owner's yes that **one ferret may sign in through one
+chain in one browser profile**, for at most 8 hours or until the ferret stops. Three rules meet here:
+
+- **No passkey by default.** A governed device's unlock is the step-up, and where the unlock is on, the yes sits inside it. The yes
+  itself asks only that the phone is unlocked, unless the owner set `signInApproval: passkey` in `accounts.yaml`.
+- **The passkey, at that strength, is its own act: `approve-sign-in-grant`.** The yes route (`POST /v1/sign-in-grants/:ask/answer`, `secrets.use`)
+  claims one fresh proof for exactly that act from a governed caller, and only after the request is known to be the one the owner saw, so a stale
+  yes spends nothing. A proof for another act never buys it, and this one buys no other act. The host's admin token over loopback is
+  ungoverned and is the check itself, as for `approve-connector`.
+- **Turning it down is a loosening.** Lowering that setting (towards `off`) takes a passkey like any loosening; raising it is free.
+- **The acts that outlast one login always take a passkey** (`stepUpOnActions` and the five lasting acts, W0-9), whatever the grant says.
+
+The grant gates the whole profile: the ferret can use every site signed in there. That is accepted, not prevented.
+
 ## Test builds ask no passkey
 
 A **test build** is one of exactly two things: a **try instance** (`scripts/local/try/`, one per pull request) or the

@@ -251,6 +251,9 @@ Said plainly, because "zero trust" sounds like more than it is:
   [Details](security/mcp-apps-and-tokens.md).
 - **A plugin you approved is somebody else's code.** It runs outside the app's signed release, in a walled frame, trusted by the
   machine's signature and your approval. It can read what its panel shows and can still leak it. [Details](security/plugins-from-a-daemon.md).
+- **A ferret's sign-in yes gates the whole browser profile.** One yes lets that ferret use every site already signed in
+  there until it stops or 8 hours pass, not only the sites the request named. Secure mode (a fresh, empty profile) is the answer to
+  wanting less ([details](input-requests.md#the-just-in-time-grant)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
 - **The 30-day idle window.** A device used once a month never expires. Revoke devices you stopped

@@ -24,6 +24,10 @@ export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'ident
       return `${NAMESPACE}${ref.kind}:${ref.signIn}:${ref.proposal}`;
     case 'two-factor-seed':
       return `${NAMESPACE}${ref.kind}:${ref.stage}`;
+    case 'sign-in-chain':
+      return `${NAMESPACE}${ref.kind}:${ref.profile}:${ref.root}`;
+    case 'sign-in-grant':
+      return `${NAMESPACE}${ref.kind}:${ref.ferret}:${ref.profile}:${ref.root}`;
   }
 }
 
@@ -69,6 +73,10 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
         return { kind, signIn: first, proposal: ids[1] ?? '' };
       case 'two-factor-seed':
         return { kind, stage: first };
+      case 'sign-in-chain':
+        return { kind, profile: first, root: ids[1] ?? '' };
+      case 'sign-in-grant':
+        return { kind, ferret: first, profile: ids[1] ?? '', root: ids[2] ?? '' };
       case 'identity-relink':
         return { kind, signIn: first, identity: ids[1] ?? '' };
       default:
@@ -84,6 +92,8 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
  * name), its words, and who it is from. A loose object, so the Agenda may add fields without breaking the card.
  */
 export const SignInApprovalOnScreenSchema = z.looseObject({
+  /** The ask's own id (machine-wide, `A3`): how the card opens the Requests modal on it. Absent from an older Agenda. */
+  ask: z.string().optional(),
   raiseKey: z.string(),
   subject: z.string(),
   why: z.string().optional(),

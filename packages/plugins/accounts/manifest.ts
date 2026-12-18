@@ -1,6 +1,7 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
+import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { FerretsChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
@@ -444,6 +445,26 @@ export default definePlugin({
         noStore: true,
         audit: SKIP_READ,
         guard: GUARD_NONE,
+      }),
+      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
+      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
+      route('GET /v1/sign-in-grants', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/sign-in-grants/:ask/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { ...USE.secrets, act: STEP_UP_ACTS.approveSignInGrant },
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'an answered request is closed: a repeat finds it gone and grants nothing; a yes never extends an earlier one',
       }),
       route('GET /v1/ferrets/:ferretId/copies', {
         minimum: 'operator',
@@ -1171,7 +1192,10 @@ export default definePlugin({
         file: 'accounts.yaml',
         schema: AccountsConfigSchema,
         axis: 'configure',
-        loosens: (before, after) => accountDefaultsDifferences(before ?? {}, after),
+        loosens: (before, after) => [
+          ...accountDefaultsDifferences(before ?? {}, after),
+          ...signInApprovalDifferences(before ?? {}, after),
+        ],
       }) as ConfigDef,
     ],
     readModels: ['sign-ins'],
