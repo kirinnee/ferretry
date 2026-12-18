@@ -1,6 +1,6 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
-import { BoardPort } from '@ferretry/plugin-board/contract';
+import { BoardPort, RoundRoles } from '@ferretry/plugin-board/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
@@ -55,6 +55,8 @@ export default definePlugin({
     runtimes: RuntimesPort,
   },
   provides: { loops: LoopsPort },
+  // The live ferrets of every round, for the board's capacity plan (Board declares `board.round-roles`; it never imports Loops).
+  hooks: { takes: [{ hook: RoundRoles }] },
 
   actions: {
     routes: [

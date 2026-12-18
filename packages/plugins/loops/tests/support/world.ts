@@ -41,7 +41,20 @@ export async function world(config: Record<string, unknown> = { loops: { rounds:
   db.exec("INSERT INTO loops (slug, project, state, creator) VALUES ('by-hand', 'unfiled', 'off', 'owner')");
   let who = ownerStanding();
   const gate = Object.assign(new StandInAdmission(() => who), { judgeConfigWrite: judge });
-  const host = await testHost({ plugins: [loopsDaemon(async () => db)], gate, fakes: { ferrets }, config });
+  // The half is captured as it is built, so a test can call what it contributes through a hook (`board.round-roles`).
+  const taken: { half?: { hooks?: Record<string, unknown> } } = {};
+  const daemon = loopsDaemon(async () => db);
+  const capturing = {
+    ...daemon,
+    build: (ctx: never) => {
+      const half = (daemon.build as (ctx: never) => unknown)(ctx);
+      taken.half = half as never;
+      return half;
+    },
+  } as typeof daemon;
+  const host = await testHost({ plugins: [capturing], gate, fakes: { ferrets }, config });
+  /** What one of the half's contribute hooks answers. */
+  const contribution = (hook: string): unknown => (taken.half?.hooks?.[hook] as (() => unknown) | undefined)?.();
   const as = (standing: typeof who) => {
     who = standing;
   };
@@ -52,6 +65,7 @@ export async function world(config: Record<string, unknown> = { loops: { rounds:
   const show = async (id = 'L1') => (await call<LoopRow>('GET', `/v1/loops/${id}`)).json;
   return {
     host,
+    contribution,
     db,
     as,
     call,

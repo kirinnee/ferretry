@@ -38,11 +38,32 @@ describe('fy board plan', () => {
     ]);
   });
 
+  test('prints a line for every list the report carries: what the next tick fails, stalls, resumes and refuses', () => {
+    expect(
+      planLines(
+        report({
+          failed: ['F1'],
+          stalled: ['F2'],
+          resumed: ['F3'],
+          refused: [{ task: 'F4', why: 'it could not be written' }],
+        }),
+      ),
+    ).toEqual([
+      'would fail &F1: deadline passed',
+      'would stall &F2',
+      'would resume &F3',
+      '&F4 refused: it could not be written',
+    ]);
+  });
+
+  test('a kept stall is said and the plan is not called empty', () => {
+    expect(planLines(report({ kept: ['F7'] }))).toEqual(['&F7 stays stalled: spend unknown']);
+  });
+
   test('says when today’s spend is unknown, and which stalled tasks stay stalled because of it', () => {
     expect(planLines(report({ spendUnread: true, kept: ['F7'] }))).toEqual([
       "spend unknown: today's spend could not be read, so the plan has no spend limit applied",
       '&F7 stays stalled: spend unknown',
-      'nothing to start, nothing waiting',
     ]);
   });
 

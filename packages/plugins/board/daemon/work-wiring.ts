@@ -10,6 +10,7 @@ import {
   BoardChanged,
   type BoardConfig,
   DEFAULT_WORK_CONFIG,
+  RoundRoleSchema,
   type RoundRolesSource,
   type Task,
 } from '../contract/index.ts';
@@ -32,7 +33,7 @@ export interface WorkPlannerNeeds {
   readonly config: () => BoardConfig | undefined;
   readonly usage: () => Pick<UsageApi, 'spentToday'> | undefined;
   readonly projects: () => Pick<ProjectsApi, 'find'> | undefined;
-  /** Who says how many ferrets each task's rounds run (the round runner, once it exists), asked afresh each time. */
+  /** The sources of live round ferrets (Loops, through Board's `board.round-roles` hook), asked afresh each time. */
   readonly roundRoles: () => readonly RoundRolesSource[];
   /** The IANA zone the owner's spend day is read in. */
   readonly zone: string;
@@ -75,13 +76,18 @@ export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanJob => {
       ),
     laneSets: async projects => await needs.service.laneSetsFor(projects),
     live: async () => new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
-    roles: async () => {
+    // The live round ferrets of each task, read from every source with the tick's ONE roster. A source that throws (or answers
+    // a row that is no `{task, ferret, project}`) is not skipped: it throws here, and the planner then takes capacity as unknown.
+    roles: async live => {
+      const seen = new Set<string>();
       const roles = new Map<string, number>();
       for (const source of needs.roundRoles()) {
-        try {
-          for (const [task, count] of await source.liveRoles()) roles.set(task, (roles.get(task) ?? 0) + count);
-        } catch (error) {
-          diagnostics.warn(`a round-roles source failed: ${String(error instanceof Error ? error.message : error)}`);
+        for (const row of await source.liveRoles(live)) {
+          const role = RoundRoleSchema.parse(row);
+          const key = `${role.task}\u0000${role.ferret}`;
+          if (!live.has(role.ferret) || seen.has(key)) continue;
+          seen.add(key);
+          roles.set(role.task, (roles.get(role.task) ?? 0) + 1);
         }
       }
       return roles;

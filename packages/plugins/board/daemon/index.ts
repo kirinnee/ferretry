@@ -11,6 +11,7 @@ import {
   BoardProjectIdSchema,
   CardMoved,
   CardMoving,
+  RoundRoles,
   CardProgressToolInputSchema,
   TaskProgressToolInputSchema,
   type TaskView,
@@ -150,8 +151,8 @@ export default implementDaemon(manifest, {
       config: () => kernel.config.file(defs.config),
       usage: () => ctx.uses.usage.current(),
       projects: () => ctx.uses.projects.current(),
-      // No round runner yet (E10 supplies the source, through a hook it declares): every running task weighs one ferret.
-      roundRoles: () => [],
+      // Loops (the round runner) contributes the live round ferrets through Board's own hook `board.round-roles`; Board never imports it.
+      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
       zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     kickPlanner = () => kernel.jobs.kick(WORK_PLAN_JOB);

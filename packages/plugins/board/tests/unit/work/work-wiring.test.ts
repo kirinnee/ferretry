@@ -54,25 +54,58 @@ test('the wired job commits deadlines before even entering a held roster read', 
   expect((await ticking).failed).toEqual(['F1']);
 });
 
-test('preview writes nothing and wiring reads roles and asks through their ports', async () => {
+const rows = (task: string, ...ferrets: string[]) => ferrets.map(ferret => ({ task, ferret, project: PROJECT }));
+const SIX = ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7'];
+const CAP5 = BoardConfigSchema.parse({ work: { capacity: { defaultProject: { maxRunning: 5 } } } });
+
+test('wiring counts each task’s live round ferrets once, from the roster it hands every source', async () => {
+  const rosters: ReadonlySet<string>[] = [];
+  const r = world(
+    SIX.map(id => named(id)),
+    {
+      config: () => CAP5,
+      ferrets: { list: async () => ['x', 'y', 'z'].map(id => ({ id })) as never },
+      roundRoles: () => [
+        {
+          liveRoles: async roster => {
+            rosters.push(roster);
+            // z twice (one ferret is one role), 'gone' is not in the roster
+            return [...rows('F1', 'x', 'y', 'x'), ...rows('F1', 'gone')];
+          },
+        },
+        { liveRoles: async () => rows('F1', 'z') },
+      ],
+    },
+  );
+  const report = await r.job.preview();
+  // F1's round runs x, y, z (3 of 5): F2..F7 are 6 ready tasks, 2 slots left
+  expect(report.plan?.assign).toHaveLength(2);
+  expect([...(rosters[0] ?? [])]).toEqual(['x', 'y', 'z']);
+});
+
+test.each([
+  ['a source throws', () => Promise.reject(new Error('round error')), 'round error'],
+  ['a source throws a bare value', () => Promise.reject('plain error'), 'plain error'],
+  ['a row is no {task, ferret, project}', () => Promise.resolve([{ task: 'F1' }] as never), 'ferret'],
+  ['a role names a task the board cannot place', () => Promise.resolve(rows('F9', 'a')), 'F9'],
+])('capacity is unknown when %s: nothing is planned, never a weight of one', async (_name, answer, why) => {
+  const r = world([named('F1'), named('F2')], {
+    ferrets: { list: async () => [{ id: 'a' }] as never },
+    roundRoles: () => [{ liveRoles: answer }],
+  });
+  const report = await r.job.preview();
+  expect(report.plan).toBeNull();
+  expect(report.problem).toContain('round roles');
+  expect(report.problem).toContain(why);
+  expect(r.warnings.join('\n')).toContain(why);
+  expect(r.store.writes).toEqual([]);
+});
+
+test('preview writes nothing and wiring reads asks through their port', async () => {
   const r = world([named('F1')], {
     config: () => undefined,
     machineId: () => undefined,
     ferrets: { list: async () => [{ id: 'a' }] as never },
-    roundRoles: () => [
-      { liveRoles: async () => new Map([['F1', 2]]) },
-      { liveRoles: async () => new Map([['F1', 1]]) },
-      {
-        liveRoles: async () => {
-          throw new Error('round error');
-        },
-      },
-      {
-        liveRoles: async () => {
-          throw 'plain error';
-        },
-      },
-    ],
     obligations: {
       openAll: async () =>
         new Map([
@@ -82,7 +115,7 @@ test('preview writes nothing and wiring reads roles and asks through their ports
     },
   });
   expect((await r.job.preview()).failed).toEqual([]);
-  expect(r.warnings).toEqual(['a round-roles source failed: round error', 'a round-roles source failed: plain error']);
+  expect(r.warnings).toEqual([]);
   expect(r.store.writes).toEqual([]);
 });
 

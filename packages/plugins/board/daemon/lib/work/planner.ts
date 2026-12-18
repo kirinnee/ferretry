@@ -48,8 +48,11 @@ export interface PlannerPorts {
   readonly laneSets: (projects: readonly BoardProjectId[]) => Promise<PlanFacts['laneSets']>;
   /** The ferrets that are not stopped: read ONCE per tick, and a read that fails makes capacity unknown for that tick. */
   readonly live: () => Promise<ReadonlySet<string>>;
-  /** Live round roles by task id (from Loops, through the board's hook); empty while nothing runs rounds. */
-  readonly roles: () => Promise<ReadonlyMap<string, number>>;
+  /**
+   * The live round ferrets of each task, counted from the tick's ONE roster (Loops answers through the board's `board.round-roles`
+   * hook). It throws when any source cannot answer for all its roles: capacity is then UNKNOWN for the tick, never "no rounds".
+   */
+  readonly roles: (live: ReadonlySet<string>) => Promise<ReadonlyMap<string, number>>;
   /** The open ask of each task that has one. */
   readonly asks: () => Promise<ReadonlyMap<string, string>>;
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
@@ -163,6 +166,42 @@ const decisionOf = (
   return 'resume';
 };
 
+/** What a plan does with each task: the one set of decisions a tick writes and a preview reports. */
+interface Decisions {
+  /** The tasks the plan stalls, in its order, each with why. */
+  readonly stall: Plan['stalled'];
+  readonly why: ReadonlyMap<TaskId, string>;
+  /** The stalled tasks that go back to the stage they left. */
+  readonly resume: readonly TaskId[];
+  /** The stalled tasks left stalled: a spend limit applies and today's spend is unknown. */
+  readonly kept: readonly TaskId[];
+}
+
+/**
+ * ONE rule for a tick and its preview. A task still `stalled` that the plan neither stalled nor failed leaves it: it fits now, or
+ * something else holds it. One that is overdue (the plan's `failed`, Part D's rule) is left to the deadline sweep, never resumed:
+ * a fail the sweep could not commit this tick (its write was refused) is tried again next tick, and the task stays where it is.
+ */
+const decisionsOf = (computed: Computed): Decisions => {
+  const { plan: made, byId } = computed;
+  const waiting = new Set([...made.stalled, ...made.failed].map(each => each.card));
+  const resume: TaskId[] = [];
+  const kept: TaskId[] = [];
+  for (const [id, task] of byId) {
+    if (waiting.has(id)) continue;
+    const decision = decisionOf(task, made, computed.facts, computed.unread, computed.closed);
+    if (decision === 'keep') kept.push(id);
+    else if (decision === 'resume') resume.push(id);
+  }
+  return { stall: made.stalled, why: new Map(made.stalled.map(each => [each.card, each.why])), resume, kept };
+};
+
+/** The plan as it is shown: a stalled task the pass keeps stalled (spend unknown) is not one it would start, so `assign` leaves it out. */
+const shown = (made: Plan, decided: Decisions): Plan => ({
+  ...made,
+  assign: made.assign.filter(each => !decided.kept.includes(each.card)),
+});
+
 /** The local tasks a task's dependencies point at: where each sits decides which lane sets are read. */
 const targetsOf = (task: Task, index: BoardIndex): readonly TaskId[] => [
   ...new Set(task.dependsOn.filter(each => index.isLocal(each.task)).map(each => each.task.id)),
@@ -193,19 +232,31 @@ interface Pass {
 export class WorkPlanner {
   constructor(private readonly ports: PlannerPorts) {}
 
-  /** The plan for the board as it stands now. Writes nothing. */
+  /**
+   * What the next tick does, for the board as it stands now. Writes nothing. It makes the SAME per-task decisions as a tick
+   * (`decisionsOf`: stall, resume, keep) and reports what each would write: `stalled` and `resumed` are the tasks a tick would
+   * move, `kept` the stalls it would leave under unknown spend. A write a tick would refuse or find already done is not listed.
+   */
   async preview(): Promise<WorkPlanReport> {
     const at = this.ports.now();
     const computed = await this.compute(at);
-    return 'problem' in computed
-      ? { at, plan: null, problem: computed.problem, closed: [], ...EMPTY }
-      : {
-          at,
-          plan: computed.plan,
-          ...(anyUnread(computed.unread) ? { spendUnread: true as const } : {}),
-          closed: closedList(computed.closed),
-          ...EMPTY,
-        };
+    if ('problem' in computed) return { at, plan: null, problem: computed.problem, closed: [], ...EMPTY };
+    const decided = decisionsOf(computed);
+    const would = (ids: readonly TaskId[], make: Make): TaskId[] =>
+      ids.filter(id => make(computed.byId.get(id) as WorkTask, at).kind === 'write');
+    return {
+      at,
+      plan: shown(computed.plan, decided),
+      ...(anyUnread(computed.unread) ? { spendUnread: true as const } : {}),
+      closed: closedList(computed.closed),
+      kept: decided.kept,
+      stalled: would(
+        decided.stall.map(each => each.card),
+        (task, now) => stallWrite(task, decided.why.get(task.id) as string, now),
+      ),
+      resumed: would(decided.resume, resumeWrite),
+      refused: [],
+    };
   }
 
   /** Apply reversible stage writes, planning again when the board counter moves. */
@@ -228,7 +279,7 @@ export class WorkPlanner {
     }
     return {
       at,
-      plan: computed.plan,
+      plan: shown(computed.plan, decisionsOf(computed)),
       ...(problem === undefined ? {} : { problem }),
       ...(anyUnread(computed.unread) ? { spendUnread: true as const } : {}),
       kept: pass.kept,
@@ -245,9 +296,8 @@ export class WorkPlanner {
    * refused, to be planned again).
    */
   private async pass(computed: Computed, wrote: Wrote): Promise<Pass> {
-    const { plan: made, byId } = computed;
+    const { byId } = computed;
     const refused: PlanRefusal[] = [];
-    const kept: TaskId[] = [];
     const counter = { at: computed.revision };
     let moved = false;
     const reversible = async (id: TaskId, make: Make, list: Set<TaskId>): Promise<void> => {
@@ -264,19 +314,11 @@ export class WorkPlanner {
       moved = await this.apply(id, byId.get(id) as WorkTask, make, list, refused, guard);
     };
 
-    for (const each of made.stalled)
+    const decided = decisionsOf(computed);
+    for (const each of decided.stall)
       await reversible(each.card, (task, now) => stallWrite(task, each.why, now), wrote.stalled);
-    // A task still `stalled` that the plan neither stalled nor failed leaves it: it fits now, or something else holds it. One
-    // that is overdue (the plan's `failed`, Part D's rule) is left to the deadline sweep, never resumed: a fail the sweep could not
-    // commit this tick (its write was refused) is tried again next tick, and the task stays where it is until then.
-    const waiting = new Set([...made.stalled, ...made.failed].map(each => each.card));
-    for (const [id, task] of byId) {
-      if (waiting.has(id)) continue;
-      const decision = decisionOf(task, made, computed.facts, computed.unread, computed.closed);
-      if (decision === 'keep') kept.push(id);
-      else if (decision === 'resume') await reversible(id, resumeWrite, wrote.resumed);
-    }
-    return { moved, kept, refused };
+    for (const id of decided.resume) await reversible(id, resumeWrite, wrote.resumed);
+    return { moved, kept: decided.kept, refused };
   }
 
   /**
@@ -319,9 +361,10 @@ export class WorkPlanner {
     // A dependency waits on its TARGET's lane, so the lane set of the project a target is in is needed whatever that project is
     // (a legacy task in a project with no Work included); only spend stays scoped to the Work projects.
     const targets = workTasks.flatMap(task => targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []));
-    const [lanes, roles, asks] = await Promise.all([
+    const roles = await this.readRoles(live, new Set(workTasks.map(task => task.id)), say);
+    if ('problem' in roles) return roles;
+    const [lanes, asks] = await Promise.all([
       this.readLanes([...new Set([...projects, ...targets])]),
-      this.ports.roles(),
       this.ports.asks(),
     ]);
     const spent = await this.spentIn(scopes, say);
@@ -358,6 +401,30 @@ export class WorkPlanner {
       unread: spent.unread,
       closed,
     };
+  }
+
+  /**
+   * The live round ferrets of each task, or the `problem` that says capacity is unknown. A source that fails or answers part of
+   * the roles leaves the tick with no figure to plan on, so nothing is assigned, stalled or resumed: never a weight of one.
+   * A role of a task that is no Work task on this board's snapshot cannot be placed in any project: that is part of an answer too.
+   */
+  private async readRoles(
+    live: ReadonlySet<string>,
+    known: ReadonlySet<TaskId>,
+    say: BoardDiagnostics,
+  ): Promise<ReadonlyMap<string, number> | { readonly problem: string }> {
+    let roles: ReadonlyMap<string, number>;
+    try {
+      roles = await this.ports.roles(live);
+    } catch (error) {
+      const why = wordsOf(error);
+      say.warn(`the planner could not read the round roles: ${why}`);
+      return { problem: `round roles unknown, so nothing was planned: ${why}` };
+    }
+    const lost = [...roles.keys()].filter(task => !known.has(task));
+    if (lost.length === 0) return roles;
+    say.warn(`the planner found round roles of tasks it cannot place: ${lost.join(', ')}`);
+    return { problem: `round roles of ${lost.join(', ')} cannot be placed, so nothing was planned` };
   }
 
   /**

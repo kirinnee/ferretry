@@ -108,6 +108,9 @@ describe('the scheduler’s cards', () => {
     expect(cardOf([make('F1', { emergency: true })], 'F1').emergency).toBe(true);
     expect(cardOf([make('F1', { emergency: true, stage: 'done' })], 'F1').emergency).toBe(false);
     expect(cardOf([make('F1', { emergency: true, stage: 'superseded' })], 'F1').emergency).toBe(false);
+    // every end in UNBUILT_ENDS is finished: an emergency flag on a failed ancestor lifts nothing
+    expect(cardOf([make('F1', { emergency: true, stage: 'failed' })], 'F1').emergency).toBe(false);
+    expect(cardOf([make('F1', { emergency: true, stage: 'dropped' })], 'F1').emergency).toBe(false);
   });
 
   test('carries priority, creation time, project and the deadline (Part D owns what an overdue row plans)', () => {
@@ -242,6 +245,44 @@ describe('what runs now', () => {
       ['F1', 3],
       ['F2', 1],
       ['F3', 1],
+    ]);
+  });
+});
+
+describe('live round ferrets', () => {
+  const entries = (tasks: readonly Task[], live: string[], roles: [string, number][]) =>
+    input(tasks, { live: new Set(live), roles: new Map(roles) }).running;
+
+  test('a task in a round is running whoever its assignee is, and weighs its own role ferrets', () => {
+    const tasks = [make('F1', {}, { assignee: 'gone' }), make('F2')];
+    const result = input(tasks, { roles: new Map([['F1', 3]]) });
+    expect(result.cards.map(card => [card.id, card.state])).toEqual([
+      ['F1', 'running'],
+      ['F2', 'ready'],
+    ]);
+    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 3 }]);
+  });
+
+  test('two rounds under one assignee are two weights: neither names the assignee', () => {
+    const tasks = [make('F1', {}, { assignee: 'a' }), make('F2', {}, { assignee: 'a' })];
+    expect(
+      entries(
+        tasks,
+        ['a'],
+        [
+          ['F1', 3],
+          ['F2', 3],
+        ],
+      ),
+    ).toEqual([
+      { card: 'F1', as: 'helper', ferrets: 3 },
+      { card: 'F2', as: 'helper', ferrets: 3 },
+    ]);
+  });
+
+  test('a task with no round still names its live assignee, one ferret', () => {
+    expect(entries([make('F1', {}, { assignee: 'a' })], ['a'], [])).toEqual([
+      { card: 'F1', as: 'helper', ferrets: 1, ferret: 'a' },
     ]);
   });
 });

@@ -39,6 +39,7 @@ import {
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
+  RoundRoles,
   cap,
   formerPath,
   GithubFileSchema,
@@ -881,7 +882,8 @@ export default definePlugin({
       // What a launch's compaction texts say of a ferret's task: Board's words, added while Board is on (`compaction` part).
       { hook: LaunchParts },
     ],
-    offers: [{ hook: CardMoving, timeoutMs: 200 }],
+    // The live ferrets of a task's rounds, for the planner's capacity: Board DECLARES the source and Loops contributes it.
+    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }],
   },
 
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with

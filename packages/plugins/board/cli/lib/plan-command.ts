@@ -4,7 +4,10 @@ import type { BoardOutput } from './ports.ts';
 
 const ref = (id: string): string => formatTaskRef({ id });
 
-/** The plan in words, one line per fact: what would start, what would pause, what waits, what failed; every id is a reference a person can click. */
+/**
+ * The plan in words, one line per fact, for every list the report carries: what would start, what would pause, what waits, what
+ * the next tick fails, stalls or resumes, what it keeps and what it refuses. Every id is a reference a person can click.
+ */
 export function planLines(report: WorkPlanReport): readonly string[] {
   if (report.plan === null) return [`no plan: ${report.problem ?? 'the board could not be read'}`];
   const { plan } = report;
@@ -13,6 +16,10 @@ export function planLines(report: WorkPlanReport): readonly string[] {
     ...plan.preempt.map(each => `would pause ${ref(each.pause)} for ${ref(each.for)}`),
     ...plan.stalled.map(each => `${ref(each.card)} waits: ${each.why}`),
     ...plan.failed.map(each => `${ref(each.card)} failed: ${each.why}`),
+    ...report.failed.map(id => `would fail ${ref(id)}: deadline passed`),
+    ...report.stalled.map(id => `would stall ${ref(id)}`),
+    ...report.resumed.map(id => `would resume ${ref(id)}`),
+    ...report.refused.map(each => `${ref(each.task)} refused: ${each.why}`),
   ];
   return [
     ...(report.spendUnread === true
@@ -20,7 +27,7 @@ export function planLines(report: WorkPlanReport): readonly string[] {
       : []),
     ...report.closed.map(each => `project ${each.project} was left alone: ${each.why}`),
     ...report.kept.map(id => `${ref(id)} stays stalled: spend unknown`),
-    ...(lines.length === 0 ? ['nothing to start, nothing waiting'] : lines),
+    ...(lines.length === 0 && report.kept.length === 0 ? ['nothing to start, nothing waiting'] : lines),
   ];
 }
 

@@ -3,7 +3,7 @@
  *
  * The plan is a reading, never an order: `assign` and `preempt` name what the scheduler WOULD start or pause, and nothing in
  * this build acts on them (dispatch is E6). `stalled` and `failed` are also written onto the tasks by the planning tick;
- * the lists in `wrote` say which tasks a tick changed (a preview changes none).
+ * a preview changes none and reports what the next tick WOULD change (`failed`, `stalled`, `resumed`, `kept`).
  */
 import { z } from 'zod';
 import { CardIdSchema } from './refs.ts';
@@ -28,11 +28,13 @@ export const WorkPlanReportSchema = z.strictObject({
   problem: z.string().optional(),
   /** A spend limit is set and today's spend could not be read: the plan was made without that figure. */
   spendUnread: z.literal(true).optional(),
-  /** What the pass wrote: tasks it marked failed or stalled, and stalled ones it released. Empty for a preview. */
-  /** Stalled tasks left stalled because a spend limit applies and today's spend is unknown (a stall is never cleared on a guess). */
+  /** Stalled tasks left stalled because a spend limit applies and today's spend is unknown (a stall is never cleared on a guess). Said by a tick and by a preview alike. */
   kept: TaskIdList.default([]),
+  /** The rows the sweep fails: written by a tick, the dry run of it in a preview ("would fail"). */
   failed: TaskIdList,
+  /** The tasks the pass stalls: written by a tick, the ones the next tick WOULD stall in a preview. */
   stalled: TaskIdList,
+  /** The stalled tasks the pass sends back: written by a tick, the ones the next tick WOULD resume in a preview. */
   resumed: TaskIdList,
   refused: z.array(z.strictObject({ task: CardIdSchema, why: z.string() })),
   /** Projects this pass left alone (nothing started, stalled or resumed there; the sweep still fails an overdue task there), each with why: one project never stops the others. */

@@ -5,7 +5,7 @@
  * Each rule has a reason:
  * - The STATE is derived from the stage, and never `blocked` (B1). A stored "blocked" would drift from the blocks; the
  *   scheduler reads the blocks themselves, so a task with an open block is simply never assigned.
- * - A FINISHED task passes `emergency: false` (B5): an emergency flag left on a done ancestor must not lift the tasks
+ * - A FINISHED task (done, or any end in `UNBUILT_ENDS`: failed, dropped, superseded) passes `emergency: false` (B5): an emergency flag left on an ended ancestor must not lift the tasks
  *   below it for ever.
  * - A DECISION block waits on `ask:<id>` when the owner's question is open (B7): two decisions with the same `on` and
  *   kind would otherwise collide, and one question that gates several tasks is ONE decision to rank.
@@ -30,6 +30,7 @@ import {
   topicKey,
 } from '../../../contract/index.ts';
 import { dependencyStatus, type BoardIndex, type LaneSets } from '../board/graph.ts';
+import { isFinished } from './finished.ts';
 import { freedEventOf } from './open.ts';
 import { effectiveTopicOf } from './view-facts.ts';
 import { isOwnerDecisionKind } from './blocks.ts';
@@ -106,8 +107,6 @@ export const stateOfTask = (task: WorkTask, running: boolean): SchedulerState =>
       return work.resumeTo === 'work' ? (running ? 'running' : 'stalled') : 'parked';
   }
 };
-
-const FINISHED: readonly SchedulerState[] = ['done', 'superseded', 'dropped'];
 
 /** Which machine-wide money figure (a limit, today's spend, a task's minimum cost) the scheduler cannot hold, in words; none when all can be. */
 const machineFault = (facts: PlanFacts): string | undefined => {
@@ -197,20 +196,26 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
   const parents = new Set(
     workTasks.flatMap(task => (task.parent !== null && index.isLocal(task.parent) ? [task.parent.id] : [])),
   );
-  const running: { card: TaskId; as: 'helper' | 'lead'; ferrets: number; ferret: string }[] = [];
+  const running: { card: TaskId; as: 'helper' | 'lead'; ferrets: number; ferret?: string }[] = [];
   const cards = workTasks.map(task => {
-    const held = task.assignee !== null && facts.live.has(task.assignee);
-    const state = stateOfTask(task, held);
     const leaf = !parents.has(task.id);
-    // ONE RULE: every card a LIVE ferret is assigned is listed with that ferret's name, whatever its stage (work, stalled,
-    // failed, dropped, superseded, a spec, a build). The scheduler counts FERRETS, not cards: a ferret on two cards is one
-    // slot, and the slot belongs to the ferret until it stops, never to the stage of its task.
-    if (held && task.assignee !== null) {
+    // The LIVE ROUND FERRETS of this task (the builder, the fixer, the reviewers): a task with any is running, whoever its assignee is
+    // and whatever state that assignee is in (the round runner never assigns them on the board).
+    const roleFerrets = facts.roles.get(task.id) ?? 0;
+    const inRound = roleFerrets > 0;
+    const holder = task.assignee !== null && facts.live.has(task.assignee) ? task.assignee : undefined;
+    const held = inRound || holder !== undefined;
+    const state = stateOfTask(task, held);
+    // ONE RULE: every card a LIVE ferret works is listed, whatever its stage (work, stalled, failed, dropped, superseded, a spec, a
+    // build). The scheduler counts FERRETS, not cards: a ferret on two cards is one slot, and the slot belongs to the ferret until
+    // it stops, never to the stage of its task. A task in a round weighs ITS OWN role ferrets and names none: two rounds under one
+    // assignee are two weights, never one merged by the assignee's name. Any other task names its live assignee, weight one.
+    if (held) {
       running.push({
         card: task.id,
         as: leaf ? 'helper' : 'lead',
-        ferrets: Math.max(1, facts.roles.get(task.id) ?? 1),
-        ferret: task.assignee,
+        ferrets: Math.max(1, roleFerrets),
+        ...(holder === undefined || inRound ? {} : { ferret: holder }),
       });
     }
     const topic = effectiveTopicOf(task, index);
@@ -219,7 +224,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       parent: task.parent !== null && index.isLocal(task.parent) ? task.parent.id : null,
       project: task.projectId,
       priority: task.work.priority ?? null,
-      emergency: !FINISHED.includes(state) && task.work.emergency === true,
+      emergency: !isFinished({ state }) && task.work.emergency === true,
       state,
       leaf,
       ...(topic === null ? {} : { topic: topicKey(topic) }),

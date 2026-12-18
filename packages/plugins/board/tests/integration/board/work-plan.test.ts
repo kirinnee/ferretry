@@ -113,18 +113,19 @@ describe('the planning tick on board.sqlite', () => {
 
   it('should count the ferrets of a task’s rounds against the cap, from what the round runner says', async () => {
     // Arrange
-    const roles: RoundRolesSource = { liveRoles: async () => new Map([['F1', 3]]) };
-    const broken: RoundRolesSource = {
-      liveRoles: async () => {
-        throw new Error('loops is busy');
+    const asked: ReadonlySet<string>[] = [];
+    const roles: RoundRolesSource = {
+      liveRoles: async roster => {
+        asked.push(roster);
+        return ['r1', 'r2', 'r3'].map(ferret => ({ task: 'F1', ferret, project: PROJECT }));
       },
     };
-    const { planner, warnings } = await world(
-      [named('F1', {}, { assignee: 'a' }), named('F2')],
+    const { planner } = await world(
+      [named('F1', {}, { assignee: 'gone' }), named('F2')],
       { capacity: { defaultProject: { maxRunning: 3 } } },
       {
-        ferrets: { list: async () => [{ id: 'a' }] as never },
-        roundRoles: () => [roles, broken],
+        ferrets: { list: async () => ['r1', 'r2', 'r3'].map(id => ({ id })) as never },
+        roundRoles: () => [roles],
       },
     );
 
@@ -133,7 +134,25 @@ describe('the planning tick on board.sqlite', () => {
 
     // Assert
     should(report.plan?.stalled.map(entry => entry.card)).deepEqual(['F2']);
-    should(warnings).deepEqual(['a round-roles source failed: loops is busy']);
+    should([...(asked[0] ?? [])]).deepEqual(['r1', 'r2', 'r3']);
+  });
+
+  it('should plan nothing while a round-roles source cannot answer', async () => {
+    // Arrange
+    const broken: RoundRolesSource = {
+      liveRoles: async () => {
+        throw new Error('loops is busy');
+      },
+    };
+    const { planner, warnings } = await world([named('F1'), named('F2')], {}, { roundRoles: () => [broken] });
+
+    // Act
+    const report = await planner.preview();
+
+    // Assert
+    should(report.plan).be.null();
+    should(report.problem).containEql('loops is busy');
+    should(warnings).deepEqual(['the planner could not read the round roles: loops is busy']);
   });
 
   it('should hang a decision on the ask the board holds for it', async () => {
