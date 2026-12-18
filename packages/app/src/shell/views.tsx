@@ -3,6 +3,7 @@ import { Component, type ErrorInfo, type ReactNode, Suspense, useMemo, useRef, u
 import type { PanelRef, ScreenRef } from '../layout/engine.ts';
 import { useRouter } from '../router/router.tsx';
 import { Loading, useHeldLoading } from '../ui/loading.tsx';
+import { FetchedPanel, inListOrder, useWalledPanels } from '../loading/panels.tsx';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
 import { useDaemonChooser } from './daemon-chooser.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
@@ -277,9 +278,7 @@ export function PanelSlot({
   };
 }) {
   // Outside a shell (a plugin's own harness or suite) there is no layout, so no panel is placed.
-  const shell = useOptionalShell();
-  if (shell === null) return null;
-  const placed: readonly PanelRef[] = shell.plan.panels(slot);
+  const placed: readonly PanelRef[] = useSlotPanels(slot, daemon);
   const panels = include === undefined ? placed : placed.filter(include);
   if (panels.length === 0) return null;
   return (
@@ -300,14 +299,23 @@ export function PanelSlot({
                   'data-phone-shown': phone.active === `${panel.plugin}.${panel.id}` ? '' : undefined,
                 })}
           >
-            <PluginView
-              daemon={daemon}
-              plugin={panel.plugin}
-              section="panels"
-              id={panel.id}
-              props={subject === undefined ? { ...props } : { ...props, subject }}
-              shared
-            />
+            {panel.walled === true ? (
+              <FetchedPanel
+                daemon={daemon}
+                panel={panel.id}
+                plugin={panel.plugin}
+                {...(subject === undefined ? {} : { subject })}
+              />
+            ) : (
+              <PluginView
+                daemon={daemon}
+                plugin={panel.plugin}
+                section="panels"
+                id={panel.id}
+                props={subject === undefined ? { ...props } : { ...props, subject }}
+                shared
+              />
+            )}
           </div>
         ))}
       </Suspense>
@@ -354,10 +362,22 @@ export function PanelReplace({
   return <>{drawn}</>;
 }
 
-/** The panels the layout places in `slot` here, in order; none outside a shell. */
-export function useSlotPanels(slot: string): readonly PanelRef[] {
+/**
+ * The panels the layout places in `slot` here, in order; none outside a shell. With `daemon`, also the panels of the
+ * plugins that machine served and the app runs walled (`loading/panels.tsx`): only that machine's, never another's.
+ */
+export function useSlotPanels(slot: string, daemon?: string): readonly PanelRef[] {
   const shell = useOptionalShell();
-  return shell === null ? NO_PANELS : shell.plan.panels(slot);
+  const walled = useWalledPanels(daemon, slot);
+  return useMemo(() => {
+    if (shell === null) return NO_PANELS;
+    const placed = shell.plan.panels(slot);
+    if (walled.length === 0) return placed;
+    const named = shell.plan.named(slot);
+    return named === undefined
+      ? [...placed, ...walled].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin))
+      : inListOrder(named, placed, walled);
+  }, [shell, slot, walled]);
 }
 const NO_PANELS: readonly PanelRef[] = [];
 
