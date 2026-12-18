@@ -1000,7 +1000,9 @@ from a catalog** (`catalog-install`), **approving a plugin** (`approve-plugin`, 
 another machine** (`relocate-ferret`, lead ruling 2026-12-18 on #3667: a cross-machine act whose own contract wants a
 passkey on each machine; Relocate's target `POST /v1/relocate/offers` and source `POST /v1/relocate/:ferretId/preflight`
 claim it before the move opens on that machine, so a governed device proves it once per machine, whatever the unlock and
-strength settings say; the machine's own owner is asked nothing, as for a catalog install), and
+strength settings say; the source's `POST /v1/relocate/:ferretId/export` spends a one-use authorization its own preview minted
+(bound to that device, ferret and target machine) or proves a fresh proof, so it cannot skip the passkey; all three name the act in
+their capability demand, so the first challenge asks it; the machine's own owner is asked nothing, as for a catalog install), and
 the two not built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this
 list when they land. All five are claimed at the route, never read off the unlock, so none of them follows
 `asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is

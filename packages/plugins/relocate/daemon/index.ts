@@ -34,6 +34,7 @@ import { kernelCheckout } from './lib/checkout.ts';
 import { kernelWorkingTree } from './lib/git-bundle.ts';
 import { Importer } from './lib/import.ts';
 import { HOST_HOLDER, type Holder, OfferBook, OfferError } from './lib/offer.ts';
+import { ExportAuthorizations } from './lib/export-authorization.ts';
 import { type MovedLedger, Relocation, RelocateRefused } from './lib/relocation.ts';
 
 /** The request body as JSON, or `undefined` when it is missing or is not JSON (the route then answers 400). */
@@ -112,6 +113,7 @@ export default implementDaemon(manifest, {
       log: kernel.log.child('relocate'),
     });
 
+    const authorizations = new ExportAuthorizations(kernel.clock);
     const offers = new OfferBook({ crypto, signer: kernel.signer, clock: kernel.clock });
     const importer = new Importer({
       crypto,
@@ -165,14 +167,16 @@ export default implementDaemon(manifest, {
     const askPasskey = (call: CallContext) =>
       call.governance?.governed !== true || call.claimFreshStepUp?.(STEP_UP_ACTS.relocateFerret) === true
         ? undefined
-        : jsonResponse(
-            {
-              error: 'moving a ferret needs a passkey confirmation on this machine, from this device',
-              code: STEP_UP_REQUIRED_CODE,
-              demand: { capability: 'fleet', axis: 'configure', act: STEP_UP_ACTS.relocateFerret },
-            } satisfies StepUpRequiredBody,
-            403,
-          );
+        : passkeyDemanded();
+    const passkeyDemanded = () =>
+      jsonResponse(
+        {
+          error: 'moving a ferret needs a passkey confirmation on this machine, from this device',
+          code: STEP_UP_REQUIRED_CODE,
+          demand: { capability: 'fleet', axis: 'configure', act: STEP_UP_ACTS.relocateFerret },
+        } satisfies StepUpRequiredBody,
+        403,
+      );
     /** Whose transfer this is: the device the SESSION proved (a relayed phone included), never a name in a body. */
     const holderOf = (call: CallContext): Holder => {
       const principal = call.request.principal;
@@ -214,12 +218,23 @@ export default implementDaemon(manifest, {
         if (asked !== undefined) return asked;
         const body = PreflightRequestSchema.safeParse(await readJson(call));
         if (!body.success) throw new ApiError(400, 'preflight takes the daemon id of the other machine', 'bad_request');
+        // The proof just claimed stands for the export that follows: it is carried, once, to that device's export.
+        if (call.governance?.governed === true)
+          authorizations.grant(holderOf(call), param(call, 'ferretId'), body.data.to);
         return jsonResponse(await relocation.preflight(param(call, 'ferretId'), body.data.to).catch(refused));
       },
       'POST /v1/relocate/:ferretId/export': async (call: CallContext) => {
         mayReadTree(call);
         const body = ExportRequestSchema.safeParse(await readJson(call));
         if (!body.success) throw new ApiError(400, 'export takes the other machine’s signed offer', 'bad_request');
+        // The export stops the ferret and seals its data, so it is not left to the preview's manners: a governed device
+        // spends the authorization its own preview minted for this ferret and this machine, or proves a fresh passkey.
+        if (
+          call.governance?.governed === true &&
+          !authorizations.spend(holderOf(call), param(call, 'ferretId'), body.data.offer.daemonId) &&
+          call.claimFreshStepUp?.(STEP_UP_ACTS.relocateFerret) !== true
+        )
+          return passkeyDemanded();
         return jsonResponse(
           await relocation.export(param(call, 'ferretId'), body.data.offer, holderOf(call)).catch(refused),
         );

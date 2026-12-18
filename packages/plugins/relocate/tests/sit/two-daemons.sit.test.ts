@@ -262,6 +262,13 @@ function machineOf(m: Sandbox, kind: 'full' | 'limited' = 'full'): Machine {
                 return undefined;
               }
             })(),
+            demand: (() => {
+              try {
+                return (JSON.parse(got) as { demand?: unknown }).demand;
+              } catch {
+                return undefined;
+              }
+            })(),
           });
         }
         if (route.startsWith('GET /v1/relocate/exports/') && route.includes('/chunks/')) return bytes;
@@ -847,6 +854,47 @@ describe('moving a ferret between two real daemons, driven by the app’s own fl
         .catch((error: unknown) => error),
     ])
       expect((refused as { code?: string }).code).toBe('grant_step_up_required');
+  });
+
+  it('with a passkey asked on every act, a fresh session is first asked for the relocate-ferret proof, and an export cannot skip it', async () => {
+    for (const m of [a, b]) {
+      expect((await admin(m, 'PATCH', '/v1/security', { stepUpOnActions: true })).status).toBe(200);
+      devices.get(`${m.name}:full`)?.close();
+      devices.delete(`${m.name}:full`);
+    }
+    try {
+      const fullA = machineOf(a, 'full');
+      const fullB = machineOf(b, 'full');
+      const asked = (error: unknown) => error as { code?: string; demand?: { act?: string } };
+      // the FIRST challenge on each machine already names the act, so the app's one confirmation is the right proof
+      const first = asked(await fullB.client.call('POST /v1/relocate/offers').catch((error: unknown) => error));
+      expect(first.code).toBe('grant_step_up_required');
+      expect(first.demand?.act).toBe('relocate-ferret');
+      const preview = asked(
+        await fullA.client
+          .call('POST /v1/relocate/:ferretId/preflight', {
+            params: { ferretId: 'not-yet-moved' },
+            body: { to: b.daemonId },
+          })
+          .catch((error: unknown) => error),
+      );
+      expect(preview.demand?.act).toBe('relocate-ferret');
+      // a valid offer and the grants, but no preview and no passkey: the export is refused before it touches the ferret
+      const offer = (await openOffer(await newIdentity(), { expiresAtMs: Date.now() + 120_000 })).offer;
+      const direct = asked(
+        await fullA.client
+          .call('POST /v1/relocate/:ferretId/export', { params: { ferretId: 'not-yet-moved' }, body: { offer } })
+          .catch((error: unknown) => error),
+      );
+      expect(direct.code).toBe('grant_step_up_required');
+      expect(direct.demand?.act).toBe('relocate-ferret');
+    } finally {
+      for (const m of [a, b]) {
+        expect((await admin(m, 'PATCH', '/v1/security', { stepUpOnActions: false })).status).toBe(200);
+        devices.get(`${m.name}:full`)?.close();
+        devices.delete(`${m.name}:full`);
+      }
+    }
   });
 
   it('no secret value, key or plaintext crossed, including every refusal body', noSecrets);
