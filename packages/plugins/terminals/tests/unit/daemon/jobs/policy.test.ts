@@ -16,6 +16,7 @@ import {
   jobPaneArgv,
   jobsToDelete,
   jobState,
+  jobStoppedBy,
   jobTmuxSessionName,
 } from '../../../../daemon/lib/jobs/policy.ts';
 
@@ -155,5 +156,25 @@ describe('the pane wrapper', () => {
   it('should record the exit atomically, from the pane, and never forward a signal as the attachment would', () => {
     should(JOB_WRAPPER_SCRIPT).containEql('mv "$dir/exit.json.tmp" "$dir/exit.json"');
     should(JOB_WRAPPER_SCRIPT).containEql('trap term INT TERM HUP');
+  });
+});
+
+describe('who stopped a job', () => {
+  const caller = { warden: false, ferret: undefined, agent: false, jobOwner: 'f1' };
+
+  it('should read a person or a device as the owner', () => {
+    should(jobStoppedBy(caller)).deepEqual({ by: 'owner' });
+  });
+
+  it('should read the Warden credential as the Warden, ahead of anything else', () => {
+    should(jobStoppedBy({ ...caller, warden: true, agent: true })).deepEqual({ by: 'warden' });
+  });
+
+  it('should read a ferret acting through its own token as that ferret', () => {
+    should(jobStoppedBy({ ...caller, ferret: 'f9', agent: true })).deepEqual({ by: 'ferret', sessionId: 'f9' });
+  });
+
+  it('should never read an agent with no ferret behind it as the owner', () => {
+    should(jobStoppedBy({ ...caller, agent: true })).deepEqual({ by: 'ferret', sessionId: 'f1' });
   });
 });

@@ -816,8 +816,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
           job: maskJob(scope, view.job),
         }),
       ).catch(jobError),
-    stop: async (ferret, key) =>
-      await shownJobs(ferret, async () => await jobService.stop(ferret, key), maskJob).catch(jobError),
+    stop: async (ferret, key, stoppedBy) =>
+      await shownJobs(ferret, async () => await jobService.stop(ferret, key, stoppedBy), maskJob).catch(jobError),
     registerAttachment: async (ferret, input) => await jobService.registerAttachment(ferret, input).catch(jobError),
     unregisterAttachment: async (ferret, id) => await jobService.unregisterAttachment(ferret, id).catch(jobError),
     listAttachments: async ferret => await jobService.listAttachments(ferret).catch(jobError),

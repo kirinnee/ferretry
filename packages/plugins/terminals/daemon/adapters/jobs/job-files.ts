@@ -1,6 +1,13 @@
 import { type FileHandle, open, readFile, stat } from '../host/fs.ts';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
-import { JobExitSchema, type JobExit, type JobMeta, JobMetaSchema } from '../../../contract/index.ts';
+import {
+  JobExitSchema,
+  type JobExit,
+  type JobMeta,
+  JobMetaSchema,
+  type JobStop,
+  JobStopSchema,
+} from '../../../contract/index.ts';
 import type { JobFilesPort, TrackedProcess } from '../../lib/jobs/contracts.ts';
 
 const JOB_FILES = ['job.json', 'exit.json', 'exit.json.tmp', 'stop', 'tracked', 'output.log', 'reported'] as const;
@@ -90,8 +97,13 @@ export class StateJobFiles implements JobFilesPort {
     await this.state.write(this.tree, '' as never, this.name(owner, id, 'reported'));
   }
 
-  async requestStop(owner: string, id: string): Promise<void> {
-    await this.state.write(this.tree, '' as never, this.name(owner, id, 'stop'));
+  async requestStop(owner: string, id: string, stop: JobStop): Promise<void> {
+    if ((await this.readStop(owner, id)) !== undefined) return; // the first request stands
+    await this.state.write(this.tree, `${JSON.stringify(stop)}\n` as never, this.name(owner, id, 'stop'));
+  }
+
+  async readStop(owner: string, id: string): Promise<JobStop | undefined> {
+    return await this.readJson(this.path(owner, id, 'stop'), JobStopSchema);
   }
 
   async outputSize(owner: string, id: string): Promise<number> {

@@ -82,13 +82,26 @@ describe('the job folder', () => {
     const { files: sut, home } = await files();
     await sut.create('f1', ID);
     await sut.writeMeta('f1', ID, meta);
-    await sut.requestStop('f1', ID);
+    await sut.requestStop('f1', ID, { stoppedBy: { by: 'owner' }, at: '2026-11-16T00:00:02.000Z' as never });
     should(await Bun.file(join(home, 'jobs', 'f1', ID, 'stop')).exists()).be.true();
+    should((await sut.readStop('f1', ID))?.stoppedBy).deepEqual({ by: 'owner' });
 
     await sut.remove('f1', ID);
 
     should(await sut.list()).deepEqual([]);
     should(await Bun.file(join(home, 'jobs', 'f1', ID, 'job.json')).exists()).be.false();
+  });
+
+  it('should keep the FIRST stop request, and read an empty stop file (an earlier daemon wrote it bare) as no one', async () => {
+    const { files: sut, home } = await files();
+    await sut.create('f1', ID);
+    await writeFile(join(home, 'jobs', 'f1', ID, 'stop'), '');
+    should(await sut.readStop('f1', ID)).be.undefined();
+
+    await sut.requestStop('f1', ID, { stoppedBy: { by: 'owner' }, at: '2026-11-16T00:00:02.000Z' as never });
+    await sut.requestStop('f1', ID, { stoppedBy: { by: 'warden' }, at: '2026-11-16T00:00:09.000Z' as never });
+
+    should((await sut.readStop('f1', ID))?.stoppedBy).deepEqual({ by: 'owner' });
   });
 });
 

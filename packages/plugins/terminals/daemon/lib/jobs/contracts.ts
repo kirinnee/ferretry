@@ -1,4 +1,4 @@
-import type { JobExit, JobMeta } from '../../../contract/index.ts';
+import type { JobExit, JobMeta, JobStop } from '../../../contract/index.ts';
 import type { AttachmentsState } from './attachments.ts';
 
 /** A job's folder on disk: its metadata, its log and its exit record. */
@@ -20,8 +20,13 @@ export interface JobFilesPort {
   isReported(owner: string, id: string): Promise<boolean>;
   /** Records that the ferret was told: an empty `reported` file in the job's folder, gone with the folder. */
   markReported(owner: string, id: string): Promise<void>;
-  /** Asks the wrapper to stop the job: writes `stop`, which the wrapper's watcher turns into SIGTERM on the job's tree. */
-  requestStop(owner: string, id: string): Promise<void>;
+  /**
+   * Asks the wrapper to stop the job: writes `stop` (who asked, and when), which the wrapper's watcher turns into SIGTERM on the
+   * job's tree. The FIRST request stands: a second never rewrites who asked.
+   */
+  requestStop(owner: string, id: string, stop: JobStop): Promise<void>;
+  /** The stop request as written; undefined when none was made, or the file is empty (an earlier daemon wrote it bare). */
+  readStop(owner: string, id: string): Promise<JobStop | undefined>;
   outputSize(owner: string, id: string): Promise<number>;
   /** Up to `max` bytes of the log from `from`. */
   readOutput(owner: string, id: string, from: number, max: number): Promise<Uint8Array>;

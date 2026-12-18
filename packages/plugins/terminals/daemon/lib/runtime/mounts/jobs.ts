@@ -1,4 +1,4 @@
-import { ferretOf } from '@ferretry/core-gate/contract';
+import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import {
   ApiError,
   type CallContext,
@@ -15,9 +15,11 @@ import {
   type JobListView,
   type JobOutputView,
   type JobStartedBy,
+  type JobStoppedBy,
   JobStartRequestSchema,
   type JobView,
 } from '../../../../contract/index.ts';
+import { jobStoppedBy } from '../../jobs/policy.ts';
 import { parseBody, parseOptionalBody } from '../../api/body.ts';
 import { z } from 'zod';
 
@@ -38,7 +40,7 @@ export interface JobSubsystem {
     key: string,
     request: { readonly from?: number; readonly tail?: number; readonly attachment?: string },
   ): Promise<JobOutputView>;
-  stop(sessionId: string, key: string): Promise<JobView>;
+  stop(sessionId: string, key: string, stoppedBy: JobStoppedBy): Promise<JobView>;
   registerAttachment(
     sessionId: string,
     input: { readonly jobId: string; readonly pid: number; readonly claudeTaskId?: string },
@@ -124,8 +126,17 @@ export function jobRouteHandlers(jobs: JobSubsystem): Readonly<Record<JobRouteKe
         }),
       );
     },
-    'POST /v1/ferrets/:ferretId/jobs/:jobId/stop': async call =>
-      jsonResponse(await jobs.stop(scoped(call).ferret, jobKey(call))),
+    'POST /v1/ferrets/:ferretId/jobs/:jobId/stop': async call => {
+      const { ferret } = scoped(call);
+      // Who asked is read from Gate's standing on the call, never from the request.
+      const stoppedBy = jobStoppedBy({
+        warden: call.credential?.tokenClass === 'warden',
+        ferret: ferretOf(call),
+        agent: isFerretCall(call),
+        jobOwner: ferret,
+      });
+      return jsonResponse(await jobs.stop(ferret, jobKey(call), stoppedBy));
+    },
     'GET /v1/ferrets/:ferretId/job-attachments': async call =>
       jsonResponse(await jobs.listAttachments(scoped(call).ferret)),
     'POST /v1/ferrets/:ferretId/job-attachments': async call => {

@@ -7,6 +7,7 @@ import { Loading } from '@ferretry/app/ui';
  * The list is polled while the section is mounted; a log only while its row is open and the job runs. A failed read keeps the last
  * answer on screen and says so; it never blanks the list.
  */
+import { Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   type JobListView,
@@ -15,7 +16,7 @@ import {
   JobOutputViewSchema,
   type JobView,
 } from '../../../contract/index.ts';
-import type { ProcessCalls } from '../../lib/session-processes.ts';
+import { type ProcessCalls, stopJob } from '../../lib/session-processes.ts';
 import type { DaemonSessionScope } from '../../shell.ts';
 
 const JOB_ROUTES = {
@@ -41,6 +42,13 @@ export function jobStateText(job: JobView): string {
   return job.signal === undefined
     ? `exit ${String(job.exitCode ?? '?')}`
     : `exit ${String(job.exitCode ?? '?')} (${job.signal})`;
+}
+
+/** Who stopped an ended job, in the owner's words: "stopped by you", "stopped by its ferret", "stopped by Warden". */
+export function jobStoppedText(job: JobView): string | undefined {
+  if (job.stoppedBy === undefined) return undefined;
+  if (job.stoppedBy.by === 'owner') return 'stopped by you';
+  return job.stoppedBy.by === 'warden' ? 'stopped by Warden' : 'stopped by its ferret';
 }
 
 /** The job's age in the coarsest sensible unit. */
@@ -117,6 +125,8 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
   const [list, setList] = useState<JobListView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [stopping, setStopping] = useState<string | null>(null);
+  const [stopProblem, setStopProblem] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -141,6 +151,23 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
     };
   }, [client, scope.sessionId, pollMs]);
 
+  const stop = async (target: JobView): Promise<void> => {
+    setStopping(target.id);
+    setStopProblem(null);
+    try {
+      const stopped = await stopJob(client, scope, target.id);
+      setList(current =>
+        current === null
+          ? current
+          : { ...current, jobs: current.jobs.map(one => (one.id === stopped.id ? stopped : one)) },
+      );
+    } catch (error) {
+      setStopProblem(error instanceof Error ? error.message : 'the job could not be stopped');
+    } finally {
+      setStopping(null);
+    }
+  };
+
   if (list === null || list.jobs.length === 0) return null;
   const nowMs = now();
   return (
@@ -153,20 +180,41 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
           Showing the last answer — {problem}
         </p>
       )}
+      {stopProblem === null ? null : (
+        <p className="fy-proc-banner text-meta" role="alert">
+          Could not stop the job — {stopProblem}
+        </p>
+      )}
       <ul className="fy-proc-list">
         {list.jobs.map(job => (
           <li className="fy-proc-job" data-job={job.id} data-state={job.state} key={job.id}>
-            <button
-              aria-expanded={openId === job.id}
-              className="fy-proc-job__row"
-              onClick={() => setOpenId(openId === job.id ? null : job.id)}
-              type="button"
-            >
-              <span className="fy-proc-job__name">{job.name}</span>
-              <span className="fy-proc-job__state text-meta">{jobStateText(job)}</span>
-              <span className="fy-proc-job__age text-meta">{jobAgeText(job, nowMs)}</span>
-              <span className="fy-proc-job__command text-muted">{job.command}</span>
-            </button>
+            <div className="fy-proc-job__head">
+              <button
+                aria-expanded={openId === job.id}
+                className="fy-proc-job__row"
+                onClick={() => setOpenId(openId === job.id ? null : job.id)}
+                type="button"
+              >
+                <span className="fy-proc-job__name">{job.name}</span>
+                <span className="fy-proc-job__state text-meta">
+                  {[jobStateText(job), jobStoppedText(job)].filter(Boolean).join(' · ')}
+                </span>
+                <span className="fy-proc-job__age text-meta">{jobAgeText(job, nowMs)}</span>
+                <span className="fy-proc-job__command text-muted">{job.command}</span>
+              </button>
+              {job.state === 'running' ? (
+                <button
+                  aria-label={`Stop job ${job.name}`}
+                  className="kt-btn kt-btn--sm fy-proc-job__stop"
+                  data-variant="danger"
+                  disabled={stopping === job.id}
+                  onClick={() => void stop(job)}
+                  type="button"
+                >
+                  <Square aria-hidden="true" size={12} /> {stopping === job.id ? 'Stopping…' : 'Stop'}
+                </button>
+              ) : null}
+            </div>
             {openId === job.id ? <JobLog client={client} job={job} pollMs={JOB_LOG_POLL_MS} scope={scope} /> : null}
           </li>
         ))}

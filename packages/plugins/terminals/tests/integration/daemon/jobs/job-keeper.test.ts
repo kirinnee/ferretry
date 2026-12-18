@@ -13,6 +13,7 @@ const start = async () => {
   return one;
 };
 const person = { by: 'person' } as const;
+const owner = { by: 'owner' } as const;
 
 const ended = async (service: ReturnType<Keeper['service']>, ferret: string, key: string) =>
   await waitForValue(async () => {
@@ -92,7 +93,7 @@ describe('the job keeper against the real tmux', () => {
     );
 
     // Act
-    const stopped = await jobs.stop('ferret-a', job.id);
+    const stopped = await jobs.stop('ferret-a', job.id, owner);
 
     // Assert
     should(stopped.state).equal('exited');
@@ -117,7 +118,7 @@ describe('the job keeper against the real tmux', () => {
     );
 
     // Act
-    const stopped = await jobs.stop('ferret-a', job.id);
+    const stopped = await jobs.stop('ferret-a', job.id, owner);
 
     // Assert
     should(stopped.state).equal('exited');
