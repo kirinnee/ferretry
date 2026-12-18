@@ -39,6 +39,31 @@ tile inherits them:
 
 A centred figure is centred with `margin-inline: auto`, not by hoping the column is as wide as the figure.
 
+## Full-screen dialogs
+
+The shared `Dialog` exported by `@ferretry/app/ui` accepts `variant="fullscreen"` (the default remains `centred`).
+It paints the whole visible viewport in the current panel tokens, in light or dark, with square screen edges and
+safe-area padding inside the panel. The header and footer stay outside its one scrolling body; the overlay follows
+the software keyboard's visible box. Entry motion runs only when reduced motion is not requested.
+
+Use `dismissible={false}` when a Request must be answered or explicitly dismissed. That blocks Escape, scrim taps,
+the header close button, and dismissal by in-app Back. The caller supplies answer/dismiss actions in the body or
+footer and closes through `open`. Full-screen dialogs use the platform `CloseWatcher` API where supported, with one
+same-address history entry as a best-effort fallback on other engines. Neither path re-arms after Back.
+
+This does not prevent real browser navigation: CloseWatcher cancellation has user-activation limits, and Chromium
+may skip history entries made before interaction. An unanswered Request can leave the screen when the browser
+departs. The Requests host (`core/asks`, [PR 3671](https://github.com/kirinnee/ferretry/pull/3671)) re-lists waiting
+Requests on return; the Dialog primitive owns no persistence. See the [platform close-request rules](https://html.spec.whatwg.org/multipage/interaction.html#close-requests-and-close-watchers).
+
+All Dialogs lock document scrolling, trap focus, and restore the opener on close or unmount. Only the top dialog
+host is interactive; lower dialog hosts and the page are inert, including when several portals mount together.
+Closing the top restores the lower one, and the page stays locked until the last dialog closes.
+
+This is the primitive only: the vault input/Requests migration is a separate change. The browser fixture is
+`packages/app/tests/integration/fixtures/fullscreen-dialog-scene.tsx`; `fullscreen-dialog.test.ts` checks phone and
+wide geometry, light/dark, safe areas, keyboard space, focus, inertness, scrolling and close rules.
+
 ## The gate
 
 [`tests/support/browser/round-safe.ts`](../../../packages/app/tests/support/browser/round-safe.ts) is geometric, not a human
