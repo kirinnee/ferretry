@@ -306,6 +306,8 @@ export interface NavBadge {
 
 /** One optional link a plugin supplies to the phone's bottom bar. */
 export interface NavShortcut {
+  /** A name from the shell's icon set, supplied by the owning plugin. */
+  readonly icon: string;
   readonly key: string;
   readonly label: string;
   readonly to: string;

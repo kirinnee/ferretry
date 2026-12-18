@@ -107,6 +107,15 @@ const noSideways = async (tab: Page): Promise<void> => {
 const rowNames = (tab: Page): Promise<(string | null)[]> =>
   tab.locator('[data-switch-row]').evaluateAll(rows => rows.map(row => row.getAttribute('data-switch-row')));
 
+const evenBottomItems = async (tab: Page): Promise<void> => {
+  const items = tab.locator('.fy-nav--bottom .fy-nav__item');
+  const widths = await items.evaluateAll(links => links.map(link => link.getBoundingClientRect().width));
+  expect(widths).toHaveLength(4);
+  expect(Math.max(...widths) - Math.min(...widths), 'all four destinations share the bar evenly').toBeLessThan(1);
+  expect(await items.locator('.fy-nav__icon').count()).toBe(4);
+  expect(await items.locator('.fy-nav__label').count()).toBe(4);
+};
+
 describe('Switch project and pins', () => {
   for (const viewport of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const) {
@@ -206,6 +215,7 @@ describe('Switch project and pins', () => {
             expect(await shortcuts.allTextContents()).toEqual(['docs']);
             expect(await shortcuts.first().getAttribute('href')).toContain('/d/ws/projects/');
             expect((await shortcuts.first().boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+            await evenBottomItems(tab);
             await noSideways(tab);
             await shot('phone-pinned-nav');
             await shortcuts.first().click();
@@ -220,6 +230,34 @@ describe('Switch project and pins', () => {
             expect(await shortcuts.count()).toBe(0);
             await noSideways(tab);
             await shot('phone-unpinned-nav');
+          }));
+
+      if (viewport.phone)
+        it(`a long pinned name keeps equal phone-bar cells and truncates its label (${scheme})`, () =>
+          withTab(viewport, scheme, async (tab, open, shot) => {
+            await open('view=nav&projects=7', '[data-project-switch-open]');
+            await tab.locator('[data-project-switch-open]').click();
+            await tab.locator('[data-switch-row="a-project-with-a-rather-long-name"] [data-switch-pin]').click();
+            await tab
+              .locator('[data-project-switch="sheet"]')
+              .getByRole('button', { name: 'Close the project switcher', exact: true })
+              .click();
+            await tab.locator('[data-bottom-sheet="project-switch"]').waitFor({ state: 'detached' });
+            const shortcut = tab.locator('.fy-nav--bottom .fy-nav__shortcut');
+            await shortcut.waitFor();
+            expect(await shortcut.getAttribute('title')).toBe('a-project-with-a-rather-long-name');
+            await evenBottomItems(tab);
+            const label = await shortcut.locator('.fy-nav__label').evaluate(element => ({
+              width: element.clientWidth,
+              scroll: element.scrollWidth,
+              overflow: getComputedStyle(element).textOverflow,
+              rightInset: window.innerWidth - element.getBoundingClientRect().right,
+            }));
+            expect(label.scroll, 'the complete name is wider than its cell').toBeGreaterThan(label.width);
+            expect(label.overflow).toBe('ellipsis');
+            expect(label.rightInset, 'the truncated label stays clear of the screen edge').toBeGreaterThanOrEqual(8);
+            await noSideways(tab);
+            await shot('phone-long-pinned-nav');
           }));
     }
 });

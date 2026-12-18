@@ -104,23 +104,9 @@ export function BottomNav({ daemon }: { readonly daemon: string | undefined }) {
       // can go and come back intact, and it no longer covers the composer while someone types.
       data-kb-hide=""
     >
-      {targets.map(({ entry, to, label, key, current }) => {
-        const badge =
-          entry.kind === 'screen' ? (
-            <NavCount key="count" plugin={entry.screen.plugin} screen={entry.screen.id} label={label} />
-          ) : null;
-        return to === undefined ? (
-          <span key={key} className="fy-nav__item fy-nav__item--off">
-            {label}
-            {badge}
-          </span>
-        ) : (
-          <Link key={key} to={to} className="fy-nav__item" current={current}>
-            {label}
-            {badge}
-          </Link>
-        );
-      })}
+      {targets.map(target => (
+        <Row key={target.key} target={target} rail={false} />
+      ))}
       <BottomNavShortcuts />
     </nav>
   );

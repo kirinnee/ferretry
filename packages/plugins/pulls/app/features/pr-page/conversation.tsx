@@ -25,7 +25,7 @@ function Who({ login }: { readonly login: string }) {
   );
 }
 
-function Entry({
+export function Entry({
   login,
   when,
   url,

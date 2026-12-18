@@ -101,7 +101,7 @@ export default provideToShell(
   }),
   {
     commands: projectsCommands,
-    navShortcuts: ({ client, daemon }) => projectNavShortcuts(projectsStoreFor(client), daemon),
+    navShortcuts: ({ client, daemon }) => projectNavShortcuts(projectsStoreFor(client), daemon, client),
     // Conversation's work search names a card's project: the one list of project names, read once per daemon.
     hooks: {
       [WORK_PROJECT_NAMES_HOOK]: ({ client }) => workProjectNamesList(client),

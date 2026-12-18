@@ -57,9 +57,9 @@ export default provideToShell(implementApp(manifest, { build }), {
 
 A plugin can provide `shell.navShortcuts` through `provideToShell`. Its factory receives its own guarded background
 client and daemon and returns a `NavShortcutsSource`: `subscribe(changed)` and an identity-stable `snapshot()` of
-`{ key, label, to }` links. The bottom bar reads the source on every paired machine where the provider is allowed and
+`{ key, icon, label, to }` links (`icon` names a glyph from the shell's icon set). The bottom bar reads the source on every paired machine where the provider is allowed and
 updates as its source changes. Locked machines contribute no links, as with nav badges. No provider means no extra links.
-Shortcuts scroll within the bar when they need more room.
+Destinations share equal cells with an icon and truncated label. Shortcuts scroll within the bar when they need more room.
 
 ## The shared UI kit
 

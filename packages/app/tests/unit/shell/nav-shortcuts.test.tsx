@@ -18,7 +18,7 @@ test('the bottom bar reads a plugin source on every paired machine and removes s
     provideToShell(implementApp(manifest, { build: () => ({ screens: { projects: () => <p>project</p> } }) }), {
       navShortcuts: ({ daemon }) => {
         const links: readonly NavShortcut[] = [
-          { key: `${daemon}/p`, label: `Pinned ${daemon}`, to: `/d/${daemon}/projects/p` },
+          { key: `${daemon}/p`, icon: 'folder', label: `Pinned ${daemon}`, to: `/d/${daemon}/projects/p` },
         ];
         const empty: readonly NavShortcut[] = [];
         return {
@@ -58,6 +58,10 @@ test('the bottom bar reads a plugin source on every paired machine and removes s
       .map(link => link.getAttribute('href'))
       .sort(),
   ).toEqual(['/d/d1/projects/p', '/d/d2/projects/p']);
+  for (const link of links()) {
+    expect(link.querySelector('.fy-nav__icon')?.getAttribute('aria-hidden')).toBe('true');
+    expect(link.querySelector('.fy-nav__label')?.textContent).toBe(link.getAttribute('title') ?? '');
+  }
   await interact(() => {
     pinned = false;
     for (const listener of listeners) listener();
