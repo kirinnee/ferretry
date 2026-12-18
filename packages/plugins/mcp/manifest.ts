@@ -426,7 +426,11 @@ export default definePlugin({
   permissions: {
     // `work`: a ferret's own folder. `imports`: ONLY the `.mcp.json` of a registered project root or a live managed
     // worktree, read-only (lead ruling (B); `daemon/adapters/project-root-files.ts`).
-    roots: ['work', 'imports', 'project-files'],
+    roots: ['work', 'imports', 'project-files', 'downloads'],
+    // `downloads`: the neutral folders a riding server is started in (`daemon/adapters/neutral-folder.ts`), emptied and narrowed to `0500`.
+    setMode: true,
+    // The daemon's own PATH, which a riding server is given (without an entry in a repository), and nothing else of it.
+    hostFacts: true,
     // A catalog install adds a server to a project's `.mcp.json` (the root of a project or worktree the daemon knows) and nothing else there.
     projectFiles: ['.mcp.json'],
     // `fy mcp serve` reads whether the launch gave Claude the channel flag (the Claude channel, docs/claude-channel.md).

@@ -187,31 +187,73 @@ worktree of a clone (made with `git worktree add`) is that clone, and its origin
 server approved under it, `rides`, the folder it was approved in (`via`, so it can be narrowed to it later) and the time. A
 grant that does not ride is also one place (a clone and a branch), so approving the same repository somewhere else is a grant
 of its own and never widens the first. Narrowing onto an approval that already exists **merges** the two (a name the two hold at
-different digests is left out, so it asks again) and never overwrites the one that was there. A server that runs a repository file
-is kept apart, as `placed`: each entry is filed under the checkout and branch it was approved at.
+different digests is left out, so it asks again) and never overwrites the one that was there. A server that needs the checkout, or is not a plain address
+(see below), is kept apart, as `placed`: each entry is filed under the checkout and branch it was approved at.
 
-**What rides is exactly an address server; every stdio server is place-only** (`daemon/lib/catalog/repo-files.ts`). The rule above is
-"a server runs only at a digest the owner approved", but a digest names a COMMAND, not the code behind it. A stdio server — a
-package runner (`npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `uvx`, `pipx run`) or a host binary (`/usr/local/bin/my-mcp`) alike — is
-started with the checkout as its working folder, so it reads that folder's files, and another branch, worktree, clone or repository
-of the organization can ship the same entry with files of its own. So **only an address server (`url`) rides**: its definition is
-the whole thing, and nothing in the folder can change what answers. Every stdio server is **place-only**: approved for one place
-(this checkout of this clone, on this branch), whatever scope and riding the owner picked, and asking again everywhere else. A
-`headersHelper` is a command run in the folder, so an address server that has one is place-only too. The ask says why ("This server
-runs a program in this folder, whose files can change what it does…"), and Settings marks it. The code never judges what is safe; the
-only thing that rides is an address.
+**What rides** (`daemon/lib/catalog/repo-files.ts`). The rule above is "a server runs only at a digest the owner approved", but a
+digest names a COMMAND, not the code behind it, and a program started with the checkout as its working folder reads that folder:
+`node_modules/.bin`, `.npmrc`, `bunfig.toml`, `.yarnrc.yml`, `uv.toml`, a `-u 1` that names a file. No argument or environment rule
+can prove such a program safe (measured, below). So a program that rides is **never started in the checkout** (the neutral launch,
+next section), and the rule only has to judge whether the definition could still reach the checkout by name:
 
-**Why there is no finer rule** (measured, and why the syntax arms race ended). A rule that lets some stdio servers ride must prove, from
-the argument and environment text alone, that the program reads nothing from the folder it starts in. It cannot be proved:
+| A server…          | …rides (good in every place the scope covers)                                                                                         | …is place-only (good where it was approved, asks again elsewhere)                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| an address (`url`) | http or https, no `headersHelper`                                                                                                     | a `headersHelper` (a command run in the folder); any other scheme (`file:`, a unix socket, `ws:`) or an address that does not parse                                                                                                                                                                                                                                                                                                                                                            |
+| a program (stdio)  | a package runner (`npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `uvx`, `pipx run`) or a host binary that names **nothing of the repository** | one whose command, argument or environment value names a path of the repository — an absolute path into any of its places (the checkout, the real top, every repository of the project, the main checkout of a worktree; `..` resolved), a relative path (`./bin/mcp`, `mcp/server.js`, `server.js`, `.`), a `file:` URL, or a `$` the harness would expand from an environment the repository can influence — or one that sets a variable the launch owns (`HOME`, `PATH`, `TMPDIR`, `XDG_*`) |
+
+A word that is not a path (`server`, `run`, `app:main`, a number, a dash-led word) rides: in the empty folder it names nothing, so it cannot
+run a file of the checkout. It may fail instead — that is a server that needs the checkout, said at the ask (below).
+
+**The neutral launch** (`daemon/lib/catalog/neutral-launch.ts`, `daemon/adapters/neutral-folder.ts`, `daemon/lib/launch-parts.ts`). A server that
+rides is started so that no file of the checkout can change what runs:
+
+1. **Its working folder is an empty folder Ferretry owns** — `<home>/state/mcp/downloads/neutral-<digest>`, one per server definition,
+   made again empty (what a server left in it is removed) and narrowed to `0500` before each launch, so the program cannot add a file to
+   the folder it starts in. Never the checkout, never the ferret's folder. The harness starts the server **there**: Claude (`--mcp-config`)
+   and Codex (`config.toml`) are both written `sh -c 'cd "$1" || exit 1; …; exec env -i "$@"'` (the shell changes into the folder and
+   fails closed if it is gone), and Codex also gets the folder as the entry's `cwd`.
+2. **Its environment is an allow-list** (`env -i`): the server's own approved variables; the person's **real `HOME`** (`kernel.paths.home()`:
+   their own `~/.npmrc`, `~/.config/uv` and the like are read from there, never from the checkout); a `PATH` made from **the daemon's own**
+   without an entry that is empty, relative, not in plain form, or inside the repository; and only the ordinary variables the harness
+   holds — `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TZ`, the proxy variables, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+   `NODE_EXTRA_CA_CERTS`. **Every other variable is gone**: `NODE_OPTIONS`, `BUN_OPTIONS`, `YARN_*`, `PYTHONPATH`, `LUA_*`, `VIMINIT`,
+   `GCONV_PATH`, `DENO_DIR`, `XDG_*` (a custom `XDG_CONFIG_HOME` is not followed: the person's config is under their home) and whatever a repository's
+   `.claude/settings.json` `env` set in the harness. The launch's `HOME` and `PATH` come last, so a declared variable cannot replace them
+   (a declaration that sets one is place-only anyway).
+3. **No argument names a path of the repository** (the table above); the only way into the repository would be an absolute path, which
+   is refused.
+
+If this machine cannot make the folder, the launch is refused in words — it never falls back to the checkout.
+
+**Riding servers do not see the checkout as their working folder.** That is the cost, and the ask says so ("This server runs in an empty folder
+Ferretry keeps, not in your checkout, so it does not see your project's files…"). A server that reads project files (`node server.js`,
+`uv run`, `docker compose run`) names a path in the repository, so it is place-only and starts in the checkout, as before.
+
+**Measured** (`tests/integration/neutral-launch.test.ts`, real `npx`, `bun`, `vim` and `node`; each attack is first run WITHOUT the launch, to prove it
+works, then through it). (1) A committed `node_modules/.bin/<pkg>`: runs from the checkout without the launch, never with it — the registry
+package runs (from a local registry the person's own `~/.npmrc` names), or the launch fails closed offline. (2) A checkout `.npmrc` `registry`
+redirect and a `bunfig.toml` `preload`: no effect (`yarnPath` and `uv.toml` are the same class; `yarn` and `uv` were not installed to run). (3)
+`HOME=cfg`-style env: the launch's `HOME` wins, and the declaration is place-only. Round 4: `vim -u 1`, `vim -u -vimrc`, `node --require=1`,
+`DENO_DIR`/`LUA_PATH`/`GCONV_PATH` as relative words (they resolve in the empty folder), and a program the checkout put first on `PATH` (not found).
+
+**What is left (declared).** (1) **An address server is whatever answers at its address**, `http://localhost` included: a process the
+repository started (a dev server another approved server, or the person, runs) can serve it. Nothing Ferretry launches from the repository can
+serve it without its own ask. (2) **A riding program is whatever the registry package, or the host binary, contains**, and whatever the
+**person's own package configuration** (`~/.npmrc`, `~/.config/uv`, their global `bunfig.toml`) makes of it: Ferretry reads those from their
+home because they are theirs, and does not judge them. (3) An absolute path **outside** the repository is a host file the approval showed;
+it is not a checkout file (but a program can still read any file the person can). (4) At the one place a **place-only** server was approved,
+the digest names the command, not the file: a later commit on that branch that edits a file it reads keeps the approval (the owner approved
+this checkout of this branch). (5) The empty folder is `0700`-owned by the person, so a program running as them can change its mode; the
+`0500` stops accidents and the ordinary program, not a hostile one. (6) The folder is under the state home's `downloads` root, not a
+folder of its own at `$FY_HOME`: the kernel gives a plugin no other persistent folder.
+
+**Why there is no finer rule** (measured, and why the syntax arms race ended). A rule that lets some stdio servers ride in the checkout must
+prove, from the argument and environment text alone, that the program reads nothing from the folder it starts in. It cannot be proved:
 `vim -u 1` ran the file `./1`; `getopt` took `-vimrc` as the value of a flag; `nodejs22` and `ruby3.2` slipped past a list of runner
 names; a bun-based tool read a committed `bunfig.toml`; `node_modules/.bin`, `.npmrc` (`registry`, `script-shell`), `.yarnrc*` (`yarnPath`),
 `uv.toml`, `pyproject.toml` and `package.json` redirect a package runner; and an environment deny-list leaks (`HOME=cfg` made
-`npm config get script-shell` return a script of the repository's own `cfg/.npmrc`). Each patch moved the hole.
-
-**What is left (declared).** (1) An address server is whatever answers at its address. (2) At the one place a stdio server was approved,
-the digest names the command, not the file: a later commit on that branch that edits a file it reads keeps the approval (the owner
-approved this checkout of this branch). **Next (W1c-2):** a neutral launch folder — a stdio server started in an empty folder of Ferretry's
-own, never in the checkout — which is what lets a stdio server ride safely; until it is built, this is the rule.
+`npm config get script-shell` return a script of the repository's own `cfg/.npmrc`). Each patch moved the hole; the neutral launch removes the
+folder instead.
 
 **A submodule always fails the worktree check** (it fails closed): a submodule's `.git` is a file naming a directory that is not a
 worktree listed by `git worktree list` of the common directory it reports, so it is a folder git does not know — its own repository
@@ -485,21 +527,22 @@ server.
 
 ## Tests
 
-| Property                                                                                                                                                                                                                                                   | Test (under `packages/daemon/tests/`)                                                                   |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Every scope, approval, shadowing, worktrees, nothing secret on the wire, unreadable files                                                                                                                                                                  | `unit/mcp-inventory/service.test.ts`                                                                    |
-| What each harness accepts; approval rules; JSON-RPC and SSE parsing                                                                                                                                                                                        | `unit/mcp-inventory/declarations.test.ts`                                                               |
-| A check: token use, no unapproved command run, env filling, redaction, the outcomes                                                                                                                                                                        | `unit/mcp-inventory/check.test.ts`                                                                      |
-| Project sign-in delivery: local-scope entry, variable, disabled, sign-out                                                                                                                                                                                  | `unit/mcp-inventory/project-sign-in.test.ts`                                                            |
-| One derivation: every offered subject is listed for sign-in and delivered, per folder                                                                                                                                                                      | `unit/mcp-inventory/folders.test.ts`                                                                    |
-| The owner's failures end to end over real files and a fake OAuth provider                                                                                                                                                                                  | `integration/mcp-inventory/project-sign-in.test.ts`                                                     |
-| stdio, Streamable HTTP and SSE against fake servers; 401, 404, timeout, missing command                                                                                                                                                                    | `integration/mcp-inventory/probe.test.ts`                                                               |
-| The local-scope writer keeps everything else and its mode; unreadable documents                                                                                                                                                                            | `integration/mcp-inventory/harness-documents.test.ts`                                                   |
-| A malformed or unreadable `.mcp.json` is one named problem; the other servers still list                                                                                                                                                                   | `integration/mcp-inventory/unreadable-documents.test.ts`                                                |
-| Route governance and wire shapes                                                                                                                                                                                                                           | `unit/runtime/mounts/mcp-inventory.test.ts`                                                             |
-| Trust scopes (`packages/plugins/mcp/tests/`): worktrees and clones share an approval, a fork does not; an org match; a held org add has no effect until confirmed; an added or changed server re-asks; an approved digest rides, or not; narrow and revoke | `unit/catalog/trust-scopes.test.ts`, `unit/catalog/trust.test.ts`, `unit/catalog/repo-identity.test.ts` |
-| Only an address server rides, every stdio server is place-only; narrowing merges; only the held organization waits                                                                                                                                         | `unit/catalog/repo-files.test.ts`, `unit/catalog/trust-scopes.test.ts`                                  |
-| Real git: a worktree shares its clone's identity, a fork does not; a forged `.git` file reports nothing of the clone it names; an included config sets no origin; the allowlist through the config port                                                    | `integration/trust-adapters.test.ts`                                                                    |
+| Property                                                                                                                                                                                                                                                   | Test (under `packages/daemon/tests/`)                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Every scope, approval, shadowing, worktrees, nothing secret on the wire, unreadable files                                                                                                                                                                  | `unit/mcp-inventory/service.test.ts`                                                                                                             |
+| What each harness accepts; approval rules; JSON-RPC and SSE parsing                                                                                                                                                                                        | `unit/mcp-inventory/declarations.test.ts`                                                                                                        |
+| A check: token use, no unapproved command run, env filling, redaction, the outcomes                                                                                                                                                                        | `unit/mcp-inventory/check.test.ts`                                                                                                               |
+| Project sign-in delivery: local-scope entry, variable, disabled, sign-out                                                                                                                                                                                  | `unit/mcp-inventory/project-sign-in.test.ts`                                                                                                     |
+| One derivation: every offered subject is listed for sign-in and delivered, per folder                                                                                                                                                                      | `unit/mcp-inventory/folders.test.ts`                                                                                                             |
+| The owner's failures end to end over real files and a fake OAuth provider                                                                                                                                                                                  | `integration/mcp-inventory/project-sign-in.test.ts`                                                                                              |
+| stdio, Streamable HTTP and SSE against fake servers; 401, 404, timeout, missing command                                                                                                                                                                    | `integration/mcp-inventory/probe.test.ts`                                                                                                        |
+| The local-scope writer keeps everything else and its mode; unreadable documents                                                                                                                                                                            | `integration/mcp-inventory/harness-documents.test.ts`                                                                                            |
+| A malformed or unreadable `.mcp.json` is one named problem; the other servers still list                                                                                                                                                                   | `integration/mcp-inventory/unreadable-documents.test.ts`                                                                                         |
+| Route governance and wire shapes                                                                                                                                                                                                                           | `unit/runtime/mounts/mcp-inventory.test.ts`                                                                                                      |
+| Trust scopes (`packages/plugins/mcp/tests/`): worktrees and clones share an approval, a fork does not; an org match; a held org add has no effect until confirmed; an added or changed server re-asks; an approved digest rides, or not; narrow and revoke | `unit/catalog/trust-scopes.test.ts`, `unit/catalog/trust.test.ts`, `unit/catalog/repo-identity.test.ts`                                          |
+| What rides (an address, a program that names nothing of the repository) and what is place-only; narrowing merges; only the held organization waits                                                                                                         | `unit/catalog/repo-files.test.ts`, `unit/catalog/trust-scopes.test.ts`                                                                           |
+| The neutral launch: the entry for both harnesses, the PATH, the empty `0500` folder, a refused launch without it; measured with real tools (the three attacks, the round-4 attacks)                                                                        | `unit/catalog/neutral-launch.test.ts`, `unit/launch-catalog.test.ts`, `integration/neutral-launch.test.ts`, `integration/neutral-folder.test.ts` |
+| Real git: a worktree shares its clone's identity, a fork does not; a forged `.git` file reports nothing of the clone it names; an included config sets no origin; the allowlist through the config port                                                    | `integration/trust-adapters.test.ts`                                                                                                             |
 
 The browser's end is `packages/pwa/tests/integration/mcp-project-sign-in.test.ts`: the PWA's own calls
 through the daemon's real routes, a fake MCP server and OAuth provider on loopback, and the local-scope

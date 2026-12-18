@@ -31,6 +31,10 @@ export function trustScopeHelp(scope: McpTrustScope, trust: McpApproveTrust, roo
 export const TRUST_PLACE_ONLY =
   'This server runs a program in this folder, whose files can change what it does, so the approval is good only on this branch of this checkout. Whatever you pick below, it asks again on another branch, worktree or repository.';
 
+/** Why a program that rides does not see the checkout: it is started in an empty folder Ferretry keeps. */
+export const TRUST_NEUTRAL =
+  'This server runs in an empty folder Ferretry keeps, not in your checkout, so it does not see your project’s files and no file of this repository can change what runs. A server that needs your project’s files will not work this way: it names a path in the repository, and then it asks again in every place.';
+
 /** The scopes the ask offers: a repository an organization already covers can also be trusted by itself, never narrower than that here. */
 export const trustChoices = (trust: McpApproveTrust): readonly McpTrustScope[] =>
   trust.covered === 'org' ? trust.scopes.filter(scope => scope !== 'branch') : trust.scopes;

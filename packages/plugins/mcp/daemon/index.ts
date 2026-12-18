@@ -27,6 +27,7 @@ import { type FerretRoot, RootMcpProjectFiles } from './adapters/project-files.t
 import { McpProjectApproval } from './lib/inventory/approve.ts';
 import { StateMcpCatalogStore } from './adapters/catalog-store.ts';
 import { gitRepoFacts } from './adapters/git-repo-facts.ts';
+import { rootNeutralFolders } from './adapters/neutral-folder.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
 import { McpCatalog } from './lib/catalog/service.ts';
 import { REPO_MCP_FILE_SUFFIXES, projectRootMcpFile } from './adapters/project-root-files.ts';
@@ -266,6 +267,12 @@ export default implementDaemon(manifest, {
       mcpEnvVariables: harness => ferrets.harnessFacts(harness)?.mcp.envVariables === true,
       mcpAcp: harness => ferrets.harnessFacts(harness)?.mcp.acp === true,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
+      // A riding server is started in an empty folder under this plugin's own `downloads` root, with the person's own home and the daemon's PATH.
+      neutral: {
+        folder: rootNeutralFolders(() => kernel.roots.root('downloads')),
+        home: () => kernel.paths.home(),
+        path: () => kernel.hostFacts.launchGuard().searchPath,
+      },
       client: kernel.identity.binaries.client,
     });
 

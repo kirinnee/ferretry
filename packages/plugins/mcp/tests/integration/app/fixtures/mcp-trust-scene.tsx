@@ -57,7 +57,9 @@ const basePreview = {
 const preview =
   view === 'ask-org'
     ? { ...basePreview, trust: { ...basePreview.trust, covered: 'org', placeOnly: true } }
-    : basePreview;
+    : view === 'ask'
+      ? { ...basePreview, trust: { ...basePreview.trust, neutral: true } }
+      : basePreview;
 
 const trusted = {
   items: [

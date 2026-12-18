@@ -1,52 +1,115 @@
 import { describe, expect, test } from 'bun:test';
-import { isPlaceOnly } from '../../../daemon/lib/catalog/repo-files.ts';
+import { inPlaces, isPlaceOnly, repoPlaces } from '../../../daemon/lib/catalog/repo-files.ts';
 import type { McpDeclaration } from '../../../daemon/lib/inventory/declarations.ts';
 
-/** Only an address server rides; every stdio server is place-only (docs/mcp-scopes.md › Trust scopes › What rides). */
+/**
+ * What rides (docs/mcp-scopes.md › Trust scopes › What rides): an address server, and a stdio server that names nothing of
+ * the repository — it is started in the neutral folder (`neutral-launch.test.ts` proves that with real tools). Everything that
+ * names a path of the repository, sets a variable the launch owns, or is not a plain address is place-only.
+ */
 
-const stdio = (command: string, args: readonly string[] = [], env: Record<string, string> = {}, raw?: unknown) =>
-  ({ name: 'x', transport: 'stdio', command, args, env, ...(raw === undefined ? {} : { raw }) }) as McpDeclaration;
-const remote = (headersHelper?: string) =>
+const PLACES = ['/ws/repo', '/ws/repo/.worktrees/a'];
+const stdio = (command: string, args: readonly string[] = [], env: Record<string, string> = {}) =>
+  ({ name: 'x', transport: 'stdio', command, args, env }) as McpDeclaration;
+const remote = (url = 'https://mcp.example.invalid/mcp', headersHelper?: string) =>
   ({
     name: 'x',
     transport: 'http',
-    url: 'https://mcp.example.invalid/mcp',
+    url,
     headers: {},
     ...(headersHelper === undefined ? {} : { headersHelper }),
   }) as McpDeclaration;
 
-describe('a stdio server is place-only, however it is spelled', () => {
+describe('a stdio server that names nothing of the repository rides (it is started in the neutral folder)', () => {
   test.each<[string, McpDeclaration]>([
-    // The measured bypasses of every syntax rule: the program starts in the checkout and reads its files.
     ['a package runner', stdio('npx', ['-y', 'pkg@1.0.0'])],
-    ['a pinned package runner', stdio('bunx', ['pkg@1.2.3'])],
-    ['a runner that reads uv.toml', stdio('uvx', ['pkg'])],
-    ['a bun tool that reads bunfig.toml', stdio('/opt/tool/bun-tool', ['--serve'])],
-    ['vim with -u 1 running ./1', stdio('/usr/bin/vim', ['-u', '1'])],
-    ['getopt taking -vimrc as a value', stdio('/usr/bin/getopt', ['-vimrc', 'x'])],
-    ['nodejs22 past an exact-name list', stdio('/usr/bin/nodejs22', ['--serve'])],
-    ['ruby3.2 past an exact-name list', stdio('/usr/bin/ruby3.2', ['--serve'])],
-    ['an absolute host binary with flags only', stdio('/usr/local/bin/my-mcp', ['--port', '8080'])],
+    ['a scoped, pinned package', stdio('bunx', ['@scope/pkg@1.2.3', '--port', '3000'])],
+    ['uvx', stdio('uvx', ['pkg'])],
+    // Round 3/4 rows: in an empty folder a bare word, a number or a dash-led word names nothing.
+    ['a bare word after the package (npx tsx server)', stdio('npx', ['-y', 'tsx', 'server'])],
+    ['a number that is a file name (vim -u 1)', stdio('/usr/bin/vim', ['-Nes', '-u', '1'])],
+    ['a word that begins with a dash (vim -u -vimrc)', stdio('/usr/bin/vim', ['-Nes', '-u', '-vimrc'])],
+    ['a versioned interpreter (nodejs22 --require=1)', stdio('/usr/bin/nodejs22', ['--require=1'])],
+    ['a tool that reads bunfig.toml', stdio('/opt/tool/bun-tool', ['--serve', '--port', '3000'])],
     ['an absolute host binary with a plain environment', stdio('/opt/tool/my-mcp', [], { MODE: 'fast' })],
-    ['an absolute host binary with a secret reference', stdio('/opt/tool/my-mcp', [], { TOKEN: '${API_TOKEN}' })],
-    ['a program on PATH', stdio('my-mcp', ['--serve'])],
-    ['a relative program', stdio('./bin/mcp')],
-    ['an interpreter and a script', stdio('node', ['mcp/server.js'])],
-    ['a Codex entry with a cwd', stdio('/opt/tool/my-mcp', [], {}, { command: 'my-mcp', cwd: 'sub' })],
+    ['an environment path that is relative (it resolves in the empty folder)', stdio('my-mcp', [], { LUA_PATH: '?' })],
+    ['DENO_DIR and GCONV_PATH given a bare word', stdio('my-mcp', [], { DENO_DIR: 'dd', GCONV_PATH: 'g' })],
+    ['an address inside an argument', stdio('my-mcp', ['--registry=https://registry.example.invalid/x/y'])],
+    ['an absolute path outside the repository', stdio('/usr/bin/my-mcp', ['--config', '/etc/my-mcp/config.json'])],
   ])('%s', (_label, declaration) => {
-    expect(isPlaceOnly(declaration)).toBe(true);
-  });
-
-  test('an address server with a helper command is place-only: the helper runs in the folder', () => {
-    expect(isPlaceOnly(remote('/usr/local/bin/make-headers --all'))).toBe(true);
+    expect(isPlaceOnly(declaration, PLACES)).toBe(false);
   });
 });
 
-describe('an address server may ride', () => {
+describe('a stdio server that needs the checkout is place-only', () => {
   test.each<[string, McpDeclaration]>([
-    ['an http server', remote()],
-    ['an sse server', { ...remote(), transport: 'sse' } as McpDeclaration],
+    ['a relative program', stdio('./bin/mcp')],
+    ['a relative program with a folder', stdio('bin/mcp')],
+    ['a program that is a script file', stdio('server.js')],
+    ['an interpreter and a script path', stdio('node', ['mcp/server.js'])],
+    ['an interpreter and a script in the folder', stdio('node', ['server.js'])],
+    ['a current-folder argument', stdio('npx', ['-y', '.'])],
+    ['a parent-folder argument', stdio('npx', ['-y', '..'])],
+    ['a hidden file', stdio('my-mcp', ['.env'])],
+    ['a flag value that is a relative path', stdio('my-mcp', ['--config=conf/x'])],
+    ['a file: argument without a root', stdio('my-mcp', ['file:x'])],
+    ['an absolute path in the repository', stdio('node', ['/ws/repo/server.js'])],
+    ['an absolute path in a worktree of it', stdio('my-mcp', ['--config', '/ws/repo/.worktrees/a/x.json'])],
+    ['an absolute path through ..', stdio('my-mcp', ['--config', '/etc/../ws/repo/x'])],
+    ['an absolute path in a flag value', stdio('my-mcp', ['--config=/ws/repo/x'])],
+    ['an absolute path in a list', stdio('my-mcp', ['--path=/usr/lib:/ws/repo/lib'])],
+    ['a file: URL into the repository', stdio('my-mcp', ['--from=file:///ws/repo/x'])],
+    ['a program in the repository', stdio('/ws/repo/bin/mcp')],
+    ['a variable the harness expands', stdio('my-mcp', ['${PWD}/x'])],
+    ['a variable in the program', stdio('$HOME/bin/x')],
+    ['a variable in the environment', stdio('my-mcp', [], { DIR: '${CLAUDE_PROJECT_DIR}' })],
+    ['an empty program', stdio(' ')],
+    ['an environment value that is a path in the repository', stdio('my-mcp', [], { CONFIG: '/ws/repo/c' })],
+    ['an environment value that is a relative path', stdio('my-mcp', [], { CONFIG: 'conf/c' })],
+    ['HOME set to a folder (HOME=cfg)', stdio('npx', ['-y', 'pkg'], { HOME: 'cfg' })],
+    ['XDG_CONFIG_HOME set', stdio('npx', ['-y', 'pkg'], { XDG_CONFIG_HOME: '/etc/x' })],
+    ['PATH set', stdio('my-mcp', [], { PATH: '/usr/bin' })],
+    ['TMPDIR set', stdio('my-mcp', [], { TMPDIR: '/tmp' })],
   ])('%s', (_label, declaration) => {
-    expect(isPlaceOnly(declaration)).toBe(false);
+    expect(isPlaceOnly(declaration, PLACES)).toBe(true);
+  });
+});
+
+describe('an address server', () => {
+  test.each<[string, McpDeclaration, boolean]>([
+    ['an http server rides', remote(), false],
+    ['an sse server rides', { ...remote(), transport: 'sse' } as McpDeclaration, false],
+    ['an http address on loopback rides (a declared residual)', remote('http://localhost:3000/mcp'), false],
+    [
+      'a helper command makes it place-only: the helper runs in the folder',
+      remote(undefined, '/bin/make-headers'),
+      true,
+    ],
+    ['a file: address is place-only', remote('file:///ws/repo/socket'), true],
+    ['a unix-socket address is place-only', remote('unix:///var/run/mcp.sock'), true],
+    ['a ws address is place-only', remote('ws://localhost:3000/mcp'), true],
+    ['an address that does not parse is place-only', remote('not an address'), true],
+  ])('%s', (_label, declaration, placeOnly) => {
+    expect(isPlaceOnly(declaration, PLACES)).toBe(placeOnly);
+  });
+});
+
+describe('the places a repository may be reached at', () => {
+  test('every repository root, the real top, and the main checkout of a worktree, each cleaned', () => {
+    expect(
+      repoPlaces(['/ws/repo/', '/ws/other', 'relative', '/'], { top: '/data/ws/repo', common: '/ws/main/.git' }),
+    ).toEqual(['/ws/repo', '/ws/other', '/data/ws/repo', '/ws/main']);
+  });
+
+  test('a common directory that is not a .git folder, or no identity, adds nothing', () => {
+    expect(repoPlaces(['/ws/repo'], { common: '/ws/repo' })).toEqual(['/ws/repo']);
+    expect(repoPlaces(['/ws/repo'], undefined)).toEqual(['/ws/repo']);
+  });
+
+  test('a path is in a place by its resolved spelling, never by a shared prefix', () => {
+    expect(inPlaces('/ws/repo/x', ['/ws/repo'])).toBe(true);
+    expect(inPlaces('/ws/repo', ['/ws/repo'])).toBe(true);
+    expect(inPlaces('/ws/repository/x', ['/ws/repo'])).toBe(false);
+    expect(inPlaces('/ws/other/../repo/x', ['/ws/repo'])).toBe(true);
   });
 });

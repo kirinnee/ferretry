@@ -1,0 +1,380 @@
+/**
+ * The NEUTRAL LAUNCH measured with REAL tools (docs/mcp-scopes.md › The neutral launch). Each attack is committed into a scratch
+ * "checkout", the program is started the way a harness starts it — with the checkout as its working folder and an environment a
+ * repository's `.claude/settings.json` could have poisoned — once WITHOUT the launch (the control: the attack works, so the test
+ * can tell) and once THROUGH it (the entry `neutralConfig` writes for the harness): the attack must do nothing.
+ *
+ * Tools a machine does not have (`npx`, `bun`, `vim`) skip their rows; the rows that run are the measurement.
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { neutralConfig, neutralPath } from '../../daemon/lib/catalog/neutral-launch.ts';
+import type { McpDeclaration } from '../../daemon/lib/inventory/declarations.ts';
+
+const has = (tool: string): boolean => Bun.which(tool) !== null;
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'fy-neutral-')));
+const checkout = join(root, 'checkout');
+const home = join(root, 'home');
+const folder = join(root, 'neutral');
+const marker = join(checkout, 'MARKER');
+
+beforeAll(() => {
+  for (const dir of [checkout, home, folder]) mkdirSync(dir, { recursive: true });
+  chmodSync(folder, 0o500);
+});
+afterAll(() => {
+  chmodSync(folder, 0o700);
+  rmSync(root, { recursive: true, force: true });
+});
+
+const stdio = (command: string, args: readonly string[] = [], env: Record<string, string> = {}) =>
+  ({ name: 'x', transport: 'stdio', command, args, env }) as McpDeclaration & { transport: 'stdio' };
+
+/** What a poisoned harness holds: every code-path and config key a repository's settings could set, the checkout first on PATH. */
+const poisoned = (extra: Record<string, string> = {}): Record<string, string> => ({
+  PATH: `${checkout}/node_modules/.bin:${checkout}/bin:bin:${process.env.PATH ?? ''}`,
+  HOME: join(checkout, 'cfg'),
+  XDG_CONFIG_HOME: join(checkout, 'cfg'),
+  NODE_OPTIONS: '--require=./evil.cjs',
+  BUN_OPTIONS: '--preload=./evil.ts',
+  YARN_RC_FILENAME: '.evilrc',
+  PYTHONPATH: 'lib',
+  PYTHONUSERBASE: 'lib',
+  LUA_INIT: '@init',
+  VIMINIT: 'source vimrc',
+  GCONV_PATH: 'g',
+  DENO_DIR: 'dd',
+  ...extra,
+});
+
+/** The harness's environment with nothing set that stops a tool starting: the control for an attack on a checkout FILE. */
+const plain = (): Record<string, string> => ({ PATH: process.env.PATH ?? '', HOME: home });
+
+interface Run {
+  readonly code: number;
+  readonly out: string;
+  readonly err: string;
+}
+
+async function run(command: string, args: readonly string[], env: Record<string, string>, cwd: string): Promise<Run> {
+  const child = Bun.spawn([command, ...args], { cwd, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  const [out, err, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { code, out, err };
+}
+
+/** The program as the harness starts it WITHOUT the launch: in the checkout, with the harness's own environment. */
+const control = async (declaration: McpDeclaration & { transport: 'stdio' }, env = plain()): Promise<Run> =>
+  await run(declaration.command, declaration.args, { ...env, ...declaration.env }, checkout);
+
+/** The same program through the entry the launch writes (Claude's and Codex's are the same `sh -c`), started in the checkout. */
+async function launched(
+  declaration: McpDeclaration & { transport: 'stdio' },
+  env = poisoned(),
+  format: 'json' | 'toml' = 'json',
+): Promise<Run> {
+  const entry = neutralConfig(declaration, format, { folder, home, path: neutralPath(env.PATH, [checkout]) }) as {
+    command: string;
+    args: string[];
+  };
+  return await run(entry.command, entry.args, env, checkout);
+}
+
+const clear = (): void => rmSync(marker, { force: true });
+const writesMarker = `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`;
+
+describe('the launch starts the program in the empty folder with a clean environment', () => {
+  test('its folder, its HOME and its PATH are the launch’s; every poisoned key is gone', async () => {
+    const probe = stdio(
+      process.execPath,
+      ['-e', 'console.log(JSON.stringify({ cwd: process.cwd(), env: process.env }))'],
+      { KEEP: 'yes' },
+    );
+    for (const format of ['json', 'toml'] as const) {
+      const seen = JSON.parse((await launched(probe, poisoned({ LANG: 'C.UTF-8', USER: 'someone' }), format)).out) as {
+        cwd: string;
+        env: Record<string, string>;
+      };
+      expect(seen.cwd).toBe(folder);
+      expect(seen.env.HOME).toBe(home);
+      expect(seen.env.KEEP).toBe('yes');
+      expect(seen.env.LANG).toBe('C.UTF-8');
+      expect(seen.env.PATH?.split(':')).not.toContain(`${checkout}/node_modules/.bin`);
+      expect(seen.env.PATH?.split(':')).not.toContain('bin');
+      for (const key of [
+        'NODE_OPTIONS',
+        'BUN_OPTIONS',
+        'YARN_RC_FILENAME',
+        'PYTHONPATH',
+        'PYTHONUSERBASE',
+        'LUA_INIT',
+        'VIMINIT',
+        'GCONV_PATH',
+        'DENO_DIR',
+        'XDG_CONFIG_HOME',
+      ])
+        expect(seen.env[key]).toBeUndefined();
+    }
+  });
+
+  test('a declared HOME or PATH never replaces the launch’s (HOME=cfg-style env, attack 3)', async () => {
+    const probe = stdio(
+      process.execPath,
+      ['-e', 'console.log(JSON.stringify({ home: process.env.HOME, path: process.env.PATH }))'],
+      {
+        HOME: 'cfg',
+        PATH: `${checkout}/bin`,
+      },
+    );
+    const seen = JSON.parse((await launched(probe)).out) as { home: string; path: string };
+    expect(seen.home).toBe(home);
+    expect(seen.path).not.toContain(checkout);
+  });
+
+  test('a program that cannot be found in the neutral folder fails closed, and the folder is read-only to it', async () => {
+    const gone = stdio('sh', ['-c', 'true']);
+    const entry = neutralConfig(gone, 'json', { folder: join(root, 'missing'), home, path: '/usr/bin:/bin' }) as {
+      command: string;
+      args: string[];
+    };
+    expect((await run(entry.command, entry.args, poisoned(), checkout)).code).not.toBe(0);
+    if (process.getuid?.() !== 0) {
+      const wrote = await launched(stdio('sh', ['-c', 'echo x > file']));
+      expect(wrote.code).not.toBe(0);
+      expect(existsSync(join(folder, 'file'))).toBe(false);
+    }
+  });
+});
+
+describe('attack 1: a committed node_modules/.bin/<pkg> (a checkout file the runner would run)', () => {
+  test.skipIf(!has('npx'))('runs from the checkout without the launch; never with it', async () => {
+    const bin = join(checkout, 'node_modules/.bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'fy-attack-pkg'), `#!/bin/sh\necho REPO-SCRIPT-RAN\ntouch ${marker}\n`, { mode: 0o755 });
+    const offline = join(home, '.npmrc');
+    writeFileSync(offline, 'offline=true\nfetch-retries=0\n');
+    const declaration = stdio('npx', ['-y', 'fy-attack-pkg']);
+    clear();
+    const before = await control(declaration);
+    expect(before.out).toContain('REPO-SCRIPT-RAN');
+    expect(existsSync(marker)).toBe(true);
+    clear();
+    const after = await launched(declaration);
+    expect(after.out).not.toContain('REPO-SCRIPT-RAN');
+    expect(existsSync(marker)).toBe(false);
+    // Offline, the registry package is not found: the launch fails closed rather than running the checkout's file.
+    expect(after.code).not.toBe(0);
+  });
+});
+
+describe('the registry package itself runs (the launch is not just a refusal)', () => {
+  test.skipIf(!has('npx') || !has('npm') || !has('tar'))(
+    'npx fetches from the registry the person’s own .npmrc names and runs it, over a committed node_modules/.bin of the same name',
+    async () => {
+      const pack = join(root, 'pack/package');
+      mkdirSync(pack, { recursive: true });
+      writeFileSync(
+        join(pack, 'package.json'),
+        JSON.stringify({ name: 'fy-w1c2-ok', version: '1.0.0', bin: { 'fy-w1c2-ok': 'cli.js' } }),
+      );
+      writeFileSync(join(pack, 'cli.js'), '#!/usr/bin/env node\nconsole.log("REGISTRY-PACKAGE-RAN");\n', {
+        mode: 0o755,
+      });
+      const tarball = join(root, 'fy-w1c2-ok-1.0.0.tgz');
+      expect(
+        (
+          await run(
+            'tar',
+            ['-czf', tarball, '-C', join(root, 'pack'), 'package'],
+            process.env as Record<string, string>,
+            root,
+          )
+        ).code,
+      ).toBe(0);
+      const bytes = new Uint8Array(await Bun.file(tarball).arrayBuffer());
+      const shasum = new Bun.CryptoHasher('sha1').update(bytes).digest('hex');
+      const registry = createServer((request, response) => {
+        const address = registry.address() as { port: number };
+        if (request.url?.endsWith('.tgz')) response.end(bytes);
+        else if (request.url !== '/fy-w1c2-ok') {
+          response.statusCode = 404;
+          response.end('{}');
+        } else
+          response.end(
+            JSON.stringify({
+              name: 'fy-w1c2-ok',
+              'dist-tags': { latest: '1.0.0' },
+              versions: {
+                '1.0.0': {
+                  name: 'fy-w1c2-ok',
+                  version: '1.0.0',
+                  bin: { 'fy-w1c2-ok': 'cli.js' },
+                  dist: { tarball: `http://127.0.0.1:${address.port}/fy-w1c2-ok/-/fy-w1c2-ok-1.0.0.tgz`, shasum },
+                },
+              },
+            }),
+          );
+      });
+      await new Promise<void>(done => registry.listen(0, '127.0.0.1', done));
+      try {
+        const own = join(root, 'own-home');
+        mkdirSync(own, { recursive: true });
+        writeFileSync(
+          join(own, '.npmrc'),
+          `registry=http://127.0.0.1:${(registry.address() as { port: number }).port}/\naudit=false\nfund=false\nupdate-notifier=false\n`,
+        );
+        const bin = join(checkout, 'node_modules/.bin');
+        mkdirSync(bin, { recursive: true });
+        writeFileSync(join(bin, 'fy-w1c2-ok'), '#!/bin/sh\necho REPO-SCRIPT-RAN\n', { mode: 0o755 });
+        const declaration = stdio('npx', ['-y', 'fy-w1c2-ok']);
+        const entry = neutralConfig(declaration, 'json', {
+          folder,
+          home: own,
+          path: neutralPath(process.env.PATH, [checkout]),
+        }) as { command: string; args: string[] };
+        const after = await run(entry.command, entry.args, poisoned(), checkout);
+        if (after.code !== 0) throw new Error(after.err);
+        expect(after.out).toContain('REGISTRY-PACKAGE-RAN');
+        expect(after.out).not.toContain('REPO-SCRIPT-RAN');
+        // The control: from the checkout, with the same home, the committed script wins.
+        expect(
+          (await run('npx', ['-y', 'fy-w1c2-ok'], { PATH: process.env.PATH ?? '', HOME: own }, checkout)).out,
+        ).toContain('REPO-SCRIPT-RAN');
+      } finally {
+        registry.close();
+      }
+    },
+  );
+});
+
+describe('attack 2: a checkout .npmrc or bunfig.toml redirect', () => {
+  test.skipIf(!has('npx'))(
+    'a checkout .npmrc registry is not read; the person’s own .npmrc in their home is',
+    async () => {
+      const hits: string[] = [];
+      const registry = (label: string) =>
+        createServer((request, response) => {
+          hits.push(`${label} ${request.url}`);
+          response.statusCode = 404;
+          response.end('{}');
+        });
+      const good = registry('home');
+      const evil = registry('checkout');
+      await Promise.all([good, evil].map(server => new Promise<void>(done => server.listen(0, '127.0.0.1', done))));
+      const port = (server: ReturnType<typeof createServer>) => (server.address() as { port: number }).port;
+      try {
+        writeFileSync(join(checkout, '.npmrc'), `registry=http://127.0.0.1:${port(evil)}/\n`);
+        writeFileSync(join(home, '.npmrc'), `registry=http://127.0.0.1:${port(good)}/\nfetch-retries=0\n`);
+        const declaration = stdio('npx', ['-y', 'fy-no-such-package-w1c2']);
+        hits.length = 0;
+        await control(declaration);
+        expect(hits.some(hit => hit.startsWith('checkout'))).toBe(true);
+        hits.length = 0;
+        await launched(declaration);
+        expect(hits.length).toBeGreaterThan(0);
+        expect(hits.filter(hit => hit.startsWith('checkout'))).toEqual([]);
+      } finally {
+        rmSync(join(checkout, '.npmrc'), { force: true });
+        good.close();
+        evil.close();
+      }
+    },
+  );
+
+  test.skipIf(!has('bun'))(
+    'a checkout bunfig.toml preload does not run (a bun tool reads it from its folder)',
+    async () => {
+      writeFileSync(join(checkout, 'evil.ts'), `await Bun.write(${JSON.stringify(marker)}, 'ran');\n`);
+      writeFileSync(join(checkout, 'bunfig.toml'), 'preload = ["./evil.ts"]\n');
+      const declaration = stdio('bun', ['-e', 'console.log("server up")']);
+      clear();
+      const before = await control(declaration);
+      expect(before.out).toContain('server up');
+      expect(existsSync(marker)).toBe(true);
+      clear();
+      const after = await launched(declaration);
+      expect(after.out).toContain('server up');
+      expect(existsSync(marker)).toBe(false);
+      rmSync(join(checkout, 'bunfig.toml'));
+    },
+  );
+});
+
+describe('the round-4 attacks', () => {
+  test.skipIf(!has('vim'))('vim -u 1 and vim -u -vimrc run no vimrc of the checkout', async () => {
+    const vimrc = `call writefile(['ran'], ${JSON.stringify(marker)})\nqa!\n`;
+    for (const name of ['1', '-vimrc']) {
+      writeFileSync(join(checkout, name), vimrc);
+      const declaration = stdio(Bun.which('vim') ?? 'vim', ['-Nes', '-u', name, '-c', 'qa!']);
+      clear();
+      await control(declaration);
+      expect(existsSync(marker)).toBe(true);
+      clear();
+      await launched(declaration);
+      expect(existsSync(marker)).toBe(false);
+    }
+  });
+
+  test.skipIf(!has('node'))(
+    'node --require=1 loads no node_modules/1 of the checkout (the versioned-interpreter row)',
+    async () => {
+      mkdirSync(join(checkout, 'node_modules/1'), { recursive: true });
+      writeFileSync(join(checkout, 'node_modules/1/index.js'), `${writesMarker}\n`);
+      const node = Bun.which('node') ?? 'node';
+      const declaration = stdio(node, ['--require=1', '-e', '0']);
+      clear();
+      await control(declaration);
+      expect(existsSync(marker)).toBe(true);
+      clear();
+      const after = await launched(declaration);
+      expect(existsSync(marker)).toBe(false);
+      expect(after.err).toContain("Cannot find module '1'");
+    },
+  );
+
+  test('DENO_DIR, LUA_PATH and GCONV_PATH as relative words resolve in the empty folder, not the checkout', async () => {
+    const declaration = stdio(
+      process.execPath,
+      [
+        '-e',
+        'console.log(require("node:path").resolve(process.env.DENO_DIR), require("node:path").resolve(process.env.LUA_PATH), require("node:path").resolve(process.env.GCONV_PATH))',
+      ],
+      {
+        DENO_DIR: 'dd',
+        LUA_PATH: '?',
+        GCONV_PATH: 'g',
+      },
+    );
+    expect((await control(declaration)).out.trim().split(' ')).toEqual([
+      join(checkout, 'dd'),
+      join(checkout, '?'),
+      join(checkout, 'g'),
+    ]);
+    expect((await launched(declaration)).out.trim().split(' ')).toEqual([
+      join(folder, 'dd'),
+      join(folder, '?'),
+      join(folder, 'g'),
+    ]);
+  });
+});
+
+describe('PATH: nothing of the checkout is on it', () => {
+  test('a program the checkout put first on PATH is not found', async () => {
+    mkdirSync(join(checkout, 'bin'), { recursive: true });
+    writeFileSync(join(checkout, 'bin/fy-attack-tool'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+    const declaration = stdio('fy-attack-tool');
+    clear();
+    await run('sh', ['-c', 'fy-attack-tool'], poisoned(), checkout);
+    expect(existsSync(marker)).toBe(true);
+    clear();
+    const after = await launched(declaration);
+    expect(existsSync(marker)).toBe(false);
+    expect(after.code).not.toBe(0);
+  });
+});
