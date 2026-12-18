@@ -134,7 +134,8 @@ Masking never holds the daemon's main thread for long, whatever the size of the 
 - **Sliced, for any size.** A scope has `textAsync`, `cellsAsync` and `linesAsync`; a batch scrub, `redact` and `redactData`
   have `textAsync` and `dataAsync`. The matcher scans by work (bytes scanned plus bytes hashed, weighted x4, each HMAC
   also charged a fixed 512) and hands the event loop a turn when a slice of work has passed; a walk over a large value
-  does the same every 8 ms. A caller whose text can pass 64 KiB (a transcript, a page, a tool output, a terminal
+  does the same every 8 ms, counting every node (a string, a key, a number, a list item) as work, so a list of a million numbers
+  or an object of a hundred thousand keys is not one long run. A caller whose text can pass 64 KiB (a transcript, a page, a tool output, a terminal
   capture, a file) uses one of these and awaits it inside the read. The masks are the same as the synchronous ones.
 - **Synchronous, at most 64 KiB.** `text`, `cells` and `lines` cannot hand the loop back, so each takes at most 64 KiB
   (65,536 characters, joined) and **throws above it**: `N characters are too large for the synchronous text; use
@@ -170,7 +171,8 @@ deliberately inflated encoding of the user's own token (a numeric entity or `\u{
 longer than that overlap and straddles a window edge is not found.
 
 Other declared gaps: a single token longer than 128 KiB with no separator in a file is one unnamed-secret scan (about 30 ms per
-MiB, M, std rule unchanged); a vault build yields between secrets only once it has held the thread for 16 ms; and a
+MiB, M, std rule unchanged); a vault build yields between steps (a secret, or one other spelling of a multi-line secret) only once it has held the thread
+for 16 ms, so one step of a multi-megabyte secret (one HMAC, one split and join of its text) is still not sliced; and a
 provider whose scope has no `textAsync` answers `text` unbounded (the Vault always has it).
 
 ### Browser captures
