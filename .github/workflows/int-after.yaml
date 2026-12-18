@@ -11,11 +11,19 @@ name: Integration (5.0-after)
 # that coalesces a day of merges into at most 12 runs. A red, timed-out or cancelled run never takes the slot, so a fix pushed
 # after one runs; a gate that cannot ask GitHub runs. A skipped push says "covered by run <id> (started <time>)" and is green
 # only if that run ENDS green (the Guard waits for it). `workflow_dispatch` always runs, unless it sets `gate`, which applies
-# the same 2 h rule. There is NO `schedule`: GitHub fires it only from the DEFAULT branch and this file is not on `main`
+# the same 2 h rule. A push that lands a GREEN TRAIN skips the set before the window is asked (see TRAIN PROOF). There is NO `schedule`: GitHub fires it only from the DEFAULT branch and this file is not on `main`
 # (and nothing on `main` changes for it), so the lane lead dispatches ONE full run on the base head each morning instead.
 # Decided 2026-12-11 by the lead after a skipped push hid a base break (#3183); a run per push is ~45 runner-hours a day and
 # starves the pull requests' full-ci (runners were the bottleneck the night before). Builds for the owner's test installs
-# still come only from a SHA with a green EXECUTED run.
+# still come only from a SHA with a green EXECUTED run, or a SHA whose tree a green train's pull_request run executed (TRAIN PROOF).
+#
+# TRAIN PROOF (docs/standards/ci-cd, "Proof reuse on the base branch"). The base lands only as a merge train: a `train/<n>` pull
+# request whose ci.yaml run executed the whole set and posted `Full CI` = success with `; tree <hex>`, merged with a merge commit
+# while the base did not move, so the merge commit has that same tree. The gate's first step (scripts/ci/int-after-reuse.sh, the
+# same fail-closed table as scripts/ci/proof-reuse.sh on main) skips the set when the push's tree equals the one a green train
+# proved; any doubt (a hand push, a hotfix that moved the base, a missing or red status, an API error) runs the window gate as
+# before. A proof-skipped run never takes the 2 h slot (its judge is skipped), so the next push is judged on its own. The Guard
+# re-reads the cited run and the preview may build from the proved tree. Saves ~560 unit-min per landing (two 8x16 parts of ~35 min).
 #
 # WHAT A RUN COSTS. The full set is ten shards of ~1.8k s in two 8x16 jobs (it was six shards of 2.6-3.1k s in one: 45-52 min
 # wall, 60 min ceiling), ~35 min per part, ~1.2 runner-hours a run. A job's concurrency group holds one running and one
@@ -58,22 +66,40 @@ jobs:
     name: Gate
     timeout-minutes: 5
     runs-on: ubuntu-latest
-    # actions: the runs and jobs of this workflow (a broken read RUNS the set).
+    # actions: the runs and jobs of this workflow (a broken read RUNS the set). pull-requests and statuses: the train proof
+    # step reads the merged pull request and its head's statuses (read only).
     permissions:
       contents: read
       actions: read
+      pull-requests: read
+      statuses: read
     concurrency:
       group: ${{ github.workflow }}-gate-${{ github.ref }}
       cancel-in-progress: false
     outputs:
-      run: ${{ steps.gate.outputs.run }}
+      # A proof counts only when the seal step ran (the decision finished); anything else is "not proved" and the window decides.
+      run: ${{ (steps.reuse.outputs.proved == 'true' && steps.seal.outputs.decided == 'true') && 'false' || steps.gate.outputs.run }}
+      proved: ${{ (steps.reuse.outputs.proved == 'true' && steps.seal.outputs.decided == 'true') && 'true' || 'false' }}
+      proof: ${{ (steps.reuse.outputs.proved == 'true' && steps.seal.outputs.decided == 'true') && steps.reuse.outputs.proof || '' }}
       covered_by: ${{ steps.gate.outputs.covered_by }}
       covered_at: ${{ steps.gate.outputs.covered_at }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      # A crash here must not fail the gate: it falls through to the window below (not proved = run).
+      - id: reuse
+        name: Did a green train already prove this tree?
+        continue-on-error: true
+        run: ./scripts/ci/int-after-reuse.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - id: seal
+        name: Seal the proof decision (only when the step above finished)
+        if: ${{ steps.reuse.outcome == 'success' }}
+        run: echo 'decided=true' >>"${GITHUB_OUTPUT}"
       - id: gate
+        if: ${{ !(steps.reuse.outputs.proved == 'true' && steps.seal.outputs.decided == 'true') }}
         run: ./scripts/ci/nightly-int-verdict.sh gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -195,7 +221,7 @@ jobs:
           merge-multiple: true
           path: parts
       - name: Judge the night, file or close the issue
-        run: ./scripts/ci/nightly-int-verdict.sh verdict parts "${{ needs.int.result }}" "${{ needs.int-shards.result }}" "${{ needs.gate.outputs.covered_by }}" "${{ needs.gate.outputs.covered_at }}"
+        run: ./scripts/ci/nightly-int-verdict.sh verdict parts "${{ needs.int.result }}" "${{ needs.int-shards.result }}" "${{ needs.gate.outputs.covered_by }}" "${{ needs.gate.outputs.covered_at }}" "${{ needs.gate.outputs.proof }}"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -227,20 +253,22 @@ jobs:
         with:
           persist-credentials: false
       - name: Fail a skipped integration job nobody vouches for
-        run: ./scripts/ci/nightly-int-verdict.sh guard "${{ needs.gate.result }}" "${{ needs.int.result }}" "${{ needs.gate.outputs.run }}" "${{ needs.gate.outputs.covered_by }}" "${{ needs.gate.outputs.covered_at }}"
+        run: ./scripts/ci/nightly-int-verdict.sh guard "${{ needs.gate.result }}" "${{ needs.int.result }}" "${{ needs.gate.outputs.run }}" "${{ needs.gate.outputs.covered_by }}" "${{ needs.gate.outputs.covered_at }}" "${{ needs.gate.outputs.proof }}"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
-  # THE ROLLING PREVIEW. A GREEN, EXECUTED run (the set ran, the judge, the verdict and the Guard all succeeded; a skipped push never
-  # qualifies) on `rebuild/5.0-after` builds and publishes the `v5-preview` pre-release (.github/workflows/rolling-preview.yaml,
+  # THE ROLLING PREVIEW. A GREEN, EXECUTED run (the set ran, the judge, the verdict and the Guard all succeeded; a push skipped under a
+  # covering run never qualifies) OR a push whose tree a green train executed (TRAIN PROOF; the Guard re-read that run) on `rebuild/5.0-after` builds and publishes the `v5-preview` pre-release (.github/workflows/rolling-preview.yaml,
   # docs/standards/ci-cd "Rolling preview"). A reusable workflow called from here, because `workflow_run` and `schedule` fire only for
   # a file on the default branch, and this file is not on `main`. `contents: write` is granted to THIS job alone (the called
   # workflow's own `publish` job is the only one that uses it); the integration jobs above stay read-only.
   preview:
     name: Rolling preview
     needs: [gate, int, verdict, guard]
-    if: ${{ needs.gate.outputs.run == 'true' && needs.int.result == 'success' && needs.verdict.result == 'success' && needs.guard.result == 'success' && github.ref == 'refs/heads/rebuild/5.0-after' }}
+    # `always()`: a train-proved push has its `int` job SKIPPED, and a skipped need would skip this job. The second arm is a sealed
+    # train proof (the gate's `proved`) with the integration jobs skipped, the Guard having re-read the proving run.
+    if: ${{ always() && needs.gate.result == 'success' && ((needs.gate.outputs.run == 'true' && needs.int.result == 'success') || (needs.gate.outputs.proved == 'true' && needs.int.result == 'skipped')) && needs.verdict.result == 'success' && needs.guard.result == 'success' && github.ref == 'refs/heads/rebuild/5.0-after' }}
     permissions:
       contents: write
     uses: ./.github/workflows/rolling-preview.yaml

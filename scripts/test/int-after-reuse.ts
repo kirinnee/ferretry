@@ -1,0 +1,434 @@
+// scripts/ci/int-after-reuse.sh against fixtures: one YES, and one NO per rule (a to e), plus an API error at each call.
+// `gh` and `git` are stubs on PATH; nothing reaches GitHub. The rule list is in the script's header. Any doubt must be a NO.
+import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const repo = 'fixture/repo';
+const baseRef = 'rebuild/5.0-after';
+const sha = 'a'.repeat(40);
+const tree = '1'.repeat(40);
+const head = 'b'.repeat(40);
+const runUrl = `https://github.com/${repo}/actions/runs/4242`;
+
+type Fixture = {
+  pulls: unknown;
+  statuses: unknown;
+  run: unknown;
+  /** Names of the calls (`pulls`, `statuses`, `run`) whose API answer is an error. */
+  failing: string[];
+  tree: string | null;
+  env: Record<string, string>;
+};
+const pull = {
+  number: 7,
+  merged_at: '2026-01-01T00:00:00Z',
+  merge_commit_sha: sha,
+  base: { ref: baseRef },
+  head: { sha: head, ref: 'train/2026-12-18', repo: { full_name: repo } },
+};
+const status = (over: Record<string, unknown> = {}) => ({
+  id: 20,
+  context: 'Full CI',
+  state: 'success',
+  creator: { login: 'github-actions[bot]' },
+  description: `quick checks and the full set passed on this commit; tree ${tree}`,
+  target_url: runUrl,
+  ...over,
+});
+const base = (): Fixture => ({
+  pulls: [pull],
+  statuses: [status({ id: 10, state: 'pending', description: 'full set not run on this commit' }), status()],
+  run: { path: '.github/workflows/ci.yaml', event: 'pull_request', head_sha: head, conclusion: 'success' },
+  failing: [],
+  tree,
+  env: {},
+});
+
+const root = mkdtempSync(join(tmpdir(), 'int-after-reuse-'));
+const bin = join(root, 'bin');
+mkdirSync(bin);
+writeFileSync(
+  join(bin, 'gh'),
+  `#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == api ]] || exit 64
+case "$2" in
+*"/commits/$FIXTURE_SHA/pulls") name=pulls ;;
+*"/commits/$FIXTURE_HEAD/statuses"*) name=statuses ;;
+*"/actions/runs/4242") name=run ;;
+*) echo "unexpected gh call: $*" >&2; exit 64 ;;
+esac
+printf '%s\\n' "$name" >>"$FIXTURE_CALLS"
+[[ ! -e "$FIXTURE_DIR/$name.fail" ]] || { echo "HTTP 500" >&2; exit 1; }
+cat "$FIXTURE_DIR/$name.json"
+`,
+);
+writeFileSync(
+  join(bin, 'git'),
+  `#!/usr/bin/env bash
+[[ $1 == rev-parse && $2 == "$FIXTURE_SHA^{tree}" && -n \${FIXTURE_TREE:-} ]] || exit 128
+printf '%s\\n' "$FIXTURE_TREE"
+`,
+);
+chmodSync(join(bin, 'gh'), 0o755);
+chmodSync(join(bin, 'git'), 0o755);
+
+let counter = 0;
+const decide = (fixture: Fixture) => {
+  const dir = join(root, `case-${++counter}`);
+  mkdirSync(dir);
+  const files: [string, unknown][] = [
+    ['pulls', fixture.pulls],
+    ['statuses', fixture.statuses],
+    ['run', fixture.run],
+  ];
+  for (const [name, value] of files) writeFileSync(join(dir, `${name}.json`), JSON.stringify(value));
+  for (const name of fixture.failing) writeFileSync(join(dir, `${name}.fail`), '');
+  const output = join(dir, 'output');
+  const summary = join(dir, 'summary');
+  const calls = join(dir, 'calls');
+  for (const file of [output, summary, calls]) writeFileSync(file, '');
+  const result = Bun.spawnSync(['./scripts/ci/int-after-reuse.sh'], {
+    env: {
+      PATH: `${bin}:${process.env.PATH}`,
+      HOME: process.env.HOME ?? root,
+      GITHUB_EVENT_NAME: 'push',
+      GITHUB_REF: `refs/heads/${baseRef}`,
+      GITHUB_SHA: sha,
+      GITHUB_REPOSITORY: repo,
+      GITHUB_SERVER_URL: 'https://github.com',
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
+      FIXTURE_DIR: dir,
+      FIXTURE_SHA: sha,
+      FIXTURE_HEAD: head,
+      FIXTURE_CALLS: calls,
+      FIXTURE_TREE: fixture.tree ?? '',
+      ...fixture.env,
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const out = readFileSync(output, 'utf8');
+  return {
+    code: result.exitCode,
+    stdout: result.stdout.toString(),
+    summary: readFileSync(summary, 'utf8'),
+    proved: /^proved=(.*)$/m.exec(out)?.[1],
+    proof: /^proof=(.*)$/m.exec(out)?.[1],
+    calls: readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean),
+  };
+};
+const mutate = (change: (fixture: Fixture) => void): Fixture => {
+  const fixture = base();
+  change(fixture);
+  return fixture;
+};
+
+try {
+  // YES: a green train's merge, same tree.
+  const yes = decide(base());
+  assert.equal(yes.code, 0);
+  assert.equal(yes.proved, 'true');
+  assert.equal(yes.proof, runUrl);
+  const line = `Train proof reuse: YES - tree ${tree} passed the full set in ${runUrl} (train PR #7 head ${head})`;
+  assert.ok(yes.stdout.includes(line), 'the decision goes to the job log');
+  assert.ok(yes.summary.includes(line), 'the decision goes to the job summary');
+  for (const rule of ['a.', 'b.', 'c.', 'd.', 'e.'])
+    assert.ok(yes.summary.includes(`- ${rule} `), `rule ${rule} is printed`);
+  assert.deepEqual(yes.calls, ['pulls', 'statuses', 'run'], 'only three reads');
+  // The newest status wins by id, whichever order the API lists them in; a green Train CI beside it is fine.
+  assert.equal(decide(mutate(f => (f.statuses = [...(f.statuses as unknown[])].reverse()))).proved, 'true');
+  assert.equal(
+    decide(mutate(f => (f.statuses = [status(), status({ id: 21, context: 'Train CI', description: 'train green' })])))
+      .proved,
+    'true',
+  );
+  // An open pull request that also holds the commit does not count against the merged train.
+  assert.equal(decide(mutate(f => (f.pulls = [pull, { ...pull, number: 9, merged_at: null }]))).proved, 'true');
+
+  const no = (name: string, fixture: Fixture, reason: RegExp) => {
+    const got = decide(fixture);
+    assert.equal(got.code, 0, `${name}: a NO is a decision, not a crash`);
+    assert.equal(got.proved, 'false', `${name}: must not reuse the proof`);
+    assert.equal(got.proof, '', `${name}: no proof URL`);
+    assert.match(
+      got.stdout,
+      /Train proof reuse: NO - .*applies its window as before\./,
+      `${name}: says NO and what happens`,
+    );
+    assert.match(got.stdout, reason, `${name}: says why`);
+    return got;
+  };
+
+  // a. only a push to the base.
+  for (const [eventName, ref] of [
+    ['pull_request', 'refs/pull/7/merge'],
+    ['workflow_dispatch', `refs/heads/${baseRef}`],
+    ['push', 'refs/heads/main'],
+    ['push', 'refs/heads/feature'],
+    ['push', 'refs/tags/v1.0.0'],
+    ['', ''],
+  ] as const) {
+    const got = no(
+      `a ${eventName} ${ref}`,
+      mutate(f => ((f.env.GITHUB_EVENT_NAME = eventName), (f.env.GITHUB_REF = ref))),
+      /not a push to refs\/heads\/rebuild\/5\.0-after/,
+    );
+    assert.deepEqual(got.calls, [], 'a: nothing is asked of GitHub off the base');
+  }
+  // b. the push's tree must be readable.
+  no(
+    'b git fails',
+    mutate(f => (f.tree = null)),
+    /cannot read the tree/,
+  );
+  no(
+    'b not a hash',
+    mutate(f => (f.tree = 'not-a-tree')),
+    /not a 40-hex object/,
+  );
+  no(
+    'b bad sha',
+    mutate(f => (f.env.GITHUB_SHA = 'HEAD')),
+    /GITHUB_SHA 'HEAD' is not a 40-hex/,
+  );
+  no(
+    'b bad repository',
+    mutate(f => (f.env.GITHUB_REPOSITORY = 'nope')),
+    /is not owner\/name/,
+  );
+  // c. exactly one merged TRAIN pull request whose merge commit this is.
+  no(
+    'c api error',
+    mutate(f => f.failing.push('pulls')),
+    /API error listing the pull requests/,
+  );
+  no(
+    'c no pull request (a hand push)',
+    mutate(f => (f.pulls = [])),
+    /belongs to 0 pull requests/,
+  );
+  no(
+    'c not merged',
+    mutate(f => (f.pulls = [{ ...pull, merged_at: null }])),
+    /belongs to 0 pull requests/,
+  );
+  no(
+    'c other base',
+    mutate(f => (f.pulls = [{ ...pull, base: { ref: 'main' } }])),
+    /belongs to 0 pull requests/,
+  );
+  no(
+    'c two merged',
+    mutate(f => (f.pulls = [pull, { ...pull, number: 8 }])),
+    /belongs to 2 pull requests/,
+  );
+  no(
+    'c no head sha',
+    mutate(f => (f.pulls = [{ ...pull, head: { ...pull.head, sha: undefined } }])),
+    /has no 40-hex head SHA/,
+  );
+  no(
+    'c short head sha',
+    mutate(f => (f.pulls = [{ ...pull, head: { ...pull.head, sha: 'abc' } }])),
+    /has no 40-hex head SHA/,
+  );
+  no(
+    'c an ordinary pull request is not a train',
+    mutate(f => (f.pulls = [{ ...pull, head: { ...pull.head, ref: 'feat/x' } }])),
+    /not a train\/<n> branch/,
+  );
+  no(
+    'c a branch that merely contains train',
+    mutate(f => (f.pulls = [{ ...pull, head: { ...pull.head, ref: 'fix/train/1' } }])),
+    /not a train\/<n> branch/,
+  );
+  no(
+    'c no head ref',
+    mutate(f => (f.pulls = [{ ...pull, head: { sha: head } }])),
+    /not a train\/<n> branch/,
+  );
+  no(
+    'c a fork named train/',
+    mutate(f => (f.pulls = [{ ...pull, head: { ...pull.head, repo: { full_name: 'evil/repo' } } }])),
+    /head is in 'evil\/repo'/,
+  );
+  no(
+    'c a deleted fork',
+    mutate(f => (f.pulls = [{ ...pull, head: { ...pull.head, repo: null } }])),
+    /head is in ''/,
+  );
+  no(
+    'c a squash: the commit is not its merge commit',
+    mutate(f => (f.pulls = [{ ...pull, merge_commit_sha: 'c'.repeat(40) }])),
+    /is not the merge commit of pull request #7/,
+  );
+  no(
+    'c no merge commit sha',
+    mutate(f => (f.pulls = [{ ...pull, merge_commit_sha: null }])),
+    /is not the merge commit/,
+  );
+  no(
+    'c not json',
+    mutate(f => (f.pulls = 'oops')),
+    /belongs to|could not be read/,
+  );
+  // d. the newest Full CI status on that head, and a Train CI that does not disagree.
+  no(
+    'd api error',
+    mutate(f => f.failing.push('statuses')),
+    /API error listing the statuses/,
+  );
+  no(
+    'd none (status missing)',
+    mutate(f => (f.statuses = [])),
+    /has no Full CI status/,
+  );
+  no(
+    'd other context only',
+    mutate(f => (f.statuses = [status({ context: 'ci/other' })])),
+    /has no Full CI status/,
+  );
+  no(
+    'd pending',
+    mutate(f => (f.statuses = [status({ state: 'pending' })])),
+    /is 'pending', not success/,
+  );
+  no(
+    'd red',
+    mutate(f => (f.statuses = [status({ state: 'failure' })])),
+    /is 'failure', not success/,
+  );
+  no(
+    'd error',
+    mutate(f => (f.statuses = [status({ state: 'error' })])),
+    /is 'error', not success/,
+  );
+  no(
+    'd older green, newer red',
+    mutate(f => (f.statuses = [status({ id: 30, state: 'failure' }), status({ id: 20 })])),
+    /is 'failure', not success/,
+  );
+  no(
+    'd older green, newer pending (listed last)',
+    mutate(f => (f.statuses = [status({ id: 20 }), status({ id: 30, state: 'pending' })])),
+    /is 'pending', not success/,
+  );
+  no(
+    'd other creator',
+    mutate(f => (f.statuses = [status({ creator: { login: 'someone' } })])),
+    /posted by 'someone'/,
+  );
+  no(
+    'd no creator',
+    mutate(f => (f.statuses = [status({ creator: null })])),
+    /posted by ''/,
+  );
+  no(
+    'd no tree in the description',
+    mutate(f => (f.statuses = [status({ description: 'passed' })])),
+    /names no tested tree/,
+  );
+  no(
+    'd null description',
+    mutate(f => (f.statuses = [status({ description: null })])),
+    /names no tested tree/,
+  );
+  no(
+    'd short tree',
+    mutate(f => (f.statuses = [status({ description: 'passed; tree 1234' })])),
+    /names no tested tree/,
+  );
+  no(
+    'd tree not at the end',
+    mutate(f => (f.statuses = [status({ description: `passed; tree ${tree} extra` })])),
+    /names no tested tree/,
+  );
+  no(
+    'd tree mismatch (a hotfix moved the base)',
+    mutate(f => (f.statuses = [status({ description: `passed; tree ${'2'.repeat(40)}` })])),
+    /tested tree 2{40} but this push is tree 1{40}/,
+  );
+  no(
+    'd a red Train CI beside a green Full CI',
+    mutate(f => (f.statuses = [status(), status({ id: 21, context: 'Train CI', state: 'failure' })])),
+    /Train CI status on b{40} is 'failure'/,
+  );
+  no(
+    'd a pending Train CI',
+    mutate(f => (f.statuses = [status(), status({ id: 21, context: 'Train CI', state: 'pending' })])),
+    /Train CI status on b{40} is 'pending'/,
+  );
+  // e. the status must point at a successful pull_request run of ci.yaml on that head.
+  no(
+    'e other repository',
+    mutate(f => (f.statuses = [status({ target_url: 'https://github.com/other/repo/actions/runs/4242' })])),
+    /is not a run of fixture\/repo/,
+  );
+  no(
+    'e not a run url',
+    mutate(f => (f.statuses = [status({ target_url: `${runUrl}/attempts/2` })])),
+    /not a plain run URL/,
+  );
+  no(
+    'e no target',
+    mutate(f => (f.statuses = [status({ target_url: null })])),
+    /is not a run of fixture\/repo/,
+  );
+  no(
+    'e api error',
+    mutate(f => f.failing.push('run')),
+    /API error reading run 4242/,
+  );
+  no(
+    'e other workflow',
+    mutate(f => (f.run = { ...(f.run as object), path: '.github/workflows/release.yaml' })),
+    /is not a successful pull_request run of \.github\/workflows\/ci\.yaml/,
+  );
+  no(
+    'e path with a ref suffix',
+    mutate(f => (f.run = { ...(f.run as object), path: '.github/workflows/ci.yaml@refs/heads/x' })),
+    /is not a successful pull_request run/,
+  );
+  no(
+    'e other event',
+    mutate(f => (f.run = { ...(f.run as object), event: 'workflow_dispatch' })),
+    /event=workflow_dispatch/,
+  );
+  no(
+    'e other head',
+    mutate(f => (f.run = { ...(f.run as object), head_sha: 'c'.repeat(40) })),
+    /is not a successful pull_request run/,
+  );
+  no(
+    'e failed run',
+    mutate(f => (f.run = { ...(f.run as object), conclusion: 'failure' })),
+    /conclusion=failure/,
+  );
+  no(
+    'e unfinished run',
+    mutate(f => (f.run = { ...(f.run as object), conclusion: null })),
+    /conclusion=null/,
+  );
+  no(
+    'e missing field',
+    mutate(f => (f.run = { path: '.github/workflows/ci.yaml', event: 'pull_request' })),
+    /is not a successful pull_request run/,
+  );
+  no(
+    'e not json',
+    mutate(f => (f.run = 'oops')),
+    /could not be read|is not a successful/,
+  );
+
+  assert.ok(
+    !readFileSync('scripts/ci/int-after-reuse.sh', 'utf8').includes('--method'),
+    'int-after-reuse.sh never writes to GitHub',
+  );
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}
+console.log('✅ Int-after proof reuse: the YES case and a NO for every rule hold');

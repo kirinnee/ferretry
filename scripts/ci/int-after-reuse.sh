@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Proof reuse on `rebuild/5.0-after` (docs/standards/ci-cd, "Proof reuse on the base branch"; docs/standards/ci-cd/merge-train.md).
+#
+# The base lands a pull request only as a merge train: a `train/<n>` branch whose pull_request run executed the whole set
+# (Quick, Static, integration, compile, SIT, smoke, perf) and posted `Full CI` = success on the train head with the TREE it
+# tested in the description (scripts/ci/full-status.sh). One train is open at a time and the base does not move under it, so
+# the merge commit that lands has the SAME tree. Running int-after's integration set on that tree again proves nothing new.
+# This script decides, for the push run, whether that is the case. Same shape as scripts/ci/proof-reuse.sh (main), and the
+# same rule: any doubt = the set runs.
+#
+# It FAILS CLOSED: proved=true only when every check below holds; any doubt (an API error, a missing field, a mismatch, a
+# malformed value) prints why and writes proved=false. It exits 0 on a decision either way; a crash leaves the outputs unset,
+# which int-after.yaml reads as "not proved" (the gate then applies its 2 h window as before).
+#
+#   a. the event is a push to refs/heads/rebuild/5.0-after;
+#   b. T = the tree of this push's commit;
+#   c. the commit is the merge commit of exactly one pull request merged into the base, from a branch of THIS repository
+#      named `train/...` (a hand merge, a hotfix or an ordinary pull request is not a train: it runs); H = its head SHA;
+#   d. the newest `Full CI` status on H is success, from github-actions[bot], and names tree T; a `Train CI` status on H, when
+#      there is one, must be success too (a red one is doubt);
+#   e. the `Full CI` status points at a run of THIS repository of .github/workflows/ci.yaml, event pull_request, on head H,
+#      whose conclusion is success.
+#
+# Inputs (GitHub's own names): GITHUB_EVENT_NAME GITHUB_REF GITHUB_SHA GITHUB_REPOSITORY GITHUB_SERVER_URL GITHUB_OUTPUT
+# GITHUB_STEP_SUMMARY, and GH_TOKEN for `gh`. Outputs: proved=true|false and proof=<run url>.
+
+event=${GITHUB_EVENT_NAME:-}
+ref=${GITHUB_REF:-}
+sha=${GITHUB_SHA:-}
+repo=${GITHUB_REPOSITORY:-}
+server=${GITHUB_SERVER_URL:-https://github.com}
+summary=${GITHUB_STEP_SUMMARY:-/dev/null}
+output=${GITHUB_OUTPUT:-/dev/null}
+base=rebuild/5.0-after
+
+say() { printf '%s\n' "$*" | tee -a "${summary}"; }
+
+# no <reason>: the one way out that is not a yes.
+no() {
+  say "Train proof reuse: NO - $1. The integration gate applies its window as before."
+  printf 'proved=false\nproof=\n' >>"${output}"
+  exit 0
+}
+
+hex40='^[0-9a-f]{40}$'
+
+# a. Only the push to the base is ever a candidate.
+if [[ ${event} != push || ${ref} != "refs/heads/${base}" ]]; then
+  no "this is ${event:-an unknown event} on ${ref:-an unknown ref}, not a push to refs/heads/${base}"
+fi
+say "- a. push to refs/heads/${base}: ok"
+
+[[ ${repo} =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || no "GITHUB_REPOSITORY '${repo}' is not owner/name"
+[[ ${sha} =~ ${hex40} ]] || no "GITHUB_SHA '${sha}' is not a 40-hex commit"
+
+# b. The tree this push is about to prove.
+tree="$(git rev-parse "${sha}^{tree}" 2>/dev/null)" || no "cannot read the tree of ${sha}"
+[[ ${tree} =~ ${hex40} ]] || no "the tree of ${sha} ('${tree}') is not a 40-hex object"
+say "- b. tree of ${sha}: ${tree}"
+
+# c. The merged train. Exactly one pull request merged into the base claims this commit, it is a train branch of this
+# repository, and this commit is ITS merge commit (not merely a commit its head contains).
+pulls="$(gh api "repos/${repo}/commits/${sha}/pulls")" || no "API error listing the pull requests of ${sha}"
+merged="$(jq -c --arg base "${base}" '[.[] | select(.merged_at != null and .base.ref == $base)]' <<<"${pulls}" 2>/dev/null)" ||
+  no "the pull requests of ${sha} could not be read"
+count="$(jq 'length' <<<"${merged}")"
+[[ ${count} == 1 ]] || no "${sha} belongs to ${count} pull requests merged into ${base}, not exactly one"
+number="$(jq -r '.[0].number // empty' <<<"${merged}")"
+head="$(jq -r '.[0].head.sha // empty' <<<"${merged}")"
+head_ref="$(jq -r '.[0].head.ref // empty' <<<"${merged}")"
+head_repo="$(jq -r '.[0].head.repo.full_name // empty' <<<"${merged}")"
+merge_sha="$(jq -r '.[0].merge_commit_sha // empty' <<<"${merged}")"
+[[ ${number} =~ ^[0-9]+$ ]] || no "the merged pull request has no number"
+[[ ${head} =~ ${hex40} ]] || no "pull request #${number} has no 40-hex head SHA ('${head}')"
+[[ ${head_ref} == train/* ]] || no "pull request #${number} is from '${head_ref}', not a train/<n> branch"
+[[ ${head_repo} == "${repo}" ]] || no "pull request #${number} head is in '${head_repo}', not ${repo}"
+[[ ${merge_sha} == "${sha}" ]] || no "${sha} is not the merge commit of pull request #${number} ('${merge_sha}')"
+say "- c. train pull request #${number} (${head_ref}) merged into ${base} at ${sha}, head ${head}: ok"
+
+# d. The newest Full CI status on that head. `id` only grows, so the newest is the greatest id whatever order the API lists in;
+# a head with no Full CI status has no proof. A Train CI status, when present, must agree.
+statuses="$(gh api "repos/${repo}/commits/${head}/statuses?per_page=100")" || no "API error listing the statuses of ${head}"
+status="$(jq -c '[.[] | select(.context == "Full CI")] | if length == 0 then empty else max_by(.id) end' <<<"${statuses}" 2>/dev/null)" ||
+  no "the statuses of ${head} could not be read"
+[[ -n ${status} ]] || no "${head} has no Full CI status"
+state="$(jq -r '.state // empty' <<<"${status}")"
+creator="$(jq -r '.creator.login // empty' <<<"${status}")"
+description="$(jq -r '.description // empty' <<<"${status}")"
+target="$(jq -r '.target_url // empty' <<<"${status}")"
+[[ ${state} == success ]] || no "the newest Full CI status on ${head} is '${state}', not success"
+[[ ${creator} == 'github-actions[bot]' ]] || no "the newest Full CI status on ${head} was posted by '${creator}', not github-actions[bot]"
+proved_tree=''
+if [[ ${description} =~ \;\ tree\ ([0-9a-f]{40})$ ]]; then
+  proved_tree=${BASH_REMATCH[1]}
+fi
+[[ -n ${proved_tree} ]] || no "the Full CI status on ${head} names no tested tree ('${description}')"
+[[ ${proved_tree} == "${tree}" ]] || no "the train tested tree ${proved_tree} but this push is tree ${tree}"
+train_state="$(jq -r '[.[] | select(.context == "Train CI")] | if length == 0 then "absent" else (max_by(.id) | .state // "") end' <<<"${statuses}" 2>/dev/null)" ||
+  no "the Train CI status of ${head} could not be read"
+[[ ${train_state} == absent || ${train_state} == success ]] || no "the newest Train CI status on ${head} is '${train_state}', not success"
+say "- d. newest Full CI on ${head} is success from github-actions[bot] and names tree ${tree} (Train CI: ${train_state}): ok"
+
+# e. That status must be this repository's own pull_request run of ci.yaml on that head, and it must have passed: a status is
+# only a claim, the run is the evidence.
+run_prefix="${server}/${repo}/actions/runs/"
+[[ ${target} == "${run_prefix}"* ]] || no "the Full CI status target '${target}' is not a run of ${repo}"
+run_id=${target#"${run_prefix}"}
+[[ ${run_id} =~ ^[0-9]+$ ]] || no "the Full CI status target '${target}' is not a plain run URL"
+run="$(gh api "repos/${repo}/actions/runs/${run_id}")" || no "API error reading run ${run_id}"
+run_ok="$(jq -r --arg head "${head}" '
+  .path == ".github/workflows/ci.yaml" and .event == "pull_request" and .head_sha == $head and .conclusion == "success"
+' <<<"${run}" 2>/dev/null)" || no "run ${run_id} could not be read"
+if [[ ${run_ok} != true ]]; then
+  got="$(jq -r '"path=\(.path) event=\(.event) head_sha=\(.head_sha) conclusion=\(.conclusion)"' <<<"${run}" 2>/dev/null || echo unreadable)"
+  no "run ${run_id} is not a successful pull_request run of .github/workflows/ci.yaml on ${head} (${got})"
+fi
+say "- e. ${target} is a successful pull_request run of ci.yaml on ${head}: ok"
+
+say "Train proof reuse: YES - tree ${tree} passed the full set in ${target} (train PR #${number} head ${head}); the integration set is skipped"
+printf 'proved=true\nproof=%s\n' "${target}" >>"${output}"

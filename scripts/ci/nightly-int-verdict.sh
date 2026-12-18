@@ -16,7 +16,7 @@ set -euo pipefail
 #       event) always runs. Writes `run=true|false` and, when it skips, `covered_by` and `covered_at` to $GITHUB_OUTPUT.
 #       A gate that cannot ask GitHub says so and RUNS: a broken gate must never skip a push.
 #
-#   nightly-int-verdict.sh guard <gate-result> <int-result> <gate-run> <covered-by> [<covered-at>]
+#   nightly-int-verdict.sh guard <gate-result> <int-result> <gate-run> <covered-by> [<covered-at> [<proof-url>]]
 #       The push is RED when the integration job was skipped without a reason: the gate itself did not succeed, the
 #       gate said `run=true` and the job was skipped anyway, or the gate skipped it and cites no covering run. The cited
 #       run must have its integration part ENDED `success` (read from GitHub). A covering run that is still RUNNING is WAITED
@@ -25,11 +25,16 @@ set -euo pipefail
 #       out leaves the push RED, never green-but-untested (push 217c8d1762 was skipped under a running dispatch that was
 #       then cancelled, and nothing covered it). A job that ran is the verdict job's to judge, so the guard passes it.
 #       No loop: nothing here starts a run; the next push's gate sees the red covering run and runs the set.
+#       A skip can also be vouched for by a TRAIN PROOF (<proof-url>, scripts/ci/int-after-reuse.sh: this tree already passed
+#       the whole set in the green pull_request run of ci.yaml that the merged train carries). The guard re-reads that run
+#       itself and passes only when it is a plain run URL of this repository, a ci.yaml pull_request run, and ended success;
+#       any other state (or a read that fails) leaves the push red. The proof's own checks (tree, train branch, statuses) were
+#       made by the gate, whose output nobody else can write.
 #
-#   nightly-int-verdict.sh verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at>]]]
+#   nightly-int-verdict.sh verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at> [<proof-url>]]]]
 #       A push whose integration job was skipped under a covering run (<covered-by>, named by the gate) says "covered by
-#       run <id> (started <time>)", exits 0 and touches no issue: the Guard job is what holds it to that run's end. Any other
-#       skipped push is red.
+#       run <id> (started <time>)", exits 0 and touches no issue: the Guard job is what holds it to that run's end. The same
+#       holds for a skip under a train proof (<proof-url>): "proved by train run <url>". Any other skipped push is red.
 #       Judge the night from the logs and the per-shard `<shard>.expected` file lists (integration.sh writes them) of the
 #       `integration-parts` artifact. RED when the job did not succeed, a shard
 #       exited non-zero or left no exit file, a test file failed, or any file never started or never finished: a
@@ -130,8 +135,32 @@ gate() {
   emit_output "run=true"
 }
 
+# A skip under a train proof: the run the gate cited must be this repository's own pull_request run of ci.yaml that ENDED success.
+guard_proof() {
+  local url=$1 prefix="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/" id run ok
+  if [[ -z ${GITHUB_REPOSITORY:-} || ${url} != "${prefix}"* ]]; then
+    echo "❌ guard: the train proof '${url}' is not a run of this repository" | tee -a "${summary}" >&2
+    return 1
+  fi
+  id=${url#"${prefix}"}
+  if [[ ! ${id} =~ ^[0-9]+$ ]]; then
+    echo "❌ guard: the train proof '${url}' is not a plain run URL" | tee -a "${summary}" >&2
+    return 1
+  fi
+  if ! run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}")" ||
+    ! ok="$(jq -r '.path == ".github/workflows/ci.yaml" and .event == "pull_request" and .conclusion == "success"' <<<"${run}")"; then
+    echo "❌ guard: could not read the train proof run ${id}; a skip nobody can vouch for is red" | tee -a "${summary}" >&2
+    return 1
+  fi
+  if [[ ${ok} != "true" ]]; then
+    echo "❌ guard: the integration job was skipped under a train proof, but run ${id} is not a successful pull_request run of ci.yaml: nothing tested ${GITHUB_SHA:-this commit}" | tee -a "${summary}" >&2
+    return 1
+  fi
+  echo "✅ guard: proved by train run ${url}: this tree already passed the full set there" | tee -a "${summary}"
+}
+
 guard() {
-  local gate_result=${1:-} int_result=${2:-} gate_run=${3:-} covered_by=${4:-} covered_at=${5:-}
+  local gate_result=${1:-} int_result=${2:-} gate_run=${3:-} covered_by=${4:-} covered_at=${5:-} proof_url=${6:-}
   local repo="${GITHUB_REPOSITORY:-}"
   if [[ ${int_result} != "skipped" ]]; then
     echo "✅ guard: the integration job ran (${int_result}); the verdict job judges it" | tee -a "${summary}"
@@ -144,6 +173,10 @@ guard() {
   if [[ ${gate_run} != "false" ]]; then
     echo "❌ guard: the gate said run=${gate_run:-<nothing>} and the integration job was skipped anyway" | tee -a "${summary}" >&2
     return 1
+  fi
+  if [[ -z ${covered_by} && -n ${proof_url} ]]; then
+    guard_proof "${proof_url}"
+    return
   fi
   if [[ -z ${covered_by} ]]; then
     echo "❌ guard: the gate skipped the integration job and names no covering run" | tee -a "${summary}" >&2
@@ -204,11 +237,15 @@ bullets() {
 
 verdict() {
   local dir=${1:?usage: $0 verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at>]]]} int_result=${2:?usage: $0 verdict <parts-dir> <int-job-result> [<shards-result>]}
-  local shards_result=${3:-${int_result}} covered_by=${4:-} covered_at=${5:-}
+  local shards_result=${3:-${int_result}} covered_by=${4:-} covered_at=${5:-} proof_url=${6:-}
   local groups="config/test-groups.json" red=0 report="${dir}/report.md"
   # A PUSH skips the integration job only under a covering run the gate named; the Guard job holds the push to that run's end.
   if [[ ${int_result} == "skipped" && ${GITHUB_EVENT_NAME:-} == "push" && -n ${covered_by} ]]; then
     echo "✅ covered by run ${covered_by}${covered_at:+ (started ${covered_at})}: it started the full set inside the 2 h window and the Guard waits for its end; nothing to judge here, no issue opened or closed" | tee -a "${summary}"
+    return 0
+  fi
+  if [[ ${int_result} == "skipped" && ${GITHUB_EVENT_NAME:-} == "push" && -n ${proof_url} ]]; then
+    echo "✅ proved by train run ${proof_url}: this tree already passed the full set there and the Guard re-reads that run; nothing to judge here, no issue opened or closed" | tee -a "${summary}"
     return 0
   fi
   # Any other skipped push is red (no issue: nothing ran to report on).
@@ -367,5 +404,5 @@ case "${1:-}" in
 gate) gate ;;
 verdict) shift && verdict "$@" ;;
 guard) shift && guard "$@" ;;
-*) echo "usage: $0 gate | verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at>]]] | guard <gate-result> <int-result> <gate-run> <covered-by> [<covered-at>]" >&2 && exit 2 ;;
+*) echo "usage: $0 gate | verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at> [<proof-url>]]]] | guard <gate-result> <int-result> <gate-run> <covered-by> [<covered-at> [<proof-url>]]" >&2 && exit 2 ;;
 esac
