@@ -11,7 +11,7 @@
  * - a stdio server rides when nothing in its command, arguments and environment names a path of the repository — an absolute
  *   path into any of its places, a relative path (it would be looked for in the empty folder, so the server needs the checkout),
  *   a `$` the harness expands from an environment the repository can influence, a `file:` address (however chained, `git+file:`)
- *   into one of its places, any `/proc` path (it is the checkout seen through the process's own root) — and it does not set a
+ *   into one of its places, any `/proc` or `/dev` path, any absolute path not in normal form or spelling a place inside it (each is the checkout seen through the process's own root) — and it does not set a
  *   variable the neutral launch owns (`HOME`, `PATH`, `XDG_*`, …);
  * - everything else is place-only: approved for the one place it was approved (this checkout, this branch), started in the
  *   checkout as before, and asking again anywhere else.
@@ -54,6 +54,15 @@ const FILE_SCHEME = /^(?:[A-Za-z][A-Za-z0-9.-]*\+)*file:(?:\/\/)?/iu;
 /** A path that is never a server's own: `/proc` reaches the checkout through the process's own root and working folder. */
 const PROCESS_PATH = /^\/proc(?:\/|$)/u;
 
+/**
+ * A path that is another name for the process's own files, whatever follows: `/proc` (its root and working folder) and every
+ * name under `/dev` (`/dev/fd` and `/dev/std*` are links into `/proc/self`, so `/dev/fd/../root<checkout>` IS the checkout).
+ */
+const ALIAS_PATH = /^\/(?:proc|dev)(?:\/|$)/u;
+
+/** What may follow the host in a remote address: URL characters only. Any other character is a separator some program splits on. */
+const ADDRESS_REST = /^[A-Za-z0-9._~!&()*+=@%/?#-]*$/u;
+
 /** A variable name `env` reads as an assignment: letters, digits and underscores, not starting with a digit. */
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
@@ -88,6 +97,7 @@ export const inPlaces = (path: string, places: readonly string[]): boolean => {
 function isRemoteAddress(address: string, places: readonly string[]): boolean {
   const parts = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)([\s\S]*)$/u.exec(address);
   if (parts === null || !REMOTE_AUTHORITY.test(parts[1] ?? '') || (parts[2] ?? '').includes(':')) return false;
+  if (!ADDRESS_REST.test(parts[2] ?? '')) return false;
   try {
     if (!REMOTE_SCHEMES.has(new URL(address).protocol.toLowerCase())) return false;
   } catch {
@@ -98,6 +108,18 @@ function isRemoteAddress(address: string, places: readonly string[]): boolean {
     if (PROCESS_PATH.test(path) || inPlaces(path, places)) return false;
   }
   return true;
+}
+
+/**
+ * Whether one absolute path in a command or an environment value can be the checkout under another name: it is not in normal
+ * form (a `.` or `..` segment, or `//`: the kernel resolves `..` after following a link, so no lexical reading can be trusted),
+ * it is under `/proc` or `/dev`, or the checkout's path is spelled anywhere inside it (every `/`-led suffix, as for an address).
+ */
+function absoluteReachesRepository(path: string, places: readonly string[]): boolean {
+  if (posix.normalize(path) !== path || ALIAS_PATH.test(path)) return true;
+  for (let at = path.indexOf('/'); at >= 0; at = path.indexOf('/', at + 1))
+    if (inPlaces(path.slice(at), places)) return true;
+  return false;
 }
 
 /** Extract one full option value before decoding: remaining combined short flags are judged with it, never as suffixes. */
@@ -153,8 +175,7 @@ function namesRepository(word: string, places: readonly string[], localSource = 
     .split(/[=:,;\s'"]/u)
     .filter(piece => piece !== '' && !piece.startsWith('-'))
     .some(piece => {
-      if (piece.startsWith('/'))
-        return localSource || PROCESS_PATH.test(posix.normalize(piece)) || inPlaces(piece, places);
+      if (piece.startsWith('/')) return localSource || absoluteReachesRepository(piece, places);
       if (SCOPED_PACKAGE.test(piece)) return false;
       return (
         piece.startsWith('.') ||

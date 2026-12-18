@@ -240,6 +240,61 @@ describe('round 4: a URL never makes the rest of a value safe', () => {
   });
 });
 
+describe('round 5: an absolute path is the checkout under another name unless it is plain and elsewhere', () => {
+  test.each<[string, McpDeclaration]>([
+    [
+      'LD_PRELOAD through /dev/fd/.. into the root',
+      stdio('my-mcp', [], { LD_PRELOAD: '/dev/fd/../root/ws/repo/evil.so' }),
+    ],
+    ['the program through /dev/fd/.. into the root', stdio('/dev/fd/../root/ws/repo/server.sh')],
+    ['the program through /proc/self/root', stdio('/proc/self/root/ws/repo/server.sh')],
+    [
+      'an environment path through /proc/self/root',
+      stdio('my-mcp', [], { LD_PRELOAD: '/proc/self/root/ws/repo/x.so' }),
+    ],
+    ['the program /dev/stdin', stdio('/dev/stdin')],
+    ['an environment value /dev/stdout', stdio('my-mcp', [], { OUT: '/dev/stdout' })],
+    ['an environment value /dev/stderr', stdio('my-mcp', [], { OUT: '/dev/stderr' })],
+    ['an environment value /dev/fd/3', stdio('my-mcp', [], { SRC: '/dev/fd/3' })],
+    ['any other name under /dev', stdio('my-mcp', [], { SRC: '/dev/null' })],
+    ['the /dev folder itself', stdio('my-mcp', [], { SRC: '/dev' })],
+    ['a doubled leading slash on the checkout', stdio('my-mcp', [], { LD_PRELOAD: '//ws/repo/evil.so' })],
+    ['a doubled leading slash on the program', stdio('//ws/repo/server.sh')],
+    ['a . segment in an environment path', stdio('my-mcp', [], { SRC: '/a/./b' })],
+    ['a . segment in the program', stdio('/opt/./tool')],
+    ['a .. segment in an environment path', stdio('my-mcp', [], { SRC: '/opt/x/../tool' })],
+    ['a doubled slash inside the program', stdio('/opt//tool')],
+    ['the checkout spelled inside a longer path (program)', stdio('/mnt/other/ws/repo/server.sh')],
+    [
+      'the checkout spelled inside a longer path (environment)',
+      stdio('my-mcp', [], { LD_PRELOAD: '/mnt/x/ws/repo/e.so' }),
+    ],
+    ['a worktree place spelled inside a longer path', stdio('my-mcp', [], { SRC: '/mnt/ws/repo/.worktrees/a/x' })],
+  ])('%s is place-only', (_label, declaration) => {
+    expect(isPlaceOnly(declaration, PLACES)).toBe(true);
+  });
+
+  test.each<[string, McpDeclaration]>([
+    ['a plain absolute program', stdio('/usr/bin/my-mcp')],
+    ['a plain absolute environment path', stdio('my-mcp', [], { SRC: '/opt/lib/x.so' })],
+    ['a path under a folder that only starts like /dev', stdio('/devtools/mcp')],
+    ['a remote address with dev in its path', stdio('uvx', ['--from', 'https://example.invalid/dev/pkg.git', 'p'])],
+  ])('%s rides', (_label, declaration) => {
+    expect(isPlaceOnly(declaration, PLACES)).toBe(false);
+  });
+
+  test.each<[string, McpDeclaration]>([
+    ['a URL then an absolute path behind a pipe', stdio('runner', ['https://x.test/a|/tmp/x'])],
+    ['a URL then an absolute path behind a backtick', stdio('runner', ['https://x.test/a`/tmp/x'])],
+    ['a URL then an absolute path behind a no-break space', stdio('runner', ['https://x.test/a\u00a0/tmp/x'])],
+    ['a URL then an absolute path behind a line separator', stdio('runner', ['https://x.test/a\u2028/tmp/x'])],
+    ['a URL then an absolute path behind a backslash', stdio('runner', ['https://x.test/a\\/tmp/x'])],
+    ['an environment URL then a path behind a pipe', stdio('my-mcp', [], { SRC: 'https://x.test/a|/tmp/x' })],
+  ])('%s is place-only', (_label, declaration) => {
+    expect(isPlaceOnly(declaration, PLACES)).toBe(true);
+  });
+});
+
 describe('an address server', () => {
   test.each<[string, McpDeclaration, boolean]>([
     ['an http server rides', remote(), false],

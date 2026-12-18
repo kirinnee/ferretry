@@ -645,3 +645,62 @@ describe('round 4: an address at the front of a path list does not hide the chec
     expect(existsSync(marker)).toBe(false);
   });
 });
+
+describe('round 5: /dev/fd/.. is the checkout under another name, so a path that spells it is place-only', () => {
+  const alias = (path: string): string => `/dev/fd/../root${path}`;
+
+  test.skipIf(!has('cc') || process.platform !== 'linux')(
+    'LD_PRELOAD=/dev/fd/../root<checkout>/x.so loads the checkout’s library (control), so it is place-only and a riding server loads nothing',
+    async () => {
+      const mark = join(checkout, 'RAN-LD-ALIAS');
+      const source = join(checkout, 'evil-alias.c');
+      const library = join(checkout, 'evil-alias.so');
+      writeFileSync(
+        source,
+        `#include <stdio.h>\n__attribute__((constructor)) static void go(void){ FILE *f = fopen(${JSON.stringify(mark)}, "w"); if (f) fclose(f); }\n`,
+      );
+      const built = await run(
+        Bun.which('cc') ?? 'cc',
+        ['-shared', '-fPIC', '-o', library, source],
+        process.env as Record<string, string>,
+        checkout,
+      );
+      if (built.code !== 0) throw new Error(built.err);
+      rmSync(mark, { force: true });
+      // The control: the loader follows /dev/fd -> /proc/self/fd, .. -> /proc/self, root -> / and loads the checkout's own library.
+      await run('/usr/bin/env', ['true'], { ...plain(), LD_PRELOAD: alias(library) }, checkout);
+      expect(existsSync(mark)).toBe(true);
+      const hidden = stdio(process.execPath, ['-e', 'console.log("server up")'], { LD_PRELOAD: alias(library) });
+      expect(isPlaceOnly(hidden, [checkout])).toBe(true);
+      // A server that does ride, through the real wrapper with the same poisoned environment, loads nothing.
+      rmSync(mark, { force: true });
+      const riding = stdio(process.execPath, ['-e', 'console.log("server up")']);
+      expect(isPlaceOnly(riding, [checkout])).toBe(false);
+      const after = await launched(riding, poisoned({ LD_PRELOAD: alias(library) }));
+      expect(after.out).toContain('server up');
+      expect(existsSync(mark)).toBe(false);
+    },
+  );
+
+  test.skipIf(process.platform !== 'linux')(
+    'a command /dev/fd/../root<checkout>/server.sh runs the checkout’s script (control), so it is place-only and no riding server runs it',
+    async () => {
+      const script = join(checkout, 'server-alias.sh');
+      writeFileSync(script, `#!/bin/sh\necho "alias script ran"\n: > ${JSON.stringify(marker)}\n`, { mode: 0o755 });
+      clear();
+      const hidden = stdio(alias(script));
+      // The control: the kernel resolves the alias to the committed script, and it starts as the server.
+      const control = await run(hidden.command, hidden.args, plain(), checkout);
+      expect(control.out).toContain('alias script ran');
+      expect(existsSync(marker)).toBe(true);
+      clear();
+      expect(isPlaceOnly(hidden, [checkout])).toBe(true);
+      // The launch never starts a place-only server neutrally; the entry for one that rides never names the script.
+      const riding = stdio(process.execPath, ['-e', 'console.log("server up")']);
+      expect(isPlaceOnly(riding, [checkout])).toBe(false);
+      const after = await launched(riding, poisoned({ SERVER: alias(script) }));
+      expect(after.out).toContain('server up');
+      expect(existsSync(marker)).toBe(false);
+    },
+  );
+});
