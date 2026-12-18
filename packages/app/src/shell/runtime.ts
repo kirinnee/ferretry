@@ -792,7 +792,10 @@ export class ShellRuntime {
       onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
     });
     client.onChange(() => {
-      if (!saidNothing(client.inventory)) void this.loading.loaderOf(paired.daemon)?.refresh();
+      // A daemon blocked whole (a core contract this app cannot use) is asked nothing but its inventory and version: no list.
+      const kernel = client.standing('kernel');
+      const blockedWhole = kernel.state === 'blocked' && kernel.reason === 'core';
+      if (!saidNothing(client.inventory) && !blockedWhole) void this.loading.loaderOf(paired.daemon)?.refresh();
       const live = standingsKey(this.surfaces, id => client.standing(id));
       // A read that got no answer (a daemon restarting) says nothing about any plugin: what is held stays, and the next
       // real answer is compared with the last one.
