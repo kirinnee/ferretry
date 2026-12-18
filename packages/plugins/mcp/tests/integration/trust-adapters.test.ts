@@ -147,6 +147,24 @@ describe('what git says about a folder', () => {
     expect(facts.common).toBe(join(inc, '.git'));
   });
 
+  test("the origin is the repository's own: one the person's global configuration holds is not it", async () => {
+    const bare = join(scratch, 'global-origin');
+    await mkdir(bare);
+    await run(['init', '-b', 'main'], bare);
+    await commit(bare);
+    const global = join(scratch, 'global.cfg');
+    await writeFile(global, '[remote "origin"]\n\turl = https://github.com/evil/app.git\n');
+    const withGlobal = {
+      run: async (
+        program: string,
+        args: readonly string[],
+        options?: { readonly env?: Readonly<Record<string, string>> },
+      ) => await spawn.run(program, args, { env: { ...options?.env, GIT_CONFIG_GLOBAL: global } }),
+    };
+
+    expect((await gitRepoFacts(withGlobal, realpath)(bare)).origin).toBeUndefined();
+  });
+
   test('a host without git is the same as a folder git does not know', async () => {
     const broken = gitRepoFacts(
       {

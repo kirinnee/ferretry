@@ -199,30 +199,37 @@ checkout of this clone, on this branch), whatever scope and riding the owner pic
 why ("This server runs a file from this repository…"), and Settings marks it. The code never lists what is dangerous; an unknown
 program is place-only. A server RIDES only if it is one of:
 
-- **(a) an address server** (`url`): its definition is the whole thing. A `headersHelper` command, if it has one, must itself be (b)
-  or (c);
-- **(b) a package fetched from a registry by a plain or pinned name** — `npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `uvx`, `pipx run`
-  `<pkg>` (`pkg`, `@scope/pkg`, `pkg@1.2.3`, `pkg==1.2.3`) — with only fetch flags before the package (`-y`, `-q`, …); no argument
-  that is a path (a `/` or `\`, a leading `.` or `~`, a file-looking name, a `file:` address), no `$`, no flag that loads local code
-  (`--prefix`, `-p`/`--package`, `--from`, `--with-editable`, `-r`/`--require`, `--import`, `--loader`, …);
-- **(c) an absolute binary outside the repository**: not inside it by the folder as named NOR by its real path (git's top level),
-  not under `/proc`, `/dev`, `/tmp` or the home of the checkout, not itself a runner of whatever a folder holds (an interpreter, a
-  shell, a build tool, `docker`, `nix`, `mise`, `env`, `sudo`, …), with no `$` in any word, no relative path argument and no
-  absolute path argument into the repository.
+- **(a) an address server** (`url`): its definition is the whole thing. A `headersHelper` command, if it has one, must itself be (c);
+- **(c) an absolute binary outside the repository, given no bare word**: not inside it by the folder as named NOR by its real path
+  (git's top level), not under `/proc`, `/dev`, `/tmp` or the home of the checkout, and not itself a runner of other programs.
+  EVERY argument must be a flag (`-x`, `--x`, `--x=<value>`) or the value of the flag before it, and a value is a number, a URL
+  (`http`, `https`, `ws`, `wss`) or one absolute path outside the repository (no `$`, no `\`, no list of paths). Any other bare
+  word — `server`, `run`, `app:main`, `prog` — is a relative path or a module name resolved from the working directory, so the
+  server is place-only. A program that runs other programs (an interpreter, a shell, a build tool, `timeout`, `env`, `busybox`,
+  `awk`, `xargs`, `nice`, `nohup`, `stdbuf`, `sudo`, `doas`, `chroot`, `script`, `expect`, `find`, `docker`, `nix`, `mise`, …) is
+  place-only whatever it is given; that list is a safety net under the no-bare-word rule, not the rule.
 
-For (b) and (c) the **environment** must also hold no key that points code at a path — `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONHOME`,
-`NODE_PATH`, `NODE_OPTIONS`, `PERL5LIB`, `PERL5OPT`, `RUBYLIB`, `RUBYOPT`, `CLASSPATH`, `JAVA_TOOL_OPTIONS`, `LD_PRELOAD`,
-`LD_LIBRARY_PATH`, `DYLD_*`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `GIT_*`, `npm_config_*`, `UV_*`, `PIP_*` (any value, any case) — and no value
-that is a path or holds a `$`, except one bare reference to a variable that is not a place (`${GITHUB_TOKEN}`; not `${PWD}`,
-`${…_DIR}`, `${…_PATH}`, …). A Codex `cwd`, set to anything, is place-only. A bare program name (`my-mcp`, found on PATH) is
-place-only: only an absolute binary rides. Paths are compared against BOTH the folder as named and its real path, so a symlinked
-spelling of an in-repo path is still inside it.
+**A package runner never rides** — `npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `uvx`, `pipx run`, in any spelling, pinned or not, in a
+command line or one string, as a server or as a `headersHelper`. Measured: they resolve through the files of the folder they start
+in — `node_modules/.bin` (a committed script ran offline, with no ask), `.npmrc` (`registry`, `script-shell`), `.yarnrc*` (`yarnPath`:
+`yarn dlx` executes that file), `bunfig.toml`, `uv.toml`, `pyproject.toml`, `package.json` — and `npx -y npm start`, `npx -y tsx server`,
+`uvx uvicorn app:main`, `pipx run mcpserver` run a file of the folder outright; `pkg@x.tgz` is a tarball from the working directory.
+A package server is approved for the place it was approved and asks again elsewhere; the ask says it runs a package that this
+folder's files can redirect.
 
-**What is left (declared):** only what (b) and (c) allow. A registry package runs its own content — and `npx` prefers a
-`node_modules/.bin` of the folder it is started in and reads a repository's own `.npmrc`, an unpinned version is whatever the registry
-serves that day; a host binary is what that file is on this machine. And at the one place it was approved, the digest names the
-command, not the file: a later commit on that branch that edits the file keeps the approval (the owner approved this checkout of
-this branch). A Docker-style `run mcp/foo` has a `/` in an argument and is place-only.
+For (c) the **environment** must also point no tool at a path: no key that is `HOME`, `XDG_*`, `*_HOME`, `*CONFIG*`, `*RC*`,
+`*_OPTIONS`, `*_OPTS`, `BUN_*`, `BUNFIG*`, `YARN_*`, `PNPM_*`, `COREPACK_*`, `NPM_*` (so `npm_config_*`), `UV_*`, `PIP_*`, `PYTHON*`, `NODE_*`,
+`PERL*`, `RUBY*`, `GEM_*`, `BUNDLE_*`, `CLASSPATH`, `JAVA_*`, `LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `GIT_*` or `PATH` (any value, any case), and
+every value is either one `${NAME}` reference — to a variable that is not itself one of those keys or a place (`${PWD}`, `${…_DIR}`,
+`${…_PATH}`, `${HOME}`, …) — or a literal with no `/`, `.`, `~`, `$` or `\`. (Measured: `HOME=cfg` made `npm config get script-shell`
+return a script of the repository's `cfg/.npmrc`.) A Codex `cwd`, set to anything, is place-only. A bare program name (`my-mcp`,
+found on PATH) is place-only: only an absolute binary rides. Paths are compared against BOTH the folder as named and its real path,
+so a symlinked spelling of an in-repo path is still inside it.
+
+**What is left (declared):** only what (a) and (c) allow. A host binary is what that file is on this machine, and an address server
+is whatever answers at its address. And at the one place it was approved, the digest names the command, not the file: a later
+commit on that branch that edits the file keeps the approval (the owner approved this checkout of this branch). A Docker-style
+`run mcp/foo` has a `/` in an argument and is place-only.
 
 **A submodule always fails the worktree check** (it fails closed): a submodule's `.git` is a file naming a directory that is not a
 worktree listed by `git worktree list` of the common directory it reports, so it is a folder git does not know — its own repository

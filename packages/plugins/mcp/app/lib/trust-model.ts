@@ -29,7 +29,7 @@ export function trustScopeHelp(scope: McpTrustScope, trust: McpApproveTrust, roo
 
 /** Why a server's approval is good only here: it starts a file of the repository, which differs in every other place. */
 export const TRUST_PLACE_ONLY =
-  'This server runs a file from this repository, so the approval is good only on this branch of this checkout. Whatever you pick below, it asks again on another branch, worktree or repository.';
+  'This server runs a file from this repository, or a package that this folder’s files can redirect, so the approval is good only on this branch of this checkout. Whatever you pick below, it asks again on another branch, worktree or repository.';
 
 /** The scopes the ask offers: a repository an organization already covers can also be trusted by itself, never narrower than that here. */
 export const trustChoices = (trust: McpApproveTrust): readonly McpTrustScope[] =>

@@ -16,7 +16,7 @@ export const FILES: Record<string, unknown> = {
   '/work/app/.mcp.json': {
     mcpServers: {
       grafana: { type: 'http', url: 'https://grafana.example.test/mcp' },
-      build: { command: 'npx', args: ['build-mcp'] },
+      build: { command: '/usr/bin/build-mcp' },
     },
   },
   '/work/app/infra/.codex/config.toml': { mcp_servers: { grafana: { url: 'https://infra.example.test/mcp' } } },
@@ -85,6 +85,25 @@ describe('what a launch carries', () => {
     const after = await catalog.live(FERRET);
     expect(after.repo.map(entry => entry.name)).toEqual(['build']);
     expect(after.repo[0]?.subject).toBeUndefined();
+  });
+
+  test('a server in the real top of its folder is place-only: a riding approval does not follow it to another branch', async () => {
+    // The folder is /work/app, git says its real top is /real/app; the server is a program in /real/app.
+    const files: Record<string, unknown> = {
+      '/work/app/.codex/config.toml': { mcp_servers: { lint: { command: '/real/app/bin/mcp' } } },
+    };
+    let branch = 'main';
+    const { catalog } = world(
+      { facts: async root => ({ common: root, top: '/real/app', origin: 'https://github.com/o/app.git', branch }) },
+      files,
+    );
+    const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'lint');
+    await catalog.approve(PROJECT, 'lint', row?.catalog?.digest ?? '', { scope: 'repo', rides: true });
+
+    // Judged by its real top, it is a file of the repository: a riding approval is no approval of it, anywhere.
+    expect((await catalog.live(FERRET)).repo).toEqual([]);
+    branch = 'other';
+    expect((await catalog.live(FERRET)).repo).toEqual([]);
   });
 
   test('an approval of an older definition is not one any more: it asks again', async () => {

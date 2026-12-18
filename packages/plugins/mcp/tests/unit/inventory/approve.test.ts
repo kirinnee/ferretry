@@ -19,6 +19,8 @@ import { documents, inventoryWorld, PROJECT, session, variable } from './support
  * Ferretry's own record (`catalog.json`), so it is the same for a Claude and a Codex ferret.
  */
 
+type RepoFactsOf = ReturnType<typeof trustDeps>['facts'];
+
 interface Harness {
   readonly service: McpInventoryService;
   readonly approval: McpProjectApproval;
@@ -27,11 +29,12 @@ interface Harness {
   readonly files: Map<string, unknown>;
 }
 
-function harness(files = documents()): Harness {
+function harness(files = documents(), facts: RepoFactsOf = trustDeps().facts): Harness {
   const world = inventoryWorld(files);
   let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
   const catalog = new RepoApprovingCatalog({
     ...trustDeps(),
+    facts,
     folders: world.deps.folders,
     project: async () => undefined,
     documents: world.deps.documents,
@@ -106,7 +109,8 @@ describe('McpProjectApproval', () => {
         root: PROJECT,
         digest: preview.digest,
         // A folder with no origin is known by its folder alone: it can be trusted as a repository, never as an organization.
-        trust: { scopes: ['repo'], defaultScope: 'repo', defaultRides: true },
+        // `npx` is a package runner, which reads the folder's own files: place-only whatever it is given.
+        trust: { scopes: ['repo'], defaultScope: 'repo', defaultRides: true, placeOnly: true },
       });
       should(JSON.stringify(preview)).not.containEql(variable('HOME'));
     });
@@ -142,6 +146,22 @@ describe('McpProjectApproval', () => {
       should((await h.service.ferret('s1')).servers.find(server => server.name === 'local')?.runtimes).deepEqual([
         { runtime: 'claude-work', approval: 'approved' },
       ]);
+    });
+
+    it('should judge a server by the real top of its folder: an absolute binary in a folder reached through a link is place-only', async () => {
+      // Arrange — the folder is /work/app, git says its real top is /real/app, and the server is a program in /real/app.
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, { mcpServers: { local: { command: '/real/app/bin/mcp' } } });
+      const h = harness(files, async root => ({ common: root, top: '/real/app' }));
+      const id = await idOf(h, 'local');
+
+      // Act
+      const preview = await h.approval.preview('s1', id);
+      await h.approval.approve('s1', id, preview.digest);
+
+      // Assert — asked as place-only, and kept as a placed approval, never as a digest that rides.
+      should(preview.trust.placeOnly).equal(true);
+      should(h.trusted()).deepEqual({});
     });
 
     it('should read an entry with both a command and a url as the program Claude Code runs, and refuse to approve it', async () => {
@@ -385,16 +405,16 @@ describe('McpProjectApproval', () => {
     it('should approve that one server, in the folder the daemon derived, and say where it stands now', async () => {
       // Arrange
       const h = harness();
-      const id = await idOf(h, 'lint');
+      const id = await idOf(h, 'linear');
       const { digest } = await h.approval.preview('s1', id);
 
       // Act
       const answer: McpApproved = await h.approval.approve('s1', id, digest);
 
       // Assert — one approval, for the folder's root and the server's name, at the digest shown.
-      should(h.trusted()).deepEqual({ lint: digest });
+      should(h.trusted()).deepEqual({ linear: digest });
       should(answer).deepEqual({
-        name: 'lint',
+        name: 'linear',
         approval: 'approved',
         awaitingTrust: false,
         changed: true,
