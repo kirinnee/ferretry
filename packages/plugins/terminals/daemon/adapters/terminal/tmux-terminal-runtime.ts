@@ -207,9 +207,16 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         ...(/^%(?:0|[1-9][0-9]*)$/u.test(paneId) ? { paneId } : {}),
         ...(command === '' ? {} : { foreground: command }),
       };
-      // A shell that exited while tmux kept its pane (`remain-on-exit`) is an ended terminal, not a running one.
-      if (dead === '1') continue;
       if (!tmuxSession.startsWith('fy-webterm-') || !isRecordId(id) || !ownerId || !root.startsWith('/')) continue;
+      if (dead === '1') {
+        // A shell that exited while tmux kept its pane (`remain-on-exit`) is an ended terminal, not a running one —
+        // and tmux would keep that dead session forever, so it is killed here, where it is first noticed: a close
+        // or a clear can no longer find it once it is not listed. A kill tmux refuses is retried by the next listing.
+        const killed = await this.tmux.execute(['kill-session', '-t', tmuxSession]).catch(() => undefined);
+        if (killed?.code === 0 || /can't find session/iu.test(killed?.stderr ?? ''))
+          this.knownSessions.delete(tmuxSession);
+        continue;
+      }
       const pid = Number(panePid);
       this.knownSessions.set(tmuxSession, [
         ...new Set([
