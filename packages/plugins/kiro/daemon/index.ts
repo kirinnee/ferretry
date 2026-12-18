@@ -12,7 +12,12 @@ export default implementDaemon(manifest, {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(KIRO_CONFIG) ?? {});
     return {
       hooks: {
-        'harnesses:kiro': kiroHarness(ctx.kernel, config, () => ctx.uses.acp.current()),
+        'harnesses:kiro': kiroHarness(
+          ctx.kernel,
+          config,
+          () => ctx.uses.acp.current(),
+          () => ctx.uses.runtimes.current(),
+        ),
         'start.decide': async input => {
           if (input.harness !== 'kiro') return { allow: true };
           const logins = ctx.uses.logins.current();

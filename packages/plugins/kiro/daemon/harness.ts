@@ -8,6 +8,7 @@ import {
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
 import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, KIRO_SESSION_ID, type HarnessConfig } from '../contract/index.ts';
 import { isolatedCommand, KIRO_HOME_ENV, KIRO_SETTABLE_NAMES } from './lib/environment.ts';
@@ -65,6 +66,7 @@ export function kiroHarness(
   kernel: KernelPorts,
   config: () => HarnessConfig,
   acp: () => AcpApi | undefined,
+  runtimes: () => RuntimesApi | undefined,
   install: typeof installRelease = installRelease,
 ): Harness {
   const homes = kiroHomes(kernel);
@@ -99,7 +101,7 @@ export function kiroHarness(
     return found === undefined ? { found: false as const, reason: KIRO_MISSING } : { found: true as const, ...found };
   };
   /**
-   * `acp: true`: Kiro runs as `kiro-cli acp` over stdio on the ACP runner (no pane). The model and effort are its own `model` and
+   * The ACP route (the runtime's channel is `protocol`): Kiro runs as `kiro-cli acp` over stdio on the ACP runner (no pane). The model and effort are its own `model` and
    * `effortLevel` config options, set once the session exists; permissions are ACP requests (`skip` takes the one-time allow,
    * `auto` holds each for a person); a relaunch restores the recorded session with `session/load` (the runner drops the replay).
    * Only ever run against fixtures: no Kiro is installed where this was built.
@@ -177,10 +179,15 @@ export function kiroHarness(
   };
   return {
     key: 'kiro',
-    // A pane, unless the owner chose the ACP route (`acp: true`): then a NEW ferret's record names the ACP runner. Existing ferrets keep
-    // the runner their record names, and every member below follows that, not this setting.
-    get runner() {
-      return (config().acp ? 'acp' : undefined) as 'acp';
+    // A pane, unless the runtime's channel resolved to the protocol: then a NEW ferret's record names the ACP runner (asked once, at
+    // creation). Existing ferrets keep the runner their record names, and every member below follows that, never the runtime again.
+    // There is no static `runner`: a pane is the answer whenever this has none.
+    async runnerFor(runtime) {
+      if (runtime === undefined || acp() === undefined) return undefined;
+      // Runtimes' own answer (`resolveChannel` over the runtime's `channel`, this harness's `facts.protocol` and the Live replies
+      // switch), never a second copy of that table here. A runtime the list does not name has no answer, so it is a pane.
+      const view = (await runtimes()?.catalog())?.find(candidate => candidate.name === runtime);
+      return view?.channel?.resolved === 'protocol' ? 'acp' : undefined;
     },
     screenReader: kiroScreen,
     facts: KIRO_FACTS,

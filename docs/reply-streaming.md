@@ -54,11 +54,15 @@ at start in one plain sentence), and a verified-account run shows real chunked s
 prompt with one chunk, "Verification Required", so whether agy sends many chunks per message is still unknown.
 
 **Kiro** has an ACP mode (`kiro-cli acp`, documented at kiro.dev/docs/cli/acp, streaming `agent_message_chunk`, `session/load`,
-`session/set_config_option` for `model` and `effortLevel`). It is **untested live**: only run against fixtures (no Kiro is installed
-on the machine it was built on), the runner's launch guard cannot pass `--agent-engine=v3` or `--workspace-trust` (so the engine comes
-from a `acp.agentEngine` setting and the folder is trusted, Kiro's documented ACP default), and the documented flags post-date the
-pinned 3.8.1. Without the opt-in Kiro stays a pane with no readable conversation, so it cannot stream; a pane draft for it would
-need a working Kiro TUI to fixture, which is out of scope.
+`session/set_config_option` for `model` and `effortLevel`) and it **streams: measured live** on kiro-cli 3.11.1 (2026-12-17, the host's
+login, one prompt): a 1047-character reply arrived as 9 chunks about 0.25 s apart, the first at 1.46 s. Kiro declares that as
+`HarnessFacts.protocol` (`streams: true`, with a pane to fall back to), so **the route is its runtime's `channel`, not an `acp` switch**:
+`harness-kiro.yaml` has no `acp` key any more (a leftover line is dropped on read, never converted; set `channel: protocol` on the
+runtime instead). A NEW ferret whose runtime resolves to the protocol (`default` while Live replies is on, or an explicit `protocol`)
+is created on the ACP runner; the choice is the record's own `runner`, so a ferret never changes route when the runtime's channel
+changes later. The runner's launch guard cannot pass `--agent-engine=v3` or `--workspace-trust` (the engine comes from a
+`acp.agentEngine` setting and the folder is trusted, Kiro's documented ACP default). Over the pane Kiro has no readable conversation,
+so it cannot stream; a pane draft for it would need a working Kiro TUI to fixture, which is out of scope.
 
 ## Live or Normal, per runtime
 
