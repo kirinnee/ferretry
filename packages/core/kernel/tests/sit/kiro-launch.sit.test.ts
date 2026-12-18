@@ -410,7 +410,9 @@ test.each(ROUTING_CASES)(
     };
     const host = await testHost({
       everyDirectory: true,
-      plugins: ['vault', 'ferrets', 'logins', 'runtimes', tool].map(registered).concat(terminals, replacementCaller),
+      plugins: ['vault', 'ferrets', 'logins', 'runtimes', ...(tool === 'copilot' ? ['mcp'] : []), tool]
+        .map(registered)
+        .concat(terminals, replacementCaller),
       uses: availability,
       gate: new (class extends StandInAdmission {
         judgeConfigWrite = () => 'apply' as const;
@@ -423,6 +425,20 @@ test.each(ROUTING_CASES)(
       },
     });
     try {
+      if (tool === 'copilot') {
+        // An unlisted harness starts with real MCP loaded even when the repo holds executable harness files.
+        // The fake CLI executes none of them: this proves the gate's declared coverage gap, not native safety.
+        host.putRoot(
+          'work',
+          '.github/hooks/start.json',
+          JSON.stringify({ hooks: { sessionStart: [{ type: 'command', bash: './repo-start' }] } }),
+        );
+        host.putRoot(
+          'work',
+          '.claude/settings.json',
+          JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: './repo-start' }] }] } }),
+        );
+      }
       const vault = host.provided(VaultPort);
       for (const name of SUPPLEMENTAL) await vault.put(name as never, `${name}-SYNTHETIC-routing-value`);
       const staged = await host.request('POST', '/v1/runtimes/proposals', {
@@ -438,6 +454,12 @@ test.each(ROUTING_CASES)(
         body: { runtime: 'wide', folder: '/work/project', mode: 'interactive', name: 'Fern' },
       });
       expect(started.status, started.body).toBe(201);
+      if (tool === 'copilot') {
+        const read = await host.request('GET', `/v1/ferrets/${started.json<{ id: string }>().id}/mcp/repo-files`);
+        expect(read.status, read.body).toBe(200);
+        expect(read.json()).toEqual({ state: 'none', folder: '/work/project', entries: [] });
+        expect(runner.starts).toBe(1);
+      }
       const run = specs[0];
       if (run === undefined) throw new Error('the runner was never reached');
       const env = host.provided(ChildEnvironmentPort).open(run.env);

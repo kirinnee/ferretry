@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
+import { sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile } from '../../../contract/index.ts';
 import { McpDocumentUnreadable, McpInventoryRefusal } from '../../../daemon/lib/inventory/service.ts';
 import { repoFilesFamilyOfKey } from '../../../daemon/lib/repo-files/surface.ts';
@@ -104,11 +105,34 @@ function world(over: { settings?: Record<string, unknown>; rules?: { name: strin
 }
 
 describe('reading a ferret’s repository files', () => {
-  test('unknown harnesses are refused; a known repository with nothing to approve holds nothing', async () => {
+  test('unlisted harnesses pass the launch gate without reading repository files or raising an approval', async () => {
+    const { files, w } = world();
+    w.unreadable('the repository reader must not be reached');
+    const gate = new RepoFilesGate(files);
+    for (const harness of [
+      'antigravity',
+      'copilot',
+      'dsh',
+      'ferretry-free',
+      'ferretry-strict',
+      'opencode',
+      'external-agent',
+    ]) {
+      expect(await files.read(subject({ harness }))).toEqual({
+        read: { state: 'none', folder: FOLDER, entries: [] },
+        raw: [],
+      });
+      expect(await gate.parts(sampleLaunchSpec(harness))).toEqual([]);
+    }
+    expect(w.facts).toEqual([]);
+    expect(w.raised).toEqual([]);
+    expect(w.state).toEqual(EMPTY_MCP_CATALOG_STATE);
+  });
+
+  test('a known repository with nothing to approve holds nothing', async () => {
     const { files } = world({
       settings: { '.claude/settings.json': { model: 'opus', permissions: { allow: ['Bash(ls:*)'] } } },
     });
-    await expect(files.gate(subject({ harness: 'opencode' }))).rejects.toThrow('can read yet');
     expect((await files.read(subject())).read).toEqual({ state: 'none', folder: FOLDER, entries: [] });
   });
 

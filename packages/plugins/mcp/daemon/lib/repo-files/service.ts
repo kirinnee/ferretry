@@ -1,4 +1,3 @@
-import { RepoFilesReadSchema } from '../../../contract/index.ts';
 /**
  * A repository's harness files behind the one approval (docs/repo-trust.md): what they would run, whether the owner approved
  * exactly that, and the three acts around it — read it, refuse a start until it is approved, approve it and start the refused
@@ -12,7 +11,8 @@ import { RepoFilesReadSchema } from '../../../contract/index.ts';
  * A start that is refused is never dropped silently: the refusal names every file, the owner gets an agenda ask about the ferret
  * that shows each command in full, and the ferret is remembered (`waiting`) so the approval starts it again by itself.
  */
-import { LaunchRefusal, UnsupportedHarnessFamilyError } from '@ferretry/core-ferrets/contract';
+import { RepoFilesReadSchema } from '../../../contract/index.ts';
+import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type {
   McpCatalogStateFile,
   RepoFileEntry,
@@ -81,7 +81,7 @@ export interface RepoFilesDeps {
   };
   /** What git says about a folder (`gitRepoFacts`). */
   facts(root: string): Promise<RepoFacts>;
-  /** The files family of a harness (`claude`, `codex`), or `undefined` for a harness with none. */
+  /** The gate's files family (`claude`, `codex`, `kiro`); unlisted harnesses pass through (docs/repo-trust.md). */
   family(harness: string): RepoFilesFamily | undefined;
   readonly ferrets: {
     get(id: string): Promise<RepoFilesSubject | undefined>;
@@ -132,16 +132,7 @@ export class RepoFiles {
   async read(subject: RepoFilesSubject): Promise<RepoFilesReading> {
     const family = this.deps.family(subject.harness);
     const folder = subject.folder;
-    if (family === undefined)
-      return {
-        read: {
-          state: 'unreadable',
-          folder,
-          entries: [],
-          line: new UnsupportedHarnessFamilyError(subject.harness).message,
-        },
-        raw: [],
-      };
+    if (family === undefined) return { read: { state: NOTHING, folder, entries: [] }, raw: [] };
     let raw: readonly RepoFileEntry[];
     try {
       raw = sorted(await this.#entries(family, subject));
