@@ -542,3 +542,34 @@ describe('a one-frame timestamp shift between two live decodes (review of 3331)'
     expect(shown.split(' ').length).toBeGreaterThan(150);
   }
 });
+
+describe('OfflineTurn.decoded: what the text last shown was decoded from', () => {
+  test('each shown text says which audio its decode was the first to hear, and the whole turn’s words when it decoded the whole turn', async () => {
+    const words: HeardWord[] = [{ text: 'stop', startMs: 100, lastMs: 100, endMs: 400 }];
+    const turn = new OfflineTurn({
+      runtime: 'native',
+      nowMs: () => 0,
+      abandon: () => undefined,
+      transcribe: async samples => ({
+        text: `heard ${Math.round(samples.length / RATE)}`,
+        decodeMs: 1,
+        realTimeFactor: 0,
+        words,
+      }),
+    });
+    expect(turn.decoded).toBeUndefined();
+    const seen: { text: string; fromMs: number; toMs: number; words: boolean }[] = [];
+    for (let at = 0; at < 4 * RATE; at += UNIT) {
+      const text = await turn.push(unit);
+      await Promise.resolve();
+      await Promise.resolve();
+      if (text !== undefined && turn.decoded !== undefined)
+        seen.push({ text, fromMs: turn.decoded.fromMs, toMs: turn.decoded.toMs, words: turn.decoded.words === words });
+    }
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    expect(seen[0]).toMatchObject({ fromMs: 0, words: true });
+    // each decode begins where the one before ended: together they cover the turn once
+    expect(seen[1]?.fromMs).toBe(seen[0]?.toMs);
+    expect((seen[0]?.toMs ?? 0) >= 600).toBe(true);
+  });
+});
