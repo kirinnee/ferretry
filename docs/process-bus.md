@@ -280,7 +280,7 @@ A transport carries length-prefixed frames as bytes and nothing else; it holds n
   directory permissions and any check of who connected are **not here**: the code that creates the socket (FT-3, and
   FT-4 for a remote host) owns them. The adapter cannot enforce them.
 - **Stdio failures.** Read, write and flush failures close a link once. Both pipe directions keep their stream-error
-  handlers through teardown, including a late `EPIPE`. The spawn adapter also handles stderr errors and discards its bytes.
+  handlers through teardown, including a late `EPIPE`. The spawn adapter ignores the child's stderr (never piped, so never read) and attaches its process `error` listener before it touches any pipe, so a start that runs out of descriptors rejects instead of killing the daemon.
 
 ## What hosting does
 
@@ -300,6 +300,8 @@ says hello, beats, and drains when asked. The code is `host/hosted/`; the superv
   `/proc/self/exe`, so replacing the installed pathname does not change the running daemon's reference; other platforms
   use `process.execPath`. A mismatch refuses the launch with `fyd tails is a different build than this daemon; reinstall`
   (or `fyd work`). An unreadable hash refuses too. `status().buildCheck` carries `verified`, `refused` or the source-run gap.
+  The hash is of the file at that pathname, taken just before the exec, so a window remains between hashing and exec; only
+  someone with write access to the hosted binary can use it. The daemon fingerprints itself on the first spawn built, not at import.
 - **Hello.** Checked in this order: parked, protocol, identity (kind, owner, instance), epoch (older → `stale-epoch`, newer → `unknown-process`),
   build, retained as a second check. A well-formed numeric protocol mismatch reaches admission and receives its specific
   refusal. The welcome carries the kind's beat pair, the grants and the host methods.
