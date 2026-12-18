@@ -571,6 +571,13 @@ never in `tests/unit/`.
   (`scripts/ci/perf-tier.sh`, [CI/CD](../ci-cd/index.md#performance-tests-report-only-on-prs-blocking-on-main)). A budget measured next to other test processes measures the neighbours: on the first run of the parallel
   unit groups a slice budget read 128-164 ms against 100 because of where the test sat, not what the code did.
   `task test:perf` runs it locally - on a quiet machine, or the numbers mean nothing.
+- **What blocks, on a train (owner, 2026-12-18): p90, never a max.** A perf test takes enough samples for a
+  percentile and **fails only when its p90 is over the budget, or any one sample is over 10× the budget** (a real
+  stall, which a percentile would hide). **p99 is reported, never blocking**: a warning line with the value and its
+  trend. A test that measures main-thread slices subtracts the time the thread spent waiting for a CPU (the
+  scheduler's run-queue wait, as `/proc/<pid>/schedstat` reports it), so a busy runner is not charged to the code.
+  The shared helper owns the arithmetic; a test does not compute its own percentile. This replaces "p99 of ≥ 101
+  samples, ≤ 2 over, none over 10×". The [merge train](../ci-cd/merge-train.md) is where it blocks.
 - **The correctness half stays in unit at a small size.** A file that proved both "the answer is right" and "it came
   fast" splits: the answer is checked in unit on an input small enough to be instant, the budget moves to perf at the
   size that makes it meaningful. The unit coverage ledger must stay green without the perf tier - perf has no ledger.

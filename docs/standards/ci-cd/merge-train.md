@@ -15,17 +15,17 @@ every number is [Merge Train Evidence](./merge-train-evidence.md).
 
 ## Status
 
-| Part                                                              | State                                            |
-| ----------------------------------------------------------------- | ------------------------------------------------ |
-| Perf asserts on p90/p99 with a loose ceiling, never a max         | in review (PR 1a/1b/1c)                          |
-| Flaky tests listed in `config/test-quarantine.json`               | not started (PR 2)                               |
-| Local proof (`task ci:prove`, `Local-Proof:` trailer)             | not started (PR 3)                               |
-| Ready CI and no CI while in progress (`ci.yaml`)                  | not started (PR 4)                               |
-| `task pr:ready` / `pr:reviewing`, `train.ts status --pr`          | not started (PR 3 / PR 6)                        |
-| Ruleset: a green train is the only way onto the base              | off until the cutter is live (owner turns it on) |
-| Targeted re-run of failing files (bisect step)                    | not started (PR 5)                               |
-| The cutter (`scripts/train/`, `config/train.yaml`, systemd timer) | not started (PR 6)                               |
-| int-after reuses a green train's proof                            | not started (PR 7)                               |
+| Part                                                              | State                                                        |
+| ----------------------------------------------------------------- | ------------------------------------------------------------ |
+| Perf blocks on p90 + a 10× stall ceiling; p99 reported only       | 1a/1b/1c in review; p90 rule in the shared helper after PR 2 |
+| Flaky tests listed in `config/test-quarantine.json`               | not started (PR 2)                                           |
+| Local proof (`task ci:prove`, `Local-Proof:` trailer)             | not started (PR 3)                                           |
+| Ready CI and no CI while in progress (`ci.yaml`)                  | not started (PR 4)                                           |
+| `task pr:ready` / `pr:reviewing`, `train.ts status --pr`          | not started (PR 3 / PR 6)                                    |
+| Ruleset: a green train is the only way onto the base              | off until the cutter is live (owner turns it on)             |
+| Targeted re-run of failing files (bisect step)                    | not started (PR 5)                                           |
+| The cutter (`scripts/train/`, `config/train.yaml`, systemd timer) | not started (PR 6)                                           |
+| int-after reuses a green train's proof                            | not started (PR 7)                                           |
 
 Until a row says built, the rule it describes is the target, and [CI/CD Workflows](./index.md) describes what runs.
 
@@ -98,15 +98,15 @@ cannot carry.
 
 ## What runs when
 
-| Event (base `rebuild/5.0-after`)                         | Runs                                                             | Status posted                 |
-| -------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------- |
-| push, no `ready`                                         | nothing                                                          | none                          |
-| push while `ready` is on                                 | free job: drop `ready`                                           | `Ready CI` pending            |
-| `ready` added                                            | Ready CI: local-proof, scoped Quick, Static, counters            | `Ready CI`                    |
-| `train/<n>` opened or pushed (labels `train`, `full-ci`) | the full set, perf **blocking** with one re-run of failing files | `Full CI` with `; tree <hex>` |
-| `full-ci` added by hand                                  | the full set (manual override, kept)                             | `Full CI`                     |
-| other labels (`reviewing`, `train-ejected`, …)           | nothing                                                          | none                          |
-| push to `rebuild/5.0-after` (a train merge)              | int-after, **skipped** when the tree equals a green train's      | int-after                     |
+| Event (base `rebuild/5.0-after`)                         | Runs                                                                                                                                  | Status posted                 |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| push, no `ready`                                         | nothing                                                                                                                               | none                          |
+| push while `ready` is on                                 | free job: drop `ready`                                                                                                                | `Ready CI` pending            |
+| `ready` added                                            | Ready CI: local-proof, scoped Quick, Static, counters                                                                                 | `Ready CI`                    |
+| `train/<n>` opened or pushed (labels `train`, `full-ci`) | the full set, perf **blocking** on p90 ([rule](../testing/index.md#performance-tests-the-perf-tier)) with one re-run of failing files | `Full CI` with `; tree <hex>` |
+| `full-ci` added by hand                                  | the full set (manual override, kept)                                                                                                  | `Full CI`                     |
+| other labels (`reviewing`, `train-ejected`, …)           | nothing                                                                                                                               | none                          |
+| push to `rebuild/5.0-after` (a train merge)              | int-after, **skipped** when the tree equals a green train's                                                                           | int-after                     |
 
 `Full CI` now means one thing on this base: the full set passed on this **train** head merged with the base.
 
