@@ -2,7 +2,7 @@ import { compactionExtrasOf, type LaunchPart } from '@ferretry/core-ferrets/cont
 import {
   CHANNEL_AGENT_INSTRUCTION,
   CLAUDE_CHANNELS_FLAG,
-  channelToolsServer,
+  toolsServer,
   claudeChannelsFor,
   FERRETRY_MCP_SERVER,
 } from '@ferretry/plugin-runtimes/contract';
@@ -56,11 +56,11 @@ export interface HomeInputs {
   /** The start asked for (`true`) or against (`false`) the harness's fast mode; absent leaves Claude's own setting. */
   readonly fast?: boolean | undefined;
   /**
-   * The ferret is launched with Ferretry's message channel (see {@link channelsOn}): the tools server is added to its MCP
-   * servers (run as {@link HomeInputs.fyCommand}, with the launch marker) and its memory says how to treat channel messages.
+   * The ferret is launched with Ferretry's message channel (see {@link channelsOn}): the tools server (always in its MCP
+   * servers) carries the channel marker (run as {@link HomeInputs.fyCommand}, with the launch marker) and its memory says how to treat channel messages.
    */
   readonly channels?: boolean | undefined;
-  /** The `fy` executable the tools server runs as; read only with {@link HomeInputs.channels}. */
+  /** The `fy` executable the tools server runs as (every launch gets the server). */
   readonly fyCommand?: string | undefined;
 }
 
@@ -77,8 +77,8 @@ export interface HomeText {
   readonly settings: string;
   readonly overlay: string;
   readonly claudeJson: string;
-  /** Absent when no MCP server was added to this launch. */
-  readonly mcp?: string;
+  /** The MCP file: always written, because it always holds Ferretry's own tools server. */
+  readonly mcp: string;
 }
 
 const byName = <T>(items: ReadonlyMap<string, T>): readonly T[] =>
@@ -155,10 +155,9 @@ export function homeText(inputs: HomeInputs): HomeText {
     .join('\n\n');
   const servers = {
     ...Object.fromEntries(inputs.parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, part.config]] : []))),
-    // Ours is added LAST: a profile's own server of that name never replaces the one the channel is loaded from.
-    ...(inputs.channels === true
-      ? { [FERRETRY_MCP_SERVER]: channelToolsServer(inputs.fyCommand ?? 'fy') as never }
-      : {}),
+    // Ours is added LAST, on every launch: a profile's own server of that name never replaces it (it is also the server the
+    // channel is loaded from, with its marker only when the channel is on).
+    [FERRETRY_MCP_SERVER]: toolsServer(inputs.fyCommand ?? 'fy', inputs.channels === true) as never,
   };
   const settings = deepMergeSettings(settingsDocument(inputs), fixed.settings);
   // The compaction trigger a login publishes (a `compact` part), where Claude reads it: `autoCompactWindow`.
@@ -174,7 +173,7 @@ export function homeText(inputs: HomeInputs): HomeText {
     settings: `${JSON.stringify(settings, null, 2)}\n`,
     overlay: `${JSON.stringify(overlay, null, 2)}\n`,
     claudeJson: `${JSON.stringify(fixed.claudeJson, null, 2)}\n`,
-    ...(Object.keys(servers).length === 0 ? {} : { mcp: `${JSON.stringify({ mcpServers: servers }, null, 2)}\n` }),
+    mcp: `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`,
   };
 }
 
@@ -195,8 +194,7 @@ export interface CommandInputs {
   readonly home: string;
   readonly permissionMode: HarnessConfig['permissionMode'];
   readonly model?: string | undefined;
-  readonly hasMcp: boolean;
-  /** Ferretry's message channel is loaded (see {@link HomeInputs.channels}): its flag is on the argv and the MCP file is named. */
+  /** Ferretry's message channel is loaded (see {@link HomeInputs.channels}): its flag is on the argv and its marker is in the tools server's environment. */
   readonly channels?: boolean | undefined;
   /** `HarnessConfig.dangerousRmWaiver`: with bypass mode, the one way the full dangerous-rm waiver is set. */
   readonly dangerousRmWaiver?: HarnessConfig['dangerousRmWaiver'] | undefined;
@@ -337,9 +335,11 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     CLAUDE_NO_QUESTIONS_FLAG,
     // The merged MCP catalog is the ONLY source (REG-W1): Claude reads no `.mcp.json`, user or local list of its own, so a
     // repository's server runs only once approved, and under the name and on/off switch the catalog gave it. Always set,
-    // even with no `--mcp-config` file: a ferret with no server then has none, instead of every repository's.
+    // and the file named below always holds at least Ferretry's own tools server.
     CLAUDE_STRICT_MCP_FLAG,
-    ...(inputs.hasMcp || inputs.channels === true ? ['--mcp-config', `${inputs.home}/${HOME_FILES.mcp}`] : []),
+    // Always: the file always holds Ferretry's tools server.
+    '--mcp-config',
+    `${inputs.home}/${HOME_FILES.mcp}`,
     inputs.conversation.kind === 'new' ? '--session-id' : '--resume',
     inputs.conversation.id,
     ...readAllowArguments(inputs.readable ?? []),
