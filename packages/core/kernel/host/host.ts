@@ -9,10 +9,9 @@ import type {
   SelfCountersPort,
   UpdateHostPort,
 } from '../contract/ports.ts';
-import type { Instant } from '@ferretry/std';
+import { type Instant, milliseconds } from '@ferretry/std';
 import { notBuiltSummary } from '../contract/doctor.ts';
 import { decideHome } from '../contract/home.ts';
-import { milliseconds } from '@ferretry/std';
 import type {
   AgentControlReader,
   InputHolds,
@@ -35,8 +34,7 @@ import {
   WorkFoldersPort,
 } from '../contract/bound.ts';
 import type { ConfigDef, PortToken } from '../contract/define.ts';
-import type { ApiRequest, ApiResponse } from '../contract/http.ts';
-import { ApiError, errorResponse } from '../contract/http.ts';
+import { ApiError, type ApiRequest, type ApiResponse, errorResponse } from '../contract/http.ts';
 import { BUILD_TIME } from '../contract/build-time.ts';
 import { bootBuild } from './build-identity.ts';
 import type { ConfigStatus } from './config/service.ts';
