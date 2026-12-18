@@ -144,7 +144,8 @@ travelling (sending or queued): the next block of the SAME turn, and a draft aft
 nothing up. The chat remembers the turn a send was held in when it first sees the send pending, and only when it has seen a
 draft of the current turn (no later user message since). When it has not (a turn that opens with a tool and has written no text
 yet, or a reload in the middle of a turn) that turn is UNKNOWN and no draft takes the send up: it trails until delivery evidence
-or the echo. A draft that names no turn keeps the older rule: any new draft takes the oldest held send up. The anchor is chosen
+or the echo. The same holds when the person's own direct message (one the harness does not hold) is still travelling and not yet echoed:
+it already opens a new turn the chat cannot see, so a send held after it has an UNKNOWN held-in turn too. A draft that names no turn keeps the older rule: any new draft takes the oldest held send up. The anchor is chosen
 once, kept in draw memory and persisted on this device until the echo lands.
 
 A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the

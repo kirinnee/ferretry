@@ -44,6 +44,8 @@ export const drawConversation = (
   const sends = new Map(memory.sends);
   const ordered = [...foldLedgerSendRecords(records)].reverse();
   let pendingBefore = false;
+  // A direct send of the person's own (not held, not spoken in place) opens a turn that may not be echoed yet.
+  let openerBefore = false;
   for (const record of ordered) {
     if (record.withdrawn === true || !['accepted', 'queued', 'delivered'].includes(record.fate)) continue;
     if (memory.echoed?.has(record.sendId)) continue;
@@ -62,7 +64,9 @@ export const drawConversation = (
       known?.heldIn !== undefined
         ? known.heldIn
         : pending
-          ? (currentDraftTurn(entries, memory.drafts) ?? null)
+          ? openerBefore
+            ? null
+            : (currentDraftTurn(entries, memory.drafts) ?? null)
           : undefined;
     sends.set(record.sendId, {
       ...(before === undefined ? {} : { before }),
@@ -71,6 +75,7 @@ export const drawConversation = (
       ...(taken ? { taken: true } : {}),
     });
     if (pending && !taken) pendingBefore = true;
+    if (!isHeldByHarness(record) && !isSpokenInPlace(record)) openerBefore = true;
   }
   const active = (notes: ReadonlyMap<string, SendDrawNote>): SendAnchors =>
     new Map(

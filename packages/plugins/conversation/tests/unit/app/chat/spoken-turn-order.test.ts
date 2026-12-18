@@ -596,3 +596,28 @@ describe('a held spoken turn remembers the turn it was held in', () => {
     expect(ids(drawn.entries).slice(-2)).toEqual(['draft:B:0', ledgerId]);
   });
 });
+
+describe('a held spoken send after a direct send not yet echoed (P6)', () => {
+  const queue = { state: 'queued', stateAt: iso(0), revision: 1, waitReason: 'busy' } as const;
+  const routes = [
+    ['native-inline', spoken({ fate: 'queued', path: 'native-inline' })],
+    ['durable queue', spoken({ queue })],
+  ] as const;
+  const openers = [
+    ['typed', spoken({ sendId: 'C', message: 'do task C', acceptedAt: iso(-500) })],
+    ['spoken', spoken({ sendId: 'C', message: '(voice) do task C', acceptedAt: iso(-500) })],
+  ] as const;
+  for (const [openerName, opener] of openers)
+    for (const [routeName, send] of routes)
+      test(`a ${openerName} send C, then a ${routeName} send B: C's draft does not take B up`, () => {
+        const subject = scenario();
+        const z: HeldDraft = { id: 'Z:0', turn: 'Z', text: 'Earlier answer.' };
+        const replyZ = row('replyZ', 'assistant', z.text);
+        subject.draw([old], [], z);
+        subject.draw([old, replyZ], [], { ...z, ended: true, endedAt: T0 + 1_000 });
+        subject.draw([old, replyZ], [opener, send]);
+        const got = ids(subject.draw([old, replyZ], [opener, send], { id: 'C:0', turn: 'C', text: 'Working on C.' }));
+        expect(got.indexOf(ledgerId)).toBeGreaterThan(got.indexOf('draft:C:0'));
+        expect(subject.memory().anchors.has('stream-1:3')).toBe(false);
+      });
+});
