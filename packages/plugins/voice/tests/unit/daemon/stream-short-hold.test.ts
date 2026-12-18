@@ -52,11 +52,11 @@ describe('V2: a too-short turn that scores as the caller is held, and joined wit
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
   });
 
-  test('two short turns that each score as the caller are judged together, and sent as one message', async () => {
+  test('two short turns with a strong caller score are sent as one message', async () => {
     const { r, say } = await locked();
     await say(CALLERISH, 'okay so', 600);
     await r.talk(1_200);
-    await say(CALLERISH, 'ship it', 600);
+    await say(scoring(0.46), 'ship it', 600);
     await r.talk(1_500);
     expect(r.sent).toHaveLength(2);
     expect(r.sent[1]).toContain('okay so');
@@ -89,6 +89,32 @@ describe('V2: a too-short turn that scores as the caller is held, and joined wit
 });
 
 describe("V2: another voice's words never ride into the owner's turn", () => {
+  test.each([0.4, 0.42, 0.44])('a held lookalike at %s cannot bypass stage two on its next long turn', async score => {
+    const { r, say } = await locked();
+    await say(scoring(score), 'and now', 600);
+    await r.talk(1_200);
+    expect(r.sent).toHaveLength(1);
+    await say(scoring(0.44), 'the weather tonight is cold and wet', 3_500);
+    await r.talk(1_500);
+    expect(r.snapshots().some(each => each.last?.outcome === 'dropped' && each.last.code === 'other_speaker')).toBe(
+      true,
+    );
+    expect(r.sent).toHaveLength(1);
+    await r.talk(6_000);
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('two weak 0.41 blips stay unsent even when their combined duration exceeds one second', async () => {
+    const { r, say } = await locked();
+    await say(scoring(0.41), 'and now', 600);
+    await r.talk(1_200);
+    await say(scoring(0.41), 'buy now', 600);
+    await r.talk(1_500);
+    expect(r.sent).toHaveLength(1);
+    await r.talk(6_000);
+    expect(r.sent).toHaveLength(1);
+  });
+
   test.each([
     ['another voice (0.00)', OTHER],
     ['a TV at 0.20', scoring(0.2)],

@@ -332,8 +332,12 @@ export class SpeakerLock {
     const short =
       seconds < t.longSeconds ||
       (joined === undefined && turn.stretch !== undefined && turn.stretch.seconds < t.stageTwoMidSeconds);
-    const stage = learning || short || !turn.hasMe || joined !== undefined ? undefined : this.stageTwo(turn.stretch);
-    let accepted = learning || (short ? best >= t.shortStrongScore : turn.hasMe && stage?.passed !== false);
+    const comparable = turn.stretch?.embedding !== undefined && turn.stretch.seconds >= t.stageTwoMidSeconds;
+    const stage = learning || short || !turn.hasMe || !comparable ? undefined : this.stageTwo(turn.stretch);
+    // Held seconds cannot vouch for a lookalike's embedded stretch. Without one, joining weak blips is still weak evidence.
+    const joinedPasses = joined === undefined || comparable || best >= t.shortStrongScore;
+    let accepted =
+      learning || (short ? best >= t.shortStrongScore : turn.hasMe && joinedPasses && stage?.passed !== false);
     if (accepted) {
       this.lastAcceptedEnd = turn.atMs;
       // Only a turn that was the caller's clear voice from end to end adapts the print: a mixed turn is how a TV got in.

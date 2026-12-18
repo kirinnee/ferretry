@@ -179,6 +179,8 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
         );
     } else {
       drafts = drafts.filter(draft => draft.turn !== last.turn);
+      if (mine?.lead !== undefined)
+        drafts = withDraft(drafts, { turn: mine.lead.turn, text: mine.lead.text, final: false, held: true });
     }
     ended = Math.max(ended, last.turn);
   }

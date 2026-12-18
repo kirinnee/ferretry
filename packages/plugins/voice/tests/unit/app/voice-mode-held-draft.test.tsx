@@ -38,7 +38,7 @@ const held = (state: DraftState, turn: number, text: string): DraftState => {
 };
 
 const draw = async (state: DraftState, rows: { send?: { sendId: string } }[] = []) => {
-  mounted = await mount(<LiveDraftBubbles drafts={state.drafts} rows={rows} />);
+  mounted = await mount(<LiveDraftBubbles drafts={state.drafts} ferretId="f-test" rows={rows} />);
   const nodes = [...mounted.container.querySelectorAll('[data-live-draft]')] as HTMLElement[];
   return {
     count: nodes.length,
@@ -101,6 +101,40 @@ describe('V3: held words are one "not sent yet" message that grows', () => {
 });
 
 describe('V3: held words that run out unsent are ONE greyed bubble', () => {
+  test('another voice dropped before its final words arrive keeps the held lead separate', () => {
+    let state = held(NO_DRAFTS, 3, 'okay so');
+    state = draftOnSnapshot(state, hearing(4));
+    state = draftOnSnapshot(state, listening(4, { last: { turn: 4, outcome: 'dropped', code: 'other_speaker' } }));
+    state = draftOnWords(state, { turn: 4, text: 'buy now friend', final: true });
+    expect(state.drafts).toEqual([
+      { turn: 3, text: 'okay so', final: false, held: true },
+      { turn: 4, text: 'buy now friend', final: true, notSent: 'other_speaker' },
+    ]);
+    expect(draftOnWords(state, { turn: 4, text: 'buy now friend', final: true })).toBe(state);
+  });
+
+  test('a noise turn restores the held words, which remain claimable when the hold expires', async () => {
+    let state = held(NO_DRAFTS, 3, 'okay so');
+    state = draftOnSnapshot(state, hearing(4));
+    state = draftOnSnapshot(state, listening(4, { last: { turn: 4, outcome: 'dropped', code: 'no_words' } }));
+    expect(state.drafts).toEqual([{ turn: 3, text: 'okay so', final: false, held: true }]);
+    const waiting = await draw(state);
+    expect(waiting.count).toBe(1);
+    expect(waiting.held).toBe(1);
+    expect(waiting.text[0]).toContain('okay so');
+    expect(waiting.text[0]).toContain('Not sent yet');
+    await mounted?.unmount();
+    state = draftOnWords(state, { turn: 3, text: 'okay so', final: true });
+    state = draftOnSnapshot(state, listening(4, { last: { turn: 3, outcome: 'dropped', code: 'speaker_unsure' } }));
+    const expired = await draw(state);
+    expect(expired.count).toBe(1);
+    expect(expired.held).toBe(0);
+    expect(expired.greyed).toBe(1);
+    expect(expired.text[0]).toContain('okay so');
+    expect(expired.text[0]).toContain('Not sent — too short to tell');
+    expect(expired.nodes[0]?.querySelector('[data-live-draft-claim="3"]')?.textContent).toBe('That was me');
+  });
+
   test('three short fragments held one after another, then nothing: one greyed bubble with its reason', async () => {
     let state = held(NO_DRAFTS, 2, 'okay');
     state = held(state, 3, 'okay so');
