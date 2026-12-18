@@ -354,6 +354,64 @@ describe('the next step of a login page', () => {
   });
 });
 
+describe('the sign-in root a recovery is keyed by', () => {
+  it('should be the provider’s sign-in for a site that goes through one, so two sites under it share a root', async () => {
+    const { guide } = recovery([edge(1, 'work')]);
+
+    should(await guide.root({ identity: 'work', from: 'code.example' })).equal(SI(1));
+  });
+
+  it('should be the site’s own sign-in for a password sign-in', async () => {
+    const { guide } = recovery([edge(3, 'work')]);
+
+    should(await guide.root({ identity: 'work', from: 'PLAIN.example' })).equal(SI(3));
+  });
+
+  it('should be nothing for another identity or a site the graph does not hold', async () => {
+    const { guide } = recovery([edge(1, 'work')]);
+
+    should(await guide.root({ identity: 'home', from: 'code.example' })).equal(undefined);
+    should(await guide.root({ identity: 'work', from: 'nowhere.example' })).equal(undefined);
+  });
+});
+
+describe('whether a page was seen signed in', () => {
+  const dep = (answer: boolean | 'throws') => {
+    const asked: unknown[] = [];
+    const guide = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+      signedIn: async each => {
+        asked.push(each);
+        if (answer === 'throws') throw new Error('gone');
+        return answer;
+      },
+    });
+    return { guide, asked };
+  };
+
+  it('should ask the observer with the host in lower case, and say what it says', async () => {
+    const { guide, asked } = dep(true);
+
+    should(await guide.signedIn({ page: 'work-pg-1', identity: 'work', host: 'Code.Example' })).equal(true);
+    should(asked).eql([{ page: 'work-pg-1', identity: 'work', host: 'code.example' }]);
+  });
+
+  it('should say no when the observer says no, fails, or is absent', async () => {
+    should(await dep(false).guide.signedIn({ page: 'p', identity: 'work', host: 'a.example' })).equal(false);
+    should(await dep('throws').guide.signedIn({ page: 'p', identity: 'work', host: 'a.example' })).equal(false);
+    const bare = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+    });
+    should(await bare.signedIn({ page: 'p', identity: 'work', host: 'a.example' })).equal(false);
+  });
+});
+
 describe('the sign-in turn Accounts gives Browsers', () => {
   it('should ask the profile lock when one is held, and hand back its lease', async () => {
     const asked: unknown[] = [];

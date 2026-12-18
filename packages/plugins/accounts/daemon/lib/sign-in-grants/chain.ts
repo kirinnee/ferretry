@@ -1,38 +1,33 @@
 import type { ChainAsk } from '../recovery.ts';
-import type { SignInGrantSource } from './plans.ts';
 
 /**
- * WHAT AUTHORISES A PROVIDER PRESS (W1-4): recovery may press a site's provider button or a provider's account chooser
- * by itself only when authority the owner ALREADY gave covers it, never because the provider's session happens to be live.
- * Today that is the approvals the Vault's fill path reads: a task-plan line or a standing rule, in force, for the chain's
- * own sign-in (the relying site's or the provider's), whose scope covers this ferret, through the same last check a fill
- * takes. W1-8's just-in-time grant joins here as one more source. With none, the owner decides.
+ * WHAT AUTHORISES A PROVIDER PRESS (W1-4): recovery presses a site's provider button, or a provider's account chooser, by
+ * itself ONLY under an approval the owner gave for exactly this: bound to the LIVE browser profile (`ask.identity`) and to
+ * the exact relying-site -> provider chain (`ask.site`, `ask.provider`), for this ferret, in force. Anything looser is not
+ * authority:
  *
- * Built before the grants exist (Accounts' guide is told to Browsers early), so the source is attached once they are;
- * until then nothing covers anything.
+ * - a standing rule or plan line for the provider's OWN password sign-in covers typing that password where it was pinned,
+ *   not a fresh session at some relying site, and it names no profile;
+ * - a provider session that happens to be live is a fact about the browser, not a decision by the owner.
+ *
+ * W1-8's chain grant is the source that proves that scope, and it is not built yet. Until it is attached, NOTHING covers
+ * anything: every provider chain hands the page to the owner (`because: 'authority'`). That is deliberate: the owner is
+ * asked instead of a grant being guessed at from approvals that were given for something else.
  */
-export class ChainAuthority {
-  #grants: SignInGrantSource | undefined;
-  #now: () => number = () => 0;
+export interface ChainGrants {
+  /** An in-force approval bound to this ferret, this profile and exactly this site -> provider chain. */
+  inForce(ask: ChainAsk): Promise<boolean>;
+}
 
-  attach(grants: SignInGrantSource, now: () => number): void {
+export class ChainAuthority {
+  #grants: ChainGrants | undefined;
+
+  /** W1-8: the one source that can prove a chain's scope. */
+  attach(grants: ChainGrants): void {
     this.#grants = grants;
-    this.#now = now;
   }
 
   async covers(ask: ChainAsk): Promise<boolean> {
-    const grants = this.#grants;
-    if (grants === undefined) return false;
-    const project = await grants.projectOf(ask.ferret).catch(() => undefined);
-    const at = { sessionId: ask.ferret, project, roles: [], now: this.#now() } as const;
-    return grants
-      .of(ask.ferret)
-      .some(
-        grant =>
-          grant.surface === 'page' &&
-          grant.state === 'in-force' &&
-          (grant.signIn === ask.site || grant.signIn === ask.provider) &&
-          grants.holds(grant, at),
-      );
+    return (await this.#grants?.inForce(ask).catch(() => false)) === true;
   }
 }

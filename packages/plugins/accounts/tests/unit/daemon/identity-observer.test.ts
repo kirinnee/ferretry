@@ -268,3 +268,43 @@ describe('what is kept (withEdges)', () => {
     should(next.proposals).eql([]);
   });
 });
+
+describe('whether a page was seen signed in (the proof a sign-back-in is logged on)', () => {
+  const build = () => {
+    const clock = { ms: START };
+    const observer = new IdentityObserver({
+      links: { record: async () => [] },
+      accounts: { list: async () => WORLD },
+      nowMs: () => clock.ms,
+    });
+    return { observer, clock };
+  };
+  const ask = { page: 'work-pg-1', identity: 'work', host: 'plain.test' };
+
+  it('should say signed in only once a saved login was delivered into the page and the page moved on there', async () => {
+    const { observer } = build();
+    should(observer.signedIn(ask)).equal(false);
+    await observer.noticed(notice('work', ['plain.test'], true));
+    should(observer.signedIn(ask)).equal(false);
+    await observer.noticed(fill());
+    should(observer.signedIn(ask)).equal(false);
+    await observer.noticed(notice('work', ['plain.test'], true));
+    should(observer.signedIn(ask)).equal(true);
+  });
+
+  it('should not say it for another page, identity or host, after the window, or after the page closed', async () => {
+    const { observer, clock } = build();
+    await observer.noticed(fill());
+    await observer.noticed(notice('work', ['plain.test'], true));
+
+    should(observer.signedIn({ ...ask, page: 'work-pg-2' })).equal(false);
+    should(observer.signedIn({ ...ask, identity: 'home' })).equal(false);
+    should(observer.signedIn({ ...ask, host: 'site.test' })).equal(false);
+    clock.ms = START + 5 * 60_000 + 1;
+    should(observer.signedIn(ask)).equal(false);
+    clock.ms = START;
+    should(observer.signedIn(ask)).equal(true);
+    await observer.noticed({ page: 'work-pg-1', lifetime: 'lifetime-1', identity: 'work', closed: true, at: AT });
+    should(observer.signedIn(ask)).equal(false);
+  });
+});

@@ -44,7 +44,7 @@ import { pairingScreenGuard } from './pairing-screen.ts';
 import { type CheckSolver, HUMAN_CHECK_NOTE, solveCheck } from '../challenges/solver.ts';
 import { identityOfPageId } from '../pages/page-id.ts';
 import type { LoginRecovery } from './recovery.ts';
-import type { RecoveryControl } from './recovery-page.ts';
+import type { Outcome, RecoveryControl } from './recovery-page.ts';
 import { settledWhen } from './settle.ts';
 import { hostOf, surfaceOf } from './surface-facts.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
@@ -741,9 +741,9 @@ export class BrowserTools {
    * Settles when the owner is done with a page handed to them: not asked, not taken over (a takeover ends the ask but the
    * person is still in the page), or the page is gone. Polled, and capped at {@link HAND_BACK_CAP_MS} so it cannot run forever.
    */
-  private async handedBack(sessionId: string, surface: ResolvedSurface): Promise<void> {
+  private async handedBack(sessionId: string, surface: ResolvedSurface): Promise<Outcome> {
     const { clock } = this.ports.kernel;
-    await settledWhen({
+    const ended = await settledWhen({
       open: async () => {
         const view = await this.ports.control.view(sessionId, surface.surface);
         return [...view.asked, ...view.takeovers].some(entry => entry.id === surface.id);
@@ -752,6 +752,7 @@ export class BrowserTools {
       pollMs: HAND_BACK_POLL_MS,
       capMs: HAND_BACK_CAP_MS,
     });
+    return ended === 'over' ? 'answered' : 'timeout';
   }
 
   /** The driving marker after a ferret's page input act; a courtesy, so a failure is swallowed. */

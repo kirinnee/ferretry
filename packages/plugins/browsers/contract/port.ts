@@ -186,6 +186,12 @@ export interface BrowserIdentityGuide {
   /** The account names a login page's buttons may show for a recovery of `from` in `identity`: asked about, never answered back. */
   names(ask: { readonly identity: string; readonly from: string }): Promise<readonly string[]>;
   /**
+   * The canonical sign-in ROOT that signs `from` back in, in `identity`: the provider's sign-in for a site that goes through
+   * one, the site's own for a password sign-in. Two sites under one provider share a root, so Browsers runs ONE recovery
+   * (and asks the owner once) for both. Nothing: the graph names none, and Browsers keys the recovery by the site instead.
+   */
+  root?(ask: { readonly identity: string; readonly from: string }): Promise<string | undefined>;
+  /**
    * The next step for a page in `identity` that began at `from` (the site the ferret opened) and now shows `facts`; only for
    * an identity and host the graph already proved. Every click it asks for is on the security log before it is answered —
    * except a `probe`, which only asks whether anything is to be done (taken without the profile's turn) and logs nothing.
@@ -207,13 +213,25 @@ export interface BrowserIdentityGuide {
    * at `host`: Accounts puts it on the security log, names only. Optional: absent, nothing is logged.
    */
   signedBack?(ask: { readonly ferret: string; readonly identity: string; readonly host: string }): Promise<void>;
+  /**
+   * Whether the identity observer saw this page SIGNED IN at `host`: a saved login was delivered into the page and the page
+   * moved on to the site. Browsers logs a sign-back-in only on a yes; a page that merely shows no login control is not proof.
+   * Optional: absent, nothing is verified and nothing is logged.
+   */
+  signedIn?(ask: { readonly page: string; readonly identity: string; readonly host: string }): Promise<boolean>;
 }
 
 /**
  * One sign-in's turn on its browser profile: Accounts runs ONE login at a time per profile. `refused` is the sentence to tell
  * the ferret (nothing was started); otherwise `release` is called once when the sign-in ends, whatever way it ends.
  */
-export type BrowserSignInLease = { readonly release: () => void } | { readonly refused: string };
+export type BrowserSignInLease =
+  | {
+      readonly release: () => void;
+      /** Whether this turn is still the profile's: false once it was released or dropped at its hold limit. Absent: always. */
+      readonly live?: () => boolean;
+    }
+  | { readonly refused: string };
 
 /** Where Accounts hands Browsers its guide. */
 export interface BrowsersIdentities {

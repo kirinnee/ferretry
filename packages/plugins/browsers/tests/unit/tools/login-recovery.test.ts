@@ -3,7 +3,12 @@ import should from 'should';
 import type { BrowserIdentityGuide, BrowserLoginFacts, BrowserRecoveryAct } from '../../../contract/port.ts';
 import { loginEvidenceSource, recogniseLogin } from '../../../daemon/challenges/recognise.ts';
 import { PageLifetime } from '../../../daemon/pages/lifetime.ts';
-import { LoginRecovery, type LoginRecoveryPorts, type RecoveryRaised } from '../../../daemon/tools/recovery.ts';
+import {
+  LoginRecovery,
+  type LoginRecoveryPorts,
+  type Outcome,
+  type RecoveryRaised,
+} from '../../../daemon/tools/recovery.ts';
 import { RecoveryPage, type RecoveryBrowser, type RecoveryControl } from '../../../daemon/tools/recovery-page.ts';
 
 /**
@@ -32,6 +37,14 @@ function world(
   script: readonly BrowserRecoveryAct[],
   readFailures = 0,
   profile: string | null = 'work',
+  options: {
+    /** What the identity observer says: signed in (default) or not. */
+    readonly signedIn?: boolean;
+    /** The sign-in root Accounts names, by site. */
+    readonly roots?: Readonly<Record<string, string>>;
+    /** Whether the profile's turn is still ours, read at each question. */
+    readonly live?: () => boolean;
+  } = {},
 ) {
   const seen: string[] = [];
   const turns: string[] = [];
@@ -46,8 +59,10 @@ function world(
     names: async () => ['gee'],
     beginSignIn: async () => {
       turns.push('begin');
-      return { release: () => void turns.push('release') };
+      return { release: () => void turns.push('release'), live: options.live ?? (() => true) };
     },
+    root: async ask => options.roots?.[ask.from],
+    signedIn: async () => options.signedIn !== false,
     signedBack: async ask => void logged.push(ask.host),
     next: async ask => {
       const act = script[Math.min(at, script.length - 1)] as BrowserRecoveryAct;
@@ -90,7 +105,7 @@ function world(
       raised.push(card);
       at += 1;
       const out = await raise(ferret, card);
-      return typeof out === 'string' ? { outcome: out, settled: Promise.resolve() } : out;
+      return typeof out === 'string' ? { outcome: out, settled: Promise.resolve('refused' as const) } : out;
     },
     sleep: async () => undefined,
     profileOf: async () => profile ?? undefined,
@@ -216,11 +231,16 @@ describe('the recovery loop of a page that opened on a login', () => {
 
 const wall = (over: Partial<BrowserLoginFacts> = {}): BrowserLoginFacts =>
   facts('site.example', { login: true, passwordForm: true, fields: [{ selector: 'p', role: 'password' }], ...over });
-const askedBy = (page: string) => ({ ...asked, page });
+const askedBy = (page: string, from = 'site.example') => ({
+  ...asked,
+  page,
+  from,
+  origin: `https://${from}`,
+});
 const later = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 5));
-const deferred = (): { promise: Promise<void>; open: () => void } => {
-  let open = (): void => undefined;
-  return { promise: new Promise<void>(resolve => (open = resolve)), open };
+const deferred = (): { promise: Promise<Outcome>; open: (outcome?: Outcome) => void } => {
+  let open: (outcome?: Outcome) => void = () => undefined;
+  return { promise: new Promise<Outcome>(resolve => (open = (outcome = 'answered') => resolve(outcome))), open };
 };
 
 describe('only the live shared profile heals', () => {
@@ -273,7 +293,7 @@ describe('one recovery, one owner request', () => {
 
     await recovery.recover(askedBy('one'), control);
     should(await recovery.recover(askedBy('two'), control)).containEql('already under way');
-    owner.open();
+    owner.open('refused');
     await later();
 
     should(raised).have.length(1);
@@ -281,25 +301,145 @@ describe('one recovery, one owner request', () => {
     should(logged).eql([]);
   });
 
-  it('should carry the same recovery through a later code challenge: one turn, one chain, the audit once', async () => {
+  it('should run ONE recovery for two sites under one provider root, and ask the owner once', async () => {
     const owner = deferred();
+    const { ports, control, raised, turns } = world([wall()], [{ do: 'raise', signIn: 'si_1' }], 0, 'work', {
+      roots: { 'site.example': 'si_idp', 'other.example': 'si_idp' },
+    });
+    const recovery = new LoginRecovery(ports(async () => ({ outcome: 'asked', settled: owner.promise })));
+
+    await recovery.recover(askedBy('one'), control);
+    const second = await recovery.recover(askedBy('two', 'other.example'), control);
+
+    should(second).containEql('already under way');
+    should(raised).have.length(1);
+    should(turns).eql(['begin']);
+    owner.open('refused');
+    await later();
+    should(turns).eql(['begin', 'release']);
+  });
+
+  it('should keep two sites with different roots apart', async () => {
+    const owner = deferred();
+    const { ports, control, raised } = world([wall()], [{ do: 'raise', signIn: 'si_1' }], 0, 'work', {
+      roots: { 'site.example': 'si_a', 'other.example': 'si_b' },
+    });
+    const recovery = new LoginRecovery(ports(async () => ({ outcome: 'asked', settled: owner.promise })));
+
+    await recovery.recover(askedBy('one'), control);
+    const second = await recovery.recover(askedBy('two', 'other.example'), control);
+
+    should(second).not.containEql('already under way');
+    should(raised.length).be.above(0);
+    owner.open('refused');
+    await later();
+  });
+
+  it('should hand a second step that needs the owner over, never raising a second unlinked request', async () => {
+    const card = deferred();
+    const handedBack = deferred();
     const code = wall({ fields: [{ selector: 'c', role: 'code' }] });
-    const { ports, control, raised, turns, logged } = world(
+    const { ports, control, raised, turns, logged, handed, advance } = world(
       [wall(), code, facts('site.example')],
       [{ do: 'raise', signIn: 'si_1' }, { do: 'raise', signIn: 'si_1' }, { do: 'none' }],
     );
-    let made = 0;
-    const recovery = new LoginRecovery(
-      ports(async () => (++made === 1 ? { outcome: 'asked', settled: owner.promise } : 'filled')),
-    );
+    // Every raise would wait for the owner: the second one must not be made.
+    const recovery = new LoginRecovery(ports(async () => ({ outcome: 'asked', settled: card.promise })));
+    const withBack = { ...control, handOver: async () => (handed.push('owner'), { handedBack: handedBack.promise }) };
 
-    should(await recovery.recover(asked, control)).containEql('owner has an input request');
-    owner.open();
+    should(await recovery.recover(asked, withBack)).containEql('owner has an input request');
+    card.open();
     await later();
 
-    should(raised).have.length(2);
+    should(raised).have.length(1);
+    should(handed).eql(['owner']);
+    should(turns).eql(['begin']);
+    advance();
+    handedBack.open();
+    await later();
     should(turns).eql(['begin', 'release']);
     should(logged).eql(['site.example']);
+  });
+
+  it('should stop, not hand over twice, when a third step needs the owner', async () => {
+    const card = deferred();
+    const handedBack = deferred();
+    const code = wall({ fields: [{ selector: 'c', role: 'code' }] });
+    const { ports, control, raised, handed, turns } = world(
+      [wall(), code, wall({ fields: [{ selector: 'd', role: 'code' }] })],
+      [{ do: 'raise', signIn: 'si_1' }],
+    );
+    const recovery = new LoginRecovery(ports(async () => ({ outcome: 'asked', settled: card.promise })));
+
+    await recovery.recover(asked, {
+      ...control,
+      handOver: async () => (handed.push('owner'), { handedBack: handedBack.promise }),
+    });
+    card.open();
+    await later();
+    handedBack.open();
+    await later();
+
+    should(raised).have.length(1);
+    should(handed).eql(['owner']);
+    should(turns).eql(['begin', 'release']);
+  });
+});
+
+describe('a resumed recovery holds a valid profile turn and treats a timeout as a timeout', () => {
+  it('should press and raise nothing once the turn ended while the owner was answering', async () => {
+    const card = deferred();
+    let ours = true;
+    const { ports, control, raised, turns, logged, seen } = world(
+      [wall(), wall()],
+      [{ do: 'raise', signIn: 'si_1' }, { do: 'none' }],
+      0,
+      'work',
+      { live: () => ours },
+    );
+    const recovery = new LoginRecovery(ports(async () => ({ outcome: 'asked', settled: card.promise })));
+
+    await recovery.recover(asked, control);
+    const before = seen.length;
+    ours = false;
+    card.open();
+    await later();
+
+    should(raised).have.length(1);
+    should(seen).have.length(before);
+    should(logged).eql([]);
+    should(turns).eql(['begin', 'release']);
+  });
+
+  it('should not start a step under a turn that was already gone', async () => {
+    const { ports, control, raised, seen } = world([wall()], [{ do: 'raise', signIn: 'si_1' }], 0, 'work', {
+      live: () => false,
+    });
+
+    const said = await new LoginRecovery(ports(async () => 'filled')).recover(asked, control);
+
+    should(said).containEql('turn on this browser profile ended');
+    should(raised).eql([]);
+    should(seen).eql([]);
+  });
+
+  it('should stop at a polling timeout: it is not the owner’s answer, so nothing advances or is logged', async () => {
+    const card = deferred();
+    const { ports, control, raised, logged, turns, reads } = world(
+      [wall(), facts('site.example')],
+      [{ do: 'raise', signIn: 'si_1' }, { do: 'none' }],
+    );
+    const recovery = new LoginRecovery(ports(async () => ({ outcome: 'asked', settled: card.promise })));
+
+    await recovery.recover(asked, control);
+    const before = reads();
+    card.open('timeout');
+    await later();
+
+    should(reads()).equal(before);
+    should(raised).have.length(1);
+    should(logged).eql([]);
+    should(turns).eql(['begin', 'release']);
   });
 });
 
@@ -559,7 +699,7 @@ describe('a sign-out healed at the login wall is never silent', () => {
     const { ports, control } = back([wall, facts('site.example')]);
     const log: string[] = [];
     let done: () => void = () => undefined;
-    const settled = new Promise<void>(resolve => (done = resolve));
+    const settled = new Promise<Outcome>(resolve => (done = () => resolve('answered')));
     const base = ports(async () => ({ outcome: 'asked', settled }));
     const guide = {
       ...base.guide(),
@@ -587,7 +727,7 @@ describe('which identity a site is opened in, as the tools ask', () => {
         status: async () => ({ pages: [] }) as never,
         actOnPage: async () => ({}) as never,
       },
-      raise: async () => ({ outcome: 'refused', settled: Promise.resolve() }),
+      raise: async () => ({ outcome: 'refused', settled: Promise.resolve('refused' as const) }),
       sleep: async () => undefined,
       profileOf: async () => undefined,
     });
@@ -752,7 +892,7 @@ describe('the profile turn is kept while the owner is the one acting', () => {
   });
   const settle = () => {
     let done: () => void = () => undefined;
-    const settled = new Promise<void>(resolve => (done = resolve));
+    const settled = new Promise<Outcome>(resolve => (done = () => resolve('answered')));
     return { settled, done };
   };
   const flush = async (): Promise<void> => await later();
@@ -828,7 +968,7 @@ describe('two ferrets on one profile, with the owner answering the first one’s
     const turns = queue();
     const card = (() => {
       let done: () => void = () => undefined;
-      return { settled: new Promise<void>(resolve => (done = resolve)), done };
+      return { settled: new Promise<Outcome>(resolve => (done = () => resolve('answered'))), done };
     })();
     // Ferret A: login wall, no standing rule, the owner's card is raised and stays open.
     const a = world([facts('site.example')], [{ do: 'raise', signIn: 'si_1' }]);
@@ -868,7 +1008,7 @@ describe('two ferrets on one profile, with the owner answering the first one’s
     const turns = queue();
     const card = (() => {
       let done: () => void = () => undefined;
-      return { settled: new Promise<void>(resolve => (done = resolve)), done };
+      return { settled: new Promise<Outcome>(resolve => (done = () => resolve('answered'))), done };
     })();
     const a = world([facts('site.example')], [{ do: 'raise', signIn: 'si_1' }]);
     const aPorts = a.ports(async () => ({ outcome: 'asked', settled: card.settled }));
@@ -889,5 +1029,89 @@ describe('two ferrets on one profile, with the owner answering the first one’s
     should(begun).eql([]);
     should(c.raised).have.length(0);
     card.done();
+  });
+});
+
+describe('the owner’s outcome is carried into the resumption', () => {
+  const handedOver = () => deferred();
+  const pages = [
+    facts('site.example', {
+      buttons: [{ selector: 'a', label: 'Sign in', host: 'idp.example' }],
+    }),
+    facts('idp.example', { url: 'https://idp.example/login', login: true, verify: true }),
+    facts('site.example'),
+  ];
+  const script: BrowserRecoveryAct[] = [
+    { do: 'click', selector: 'a', origins: ['https://idp.example'], provider: true },
+    { do: 'hand-over' },
+    { do: 'none' },
+  ];
+
+  it('should accept the return to the original site after a provider step the owner completed, and log it verified', async () => {
+    const back = handedOver();
+    const { ports, control, logged, advance } = world(pages, script);
+    const recovery = new LoginRecovery(ports(async () => 'filled'));
+
+    const said = await recovery.recover(asked, { ...control, handOver: async () => ({ handedBack: back.promise }) });
+    should(said).containEql('passkey or to verify it is you');
+    should(logged).eql([]);
+    advance();
+    back.open();
+    await later();
+
+    should(logged).eql(['site.example']);
+  });
+
+  it('should still refuse the first provider landing when it is the original site, before any owner step', async () => {
+    const { ports, control, logged } = world([pages[0] as BrowserLoginFacts, pages[2] as BrowserLoginFacts], script);
+
+    const said = await new LoginRecovery(ports(async () => 'filled')).recover(asked, control);
+
+    should(said).containEql('outside the authorized sign-in destination');
+    should(logged).eql([]);
+  });
+
+  it('should log nothing after a refusal, even when the page later shows the original host with no login', async () => {
+    const card = deferred();
+    const { ports, control, logged, advance } = world(
+      [wall(), facts('site.example')],
+      [{ do: 'raise', signIn: 'si_1' }, { do: 'none' }],
+    );
+    const recovery = new LoginRecovery(ports(async () => ({ outcome: 'asked', settled: card.promise })));
+
+    await recovery.recover(asked, control);
+    advance();
+    card.open('refused');
+    await later();
+
+    should(logged).eql([]);
+  });
+
+  it('should log nothing when the page shows no login control but the identity observer did not see it signed in', async () => {
+    const { ports, control, logged } = world(
+      [wall(), facts('site.example')],
+      [{ do: 'raise', signIn: 'si_1' }, { do: 'none' }],
+      0,
+      'work',
+      { signedIn: false },
+    );
+
+    const said = await new LoginRecovery(ports(async () => 'filled')).recover(asked, control);
+
+    should(said).containEql('could not confirm you are signed in');
+    should(logged).eql([]);
+  });
+
+  it('should log nothing when Accounts offers no way to verify a sign-in', async () => {
+    const { ports, control, logged } = world(
+      [wall(), facts('site.example')],
+      [{ do: 'raise', signIn: 'si_1' }, { do: 'none' }],
+    );
+    const base = ports(async () => 'filled');
+    const { signedIn: _drop, ...rest } = base.guide() as BrowserIdentityGuide;
+    const said = await new LoginRecovery({ ...base, guide: () => rest }).recover(asked, control);
+
+    should(said).containEql('could not confirm');
+    should(logged).eql([]);
   });
 });

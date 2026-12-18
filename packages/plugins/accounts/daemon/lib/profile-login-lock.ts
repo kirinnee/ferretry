@@ -81,6 +81,6 @@ export class ProfileLoginLock {
       if (next !== undefined) next.turn(this.#take(profile, waiting));
     };
     this.#held.set(profile, waiting);
-    return { release };
+    return { release, live: () => !released };
   }
 }

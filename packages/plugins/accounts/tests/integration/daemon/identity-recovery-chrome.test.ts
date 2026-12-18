@@ -329,6 +329,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
       providerHosts: { google: [fixture.idpHost] },
       // The owner's standing approval covers this chain: the press is theirs already.
       chainCovered: async () => true,
+      signedIn: async ask => observer.signedIn(ask),
     });
 
     // Browsers: the real launcher and a real Chrome per identity.
@@ -536,7 +537,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
           const view = await inputs.raise(ferret, raise);
           transcript.push(JSON.stringify(view));
           const outcome = view.state === 'delivered' ? 'filled' : view.state === 'pending' ? 'asked' : 'refused';
-          return { outcome, settled: Promise.resolve() };
+          return { outcome, settled: Promise.resolve('answered' as const) };
         },
       }),
     });

@@ -381,16 +381,22 @@ export function buildBrowsers(
     // The Vault's ordinary input card on the page: a standing rule types it, else it waits for the owner (never bypassed).
     raise: async (ferret, raise) => {
       const made = await vault.raiseInput(ferret as FerretId, raise);
-      if (!made.ok) return { outcome: 'refused', settled: Promise.resolve() };
+      if (!made.ok) return { outcome: 'refused', settled: Promise.resolve('refused') };
       const open = (state: string | undefined): boolean => state === 'pending' || state === 'delivering';
       const state = await vault.inputState(made.value);
-      if (!open(state)) return { outcome: state === 'delivered' ? 'filled' : 'refused', settled: Promise.resolve() };
+      if (!open(state))
+        return { outcome: state === 'delivered' ? 'filled' : 'refused', settled: Promise.resolve('refused') };
       // The sign-in turn on this profile is kept until the owner's card is delivered, refused, expired or cancelled.
+      // HOW it ended is carried on: only a delivered card is an answer. Refused, expired and cancelled stop the recovery,
+      // and so does the cap (a poll that ran out says nothing about the owner).
       const settled = settledWhen({
         open: async () => open(await vault.inputState(made.value)),
         sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
         pollMs: INPUT_SETTLE_POLL_MS,
         capMs: INPUT_SETTLE_CAP_MS,
+      }).then(async (ended): Promise<'answered' | 'refused' | 'timeout'> => {
+        if (ended === 'timeout') return 'timeout';
+        return (await vault.inputState(made.value).catch(() => undefined)) === 'delivered' ? 'answered' : 'refused';
       });
       return { outcome: 'asked', settled };
     },

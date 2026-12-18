@@ -236,22 +236,33 @@ read), if the page now shows a login wall on a site the sign-in graph holds **in
 signs it back in by the same recovery `browser_open` runs. **Only the page's live shared profile heals**: Browsers asks
 `profileOf` for the page and requires it to be that identity, so an incognito or throwaway page (same page-id prefix, separate
 storage) never heals. The same sign-in turn on the profile applies, and a login a standing rule covers is typed with **no new
-ask**. **A provider press needs authority that already exists**: the site's provider button and the provider's chooser are
-pressed only when a standing rule or plan line the owner approved, in force, covers the chain's sign-in for this ferret; a live
-provider session alone is not authority, and with none the page is handed to the owner and nothing is pressed (W1-8's grant
-joins as one more source). **One recovery, one owner request**: recoveries are coalesced by profile and sign-in root before
-anything queues, so an overlapping act is told one is under way and starts nothing. The recovery outlives the act while the
-owner answers; when their request or hand-over settles it reads the live page and carries on with the same state, so a refused
-request meets the same wall and stops (never asked again), and a later code challenge is a step of the same recovery. The
-answer to the act says so ("`<site>` had logged out; it is signed back in"), and **it is never silent but never premature**: the
+ask**. **A provider press is the owner's until W1-8's chain grant lands**: the site's provider button and the
+provider's chooser are pressed only under an approval bound to the **live profile and the exact relying-site → provider chain**
+for this ferret. A standing rule for the provider's own sign-in is **not** that (it covers typing a password where it was
+pinned, and names no profile), and neither is a live provider session. W1-8's chain grant is the one source that can prove that
+scope and it is not built, so today **every provider chain hands the page to the owner and nothing is pressed**: Ferretry would
+rather ask than guess a grant from an approval given for something else. A password sign-in the site holds itself is unchanged
+(a standing rule types it with no new ask). **One recovery, one owner request**: recoveries are coalesced by profile and the
+canonical sign-in **root** Accounts resolves (the provider's sign-in for a site that goes through one), before the turn is taken,
+so two sites under one provider share one recovery and an overlapping act is told one is under way. The recovery outlives the act
+while the owner answers and goes on **only on their answer** (a delivered request, or a page handed back): a refusal, an expiry, a
+cancel, a closed page and a polling timeout all stop it, log nothing and ask nothing again. The recovery must hold a **valid
+profile turn** for every action: Accounts' lease reports whether it is still the profile's, and if the owner's wait outlasted it
+the recovery stops rather than press or raise under a turn another recovery may hold. The Vault's chain continuation needs the
+first request's agenda id, which Browsers is not given, so a **second step that needs the owner is never a second unlinked
+request**: the page is handed to the owner (once), and a third stops. After an owner's step the page may come back to the
+original site from a provider and that return is accepted; the first landing on a provider is still checked as before. The answer
+to the act says so ("`<site>` had logged out; it is signed back in"), and **it is never silent but never premature**: the
 security log gets `accounts.sign-in-recovered` with `step: signed-back-in` (the ferret, the identity, the site; names only,
-[audit.md](audit.md)) only once the live page shows the wall gone - the site again, with no field, login, chooser or
-verification - including after the owner's own step. A same-site wall with no recognised next action is never logged as
-success. A page in another identity, a site the graph does not hold and a person's own act never heal.
+[audit.md](audit.md)) only when the live page shows the wall gone **and the identity observer saw the page signed in there**
+(a saved login was delivered into it and it moved on to the site), including after the owner's own step. A page that merely shows
+no login control, a same-site wall with no recognised next action and a recovery the owner refused are never logged as success. A
+page in another identity, a site the graph does not hold and a person's own act never heal.
 **Declared gaps:** the heal runs when the ferret next acts on the page, not the instant a script signs it out; a site that
-redirects to a login host the graph does not hold is not healed; a provider press today is covered by a standing rule or plan
-line on the chain's own sign-in only (a provider sign-in cannot carry a rule of its own), so most provider chains hand over to the
-owner until W1-8; a recovery that waits on the owner is not bounded by a timer here, only by their request or hand-over settling.
+redirects to a login host the graph does not hold is not healed; until W1-8 every provider chain hands over to the owner; a
+sign-in the owner completes with no saved login from Ferretry (a passkey, a code typed by hand) is not seen signed in, so it is not
+logged; a refused recovery can be started again by a later act once it has ended; a recovery that waits on the owner is bounded by
+their request or hand-over settling and by the turn's hold limit.
 
 ## Stealth
 

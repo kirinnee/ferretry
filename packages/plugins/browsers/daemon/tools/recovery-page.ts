@@ -25,8 +25,14 @@ export interface RecoveryControl {
   readonly handOver: () => Promise<{ readonly handedBack: Settled } | void>;
 }
 
-/** Settles when whatever the owner was asked to do is over: answered, refused, expired, cancelled, handed back or gone. */
-export type Settled = Promise<void>;
+/**
+ * How the owner's part ended: `answered` (the card was delivered, or the page handed back), `refused` (refused, expired,
+ * cancelled) or `timeout` (the wait hit its cap: nobody answered). Only `answered` lets a recovery go on.
+ */
+export type Outcome = 'answered' | 'refused' | 'timeout';
+
+/** Settles when whatever the owner was asked to do is over, saying how. It never rejects into a success. */
+export type Settled = Promise<Outcome>;
 
 /** A recovery owns the immutable page lifetime, never its reusable name. Every read and press uses the ordinary
  * queued guard and kernel act runner; an asynchronous Accounts decision cannot authorize a replacement document. */
