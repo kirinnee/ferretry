@@ -64,14 +64,4 @@ describe('usageLoosens', () => {
   it('is the loosens function the declared config carries', () => {
     expect(USAGE_CONFIG.loosens).toBe(usageLoosens);
   });
-
-  it('never holds reminder-zone facts, while keeping the budget zone and its limits separate', () => {
-    const budget = { timeZone: 'UTC', budgets: { work: { daily: { hard: 10 } } } };
-    expect(usageLoosens(budget, { ...budget, reminderTimeZone: 'America/Los_Angeles' })).toEqual([]);
-    expect(usageLoosens({ ...budget, reminderTimeZone: 'UTC' }, { ...budget, reminderTimeZone: 'Asia/Tokyo' })).toEqual(
-      [],
-    );
-    expect(usageLoosens({ ...budget, reminderTimeZone: 'UTC' }, budget)).toEqual([]);
-    expect(usageLoosens(undefined, { reminderTimeZone: 'Asia/Tokyo' })).toEqual([]);
-  });
 });

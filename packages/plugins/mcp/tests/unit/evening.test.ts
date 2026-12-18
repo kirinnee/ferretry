@@ -30,7 +30,7 @@ function world(at = '2026-12-18T05:00:00Z', zone: string | undefined = 'America/
     build: (withTools = true, asks?: EveningPorts['asks']) =>
       new EveningSignIns({
         nowMs: () => w.now,
-        timeZone: () => w.zone,
+        timeZone: async () => w.zone,
         credentials: async () => {
           w.scans += 1;
           return w.credentials;

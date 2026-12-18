@@ -3,6 +3,7 @@ import { defineState } from '@ferretry/kernel/contract';
 import { ProviderQuotaReadingSchema } from '@ferretry/plugin-logins/contract';
 import { z } from 'zod';
 import { AnalyticsPricingCatalogSchema, ConfiguredAnalyticsPricingSourcesSchema } from './analytics-pricing.ts';
+import { TimeZoneSchema } from './budget.ts';
 import { InstantSchema } from './common.ts';
 import { PausesFileSchema, PauseToldFileSchema } from './pause.ts';
 
@@ -79,4 +80,21 @@ export const INSIGHTS_STATE = defineState({
   path: 'analytics.sqlite',
   store: 'sqlite-cache',
   format: 1,
+});
+
+/** What an owner device reports about itself: only its IANA zone, never a setting. */
+export const DeviceTimeZoneSchema = z.strictObject({ timeZone: TimeZoneSchema });
+/**
+ * The zone of the owner device last in use (`state/usage/reminder-zone.json`). A reported FACT that only moves a
+ * reminder's clock, so it lives in runtime state and never in `config/usage.yaml`: a report cannot touch a budget key, a
+ * held edit or a broken owner edit. A damaged file reads as nothing reported (the host's zone) and is never written over.
+ */
+export const REMINDER_ZONE_STATE = defineState({
+  name: 'reminder-zone',
+  path: 'reminder-zone.json',
+  store: 'json',
+  format: 1,
+  maxBytes: 1024,
+  schema: DeviceTimeZoneSchema,
+  onDamaged: { narrower: 'reads as no reported zone, so reminders use the host zone until a device reports again' },
 });

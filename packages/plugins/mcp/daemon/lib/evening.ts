@@ -10,7 +10,7 @@ import {
 
 export interface EveningPorts {
   readonly nowMs: () => number;
-  readonly timeZone: () => string | undefined;
+  readonly timeZone: () => Promise<string | undefined>;
   /** MCP's OAuth connection summaries; no token reader is handed to this job. */
   readonly credentials: () => Promise<readonly OvernightCredential[]>;
   /** W4 seam: tool installs supply metadata through the same shape, never their credential. */
@@ -25,7 +25,7 @@ export class EveningSignIns {
   constructor(private readonly ports: EveningPorts) {}
 
   async tick(): Promise<void> {
-    const zone = this.ports.timeZone();
+    const zone = await this.ports.timeZone();
     if (zone === undefined) return;
     const now = Temporal.Instant.fromEpochMilliseconds(this.ports.nowMs()).toZonedDateTimeISO(zone);
     if (now.hour !== 21) return;

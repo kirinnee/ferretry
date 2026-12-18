@@ -3,23 +3,19 @@ import { z } from 'zod';
 import { BUDGET_PERIODS, BudgetSchema, TimeZoneSchema } from './budget.ts';
 
 /**
- * `config/usage.yaml` (§9.2): budgets per login, their reset zone, the reminder zone and the public-feed switch.
+ * `config/usage.yaml` (§9.2): budgets per login, plus the two machine facts the feed and the days of a budget need.
  *
  * - `budgets`: a daily and/or weekly cap in US dollars per login id. Past a trigger nothing new starts on the login;
  *   past the hard limit its ferrets are stopped too (docs/budgets.md).
  * - `timeZone`: the zone a day and a week are counted in (absent: the host's own).
- * - `reminderTimeZone`: the last owner device's zone for reminders only. Budgets never read it.
  * - `publicFeed`: whether `GET /usage` and `GET /metrics` answer a caller with no credential (off by default).
  */
 export const UsageFileSchema = z.strictObject({
   budgets: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]*$/u), BudgetSchema).optional(),
   timeZone: TimeZoneSchema.optional(),
-  reminderTimeZone: TimeZoneSchema.optional(),
   publicFeed: z.boolean().optional(),
 });
 export type UsageFile = z.infer<typeof UsageFileSchema>;
-/** The device reports a reminder fact, never permission to move a budget's reset boundary. */
-export const DeviceTimeZoneSchema = z.strictObject({ timeZone: TimeZoneSchema });
 
 const raised = (before: number, after: number, what: string): readonly string[] =>
   after > before ? [`${what} goes up from ${String(before)} to ${String(after)}`] : [];

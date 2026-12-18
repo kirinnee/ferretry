@@ -286,6 +286,7 @@ export class McpOAuthService {
     const names = url === undefined ? undefined : mcpOAuthSecretNames(component, url);
     const secrets = names === undefined || !held.has(names.access) ? [] : [names.access];
     const moved = record !== undefined && url !== record.serverUrl;
+    const renewsItself = record?.renewable === true && names !== undefined && held.has(names.refresh);
     if (record === undefined || names === undefined || moved || record.needsSignIn === true || !held.has(names.access))
       return {
         component,
@@ -293,8 +294,12 @@ export class McpOAuthService {
         ...(record === undefined ? {} : { issuer: hostOf(record.issuer) }),
         renewable: false,
         origin,
-        // A refused refresh still expires: the evening prompt needs that fact, never the old credential.
-        ...(record?.expiresAt === undefined || moved ? {} : { expiresAt: record.expiresAt }),
+        // A refused refresh still expires: the evening prompt needs that fact, never the old credential. A carried-over
+        // sign-in whose access token is absent but whose refresh token is held renews at its next launch
+        // (`refreshForLaunch`), so it expires for nobody and carries no expiry.
+        ...(record?.expiresAt === undefined || moved || (record.needsSignIn !== true && renewsItself)
+          ? {}
+          : { expiresAt: record.expiresAt }),
         ...renewError,
         secrets,
       };

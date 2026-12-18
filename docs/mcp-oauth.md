@@ -608,8 +608,9 @@ Paths are under `packages/daemon/tests/` unless they name another package.
 
 Between 21:00 and 22:00 in the owner’s current IANA zone, MCP checks once per local calendar day for sign-ins
 that expire before 09:00 the following local morning and cannot renew themselves. It reads only the OAuth
-connection summaries: names, expiry instants and whether renewal is available. Failed renewals keep their expiry
-metadata so they are included. Tokens never enter the job, the ledger or the ask.
+connection summaries: names, expiry instants and whether renewal is available. A refused renewal keeps its expiry
+metadata so it is included; a sign-in that can renew itself before it is next needed (a carried-over one whose access
+token is absent but whose refresh token is held renews at its next launch) is not listed. Tokens never enter the job, the ledger or the ask.
 
 An empty scan raises nothing. Otherwise one machine agenda ask lists every affected row with a **Sign in** link
 to Settings › Sign-ins. The job records its immutable snapshot in `state/mcp/evening.json` before raising the ask;
@@ -617,7 +618,7 @@ a retry reuses the same request and raise key. Answers, snoozes, ignored asks an
 second ask for that date. Calendar arithmetic preserves the 09:00 cutoff through DST. A timezone change moves the
 window without repeating a calendar date already checked. The ledger retains the most recent 32 checks.
 
-The reminder zone is read live from Usage’s `config/usage.yaml` `reminderTimeZone`, which follows the last connected
-owner device. The budget's `timeZone` is separate, owner-confirmed and never changed by a device report. With Usage
+The reminder zone is read live from Usage’s runtime state (`state/usage/reminder-zone.json`, never `usage.yaml`), which
+follows the owner device last in use (reported on foreground use, not on reconnect). The budget's `timeZone` is separate, owner-confirmed and never changed by a device report. With Usage
 disabled the evening job does nothing. Tool installs are not on this Registry base yet: `EveningPorts.tools` is the
 metadata-only seam for their expiry source, and contributes to the same snapshot and ask when bound.

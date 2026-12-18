@@ -22,6 +22,7 @@ import {
   LoginPaused,
   LoginResumed,
   PAUSE_TOLD_STATE,
+  REMINDER_ZONE_STATE,
   PAUSES_STATE,
   PRICING_CHANGED_AUDIT,
   PRICING_STATE,
@@ -67,12 +68,13 @@ export default definePlugin({
     routes: [
       // A reminder fact only: budget timeZone never moves. Normal fleet.use/unlock, no extra step-up.
       route('POST /v1/usage/time-zone', {
-        naturallyIdempotent: 'sets only reminderTimeZone; repeating the same device report writes nothing',
+        naturallyIdempotent:
+          'sets only the reported reminder zone in runtime state; repeating the same report writes nothing',
         minimum: 'operator',
         caller: 'person',
         capability: cap('fleet', 'use'),
         noStore: true,
-        audit: { skip: 'a device reports its own IANA time zone; grants and budget limits do not move' },
+        audit: { skip: 'a device reports its own IANA time zone; no grant, config or budget moves' },
         guard: none('an IANA time-zone name only'),
       }),
       route('GET /usage', {
@@ -228,7 +230,15 @@ export default definePlugin({
   },
 
   data: {
-    state: [PAUSES_STATE, PAUSE_TOLD_STATE, PRICING_STATE, QUOTAS_STATE, INSIGHTS_STATE, COMPACTION_HISTORY_STATE],
+    state: [
+      PAUSES_STATE,
+      PAUSE_TOLD_STATE,
+      REMINDER_ZONE_STATE,
+      PRICING_STATE,
+      QUOTAS_STATE,
+      INSIGHTS_STATE,
+      COMPACTION_HISTORY_STATE,
+    ],
     config: [USAGE_CONFIG],
     readModels: USAGE_READ_MODELS,
     publishes: [LoginPaused, LoginResumed, InsightsChanged, BudgetReached],

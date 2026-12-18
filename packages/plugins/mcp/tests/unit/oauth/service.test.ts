@@ -440,6 +440,23 @@ describe('McpOAuthService', () => {
       should(missing[0]).containEql({ state: 'needs-sign-in', issuer: '127.0.0.1:4100' });
     });
 
+    it('should carry no expiry for a carried-over sign-in whose access token is absent but whose refresh token is held', async () => {
+      // Arrange: the clean-slate runbook's shape: record and refresh token arrive, the access token does not.
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      await w.secrets.remove(NAMES.access);
+
+      // Act
+      const [carried] = await w.service.connections();
+
+      // Assert: it renews itself at the next launch, so the bedtime prompt has nothing to say about it.
+      should(carried).containEql({ state: 'needs-sign-in', renewable: false });
+      should(carried).not.have.property('expiresAt');
+      await w.internal.remove(NAMES.refresh);
+      const [stranded] = await w.service.connections();
+      should(stranded).have.property('expiresAt');
+    });
+
     it('should say a sign-in needs renewing once its server has moved to another address', async () => {
       // Arrange
       const w = world();

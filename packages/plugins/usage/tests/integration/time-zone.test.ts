@@ -3,35 +3,34 @@ import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
-import { UsagePort } from '../../contract/index.ts';
+import { REMINDER_ZONE_STATE, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 
-test('a normal owner device updates the live zone without configure; other callers and extra fields cannot', async () => {
+const BUDGETS = {
+  timeZone: 'UTC',
+  publicFeed: false,
+  budgets: { work: { daily: { hard: 12 }, weekly: { hard: 60 } } },
+};
+
+test('a normal owner device updates the reminder zone in runtime state, never usage.yaml, and budgets do not move', async () => {
   const h = await testHost({
     plugins: [usage],
     clock: fixedClock('2026-12-18T05:15:00Z'),
     fakes: { ferrets: new FakeFerrets(), conversation: fakeConversation(), logins: fakeLogins() },
-    config: {
-      'usage.yaml': {
-        timeZone: 'UTC',
-        publicFeed: false,
-        budgets: { work: { daily: { hard: 12 }, weekly: { hard: 60 } } },
-      },
-    },
+    config: { 'usage.yaml': BUDGETS },
   });
   try {
     await h.runJob('usage-budget');
     const before = (await h.provided(UsagePort).budgets()).budgets[0]!.budget;
-    expect(before.timeZone).toBe('UTC');
-    expect(before.daily).toMatchObject({ startsAt: '2026-12-18T00:00:00.000Z', resetsAt: '2026-12-19T00:00:00.000Z' });
-    expect(before.weekly).toMatchObject({ startsAt: '2026-12-14T00:00:00.000Z', resetsAt: '2026-12-21T00:00:00.000Z' });
     const body = { timeZone: 'America/Los_Angeles' };
     const device = { kind: 'device', holder: 'dev_owner', capabilities: ['fleet.use'] } as const;
-    const denied = await h.request('POST', '/v1/usage/time-zone', { body, as: { ...device, capabilities: [] } });
-    expect(denied.status).toBe(403);
-    const moved = await h.request('POST', '/v1/usage/time-zone', { body, as: device });
-    expect(moved.status).toBe(200);
-    expect(h.provided(UsagePort).reminderTimeZone()).toBe(body.timeZone);
+    expect((await h.request('POST', '/v1/usage/time-zone', { body, as: { ...device, capabilities: [] } })).status).toBe(
+      403,
+    );
+    expect(h.state('usage').raw(REMINDER_ZONE_STATE)).toBeUndefined();
+    expect((await h.request('POST', '/v1/usage/time-zone', { body, as: device })).status).toBe(200);
+    expect(await h.provided(UsagePort).reminderTimeZone()).toBe(body.timeZone);
+    expect(JSON.parse(h.state('usage').raw(REMINDER_ZONE_STATE)!)).toMatchObject(body);
     await h.runJob('usage-budget');
     expect((await h.provided(UsagePort).budgets()).budgets[0]!.budget).toEqual(before);
     expect((await h.request('POST', '/v1/usage/time-zone', { body })).status).toBe(403);
@@ -43,7 +42,36 @@ test('a normal owner device updates the live zone without configure; other calle
       as: device,
     });
     expect(unrelated.status).toBe(400);
-    expect(h.provided(UsagePort).reminderTimeZone()).toBe(body.timeZone);
+    expect(await h.provided(UsagePort).reminderTimeZone()).toBe(body.timeZone);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('a report with usage.yaml unreadable still lands, in runtime state only: no config write exists for Gate to be asked about', async () => {
+  const h = await testHost({
+    plugins: [usage],
+    clock: fixedClock('2026-12-18T05:15:00Z'),
+    fakes: { ferrets: new FakeFerrets(), conversation: fakeConversation(), logins: fakeLogins() },
+    config: { 'usage.yaml': BUDGETS },
+  });
+  try {
+    const device = { kind: 'device', holder: 'dev_owner', capabilities: ['fleet.use'] } as const;
+    const reported = await h.request('POST', '/v1/usage/time-zone', {
+      body: { timeZone: 'Asia/Tokyo' },
+      as: device,
+    });
+    expect(reported.status).toBe(200);
+    // The owner mid-edit: the stored file is replaced by something the schema refuses. A report neither reads nor patches it.
+    h.setConfig('usage.yaml', 'budgets: [unterminated');
+    const again = await h.request('POST', '/v1/usage/time-zone', {
+      body: { timeZone: 'Europe/Paris' },
+      as: device,
+    });
+    expect(again.status).toBe(200);
+    expect(await h.provided(UsagePort).reminderTimeZone()).toBe('Europe/Paris');
+    const probe = h.state('usage').raw(REMINDER_ZONE_STATE);
+    expect(JSON.parse(probe!)).toMatchObject({ timeZone: 'Europe/Paris' });
   } finally {
     await h.stop();
   }

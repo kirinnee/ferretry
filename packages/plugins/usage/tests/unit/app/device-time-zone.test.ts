@@ -1,53 +1,120 @@
 import { expect, test } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { reportDeviceTimeZone } from '../../../app/lib/device-time-zone.ts';
+import { ensureDom } from '@ferretry/app/testing';
+import { browserForeground, type ForegroundSource, reportDeviceTimeZone } from '../../../app/lib/device-time-zone.ts';
 
-test('reports the live device zone on mount and reconnect, cancels when unpaired, and tolerates a refused report', async () => {
+interface World {
+  readonly calls: unknown[];
+  readonly signals: AbortSignal[];
+  active: boolean;
+  now: number;
+  zone: string;
+  fail: boolean;
+  readonly foreground: ForegroundSource;
+  readonly client: Pick<PluginClient, 'call'>;
+  readonly use: () => void;
+  readonly stopped: () => boolean;
+}
+
+function world(): World {
   const calls: unknown[] = [];
   const signals: AbortSignal[] = [];
-  let zone = 'America/Los_Angeles';
-  let listener: (live: boolean) => void = () => {};
-  let cancelled = false;
-  const client: Pick<PluginClient, 'call' | 'feed'> = {
-    call: async (_key, init) => {
-      calls.push(init?.body);
-      signals.push(init!.signal!);
-      throw new Error('machine locked');
-    },
-    feed: {
-      isLive: () => false,
-      subscribeLive: next => {
-        listener = next;
+  let use: () => void = () => {};
+  let stopped = false;
+  const w: World = {
+    calls,
+    signals,
+    active: true,
+    now: 1_000_000,
+    zone: 'America/Los_Angeles',
+    fail: true,
+    foreground: {
+      active: () => w.active,
+      onUse: next => {
+        use = next;
         return () => {
-          cancelled = true;
+          stopped = true;
         };
       },
     },
-  };
-  const stop = reportDeviceTimeZone(client, () => zone);
-  listener(false);
-  expect(calls).toEqual([{ timeZone: zone }]);
-  zone = 'Asia/Tokyo';
-  listener(true);
-  expect(calls).toEqual([{ timeZone: 'America/Los_Angeles' }, { timeZone: zone }]);
-  await Promise.resolve();
-  stop();
-  expect(cancelled).toBe(true);
-  expect(signals.every(signal => signal.aborted)).toBe(true);
-});
-
-test('a client without a feed still reports once and can be disposed', async () => {
-  let called = 0;
-  const stop = reportDeviceTimeZone(
-    {
-      call: async () => {
-        called += 1;
+    client: {
+      call: async (_key, init) => {
+        calls.push(init?.body);
+        signals.push(init!.signal!);
+        if (w.fail) throw new Error('machine locked');
         return undefined as never;
       },
     },
-    () => 'UTC',
+    use: () => use(),
+    stopped: () => stopped,
+  };
+  return w;
+}
+
+test('a page in the foreground reports on mount, again at once for a new zone, and tolerates a refused report', async () => {
+  const w = world();
+  const stop = reportDeviceTimeZone(
+    w.client,
+    () => w.zone,
+    w.foreground,
+    () => w.now,
   );
+  expect(w.calls).toEqual([{ timeZone: 'America/Los_Angeles' }]);
+  w.use();
+  expect(w.calls).toHaveLength(1);
+  w.zone = 'Asia/Tokyo';
+  w.use();
+  expect(w.calls).toEqual([{ timeZone: 'America/Los_Angeles' }, { timeZone: 'Asia/Tokyo' }]);
   await Promise.resolve();
   stop();
-  expect(called).toBe(1);
+  expect(w.stopped()).toBe(true);
+  expect(w.signals.every(signal => signal.aborted)).toBe(true);
+});
+
+test('an idle background page reports nothing on mount, on a reconnect-like wake or on any event, until it is used', () => {
+  const w = world();
+  w.active = false;
+  reportDeviceTimeZone(
+    w.client,
+    () => w.zone,
+    w.foreground,
+    () => w.now,
+  );
+  w.use();
+  expect(w.calls).toEqual([]);
+  w.active = true;
+  w.use();
+  expect(w.calls).toEqual([{ timeZone: 'America/Los_Angeles' }]);
+});
+
+test('a device in continuous use says its zone again only after the resend period', () => {
+  const w = world();
+  w.fail = false;
+  reportDeviceTimeZone(
+    w.client,
+    () => w.zone,
+    w.foreground,
+    () => w.now,
+  );
+  w.now += 299_000;
+  w.use();
+  expect(w.calls).toHaveLength(1);
+  w.now += 2_000;
+  w.use();
+  expect(w.calls).toHaveLength(2);
+});
+
+test('the browser source is the visible, focused page, and input or focus is use', () => {
+  ensureDom();
+  const events: string[] = [];
+  const stop = browserForeground.onUse(() => events.push('use'));
+  window.dispatchEvent(new window.Event('focus'));
+  window.dispatchEvent(new window.Event('pointerdown'));
+  window.dispatchEvent(new window.Event('keydown'));
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  expect(events).toHaveLength(4);
+  expect(typeof browserForeground.active()).toBe('boolean');
+  stop();
+  window.dispatchEvent(new window.Event('focus'));
+  expect(events).toHaveLength(4);
 });

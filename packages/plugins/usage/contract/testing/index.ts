@@ -49,7 +49,7 @@ export function fakeUsage(options: { readonly paused?: readonly LoginPause[] } =
     rateApplicability: { ...ANALYTICS_PRICING_RATE_APPLICABILITY },
   });
   return {
-    reminderTimeZone: () => 'UTC',
+    reminderTimeZone: async () => 'UTC',
     headroomPercent: async () => undefined,
     feed: async (): Promise<UsageFeedView> => ({ stale: true, accounts: [] }),
     paneLimits: async () => [],

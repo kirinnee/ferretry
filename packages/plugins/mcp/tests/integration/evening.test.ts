@@ -25,7 +25,7 @@ test('the daemon job reads OAuth expiry metadata, raises the machine ask, and ke
     plugins: [mcp],
     clock: fixedClock(at),
     fakes: { ferrets: new FakeFerrets(), vault, sealed: new FakeSealedDocuments(), asks },
-    uses: { usage: { ...fakeUsage(), reminderTimeZone: () => zone } },
+    uses: { usage: { ...fakeUsage(), reminderTimeZone: async () => zone } },
   });
   try {
     h.state('mcp').plant(MCP_OAUTH_STATE, JSON.stringify(document));
