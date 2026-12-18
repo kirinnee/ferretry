@@ -784,7 +784,14 @@ export class ShellRuntime {
         : standingsKey(this.surfaces, id => rememberedStandings.get(id) ?? { state: 'blocked', reason: 'missing' });
     // THE DAEMON'S SIGNED PLUGIN LIST (`loading/`): read after every inventory answer (the first included, so no plugin
     // code starts before the bootstrap read), and again when the daemon says it changed.
+    // A daemon blocked whole (a core contract this app cannot use) is asked nothing but its inventory and version: no list.
+    // Read LIVE at the loader's read boundary too, so a refresh queued before the block was learned never asks it.
+    const blockedWhole = (): boolean => {
+      const kernel = client.standing('kernel');
+      return kernel.state === 'blocked' && kernel.reason === 'core';
+    };
     this.loading.attach(paired.daemon, {
+      mayReadList: () => !blockedWhole(),
       readList: () => client.readPluginList(),
       readHalf: url => client.readClientHalf(url),
       running: ids => client.setFetched(ids),
@@ -792,10 +799,7 @@ export class ShellRuntime {
       onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
     });
     client.onChange(() => {
-      // A daemon blocked whole (a core contract this app cannot use) is asked nothing but its inventory and version: no list.
-      const kernel = client.standing('kernel');
-      const blockedWhole = kernel.state === 'blocked' && kernel.reason === 'core';
-      if (!saidNothing(client.inventory) && !blockedWhole) void this.loading.loaderOf(paired.daemon)?.refresh();
+      if (!saidNothing(client.inventory) && !blockedWhole()) void this.loading.loaderOf(paired.daemon)?.refresh();
       const live = standingsKey(this.surfaces, id => client.standing(id));
       // A read that got no answer (a daemon restarting) says nothing about any plugin: what is held stays, and the next
       // real answer is compared with the last one.

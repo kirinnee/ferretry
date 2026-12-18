@@ -43,6 +43,7 @@ done
 echo '</testsuites>' >>"$out/junit.xml"
 if [[ $crash == true ]]; then rm -f "$out/junit.xml"; echo "boom" >"$out/console.log"; exit 1; fi
 echo "ran $*" >"$out/console.log"
+for f in "$@"; do case "$(basename "$f")" in warn*) echo "perf-warn: \${f#./}:12: p99 90.0 ms over budget 60 ms (n=200; p90 2.0 ms, 4 gaps over)" >>"$out/console.log" ;; esac; done
 exit $status
 `;
 
@@ -162,6 +163,15 @@ test('perf-junit reads bun reports: failures, skips, escapes and times', () => {
     { file: 'f.ts', name: 'boom', ms: 1500, verdict: 'FAIL' },
     { file: 'g.ts', name: 'later', ms: 0, verdict: 'skip' },
   ]);
+});
+
+test('a p99 over budget is REPORTED in the summary and never changes the verdict', () => {
+  const r = tier(['packages/x/tests/perf/ok.test.ts', 'packages/x/tests/perf/warn-a.test.ts']);
+  expect(r.status).toBe(0);
+  expect(r.summary).toContain('perf: all 2 files within budget');
+  expect(r.summary).toContain('perf-warn: 1 p99 over budget (reported, not blocking)');
+  expect(r.summary).toContain('- perf-warn: packages/x/tests/perf/warn-a.test.ts:12: p99 90.0 ms over budget 60 ms');
+  expect(tier(['packages/x/tests/perf/ok.test.ts']).summary).not.toContain('perf-warn:');
 });
 
 // The processes split by measured seconds (scripts/ci/perf-split.ts), and a split that fails never drops a file.
