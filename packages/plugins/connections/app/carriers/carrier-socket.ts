@@ -138,6 +138,8 @@ export interface LegFailure {
 
 /** What the walk reports, so the router can decide and the health model can keep score. */
 export interface WalkObserver {
+  /** A socket starts on this walk, including a replacement after an unsent session ended. */
+  started?(): void;
   /** A leg was passed over untried. */
   untried(method: ConnectionMethod, detail: string): void;
   /** A leg dialled in a race lost it (another carrier's first frame came first): slower, not failed. */
@@ -152,6 +154,11 @@ export interface WalkObserver {
     readonly reason: string;
     readonly identityReplaced?: true;
   };
+  /**
+   * The session ended, however it did: after a commit, after exhaustion, or undecided (the shell closed it mid-walk, a
+   * republish withdrew its socket, a refusal ended it). It runs once, last, so what waits on this walk's answer can go on.
+   */
+  ended?(): void;
   /** A request on an accepted session was lost because its carrier ended under this browser: it stopped carrying. */
   lost?(method: ConnectionMethod): void;
   /** An accepted session's carrier ended under this browser (not a close this side made). */
@@ -405,6 +412,7 @@ class WalkingSocket implements ScopedSocket {
       onward: () => this.#onward(),
       requestLost: () => this.#requestLost(),
     };
+    walk.observer.started?.();
     this.#untrack = walk.scope.track(this);
     void this.#walk();
   }
@@ -1025,6 +1033,7 @@ class WalkingSocket implements ScopedSocket {
     const onEnded = this.#onEnded;
     this.#onEnded = undefined;
     onEnded?.();
+    this.walk.observer.ended?.();
     this.events.onClose(code, reason, identityReplaced, localFence);
   }
 }

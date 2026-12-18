@@ -3327,8 +3327,13 @@ start (0.25–2 s) instead of its 15 s deadline.
 
 **One race per machine per page; the winner is sticky.** The first race on a page decides for that machine, and the
 winner carries every later walk for it — every panel, every new session, every reconnect — **alone**, with no new race, so
-one carrier is on screen. A walk that starts while the first race is running waits for its answer (at most 20 s; a
-race nobody answered is given up on) rather than racing for itself. The winner is forgotten, and the next walk races
+one carrier is on screen. A walk that starts while the first race is running waits for its answer rather than racing for itself. It goes on
+the moment the race is decided, and also the moment the walk running it ends undecided (the shell closed the session
+mid-race, a republish withdrew its socket, a refusal ended it), so a lost race never stalls the walks behind it. A race
+that nobody answers at all is given up on after a cap that exceeds one race attempt (the longest head start, 2 s, then the
+relay leg's own 45 s deadline, plus one more head start of slack: 49 s), so a slow but live relay is normally waited on
+without a second race. A lead walking a second relay or retrying a 4429 busy refusal can outlast the cap, so a waiter may
+rarely race again. The winner is forgotten, and the next walk races
 again, only when:
 
 - it **fails**: it cannot open, or it fails before the daemon accepts the session (the walk then dials the other
