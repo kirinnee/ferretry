@@ -25,6 +25,8 @@ import { projectPath, projectSettingsScreenPath, projectsPath } from '../../lib/
 import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
 import { readRemovalPreview, removeProject, renameProject } from '../../lib/projects-api.ts';
 import { saveDefaultRuntime, saveMergeSetting } from '../../lib/settings-api.ts';
+import { COPY_SECTION_SUMMARY, CopySettingsSection } from '../settings-copy/copy-section.tsx';
+import { ProposalCard } from '../settings-copy/proposal-card.tsx';
 import { ExtraReposSection } from '../extra-repos/extra-repos-section.tsx';
 import { RepoOrderSection } from './repo-order-section.tsx';
 import { listedRepos } from './repo-order-model.ts';
@@ -208,6 +210,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
           className="m-0 text-ui text-muted"
         />
       </div>
+      <ProposalCard client={client} projectId={project.id} onApplied={saved.reload} />
       <div className="grid min-w-0 content-start gap-panel lg:grid-cols-2" data-settings-sections="">
         <div className="grid min-w-0 content-start gap-panel">
           {panel(
@@ -321,6 +324,12 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 onSave={saveMerge}
               />
             </>,
+          )}
+          {panel(
+            'copy',
+            SECTION_TITLES.copy,
+            COPY_SECTION_SUMMARY,
+            <CopySettingsSection client={client} daemon={daemon} project={project} />,
           )}
           {panel(
             'archive',

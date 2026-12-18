@@ -162,6 +162,21 @@ describe('the New ferret where-it-works panel', () => {
     expect(trigger(view).textContent).toContain('website');
   });
 
+  it('draws the project as a chip: set when a project is picked, empty before, and tapping it opens "Switch project"', async () => {
+    const view = await draw([PROJECT, SECOND], '/work/website');
+    await settleUntil(() => q(view, '[data-where-project-trigger]') !== null, 'the project chip', interact);
+    expect(trigger(view).dataset.whereProjectChip).toBe('set');
+    expect(trigger(view).textContent).toContain('acme/website');
+    await interact(() => trigger(view).dispatchEvent(clickEvent()));
+    expect(q(view, '[data-where-surface]')?.textContent).toContain('Switch project');
+    await view.unmount();
+    open = null;
+    const empty = await draw([PROJECT, SECOND], '');
+    await settleUntil(() => q(empty, '[data-where-project-trigger]') !== null, 'the empty chip', interact);
+    expect(trigger(empty).dataset.whereProjectChip).toBe('empty');
+    expect(trigger(empty).textContent).toContain('Choose a project');
+  });
+
   it('opens on Folder with no projects, or when the folder in the field is not a project', async () => {
     const none = await draw([]);
     await settleUntil(() => q(none, '[data-new-ferret-where-folder]') !== null, 'the folder field', interact);

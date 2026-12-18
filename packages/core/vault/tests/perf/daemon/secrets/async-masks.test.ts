@@ -22,7 +22,7 @@ describe('a capture and a transcript never hold the main thread for long', () =>
   });
 
   for (const kind of ['flood', 'plain', 'key'] as const)
-    it(`a 5,000-line x 192-column capture (${kind}): p99 gap under 60 ms`, async () => {
+    it(`a 5,000-line x 192-column capture (${kind}): p90 gap under 60 ms`, async () => {
       const key = apiKey();
       const redaction = new VaultRedaction(source(key));
       const grid = gridOf(5000, 192, row =>
@@ -40,7 +40,7 @@ describe('a capture and a transcript never hold the main thread for long', () =>
     }, 120_000);
 
   for (const kind of ['flood', 'plain', 'key'] as const)
-    it(`a 1 MiB transcript text (${kind}) through textAsync: p99 gap under 60 ms`, async () => {
+    it(`a 1 MiB transcript text (${kind}) through textAsync: p90 gap under 60 ms`, async () => {
       const key = apiKey();
       const redaction = new VaultRedaction(source(key));
       const text =
@@ -58,7 +58,7 @@ describe('a capture and a transcript never hold the main thread for long', () =>
       expect(holdProblems(gaps, 60)).toEqual([]);
     }, 120_000);
 
-  it('redact() and redactData() of a 1 MiB flood (the transcript scrub) and of a 20,000-string tree: p99 gap under 60 ms', async () => {
+  it('redact() and redactData() of a 1 MiB flood (the transcript scrub) and of a 20,000-string tree: p90 gap under 60 ms', async () => {
     const redactor = new SecretRedactor(source(apiKey()));
     const text = flood(1 << 20);
     await redactor.redact(text.slice(0, 4000));

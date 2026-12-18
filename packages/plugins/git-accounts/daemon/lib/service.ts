@@ -12,6 +12,7 @@ import {
   type GitAccountKeys,
   type GitAccountRemoved,
   GitProviderSchema,
+  type GitPullEnqueue,
   type GitPullMerge,
   MergeMethodSchema,
   type GitProvider,
@@ -25,7 +26,7 @@ import {
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { forgeFor } from '../forges/index.ts';
 import { checkGhArgs, scrubCut, scrubToken } from './gh-guard.ts';
-import { mergeMutation, mergeShaped } from './merge-shape.ts';
+import { ENQUEUE_MUTATION, mergeMutation, mergeShaped } from './merge-shape.ts';
 import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
 import type { GhLaunch } from './gh-locator.ts';
@@ -183,6 +184,22 @@ export class GitAccountsService {
       bearer: token,
       json: { merge_method: merge.method, sha: merge.sha },
     });
+    return { status: response.status, body: response.body, headers: response.headers };
+  }
+
+  /** The one GraphQL write there is: joining a merge queue. The mutation text is fixed here; only the id and the head vary. */
+  async enqueuePull(id: GitAccountId, enqueue: GitPullEnqueue): Promise<GitApiAnswer> {
+    const forge = forgeFor((await this.#accountOf(id)).provider);
+    if (!/^[A-Za-z0-9_=-]{4,100}$/u.test(enqueue.pullRequestId) || !/^[0-9a-f]{7,64}$/u.test(enqueue.sha))
+      throw new ApiError(403, 'that is not a queue join Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    const token = await this.#tokenOf(id);
+    const response = await this.http.request({
+      method: 'POST',
+      url: `${forge.apiBase}/graphql`,
+      bearer: token,
+      json: { query: ENQUEUE_MUTATION, variables: { id: enqueue.pullRequestId, sha: enqueue.sha } },
+    });
+    this.#noteStatus(id, response.status);
     return { status: response.status, body: response.body, headers: response.headers };
   }
 
