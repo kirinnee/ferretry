@@ -97,6 +97,7 @@ export function ProjectCard({
   onNavigate,
   group,
   now = 0,
+  onCopySettings,
 }: {
   readonly project: ProjectInfo;
   /** Ferrets working in this project that are not stopped. */
@@ -109,6 +110,8 @@ export function ProjectCard({
   readonly group?: ProjectGroup | undefined;
   /** The clock a greyed chip's age is read against. */
   readonly now?: number;
+  /** Opens "Copy settings to…" for this row. Given only where this machine and another both hold the project. */
+  readonly onCopySettings?: (() => void) | undefined;
 }) {
   const archived = isArchived(project);
   const Icon = project.git === undefined && (project.repos ?? []).length === 0 ? Folder : GitBranch;
@@ -144,12 +147,19 @@ export function ProjectCard({
           <MachineChips group={group} now={now} onNavigate={onNavigate} />
         ) : null}
       </div>
-      {href === undefined && (daemon === undefined || onNavigate === undefined) ? null : (
+      {href === undefined &&
+      (daemon === undefined || onNavigate === undefined) &&
+      onCopySettings === undefined ? null : (
         <div className="fy-pc__actions">
           {href === undefined ? null : (
             <RouteLink to={href} {...navigate} className="kt-btn">
               Open
             </RouteLink>
+          )}
+          {onCopySettings === undefined || archived ? null : (
+            <button className="kt-btn" type="button" onClick={onCopySettings} data-copy-settings-row="">
+              Copy settings to…
+            </button>
           )}
           {archived || daemon === undefined || onNavigate === undefined ? null : (
             <button

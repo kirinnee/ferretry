@@ -9,6 +9,14 @@ set -euo pipefail
 #
 #   FY_SCOPE_EVENT / FY_SCOPE_BASE_REF / FY_SCOPE_BASE_SHA / FY_SCOPE_HEAD_SHA   as `scope.ts decide` reads them
 
+# Only GitHub Actions starts from a one-commit checkout, so only it needs the merge-base. Everywhere else the
+# fetch is skipped, and says so: a `--depth` fetch rewrites the `shallow` file of the repository it runs in, which on
+# a developer's box is the shared checkout.
+if [[ ${GITHUB_ACTIONS:-} != true ]]; then
+  echo "scope: not GitHub Actions; no fetch (a depth fetch would make the local repository shallow)"
+  exit 0
+fi
+
 scoped_base="rebuild/5.0-after"
 if [[ ${FY_SCOPE_EVENT:-} != "pull_request" || ${FY_SCOPE_BASE_REF:-} != "${scoped_base}" ]]; then
   echo "scope: not a pull request into ${scoped_base}; no history to fetch"

@@ -34,7 +34,10 @@ export interface PluginRow {
   readonly core: boolean;
   /** What the machine runs now; `undefined` when it did not report this plugin (an older machine). */
   readonly on: boolean | undefined;
-  /** The titles of the plugins that need this one, in order. */
+  /**
+   * The titles of the plugins that need this one and run now, directly or through another (what turning it off stops),
+   * in order: the same set the machine names when it asks to confirm. A plugin the machine did not report counts.
+   */
   readonly neededBy: readonly string[];
 }
 
@@ -51,9 +54,10 @@ export function buildRows(
   const graph = buildPluginGraph(compiled.map(plugin => plugin.manifest));
   const titleOf = new Map(compiled.map(plugin => [plugin.id, plugin.title]));
   const neededBy = (id: string): readonly string[] =>
-    compiled
-      .filter(plugin => graph.edges(plugin.id).needs.includes(id))
-      .map(plugin => plugin.title)
+    graph
+      .dependentsOf(id)
+      .filter(dependent => running?.get(dependent) !== false)
+      .map(dependent => titleOf.get(dependent) ?? dependent)
       .sort((a, b) => a.localeCompare(b));
   const known: PluginRow[] = compiled.map(plugin => ({
     id: plugin.id,

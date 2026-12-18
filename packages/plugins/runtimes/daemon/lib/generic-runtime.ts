@@ -370,6 +370,7 @@ export class GenericRuntimes {
       harness: registered.key,
       login: file.login,
       profile: file.profile,
+      ...(file.channel === undefined ? {} : { channel: file.channel }),
       launch,
     };
     const view: RuntimeView = {
@@ -437,13 +438,17 @@ export class GenericRuntimes {
       const generic = await this.views();
       return [
         ...(await base.list()).filter(row => !this.nativeFile(row.id)),
-        ...generic.map(row => ({
-          id: row.name as RuntimeId,
-          harness: row.harness,
-          login: row.credential.id,
-          profile: row.profile,
-          launch: row.launch,
-        })),
+        ...generic.map(row => {
+          const channel = this.file(row.name)?.channel;
+          return {
+            id: row.name as RuntimeId,
+            harness: row.harness,
+            login: row.credential.id,
+            profile: row.profile,
+            ...(channel === undefined ? {} : { channel }),
+            launch: row.launch,
+          };
+        }),
       ];
     };
     return {
