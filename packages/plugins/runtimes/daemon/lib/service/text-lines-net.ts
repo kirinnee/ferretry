@@ -15,8 +15,8 @@ export const HIDDEN_TEXT = '‹hidden›';
 export const WITHHELD_LINE = `${HIDDEN_TEXT}: this line is not shown because it looks like it holds a secret; it stays as written in the file`;
 
 /**
- * The line net of a component's text: after {@link redactText}, each line (cut at `\n`, the unit the write rule reads)
- * that the write rule's text test (`rawTextHoldsSecret`) still refuses is replaced by {@link WITHHELD_LINE}, so no
+ * The line net of a component's text: after `redactText` (in catalog.ts), each line (cut at `\n`, the unit the write
+ * rule reads) that the write rule's text test (`rawTextHoldsSecret`) still refuses is replaced by {@link WITHHELD_LINE}, so no
  * line shown is one the write rule would refuse and every other line stays as the cut left it. A line is judged alone,
  * as the write rule judges it, and also by its parts when a lone `\r` splits it. Linear: each line is read once.
  */
@@ -25,10 +25,14 @@ export function netTextLines(text: string, mode: TextMode): { readonly text: str
   // A hooks file is a JSON document the write rule judges by its parsed values: the lines its refused paths stand on.
   const document = mode === 'hooks' ? hooksDocumentRefusedLines(text) : undefined;
   // An instructions text is also a VALUE (held in the component YAML): the write rule's flag test reads a string with
-  // blanks as words, and a flag may end one line while its value starts the next.
-  const flagged = answeredOnce(
-    (line: string): boolean => mode === 'instructions' && findFlagSecrets({ text: line }).length > 0,
-  );
+  // blanks as words, and a flag may end one line while its value starts the next. The test finds nothing in a text with
+  // no `=`, no `:` and no word that starts with a dash, so a text without one is not asked.
+  const flagged = (text: string): boolean =>
+    mode === 'instructions' && FLAG_SHAPED.test(text) && findFlagSecrets({ text }).length > 0;
+  // The line and the pair are asked in that order, and the pair only adds what the word before it brings: a word with no
+  // `=`, `:` or leading dash names no key, flag or URL, so the pair holds nothing the line alone does not.
+  const pairFlagged = (last: string, line: string): boolean =>
+    last !== '' && FLAG_SHAPED.test(last) && flagged(`${last}\n${line}`);
   // A line is judged by what it says, and a text repeats its lines: each distinct line (and pair) is read once.
   const refusedText = answeredOnce(rawTextHoldsSecret);
   // The last word of the last line that held one: a flag, then blank lines, then its value is still a flag and its value.
@@ -44,7 +48,7 @@ export function netTextLines(text: string, mode: TextMode): { readonly text: str
     }
     // A lone `\r` is a line break to a reader, not to the write rule: the unit is refused whole, or by a part, and
     // each part it holds a secret in (all of them, when the whole is refused) is replaced, so the breaks stay.
-    const whole = refusedText(line) || flagged(line) || (last !== '' && flagged(`${last}\n${line}`));
+    const whole = refusedText(line) || flagged(line) || pairFlagged(last, line);
     const parts = line.split('\r');
     if (!whole && (parts.length === 1 || !parts.some(part => refusedText(part)))) return unit;
     withheld = true;
@@ -52,6 +56,9 @@ export function netTextLines(text: string, mode: TextMode): { readonly text: str
   });
   return { text: lines.join('\n'), withheld };
 }
+
+/** What the flag test needs to find anything: a `=` or `:` (a pair, a header, a URL) or a word that starts with a dash (a flag). */
+const FLAG_SHAPED = /[=:]|(?:^|\s)-/u;
 
 /** What a text is read as: prose of an instructions file, a hooks JSON document, or any other text. */
 export type TextMode = 'instructions' | 'hooks' | 'plain';
