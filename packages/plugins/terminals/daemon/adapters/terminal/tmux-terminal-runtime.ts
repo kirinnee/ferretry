@@ -146,6 +146,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       '#{pane_id}',
       '#{pane_pid}',
       '#{pane_current_command}',
+      '#{pane_dead}',
     ].join(SEPARATOR);
     const result = await this.tmux.execute(['list-sessions', '-F', format]);
     if (result.code !== 0) {
@@ -171,6 +172,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         paneId = '',
         panePid = '',
         command = '',
+        dead = '',
       ] = line.split(SEPARATOR);
       const parsedCreatedAtMs = Date.parse(created);
       // An unreadable or unwritten opener contributes no key at all, so the view
@@ -205,6 +207,8 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         ...(/^%(?:0|[1-9][0-9]*)$/u.test(paneId) ? { paneId } : {}),
         ...(command === '' ? {} : { foreground: command }),
       };
+      // A shell that exited while tmux kept its pane (`remain-on-exit`) is an ended terminal, not a running one.
+      if (dead === '1') continue;
       if (!tmuxSession.startsWith('fy-webterm-') || !isRecordId(id) || !ownerId || !root.startsWith('/')) continue;
       const pid = Number(panePid);
       this.knownSessions.set(tmuxSession, [
@@ -358,9 +362,12 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       '-p',
       '-t',
       target,
-      '#{cursor_x}|#{cursor_y}|#{pane_width}|#{pane_height}|#{history_size}',
+      '#{cursor_x}|#{cursor_y}|#{pane_width}|#{pane_height}|#{history_size}|#{pane_dead}',
     ]);
     if (result.code !== 0) throw new TerminalRuntimeError('terminal no longer exists');
+    // The pane outlived its shell (tmux `remain-on-exit`): the capture still works, but the terminal is over.
+    const geometry = result.stdout.replace(/\n$/u, '').split('\n').at(-1) ?? '';
+    if (geometry.trim().split('|')[5] === '1') throw new TerminalRuntimeError('terminal no longer exists');
     return parseTerminalCapture(result.stdout);
   }
 

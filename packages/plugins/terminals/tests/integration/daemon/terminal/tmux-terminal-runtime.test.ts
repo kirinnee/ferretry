@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
 import { TmuxTerminalRuntime } from '../../../../daemon/adapters/terminal/tmux-terminal-runtime.ts';
+import { ManagedTerminalService } from '../../../../daemon/adapters/terminal/service.ts';
+import {
+  TerminalStreamBridge,
+  type TerminalStreamScheduler,
+} from '../../../../daemon/adapters/terminal/stream-bridge.ts';
 import type { LoginShellPort } from '../../../../daemon/lib/terminal/login-shell.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../../../daemon/lib/tmux/contracts.ts';
 import { waitForValue } from '../support/wait-for.ts';
@@ -332,7 +337,7 @@ describe('TmuxTerminalRuntime', () => {
       '-p',
       '-t',
       `${created.tmuxSession}:0.0`,
-      '#{cursor_x}|#{cursor_y}|#{pane_width}|#{pane_height}|#{history_size}',
+      '#{cursor_x}|#{cursor_y}|#{pane_width}|#{pane_height}|#{history_size}|#{pane_dead}',
     ]);
   });
 
@@ -629,5 +634,61 @@ describe('TmuxTerminalRuntime start directory', () => {
     should(argv).containEql('/r/#(touch pwned)');
     should(argv).containEql('#(title)');
     should(argv).containEql('#(name)');
+  });
+});
+
+describe('TmuxTerminalRuntime when tmux keeps the pane of a shell that exited', () => {
+  it('should report the terminal ended: gone from the listing, refused by a capture, and a stream closed with 4001', async () => {
+    // THE DEFECT: with `remain-on-exit` the pane stays (`pane_dead=1`) and still captures, so the terminal read as running.
+    // Arrange — a private socket (never the default tmux server) whose panes are kept after their shell exits.
+    const executable = Bun.which('tmux');
+    if (executable === null) throw new Error('tmux is required for terminal integration coverage');
+    const home = await mkdtemp(join(tmpdir(), 'fy-term-dead-'));
+    const tmux = new BunTmuxProcess(executable, join(home, 'tmux.sock'));
+    const runtime = new TmuxTerminalRuntime(tmux, () => Date.now(), plainShell);
+    const ended: string[] = [];
+    const service = new ManagedTerminalService(
+      runtime,
+      { resolve: async () => ({ id: terminal.ownerId, cwd: home }) },
+      { now: () => Date.now() },
+      { next: () => terminal.id },
+      { onEnded: (owner, id) => ended.push(`${owner}:${id}`) },
+    );
+    const closed: Array<[number, string]> = [];
+    const scheduler: TerminalStreamScheduler = {
+      schedule: () => ({ cancel: () => undefined }),
+    };
+    try {
+      const created = await service.create(terminal.ownerId, { cols: 60, rows: 8 });
+      await tmux.execute(['set-option', '-g', 'remain-on-exit', 'on']);
+      const bridge = new TerminalStreamBridge(
+        service,
+        terminal.ownerId,
+        created.id,
+        { send: () => undefined, close: (code, reason) => closed.push([code, reason]) },
+        scheduler,
+      );
+      await bridge.open();
+      should(closed).deepEqual([]);
+      const live = (await runtime.list())[0];
+      if (live === undefined) throw new Error('the terminal should be listed while its shell runs');
+
+      // Act — the shell exits; tmux keeps the pane.
+      await service.write(terminal.ownerId, created.id, new TextEncoder().encode('exit\r'));
+      await waitForValue(async () => {
+        const raw = await tmux.execute(['list-sessions', '-F', '#{pane_dead}']);
+        return raw.stdout.trim() === '1' ? true : undefined;
+      }, 'tmux to keep a dead pane');
+      await bridge.open();
+
+      // Assert
+      should(await runtime.list()).have.length(0);
+      await should(runtime.capture(live, 10)).be.rejectedWith(/terminal no longer exists/u);
+      should(closed).deepEqual([[4001, 'terminal ended']]);
+      should(ended).deepEqual([`${terminal.ownerId}:${created.id}`]);
+    } finally {
+      await tmux.execute(['kill-server']).catch(() => undefined);
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });

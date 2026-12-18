@@ -94,6 +94,14 @@ export class ManagedTerminalService {
   private readonly onEnded: TerminalServiceOptions['onEnded'];
   /** How many viewer streams are attached to each terminal, by owner and id. */
   private readonly viewers = new Map<string, number>();
+  /** Counts every open and close this service decides, so a listing can tell what changed while it ran. */
+  private lifecycle = 0;
+  /** Listings in flight, the number handed to the latest, and the latest one applied (see `refresh`). */
+  private listings = 0;
+  private issued = 0;
+  private applied = 0;
+  /** While a listing is in flight: the lifecycle count at which each terminal was last opened or closed here. */
+  private readonly touched = new Map<string, number>();
 
   constructor(
     private readonly runtime: TerminalRuntimePort,
@@ -120,14 +128,55 @@ export class ManagedTerminalService {
     return session;
   }
 
+  /** Notes that a terminal's presence in the map was just decided by this service (opened or closed), not by a listing. */
+  private touch(recordKey: string): void {
+    this.lifecycle += 1;
+    if (this.listings > 0) this.touched.set(recordKey, this.lifecycle);
+  }
+
+  private open(record: TerminalRecord): void {
+    const recordKey = key(record.ownerId, record.id);
+    this.records.set(recordKey, record);
+    this.touch(recordKey);
+  }
+
+  /** Removes a terminal this service closed; answers whether it was still there to remove. */
+  private drop(recordKey: string): boolean {
+    const had = this.records.delete(recordKey);
+    this.touch(recordKey);
+    return had;
+  }
+
+  /**
+   * Brings the map up to a tmux listing — without letting the listing overrule a decision made while it was running.
+   *
+   * The listing is an await, so by the time it answers the map may have moved on: a terminal opened since is not in it
+   * (it would read as "the shell exited": `closed` published for a live terminal, its viewers forgotten), and one
+   * closed since still is (it would come back). So a terminal opened or closed after the listing began keeps what the
+   * service decided, and a listing older than one already applied is dropped, so two overlapping refreshes can never
+   * apply out of order.
+   */
   private async refresh(): Promise<void> {
-    const records = await this.runtime.list();
-    const before = new Set(this.records.keys());
-    this.records.clear();
-    for (const record of records) this.records.set(key(record.ownerId, record.id), record);
-    // A terminal the last listing had and this one lacks ended behind the service's back: its shell exited. One this
-    // service closed itself left the map first, so it is announced where it was closed and never here as well.
-    for (const gone of before) if (!this.records.has(gone)) this.announceEnded(gone);
+    const began = this.lifecycle;
+    this.issued += 1;
+    const ticket = this.issued;
+    this.listings += 1;
+    try {
+      const records = await this.runtime.list();
+      if (ticket < this.applied) return;
+      this.applied = ticket;
+      const decidedSince = (recordKey: string) => (this.touched.get(recordKey) ?? 0) > began;
+      const listed = new Map(records.map(record => [key(record.ownerId, record.id), record] as const));
+      // A terminal the map had and this listing lacks ended behind the service's back: its shell exited. One this
+      // service closed itself left the map first, so it is announced where it was closed and never here as well.
+      const gone = [...this.records.keys()].filter(recordKey => !listed.has(recordKey) && !decidedSince(recordKey));
+      for (const recordKey of gone) this.records.delete(recordKey);
+      for (const [recordKey, record] of listed) if (!decidedSince(recordKey)) this.records.set(recordKey, record);
+      for (const recordKey of gone) this.announceEnded(recordKey);
+    } finally {
+      this.listings -= 1;
+      if (this.listings === 0) this.touched.clear();
+    }
   }
 
   private announceEnded(recordKey: string): void {
@@ -313,7 +362,7 @@ export class ManagedTerminalService {
             },
             create,
           );
-    this.records.set(key(record.ownerId, record.id), record);
+    this.open(record);
     return this.view(record);
   }
 
@@ -410,7 +459,7 @@ export class ManagedTerminalService {
         if (standing === undefined || !isReclaimable(standing.standing)) continue;
         try {
           await this.runtime.kill(record);
-          if (this.records.delete(key(record.ownerId, record.id))) this.announceEnded(key(record.ownerId, record.id));
+          if (this.drop(key(record.ownerId, record.id))) this.announceEnded(key(record.ownerId, record.id));
           closedBy.set(record.ownerId, (closedBy.get(record.ownerId) ?? 0) + 1);
         } catch {
           failed += 1;
@@ -428,6 +477,6 @@ export class ManagedTerminalService {
   async close(sessionReference: string, terminalId: string): Promise<void> {
     const record = await this.record(sessionReference, terminalId);
     await this.runtime.kill(record);
-    if (this.records.delete(key(record.ownerId, record.id))) this.announceEnded(key(record.ownerId, record.id));
+    if (this.drop(key(record.ownerId, record.id))) this.announceEnded(key(record.ownerId, record.id));
   }
 }
