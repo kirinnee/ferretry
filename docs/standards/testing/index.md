@@ -661,6 +661,13 @@ a passing run of the same files at the same commit, so this proves nothing a gre
 **Leaving the quarantine.** Fix the test, delete its entry, and close the issue in the same PR. An
 entry older than 14 days still works, and its warning says it has outstayed the budget.
 
+**Integration shard-b flakes (2026-12-18).** Across 300 shard-b runs (2026-12-14 → 12-17), 63 had a failing
+test and 39 of those (62%) were one file, `layout-shift.visual.test.ts` (route `projects`, 39 / 300 = 13%). No
+shard hit the timeout and `oom_kill` was 0 in all 300, so memory is not the cause. Rows 1, 3 and 4 (layout-shift
+`projects`, `relaunch-origin-real-disk`, `receipts-caps`) are listed while their fix PRs (#3582, #3591, #3592)
+are open, and each is deleted when its fix merges; rows 5–10 (1–2 sightings each, not investigated) stay until
+their issue is fixed. Real base reds (worker-grants-hardening, carrier-listener, state-upgrade) are never listed.
+
 ---
 
 ### A group that runs several processes (last resort)
