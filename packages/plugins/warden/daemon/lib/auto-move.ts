@@ -455,14 +455,16 @@ export interface AutoMoveSessionMemory {
    * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
    * because `held` is overwritten by any later hold and dropped when the trigger changes. Only the ferret leaving that
    * login, or its limit episode ending, clears it; until then the Warden never moves it by itself, marks or no marks. A
-   * verdict's question is tied to no limit, so it would stand forever: it lapses after {@link VERDICT_NO_LASTS_MS}
-   * ({@link noStands}).
+   * verdict's question is tied to no limit, so it would stand forever: UNANSWERED, it lapses after
+   * {@link VERDICT_NO_LASTS_MS} ({@link lapseDue}); a No the owner SAID keeps the rules above.
    */
   readonly proposed?: {
     readonly at: string;
     /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
     readonly trigger: WardenAutoMoveTrigger | 'verdict';
     readonly from: string;
+    /** The owner's No was read off the approval itself: their veto is never timed out, whatever the trigger ({@link lapseDue}). */
+    readonly rejected?: true;
   };
   /** The limit reset (an ISO instant) this ferret was already resumed at: one automatic resume per reset. */
   readonly resumed?: string;
@@ -543,18 +545,20 @@ export function recordMove(memory: AutoMoveMemory, sessionId: string, nowMs: num
   }));
 }
 
-/** How long the owner's No to an investigation's MOVE keeps the Warden from moving that ferret off that login by itself (a day). */
+/** How long an UNANSWERED question about an investigation's MOVE keeps the Warden from moving that ferret off that login by itself (a day). */
 const VERDICT_NO_LASTS_MS = 24 * HOUR_MS;
 
 /**
- * Whether a recorded question still holds the ferret on its login. A limit's or a budget's question stands until its episode
- * ends (the sweep clears it then); a verdict's has no episode, so it lapses after {@link VERDICT_NO_LASTS_MS}. A time that
- * cannot be read is a question that stands: the owner's No is never dropped on a guess.
+ * Whether a recorded question is due to be looked at again: an UNANSWERED verdict's, a day after it was raised. A limit's or
+ * a budget's question stands until its episode ends (the sweep clears it then); a verdict's has no episode. A question the
+ * owner already answered No (`rejected`) is never due, and a time that cannot be read is never due: the owner's No is not
+ * dropped on a guess. Due is only a reason to LOOK (`WardenAutoMoveService` reads the approval itself): the question is
+ * dropped only once the approval is seen unanswered and closed.
  */
-export function noStands(proposed: NonNullable<AutoMoveSessionMemory['proposed']>, nowMs: number): boolean {
-  if (proposed.trigger !== 'verdict') return true;
+export function lapseDue(proposed: NonNullable<AutoMoveSessionMemory['proposed']>, nowMs: number): boolean {
+  if (proposed.trigger !== 'verdict' || proposed.rejected === true) return false;
   const at = instantMs(proposed.at);
-  return at === undefined || nowMs - at < VERDICT_NO_LASTS_MS;
+  return at !== undefined && nowMs - at >= VERDICT_NO_LASTS_MS;
 }
 
 /** Forget ferrets that are gone and moves past the hour; an entry with nothing left in it goes too. */
@@ -613,6 +617,7 @@ const AutoMoveMemorySchema = z.object({
           at: Instant,
           trigger: z.union([WardenAutoMoveTriggerSchema, z.literal('verdict')]),
           from: z.string().min(1),
+          rejected: z.literal(true).optional(),
         })
         .optional(),
       resumed: z.string().min(1).optional(),

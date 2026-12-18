@@ -152,3 +152,101 @@ describe('a move approval is withdrawn once the ferret moved by itself', () => {
     should(keys).have.length(2);
   });
 });
+
+describe('what Asks holds of the move approvals on a ferret', () => {
+  const proposal = (episode: string, from = 'claude-a-wrapper') =>
+    ({ sessionId: 'f1', from, to: 'claude-b-wrapper', trigger: 'verdict', episode }) as const;
+  const words = { title: 'Move it?', why: 'w', recommendation: 'r', howToResolve: 'h' };
+  const answer = async (
+    w: ReturnType<typeof wardenAsks>,
+    agenda: AsksWardenAgenda,
+    effect: 'approve' | 'reject' | 'dismiss',
+    by = 'host',
+  ) => {
+    const [row] = await findAll(w.asks, { in: 'ferret:f1', state: ['open'] });
+    if (row === undefined) throw new Error('nothing is open to answer');
+    await w.store.view('asks').answer(row.id as never, { effect }, { requestId: `r-${effect}-${by}`, by });
+    return agenda;
+  };
+
+  it('should count an open approval, and see no No while nobody answered it', async () => {
+    // Arrange
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
+
+    // Act
+    const seen = await agenda.moveApprovals('f1', 'claude-a-wrapper');
+
+    // Assert
+    should(seen).deepEqual({ open: 1, rejected: false });
+  });
+
+  it('should read the owner’s Reject — a day later and from any raise time when no start is given', async () => {
+    // Arrange
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
+    await answer(w, agenda, 'reject');
+
+    // Act
+    const seen = await agenda.moveApprovals('f1', 'claude-a-wrapper');
+    const later = await agenda.moveApprovals('f1', 'claude-a-wrapper', 0);
+
+    // Assert
+    should(seen).deepEqual({ open: 0, rejected: true });
+    should(later.rejected).be.true();
+  });
+
+  it('should ignore a No raised before the start it is asked from, another login’s, and an Approve', async () => {
+    // Arrange: a Reject about login a (old), an Approve about login c, a Reject about login c.
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
+    await answer(w, agenda, 'reject');
+    await agenda.proposeMove(proposal('h2', 'claude-c-wrapper'), words);
+    await answer(w, agenda, 'approve');
+
+    // Act
+    const old = await agenda.moveApprovals('f1', 'claude-a-wrapper', Date.now() + 60_000);
+    const approved = await agenda.moveApprovals('f1', 'claude-c-wrapper');
+    const other = await agenda.moveApprovals('f2', 'claude-a-wrapper');
+
+    // Assert
+    should(old).deepEqual({ open: 0, rejected: false });
+    should(approved).deepEqual({ open: 0, rejected: false });
+    should(other).deepEqual({ open: 0, rejected: false });
+  });
+
+  it('should read the owner clearing an approval as a No, and the Warden’s own withdrawal as none', async () => {
+    // Arrange: one cleared by the owner (a Dismiss answer), one the Warden withdrew.
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
+    await agenda.withdrawMoveProposals('f1');
+    const withdrawn = await agenda.moveApprovals('f1', 'claude-a-wrapper');
+    await agenda.proposeMove(proposal('h2'), words);
+    await answer(w, agenda, 'dismiss');
+
+    // Act
+    const dismissed = await agenda.moveApprovals('f1', 'claude-a-wrapper');
+
+    // Assert
+    should(withdrawn).deepEqual({ open: 0, rejected: false });
+    should(dismissed.rejected).be.true();
+  });
+
+  it('should not take another caller’s answer for the owner’s No', async () => {
+    // Arrange
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
+    await answer(w, agenda, 'reject', 'some-lead').catch(() => undefined);
+
+    // Act
+    const seen = await agenda.moveApprovals('f1', 'claude-a-wrapper');
+
+    // Assert: a lead's Reject is refused by Asks or is not the owner's; either way no No is read.
+    should(seen.rejected).be.false();
+  });
+});

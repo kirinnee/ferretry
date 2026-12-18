@@ -9,6 +9,7 @@ import {
   headroomRefusal,
   noFreshReading,
   movesInLastHour,
+  lapseDue,
   moveTriggers,
   providerOf,
   pruneAutoMoveMemory,
@@ -879,5 +880,43 @@ describe('a login with no fresh reading', () => {
     // Assert
     should(noFreshReading(runtime('claude-b'), { ...base, staleAfterMs: 60_000 })).equal(undefined);
     should(noFreshReading(runtime('claude-c'), { ...base, staleAfterMs: 1_000 })).match(/^no fresh reading/);
+  });
+});
+
+describe('lapseDue', () => {
+  const DAY = 24 * 3_600_000;
+  const asked = (trigger: 'verdict' | 'rate_limited', rejected = false) => ({
+    at: iso(NOW),
+    trigger,
+    from: 'claude-a-wrapper',
+    ...(rejected ? { rejected: true as const } : {}),
+  });
+
+  it('should make an unanswered verdict due to be looked at a day on, and not before', () => {
+    // Assert
+    should(lapseDue(asked('verdict'), NOW + DAY - 1)).be.false();
+    should(lapseDue(asked('verdict'), NOW + DAY)).be.true();
+  });
+
+  it('should never make a verdict the owner rejected due, however long after it was raised', () => {
+    // Assert
+    should(lapseDue(asked('verdict', true), NOW + 30 * DAY)).be.false();
+  });
+
+  it('should never make a limit’s or a budget’s question due by time, nor one whose time cannot be read', () => {
+    // Assert
+    should(lapseDue(asked('rate_limited'), NOW + 30 * DAY)).be.false();
+    should(lapseDue({ ...asked('verdict'), at: 'not a time' }, NOW + 30 * DAY)).be.false();
+  });
+
+  it('should read a rejected question back from the ledger, and refuse a rejected flag that is not true', () => {
+    // Arrange
+    const ledger = (rejected: unknown) => ({
+      sessions: { s1: { moves: [], proposed: { ...asked('verdict'), rejected } } },
+    });
+
+    // Assert
+    should(parseAutoMoveMemory(ledger(true))?.sessions.s1?.proposed?.rejected).be.true();
+    should(parseAutoMoveMemory(ledger(false))).be.undefined();
   });
 });

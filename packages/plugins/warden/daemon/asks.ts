@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import {
+  type AskFull,
   type AskRow,
   type AsksApiV2,
   ASK_STATES,
   type AskId,
   type RaiseInput,
   NOTICE_BUZZ_URGENCY,
+  isOwner,
   type RaiseKey,
   RaiseKeySchema,
 } from '@ferretry/core-asks/contract/v2';
@@ -60,6 +62,14 @@ export class NoticeEntries {
     return PER_FERRET.exec(entry)?.[2] ?? this.originals.get(entry) ?? entry;
   }
 }
+
+/** The owner's No: an answer of Reject (or Dismiss) from them, or the owner clearing the ask unanswered. */
+const turnedDown = (ask: AskFull): boolean => {
+  if (ask.state === 'dismissed') return ask.closeReason === 'dismissed';
+  if (ask.state !== 'answered' || (ask.answeredBy !== undefined && !isOwner(ask.answeredBy))) return false;
+  const effect = (ask.answer as { readonly effect?: unknown } | undefined)?.effect;
+  return effect === 'reject' || effect === 'dismiss';
+};
 
 const sourceOf = (ask: AskRow): AgendaSource => {
   if (ask.type === 'task') return 'task';
@@ -255,6 +265,34 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       const key = (await this.asks.show(ask.id))?.raiseKey;
       if (proposalOfKey(key)?.sessionId === sessionId) await this.close([ask]);
     }
+  }
+
+  /**
+   * What Asks holds of the move approvals on this ferret off the login `from`: how many are open, and whether the owner
+   * turned one down (answered Reject, or cleared it) among those raised at or after `sinceMs`. One the Warden itself closed
+   * (`source-gone`) is no answer. THROWS when Asks cannot be read: the caller must treat what it could not read as unknown.
+   */
+  async moveApprovals(
+    sessionId: string,
+    from: string,
+    sinceMs?: number,
+  ): Promise<{ readonly open: number; readonly rejected: boolean }> {
+    let open = 0;
+    let rejected = false;
+    const rows = await findAll(this.asks, {
+      in: `ferret:${sessionId}`,
+      type: ['permission'],
+      state: ['open', 'answered', 'dismissed'],
+    });
+    for (const row of rows) {
+      const full = await this.asks.show(row.id);
+      const proposal = proposalOfKey(full?.raiseKey);
+      if (full === undefined || proposal === undefined || proposal.sessionId !== sessionId || proposal.from !== from)
+        continue;
+      if (full.state === 'open') open += 1;
+      else if (sinceMs === undefined || Date.parse(full.at) >= sinceMs) rejected ||= turnedDown(full);
+    }
+    return { open, rejected };
   }
 
   /** A plain notice on one ferret's board that no flag stands behind (the auto-revive breaker's). */

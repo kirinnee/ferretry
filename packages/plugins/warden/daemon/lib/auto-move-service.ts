@@ -53,7 +53,7 @@ import {
   movesInLastHour,
   moveTriggers,
   noFreshReading,
-  noStands,
+  lapseDue,
   parseAutoMoveMemory,
   pickSpread,
   pruneAutoMoveMemory,
@@ -68,6 +68,7 @@ import {
   withSession,
 } from './auto-move.ts';
 import type { WardenMoveCandidates } from './prompt.ts';
+import { instantMs } from './time.ts';
 import { FactsUnavailableError } from './facts-unavailable.ts';
 import { fitOwnerNotice } from './owner-notice.ts';
 import { isoFromMs, pacificOf } from './time.ts';
@@ -143,6 +144,19 @@ export interface WardenAutoMovePorts {
   proposed?(sessionId: string): Promise<void>;
   /** `sessionId` was moved by itself (between two allowed logins): close any approval to move it that is still open. Total. */
   movedByItself?(sessionId: string): Promise<void>;
+  /**
+   * The move approvals on `sessionId` off the login `from`, read from Asks: how many are still open, and whether the
+   * owner turned one down (or cleared it) — only approvals raised at or after `sinceMs` when it is given. THROWS when Asks
+   * cannot be read: the Warden then raises nothing and drops no question, so it moves nothing by itself either. Absent: no
+   * approvals exist to read.
+   */
+  approvals?(
+    sessionId: string,
+    from: string,
+    sinceMs?: number,
+  ): Promise<{ readonly open: number; readonly rejected: boolean }>;
+  /** Close the move approvals still open on `sessionId`. THROWS when one will not close: the question then stands. */
+  withdrawProposals?(sessionId: string): Promise<void>;
 }
 
 export interface WardenAutoMoveInput {
@@ -216,16 +230,11 @@ function episodeOf(subject: AutoMoveSubject, nowMs: number): string {
 
 /**
  * The owner was asked about moving this ferret off this login (open or rejected): the Warden never moves it by itself, and
- * never asks again. A verdict's question lapses after a day ({@link noStands}), so a No said once is not for ever.
+ * never asks again. An unanswered verdict's question is the one that ends, a day on, once `resolveLapsed` has read its
+ * approval; until then it stands.
  */
-const proposedFrom = (
-  memory: AutoMoveMemory,
-  subject: Pick<AutoMoveSubject, 'id' | 'agent'>,
-  nowMs: number,
-): boolean => {
-  const asked = sessionMemory(memory, subject.id).proposed;
-  return asked !== undefined && asked.from === subject.agent && noStands(asked, nowMs);
-};
+const proposedFrom = (memory: AutoMoveMemory, subject: Pick<AutoMoveSubject, 'id' | 'agent'>): boolean =>
+  sessionMemory(memory, subject.id).proposed?.from === subject.agent;
 
 const loginsOf = (fleet: readonly WardenSessionView[]): ReadonlyMap<string, string | undefined> =>
   new Map(fleet.map(view => [view.config.id, view.config.agent]));
@@ -254,15 +263,16 @@ export class WardenAutoMoveService {
     const limited = rateLimitedSubjects(fleet, config);
     const live = new Set(fleet.map(view => view.config.id));
     const result = await this.exclusive(async () => {
-      const read = await this.load();
+      const stored = await this.load();
+      const read = await this.resolveLapsed(stored, nowMs);
       const opened = await this.openWave(config, read);
       // An ended login wins over a limit: the ferret is moved for the stronger reason, once.
       const ended = opened.wave === undefined ? [] : loginEndedSubjects(fleet, config, opened.wave.facts);
       const endedIds = new Set(ended.map(subject => subject.id));
       const subjects = [...ended, ...limited.filter(subject => !endedIds.has(subject.id))];
-      let memory = pruneAutoMoveMemory(this.settle(read, subjects, opened.unread, loginsOf(fleet), nowMs), live, nowMs);
+      let memory = pruneAutoMoveMemory(this.settle(read, subjects, opened.unread, loginsOf(fleet)), live, nowMs);
       if (opened.wave !== undefined) memory = await this.closeIntents(memory);
-      if (!sameMemory(memory, read)) await this.ports.ledger.write(memory);
+      if (!sameMemory(memory, stored)) await this.ports.ledger.write(memory);
       const actions: WardenAction[] = [];
       const moved = new Set<string>();
       const resumed = new Set<string>();
@@ -510,9 +520,10 @@ export class WardenAutoMoveService {
     if (subject.trigger === 'login_ended') return { away: false };
     return await this.exclusive(async () => {
       if ((await this.ports.agentOf(subject.id)) !== subject.agent) return { away: true };
-      const memory = await this.load();
+      const stored = await this.load();
+      const memory = await this.resolveLapsed(stored, nowMs);
       const result = await this.guarded(subject, config, memory, nowMs);
-      if (!sameMemory(result.memory, memory)) await this.ports.ledger.write(result.memory);
+      if (!sameMemory(result.memory, stored)) await this.ports.ledger.write(result.memory);
       return { ...(result.action === undefined ? {} : { action: result.action }), away: result.moved };
     });
   }
@@ -567,12 +578,31 @@ export class WardenAutoMoveService {
         throw new Error('it is no longer on the login the verdict was about, so it was not moved');
       const blocked = await this.holdNow(sessionId);
       if (blocked !== undefined) throw new Error(`not moved: ${blocked}`);
-      const memory = await this.load();
+      const stored = await this.load();
+      const lapsed = await this.resolveLapsed(stored, nowMs);
+      if (!sameMemory(lapsed, stored)) await this.ports.ledger.write(lapsed);
+      const memory = lapsed;
+      const alreadyAsked = new Error(
+        `not moved: you were already asked about moving it off ${source.agent}, so it was not proposed again`,
+      );
       // One approval per ferret and login: the owner was asked already (open, or said No), so a later verdict raises no second one.
-      if (proposedFrom(memory, { id: sessionId, agent: source.agent }, nowMs))
+      if (proposedFrom(memory, { id: sessionId, agent: source.agent })) throw alreadyAsked;
+      // The ledger holds no question, but Asks may still hold an open approval (a ledger write that was lost): it is the same
+      // question, so it is remembered and not asked twice. An Asks that cannot be read is no licence to ask a second time.
+      const standing = await this.standingApproval(sessionId, source.agent);
+      if (standing === 'unread')
         throw new Error(
-          `not moved: you were already asked about moving it off ${source.agent}, so it was not proposed again`,
+          'not moved: whether you were already asked about it could not be checked, so it was not proposed',
         );
+      if (standing === 'open') {
+        await this.ports.ledger.write(
+          withSession(memory, sessionId, entry => ({
+            ...entry,
+            proposed: { at: isoFromMs(nowMs), trigger: 'verdict', from: source.agent },
+          })),
+        );
+        throw alreadyAsked;
+      }
       const moves = movesInLastHour(memory, sessionId, nowMs);
       if (moves >= config.autoMove.maxMovesPerHour)
         throw new Error(
@@ -677,7 +707,6 @@ export class WardenAutoMoveService {
     subjects: readonly AutoMoveSubject[],
     keepEnded: boolean,
     loginOf: ReadonlyMap<string, string | undefined>,
-    nowMs: number,
   ): AutoMoveMemory {
     const current = new Map(subjects.map(subject => [subject.id, subject]));
     let next = memory;
@@ -694,10 +723,8 @@ export class WardenAutoMoveService {
         session.proposed !== undefined &&
         ((keepEnded && session.proposed.trigger === 'login_ended') ||
           (subject !== undefined && session.proposed.from === subject.agent) ||
-          // A verdict is not tied to a limit, so it stands while the ferret is on that login — for a day, then it lapses.
+          // A verdict is not tied to a limit, so it stands for as long as the ferret is on that login (a day on, `resolveLapsed`).
           (session.proposed.trigger === 'verdict' && loginOf.get(id) === session.proposed.from));
-      // Whatever kept it, a question past its time is over.
-      const proposedHeld = proposedStill && session.proposed !== undefined && noStands(session.proposed, nowMs);
       // Its resume at that reset stands while it still sits on that same reset (a lagging read), and ends with it.
       const resumedStill =
         session.resumed !== undefined &&
@@ -711,7 +738,7 @@ export class WardenAutoMoveService {
       if (
         askedStill === (session.asked !== undefined) &&
         heldStill === (session.held !== undefined) &&
-        proposedHeld === (session.proposed !== undefined) &&
+        proposedStill === (session.proposed !== undefined) &&
         resumedStill === (session.resumed !== undefined) &&
         waitingStill === (session.waiting !== undefined)
       )
@@ -720,7 +747,7 @@ export class WardenAutoMoveService {
         moves: entry.moves,
         ...(askedStill && entry.asked !== undefined ? { asked: entry.asked } : {}),
         ...(heldStill && entry.held !== undefined ? { held: entry.held } : {}),
-        ...(proposedHeld && entry.proposed !== undefined ? { proposed: entry.proposed } : {}),
+        ...(proposedStill && entry.proposed !== undefined ? { proposed: entry.proposed } : {}),
         ...(resumedStill && entry.resumed !== undefined ? { resumed: entry.resumed } : {}),
         ...(waitingStill && entry.waiting !== undefined ? { waiting: entry.waiting } : {}),
       }));
@@ -823,9 +850,7 @@ export class WardenAutoMoveService {
     // marks never turn an open or rejected proposal into a move behind their back.
     // A target with no fresh usage reading is never moved to by itself either: it is proposed, with the reason.
     const allowed =
-      proposedFrom(memory, subject, nowMs) || reading !== undefined
-        ? undefined
-        : allowedMove(facts, subject.agent, target);
+      proposedFrom(memory, subject) || reading !== undefined ? undefined : allowedMove(facts, subject.agent, target);
     if (allowed === undefined) return await this.propose(subject, target, memory, nowMs, because, wave, reading);
     const result = await this.carryOut(subject, config, memory, nowMs, target, because, allowed);
     if (!result.moved) return result;
@@ -851,7 +876,23 @@ export class WardenAutoMoveService {
     reading?: string,
   ): Promise<Considered> {
     // Asked already for this ferret on this login, by whichever trigger saw it first: one approval, not two.
-    if (proposedFrom(memory, subject, nowMs)) return { memory, moved: false };
+    if (proposedFrom(memory, subject)) return { memory, moved: false };
+    // The ledger holds no question, but Asks may still hold an open approval (a write that was lost): the same question, so it
+    // is remembered and not asked twice. An Asks that cannot be read is no licence to raise a second one, nor to move by itself.
+    const standing = await this.standingApproval(subject.id, subject.agent);
+    if (standing === 'unread') {
+      const detail = `Not moved although ${because}: whether you were already asked could not be checked, so it was not proposed.`;
+      await this.listFailed(subject.id, detail);
+      return this.hold(subject, memory, nowMs, 'failed', detail, 'failed');
+    }
+    if (standing === 'open')
+      return {
+        memory: withSession(memory, subject.id, entry => ({
+          ...entry,
+          proposed: { at: isoFromMs(nowMs), trigger: subject.trigger, from: subject.agent },
+        })),
+        moved: false,
+      };
     const proposal: MoveProposal = {
       sessionId: subject.id,
       from: subject.agent,
@@ -879,6 +920,55 @@ export class WardenAutoMoveService {
     const told = this.hold(subject, memory, nowMs, 'proposed', proposedLine(proposal, because, reading));
     const asked = { at: isoFromMs(nowMs), trigger: subject.trigger, from: subject.agent };
     return { ...told, memory: withSession(told.memory, subject.id, entry => ({ ...entry, proposed: asked })) };
+  }
+
+  /**
+   * What Asks holds for this ferret on this login before a NEW approval is raised: an approval `open` (the question stands, so
+   * none is raised), `none`, or `unread` when Asks cannot be read (fail closed: nothing is raised). No port: `none`.
+   */
+  private async standingApproval(sessionId: string, from: string): Promise<'open' | 'none' | 'unread'> {
+    if (this.ports.approvals === undefined) return 'none';
+    try {
+      return (await this.ports.approvals(sessionId, from)).open > 0 ? 'open' : 'none';
+    } catch (error) {
+      this.ports.journal.record('fleet.warden_move_approvals_unread', { sessionId, reason: failureMessage(error) });
+      return 'unread';
+    }
+  }
+
+  /**
+   * An UNANSWERED verdict question a day old ({@link lapseDue}) ends — but only after its approval is READ, never on the
+   * clock alone: the owner who said No to it, however late, keeps that veto (the question is kept, marked `rejected`, so it
+   * is read once); one nobody answered is closed and then dropped, so a new verdict raises the one approval and no second. An
+   * approval that cannot be read, or will not close, leaves the question standing: nothing is raised and nothing moves by itself.
+   */
+  private async resolveLapsed(memory: AutoMoveMemory, nowMs: number): Promise<AutoMoveMemory> {
+    let next = memory;
+    for (const [id, session] of Object.entries(memory.sessions)) {
+      const asked = session.proposed;
+      if (asked === undefined || !lapseDue(asked, nowMs)) continue;
+      try {
+        const seen =
+          this.ports.approvals === undefined
+            ? { open: 0, rejected: false }
+            : await this.ports.approvals(id, asked.from, (instantMs(asked.at) ?? 0) - HOUR_MS);
+        if (seen.rejected) {
+          next = withSession(next, id, entry => ({ ...entry, proposed: { ...asked, rejected: true } }));
+          continue;
+        }
+        if (seen.open > 0) await this.ports.withdrawProposals?.(id);
+        next = withSession(next, id, entry => {
+          const { proposed: _lapsed, ...rest } = entry;
+          return rest;
+        });
+      } catch (error) {
+        this.ports.journal.record('fleet.warden_move_approvals_unread', {
+          sessionId: id,
+          reason: failureMessage(error),
+        });
+      }
+    }
+    return next;
   }
 
   /**
