@@ -16,7 +16,7 @@ describe('a check string and a project-file argument never hold the main thread 
     ['a check string', 4 * 1024 * 1024],
     ['a project-file argument', 1024 * 1024],
   ] as const)
-    it(`${what} (${size.toLocaleString('en-US')} characters): p99 gap under 60 ms`, async () => {
+    it(`${what} (${size.toLocaleString('en-US')} characters): p90 gap under 60 ms`, async () => {
       const text = `${SECRET} and words `.repeat(Math.ceil(size / 20)).slice(0, size);
       const redaction = () => slicedRedaction(SECRET, { sync: [], sliced: [] }, COST_MS_PER_1000_CHARS);
       const before = await gapsOf(async () => await redaction().read(scope => scope.text(text)));
