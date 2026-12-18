@@ -1943,9 +1943,12 @@ an existing regular marker is left untouched, and links or other non-regular mar
 without reading its contents; no token is copied, logged, returned, or written to Logins' state. A missing host file
 refuses launch as not signed in. Each launch mints a fresh capability; revive may retain an existing link only when it
 names this exact host file. Placement requires one direct ferret folder whose scope identity matches its name.
-Other receivers, destinations and existing files are refused. Creation and cleanup use descriptor paths only;
+Other receivers, destinations and existing files are refused. Antigravity creation and cleanup use descriptor paths only;
 hosts without them, including macOS without descriptor paths, fail closed with an unsupported-host sentence.
-Failed placement removes only a still-matching credential link, preserving any replacement leaf. The symlink follows a host
+Codex keeps its existing checked-path fallback on those hosts. A failed placement atomically moves the leaf to a unique
+private quarantine name before checking its identity and link text. Only a matching credential symlink is deleted;
+a captured replacement stays quarantined and launch refuses. The proof never follows a replacement destination link.
+The symlink follows a host
 token replaced by rename, so every ferret keeps reaching the one host sign-in. Source swaps during placement still fail
 the before/after inode proofs. The generic credential-home link fence and plugin read fence remain in force.
 

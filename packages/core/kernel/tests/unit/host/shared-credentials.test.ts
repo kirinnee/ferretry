@@ -12,6 +12,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   readlink,
   realpath,
   rename,
@@ -47,6 +48,10 @@ afterEach(async () => {
   beforeSymlink = undefined;
   beforeReadlink = undefined;
   afterSymlink = undefined;
+  afterReadlink = undefined;
+  beforeRename = undefined;
+  beforeUnlink = undefined;
+  observeFs = undefined;
   withoutDescriptor = false;
   for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
 });
@@ -56,6 +61,10 @@ const baseFs = nodeFs(() => crypto.randomUUID());
 let beforeSymlink: undefined | (() => Promise<void>);
 let beforeReadlink: undefined | (() => Promise<void>);
 let afterSymlink: undefined | (() => Promise<void>);
+let afterReadlink: undefined | ((path: string) => Promise<void>);
+let beforeRename: undefined | ((from: string, to: string) => Promise<void>);
+let beforeUnlink: undefined | (() => Promise<void>);
+let observeFs: undefined | ((operation: string, path: string) => void);
 let withoutDescriptor = false;
 function noPaths(folder: OpenedDirectory): OpenedDirectory {
   return {
@@ -71,11 +80,33 @@ const fs: HostFs = {
   ...baseFs,
   openDirectory: async path => {
     const folder = await baseFs.openDirectory(path);
-    return withoutDescriptor && path.includes('/state/antigravity/agent-homes') ? noPaths(folder) : folder;
+    return withoutDescriptor && /\/state\/(antigravity|codex)\/agent-homes/.test(path) ? noPaths(folder) : folder;
+  },
+  realpath: async path => {
+    observeFs?.('realpath', path);
+    return await baseFs.realpath(path);
+  },
+  identity: async path => {
+    observeFs?.('identity', path);
+    return await baseFs.identity(path);
+  },
+  openRead: async path => {
+    observeFs?.('openRead', path);
+    return await baseFs.openRead(path);
   },
   readlink: async path => {
     await beforeReadlink?.();
-    return await baseFs.readlink(path);
+    const target = await baseFs.readlink(path);
+    await afterReadlink?.(path);
+    return target;
+  },
+  rename: async (from, to) => {
+    await beforeRename?.(from, to);
+    await baseFs.rename(from, to);
+  },
+  unlink: async path => {
+    await beforeUnlink?.();
+    await baseFs.unlink(path);
   },
   symlink: async (target, path) => {
     await beforeSymlink?.();
@@ -170,6 +201,84 @@ describe('host Antigravity sign-in shared in place', () => {
     await expect(attempt).rejects.toThrow('Credential links require descriptor paths');
     expect(await refusalOf(attempt)).toBe('root:no_descriptor_reach');
     await expect(lstat(`${w.homePath('antigravity')}/${AGY_PLACE}`)).rejects.toThrow();
+  });
+
+  test('R2 cleanup: a replacement after the last link check survives removal', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    const at = `${w.homePath('antigravity')}/${AGY_PLACE}`;
+    const credential = await logins.shareCredential(agySource);
+    // Change the source after identifying our link, then replace the vendor's well-known name between
+    // cleanup's last link-text check and its actual unlink. Only a quarantined unlink preserves that replacement.
+    afterReadlink = async () => {
+      afterReadlink = undefined;
+      await rename(w.hostAntigravityFile, `${w.hostAntigravityFile}.saved`);
+      await writeFile(w.hostAntigravityFile, 'fake refreshed credential', { mode: 0o600 });
+    };
+    let removed = false;
+    beforeUnlink = async () => {
+      beforeUnlink = undefined;
+      removed = true;
+      await rm(at, { force: true });
+      await writeFile(at, 'replacement', { mode: 0o600 });
+    };
+    expect(await refusalOf(home.linkCredential(credential, resolved(home, AGY_PLACE)))).toBe('root:changed');
+    expect(removed).toBe(true);
+    expect(await readFile(at, 'utf8')).toBe('replacement');
+  });
+
+  test('R2 cleanup: a replacement captured by quarantine is preserved without unlinking it', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    const at = `${w.homePath('antigravity')}/${AGY_PLACE}`;
+    const credential = await logins.shareCredential(agySource);
+    afterReadlink = async () => {
+      afterReadlink = undefined;
+      await rename(w.hostAntigravityFile, `${w.hostAntigravityFile}.saved`);
+      await writeFile(w.hostAntigravityFile, 'fake refreshed credential', { mode: 0o600 });
+    };
+    let quarantined: string | undefined;
+    beforeRename = async (from, to) => {
+      if (!from.endsWith(`/${AGY_FILE}`)) return;
+      beforeRename = undefined;
+      quarantined = to.slice(to.lastIndexOf('/') + 1);
+      await rm(at);
+      await writeFile(at, 'replacement', { mode: 0o600 });
+    };
+    expect(await refusalOf(home.linkCredential(credential, resolved(home, AGY_PLACE)))).toBe('root:changed');
+    expect(quarantined).toBeDefined();
+    const folder = at.slice(0, at.lastIndexOf('/'));
+    expect(await readdir(folder)).toContain(quarantined as string);
+    expect(await readFile(`${folder}/${quarantined}`, 'utf8')).toBe('replacement');
+  });
+
+  test('R2 proof: an unrelated destination symlink is refused without following or opening its target', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    const at = `${w.homePath('antigravity')}/${AGY_PLACE}`;
+    const other = `${w.parent}/unrelated`;
+    await writeFile(other, 'unrelated');
+    const observed: string[] = [];
+    observeFs = (operation, path) => {
+      if (
+        path === other ||
+        (operation === 'realpath' && path.endsWith(`/${AGY_FILE}`) && path !== w.hostAntigravityFile)
+      )
+        observed.push(`${operation}:${path}`);
+    };
+    afterSymlink = async () => {
+      afterSymlink = undefined;
+      await rm(at);
+      await symlink(other, at);
+    };
+    expect(
+      await refusalOf(home.linkCredential(await logins.shareCredential(agySource), resolved(home, AGY_PLACE))),
+    ).toBe('root:changed');
+    expect(await readlink(at)).toBe(other);
+    expect(observed).toEqual([]);
   });
 
   for (const replacement of ['file', 'link'] as const)
@@ -448,6 +557,26 @@ describe('a shared credential is unforgeable, bound to its receiver, and lives a
 });
 
 describe('RootHandle.linkCredential: where it may land', () => {
+  for (const source of ['owned', 'host'] as const)
+    test(`R2 compatibility: Codex ${source} placement and revive keep the checked-path fallback`, async () => {
+      const w = await world();
+      const home = w.homeOf(w.codex);
+      const fresh = async () =>
+        source === 'owned'
+          ? await mint(w)
+          : await w.logins.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex' });
+      const expected = source === 'owned' ? w.canonical : w.hostFile;
+      await home.makeDirectory(resolved(home, '.'), { mode: 0o700 });
+      withoutDescriptor = true;
+      await home.linkCredential(await fresh(), resolved(home, 'auth.json'));
+      const at = `${w.homePath('codex')}/auth.json`;
+      expect(await readlink(at)).toBe(expected);
+      // Codex clears its previous auth link before placing a freshly minted credential on revive.
+      await home.unlink(resolved(home, 'auth.json'));
+      await home.linkCredential(await fresh(), resolved(home, 'auth.json'));
+      expect(await readlink(at)).toBe(expected);
+    });
+
   test('6: a handle not scoped to a subfolder, a nested path or another name is refused outside', async () => {
     const w = await world();
     const credential = await mint(w);

@@ -370,8 +370,9 @@ export interface RootHandle {
    * it placed (by the link itself, not its name): `rename` on `agent-homes` refuses (`link_escape`, nothing written) to
    * move it, or a folder holding it, out of the home it was linked into; removing it (`unlink`, `remove`) stays allowed.
    * A link made stays until its holder removes it: revoking the credential stops new links only (a declared GAP).
-   * Creation and cleanup require descriptor paths; hosts without them fail closed `no_descriptor_reach` (including
-   * macOS without descriptor paths). A failed proof removes only the still-matching link, never a replacement leaf.
+   * Antigravity creation and cleanup require descriptor paths; hosts without them fail closed `no_descriptor_reach`.
+   * Codex retains its checked-path fallback. A failed proof first quarantines the leaf under a unique private name,
+   * then removes only the matching symlink. A captured replacement stays quarantined, never deleted.
    * These are placement proofs: later host-side pathname changes, including replacing a source with a symlink, can
    * redirect a running child's existing link. New mints recheck; an already running child is not confined by them.
    */

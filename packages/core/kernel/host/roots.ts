@@ -2611,16 +2611,16 @@ function rootHandle(setup: HandleSetup): RootHandle {
         if (relative(placed.scope.base.real, placed.full) !== relative(absolute(root, 'a root'), lexical.value))
           refuse('link_escape');
         const made = await openFolderMaking(
-          { ...placed.scope, literal: true, descent: placed.scope.base.real },
+          plugin === 'antigravity' ? { ...placed.scope, literal: true, descent: placed.scope.base.real } : placed.scope,
           dirname(placed.full),
           0o700,
           false,
         );
         try {
-          // symlink/readlink/unlink have no descriptor-relative adapter on macOS. Refuse there before placement;
-          // a checked pathname is never held across the proof's awaits for either creation or cleanup.
-          const leafAt = made.folder.entryPath(basename(placed.full));
-          if (leafAt === undefined) return refuse('no_descriptor_reach');
+          // Antigravity needs descriptor paths for creation and cleanup; Codex retains its checked-path fallback.
+          const descriptorAt = made.folder.entryPath(basename(placed.full));
+          if (plugin === 'antigravity' && descriptorAt === undefined) return refuse('no_descriptor_reach');
+          const leafAt = descriptorAt ?? (await entry(placed.scope, made.folder, made.real, basename(placed.full)));
           // THE exemption: the TARGET (a pinned sign-in file) is not asked of the private-place fence — only the identity
           // the mint table holds is linked. The link's PLACE is fenced as for every link.
           await refuseHeldName(placed.scope, join(made.real, basename(placed.full)));
@@ -2636,39 +2636,56 @@ function rootHandle(setup: HandleSetup): RootHandle {
             itself?.kind === 'link' && (await fs.readlink(leafAt).catch(() => undefined)) === reached.real
               ? itself
               : undefined;
-          // PROVED before it stays: the source is judged again by descriptor (no link on the way, the minted inode) and the
-          // link, followed, must land on that same real path. Anything else — a swap between the first look and the
-          // `symlink` call — takes the link back and refuses; no link that reaches an unminted file is ever left.
+          // Prove the leaf without following it, then re-judge only the minted source path by descriptor and inode.
           const held = await (async () => {
             try {
+              const now = await fs.identity(leafAt);
+              if (
+                ourLink === undefined ||
+                now?.kind !== 'link' ||
+                !same(ourLink, now) ||
+                (await fs.readlink(leafAt).catch(() => undefined)) !== minted.real
+              )
+                return undefined;
               const after = await lookAgain();
               // The descriptor still reaches the original folder even after a rename. It must also remain the
               // intended HOME parent; a failed proof cleans up through that descriptor, preserving any replacement.
               if ((await folderProblem(placed.scope, made.real, made.folder.identity)) !== undefined) return undefined;
-              const landed = await fs.realpath(leafAt);
-              const there = await fs.identity(landed);
+              const there = await fs.identity(minted.real);
               const holds =
                 there !== undefined &&
                 placedLinkHolds(
                   { real: minted.real, ...minted.identity },
-                  { real: landed, device: there.device, inode: there.inode },
+                  { real: minted.real, device: there.device, inode: there.inode },
                 ) &&
                 isMintedInode(minted.identity, after.identity);
-              const now = await fs.identity(leafAt);
-              return holds && ourLink !== undefined && same(ourLink, now) ? ourLink : undefined;
+              return holds && same(ourLink, await fs.identity(leafAt)) ? ourLink : undefined;
             } catch {
               return undefined;
             }
           })();
           if (held === undefined) {
-            // A failed reuse proof also removes the still-matching link. A swapped-in regular file or unrelated link
-            // belongs to its writer and is left alone; no failed proof leaves our credential link reaching an unproved file.
-            if (
-              ourLink !== undefined &&
-              same(ourLink, await fs.identity(leafAt)) &&
-              (await fs.readlink(leafAt).catch(() => undefined)) === minted.real
-            )
-              await fs.unlink(leafAt).catch(() => undefined);
+            // Move BEFORE the last check: a vendor replacement at the well-known name must never be unlinked.
+            // If the move captures somebody else's entry, keep it quarantined and refuse rather than delete it.
+            if (ourLink !== undefined) {
+              const aside = await entry(
+                placed.scope,
+                made.folder,
+                made.real,
+                `.${basename(placed.full)}.${random()}.credential`,
+              );
+              await (async () => {
+                if ((await fs.identity(aside)) !== undefined) return;
+                await fs.rename(leafAt, aside);
+                const quarantined = await fs.identity(aside);
+                if (
+                  quarantined?.kind === 'link' &&
+                  same(ourLink, quarantined) &&
+                  (await fs.readlink(aside)) === minted.real
+                )
+                  await fs.unlink(aside);
+              })().catch(() => undefined);
+            }
             refuse('changed');
           } else PLACED_LINKS.place(placed.full, linkMark(held));
         } finally {

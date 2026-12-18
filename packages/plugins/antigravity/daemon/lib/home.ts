@@ -17,6 +17,8 @@ export const ANTIGRAVITY_FACTS = {
   transcriptFormat: 'antigravity-none',
   catalogHalf: 'antigravity',
 };
+/** agy 1.5.24’s file, still valid on configured older copies. */
+const TOKEN_FILE_1_5_24 = '.gemini/antigravity-cli/antigravity-oauth-token';
 const SETTINGS_FILE = '.gemini/antigravity-cli/settings.json';
 
 const record = (value: JsonValue): value is Record<string, JsonValue> =>
@@ -65,13 +67,16 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
   return {
     homeFor,
     /**
-     * Whether agy's own sign-in token file (1.5.32's `-unified` file) is in the ferret's private HOME. Names a file only, never its
+     * Whether either agy sign-in token file (legacy or 1.5.32's `-unified`) is in the ferret's private HOME. Names a file only, never its
      * contents. A host whose sign-in lives in the OS keyring (macOS) has no file, so this is `false` there (README: Known gaps).
      */
     async hasToken(ferret: FerretId): Promise<boolean> {
       const home = root(ferret);
-      const found = await home.lstat(resolve(home, `home/${ANTIGRAVITY_TOKEN_FILE}`));
-      return found?.kind === 'file' || found?.kind === 'symlink';
+      for (const file of [ANTIGRAVITY_TOKEN_FILE, TOKEN_FILE_1_5_24]) {
+        const found = await home.lstat(resolve(home, `home/${file}`));
+        if (found?.kind === 'file' || found?.kind === 'symlink') return true;
+      }
+      return false;
     },
     async prepareHome(spec: LaunchSpec) {
       if (spec.home !== (await homeFor(spec.ferret)))

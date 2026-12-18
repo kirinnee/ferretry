@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import {
   LaunchRefusal,
@@ -20,11 +21,11 @@ import { antigravityProtocolFact, antigravityRunnerFor, HOST_LOGIN_LINKED } from
 import { ANTIGRAVITY_FACTS, antigravityHomes } from './lib/home.ts';
 import { antigravityModels, modelChoice, modelSlug } from './lib/models.ts';
 import { ANTIGRAVITY_PROGRAM, ANTIGRAVITY_VERSION } from './lib/release.ts';
-import { antigravityScreen } from './lib/screen.ts';
+import { antigravityLoginEnded, antigravityScreen } from './lib/screen.ts';
 
 /**
  * What `runnerFor` reads: the runtime's `channel` key and the machine's Live replies switch. Both are answers already held by
- * their owners (Runtimes' catalogue, the Live replies hook), so the answer is quick; the harness still never waits on it past
+ * their owners (Runtimes' cached configuration, the Live replies hook), so the answer is quick; the harness still never waits on it past
  * {@link RUNNER_FOR_DEADLINE}.
  */
 export interface AntigravityChannelSource {
@@ -37,10 +38,10 @@ const RUNNER_FOR_DEADLINE = milliseconds(1_500);
 
 /**
  * THE one sentence for "this Antigravity ferret is not signed in", whichever route it runs on: an ACP start is refused with it
- * (it never hangs waiting for a sign-in it has no terminal for), and it names the host sign-in remedy.
+ * (it never hangs waiting for a sign-in it has no terminal for), and a pane reports it through startFailure. It names the host remedy.
  */
 export const ANTIGRAVITY_NOT_SIGNED_IN =
-  'Antigravity is not signed in on this machine; run agy in your terminal to sign in, then start the ferret again';
+  'Antigravity is not signed in on this machine; run agy in your terminal to sign in, then start the ferret again.';
 
 /** What agy answers to `--version` that this plugin can name: the first dotted number. */
 const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;
@@ -205,15 +206,16 @@ export function antigravityHarness(
       });
       try {
         const asked = await Promise.race([channel.asked(runtime), late]);
-        // A source that is late or fails answers nothing: the safe route (a pane), never a guess at the protocol.
-        return asked === 'late' ? undefined : antigravityRunnerFor(asked, protocol, channel.liveOn());
-      } catch {
-        return undefined;
+        // Core catches a failed read and stamps tmux with its fixed explanation; never silently guess a route.
+        if (asked === 'late') throw new Error('The runtime channel could not be read in time');
+        return antigravityRunnerFor(asked, protocol, channel.liveOn());
       } finally {
         timer.cancel?.();
       }
     },
     screenReader: antigravityScreen,
+    startFailure: screen =>
+      antigravityLoginEnded(stripVTControlCharacters(screen)) === undefined ? undefined : ANTIGRAVITY_NOT_SIGNED_IN,
     facts: { ...ANTIGRAVITY_FACTS, protocol },
     stagesRelaunch: true,
     // No login kind: the sign-in is the machine's own (`runtime.signIn`), so nothing is accepted from Logins.

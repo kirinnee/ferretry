@@ -107,8 +107,8 @@ async function fixture(
     local?: boolean;
     nowhere?: boolean;
     noAcp?: boolean;
-    /** What Runtimes answers for `get(id)`: a stand-in for the `runtimes` port, recording who was asked. */
-    runtimes?: { get(id: string): Promise<{ channel?: 'default' | 'typed' | 'protocol' } | undefined> };
+    /** What Runtimes answers from its cached channel view; a full catalog read must never run here. */
+    runtimes?: { channel(id: string): Promise<'default' | 'typed' | 'protocol' | undefined>; get?(): never };
     acp?: Parameters<typeof fakeAcp>[0];
     /** The runner the ferret's record names: `acp` for a ferret created on the ACP route, else a pane (`tmux`). */
     route?: 'acp' | 'tmux';
@@ -190,6 +190,19 @@ test('the app signs in to the owner HOME that the kernel shares, with a sealed e
 /** What a sign-in leaves in a private home: agy's token file. Its contents are never read, so a stub stands in. */
 const signIn = (host: { putRoot(name: 'agent-homes', relative: string, text: string): void }, ferret: string) =>
   host.putRoot('agent-homes', `${ferret}/home/${ANTIGRAVITY_TOKEN_FILE}`, 'stub');
+
+test('a default pane reports the same sign-in remedy before typing into the first-run menu', async () => {
+  const f = await fixture({ signedOut: true });
+  for (const screen of [
+    'Welcome to the Antigravity CLI. You are currently not signed in.\nSelect login method:\n> 1. Continue with Google',
+    '\u001b[32mWelcome to the Antigravity CLI. You are currently not signed in.\u001b[0m',
+  ])
+    expect(f.harness.startFailure?.(screen)).toBe(ANTIGRAVITY_NOT_SIGNED_IN);
+  expect(f.harness.startFailure?.('Describe your next engineering task here…')).toBeUndefined();
+  expect(f.harness.startFailure?.('A reply mentioning not signed in')).toBeUndefined();
+  expect(ANTIGRAVITY_NOT_SIGNED_IN.match(/[.!?](?:\s|$)/gu)).toHaveLength(1);
+  await f.host.stop();
+});
 
 harnessConformance('registered Antigravity', async () => {
   const f = await fixture();
@@ -706,13 +719,16 @@ describe('Antigravity on one machine sign-in', () => {
     }
     for (const f of [off, on, kept]) await f.host.stop();
   });
-  test("runnerFor reads the runtime's channel from Runtimes' summary and defaults to ACP", async () => {
+  test('runnerFor reads only the cached channel, without discovery or a Logins roster read', async () => {
     const asked: string[] = [];
     const f = await fixture({
       runtimes: {
-        async get(id) {
+        async channel(id) {
           asked.push(id);
-          return { channel: 'protocol' };
+          return 'protocol';
+        },
+        get() {
+          throw new Error('catalog discovery and credential reads must not run');
         },
       },
     });
@@ -720,7 +736,7 @@ describe('Antigravity on one machine sign-in', () => {
     expect(asked).toEqual(['agy-main']);
     await f.host.stop();
     const none = await fixture();
-    expect(await none.harness.runnerFor?.('agy-main')).toBe('acp');
+    await expect(none.harness.runnerFor?.('agy-main')).rejects.toThrow('runtime channel');
     await none.host.stop();
   });
   test('without the ACP runner a ferret has no transcript and no draft', async () => {
@@ -741,7 +757,7 @@ describe('Antigravity on one machine sign-in', () => {
     expect(HarnessConfigSchema.safeParse({ acp: true, other: 1 }).success).toBe(false);
     expect(HarnessConfigSchema.parse({ binary: '/x' })).toEqual({ binary: '/x', permissionMode: 'skip' });
   });
-  test("an ACP start sees 1.5.32's -unified token file as a sign-in, and no other file", async () => {
+  test('ACP starts and resumes accept both legacy and unified token files, and refuse unrelated files', async () => {
     expect(ANTIGRAVITY_TOKEN_FILE).toBe('.gemini/antigravity-cli/antigravity-oauth-token-unified');
     const started = async (file: string | undefined) => {
       const f = await fixture({ route: 'acp', signedOut: true });
@@ -756,6 +772,12 @@ describe('Antigravity on one machine sign-in', () => {
     expect(await started(undefined)).toBe('refused');
     expect(await started('.gemini/antigravity-cli/antigravity-oauth-token-x')).toBe('refused');
     expect(await started(ANTIGRAVITY_TOKEN_FILE)).toBe(true);
-    expect(await started('.gemini/antigravity-cli/antigravity-oauth-token')).toBe('refused');
+    expect(await started('.gemini/antigravity-cli/antigravity-oauth-token')).toBe(true);
+    for (const file of [ANTIGRAVITY_TOKEN_FILE, '.gemini/antigravity-cli/antigravity-oauth-token']) {
+      const f = await fixture({ route: 'acp', signedOut: true });
+      f.host.putRoot('agent-homes', `${f.spec.ferret}/home/${file}`, 'stub');
+      expect((await f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), 'legacy-session')).ok).toBe(true);
+      await f.host.stop();
+    }
   });
 });

@@ -128,20 +128,22 @@ describe("the harness: runnerFor is bounded, and its answer is the record's runn
     expect(await harnessOn(false).harness.runnerFor?.('agy')).toBeUndefined();
   });
 
-  test('a source that fails, or never answers, gives a pane at the deadline, and its timer is always cancelled', async () => {
+  test('a failed or timed-out source throws so core records its fallback explanation, and always cancels its timer', async () => {
     const failing = harnessOn(true, { asked: async () => Promise.reject(new Error('boom')), liveOn: () => true });
-    expect(await failing.harness.runnerFor?.('agy')).toBeUndefined();
+    await expect(failing.harness.runnerFor?.('agy')).rejects.toThrow('boom');
     expect(failing.fake.timers.map(timer => timer.cancelled)).toEqual([true]);
 
     const answered = harnessOn(true, source('protocol'));
     expect(await answered.harness.runnerFor?.('agy')).toBe('acp');
     expect(answered.fake.timers.map(timer => timer.cancelled)).toEqual([true]);
+  });
 
+  test('a timed-out channel read throws so core explains the pane fallback', async () => {
     const hung = harnessOn(true, { asked: () => new Promise<never>(() => undefined), liveOn: () => true });
     const answer = hung.harness.runnerFor?.('agy');
     expect(hung.fake.timers).toHaveLength(1);
     hung.fake.timers[0]?.fn();
-    expect(await answer).toBeUndefined();
+    await expect(answer).rejects.toThrow('runtime channel');
     expect(hung.fake.timers[0]?.cancelled).toBe(true);
   });
 });
