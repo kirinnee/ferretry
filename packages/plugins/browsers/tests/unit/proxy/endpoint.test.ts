@@ -152,6 +152,29 @@ describe('reading the secrets a browser proxy names', () => {
     should(message).not.containEql('alice');
   });
 
+  it('should refuse a name outside the proxy allowlist BEFORE the resolver runs, so no other Browsers secret can reach the proxy', async () => {
+    // Arrange
+    const other = setting({ username: '${secret:CAPSOLVER_API_KEY}', password: '${secret:PROXY_PASSWORD}' });
+    const asked: string[] = [];
+    const spy: ProxySecretReader = async name => {
+      asked.push(name);
+      return { reveal: () => 'capsolver-key-value' };
+    };
+
+    // Act
+    const error = await readProxySecrets(other, spy, PROXY_SECRET_NAMES).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    // Assert
+    should(asked).eql([]);
+    should(error).be.instanceOf(BrowserControlError);
+    should((error as Error).message).containEql('CAPSOLVER_API_KEY');
+    should((error as Error).message).containEql('PROXY_USER and PROXY_PASSWORD');
+    should((error as Error).message).not.containEql('capsolver-key-value');
+  });
+
   it('should refuse a secret the saved settings do not name yet, saying to save the proxy first', async () => {
     // Act
     const act = readProxySecrets(signedIn, reading({ PROXY_PASSWORD: 'not_configured' }), PROXY_SECRET_NAMES);

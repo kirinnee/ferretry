@@ -43,6 +43,24 @@ export type ProxySecretReader = (
   name: string,
 ) => Promise<{ readonly reveal: () => string } | { readonly refused: ProxySecretRefusal }>;
 
+const notAllowed = (name: string, allowed: readonly string[]): BrowserControlError =>
+  new BrowserControlError(
+    'launch_failed',
+    `The browser proxy names the secret ${name}, which Browsers may not read. Use ${allowed.join(' and ')}, or turn the browser proxy off.`,
+  );
+
+/** The kernel's own-secret resolve as the one reader {@link readProxySecrets} takes: the value stays behind `reveal`. */
+export function kernelProxyReader(secrets: {
+  readonly resolve: (
+    name: string,
+  ) => Promise<{ readonly reveal: () => string } | { readonly refused: ProxySecretRefusal }>;
+}): ProxySecretReader {
+  return async name => {
+    const found = await secrets.resolve(name);
+    return 'refused' in found ? found : { reveal: () => found.reveal() };
+  };
+}
+
 /**
  * Reads the values of the secrets a proxy setting names, through the kernel's own-secret resolve, so a launch can
  * answer the proxy's sign-in. The values go straight into {@link resolveBrowserProxy} and nowhere else; every refusal
@@ -57,17 +75,17 @@ export async function readProxySecrets(
   const values = new Map<string, string>();
   if (setting.username === undefined || setting.password === undefined) return values;
   const names = [...new Set([...secretReferencesIn(setting.username), ...secretReferencesIn(setting.password)])];
+  // The proxy path may read ONLY the proxy's own names. The kernel would also serve this plugin its other declared secrets
+  // (the captcha solver's key), so the allowlist is enforced BEFORE any name is resolved: a name outside it is refused unread.
+  const refusedName = names.find(name => !allowed.includes(name));
+  if (refusedName !== undefined) throw notAllowed(refusedName, allowed);
   for (const name of names) {
     const found = await read(name);
     if (!('refused' in found)) {
       values.set(name, found.reveal());
       continue;
     }
-    if (found.refused === 'not_declared')
-      throw new BrowserControlError(
-        'launch_failed',
-        `The browser proxy names the secret ${name}, which Browsers may not read. Use ${allowed.join(' and ')}, or turn the browser proxy off.`,
-      );
+    if (found.refused === 'not_declared') throw notAllowed(name, allowed);
     if (found.refused === 'not_configured')
       throw new BrowserControlError(
         'launch_failed',

@@ -21,7 +21,13 @@ import { type BrowserSessionLauncher, BrowserSessionService } from './pages/serv
 import { IdentityBrowsers } from './pages/identities.ts';
 import { type BrowserStreamOpener, type FerretBrowserGuard, pageRoutes, streamSocket } from './pages/routes.ts';
 import { BrowsersReferenceMenu } from './pages/reference-menu.ts';
-import { BrowserProxyTester, proxyEndpoint, readProxySecrets, resolveBrowserProxy } from './proxy/index.ts';
+import {
+  BrowserProxyTester,
+  kernelProxyReader,
+  proxyEndpoint,
+  readProxySecrets,
+  resolveBrowserProxy,
+} from './proxy/index.ts';
 import { TunnelProxyProbe } from './proxy/adapters/probe.ts';
 import { proxyRoutes } from './proxy/routes.ts';
 import { identityRoutes } from './pages/identity-routes.ts';
@@ -158,14 +164,7 @@ export function buildBrowsers(
   // One probe for the proxy test and for the exit a stealth identity's zone and language are read from.
   const proxyProbe = new TunnelProxyProbe({ clock: kernel.clock });
   const proxySecrets = async (setting: BrowserProxySetting): Promise<ReadonlyMap<string, string>> =>
-    await readProxySecrets(
-      setting,
-      async name => {
-        const found = await kernel.secrets.resolve(name);
-        return 'refused' in found ? found : { reveal: () => found.reveal() };
-      },
-      PROXY_SECRET_NAMES,
-    );
+    await readProxySecrets(setting, kernelProxyReader(kernel.secrets), PROXY_SECRET_NAMES);
   const launcher =
     seams.launcher ??
     new NodeSessionBrowserLauncher(
