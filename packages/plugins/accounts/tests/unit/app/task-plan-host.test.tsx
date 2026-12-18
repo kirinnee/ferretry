@@ -26,14 +26,18 @@ import {
 } from '../../support/app/task-plan-fixtures.ts';
 
 /**
- * Holds every timer of 3 s or more instead of arming it, so a test can run the host's retry on demand ("advancing the
- * clock") and see exactly which retries it scheduled.
+ * Holds every timer of 3 s or more THE HOST arms instead of arming it, so a test can run the host's retry on demand
+ * ("advancing the clock") and see exactly which retries it scheduled. `setTimeout` is a process-wide global and the unit
+ * group runs thousands of files in one bun process, so work another file left running (a poll that outlives its test)
+ * can arm a long timer while this one is swapped in; such a timer is not the host's and goes to the real clock
+ * untouched. The host is told apart by the source file on the call stack.
  */
+const HOST_SOURCE = 'secure-copy/task-plan-host.tsx';
 const realSetTimeout = globalThis.setTimeout;
 const held: { readonly ms: number; readonly run: () => void }[] = [];
 const holdLongTimers = (): void => {
   globalThis.setTimeout = ((handler: () => void, ms?: number, ...rest: unknown[]) => {
-    if (typeof ms === 'number' && ms >= 3_000) {
+    if (typeof ms === 'number' && ms >= 3_000 && (new Error().stack ?? '').includes(HOST_SOURCE)) {
       held.push({ ms, run: handler });
       return 0 as never;
     }
