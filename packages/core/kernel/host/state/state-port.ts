@@ -234,6 +234,8 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   const verifying = new Map<string, Promise<StateDamage | undefined>>();
   const damaged = new Map<string, StateDamage>((options.initialDamage ?? []).map(damage => [damage.file, damage]));
   const narrowed = new Map<string, StateDamage>((options.initialNarrowed ?? []).map(damage => [damage.file, damage]));
+  // Note memory is independent of write guards: successful reads reset reporting, never permission to overwrite.
+  const noted = new Map([...damaged, ...narrowed]);
   const tracker = options.upgrade?.tracker ?? new UpgradeTracker();
 
   /**
@@ -271,31 +273,26 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   };
 
   /**
-   * A damage is said ONCE per file, until the file is repaired (`healthy` forgets it) or rewritten into another damage (a
+   * A damage is said ONCE per file, until a successful read or repair forgets its note, or another damage is found (a
    * different reason or sentence): a standing damage that a look finds every ten seconds is one fact, not 720 lines an hour.
    */
   const note = (def: StateFileDef, damage: StateDamage): void => {
     const policy = def.onDamaged === 'subsystem' ? 'subsystem' : 'narrower';
-    const known = (policy === 'subsystem' ? damaged : narrowed).get(damage.file);
+    const guards = policy === 'subsystem' ? damaged : narrowed;
+    const guarded = guards.get(damage.file);
+    guards.set(damage.file, damage);
+    if (policy === 'subsystem' && (guarded?.reason !== damage.reason || guarded.sentence !== damage.sentence))
+      options.changed?.([...damaged.values()]);
+    const known = noted.get(damage.file);
     if (known?.reason === damage.reason && known.sentence === damage.sentence) return;
-    if (policy === 'subsystem') damaged.set(damage.file, damage);
-    else narrowed.set(damage.file, damage);
-    if (policy === 'subsystem') options.changed?.([...damaged.values()]);
+    noted.set(damage.file, damage);
     options.report?.({ damage, policy, ...(options.clock === undefined ? {} : { at: options.clock.now() }) });
   };
   const healthy = (label: string): void => {
+    noted.delete(label);
     const repaired = damaged.delete(label);
     narrowed.delete(label);
     if (repaired) options.changed?.([...damaged.values()]);
-  };
-
-  /** A lenient read proves only I/O recovery; structural damage needs a strict whole-file check. */
-  const recoveredIo = async (def: StateFileDef, at: Located): Promise<void> => {
-    if ((damaged.get(at.label) ?? narrowed.get(at.label))?.reason !== 'io') return;
-    // An I/O fault may have replaced an older structural marker: never clear it while bad bytes remain.
-    const damage = await inspectStateFile(fs, def, at.path, at.label, sqliteFiles);
-    if (damage === undefined) healthy(at.label);
-    else note(def, damage);
   };
 
   const fileMode = (def: StateFileDef): number =>
@@ -351,7 +348,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     const damage = await pass;
     if (damage === undefined) {
       verified.add(at.label);
-      healthy(at.label);
+      noted.delete(at.label);
     } else note(def, damage);
     return damage;
   };
@@ -375,7 +372,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       if (def.onDamaged === 'subsystem') throw new StoreDamagedError(read.error);
       return { records: [], unreadable: 0 };
     }
-    await recoveredIo(def, at);
+    noted.delete(at.label);
     return read.value;
   };
 
@@ -521,7 +518,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
           throw new StoreDamagedError(damage);
         }
         verified.add(at.label);
-        healthy(at.label);
+        noted.delete(at.label);
       }
       return { path: at.path, label: at.label };
     },
@@ -531,7 +528,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       if (stale !== undefined) return def.onDamaged === 'subsystem' ? err(stale) : ok(undefined);
       const result = await readRaw(def, at);
       if (result.ok) {
-        healthy(at.label);
+        noted.delete(at.label);
         return result;
       }
       note(def, result.error);
@@ -629,7 +626,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
           if (!step.value.ok) {
             note(def, step.value.error);
             if (def.onDamaged === 'subsystem') throw new StoreDamagedError(step.value.error);
-          } else await recoveredIo(def, at);
+          } else noted.delete(at.label);
           return;
         }
       } finally {
@@ -675,7 +672,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
         note(def, damage);
         throw new StoreDamagedError(damage);
       }
-      await recoveredIo(def, at);
+      noted.delete(at.label);
       const atEnd = offset + read.bytes.byteLength >= read.info.size;
       const window = scanJsonlWindow(read.bytes, offset, atEnd);
       let unreadable = window.problems;

@@ -273,6 +273,18 @@ describe('the Warden’s pending shell call, through the real Ferrets and the re
       w.harness.bytes.set(ferret, new TextEncoder().encode(bytes));
       expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
     }
+    // Damage after a genuine earlier model message invalidates otherwise sufficient pending-call evidence.
+    const clean = new TextDecoder().decode(parkedOn('git status'));
+    for (const damaged of [
+      clean.replace('\n', '\n{ broken json\n'),
+      `${clean}{ broken json\n`,
+      `${clean}{"type":"assistant"`,
+    ]) {
+      w.harness.bytes.set(ferret, new TextEncoder().encode(damaged));
+      expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    }
+    w.harness.bytes.set(ferret, new TextEncoder().encode(clean));
+    expect(await api.pendingToolUse?.(ferret)).toMatchObject({ toolUseId: 'tool-9' });
     // The reviewer's probe: one assistant message, an unanswered `rm -rf ~`, a hundred answered Reads, then `ls`: the newest 200
     // records start inside the message, so what it did before them is unknown (a result inside the cut proves nothing).
     w.harness.bytes.set(ferret, longMessage(100));

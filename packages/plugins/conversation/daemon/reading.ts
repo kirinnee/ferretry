@@ -47,9 +47,9 @@ const KEEP_PENDING = HARNESS_PENDING;
 /**
  * How many of the newest transcript RECORDS the pending tool call is looked for in. The count is of raw records (reasoning,
  * usage and the rest are dropped after it), so the window is wider than it reads; the contract answers only when it holds the
- * start of the assistant message that made the call (`pendingToolUseIn`: an earlier model message in view, or the reader's
- * proof that the window is the transcript's complete prefix), and a message that reaches further back than this is simply
- * refused.
+ * start of the assistant message that made the call (`pendingToolUseIn`: an earlier model message in view). Parser issues,
+ * trailing partial records and a read that did not reach the end refuse; a message that reaches further back than this
+ * window is simply refused.
  */
 const PENDING_TOOL_TAIL = 200;
 
@@ -340,7 +340,7 @@ export function buildReading(deps: {
     pendingToolUse: async ferret => {
       try {
         await knownFerret(ferret);
-        const tail = await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL);
+        const tail = await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL, true);
         return pendingToolUseIn(tail.events);
       } catch {
         return undefined;

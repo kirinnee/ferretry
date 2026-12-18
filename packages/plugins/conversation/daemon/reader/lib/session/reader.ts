@@ -99,11 +99,35 @@ export async function tailTranscriptEvents(
   limit = DEFAULT_TRANSCRIPT_TAIL,
   bytes = DEFAULT_TRANSCRIPT_TAIL_BYTES,
 ): Promise<readonly TranscriptEvent[]> {
-  return (await openTail(source, file, sessionId, limit, bytes)).events;
+  return (await readTranscriptTail(source, file, sessionId, limit, bytes)).events;
+}
+
+/** Integrity from the same byte read as the events; safety consumers refuse any gap in this window. */
+export interface TranscriptTailIntegrity {
+  readonly issues: number;
+  readonly pendingBytes: number;
+  readonly complete: boolean;
+}
+
+/** A fresh tail with evidence ordinary event-only displays do not need. */
+export async function readTranscriptTail(
+  source: TranscriptSource,
+  file: string,
+  sessionId: string,
+  limit = DEFAULT_TRANSCRIPT_TAIL,
+  bytes = DEFAULT_TRANSCRIPT_TAIL_BYTES,
+): Promise<{ readonly events: readonly TranscriptEvent[]; readonly integrity: TranscriptTailIntegrity }> {
+  const opened = await openTail(source, file, sessionId, limit, bytes);
+  return {
+    events: opened.events,
+    integrity: { issues: opened.issues, pendingBytes: opened.pendingBytes, complete: opened.complete },
+  };
 }
 
 /** One tail, as {@link tailTranscriptEvents} reads it, with the window it was read through. */
 interface OpenedTail {
+  readonly issues: number;
+  readonly pendingBytes: number;
   readonly events: readonly TranscriptEvent[];
   /** The last window tried, and how many bytes from the end it began. */
   readonly window: TranscriptWindow;
@@ -147,12 +171,19 @@ async function tailWindow(
   let fromStart: boolean | undefined;
   let complete = false;
   let offset = 0;
+  let issues = 0;
+  let pendingBytes = 0;
   for (let step = 0; step < WINDOW_STEP_LIMIT; step += 1) {
     const { batch, more } = await window.next();
     if (batch !== undefined && fromStart === undefined) fromStart = batch.cursor.nextLine !== undefined;
-    if (batch?.reset === true) events = [];
+    if (batch?.reset === true) {
+      events = [];
+      issues = 0;
+    }
     if (batch !== undefined) {
       events = [...events, ...batch.events].slice(-limit);
+      issues += batch.issues.length;
+      pendingBytes = batch.cursor.pendingBytes;
       offset = batch.cursor.byteOffset + batch.cursor.pendingBytes;
     }
     if (!more) {
@@ -160,7 +191,7 @@ async function tailWindow(
       break;
     }
   }
-  return { events, window, bytes, fromStart: fromStart ?? true, complete, offset };
+  return { events, issues, pendingBytes, window, bytes, fromStart: fromStart ?? true, complete, offset };
 }
 
 /**

@@ -125,7 +125,8 @@ describe('StatePort: narrower damaged policy', () => {
     // Repaired: the file reads as itself again, and a new damage is said once more.
     fs.seed(path('sign-in-rules.json'), '{"format":1,"rules":[]}');
     expect(await port.read(rulesFile)).toEqual({ ok: true, value: { rules: [] } });
-    expect(port.narrowed()).toEqual([]);
+    // A successful read resets only the journal-note memory; a guarded write still owns repair.
+    expect(port.narrowed().map(d => d.reason)).toEqual(['schema']);
     fs.seed(path('sign-in-rules.json'), '{ not json');
     await port.read(rulesFile);
     await port.read(rulesFile);
@@ -134,7 +135,7 @@ describe('StatePort: narrower damaged policy', () => {
 
   test('an io fault that recovered is journaled again when it returns: fault, success, the same fault is two notes', async () => {
     const notes = (events: string[]) => events.filter(event => event === 'io');
-    // Every line-wise read of a narrower journal: each notes a fault and each must clear it on a success.
+    // Every line-wise read of a narrower journal: each notes a fault and each must reset its note memory on a success.
     const narrowLog = defineState({
       name: 'nlog',
       path: 'nlog.jsonl',
@@ -188,7 +189,7 @@ describe('StatePort: narrower damaged policy', () => {
       expect(port.narrowed().map(damage => damage.reason)).toEqual(['io']);
       fault(false);
       await attempt();
-      expect(port.narrowed()).toEqual([]);
+      expect(port.narrowed().map(damage => damage.reason)).toEqual(['io']);
       fault(true);
       await attempt();
       await attempt();
@@ -215,14 +216,12 @@ describe('StatePort: narrower damaged policy', () => {
       });
       const bytes = '{"format":1,"count":1}\n{"format":1,"count":"bad"}\n';
       fs.seed(path('journal.jsonl'), bytes);
-      // Even a read of only valid bytes must check the whole file before erasing an I/O marker.
+      // A successful read never erases the write guard, even when it only sees valid bytes.
       expect((await port.range(file, { offset: 0, length: 23 }))?.lines).toHaveLength(1);
-      expect((policy === 'subsystem' ? port.damaged() : port.narrowed()).map(damage => damage.reason)).toEqual([
-        'schema',
-      ]);
+      expect((policy === 'subsystem' ? port.damaged() : port.narrowed()).map(damage => damage.reason)).toEqual(['io']);
       await expect(port.write(file, [{ count: 9 }] as never)).rejects.toBeInstanceOf(StoreDamagedError);
       expect(fs.snapshot().get(path('journal.jsonl'))).toBe(bytes);
-      // Successful recovery clears an I/O fault when every byte is healthy, for either damage policy.
+      // Healthy bytes reset note memory, but the guard stays until a write validates the file.
       const recovered = memoryStore({
         files: [file],
         ...(policy === 'subsystem' ? { initialDamage: [io] } : { initialNarrowed: [io] }),
@@ -230,9 +229,11 @@ describe('StatePort: narrower damaged policy', () => {
       });
       recovered.fs.seed(recovered.path('journal.jsonl'), '{"format":1,"count":1}\n');
       await recovered.port.records(file);
+      expect(policy === 'subsystem' ? recovered.port.damaged() : recovered.port.narrowed()).toEqual([io]);
+      expect(changed).toEqual([]);
+      await recovered.port.write(file, [{ count: 2 }] as never);
       expect(recovered.port.damaged()).toEqual([]);
       expect(recovered.port.narrowed()).toEqual([]);
-      expect(changed).toEqual(policy === 'subsystem' ? [1, 0] : []);
     });
 
     for (const method of ['records', 'tail', 'lines', 'range'] as const) {
@@ -262,20 +263,22 @@ describe('StatePort: narrower damaged policy', () => {
           });
           const bytes = `{"format":1,"count":1}\n${bad}\n`;
           fs.seed(path('journal.jsonl'), bytes);
-          if (method === 'lines') {
-            const records = [];
-            for await (const record of port.lines(file)) records.push(record);
-            expect(records).toEqual([{ count: 1 }]);
-          } else if (method === 'range') {
-            // The good prefix alone cannot clear damage in bytes beyond the range.
-            expect((await port.range(file, { offset: 0, length: 23 }))?.lines).toHaveLength(1);
-          } else if (method === 'tail') {
-            expect((await port.tail(file, { maxBytes: 4096 })).records).toEqual([{ count: 1 }]);
-          } else {
-            expect((await port.records(file)).records).toEqual([{ count: 1 }]);
+          for (let look = 0; look < 3; look += 1) {
+            if (method === 'lines') {
+              const records = [];
+              for await (const record of port.lines(file)) records.push(record);
+              expect(records).toEqual([{ count: 1 }]);
+            } else if (method === 'range') {
+              // The good prefix alone cannot clear damage in bytes beyond the range.
+              expect((await port.range(file, { offset: 0, length: 23 }))?.lines).toHaveLength(1);
+            } else if (method === 'tail') {
+              expect((await port.tail(file, { maxBytes: 4096 })).records).toEqual([{ count: 1 }]);
+            } else {
+              expect((await port.records(file)).records).toEqual([{ count: 1 }]);
+            }
+            expect(policy === 'subsystem' ? port.damaged() : port.narrowed()).toEqual([damage]);
+            expect(changed).toEqual([]);
           }
-          expect(policy === 'subsystem' ? port.damaged() : port.narrowed()).toEqual([damage]);
-          expect(changed).toEqual([]);
           await expect(port.write(file, [{ count: 9 }] as never)).rejects.toBeInstanceOf(StoreDamagedError);
           await expect(port.append(file, { count: 9 })).rejects.toBeInstanceOf(StoreDamagedError);
           expect(fs.snapshot().get(path('journal.jsonl'))).toBe(bytes);
@@ -288,6 +291,41 @@ describe('StatePort: narrower damaged policy', () => {
       });
     }
   }
+
+  test('a successful collection verification preserves its existing write guard', async () => {
+    const file = defineState({ name: 'journals', path: 'journals/*.jsonl', store: 'jsonl', format: 1 });
+    const damage = damageOf('state/demo/journals/a.jsonl', 'io', 'disk gone');
+    const { port, fs, path } = memoryStore({ files: [file], initialDamage: [damage] });
+    fs.seed(path('journals/a.jsonl'), '{"format":1,"count":1}\n');
+    expect((await port.records(file, 'a')).records).toEqual([{ count: 1 }]);
+    expect(port.damaged()).toEqual([damage]);
+    fs.seed(path('journals/a.jsonl'), '{ broken\n');
+    await expect(port.write(file, [{ count: 9 }] as never, 'a')).rejects.toBeInstanceOf(StoreDamagedError);
+    expect(fs.snapshot().get(path('journals/a.jsonl'))).toBe('{ broken\n');
+  });
+
+  test('a successful database collection check preserves its damage marker', () => {
+    const file = defineState({ name: 'databases', path: 'databases/*.sqlite', store: 'sqlite', format: 1 });
+    const damage = damageOf('state/demo/databases/a.sqlite', 'io', 'disk gone');
+    const { port } = memoryStore({
+      files: [file],
+      initialDamage: [damage],
+      sqliteFiles: {
+        exists: () => false,
+        ensureDirectory: () => {
+          throw new Error('read-only check');
+        },
+        removeDatabase: () => {
+          throw new Error('read-only check');
+        },
+        setMode: () => {
+          throw new Error('read-only check');
+        },
+      },
+    });
+    expect(port.sqliteGrant(file, 'a').path).toEndWith('/databases/a.sqlite');
+    expect(port.damaged()).toEqual([damage]);
+  });
 
   test('a subsystem damage is announced once as well: the host is told when it appears, not on every look', async () => {
     const changed: number[] = [];
