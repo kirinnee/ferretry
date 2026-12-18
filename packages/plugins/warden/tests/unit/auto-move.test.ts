@@ -551,6 +551,17 @@ describe('the move ledger', () => {
     should(pruned.sessions.live?.moves).deepEqual([iso(NOW - 60_000)]);
   });
 
+  it('should drop a live ferret that has nothing left to remember', () => {
+    // Arrange: its only move is older than an hour, and it holds no stay, ask, hold, approval, resume or wait.
+    const memory = recordMove(EMPTY_AUTO_MOVE_MEMORY, 'idle', NOW - 2 * 3_600_000);
+
+    // Act
+    const pruned = pruneAutoMoveMemory(memory, new Set(['idle']), NOW);
+
+    // Assert
+    should(pruned.sessions).deepEqual({});
+  });
+
   it('should keep a ferret that has only its resume at a reset to remember, and read it back from storage', () => {
     // Arrange
     const stored = { sessions: { s1: { moves: [], resumed: iso(NOW) } } };

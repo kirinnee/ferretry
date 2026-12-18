@@ -11,7 +11,7 @@ import {
   waitingFerrets,
 } from '../../daemon/lib/auto-move.ts';
 import { moveNote, type StoppedAgentJobs, WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
-import type { MoveProposal } from '../../daemon/lib/move-proposal.ts';
+import { type MoveProposal, proposalKey } from '../../daemon/lib/move-proposal.ts';
 import { FactsUnavailableError } from '../../daemon/lib/facts-unavailable.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
@@ -2016,6 +2016,40 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
       should(held.actions[0]?.detail).match(/could not be checked/);
       should(it_.recorded.moves).deepEqual([]);
       should(it_.recorded.proposed).deepEqual([]);
+    });
+
+    it('should hold when a replayed raise leaves an open approval whose identity still cannot be read', async () => {
+      // Arrange: a pending raise (key, no ask id) that Asks shows nothing for until the replay raises it.
+      const raiseKey = proposalKey({
+        sessionId: 's1',
+        from: 'claude-a-wrapper',
+        to: 'claude-b-wrapper',
+        trigger: 'rate_limited',
+        episode: EPISODE,
+      });
+      const pending = {
+        at: new Date(NOW - MINUTE).toISOString(),
+        from: 'claude-a-wrapper',
+        trigger: 'rate_limited' as const,
+        ...(raiseKey === undefined ? {} : { raiseKey }),
+      };
+      const latest: { it?: ReturnType<typeof asked> } = {};
+      const it_ = asked({
+        ledger: { sessions: { s1: { moves: [], proposed: pending } } },
+        approvals: () => ({ open: (latest.it?.recorded.proposed.length ?? 0) > 0 ? 1 : 0, rejected: false }),
+      });
+      latest.it = it_;
+      it_.world.marked = [...both];
+
+      // Act
+      const held = await it_.sweep();
+
+      // Assert: the same raise was replayed, then the unreadable identity held the move.
+      should(raiseKey).be.a.String();
+      should(it_.recorded.proposed).have.length(1);
+      should(held.actions[0]?.detail).match(/could not be checked/);
+      should(it_.recorded.moves).deepEqual([]);
+      should(it_.recorded.journal).containEql('fleet.warden_move_approvals_unread');
     });
 
     it('should record a durable owner No once per reset, across flaps and restarts', async () => {
