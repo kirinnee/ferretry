@@ -102,6 +102,16 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
+export {
+  type AskRef,
+  openRequest,
+  type RequestCard,
+  type RequestCardHooks,
+  type RequestKind,
+  requestOpens,
+  useRegisterRequestKind,
+  useRequestKinds,
+} from './shell/request-kinds.ts';
 
 // ─── the paired daemons ────────────────────────────────────────────────────────────────────────────────────────────
 export {

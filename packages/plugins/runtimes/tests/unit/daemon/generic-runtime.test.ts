@@ -93,6 +93,7 @@ async function fixture(
   let copySource = options.source;
   let installed = true;
   let detectFailure = false;
+  let detections = 0;
   let modelFailure = false;
   let enabled = true;
   let descriptor = true;
@@ -127,6 +128,7 @@ async function fixture(
         }
       : {}),
     detect: async () => {
+      detections += 1;
       if (detectFailure) throw new Error('private failure that must not be quoted');
       return installed
         ? {
@@ -282,6 +284,7 @@ async function fixture(
     descriptor: (value: boolean) => {
       descriptor = value;
     },
+    detections: () => detections,
     detectFailure: (value: boolean) => {
       detectFailure = value;
     },
@@ -297,6 +300,67 @@ async function fixture(
     },
   };
 }
+
+test('real get preserves an Antigravity runtime channel; cached channel reads need no discovery or login roster', async () => {
+  const f = await fixture({
+    key: 'antigravity',
+    signIn: 'machine',
+    files: {
+      custom: { harness: 'antigravity', login: 'antigravity', profile: 'plain', channel: 'typed' },
+    },
+  });
+  expect((await f.api.get(RuntimeIdSchema.parse('custom')))?.channel).toBe('typed');
+  f.detectFailure(true);
+  const before = f.detections();
+  let rosterReads = 0;
+  f.logins.list = async () => {
+    rosterReads += 1;
+    throw new Error('credential roster must not run');
+  };
+  expect(await f.api.channel(RuntimeIdSchema.parse('custom'))).toBe('typed');
+  expect(await f.api.channel(RuntimeIdSchema.parse('unknown'))).toBeUndefined();
+  expect(f.detections()).toBe(before);
+  expect(rosterReads).toBe(0);
+  const bare = await fixture({ key: 'antigravity', signIn: 'machine' });
+  expect(await bare.api.get(RuntimeIdSchema.parse('custom'))).not.toHaveProperty('channel');
+  expect(await bare.api.channel(RuntimeIdSchema.parse('custom'))).toBeUndefined();
+});
+
+test('native runtime names are refused before they can become file paths, with a usable suggestion', async () => {
+  const f = await fixture();
+  for (const name of ['custom/', '../outside', 'Bad Name']) {
+    await expect(
+      f.generic.assembly(f.base).catalog.propose({
+        kind: 'runtime.put',
+        name,
+        credential: 'key',
+        profile: 'plain',
+        harness: 'fourth',
+        create: true,
+      }),
+    ).rejects.toThrow('Use only letters, digits and dashes');
+  }
+});
+
+test('an unreadable login refuses a native read and cannot infer a tool for a new runtime', async () => {
+  const f = await fixture();
+  f.logins.get = async () => {
+    throw new Error('login unavailable');
+  };
+  expect(await f.api.resolve(RuntimeIdSchema.parse('custom'))).toMatchObject({
+    ok: false,
+    sentence: 'Login key does not exist',
+  });
+  await expect(
+    f.generic.assembly(f.base).catalog.propose({
+      kind: 'runtime.put',
+      name: 'custom',
+      credential: 'key',
+      profile: 'plain',
+      create: true,
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+});
 
 test('a fourth registered harness lists its real discovery separately, and key claude is never the Claude family', async () => {
   for (const key of ['fourth', 'claude']) {
@@ -862,7 +926,7 @@ test('the generic port resolves the configured default and its catalog without l
   expect((await f.api.resolve()).ok).toBe(true);
   const api = f.generic.api({
     ...f.api,
-    listFor: async () => [],
+    listFor: async () => await f.api.list(),
     derived: () => ({ runtimes: new Map(), profiles: new Map() }),
   });
   const logins = (await f.logins.list()).logins;

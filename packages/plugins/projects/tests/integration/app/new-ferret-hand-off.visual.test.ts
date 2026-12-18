@@ -215,7 +215,7 @@ describe('New ferret on a desktop: the project dropdown is a keyboard-usable dia
           });
         await tab.locator(TRIGGER).focus();
         await tab.keyboard.press('Enter');
-        const dialog = tab.getByRole('dialog', { name: 'Choose a project' });
+        const dialog = tab.getByRole('dialog', { name: 'Switch project' });
         await dialog.waitFor();
         expect(await tab.locator(TRIGGER).getAttribute('aria-expanded')).toBe('true');
         expect((await active()).search, 'focus moved to Search projects').toBe(true);
@@ -370,5 +370,12 @@ describe('New ferret: Folder | Project stays pending through a slow registry rea
             'the controls below do not jump when the read lands',
           ).toBeLessThanOrEqual(2);
           await snap(tab, viewport, scheme, 'slow-read');
+          await tab.locator(TRIGGER).click();
+          await tab.locator('[data-where-project-row] button[title]').first().click();
+          expect(await tab.locator(TRIGGER).textContent()).toContain('site');
+          expect(
+            Math.abs((await belowOf()) - before),
+            'the controls below stay in place after picking a project',
+          ).toBeLessThanOrEqual(2);
         }));
 });
