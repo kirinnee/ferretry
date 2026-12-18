@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import type { KnownHarnessKey, LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
+import {
+  type KnownHarnessKey,
+  type LaunchPart,
+  LaunchPartsRefusal,
+  type LaunchSpec,
+} from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { SecretName } from '@ferretry/core-vault/contract';
 import { type McpItem, mcpOAuthSecretNames } from '../../contract/index.ts';
@@ -149,5 +154,23 @@ describe('the catalog at launch', () => {
     expect(pinned(await partsFor('claude-code', live({ items: new Map([['aws', { command: 'aws-mcp' }]]) })))).toEqual(
       [],
     );
+  });
+});
+
+describe('a server environment that is not valid', () => {
+  test('refuses the launch with its own sentence (a LaunchPartsRefusal), never skips the source', async () => {
+    const items = new Map<string, McpItem>([['bad', { command: 'x', env: { 'not a name': 'v' } }]]);
+
+    const refused = new McpLaunchParts({
+      client: 'fy',
+      items: () => items,
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => undefined },
+      mcpFormat: () => 'json',
+      layered: async () => new Set(['bad']),
+    }).parts(spec('claude-code'));
+
+    await expect(refused).rejects.toBeInstanceOf(LaunchPartsRefusal);
+    await expect(refused).rejects.toThrow(/environment is invalid/u);
   });
 });
