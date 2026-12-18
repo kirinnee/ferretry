@@ -30,7 +30,7 @@ interface ShellExtras {
 }
 
 /**
- * Projects' CLI half: `fy project add|list|remove`. Registering sends an absolute path, resolved against the caller's
+ * Projects' CLI half: `fy project add|list|move|archive|unarchive|remove`. Registering sends an absolute path, resolved against the caller's
  * directory (the context's `cwd` when the shell supplies one, else this process's own).
  */
 export default implementCli(manifest, {
@@ -63,10 +63,24 @@ export default implementCli(manifest, {
           await controller.add(invocation.args[0] ?? '', {
             name: text(invocation, 'name'),
             json: on(invocation, 'json'),
+            bringBack: on(invocation, 'bring-back'),
+            fresh: on(invocation, 'fresh'),
           });
+        }),
+        'project archive': guarded(async invocation => {
+          await controller.archive(invocation.args[0] ?? '', true, { json: on(invocation, 'json') });
+        }),
+        'project unarchive': guarded(async invocation => {
+          await controller.archive(invocation.args[0] ?? '', false, { json: on(invocation, 'json') });
         }),
         'project list': guarded(async invocation => {
           await controller.list({ json: on(invocation, 'json') });
+        }),
+        'project move': guarded(async invocation => {
+          await controller.move(invocation.args[0] ?? '', invocation.args[1] ?? '', {
+            json: on(invocation, 'json'),
+            confirmHome: on(invocation, 'confirm-home'),
+          });
         }),
         'project remove': guarded(async invocation => {
           await controller.remove(invocation.args[0] ?? '', {

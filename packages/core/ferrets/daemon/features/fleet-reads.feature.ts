@@ -1,6 +1,7 @@
 import { ferretOf } from '@ferretry/core-gate/contract';
 import { ApiError, headerValue, jsonResponse } from '@ferretry/kernel/contract';
 import { FerretLiveReadSchema, SubtreeViewSchema } from '../../contract/index.ts';
+import { CausesAnswerSchema } from '../../contract/causes.ts';
 import { ConditionalFleetList } from '../lib/fleet-list/conditional.ts';
 import { milliseconds } from '@ferretry/std';
 import { liveRead } from '../lib/protocol/session-subtree.ts';
@@ -88,6 +89,14 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           throw new ApiError(409, `ferret ${id} has no stored last screen to read`, 'stored_snapshot_unavailable');
         return jsonResponse({ screen });
       },
+      // Who started, stopped and revived this ferret and why, from the causes written before each act: what `fy status`
+      // says when nobody can tell why a ferret vanished or came back.
+      'GET /v1/ferrets/:ferretId/causes': async call =>
+        jsonResponse(
+          CausesAnswerSchema.parse({
+            causes: (await service.core.ports.causes?.recent(await pathFerret(call))) ?? [],
+          }),
+        ),
       'GET /v1/ferrets/:ferretId/live': async call =>
         jsonResponse(FerretLiveReadSchema.parse(liveRead(await ingestEvidenceOf(await pathFerret(call))))),
     },

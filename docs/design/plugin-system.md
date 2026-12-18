@@ -336,6 +336,44 @@ And yes to the brief's question 2: it appears in "What devices may do" like ever
 because it **is** one — one row, two switches, the same sentences, the same one-way widen rule
 (`docs/grants.md:304-313`). What it does **not** get is a row per plugin.
 
+### 4.4 Switching a plugin on or off from a screen (built)
+
+**`plugin.configure` is still only the recommendation above.** The built 5.0 grant set is the nine capabilities in
+`packages/core/gate/contract/policy.ts`, and the switch uses `fleet.configure`, exactly as `PUT /v1/config/file` does for
+`plugins.yaml`: the same per-file verdict from Gate, the same unlock (a governed device does nothing until it has unlocked the
+machine with a passkey), the same loosening hold (turning a plugin ON is held for the owner unless the call may loosen), and
+the same `fleet.configured` audit line. A tenth capability would be a Gate change with its own grants screen; it is deferred, not refused.
+
+- **`POST /v1/plugins/switch`** `{ id, to: 'on' | 'off', withDependents?, withNeeds? }` is `fy plugin on|off` behind a screen. Both ask
+  the ONE reading in `@ferretry/kernel/contract` (`plugin-switch.ts`: `planSwitch`, `switchedPluginsText`) and write through the one
+  config writer, so there is no second opinion about what a switch means and no second writer:
+  - a **core** piece is refused (400 `core_plugin`);
+  - turning one **off** names the running plugins that need it first (409 `plugin_needed_by`, with `ids`); `withDependents: true` confirms and they go
+    along; turning one **on** names what it needs that is off (409 `plugin_needs_off`); `withNeeds: true` turns them on too;
+  - Board and Agenda ride one `work` switch, so turning either on says both start (`shown`);
+  - `plugins.yaml` is edited key by key, so a person's comments stay; a file the person broke is refused (422) and left as it is.
+- The answer says **`applied`** (written), **`pending`** (the edit loosens and waits for the owner; `changes` says what; the file in effect is unchanged
+  and `restartNeeded` is false until it is confirmed) or **`unchanged`** (the file already said so), and **`restartNeeded`**: the daemon picks its plugins
+  at boot, so it is true when what the daemon runs now differs from what the file says.
+- **`POST /v1/daemon/restart`** (the Updates plugin, `fleet.configure`, recorded `security.changed`; a ferret cannot; a governed device claims a fresh
+  passkey as for an update) starts the client's own `fy daemon restart`, detached, through the kernel's update host. That verb is what hands the daemon
+  back to whatever supervises it (systemd, launchd) or starts it again, and ferrets keep running through it. **It never restarts the daemon by itself**: when
+  the client cannot be started (no `fy` beside the daemon, as in a source run) the daemon is left running and the answer (409 `daemon_restart_unavailable`)
+  says how to restart by hand. With Updates off the route is not there and the screen says the same.
+
+**The screen: Settings › General › Plugins** (`packages/core/kernel/app/plugins/`). One row per plugin this machine has: its title, one plain
+line on what it is for, and a switch. A core piece sits under "Built in", says "Required" and has no switch. Each row says who needs it ("Needed by: …", from
+`buildPluginGraph` over the app's compiled manifests); what the machine runs now is its inventory (`GET /v1/plugins`), joined to the titles the app was
+built with. A manifest carries no summary, so the purpose lines are a table by id (`app/plugins/lib/purposes.ts`).
+
+- A press sends `POST /v1/plugins/switch`. A 409 (`plugin_needed_by` / `plugin_needs_off`) becomes one confirm step, "Turn off Voice and Speaker?", with the
+  machine's own sentence; yes re-sends with `withDependents` / `withNeeds`. `pending` is said as "Waiting for the owner to confirm", with what changes.
+  A passkey, when the machine asks for one, is raised by the shell around the call, as on every other settings screen.
+- **A switch changes nothing until a restart**, so a written switch shows a banner, "Restart to apply", naming what starts and stops, and **Restart now**
+  (`POST /v1/daemon/restart`). It is never silent: Restarting…, then the page asks what the machine runs until it is the new set, then Applied. A refused
+  restart shows the machine's own sentence (it says how to restart by hand); with Updates off the page says "Restart it on the machine: fy daemon restart".
+  The state of the banner lives outside the screen, per machine, so the app redrawing its views mid-restart does not lose it.
+
 ---
 
 ## 5. The UI half

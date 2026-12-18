@@ -3,6 +3,7 @@ import {
   FerretsPort,
   FerretStarted,
   LaunchRoots,
+  StartDecide,
   NEW_FERRET_PROJECT_SLOT,
 } from '@ferretry/core-ferrets/contract';
 import { appAction, definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
@@ -10,10 +11,16 @@ import {
   filesystemConfigure,
   filesystemUse,
   PROJECT_ACCOUNTS_AUDIT,
+  PROJECT_ARCHIVED_AUDIT,
+  PROJECT_UNARCHIVED_AUDIT,
   PROJECT_EXTRA_REPO_ADDED_AUDIT,
   PROJECT_EXTRA_REPO_REMOVED_AUDIT,
   PROJECT_FOLDER_CREATED_AUDIT,
+  PROJECT_MOVED_AUDIT,
   PROJECT_REGISTERED_AUDIT,
+  PROJECT_REPO_ORDER_AUDIT,
+  PROJECT_SETTINGS_PROPOSAL_CLEARED_AUDIT,
+  PROJECT_SETTINGS_PROPOSED_AUDIT,
   PROJECT_REPO_CLONED_AUDIT,
   PROJECT_REMOVED_AUDIT,
   PROJECT_RENAMED_AUDIT,
@@ -24,6 +31,7 @@ import {
   ProjectsFileSchema,
   PROJECT_SETTINGS_CONFIG,
   ProjectsPort,
+  SETTINGS_PROPOSALS_STATE,
   SUGGESTIONS_STATE,
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
@@ -56,7 +64,7 @@ export default definePlugin({
 
   // `launch.roots`: which folders are known projects decides whether a governed device's start is an ordinary act or
   // terminal access. `ferret.started`: a ferret started in an unregistered repository gets that folder suggested (never registered). Neither grants anything.
-  hooks: { takes: [{ hook: LaunchRoots, key: 'projects' }, { hook: FerretStarted }] },
+  hooks: { takes: [{ hook: LaunchRoots, key: 'projects' }, { hook: FerretStarted }, { hook: StartDecide }] },
 
   /**
    * How a ferret makes a worktree (docs/project-worktrees.md): every ferret, lead or helper, Claude or Codex, so the
@@ -138,6 +146,45 @@ export default definePlugin({
         audit: { record: PROJECT_RENAMED_AUDIT },
         guard: { none: 'answers the project record: its id, name and folder; no pane, page or vault text' },
       }),
+      // NEW in P2 (Projects design, "Folder moved"): the project’s folder was moved on disk; its id, name, board and settings stay.
+      route('POST /v1/projects/:id/move', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent:
+          'a move sets the folder to the one asked for, so a repeat after a lost answer leaves the same record',
+        audit: { record: PROJECT_MOVED_AUDIT },
+        guard: { none: 'answers the project record: its id, name and folder; no pane, page or vault text' },
+      }),
+      // NEW in P3 (Projects design, "Archived"): hide a project (no new ferret, board read-only) or put it back. Nothing is deleted.
+      route('POST /v1/projects/:id/archive', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent:
+          'archiving an archived project answers the same record, so a repeat after a lost answer is harmless',
+        audit: { record: PROJECT_ARCHIVED_AUDIT },
+        guard: { none: 'answers the project record: its id, name and folder; no pane, page or vault text' },
+      }),
+      route('POST /v1/projects/:id/unarchive', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'unarchiving a project that is not archived answers the same record',
+        audit: { record: PROJECT_UNARCHIVED_AUDIT },
+        guard: { none: 'answers the project record: its id, name and folder; no pane, page or vault text' },
+      }),
+      route('GET /v1/projects/:id/folder', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a read of whether one registered folder still exists' },
+        guard: { none: 'one yes or no; no folder name, no pane, page or vault text' },
+      }),
       // NEW in 5.0 (`fy project remove`, §2.3): a person's act, never a ferret's.
       route('DELETE /v1/projects/:id', {
         minimum: 'operator',
@@ -187,6 +234,16 @@ export default definePlugin({
         noStore: true,
         audit: { record: PROJECT_ACCOUNTS_AUDIT },
         guard: { none: 'answers the project record: account ids and repository names; no pane, page or vault text' },
+      }),
+      // NEW in P5 (multi-repo cards): the order a card's pull requests merge in. A person's act; it only narrows what may merge now.
+      route('PUT /v1/projects/:id/repo-order', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'saving the same order again answers the same order',
+        audit: { record: PROJECT_REPO_ORDER_AUDIT },
+        guard: { none: 'answers repository addresses (owner/name); no pane, page or vault text' },
       }),
       route('GET /v1/projects/:id/repos', {
         minimum: 'operator',
@@ -243,6 +300,36 @@ export default definePlugin({
           none: 'answers repository folder names and remote addresses (never with a password); no pane, page or vault text',
         },
       }),
+      // NEW in P8 ("Copy settings to…"): another machine's settings for this project, HELD for the owner. Nothing is applied here:
+      // the owner applies through the ordinary config-file write, where a loosening is held as ever. Person only, behind the unlock.
+      route('GET /v1/projects/:id/settings-proposal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        audit: { skip: 'a read of the settings another machine proposed (a file never holds a secret value)' },
+        guard: {
+          none: 'the held settings files, secret-free by the check made when they were received; no pane, page or vault text',
+        },
+      }),
+      route('PUT /v1/projects/:id/settings-proposal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'a proposal replaces the one held for the project, so a repeat leaves the same proposal',
+        audit: { record: PROJECT_SETTINGS_PROPOSED_AUDIT },
+        guard: { none: 'answers the held proposal: settings files with no secret value; no pane, page or vault text' },
+      }),
+      route('DELETE /v1/projects/:id/settings-proposal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'discarding a proposal that is not held answers the same empty answer',
+        audit: { record: PROJECT_SETTINGS_PROPOSAL_CLEARED_AUDIT },
+        guard: { none: 'answers that nothing is held; no pane, page or vault text' },
+      }),
       // NEW in &F6061 U5: the project's file finder, names only. A person's read of a registered folder, like the repos scan:
       // `filesystem.use` (a rescan reads and changes nothing on the host, so it is `use` too).
       route('GET /v1/projects/:id/files', {
@@ -276,6 +363,8 @@ export default definePlugin({
         args: [{ name: 'path', help: 'the folder, such as `.`' }],
         options: [
           { flag: '--name <name>', help: "the project's name; default: the folder's name" },
+          { flag: '--bring-back', help: 'the folder was a deleted project’s: bring its board back' },
+          { flag: '--fresh', help: 'the folder was a deleted project’s: start a new project instead' },
           { flag: '--json', help: 'print the project as JSON, with whether it was created' },
         ],
       }),
@@ -283,6 +372,27 @@ export default definePlugin({
         summary: 'every registered project: name, id and folder',
         args: [],
         options: [{ flag: '--json', help: 'print the registry as JSON' }],
+      }),
+      verb('project move', {
+        summary: 'point a project at the folder you moved it to; it keeps its id, name, board and settings',
+        args: [
+          { name: 'project', help: 'the project’s name, id or old folder' },
+          { name: 'folder', help: 'the folder it is in now, such as `.`' },
+        ],
+        options: [
+          { flag: '--confirm-home', help: 'say yes to making your whole home folder the project' },
+          { flag: '--json', help: 'print the project as JSON' },
+        ],
+      }),
+      verb('project archive', {
+        summary: 'hide a project: no new ferret starts in it and its board is read-only; nothing is deleted',
+        args: [{ name: 'project', help: 'the project’s name, id or folder' }],
+        options: [{ flag: '--json', help: 'print the project as JSON' }],
+      }),
+      verb('project unarchive', {
+        summary: 'put an archived project back in the list',
+        args: [{ name: 'project', help: 'the project’s name, id or folder' }],
+        options: [{ flag: '--json', help: 'print the project as JSON' }],
       }),
       verb('project remove', {
         summary: 'forget a registered project, showing its worktrees first; the folder itself is left alone',
@@ -342,7 +452,7 @@ export default definePlugin({
   ],
 
   data: {
-    state: [PROJECTS_STATE, SUGGESTIONS_STATE],
+    state: [PROJECTS_STATE, SUGGESTIONS_STATE, SETTINGS_PROPOSALS_STATE],
     // `config/projects/<project-id>.yaml`: a project's own settings (B5-19 S5). Removed with the project.
     config: [PROJECT_SETTINGS_CONFIG],
     readModels: ['projects'],

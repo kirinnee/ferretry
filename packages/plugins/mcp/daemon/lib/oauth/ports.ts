@@ -7,7 +7,7 @@
  * caller that could show it to anybody.
  */
 
-import type { McpOAuthRedirectMode } from '../../../contract/index.ts';
+import type { McpOAuthOrigin, McpOAuthRedirectMode } from '../../../contract/index.ts';
 import type { SecretName, SecretSummary } from '@ferretry/core-vault/contract';
 
 /** One HTTP exchange, as the client needs it: a status, a header lookup and a bounded body. */
@@ -64,6 +64,8 @@ export interface McpOAuthServer {
    * `auth: oauth`. It is listed among the connections only once it has a sign-in.
    */
   readonly optional?: true;
+  /** Where it is declared, for the Sign-ins list. Absent: a component, which is `global`. */
+  readonly origin?: McpOAuthOrigin;
   /** Absent for a server Ferretry starts as a command: there is nothing to sign in to. */
   readonly url?: string;
   readonly auth?: 'oauth';
@@ -157,6 +159,8 @@ export interface McpOAuthRecord extends McpOAuthClientAuth {
   readonly renewable: boolean;
   /** The provider rejected the refresh token: only a new sign-in helps. */
   readonly needsSignIn?: boolean;
+  /** Why the last renewal failed, in fixed words; cleared by the next one that works. */
+  readonly lastRenewError?: string;
 }
 
 /** The whole document at `<FY_HOME>/state/mcp-oauth.json`. It never holds a value from the store. */

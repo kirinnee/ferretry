@@ -3,7 +3,6 @@
  * MCP server in every scope — held in memory, so the inventory reads exactly these and nothing else.
  */
 import type { McpOAuthConnection } from '../../../contract/index.ts';
-import { claudeApproval, claudeApprovalKeys, claudeProjectEntry } from '../../../daemon/lib/inventory/declarations.ts';
 import {
   KnownAndFerretFolders,
   type McpInventoryFolder,
@@ -17,10 +16,6 @@ import {
   type McpInventoryComponent,
   type McpInventoryDeps,
 } from '../../../daemon/lib/inventory/service.ts';
-import {
-  type McpProjectApprovals,
-  type McpProjectApprovalsRequest,
-} from '../../../daemon/lib/inventory/project-sign-in.ts';
 
 export const CLAUDE_HOME = '/fy/fleet/homes/claude-work-id';
 export const CODEX_HOME = '/fy/fleet/homes/codex-work-id';
@@ -164,25 +159,3 @@ export function inventoryWorld(files?: Map<string, unknown>): InventoryWorld {
     } satisfies McpInventoryDeps,
   });
 }
-
-/**
- * The launch harness's answer to `approvedProjectServers`, the way the Claude Code plugin reads its own home (today's
- * rules), over these in-memory documents: a Claude home that is `BROKEN` cannot answer; Codex takes no project server.
- */
-export const documentApprovals =
-  (files: Map<string, unknown>) =>
-  async ({ account, root, servers }: McpProjectApprovalsRequest): Promise<McpProjectApprovals> => {
-    if (account.harness !== 'claude-code') return { state: 'not-taken', reason: 'Codex takes no project server.' };
-    const home = files.get(`${account.home}/.claude.json`) ?? null;
-    const settings = files.get(`${account.home}/settings.json`) ?? null;
-    if (home === BROKEN || settings === BROKEN) return { state: 'unreadable', reason: 'a home document is not JSON.' };
-    return {
-      state: 'read',
-      servers: Object.fromEntries(
-        servers.map(name => [
-          name,
-          claudeApproval(name, claudeProjectEntry(home, root), [claudeApprovalKeys(settings)]),
-        ]),
-      ),
-    };
-  };

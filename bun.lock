@@ -18,6 +18,7 @@
         "semantic-release": "^25.0.8",
         "should": "^13.2.3",
         "typescript": "^7.0.2",
+        "zod": "4.4.3",
       },
     },
     "packages/app": {
@@ -281,6 +282,8 @@
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-acp": "workspace:*",
+        "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/std": "workspace:*",
         "react": "^19.0.0",
         "zod": "4.4.3",
@@ -626,6 +629,7 @@
       "dependencies": {
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-acp": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
         "@ferretry/std": "workspace:*",
         "zod": "4.4.3",
@@ -705,6 +709,8 @@
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-board": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-pulls": "workspace:*",
+        "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/plugin-terminals": "workspace:*",
         "@ferretry/std": "workspace:*",
         "zod": "4.4.3",
@@ -801,6 +807,25 @@
         "react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/plugin-host": {
+      "name": "@ferretry/plugin-plugin-host",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "react": "^19.0.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@happy-dom/global-registrator": "^20.11.1",
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "react-dom": "^19.0.0",
+      },
+    },
     "packages/plugins/projects": {
       "name": "@ferretry/plugin-projects",
       "version": "5.0.0",
@@ -833,6 +858,7 @@
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/core-vault": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-board": "workspace:*",
         "@ferretry/plugin-connections": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
         "@ferretry/plugin-git-accounts": "workspace:*",
@@ -962,6 +988,14 @@
         "@types/react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/streaming": {
+      "name": "@ferretry/plugin-streaming",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+      },
+    },
     "packages/plugins/terminals": {
       "name": "@ferretry/plugin-terminals",
       "version": "5.0.0",
@@ -1009,6 +1043,18 @@
         "@types/react": "^19.0.0",
         "@types/react-dom": "^19.0.0",
         "react-dom": "^19.0.0",
+      },
+    },
+    "packages/plugins/tools": {
+      "name": "@ferretry/plugin-tools",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-projects": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
       },
     },
     "packages/plugins/updates": {
@@ -1121,6 +1167,27 @@
         "@types/react-test-renderer": "^19.0.0",
         "react-dom": "^19.0.0",
         "react-test-renderer": "^19.0.0",
+      },
+    },
+    "packages/plugins/writing": {
+      "name": "@ferretry/plugin-writing",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "lucide-react": "^0.468.0",
+        "react": "^19.0.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@happy-dom/global-registrator": "^20.11.1",
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "react-dom": "^19.0.0",
       },
     },
     "packages/std": {
@@ -1258,6 +1325,8 @@
 
     "@ferretry/plugin-packs": ["@ferretry/plugin-packs@workspace:packages/plugins/packs"],
 
+    "@ferretry/plugin-plugin-host": ["@ferretry/plugin-plugin-host@workspace:packages/plugins/plugin-host"],
+
     "@ferretry/plugin-projects": ["@ferretry/plugin-projects@workspace:packages/plugins/projects"],
 
     "@ferretry/plugin-pulls": ["@ferretry/plugin-pulls@workspace:packages/plugins/pulls"],
@@ -1272,9 +1341,13 @@
 
     "@ferretry/plugin-skills": ["@ferretry/plugin-skills@workspace:packages/plugins/skills"],
 
+    "@ferretry/plugin-streaming": ["@ferretry/plugin-streaming@workspace:packages/plugins/streaming"],
+
     "@ferretry/plugin-terminals": ["@ferretry/plugin-terminals@workspace:packages/plugins/terminals"],
 
     "@ferretry/plugin-tidy": ["@ferretry/plugin-tidy@workspace:packages/plugins/tidy"],
+
+    "@ferretry/plugin-tools": ["@ferretry/plugin-tools@workspace:packages/plugins/tools"],
 
     "@ferretry/plugin-updates": ["@ferretry/plugin-updates@workspace:packages/plugins/updates"],
 
@@ -1283,6 +1356,8 @@
     "@ferretry/plugin-voice": ["@ferretry/plugin-voice@workspace:packages/plugins/voice"],
 
     "@ferretry/plugin-warden": ["@ferretry/plugin-warden@workspace:packages/plugins/warden"],
+
+    "@ferretry/plugin-writing": ["@ferretry/plugin-writing@workspace:packages/plugins/writing"],
 
     "@ferretry/std": ["@ferretry/std@workspace:packages/std"],
 

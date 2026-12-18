@@ -88,6 +88,7 @@ function memoryStore(initial: readonly ProjectInfo[] = []): RegistryStore & { fi
   const store = {
     file: { format: 1, projects: [...initial] } as ProjectsFile,
     read: async () => store.file.projects,
+    tombstones: async () => store.file.tombstones ?? [],
     update: (change: (current: ProjectsFile) => ProjectsFile) => {
       const run = chain.then(async () => {
         await Promise.resolve();

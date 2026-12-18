@@ -1,6 +1,7 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
+import { ANTIGRAVITY_TOKEN_FILE } from '../../contract/index.ts';
 import { isolatedEnvironment } from './environment.ts';
 
 /** Where agy reads each thing, below the ferret's private HOME (`<home>/home`): its documented global paths. */
@@ -12,10 +13,12 @@ export const ANTIGRAVITY_FACTS = {
   instructionFile: 'GEMINI.md',
   skillsDir: 'skills',
   mcp: { format: 'json' as const, file: 'mcp_config.json' },
-  // agy documents no transcript file, so no byte parser exists for this id.
+  // agy documents no transcript file, so no byte parser exists for this id (an ACP ferret's transcript is Ferretry's own `acp-v1` record, read through the ACP port).
   transcriptFormat: 'antigravity-none',
   catalogHalf: 'antigravity',
 };
+/** agy 1.5.24’s file, still valid on configured older copies. */
+const TOKEN_FILE_1_5_24 = '.gemini/antigravity-cli/antigravity-oauth-token';
 const SETTINGS_FILE = '.gemini/antigravity-cli/settings.json';
 
 const record = (value: JsonValue): value is Record<string, JsonValue> =>
@@ -52,6 +55,17 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
   const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
   return {
     homeFor,
+    /**
+     * Whether either agy sign-in token file (legacy or 1.5.32's `-unified`) is in the ferret's private HOME. Names a file only, never its
+     * contents. A host whose sign-in lives in the OS keyring (macOS) has no file, so this is `false` there (README: Known gaps).
+     */
+    async hasToken(ferret: FerretId): Promise<boolean> {
+      const home = root(ferret);
+      for (const file of [ANTIGRAVITY_TOKEN_FILE, TOKEN_FILE_1_5_24]) {
+        if ((await home.fileIdentity(resolve(home, `home/${file}`))) !== undefined) return true;
+      }
+      return false;
+    },
     async prepareHome(spec: LaunchSpec) {
       if (spec.home !== (await homeFor(spec.ferret)))
         throw new LaunchRefusal('The launch home is not this ferret’s Antigravity home');

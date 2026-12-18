@@ -1,3 +1,4 @@
+import type { CauseActor, CauseRecord } from '../../../contract/causes.ts';
 import type { FerretLiveRead, FerretSummary } from '../../../contract/index.ts';
 import type { ICellColour } from './ports.ts';
 
@@ -39,6 +40,33 @@ function endedLines(view: FerretSummary, lastWords: string | undefined): string[
   const words =
     lastWords === undefined ? [] : [`  its last words:`, ...lastWords.split('\n').map(line => `    ${line}`)];
   return [`  ended: ${why}`, ...words];
+}
+
+/** Who a cause was by, in the words a person reads: the owner is "you". */
+function causeWho(actor: CauseActor): string {
+  switch (actor.kind) {
+    case 'owner':
+      return 'you';
+    case 'ferret':
+      return `ferret ${actor.id}`;
+    case 'warden':
+      return 'the Warden';
+    case 'plugin':
+      return `the ${actor.id} plugin`;
+    case 'daemon':
+      return 'the daemon';
+    case 'reboot':
+      return 'a reboot';
+  }
+}
+
+/** The latest starts, stops and revives of a ferret, each with who asked and why (empty when none is kept). */
+function causeLines(causes: readonly CauseRecord[] | undefined): string[] {
+  if (causes === undefined || causes.length === 0) return [];
+  return [
+    '  latest starts and stops:',
+    ...causes.map(cause => `    ${cause.at}  ${cause.act} by ${causeWho(cause.actor)}: ${cause.reason}`),
+  ];
 }
 
 /** The short reason a stopped ferret's end was nobody's choice, or `undefined` (a live ferret, a stop, a finish). */
@@ -137,13 +165,19 @@ function detailLines(view: FerretSummary, live: FerretLiveRead | undefined): str
 }
 
 /** The single-ferret detail block printed by `status`, `start`, `resume` and `rename --json`-less answers. */
-export function renderFerret(view: FerretSummary, lastWords?: string, live?: FerretLiveRead): string[] {
+export function renderFerret(
+  view: FerretSummary,
+  lastWords?: string,
+  live?: FerretLiveRead,
+  causes?: readonly CauseRecord[],
+): string[] {
   return [
     headline(view),
     `  ${view.folder}`,
     `  ${view.state} since ${view.stateAt}; started ${view.createdAt}`,
     ...detailLines(view, live),
     ...endedLines(view, lastWords),
+    ...causeLines(causes),
   ];
 }
 

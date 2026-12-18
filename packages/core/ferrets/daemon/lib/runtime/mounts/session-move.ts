@@ -121,8 +121,8 @@ export class SessionMoveError extends Error {
   constructor(
     readonly failure: SessionMoveFailure,
     message: string,
-    /** The data behind the sentence: the inventory on a `refused`, the two windows on a `context_downgrade`. */
-    readonly data?: { readonly inflight?: MoveRefusal; readonly downgrade?: ContextDowngrade },
+    /** The data behind the sentence: the inventory on a `refused`, the two windows on a `context_downgrade` (none when the target's window is unknown). */
+    readonly data?: { readonly inflight?: MoveRefusal; readonly downgrade?: ContextDowngrade | undefined },
   ) {
     super(message);
     this.name = 'SessionMoveError';

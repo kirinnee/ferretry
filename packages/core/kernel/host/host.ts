@@ -9,10 +9,9 @@ import type {
   SelfCountersPort,
   UpdateHostPort,
 } from '../contract/ports.ts';
-import type { Instant } from '@ferretry/std';
+import { type Instant, milliseconds } from '@ferretry/std';
 import { notBuiltSummary } from '../contract/doctor.ts';
 import { decideHome } from '../contract/home.ts';
-import { milliseconds } from '@ferretry/std';
 import type {
   AgentControlReader,
   InputHolds,
@@ -35,8 +34,7 @@ import {
   WorkFoldersPort,
 } from '../contract/bound.ts';
 import type { ConfigDef, PortToken } from '../contract/define.ts';
-import type { ApiRequest, ApiResponse } from '../contract/http.ts';
-import { ApiError, errorResponse } from '../contract/http.ts';
+import { ApiError, type ApiRequest, type ApiResponse, errorResponse } from '../contract/http.ts';
 import { BUILD_TIME } from '../contract/build-time.ts';
 import { bootBuild } from './build-identity.ts';
 import type { ConfigStatus } from './config/service.ts';
@@ -120,6 +118,7 @@ import {
   kernelTools,
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
+import { claimedSegmentsOf } from './router.ts';
 import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
@@ -152,7 +151,7 @@ import { type UpdateHostFiles, undeclaredUpdateHost } from './adapters/update-ho
 import { PRODUCT_BINARIES } from './binaries.ts';
 import { hostProgramLines } from './doctor-programs.ts';
 import { descriptorReachNote } from './descriptor-reach.ts';
-import { doctorReport } from './doctor-report.ts';
+import { doctorReport, StoreWatch } from './doctor-report.ts';
 import { createIdentitySigner, signerFor } from './session/signer.ts';
 import { relayDirectoryFrom } from './relay-directory.ts';
 import { type DaemonTimings, DEFAULT_DAEMON_TIMINGS } from './session/timings.ts';
@@ -356,6 +355,8 @@ export interface HostOptions {
   readonly enabled?: (id: string) => boolean;
   /** The generated contract hash per package (§9.6): the effective hash, or with `'member'` the member-surface hash. */
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
+  /** The hash of a plugin's client half as this release compiled it (the generated registry), for the plugins port. */
+  readonly clientHash?: (id: string) => string | undefined;
   readonly instructionText?: (plugin: string, path: string) => string | undefined;
   /** The local listener (Unix socket + loopback port); started at step 7. */
   readonly listen?: (host: RunningHost) => Promise<Listening>;
@@ -544,6 +545,7 @@ async function bootLocked(
   };
   const log = scopedLog(adapters.logSink, 'kernel');
   const clock = adapters.clock;
+  const storeWatch = new StoreWatch((sentence, fields) => log.warn(sentence, fields));
 
   // Home and fence, identity (before anything is read from the home).
   const opened = await openHome(adapters.fs, home, `fyd ${options.version}`, clock.now() as Instant);
@@ -673,8 +675,10 @@ async function bootLocked(
 
   // 1. Check the enabled graph.
   phases.mark('check');
+  const chatSet = new Set(manifests.filter(manifest => manifest.chatSet === true).map(manifest => manifest.id));
+  const simpleKeeps = (id: string): boolean => pluginsYaml?.simple !== 'on' || chatSet.has(id);
   const yamlEnabled = (id: string): boolean =>
-    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id));
+    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id, chatSet.has(id)));
   const planWith = (on: (id: string) => boolean) => {
     const planned = HookEngine.plan(
       manifests.filter(manifest => on(manifest.id)),
@@ -755,7 +759,7 @@ async function bootLocked(
       // `work` not on, Board and Agenda stay off here too. A work plugin's OWN `off` line is recovered like any other.
       const workOn = pluginsYaml?.work === 'on';
       const fallback = (id: string): boolean =>
-        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)));
+        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)) && simpleKeeps(id));
       const kept = planWith(fallback);
       if (kept.stranded.length === 0) {
         const turnedOff = manifests.filter(
@@ -1046,7 +1050,7 @@ async function bootLocked(
         caller => receipts.unsettled(caller),
       ),
       workers: workersFor(
-        adapters.workers,
+        storeWatch.portFor(manifest.id, adapters.workers),
         () => {
           const port = records.get(manifest.id)?.state?.port as HostStatePort | undefined;
           return port === undefined ? undefined : (def, name) => port.sqliteGrant(def, name);
@@ -1165,6 +1169,24 @@ async function bootLocked(
           if (frozen === undefined) throw new TypeError('the post-build snapshot is read after build, not during it');
           return frozen;
         },
+      },
+      plugins: {
+        // The live table AND every route any compiled-in plugin declares, switched off or not: an added plugin must not take
+        // the first segment a built-in plugin owns, because turning that plugin on later would put two owners on one name.
+        claimedSegments: () =>
+          claimedSegmentsOf([...routes, ...manifests.flatMap(entry => entry.actions?.routes ?? [])]),
+        inventory: () =>
+          manifests.map(entry => {
+            const status = records.get(entry.id)?.status;
+            const clientHash = options.clientHash?.(entry.id);
+            return {
+              id: entry.id,
+              version: entry.version,
+              core: entry.core,
+              on: status === 'serving' || status === 'skeleton' || status === 'damaged',
+              ...(clientHash === undefined ? {} : { clientHash }),
+            };
+          }),
       },
       lifecycle,
       contract: {
@@ -1446,6 +1468,10 @@ async function bootLocked(
         name !== ConfigChanged.name || configFrameShown(bound.admission, request, payload, CONFIG_FILE_READ),
     },
     snapshot: () => frozen as PostBuildSnapshot,
+    switching: {
+      manifests: () => manifests,
+      running: id => inventory().find(entry => entry.id === id)?.on,
+    },
     config: {
       writer: () => configWriter,
       admission: () => bound.admission,
@@ -1584,7 +1610,7 @@ async function bootLocked(
   // The receipts of `via: 'kernel'` idempotent routes (CORE-6d): a worker-db store on its own thread, opened at boot without
   // waiting for it (a call that needs it waits for the open), closed with the host. The old `receipts.sqlite` is never read.
   let receiptOpening: Promise<SettlingWorkerDb> | undefined;
-  const receiptWorkers = workersFor(adapters.workers, () => () => ({
+  const receiptWorkers = workersFor(storeWatch.portFor('kernel', adapters.workers), () => () => ({
     path: join(home, 'state', 'kernel', ReceiptsFile.path),
     label: RECEIPT_FILE_NAME,
   }));
@@ -1601,6 +1627,7 @@ async function bootLocked(
   const oldReceiptFile = join(home, OLD_RECEIPT_FILE_NAME);
   /** The receipt store's standing doctor lines: a store that cannot be used, a file grown too big, an old file left behind. */
   const receiptLines = async (): Promise<readonly DoctorLine[]> => [
+    ...storeWatch.lines(),
     ...(receipts.trouble === undefined
       ? []
       : [{ plugin: 'kernel', state: 'fail' as const, name: 'receipts', detail: receipts.trouble }]),

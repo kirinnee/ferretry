@@ -34,9 +34,14 @@ import { SetupBanner } from '../features/project-setup/setup-banner.tsx';
 import { ProjectMergingLine } from '../features/project-setup/merging-line.tsx';
 import { needsSetup } from '../features/project-setup/settings-model.ts';
 import { useProjectSettings } from '../features/project-setup/use-project-settings.ts';
+import { FolderMissing } from '../features/move-folder/folder-missing.tsx';
+import { useFolderPresence } from '../features/move-folder/use-folder-present.ts';
 import { ProjectRepos } from '../features/clone-repo/project-repos.tsx';
 import { ProjectWorktrees } from '../features/worktrees/project-worktrees.tsx';
 import { ProjectBoardSwitch } from './project-board-switch.tsx';
+import { ArchivedBanner } from '../features/archive/archived-banner.tsx';
+import { ProjectGone } from '../features/archive/project-gone.tsx';
+import { isArchived } from '../features/archive/archive-model.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import { ProjectFiles } from './project-files.tsx';
 import { ProjectProvenance } from './project-provenance.tsx';
@@ -104,6 +109,7 @@ function ProjectDetailView({
   // once; closing the steps reads it again, so the banner goes as soon as the setup is done.
   const settings = useProjectSettings(client, project.id);
   const [finishing, setFinishing] = useState(false);
+  const folder = useFolderPresence(client, project.id, project.path);
   const connectProvided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
   const connectAccount = isProjectsConnectAccount(connectProvided) ? connectProvided : undefined;
   const runtime = settings.reading.phase === 'ready' ? settings.reading.settings.defaults?.runtime : undefined;
@@ -152,18 +158,25 @@ function ProjectDetailView({
               style={{ height: 'auto' }}
               data-project-start=""
               data-variant="primary"
+              disabled={isArchived(project)}
               type="button"
               onClick={() => onNavigate(startFerretHref(daemon, project.path, runtime))}
             >
               Start a ferret here
             </button>
-            <p className="m-0 text-meta text-muted">Starts in this project’s folder</p>
+            <p className="m-0 text-meta text-muted">
+              {isArchived(project) ? 'Unarchive it to start a ferret' : 'Starts in this project’s folder'}
+            </p>
           </div>
         </div>
       </div>
 
       {/* Computed from the folder, never stored: a project that already is the home folder says so every time it is opened. */}
       {isBroadRootSpelling(project.path) && <HomeFolderWarning />}
+
+      {isArchived(project) && <ArchivedBanner client={client} project={project} onUnarchived={onAccountsSaved} />}
+
+      {folder.presence === 'missing' && <FolderMissing client={client} project={project} onMoved={onAccountsSaved} />}
 
       {settings.reading.phase === 'ready' && needsSetup(settings.reading.settings) && (
         <SetupBanner
@@ -344,19 +357,7 @@ export function ProjectDetailPage({
   const parsed = candidate === undefined ? undefined : ProjectInfoSchema.safeParse(candidate);
   const project = parsed?.success ? parsed.data : undefined;
   if (project === undefined)
-    return (
-      <main className="grid gap-panel p-panel" data-project-detail="missing">
-        <section className="kt-panel grid gap-sm p-panel" role="status">
-          <h1 className="m-0 font-display text-title font-bold">Project unavailable</h1>
-          <p className="m-0 text-ui text-muted">
-            This daemon no longer holds that project. The bookmark was kept so you can see what changed.
-          </p>
-          <button className="kt-btn w-fit" type="button" onClick={() => navigate(projectsPath(daemon))}>
-            View registered projects
-          </button>
-        </section>
-      </main>
-    );
+    return <ProjectGone client={client} projectId={projectId} onOpenProjects={() => navigate(projectsPath(daemon))} />;
 
   return (
     <ProjectDetailView

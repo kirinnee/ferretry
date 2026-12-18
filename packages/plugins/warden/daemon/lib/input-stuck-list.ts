@@ -89,7 +89,6 @@ export class StuckInputList {
           'it and send it again. A ferret leaves this list once it takes a turn again.',
         waitingSince: since,
         notice: true,
-        ping: true,
         kind: 'info',
       },
       ids,

@@ -11,6 +11,7 @@ import {
   workLaneOfOldLane,
   workBadges,
   workLaneOfTask,
+  waitsOnWorld,
 } from '../../../contract/index.ts';
 import type { BoardIndex } from '../board/graph.ts';
 
@@ -35,6 +36,8 @@ export interface WorkViewInputs {
   readonly index: BoardIndex;
   /** The derived blocks: unfinished dependencies (`blockedBy`). */
   readonly blockedBy: TaskView['blockedBy'];
+  /** A block waits on a task that is gone or ended without finishing (danglingBy). */
+  readonly dangling: boolean;
   readonly openAsks: TaskView['openAsks'];
   /** The injected clock's instant: a snooze past it no longer parks the task. */
   readonly now: string;
@@ -62,7 +65,8 @@ export const workViewFacts = (
         stage: task.work?.stage ?? null,
         dropped,
         hasDeadline: task.work?.deadline !== undefined,
-        blocked: inputs.blockedBy.length > 0 || task.blocked !== null,
+        blocked: inputs.blockedBy.length > 0 || waitsOnWorld(task),
+        dangling: inputs.dangling,
         asksOwner: inputs.openAsks.length > 0,
       }),
     ],

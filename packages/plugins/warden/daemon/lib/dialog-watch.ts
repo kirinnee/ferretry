@@ -83,6 +83,8 @@ export interface WatchedDialog {
    * row for. Only this chooses a rule and a key: what the screen prints may confirm it and never replaces it.
    */
   readonly harness?: RecordedFamily;
+  /** Whether the owner drives this ferret's terminal (Ferrets' own word for the session). Absent: not known, read as interactive. */
+  readonly mode?: 'auto' | 'interactive';
   readonly dialog: WatchedDialogWords;
 }
 
@@ -193,6 +195,10 @@ export interface DialogWatchPorts {
   readonly notices: DialogNoticePort;
   /** Leaves the screens a rule knows how to leave, before the owner is told of anything (`dialog-clear.ts`). Absent: none is. */
   readonly clear?: { clear(dialogs: readonly WatchedDialog[]): Promise<{ readonly toTell: readonly WatchedDialog[] }> };
+  /** Answers the shell-command prompts the rules judge, after the clear and before the owner is told of anything (`command-prompt.ts`). */
+  readonly prompts?: {
+    handle(dialogs: readonly WatchedDialog[]): Promise<{ readonly toTell: readonly WatchedDialog[] }>;
+  };
   record(type: string, data: Readonly<Record<string, string>>): void;
 }
 
@@ -220,6 +226,14 @@ export class WardenDialogWatch {
           dialogs = (await this.ports.clear.clear(dialogs)).toTell;
         } catch (error) {
           this.ports.record('fleet.warden_dialog_clear_unavailable', { reason: String(error).slice(0, 200) });
+        }
+      }
+      // A shell-command prompt is answered, never carded: what it hands back is a prompt it may not answer.
+      if (enabled && this.ports.prompts !== undefined) {
+        try {
+          dialogs = (await this.ports.prompts.handle(dialogs)).toTell;
+        } catch (error) {
+          this.ports.record('fleet.warden_command_prompt_unavailable', { reason: String(error).slice(0, 200) });
         }
       }
       const plan = planDialogNotices({ dialogs, memory });

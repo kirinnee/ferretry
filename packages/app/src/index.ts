@@ -102,6 +102,16 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
+export {
+  type AskRef,
+  openRequest,
+  type RequestCard,
+  type RequestCardHooks,
+  type RequestKind,
+  requestOpens,
+  useRegisterRequestKind,
+  useRequestKinds,
+} from './shell/request-kinds.ts';
 
 // ─── the paired daemons ────────────────────────────────────────────────────────────────────────────────────────────
 export {
@@ -197,6 +207,7 @@ export {
   type AppHookProvider,
   type AppHookProviders,
   useAppHook,
+  useCompiledPlugins,
   usePluginOffered,
 } from './shell/app-hooks.ts';
 /** @public This device's theme, read on any screen, daemon-less ones included (§5.2: a device setting; shell contract S9). */
@@ -360,7 +371,17 @@ export {
   TableViewPreferenceStore,
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
-export { type ProseProps, ProseView } from './prose/prose-view.tsx';
+export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
+export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
+export {
+  browserHeightStorage,
+  deviceHeights,
+  type HeightStorage,
+  heightKey,
+  RENDERED_HEIGHT_KEY,
+  RenderedHeights,
+} from './prose/rendered-height.ts';
 export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
 export {
   escapeHtml,
@@ -538,3 +559,6 @@ export {
   memberWalk,
   RELAY_MEMBER_DEADLINE_MS,
 } from './connect/member.ts';
+
+// ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
+export { PluginsSettings } from './loading/plugins-settings.tsx';

@@ -1,7 +1,11 @@
-import { VOICE_CONFIG } from '../../contract/index.ts';
+import { DEFAULT_VOICE_CONFIG, VOICE_CONFIG } from '../../contract/index.ts';
 import { StateEngineFiles } from '../adapters/state-engine-files.ts';
+import { KWS_DIR } from '../lib/engine/catalog.ts';
+import { DetectorEngine } from '../lib/engine/detector-engine.ts';
+import { KeywordEngine } from '../lib/engine/keyword-engine.ts';
 import { SpeechEngine } from '../lib/engine/engine.ts';
-import type { SpeechThread } from '../lib/engine/ports.ts';
+import { KEYWORD_LINES } from '../lib/stream/keyword-spotter.ts';
+import type { KeywordThread, SpeechThread } from '../lib/engine/ports.ts';
 import { GOOGLE_MODEL, GOOGLE_SMALL_MODEL, googleTargetFor } from '../lib/google/catalog.ts';
 import type { GoogleThread } from '../lib/google/turns.ts';
 import { engineRoutes } from '../routes/engine.ts';
@@ -14,9 +18,38 @@ export default {
     const { kernel } = f;
     const host = built(f.late.host, 'voice host');
     const engineLog = kernel.log.child('engine');
+    const http = { request: async (url: string, init?: RequestInit) => await kernel.fetch.request(url, init) };
+    const proofs = built(f.late.proofs, 'file proofs');
+    const files = new StateEngineFiles(kernel.state, kernel.hostFacts, host.bulk, proofs);
+    // The keyword spotter of a playing reply: a speech thread of its own in the voice host, its model in a folder of its own.
+    const keywords = new KeywordEngine({
+      http,
+      clock: kernel.clock,
+      engineFiles: files,
+      files: new StateEngineFiles(kernel.state, kernel.hostFacts, host.bulk, proofs, KWS_DIR),
+      native: built(f.late.native, 'native parts'),
+      start: () => host.channel('speech', 'keyword spotter') as KeywordThread,
+      keywords: KEYWORD_LINES,
+      enabled: () => (kernel.config.file(VOICE_CONFIG) ?? DEFAULT_VOICE_CONFIG).keywordSpotter,
+      log: {
+        info: (message, fields) => engineLog.info(message, fields),
+        warn: (message, fields) => engineLog.warn(message, fields),
+      },
+    });
+    // The native engine's pause check: Silero on a speech thread of its own, so it never waits behind a Parakeet decode.
+    const detector = new DetectorEngine({
+      clock: kernel.clock,
+      start: () => host.channel('speech', 'voice detector') as SpeechThread,
+      log: {
+        info: (message, fields) => engineLog.info(message, fields),
+        warn: (message, fields) => engineLog.warn(message, fields),
+      },
+    });
     const engine = new SpeechEngine({
-      http: { request: async (url, init) => await kernel.fetch.request(url, init) },
-      files: new StateEngineFiles(kernel.state, kernel.hostFacts, host.bulk, built(f.late.proofs, 'file proofs')),
+      http,
+      files,
+      keywords,
+      detector,
       clock: kernel.clock,
       machine: () => kernel.identity.daemonName,
       native: built(f.late.native, 'native parts'),
@@ -33,13 +66,18 @@ export default {
       // Every engine, native or WebAssembly, is a channel of the one host: a fault in a native library ends the host and not this daemon.
       start: () => host.channel('speech', 'speech engine') as SpeechThread,
       // The speaker model (speaker recognition, `45-speaker.feature.ts`) is fetched beside the engine once an Install has succeeded.
-      afterInstall: () => f.late.speaker?.prefetch(),
+      afterInstall: () => {
+        f.late.speaker?.prefetch();
+        keywords.prefetch();
+      },
+      // Its size is part of the native Install's, its notice goes out with the view, and Remove deletes it.
+      companion: () => f.late.speaker,
       log: {
         info: (message, fields) => engineLog.info(message, fields),
         warn: (message, fields) => engineLog.warn(message, fields),
       },
     });
-    kernel.lifecycle.onStop(() => void engine.unload());
+    kernel.lifecycle.onStop(() => void Promise.all([engine.unload(), keywords.unload()]));
     f.late.engine = engine;
     return { routes: engineRoutes(engine), port: { engine } };
   },

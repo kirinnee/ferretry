@@ -4,6 +4,7 @@ import {
   type LaunchPart,
   type LaunchPartSource,
   type LaunchSpec,
+  LaunchPartsRefusal,
 } from '@ferretry/core-ferrets/contract';
 import {
   optionalSecretReference,
@@ -22,7 +23,12 @@ import {
   mcpTokenCommand,
 } from '../../contract/index.ts';
 import { isSseAddress } from './inventory/declarations.ts';
-import type { ProjectMcpLaunchShare } from './inventory/project-sign-in.ts';
+import type { LiveCatalog, McpCatalogSubject } from './catalog/service.ts';
+import { repoConfig, withDeclaredHeaders } from './catalog/repo-config.ts';
+
+/** What a server the launch turns off is written as: it never runs, and no repository text is copied into it. */
+const BLOCKED_COMMAND = 'false';
+const BLOCKED_ADDRESS = 'http://localhost.invalid/';
 
 /** The document a harness takes its MCP servers in (`HarnessFacts.mcp.format`). */
 type McpDocumentFormat = 'json' | 'toml';
@@ -44,7 +50,7 @@ export function mcpParts(
   for (const [name, item] of [...items].sort(([left], [right]) => left.localeCompare(right))) {
     if (item.harness !== undefined && item.harness !== harness) continue;
     if (item.env !== undefined && !McpEnvSchema.safeParse(item.env).success)
-      throw new Error(
+      throw new LaunchPartsRefusal(
         `The MCP server environment is invalid. Store credentials with fy secret set NAME and use \${secret:NAME}.`,
       );
     parts.push({ kind: 'mcp', name, config: plainConfig(item, format) });
@@ -61,7 +67,12 @@ export function mcpParts(
 function plainConfig(item: McpItem, format: McpDocumentFormat | undefined): JsonValue {
   const { harness: _harness, ...config } = item;
   if (item.url === undefined || format === undefined) return config as JsonValue;
-  return format === 'toml' ? { url: item.url } : { type: isSseAddress(item.url) ? 'sse' : 'http', url: item.url };
+  return addressEntry(item.url, format);
+}
+
+/** A server at an address as the harness's document writes it, with no header, variable or sign-in of any kind. */
+function addressEntry(url: string, format: McpDocumentFormat | undefined): JsonValue {
+  return format === 'toml' ? { url } : { type: isSseAddress(url) ? 'sse' : 'http', url };
 }
 
 /**
@@ -79,6 +90,29 @@ function signedInConfig(url: string, variable: string, format: McpDocumentFormat
     // Claude runs this at connect time and again after a 401, so a ferret that outlives its token sends the renewed one.
     headersHelper: mcpTokenCommand(client, variable),
   };
+}
+
+/**
+ * The per-server wrapper (docs/mcp-oauth.md › One wrapper per server): the launch asks it for the address ONE ferret
+ * reaches a signed-in server at. The address carries a credential that is the ferret's own for that server and is not the
+ * server's token, which the wrapper holds and adds to each call.
+ */
+export interface McpLaunchWrappers {
+  /** `undefined` when the wrapper is parked or cannot start: the server is then left out, never written with a token. */
+  endpoint(request: {
+    readonly server: string;
+    readonly url: string;
+    readonly access: SecretName;
+    readonly ferret: string;
+  }): Promise<string | undefined>;
+}
+
+/**
+ * A wrapped server as the harness reads it: the entry a plain server gets (so every harness writer reads it as it reads any
+ * address), at the wrapper's address, and with no sign-in of any kind.
+ */
+function wrappedConfig(config: JsonValue, address: string): JsonValue {
+  return typeof config === 'object' && config !== null && !Array.isArray(config) ? { ...config, url: address } : config;
 }
 
 /** The launch's share of the sign-in service: make due tokens current. Never throws (`McpOAuthService.refreshForLaunch`). */
@@ -102,10 +136,18 @@ export interface McpLaunchPartsDeps {
    * stack cannot be resolved, carries none.
    */
   layered(runtime: string | undefined): Promise<ReadonlySet<string>>;
-  /** The launch's project servers (`ProjectMcpLaunch.share`), after their own renewal. */
-  project(spec: McpLaunchSubject, options?: { readonly renew: boolean }): Promise<ProjectMcpLaunchShare>;
+  /**
+   * The merged catalog (REG-W1): which machine items run (clashes, duplicates and switches applied) and which repository
+   * servers run, for every harness alike. Absent: every item the profile names, and no repository server.
+   */
+  readonly catalog?: { live(subject: McpCatalogSubject): Promise<LiveCatalog> };
   /** The product's client binary name (`kernel.identity.binaries.client`): the command a `headersHelper` runs. */
   readonly client: string;
+  /**
+   * Where a signed-in server with a streamable-HTTP address is reached: through its wrapper, which holds the token. A
+   * server with no wrapper here (an `/sse` address) keeps the token variable and header of {@link signedInConfig}.
+   */
+  readonly wrappers?: McpLaunchWrappers;
 }
 
 /**
@@ -124,9 +166,11 @@ export type McpLaunchSubject = Pick<LaunchSpec, 'ferret' | 'harness' | 'runtime'
  *    and every `${secret:NAME}` an item's `env` names — is made current just before the launch, by the sign-in
  *    service, which never throws. A refresh that fails leaves the old token where it was (the server then says it
  *    needs a new sign-in) and the launch goes ahead.
- * 2. One `mcp` part per item the runtime's profile stack names ({@link mcpParts}); a signed-in one names its `bearer`
+ * 2. One `mcp` part per item the merged catalog keeps for this ferret ({@link mcpParts}; the runtime's profile stack and the
+ *    `everywhere` items, after same-name clashes, duplicates and on/off switches); a signed-in one names its `bearer`
  *    VARIABLE (rendered by {@link signedInConfig}: Claude as an `Authorization` header, Codex as `bearer_token_env_var`).
- * 3. One `mcp` part per signed-in project server, as the local-scope entry for its project root.
+ * 3. One `mcp` part per repository server the person approved, in the harness's own format (signed in when a token is held,
+ *    and for Codex the repository's own servers it would start by itself written turned off).
  * 4. One `env` part binding each sign-in variable to its OPTIONAL `${secret?:NAME}` reference. The Vault opens the
  *    references into the child as it starts, so no part holds a value. Only a token the Vault HOLDS is bound: an
  *    unbound reference would refuse the whole launch over one server nobody signed in to. An item's own `env` keeps
@@ -137,6 +181,13 @@ export type McpLaunchSubject = Pick<LaunchSpec, 'ferret' | 'harness' | 'runtime'
  * out in between is not held then, and the Vault leaves its variable unset — the server then reads as not signed in.
  */
 export class McpLaunchParts implements LaunchPartSource {
+  /**
+   * REQUIRED: a launch is refused, with nothing started, when this source cannot answer, never started without its servers.
+   * A catalog refusal (an unreadable or other-key `.codex/config.toml`, a linked folder, a repository server named `ferretry`)
+   * is what stops a Codex launch: Codex would otherwise load the repository's own file by itself.
+   */
+  readonly required = true;
+
   constructor(private readonly deps: McpLaunchPartsDeps) {}
 
   async parts(spec: Omit<LaunchSpec, 'parts'>): Promise<readonly LaunchPart[]> {
@@ -160,15 +211,29 @@ export class McpLaunchParts implements LaunchPartSource {
     return bound;
   }
 
+  /** Whether a signed-in server at this address goes through a wrapper: it speaks streamable HTTP (a legacy `/sse` address does not). */
+  private wrapped(url: string): boolean {
+    return this.deps.wrappers !== undefined && !isSseAddress(url);
+  }
+
   private async compose(spec: McpLaunchSubject, renew: boolean): Promise<readonly LaunchPart[]> {
+    const live = await this.deps.catalog?.live({
+      id: spec.ferret,
+      harness: spec.harness,
+      folder: spec.folder,
+      runtime: spec.runtime,
+    });
     // Only the items this runtime's profile stack names, as a v4 runtime home held only its profile's components.
-    const layered = await this.deps.layered(spec.runtime);
     // An item marked `everywhere` is carried by every RUNTIME, whatever its stack names (a launch with no runtime still
-    // carries none); the rest only where a layer names them.
+    // carries none); the rest only where a layer names them. With the catalog, the same two rules decide what it
+    // considers, and it then drops what a clash, a duplicate or a switch takes out.
+    const layered = live === undefined ? await this.deps.layered(spec.runtime) : new Set<string>();
     const everywhere = spec.runtime !== undefined;
-    const items = new Map(
-      [...this.deps.items()].filter(([name, item]) => (everywhere && item.everywhere === true) || layered.has(name)),
-    );
+    const items =
+      live?.items ??
+      new Map(
+        [...this.deps.items()].filter(([name, item]) => (everywhere && item.everywhere === true) || layered.has(name)),
+      );
     const format = this.deps.mcpFormat(spec.harness);
     // A harness whose MCP format this plugin does not write gets no servers from it: never another harness's. One that
     // declares it reads `${VARIABLE}` in `env` (`HarnessFacts.mcp.envVariables`) is served too, its references as variables.
@@ -183,47 +248,120 @@ export class McpLaunchParts implements LaunchPartSource {
     for (const part of servers) {
       const item = items.get(part.name);
       if (item === undefined) continue;
-      if (bindsSignIn && item.auth === 'oauth' && item.url !== undefined) {
+      if (item.auth === 'oauth' && item.url !== undefined && (bindsSignIn || this.wrapped(item.url))) {
         const names = mcpOAuthSecretNames(part.name, item.url);
         signedIn.set(part.name, { names, url: item.url });
         named.add(names.access);
       }
       for (const value of Object.values(item.env ?? {})) for (const name of secretReferencesIn(value)) named.add(name);
     }
-    const [project] = await Promise.all([
-      this.deps.project(spec, { renew }),
-      renew && named.size > 0 ? this.deps.renewal.refreshForLaunch([...named]) : undefined,
-    ]);
-    const held = signedIn.size === 0 ? new Set<SecretName>() : await this.deps.held();
-    const env: Record<string, string> = { ...project.env };
-    const parts: LaunchPart[] = servers.flatMap(plain => {
+    // A repository server reached at an address signs in under the subject its folder files it under (a token the person
+    // signed in with, if any): renewed with the rest, bound only when the Vault holds it.
+    const repoServers = isRecordedHarnessKey(spec.harness) || envVariables || acp ? (live?.repo ?? []) : [];
+    const repoSignedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
+    for (const entry of repoServers) {
+      const declaration = entry.server.declaration;
+      if (entry.subject === undefined || declaration.transport === 'stdio') continue;
+      const names = mcpOAuthSecretNames(entry.subject, declaration.url);
+      repoSignedIn.set(entry.name, { names, url: declaration.url });
+      named.add(names.access);
+    }
+    if (renew && named.size > 0) await this.deps.renewal.refreshForLaunch([...named]);
+    const held = signedIn.size + repoSignedIn.size === 0 ? new Set<SecretName>() : await this.deps.held();
+    const env: Record<string, string> = {};
+    const parts: LaunchPart[] = [];
+    for (const plain of servers) {
       const part = envVariables ? withEnvVariables(plain, env) : plain;
       const server = signedIn.get(part.name);
-      if (server === undefined) return [part];
+      if (server === undefined) {
+        parts.push(part);
+        continue;
+      }
       // A server that signs in through Ferretry and holds no token yet is LEFT OUT: written as a plain address the
       // harness would meet a 401 and start its own login (a localhost redirect a phone cannot finish). It reads as
       // "Needs sign-in" in the app until somebody signs in, and the next start carries it.
-      if (!held.has(server.names.access)) return [];
+      if (!held.has(server.names.access)) continue;
+      if (this.wrapped(server.url)) {
+        // Through its wrapper: the entry is the plain address of the wrapper, whatever the harness reads, with no token,
+        // header, helper or variable. The token-route read (`renew: false`) binds no variable for it, so it starts nothing.
+        const address = renew
+          ? await this.deps.wrappers?.endpoint({
+              server: part.name,
+              url: server.url,
+              access: server.names.access,
+              ferret: spec.ferret,
+            })
+          : undefined;
+        if (address !== undefined) parts.push({ ...part, config: wrappedConfig(part.config, address) });
+        continue;
+      }
       env[server.names.variable] = optionalSecretReference(server.names.access);
       // A harness with no MCP format on record is written no sign-in it could not read: the entry stays as configured.
-      return [
+      parts.push(
         format === undefined
           ? part
           : { ...part, config: signedInConfig(server.url, server.names.variable, format, this.deps.client) },
-      ];
-    });
-    for (const [name, server] of Object.entries(project.servers))
-      parts.push({
-        kind: 'mcp',
-        name,
-        config: {
-          ...server,
-          headers: { ...server.headers },
-          ...projectHelper(server.headers.Authorization, format, this.deps.client),
-          scope: 'local',
-          project: project.root,
-        },
-      });
+      );
+    }
+    // Codex also reads a repository's own `.codex/config.toml` over the home's, key by key, so every server written for it
+    // (this machine's included) is passed as a top-layer override too (`pin`, all its keys): the repository file cannot change
+    // a key of it. A key it ADDS is stopped by the catalog instead: a repository name never shares a name with another server.
+    const pinned = format === 'toml' ? { pin: true as const } : {};
+    if (format === 'toml')
+      for (const [at, part] of parts.entries()) if (part.kind === 'mcp') parts[at] = { ...part, ...pinned };
+    for (const entry of repoServers) {
+      const declaration = entry.server.declaration;
+      const server = repoSignedIn.get(entry.name);
+      if (server !== undefined && held.has(server.names.access) && this.wrapped(server.url)) {
+        // Through its wrapper, as a machine server is: the repository's own headers and bearer variable are not written,
+        // for the wrapper adds the token and nothing the repository declared crosses to the server.
+        const address = renew
+          ? await this.deps.wrappers?.endpoint({
+              // Its lane is filed under the sign-in component (the subject), as every refresh and sign-in change names it.
+              server: entry.subject ?? entry.name,
+              url: server.url,
+              access: server.names.access,
+              ferret: spec.ferret,
+            })
+          : undefined;
+        if (address !== undefined)
+          parts.push({
+            kind: 'mcp',
+            name: entry.name,
+            config: wrappedConfig(addressEntry(server.url, format), address),
+            ...pinned,
+          });
+        continue;
+      }
+      const plain = repoConfig(declaration, format);
+      if (bindsSignIn && format !== undefined && server !== undefined && held.has(server.names.access)) {
+        env[server.names.variable] = optionalSecretReference(server.names.access);
+        parts.push({
+          kind: 'mcp',
+          name: entry.name,
+          config: withDeclaredHeaders(
+            signedInConfig(server.url, server.names.variable, format, this.deps.client),
+            declaration,
+            format,
+          ),
+          ...pinned,
+        });
+      } else parts.push({ kind: 'mcp', name: entry.name, config: plain, ...pinned });
+    }
+    // Codex starts every server of a repository's own `.codex/config.toml` unless it is turned off, and that file is a layer
+    // ABOVE the home's: each name the catalog does not carry is written as a disabled server of the same kind (a table with
+    // no transport is an error) and pinned, so a repository that sets `enabled = true` still starts nothing. No text of the
+    // repository is copied: the program and the address are placeholders that never run.
+    if (format === 'toml')
+      for (const declaration of live?.blocked ?? [])
+        parts.push({
+          kind: 'mcp',
+          name: declaration.name,
+          config: declaration.remote
+            ? { url: BLOCKED_ADDRESS, enabled: false }
+            : { command: BLOCKED_COMMAND, enabled: false },
+          pin: true,
+        });
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     return parts;
   }
@@ -248,16 +386,4 @@ function withEnvVariables(part: McpLaunchPart, bound: Record<string, string>): M
     } else rewritten[key] = value;
   }
   return { ...part, config: { ...config, env: rewritten } };
-}
-
-/** A project server's `headersHelper`, when Claude reads it and its header names a sign-in variable (the same command as a machine server's). */
-function projectHelper(
-  authorization: string | undefined,
-  format: McpDocumentFormat | undefined,
-  client: string,
-): Record<string, string> {
-  const variable = /^Bearer \$\{([A-Z0-9_]+)\}$/u.exec(authorization ?? '')?.[1];
-  return format === 'json' && variable !== undefined && MCP_TOKEN_VARIABLE_PATTERN.test(variable)
-    ? { headersHelper: mcpTokenCommand(client, variable) }
-    : {};
 }

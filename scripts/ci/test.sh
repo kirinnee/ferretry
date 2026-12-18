@@ -61,6 +61,23 @@ if [[ ${mode} == "perf" ]]; then
   mapfile -t perf_files <"${perf_list}"
   rm -f "${perf_list}"
   [[ ${#perf_files[@]} -eq 0 ]] && empty_tier perf perf
+  # THE PERF SCOPE (scripts/ci/perf-scope.ts, docs/standards/ci-cd "Performance Tests"): a pull request into
+  # rebuild/5.0-after hands over the files its change cannot reach in FY_PERF_SKIP (one path per line). They are the ones
+  # left OUT: a file this run enumerates that the scope never named runs. An entry that matches no enumerated file is
+  # ignored (it only means the scope saw a file this checkout does not have); nothing here ever adds a file to a run.
+  if [[ -n ${FY_PERF_SKIP:-} && -n ${FY_PERF_SKIP//[[:space:]]/} ]]; then
+    declare -A perf_skip=()
+    while IFS= read -r skipped; do [[ -n ${skipped} ]] && perf_skip["${skipped}"]=1; done <<<"${FY_PERF_SKIP}"
+    kept=()
+    for perf_file in "${perf_files[@]}"; do [[ -z ${perf_skip["${perf_file}"]:-} ]] && kept+=("${perf_file}"); done
+    echo "📝 SCOPED perf run: ${#kept[@]} of ${#perf_files[@]} perf test files run ($((${#perf_files[@]} - ${#kept[@]})) skipped: out of the change's reach)" |
+      tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    if [[ ${#kept[@]} -eq 0 ]]; then
+      echo "📝 SCOPED perf run: every perf test file is out of the change's reach, nothing to run" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      exit 0
+    fi
+    perf_files=("${kept[@]}")
+  fi
   exec ./scripts/ci/perf-tier.sh "${perf_files[@]}"
 fi
 # THE REPOSITORY CONTRACTS ARE NOT CHECKED HERE. Pages config, the hosted relay config, macOS relevance and

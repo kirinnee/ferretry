@@ -10,6 +10,8 @@ import {
   McpInventorySchema,
   type McpInventoryServer,
   type McpOAuthCompletion,
+  type McpOAuthRefreshed,
+  type McpOAuthRefreshOutcome,
   type McpOAuthConnection,
   type McpOAuthFlow,
 } from '../../../contract/index.ts';
@@ -43,6 +45,7 @@ export const mcpConnection = (overrides: Partial<McpOAuthConnection> = {}): McpO
   signedInAt: '2026-10-16T09:00:00.000Z',
   expiresAt: '2026-10-16T10:59:00.000Z',
   renewable: true,
+  origin: { kind: 'global' },
   secrets: [...SECRETS],
   ...overrides,
 });
@@ -51,6 +54,11 @@ export const completion = (connection: McpOAuthConnection = mcpConnection()): Mc
   component: connection.component,
   connection,
 });
+
+export const refreshed = (
+  connection: McpOAuthConnection = mcpConnection(),
+  outcome: McpOAuthRefreshOutcome = 'renewed',
+): McpOAuthRefreshed => ({ ...completion(connection), outcome });
 
 export const mcpServer = (overrides: Partial<McpInventoryServer> & { name: string }): McpInventoryServer => ({
   id: `id-${overrides.name}-${overrides.scope ?? 'component'}`,
@@ -76,6 +84,7 @@ export const MCP: McpInventory = McpInventorySchema.parse({
         issuer: 'https://auth.linear.example',
         expiresAt: '2026-10-23T10:00:00.000Z',
         renewable: true,
+        origin: { kind: 'global' },
         secrets: [],
       },
     }),

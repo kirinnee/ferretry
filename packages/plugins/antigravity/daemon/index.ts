@@ -2,7 +2,8 @@ import { milliseconds } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { ANTIGRAVITY_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
-import { antigravityHarness } from './harness.ts';
+import { RuntimeIdSchema } from '@ferretry/plugin-runtimes/contract';
+import { antigravityHarness, type AntigravityChannelSource } from './harness.ts';
 import { AntigravitySignInFlow } from './lib/sign-in.ts';
 import { spawnSignInChild } from './lib/sign-in-child.ts';
 import { antigravitySignInRoutes } from './lib/sign-in-routes.ts';
@@ -10,7 +11,17 @@ import { antigravitySignInRoutes } from './lib/sign-in-routes.ts';
 export default implementDaemon(manifest, {
   build(ctx) {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(ANTIGRAVITY_CONFIG) ?? {});
-    const harness = antigravityHarness(ctx.kernel, config);
+    // How a NEW ferret's route is chosen: its runtime's `channel` (Runtimes' cached configuration), resolved by `resolveChannel` in `runnerFor`.
+    // GAP: Live replies has no hook to read yet, so it reads as on, as Runtimes' own Replies control does (replies-catalog source).
+    const channel: AntigravityChannelSource = {
+      asked: async runtime => {
+        const runtimes = ctx.uses.runtimes.current();
+        if (runtimes === undefined) throw new Error('The runtime channel is not available');
+        return await runtimes.channel(RuntimeIdSchema.parse(runtime));
+      },
+      liveOn: () => true,
+    };
+    const harness = antigravityHarness(ctx.kernel, config, () => ctx.uses.acp.current(), undefined, channel);
     // ONE machine-level home that agy's own sign-in runs in. Ferrets keep their private homes; how a sign-in made here
     // reaches them is not built yet (README: Known gaps).
     const signInHome = async (): Promise<string> => {

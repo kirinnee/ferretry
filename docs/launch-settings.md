@@ -7,14 +7,15 @@ when a ferret is created).
 
 ## Live
 
-| Setting                                                           | Why it is live                                                                           |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; the daemon records what the CLI then reports                    |
-| Fast mode, from the ⚡ switch or `/fast`                          | sent to the running CLI and confirmed by what it reports ([fast-mode.md](fast-mode.md))  |
-| What other devices may do (grants, operator password)             | the daemon decides every request with the document as it is now ([grants.md](grants.md)) |
-| What agents may control (terminals, browsers, files, …)           | the daemon asks the policy on every agent call ([agent-tools.md](agent-tools.md))        |
-| Passive learning, per ferret (Actions)                            | re-instructs the running ferret with a queued message ([lessons.md](lessons.md))         |
-| Warden, speed-up keys, secrets in the secret store                | the daemon reads them when it uses them, never the CLI                                   |
+| Setting                                                           | Why it is live                                                                                   |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Model and effort switched from Info › Change, `/model`, `/effort` | sent to the running CLI; the daemon records what the CLI then reports                            |
+| Fast mode, from the ⚡ switch or `/fast`                          | sent to the running CLI and confirmed by what it reports ([fast-mode.md](fast-mode.md))          |
+| What other devices may do (grants, operator password)             | the daemon decides every request with the document as it is now ([grants.md](grants.md))         |
+| What agents may control (terminals, browsers, files, …)           | the daemon asks the policy on every agent call ([agent-tools.md](agent-tools.md))                |
+| The writing prompt, whenever the file's version in effect changes | re-instructs every running ferret with a queued message ([writing-prompt.md](writing-prompt.md)) |
+| Passive learning, per ferret (Actions)                            | re-instructs the running ferret with a queued message ([lessons.md](lessons.md))                 |
+| Warden, speed-up keys, secrets in the secret store                | the daemon reads them when it uses them, never the CLI                                           |
 
 The model, effort and fast switches go through `POST /v1/ferrets/:id/runtime` (Runtimes mounts it, Ferrets serves it over the
 ferret's own harness). **A person may switch any ferret; a ferret may switch only itself and its helpers (its descendants), never its lead** — anyone else
@@ -31,15 +32,16 @@ Everything the CLI itself reads at launch. **Restart CLI** (Actions, or Info ›
 revive of a stopped ferret, the relaunch of a pane that died with `fy daemon restart`, and a migration onto
 another login all apply them, because all four build the launch the same way:
 
-| Setting                                                           | Where it lives                                                                                                       |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| The login's agent permission mode                                 | the generated wrapper (`--permission-mode`)                                                                          |
-| The login's profile: its environment and credential               | the generated wrapper, and the credential resolved again at launch                                                   |
-| The fixed layer: Ferretry tools, its instructions, fixed settings | the generated wrapper and `<harness home>/.fy/fixed.json`                                                            |
-| MCP servers, skills and instruction files the CLI loads           | the harness home and the project, read by the CLI when it starts                                                     |
-| The arguments Ferretry launches with                              | built by the daemon at every launch (below)                                                                          |
-| Ferret limits (`limits.yaml`)                                     | the file in effect, read at launch; a ferret keeps the limits it started with ([ferret-limits.md](ferret-limits.md)) |
-| Compact memory at, per ferret or per runtime                      | the launch's `--settings` (Claude) or `-c` (Codex) ([compact-at.md](compact-at.md))                                  |
+| Setting                                                           | Where it lives                                                                                                                                                            |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The login's agent permission mode                                 | the generated wrapper (`--permission-mode`)                                                                                                                               |
+| The login's profile: its environment and credential               | the generated wrapper, and the credential resolved again at launch                                                                                                        |
+| The fixed layer: Ferretry tools, its instructions, fixed settings | the generated wrapper and `<harness home>/.fy/fixed.json`                                                                                                                 |
+| MCP servers, skills and instruction files the CLI loads           | the harness home and the project, read by the CLI when it starts                                                                                                          |
+| The arguments Ferretry launches with                              | built by the daemon at every launch (below)                                                                                                                               |
+| Ferret limits (`limits.yaml`)                                     | the file in effect, read at launch; a ferret keeps the limits it started with ([ferret-limits.md](ferret-limits.md))                                                      |
+| Compact memory at, per ferret or per runtime                      | the launch's `--settings` (Claude) or `-c` (Codex) ([compact-at.md](compact-at.md))                                                                                       |
+| Replies: a runtime's `channel` (Live or Normal)                   | Codex: every launch (start, resume, revive); an ACP harness: only when the ferret is created. Nothing reaches a running ferret ([reply-streaming.md](reply-streaming.md)) |
 
 A restart **keeps the conversation, the model, the effort and fast mode** the ferret is on — including a model the
 owner switched to with `/model` — unless the person restarting it picks another.
@@ -370,6 +372,46 @@ The record follows the model through every step that persists one: a Restart or 
 served records `account-default`; a refused move puts the record back with the rest of what it restamped. A fork or
 a handover freezes the provenance with the resolved model in its plan, so a fork that named no model stays
 `account-default` however the binder re-plans it.
+
+## A Claude ferret's own hooks report its state
+
+Claude's own hooks are the exact signal for the moments a pane can only be guessed at: the turn is done, a permission
+prompt is waiting, the context is being compacted (owner 2026-12-10: "yes" to one small hook per harness that reports
+state). The **fixed layer** puts them in the same per-launch `--settings` overlay as the compaction hooks above
+(`daemon/lib/harness/signal-hook.ts` in the Claude Code plugin), so they exist only in a ferret's own launch and never in
+the owner's `~/.claude`, a repo's settings or the home's `settings.json`:
+
+| Claude event                                              | Report               |
+| --------------------------------------------------------- | -------------------- |
+| `Stop`                                                    | `turn-done`          |
+| `Notification`, matcher `permission_prompt`               | `waiting-permission` |
+| `Notification`, matcher `idle_prompt`                     | `waiting-idle`       |
+| `PreCompact` (beside the print hook)                      | `compaction-start`   |
+| `SessionStart`, matcher `compact` (beside the print hook) | `compaction-done`    |
+
+Each runs ONE command that posts `{"kind": …}` to `POST /v1/ferrets/hook-event` on the daemon's own Unix socket
+(`$FY_HOME/run/fyd.sock`), as the ferret: `FY_SESSION_TOKEN`, handed to `curl` on its standard input so it is never on a
+command line. The `curl` runs in the background with a 1 s connect and 2 s total limit and every stream closed, and the
+command **exits 0 on every path** (no credential, no home, no `curl`, a daemon that is down, restarting or silent), so a
+daemon that is away never blocks or slows the harness; a report that does not arrive costs the Warden one minute (its
+timer) and nothing else. It never reads the hook's standard input, so a notification's message (which can quote a
+command) is not forwarded.
+
+The daemon (Ferrets, `daemon/features/hook-signal.feature.ts`) decides WHICH ferret from the caller's own credential,
+never from the body (a strict body that names a ferret, or carries anything but `kind`, is `400`), WHEN from its own clock,
+refuses a call that is no ferret's (`403 not_a_ferret`) and a ferret it does not hold (`404`), and answers `429` past 30
+reports per ferret per minute. It then tells the `ferret.signal` hook (observe; the payload is `{ferret, kind, at}`, no
+text). **Warden takes it** and brings the next sweep forward exactly as a turn ending does (debounced 5 s, at least 60 s
+between event sweeps), under the same `events` switches in `warden.yaml`: `turn-done` and both compaction kinds are
+`turnEnd`, both waiting kinds are `question`. The sweep is the whole fleet's: there is no per-ferret sweep, so "sweep that
+ferret" is "sweep now".
+
+The report hooks are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**.
+Declared gaps: no `toolUseId` (Claude's `Notification` hook carries none, and `PermissionRequest` and `UserPromptSubmit`
+are not used yet), nothing is stored, and the Warden's detectors do not yet read the report as proof (it only brings the
+sweep forward). **Codex's hooks are the next slice**: Codex asks once per login to trust Ferretry's hooks
+(`codex-hooks-review`), so that slice also owns the trust question; the route, the kinds and the Warden side here are the
+shared half.
 
 ## Declared gaps
 

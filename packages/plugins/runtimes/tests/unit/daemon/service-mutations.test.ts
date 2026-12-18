@@ -1082,3 +1082,44 @@ describe('the schema and scope checks after a change', () => {
     );
   });
 });
+
+describe('runtime.channel (the Replies control)', () => {
+  const withChannel = (channel?: 'typed' | 'protocol'): AccountModel =>
+    modelOf({
+      runtimes: {
+        ...documentOf().runtimes,
+        second: { credential: 'codex-a', profile: 'plain', ...(channel === undefined ? {} : { channel }) },
+      },
+    });
+
+  it('should write typed or protocol on the runtime and change nothing else', () => {
+    const typed = derive({ kind: 'runtime.channel', name: 'second', channel: 'typed' }, {}, withChannel());
+    should(typed.model.runtimes.second?.channel).equal('typed');
+    should(typed.summary).equal('Set how runtime second replies');
+    should(typed.consequences).eql([
+      'Ferrets already running keep their way of talking until they restart; new ones follow this.',
+    ]);
+    const protocol = derive({ kind: 'runtime.channel', name: 'second', channel: 'protocol' }, {}, withChannel('typed'));
+    should(protocol.model.runtimes.second).eql({ credential: 'codex-a', profile: 'plain', channel: 'protocol' });
+  });
+
+  it('should take the key out for default, so a later change of the default still reaches the runtime', () => {
+    const back = derive({ kind: 'runtime.channel', name: 'second', channel: 'default' }, {}, withChannel('protocol'));
+    should(back.model.runtimes.second).eql({ credential: 'codex-a', profile: 'plain' });
+  });
+
+  it('should refuse a runtime that does not exist', () => {
+    should(refusalOf({ kind: 'runtime.channel', name: 'ghost', channel: 'typed' })).equal(
+      'no runtime ghost exists on this machine',
+    );
+  });
+
+  it('should keep the channel when the runtime is changed with runtime.put', () => {
+    const put = derive(
+      { kind: 'runtime.put', name: 'second', create: false, credential: 'codex-a', profile: 'plain' },
+      {},
+      withChannel('protocol'),
+    );
+    should(put.model.runtimes.second?.channel).equal('protocol');
+  });
+});

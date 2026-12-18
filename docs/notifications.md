@@ -394,6 +394,7 @@ Every push names a page, and the worker opens a page even when one does not:
 - **A machine ask** (no ferret named, or the machine's own ledger) has no chat: it opens the machine's Agenda page at the ask,
   `/agenda?ask=A3` (`askBuzzPath`), which becomes `/d/<daemonId>/agenda?ask=A3`. The Agenda reads `?ask=` (`useAskFocus`); so does the chat's side panel, `ferret-agenda`, which opens the filter the
   ask is in and rings its row, so `/ferrets/<id>/chat?ask=A3` lands AT the ask.
+  A Request that needs a typed or tapped answer (an input) also opens in the Requests modal ([input requests](input-requests.md#where-the-owner-answers-the-requests-modal)): the shell tells Asks about the tap (`notificationOpened`) and the modal shows that exact Request.
   Opening that page while the owner is present also marks the alert seen on their other devices (`POST /v1/push/seen`, as
   today); this happens when the owner is present, as today.
 - **A push with no item** opens the chat it came from: `/ferrets/<id>/chat`

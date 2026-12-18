@@ -44,6 +44,7 @@ const events: readonly TranscriptEvent[] = [
     ...stamped,
     kind: 'tool-call',
     role: 'assistant',
+    messageId: 'msg_1',
     call: {
       id: 'toolu_1',
       name: 'Bash',
@@ -61,7 +62,7 @@ const events: readonly TranscriptEvent[] = [
       isError: false,
     },
   },
-  { kind: 'message', harness: 'claude', role: 'assistant', text: 'opened it' },
+  { kind: 'message', harness: 'claude', role: 'assistant', text: 'opened it', messageId: 'msg_2' },
 ] as unknown as readonly TranscriptEvent[];
 
 const service = (redactor: TranscriptReadRedactor, tail?: { kind: 'unresolved' } | { kind: 'unreadable' }) =>
@@ -75,6 +76,17 @@ const service = (redactor: TranscriptReadRedactor, tail?: { kind: 'unresolved' }
   );
 
 describe('the transcript tail carries the tool calls of a turn', () => {
+  test('a message and a call carry the harness id of the assistant message they belong to, and only when they have one', async () => {
+    const tail = await service(masking()).transcriptEvents('s1', undefined);
+    expect(tail.events.map(event => (event.kind === 'tool-result' ? undefined : event.messageId))).toEqual([
+      undefined,
+      undefined,
+      'msg_1',
+      undefined,
+      'msg_2',
+    ]);
+  });
+
   test('messages, tool calls and their results come in the order the harness wrote them; reasoning does not', async () => {
     const tail = await service(masking()).transcriptEvents('s1', undefined);
     expect(tail.events.map(event => event.kind)).toEqual(['message', 'message', 'tool-call', 'tool-result', 'message']);

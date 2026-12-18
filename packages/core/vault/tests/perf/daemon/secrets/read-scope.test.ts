@@ -4,6 +4,7 @@
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { callProblems, describeCalls, P90_CALLS, timeCalls } from '@ferretry/std/testing/gaps';
 import { coverageOf } from '../../../../daemon/lib/secrets/policy.ts';
 import { maskGrid, maskLines, VaultRedaction } from '../../../../daemon/lib/secrets/read-scope.ts';
 import { counted, dense, PIN, source } from '../../../unit/daemon/secrets/read-scope-fixtures.ts';
@@ -49,13 +50,15 @@ describe('F-0326 #U4 the cost of masking a busy screen', () => {
     const redaction = new VaultRedaction(source({ PIN }));
     const rows = Array.from({ length: 200 }, () => dense(2000));
 
-    // Act
-    const started = performance.now();
-    const masked = (await redaction.read(scope => scope.linesAsync?.(rows))) ?? [];
-    const took = performance.now() - started;
-
+    // Act — a masking of this size is slow (hundreds of ms), so 11 calls, judged by the p90.
+    const { durations, last } = await timeCalls(
+      async () => (await redaction.read(scope => scope.linesAsync?.(rows))) ?? [],
+      P90_CALLS,
+    );
+    const masked = last;
     // Assert — masking inside a read must leave the stop's 2 s bound able to fire (this size is past the sync `lines`' 64 KiB).
     should(masked.every(row => row === '**** '.repeat(400))).be.true();
-    should(took).be.below(2000);
+    console.info(describeCalls(durations, 2000));
+    should(callProblems(durations, 2000)).eql([]);
   });
 });

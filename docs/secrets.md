@@ -1810,6 +1810,11 @@ Claude ferret the renewed access token of an MCP server its own launch already h
   `not_this_ferrets_server`. The route cannot be pointed at a secret the launch did not already put in the ferret's environment, so
   it adds nothing beyond the documented GAP ([mcp-oauth.md](mcp-oauth.md#what-this-does-not-protect-against): an agent
   can read its own environment). It extends that boundary in time (the renewed token), not in kind.
+- **The same getter feeds a server's wrapper, and moves the token out of the ferret.** A signed-in streamable-HTTP server no
+  longer reaches a ferret as a variable and a header at all: the daemon reads the token through this getter and sends it on
+  the stdin of that server's [wrapper](mcp-oauth.md#one-wrapper-per-server), a process of its own that holds it in memory
+  and adds it to each call. The route above then answers only for the servers that have no wrapper (a legacy `/sse`
+  address, a project server).
 - **One Vault operation, for what the caller itself wrote.** The Vault has no general getter and none may be added.
   `MintedValueReader.mintedValue(name)` is the single exception: it is not a member of `VaultApi` at all
   (read through `mintedValueOf`) and exists only for a plugin whose manifest declares
@@ -2748,8 +2753,14 @@ says so; GitHub's refusals are re-worded ("needs another reviewer", "checks have
 Person merges through `fy gh` / `POST /v1/git-accounts/gh/run` also require `secrets.configure` and an atomic passkey claim;
 they record a merge intent before sending and the result afterward.
 
-**GAPS.** A repository that merges through a **merge queue** is not joined from Ferretry: the page says "use GitHub". The suggestion
-from `CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line (it allows nothing by itself now). A project with
+**A person's queue join** is the same kind of act: where the branch has GitHub's **merge queue**, the Merge button means "join the
+queue" and sends `POST /v1/pulls/:project/:repo/:number/enqueue` (same guards, same two audit lines, with `queue: true` in the
+detail) through `GitAccountsApi.enqueuePull`: the one `enqueuePullRequest` GraphQL mutation, whose text is fixed in Git accounts
+(`api()` still refuses every merging mutation, this one included) and pinned to the head the page showed. The queue spot comes from
+`GET …/merge-state`. A required review the account cannot give (it wrote the pull request) shows as "needs another reviewer".
+
+**GAPS.** The queue spot is read when the page opens and when it changes; it is not polled on its own (no new poller, Q5). The
+suggestion from `CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line (it allows nothing by itself now). A project with
 several repositories gets one standing answer per repository from `CLAUDE.md`, and one setting for all. A grant is for one project and a ferret works in one folder, so one record per ferret; a new grant replaces the old. "Ended for good" is "left Ferrets' live list" (archived or removed): a stopped lead that may resume keeps its grant.
 SSH write access can still integrate code by pushing to the default/base branch or change its consent file; protect those
 branches and require review in GitHub. P8's REST allow-list refuses repository settings, contents and git-ref writes.

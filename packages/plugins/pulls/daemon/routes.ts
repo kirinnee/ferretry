@@ -11,6 +11,9 @@ import { filesRoutes } from './features/files/index.ts';
 import { type PostServices, postRoutes } from './features/post/index.ts';
 import { type FerretChoiceServices, ferretChoicesRoute } from './features/ferrets/index.ts';
 import { mergeRoutes } from './features/merge/index.ts';
+import { rerunRoutes } from './features/rerun/index.ts';
+import { releasesRoutes } from './features/releases/index.ts';
+import { type IssuesDeps, issuesRoutes } from './features/issues/index.ts';
 import type { PullsCache } from './lib/cache/store.ts';
 
 /** What every later unit's routes and jobs are built from: the one GitHub client (one budget) and the one cache. */
@@ -21,7 +24,7 @@ export interface PullsServices {
   readonly cache: PullsCache;
   /** The project a route names, and the accounts that still exist. */
   readonly projects: Pick<ProjectsApi, 'find'>;
-  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog' | 'mergePull'>;
+  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog' | 'mergePull' | 'enqueuePull'>;
   /** P4: finished jobs' logs, kept in memory. */
   readonly logs: JobLogCache;
   readonly nowMs: () => number;
@@ -29,28 +32,33 @@ export interface PullsServices {
   readonly post: Pick<PostServices, 'record' | 'log' | 'poke'>;
   /** P5: the fleet, for choosing where a quote goes. */
   readonly ferrets: FerretChoiceServices['ferrets'];
+  /** P6: Board, where a card made from an issue goes (absent: issues are read, no card is made). */
+  readonly board: IssuesDeps['board'];
 }
 
 /** Each unit adds ONE line here, naming its routes. */
-export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof watchFeature>) => ({
-  ...ciRoutes(services, services.logs), // E8: CI runs, jobs, steps and timing; P4: a job's log
-  ...branchesRoutes(services), // G3 U5: the latest PR of each branch
-  ...ferretPullRoutes({ ...services, ...services.ferret }), // P12: a ferret's own PR and CI
-  // E6 · review threads
-  'GET /v1/pulls/:project/:repo/:number/threads': threadsRoute({
-    github: services.github,
-    projects: services.projects,
-    nowIso: () => new Date(services.nowMs()).toISOString(),
-  }),
-  ...detailRoutes(services), // E4: the PR page
-  ...watch.routes, // E2: the watch status and settings
-  ...filesRoutes(services),
-  ...postRoutes({
+export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof watchFeature>) => {
+  // What every acting route is built from: Gate's audit door, the one client, the project and the accounts.
+  const acting = {
     ...services.post,
     github: services.github,
     projects: services.projects,
     accounts: services.accounts,
-  }), // E7 and P5
-  'GET /v1/pulls/:project/:repo/:number/ferrets': ferretChoicesRoute(services), // P5: where a quote can go
-  ...mergeRoutes({ ...services.post, projects: services.projects, accounts: services.accounts }), // owner Q4: the person merges
-});
+  };
+  const nowIso = () => new Date(services.nowMs()).toISOString();
+  return {
+    ...ciRoutes(services, services.logs), // E8: CI runs, jobs, steps and timing; P4: a job's log
+    ...branchesRoutes(services), // G3 U5: the latest PR of each branch
+    ...releasesRoutes(services), // P4: the latest release and what waits to be released
+    ...ferretPullRoutes({ ...services, ...services.ferret }), // P12: a ferret's own PR and CI
+    'GET /v1/pulls/:project/:repo/:number/threads': threadsRoute({ ...acting, nowIso }), // E6: review threads
+    ...detailRoutes(services), // E4: the PR page
+    ...watch.routes, // E2: the watch status and settings
+    ...filesRoutes(services),
+    ...postRoutes(acting), // E7 and P5
+    'GET /v1/pulls/:project/:repo/:number/ferrets': ferretChoicesRoute(services), // P5: where a quote can go
+    ...issuesRoutes({ ...acting, nowMs: services.nowMs, board: services.board, ferrets: services.ferrets }), // P6: issues
+    ...mergeRoutes({ ...acting, nowIso }), // owner Q4: the person merges, or joins the merge queue
+    ...rerunRoutes(acting), // a person re-runs a run's failed jobs
+  };
+};

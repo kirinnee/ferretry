@@ -103,6 +103,17 @@ export const VoiceEngineViewSchema = z.strictObject({
   runtime: VoiceRuntimeSchema.optional(),
   /** Present when this machine can run Google's engine with more than one model. */
   choice: VoiceEngineChoiceSchema.optional(),
+  /**
+   * The speaker recognition model that is fetched beside the native engine: Install's `sizeBytes` already counts it, Remove deletes it,
+   * and its credit and licence (CC-BY-4.0 asks for it) are shown wherever it is named. Present only while the native engine is the plan.
+   */
+  speaker: z
+    .strictObject({
+      label: z.string().min(1).max(200),
+      sizeBytes: z.number().int().positive(),
+      notice: z.string().min(1).max(1200),
+    })
+    .optional(),
 });
 export type VoiceEngineView = z.infer<typeof VoiceEngineViewSchema>;
 
@@ -133,11 +144,23 @@ export interface VoiceSpan {
   readonly end: number;
 }
 
+/** What one interim decode covered: the audio it was the first to hear (`fromMs` to `toMs`), and the words it timed (the whole turn's, when it decoded the whole turn). */
+export interface TurnDecode {
+  readonly fromMs: number;
+  readonly toMs: number;
+  readonly words?: readonly HeardWord[] | undefined;
+}
+
 /**
  * One turn of speech, heard as it is spoken: the voice stream feeds it the audio as it arrives and asks for the words when the
  * pause comes. A turn holds the engine until it is finished or given up.
  */
 export interface VoiceTurn {
+  /**
+   * What the text the last `push` answered was decoded from: the audio it covered, from where the decode before it ended (ms from the
+   * start of the turn's audio), and its words with their times when the engine reports them. Absent from an engine that cannot say.
+   */
+  readonly decoded?: TurnDecode | undefined;
   /** The next audio of the turn (16 kHz mono, [-1, 1]). Answers the words heard so far when they changed, else `undefined`. */
   push(samples: Float32Array): Promise<string | undefined>;
   /** The turn is over: every word of it. */
@@ -181,7 +204,7 @@ export class VoiceEngineError extends Error {
 /**
  * The hosts Install reaches (the manifest's `permissions.network`): the file hosts, the CDN Hugging Face redirects to, PyPI's file host
  * (Google's library, inside the `mediapipe` wheel), and GitHub's release download with the host it redirects to (the small Google model,
- * a published release of our litert-torch fork).
+ * a published release of our litert-torch fork), and ModelScope (the keyword spotter's model files, by commit).
  */
 export const ENGINE_HOSTS = [
   'huggingface.co',
@@ -190,4 +213,5 @@ export const ENGINE_HOSTS = [
   'files.pythonhosted.org',
   'github.com',
   'release-assets.githubusercontent.com',
+  'www.modelscope.cn',
 ] as const;

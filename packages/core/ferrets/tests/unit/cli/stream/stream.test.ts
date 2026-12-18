@@ -172,6 +172,31 @@ describe('V-0452 fy stream [id] — the proofs on stderr', () => {
   });
 });
 
+const reset = (sessionId: string, after: number): FyEventStreamFrame => ({
+  kind: 'reset',
+  reset: { sessionId, after },
+});
+
+describe('V-0452 fy stream [id] — a reset frame', () => {
+  test('too far behind: prints one note, moves the cursor, and the next proof and events follow from it', async () => {
+    const world = controllerOver([reset('wren', 500), sessionIdle('wren', 500), event('wren', 501)]);
+    await world.follow('wren', { after: 3 });
+    expect(world.err).toEqual([
+      'fy stream: too far behind to replay wren: skipped to #500 (following live; re-read its current state for what was missed)',
+      'fy stream: caught up on wren at #500 (following live)',
+    ]);
+    expect(world.out).toHaveLength(1);
+  });
+
+  test('a reset that does not move forward, or is for another ferret or a fleet stream, is an error', async () => {
+    await expect(controllerOver([reset('wren', 3)]).follow('wren', { after: 3 })).rejects.toThrow(
+      'a reset to #3 for wren that does not pass #3',
+    );
+    await expect(controllerOver([reset('oak', 9)]).follow('wren')).rejects.toThrow('a reset for a ferret');
+    await expect(controllerOver([reset('wren', 9)]).follow(undefined)).rejects.toThrow('a reset for a ferret');
+  });
+});
+
 describe('V-0452 fy stream [id] — renderings', () => {
   test('V-0452 --json prints one protocol event per line on stdout and keeps the notes off it', async () => {
     const frame = event('wren', 1);

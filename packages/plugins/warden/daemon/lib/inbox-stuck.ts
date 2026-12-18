@@ -360,6 +360,8 @@ export interface InboxStuckTold {
   readonly unstuckAt?: string;
   /** When the ferret was named on the machine notice. */
   readonly noticedAt?: string;
+  /** The lead that was told instead of the owner's list; absent when the owner's list holds it. */
+  readonly lead?: string;
   /** When an investigation of this episode was started: one per episode. */
   readonly investigatedAt?: string;
 }
@@ -388,6 +390,8 @@ export function planInboxStuck(input: {
   readonly memory: InboxStuckMemory;
   readonly enabled: boolean;
   readonly unread?: ReadonlySet<string>;
+  /** Whether a lead that was told is no longer live: the notice is then made again. */
+  readonly leadGone?: (lead: string) => boolean;
 }): { readonly steps: readonly InboxStuckStep[]; readonly recovered: readonly string[] } {
   const flagged = new Set(input.stuck.map(each => each.sessionId));
   const recovered = Object.keys(input.memory).filter(
@@ -401,7 +405,8 @@ export function planInboxStuck(input: {
       steps.push({ kind: 'unstick', sessionId, messageId, cause });
       continue;
     }
-    if (told.noticedAt === undefined) steps.push({ kind: 'notice', sessionId, messageId });
+    const orphaned = told.noticedAt !== undefined && told.lead !== undefined && input.leadGone?.(told.lead) === true;
+    if (told.noticedAt === undefined || orphaned) steps.push({ kind: 'notice', sessionId, messageId });
   }
   return { steps, recovered };
 }

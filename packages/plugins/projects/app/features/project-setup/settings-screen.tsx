@@ -24,7 +24,11 @@ import type { ProjectsClient } from '../../lib/client.ts';
 import { projectPath, projectsPath } from '../../lib/paths.ts';
 import { readRemovalPreview, removeProject, renameProject } from '../../lib/projects-api.ts';
 import { saveDefaultRuntime, saveMergeSetting } from '../../lib/settings-api.ts';
+import { COPY_SECTION_SUMMARY, CopySettingsSection } from '../settings-copy/copy-section.tsx';
+import { ProposalCard } from '../settings-copy/proposal-card.tsx';
 import { ExtraReposSection } from '../extra-repos/extra-repos-section.tsx';
+import { RepoOrderSection } from './repo-order-section.tsx';
+import { listedRepos } from './repo-order-model.ts';
 import { GithubPanel } from './github-panel.tsx';
 import { SectionPanel, SaveBar, useSave } from './section-panel.tsx';
 import { DefaultsSection } from './sections/defaults-section.tsx';
@@ -32,6 +36,14 @@ import { MergingSection } from './sections/merging-section.tsx';
 import { HELD_WORDS, mergeSummary } from './merging-model.ts';
 import { NameSection } from './sections/name-section.tsx';
 import { RemoveSection } from './sections/remove-section.tsx';
+import { ArchiveSection } from '../archive/archive-section.tsx';
+import {
+  archiveProject,
+  cleanWorktrees,
+  type CleanableWorktree,
+  readCleanable,
+  unarchiveProject,
+} from '../archive/archive-api.ts';
 import { type ReposState, ReposSection } from './sections/repos-section.tsx';
 import {
   defaultsSummary,
@@ -108,6 +120,10 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
     [refresh, scans, scanOnOpen],
   );
 
+  // MERGE ORDER. What the settings file saves, then the repos a scan found and nobody named.
+  const savedOrder = saved.reading.phase === 'ready' ? saved.reading.settings.repos?.order : undefined;
+  const repoOrder = useMemo(() => listedRepos(project.repos, savedOrder), [project.repos, savedOrder]);
+
   // DEFAULTS. The runtime picked ('' is the machine's) against the one the file names.
   const [runtime, setRuntime] = useState('');
   const [savedRuntime, setSavedRuntime] = useState('');
@@ -142,6 +158,21 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       saved.reload();
     });
 
+  // ARCHIVE. Cleaning merged worktrees first is Tidy's act on the rows it listed; a failed cleanup stops before anything is archived.
+  const archiving = useSave();
+  const archive = (clean: readonly CleanableWorktree[]): void =>
+    archiving.run(async () => {
+      await cleanWorktrees(client, project.id, clean);
+      await archiveProject(client, project.id);
+      await refresh();
+    });
+  const unarchive = (): void =>
+    archiving.run(async () => {
+      await unarchiveProject(client, project.id);
+      await refresh();
+    });
+  const loadCleanable = useCallback(() => readCleanable(client, project.id), [client, project.id]);
+
   // REMOVE.
   const removal = useSave();
   const remove = (request: RemoveProjectRequest): void =>
@@ -170,6 +201,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
         <h1 className="m-0 font-display text-display font-bold tracking-display">Settings</h1>
         <p className="m-0 text-ui text-muted">{project.name}</p>
       </div>
+      <ProposalCard client={client} projectId={project.id} onApplied={saved.reload} />
       <div className="grid min-w-0 content-start gap-panel lg:grid-cols-2" data-settings-sections="">
         <div className="grid min-w-0 content-start gap-panel">
           {panel(
@@ -212,6 +244,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 Scan again
               </Button>
               <ExtraReposSection client={client} project={project} onChanged={() => void refresh()} />
+              <RepoOrderSection client={client} projectId={project.id} order={repoOrder} onSaved={saved.reload} />
               <p className="m-0 text-meta text-muted">
                 To clone another repo into this project, use Repositories on the project page.
               </p>
@@ -282,6 +315,25 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 onSave={saveMerge}
               />
             </>,
+          )}
+          {panel(
+            'copy',
+            SECTION_TITLES.copy,
+            COPY_SECTION_SUMMARY,
+            <CopySettingsSection client={client} daemon={daemon} project={project} />,
+          )}
+          {panel(
+            'archive',
+            SECTION_TITLES.archive,
+            project.archivedAt === undefined ? 'Hide this project' : 'Archived',
+            <ArchiveSection
+              name={project.name}
+              archivedAt={project.archivedAt}
+              state={archiving.state}
+              loadCleanable={loadCleanable}
+              onArchive={archive}
+              onUnarchive={unarchive}
+            />,
           )}
           {panel(
             'remove',
