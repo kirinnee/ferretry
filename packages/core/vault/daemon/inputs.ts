@@ -145,6 +145,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     cardOf,
     () => clock.now(),
     async request => await agenda.reconcile(request),
+    async request => void (await agenda.reconcile(request)),
   );
   // Who a page is signing in, as the ferret typed it: plain text it held already, for the owner's card only.
   const identities = new TypedIdentities(() => clock.nowMs());
@@ -239,6 +240,8 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     },
     async (ferret, ask) => await service.cardDismissed(ferret, ask as AgendaId),
   );
+  // The requests are back (restore ran), and the feed may be read: one failed sweep after that never stops it for the whole process.
+  let requestsBack = false;
   let restored = false;
   const drainAnswers = async (): Promise<void> => {
     // Reconciliation can publish AsksChanged while history is still rebuilding the producer. Keep the cursor until its requests exist.
@@ -254,6 +257,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     run: async () => {
       await scripts.load();
       await service.restore();
+      requestsBack = true;
       // Reconcile durable pending generations and every open actual piece. The producer read never expires or closes a request.
       await agenda.sweep();
       // Expiry runs here, outside every card's queue: a request past its time ends as expired and closes its card and its small
@@ -269,6 +273,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     after: ['inputs-restore'],
     run: async () => {
       await service.sweep();
+      restored ||= requestsBack;
       // A dismissal whose wake-up was missed, or whose pass failed, is picked up on the next sweep.
       await drainAnswers();
     },

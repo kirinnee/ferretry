@@ -68,4 +68,7 @@ export const ASKS_SCHEMA: readonly string[] = [
   // A round's answer that is being applied (JSON `{ answerId, by, at }`), written BEFORE the raiser's `apply` starts and cleared when the answer is
   // recorded or refused: while it is set the agenda is not rewritten, and a timed-out answer that succeeds later is recorded on the round it answered.
   'ALTER TABLE ask_objects ADD COLUMN answering TEXT',
+  // An archive whose second activity read has not finished (the instant it was archived; NULL once it did): only these rows are re-checked after a crash.
+  'ALTER TABLE ask_objects ADD COLUMN verify_pending TEXT',
+  'CREATE INDEX ask_objects_verify ON ask_objects (ask_id) WHERE verify_pending IS NOT NULL',
 ];

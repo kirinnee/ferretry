@@ -140,3 +140,22 @@ test('actual-row walks cover every page, ignore disappeared/unkeyed rows, and ne
   };
   expect(await oneOffRows(walking, 'probe:')).toHaveLength(2);
 });
+
+test('a listing that never ends is read for at most 25 pages of each key prefix', async () => {
+  let finds = 0;
+  const endless = {
+    find: async () => {
+      finds += 1;
+      return { rows: [{ id: 'A1' }], next: `page-${finds}` };
+    },
+    show: async () => ({
+      id: 'A1',
+      raiseKey: ['probe:x', 'oneoff:probe:x', 'oneoft:probe:x'][finds % 3],
+      type: 'ask',
+      version: 1,
+    }),
+  };
+  const rows = await oneOffRows(endless as never, 'probe:');
+  expect(finds).toBe(75);
+  expect(rows).toHaveLength(75);
+});

@@ -1397,3 +1397,22 @@ describe('TaskPlanService: a sign-in plan is a one-off request (E7a)', () => {
     should(closed).eql(['source-gone', 'source-gone']);
   });
 });
+
+describe('TaskPlanService: text cut at a limit never splits a character', () => {
+  const EMOJI = '😀';
+  const withRedact = (w: ReturnType<typeof world>, redact: (text: string) => string) =>
+    new TaskPlanService({ ...w.ports, redact: async text => redact(text) });
+
+  it('keeps a reason that ends exactly on 140 units and cuts one past it before the emoji, never inside it', async () => {
+    const w = world();
+    await w.rules.load();
+    const fits = `${'a'.repeat(138)}${EMOJI}`;
+    const over = `${'a'.repeat(138)}${EMOJI}b`;
+    should(fits).have.length(140);
+    const kept = await withRedact(w, () => fits).propose(SESSION, { lines: [PASTE] });
+    const cut = await withRedact(w, () => over).propose(SESSION, { lines: [PASTE] });
+    should(kept.lines[0]?.why).equal(fits);
+    should(cut.lines[0]?.why).equal(`${'a'.repeat(138)}…`);
+    should(cut.lines[0]?.why.isWellFormed()).equal(true);
+  });
+});

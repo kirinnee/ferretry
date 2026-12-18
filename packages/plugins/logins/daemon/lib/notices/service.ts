@@ -6,6 +6,7 @@ import {
   type AskState,
   RaiseKeySchema,
   RequestLine,
+  clipText,
   closeRequest,
   openRequests,
 } from '@ferretry/core-asks/contract/v2';
@@ -54,7 +55,7 @@ const EVERY_STATE: readonly AskState[] = ['open', 'answered', 'dismissed', 'arch
 /** The most a title and a reason may say (the contract's own limits), so a long login name never fails a raise. */
 const MAX_TITLE = 240;
 const MAX_WHY = 2_048;
-const oneLine = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().slice(0, MAX_TITLE);
+const oneLine = (text: string): string => clipText(text.replaceAll(/\s+/gu, ' ').trim(), MAX_TITLE);
 
 /** The id of a raise: the key, the words and the key's latest ask (id and state), so a re-word or a raise after a close is new. */
 const raiseRequestId = (key: string, words: string, latest: Pick<AskRow, 'id' | 'state'> | undefined): string =>
@@ -284,7 +285,7 @@ export class LoginNotices {
         .oneOff?.({
           key,
           title: oneLine(endedSubject(row)) || 'Login',
-          premise: endedWhy(reason).trim().slice(0, MAX_WHY) || 'Login',
+          premise: clipText(endedWhy(reason).trim(), MAX_WHY) || 'Login',
           after: 'Nothing happens until you sign this login in again; Ferretry closes this when it works again.',
           urgency: BLOCKING_URGENCY,
         })
@@ -305,7 +306,7 @@ export class LoginNotices {
     howToResolve: string | null,
   ): Promise<AskId> {
     const title = oneLine(words.subject);
-    const why = words.why.trim().slice(0, MAX_WHY);
+    const why = clipText(words.why.trim(), MAX_WHY);
     return await asks.raise(
       {
         kind: 'notice',
@@ -397,7 +398,7 @@ export class LoginNotices {
       return 0;
     }
     const title = oneLine(words.subject);
-    const why = words.why.trim().slice(0, MAX_WHY);
+    const why = clipText(words.why.trim(), MAX_WHY);
     await asks.notify(
       {
         title: title === '' ? 'Login' : title,

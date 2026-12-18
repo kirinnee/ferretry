@@ -65,6 +65,8 @@ export class InputStateJournal implements InputJournal {
     private readonly cardOf: CardOf,
     private readonly now: () => string,
     private readonly restoreCard?: (requestId: string) => Promise<AgendaId | undefined>,
+    /** A request ended (any final state, however it ended): make the producer's pieces match, whether or not its card closed. */
+    private readonly ended?: (requestId: string) => Promise<void>,
   ) {}
 
   async publish(sessionId: string, event: InputEvent, request?: InputRequest): Promise<void> {
@@ -96,6 +98,10 @@ export class InputStateJournal implements InputJournal {
     await this.state.write(InputRequestFiles, InputRequestRecordSchema.parse(record), event.requestId);
     this.#cards.delete(event.requestId);
     if (card !== undefined && record.state !== 'pending') this.#requestOfCard.delete(card.id as AgendaId);
+    // Every way a request ends is journalled here, so the one-off agenda is reconciled for each (an owner's dismissal closes no card of
+    // ours, and nothing else would ever close its agenda). Total: a failed pass is retried by the next sweep and never fails the end.
+    if (record.state !== 'pending' && record.state !== 'delivering')
+      await this.ended?.(event.requestId).catch(() => undefined);
   }
 
   async history(replay: (state: InputEvent['state'], expiresAt: string) => boolean): Promise<readonly InputEvent[]> {

@@ -19,12 +19,15 @@ export interface OneOffRow {
   readonly version: number;
 }
 
+/** A walk reads at most this many pages of one key prefix (each at most 200): a producer holds far fewer, and a runaway listing ends. */
+const MAX_PAGES = 25;
+
 /** All open pieces, including topics with no agenda and agendas with no card, across every generation. */
 export async function oneOffRows(asks: Pick<ReconcileAsks, 'find' | 'show'>, prefix: string): Promise<OneOffRow[]> {
   const rows: OneOffRow[] = [];
   for (const keyPrefix of [prefix, oneOffKey(prefix), oneOffTopicKey(prefix)]) {
     let cursor: string | undefined;
-    do {
+    for (let pages = 0; pages < MAX_PAGES; pages += 1) {
       const page = await asks.find({
         keyPrefix,
         state: ['open'],
@@ -47,8 +50,9 @@ export async function oneOffRows(asks: Pick<ReconcileAsks, 'find' | 'show'>, pre
           });
         }
       }
-      cursor = page.next ?? undefined;
-    } while (cursor !== undefined);
+      if (page.next === null) break;
+      cursor = page.next;
+    }
   }
   return rows;
 }

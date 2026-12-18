@@ -8,11 +8,6 @@ import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts
 import type { InputCard } from '../../../../daemon/lib/inputs/ports.ts';
 import { type AgendaId, type InputRequest, INPUT_JOURNAL_EVENT_TYPES } from '../../../../daemon/lib/inputs/wire.ts';
 
-// These existing adapter/journal tests also prove their production paths in the unit group that owns Vault.
-import '../../../integration/daemon/inputs/asks.test.ts';
-import '../../../integration/daemon/inputs/asks-sweep-race.test.ts';
-import '../../../integration/daemon/inputs/journal.test.ts';
-
 const ID = 'c'.repeat(32);
 const AT = '2026-12-18T00:00:00.000Z';
 const UNTIL = '2099-01-01T00:00:00.000Z';

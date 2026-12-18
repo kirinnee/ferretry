@@ -295,15 +295,23 @@ export const planDueTopics = (cutoff: string, limit: number): Plan => ({
   params: [cutoff, limit],
 });
 
-/** Recently archived topics remain candidates for reconciliation after an interrupted activity check. */
-export const planArchivedTopics = (since: string, cutoff: string, after: number): Plan => ({
-  sql: `SELECT t.id, (NOT EXISTS (
-          SELECT 1 FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id
-          WHERE c.topic_id = t.id AND a.state = 'open') AND
-          COALESCE((SELECT max(a.closed_at) FROM ask_objects c INDEXED BY ask_objects_topic
-            JOIN asks a ON a.id = c.ask_id WHERE c.topic_id = t.id), o.updated_at) <= ?) AS old
-        FROM asks t INDEXED BY asks_topics JOIN ask_objects o ON o.ask_id = t.id
-        WHERE t.kind = 'topic' AND t.state = 'archived' AND t.closed_at >= ? AND t.id > ?
-        ORDER BY t.id LIMIT 200`,
-  params: [cutoff, since, after],
+/** The archive's second activity read is still owed: written in the archive's own transaction (no row changed refuses it). */
+export const markVerifyPending = (id: number, at: string): Statement => ({
+  sql: 'UPDATE ask_objects SET verify_pending = ? WHERE ask_id = ?',
+  params: [at, id],
+  expectChanges: 1,
+});
+
+/** The second activity read finished (or the topic came back): nothing is owed. */
+export const clearVerifyPending = (id: number): Statement => ({
+  sql: 'UPDATE ask_objects SET verify_pending = NULL WHERE ask_id = ?',
+  params: [id],
+});
+
+/** The archived topics whose second activity read was interrupted, by id: an indexed range over the marked rows only. */
+export const planVerifyPending = (after: number): Plan => ({
+  sql: `SELECT o.ask_id AS id, o.verify_pending AS at FROM ask_objects o INDEXED BY ask_objects_verify JOIN asks t ON t.id = o.ask_id
+        WHERE o.verify_pending IS NOT NULL AND o.ask_id > ? AND t.kind = 'topic' AND t.state = 'archived'
+        ORDER BY o.ask_id LIMIT 200`,
+  params: [after],
 });

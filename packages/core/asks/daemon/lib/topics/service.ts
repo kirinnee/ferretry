@@ -63,11 +63,13 @@ import {
   type ObjectDb,
   type ObjectWrite,
   archiveTopic,
+  clearVerifyPending,
   insertObject,
+  markVerifyPending,
   planAgendasOf,
-  planArchivedTopics,
   planDueTopics,
   planObject,
+  planVerifyPending,
   projectionOf,
   rewriteObject,
   sizeProblem,
@@ -613,19 +615,22 @@ export class TopicsService {
     cutoff: string,
     limit: number,
   ): Promise<readonly { readonly id: string; readonly at: string; readonly version: number }[]> {
-    await this.reconcileArchivedTopics(cutoff);
     const rows = await this.deps.store.rows<{ id: number; due: string; version: number }>(planDueTopics(cutoff, limit));
     return rows.map(row => ({ id: idText(row.id), at: row.due, version: row.version }));
   }
 
-  /** Re-read the desired state, including archives a crash stopped before their final activity check. */
-  async reconcileArchivedTopics(cutoff: string): Promise<void> {
-    const since = new Date(Date.parse(this.deps.clock.now()) - 7 * 86_400_000).toISOString();
+  /**
+   * Finishes the archives a crash interrupted: ONLY the rows still marked `verify_pending` (the archive's own transaction wrote the mark,
+   * the second activity read clears it), never an age. A marked topic with live work comes back (with its note); one with none is cleared and
+   * stays archived; one whose activity cannot be read stays archived AND marked, and the pass ends there (the owners are down, not the
+   * topic: it is asked again next time). Reconciling twice changes nothing. One indexed read when nothing is marked.
+   */
+  async reconcileArchivedTopics(): Promise<void> {
     let after = 0;
     for (;;) {
-      const rows = await this.deps.store.rows<{ id: number; old: number }>(planArchivedTopics(since, cutoff, after));
+      const rows = await this.deps.store.rows<{ id: number; at: string }>(planVerifyPending(after));
       for (const row of rows) {
-        if (!row.old || !(await this.#idle(row.id))) await this.#wake(row.id);
+        if ((await this.#verify(row.id, row.at)) === 'unknown') return;
         after = row.id;
       }
       if (rows.length < 200) return;
@@ -656,6 +661,7 @@ export class TopicsService {
     if (row.state === 'archived') return 'already';
     // The topic as the listing saw it: one that moved since (or whose version is not the listed one) waits for a new listing.
     if ((version ?? row.version) !== row.version || !(await this.#idle(row.id))) return 'in_use';
+    const at = this.deps.clock.now();
     const done = await this.deps.store.commit({
       request: {
         caller: 'asks',
@@ -663,15 +669,13 @@ export class TopicsService {
         digest: digestOf('archive-topic', id),
         result: '{}',
       },
-      statements: [archiveTopic(row.id, this.deps.clock.now(), cutoff, version ?? row.version)],
+      statements: [archiveTopic(row.id, at, cutoff, version ?? row.version), markVerifyPending(row.id, at)],
       changes: [mark(row.id)],
     });
     if (!done.ok && done.error.kind === 'stale') return 'in_use';
     unwrap(done);
     this.deps.publish.changed({ ask: idText(row.id) });
-    if (await this.#idle(row.id)) return 'archived';
-    await this.#wake(row.id);
-    return 'in_use';
+    return (await this.#verify(row.id, at)) === 'reopened' ? 'in_use' : 'archived';
   }
 
   /**
@@ -688,14 +692,45 @@ export class TopicsService {
 
   /** Nothing runs on the topic (a count of zero from BOTH owners); an owner that cannot say is "still running". */
   async #idle(id: number): Promise<boolean> {
+    return (await this.#activity(id)) === 'idle';
+  }
+
+  /** What runs on the topic: work, none, or unknown (an owner that is off or whose read failed). */
+  async #activity(id: number): Promise<'busy' | 'idle' | 'unknown'> {
     const board = this.deps.activity('board');
     const loops = this.deps.activity('loops');
-    if (board === 'unavailable' || loops === 'unavailable') return false;
+    if (board === 'unavailable' || loops === 'unavailable') return 'unknown';
     try {
-      return (await board.runningOn(idText(id), await loops.active())) === 0;
+      return (await board.runningOn(idText(id), await loops.active())) === 0 ? 'idle' : 'busy';
     } catch {
-      return false;
+      return 'unknown';
     }
+  }
+
+  /**
+   * The second activity read of an archive, and what follows from it: work attached meanwhile brings the topic back (`reopened`); none
+   * clears the mark (`archived`); an unreadable answer leaves the topic archived and marked, never reopened (`unknown`).
+   */
+  async #verify(id: number, markedAt: string): Promise<'archived' | 'reopened' | 'unknown'> {
+    const seen = await this.#activity(id);
+    if (seen === 'busy') {
+      await this.#wake(id);
+      return 'reopened';
+    }
+    if (seen === 'unknown') return 'unknown';
+    unwrap(
+      await this.deps.store.commit({
+        request: {
+          caller: 'asks',
+          requestId: `verify-topic:${idText(id)}:${markedAt}`,
+          digest: digestOf('verify-topic', idText(id)),
+          result: '{}',
+        },
+        statements: [clearVerifyPending(id)],
+        changes: [],
+      }),
+    );
+    return 'archived';
   }
 
   /** Brings an archived topic back (one stamp per archive: the version it was archived at). */
@@ -711,6 +746,7 @@ export class TopicsService {
       },
       statements: [
         wakeTopic(id, this.deps.clock.now()),
+        clearVerifyPending(id),
         insertMessage(
           id,
           'daemon',

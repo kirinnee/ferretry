@@ -209,3 +209,28 @@ describe('the "needs signing in again" request is a one-off request', () => {
     expect(w.warnings).toHaveLength(1);
   });
 });
+
+describe('a login label cut at the title limit never splits a character', () => {
+  const EMOJI = '😀';
+  // The title is "<label> needs signing in again", so the 240-unit cut lands inside the label.
+  for (const [name, label, title] of [
+    ['the cut falls after the emoji and a space', `${'a'.repeat(237)}${EMOJI}`, `${'a'.repeat(237)}${EMOJI}`],
+    ['the cut falls exactly after the emoji', `${'a'.repeat(238)}${EMOJI}`, `${'a'.repeat(238)}${EMOJI}`],
+    ['the cut falls inside the emoji', `${'a'.repeat(239)}${EMOJI}`, 'a'.repeat(239)],
+  ] as const) {
+    it(`raises the notice and its topic when ${name}`, async () => {
+      const w = world();
+      w.set([{ ...dead(), label }]);
+      await w.notices.reconcile();
+      const key = endedEntry('claude-4', 3);
+      const open = await w.open(key);
+      expect(open).toBeDefined();
+      expect(w.warnings).toEqual([]);
+      const shown = await w.asks.show(open?.id as never);
+      expect(shown?.title).toBe(title);
+      expect(shown?.title.isWellFormed()).toBe(true);
+      expect(w.made[0]?.title.isWellFormed()).toBe(true);
+      expect(await w.open(oneOffKey(key))).toBeDefined();
+    });
+  }
+});

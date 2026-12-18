@@ -8,6 +8,7 @@ test('the composed startup, held-delivery and archive jobs retain an ask by refe
   const host = await testHost({ plugins: [asks], fakes: { gate: new FakeGate() }, everyDirectory: true });
   try {
     await host.runJob('topics-reconcile');
+    await host.runJob('topics-reconcile-tick');
     // No delivery provider is present: a drain must leave the store usable.
     await host.runJob('asks-drain');
     const api = host.provided(AsksPortV2);

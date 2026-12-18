@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { clipText } from '@ferretry/core-asks/contract/v2';
 import {
   type AccountId,
   type AccountKey,
@@ -208,14 +209,14 @@ function oneLineWhy(text: string): string {
     .replaceAll(/[\p{Cc}\p{Cf}]+/gu, ' ')
     .replaceAll(/\s+/gu, ' ')
     .trim();
-  const clipped = flat.length <= TASK_PLAN_WHY_MAX_CHARS ? flat : `${flat.slice(0, TASK_PLAN_WHY_MAX_CHARS - 1)}…`;
+  const clipped = flat.length <= TASK_PLAN_WHY_MAX_CHARS ? flat : `${clipText(flat, TASK_PLAN_WHY_MAX_CHARS - 1)}…`;
   return clipped === '' ? '(no reason given)' : clipped;
 }
 
 /** An audit text value: one line, 1–160 characters. */
 const auditText = (text: string): string => {
   const flat = text.replaceAll(/[\p{Cc}\p{Cf}]+/gu, ' ').trim();
-  return flat === '' ? 'none' : flat.length <= 160 ? flat : `${flat.slice(0, 159)}…`;
+  return flat === '' ? 'none' : flat.length <= 160 ? flat : `${clipText(flat, 159)}…`;
 };
 
 const numbers = (lines: readonly number[]): string =>

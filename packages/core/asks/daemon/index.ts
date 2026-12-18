@@ -40,6 +40,8 @@ const ASKS_DB_WORKER_URL = new URL('./workers/asks.worker.ts', import.meta.url);
 const OUTBOX_DRAIN_MS = 5_000;
 const SNOOZE_WAKE_MS = 30_000;
 const DB_SWEEP_MS = 24 * 60 * 60 * 1_000;
+/** How often archives a crash left unverified are looked at again (an unreadable Board or Loops answer is retried then). */
+const TOPICS_RECONCILE_MS = 15 * 60 * 1_000;
 
 /** The two plugins whose Asks view can tell a ferret something: the Vault (a request ended) and Accounts ("Not me"). */
 const TELLING_PLUGINS: ReadonlySet<string> = new Set(['vault', 'accounts']);
@@ -99,11 +101,13 @@ export default implementDaemon(manifest, {
       schedule: { every: milliseconds(SNOOZE_WAKE_MS) },
       run: async () => void (await v2.wake()),
     });
-    kernel.jobs.add({
-      id: 'topics-reconcile',
-      schedule: { onceAfterStart: true },
-      run: async () => await topics.reconcileArchivedTopics(new Date(clock.nowMs() - 7 * 86_400_000).toISOString()),
-    });
+    // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
+    // the housekeeping lane under the Pacer like the retention work. One indexed read when nothing is marked.
+    for (const [id, schedule] of [
+      ['topics-reconcile', { onceAfterStart: true }],
+      ['topics-reconcile-tick', { every: milliseconds(TOPICS_RECONCILE_MS) }],
+    ] as const)
+      kernel.jobs.add({ id, schedule, lane: 'worker', run: async () => await topics.reconcileArchivedTopics() });
     kernel.jobs.add({
       id: 'asks-sweep',
       schedule: { every: milliseconds(DB_SWEEP_MS) },

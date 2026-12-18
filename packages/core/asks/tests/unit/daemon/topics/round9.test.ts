@@ -10,6 +10,7 @@ const CUTOFF = '2026-12-11T00:00:00.000Z';
 let rig: AsksRig;
 const running = new Set<string>();
 let onRead: (() => Promise<void>) | undefined;
+let boardDown = false;
 let changed: () => void = () => undefined;
 const makeService = () =>
   new TopicsService({
@@ -21,6 +22,7 @@ const makeService = () =>
       key === 'board'
         ? {
             runningOn: async (topic: string) => {
+              if (boardDown) throw new Error('board is upgrading');
               const n = running.has(topic) ? 1 : 0;
               await onRead?.();
               return n;
@@ -176,7 +178,7 @@ test('an interrupted archive with newly attached work is reopened at startup; an
   await rig.restart();
   const restarted = makeService();
   // The startup pass uses the same method as the scheduled retention listing.
-  await restarted.reconcileArchivedTopics(CUTOFF);
+  await restarted.reconcileArchivedTopics();
   expect((await restarted.readTopic(live.id, { existing: false }))?.state).toBe('open');
   expect((await restarted.readTopic(idle.id, { existing: false }))?.state).toBe('archived');
   const before = await Promise.all([
@@ -185,7 +187,7 @@ test('an interrupted archive with newly attached work is reopened at startup; an
   ]);
   const messages = await rig.db().read('SELECT * FROM ask_messages', []);
   await restarted.dueTopics(CUTOFF, 200);
-  await restarted.reconcileArchivedTopics(CUTOFF);
+  await restarted.reconcileArchivedTopics();
   expect(
     await Promise.all([
       restarted.readTopic(live.id, { existing: false }),
@@ -199,7 +201,143 @@ test('an interrupted archive with newly attached work is reopened at startup; an
   expect(notes).toMatchObject({ ok: true, value: [{ text: expect.stringContaining('Topic reopened:') }] });
 });
 
-test('archive reconciliation walks beyond the first 200 recent topics', async () => {
+const markers = async () =>
+  await rig
+    .db()
+    .read<{ ask_id: number; verify_pending: string | null }>(
+      'SELECT ask_id, verify_pending FROM ask_objects WHERE verify_pending IS NOT NULL ORDER BY ask_id',
+      [],
+    );
+const reopenNotes = async () =>
+  await rig.db().read<{ n: number }>("SELECT count(*) AS n FROM ask_messages WHERE text LIKE 'Topic reopened:%'", []);
+
+test('an archive under a one-day archiveAfter survives a restart: still archived, no message, no new stamp', async () => {
+  const topics = makeService();
+  running.clear();
+  const idle = await topics.createTopic(
+    'asks',
+    { topic: { title: 'Short age', premise: 'p', context: '', tabs: [] }, urgency: 1 },
+    { requestId: 'archive-short-age' },
+  );
+  await write(rig, [
+    {
+      sql: 'UPDATE ask_objects SET updated_at = ? WHERE ask_id = ?',
+      params: ['2026-12-15T00:00:00.000Z', Number(idle.id.slice(1))],
+    },
+  ]);
+  expect(await topics.archiveTopic(idle.id, '2026-12-17T00:00:00.000Z')).toBe('archived');
+  const stamp = await rig.db().read('SELECT closed_at, version FROM asks WHERE id = ?', [Number(idle.id.slice(1))]);
+  const notes = await reopenNotes();
+  await rig.restart();
+  const restarted = makeService();
+  await restarted.reconcileArchivedTopics();
+  await restarted.dueTopics('2026-12-17T00:00:00.000Z', 200);
+  expect((await restarted.readTopic(idle.id, { existing: false }))?.state).toBe('archived');
+  expect(await rig.db().read('SELECT closed_at, version FROM asks WHERE id = ?', [Number(idle.id.slice(1))])).toEqual(
+    stamp,
+  );
+  expect(await reopenNotes()).toEqual(notes);
+  // The second activity read finished, so nothing is owed.
+  expect(await markers()).toMatchObject({ ok: true, value: [] });
+});
+
+test('a Board that cannot answer leaves archived topics untouched, marked or not, and the pass asks once', async () => {
+  const topics = makeService();
+  running.clear();
+  const unmarked = await topics.createTopic(
+    'asks',
+    { topic: { title: 'Unmarked', premise: 'p', context: '', tabs: [] }, urgency: 1 },
+    { requestId: 'archive-down-unmarked' },
+  );
+  const marked = await topics.createTopic(
+    'asks',
+    { topic: { title: 'Marked', premise: 'p', context: '', tabs: [] }, urgency: 1 },
+    { requestId: 'archive-down-marked' },
+  );
+  const second = await topics.createTopic(
+    'asks',
+    { topic: { title: 'Second', premise: 'p', context: '', tabs: [] }, urgency: 1 },
+    { requestId: 'archive-down-second' },
+  );
+  const ids = [unmarked, marked, second].map(topic => Number(topic.id.slice(1)));
+  await write(rig, [
+    {
+      sql: 'UPDATE ask_objects SET updated_at = ? WHERE ask_id IN (?, ?, ?)',
+      params: ['2026-12-01T00:00:00.000Z', ...ids],
+    },
+  ]);
+  for (const topic of [unmarked, marked, second]) expect(await topics.archiveTopic(topic.id, CUTOFF)).toBe('archived');
+  // The archives above cleared their marks; two are interrupted again (the marks a crash leaves).
+  await write(rig, [
+    {
+      sql: 'UPDATE ask_objects SET verify_pending = ? WHERE ask_id IN (?, ?)',
+      params: ['2026-12-18T00:00:01.000Z', ids[1], ids[2]],
+    },
+  ]);
+  const before = await rig.db().read('SELECT id, state, version, closed_at FROM asks WHERE id IN (?, ?, ?)', ids);
+  const notes = await reopenNotes();
+  let reads = 0;
+  boardDown = true;
+  onRead = undefined;
+  const counting = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: () => NOW },
+    publish: { changed: () => undefined },
+    activity: ((key: string) =>
+      key === 'board'
+        ? {
+            runningOn: async () => {
+              reads += 1;
+              throw new Error('board is upgrading');
+            },
+          }
+        : { active: async () => [] }) as never,
+  });
+  await counting.reconcileArchivedTopics();
+  await counting.dueTopics(CUTOFF, 200);
+  boardDown = false;
+  expect(reads).toBe(1);
+  expect(await rig.db().read('SELECT id, state, version, closed_at FROM asks WHERE id IN (?, ?, ?)', ids)).toEqual(
+    before,
+  );
+  expect(await reopenNotes()).toEqual(notes);
+  expect(await markers()).toMatchObject({ ok: true, value: [{ ask_id: ids[1] }, { ask_id: ids[2] }] });
+  // The owners answer again: nothing runs, so the marks are cleared and the topics stay archived.
+  await makeService().reconcileArchivedTopics();
+  expect(await markers()).toMatchObject({ ok: true, value: [] });
+  expect(await rig.db().read('SELECT id, state, version, closed_at FROM asks WHERE id IN (?, ?, ?)', ids)).toEqual(
+    before,
+  );
+});
+
+test('an archive whose second activity read cannot be answered stays archived and marked', async () => {
+  const topics = makeService();
+  running.clear();
+  const topic = await topics.createTopic(
+    'asks',
+    { topic: { title: 'Unknown after', premise: 'p', context: '', tabs: [] }, urgency: 1 },
+    { requestId: 'archive-unknown-after' },
+  );
+  await write(rig, [
+    {
+      sql: 'UPDATE ask_objects SET updated_at = ? WHERE ask_id = ?',
+      params: ['2026-12-01T00:00:00.000Z', Number(topic.id.slice(1))],
+    },
+  ]);
+  onRead = async () => {
+    onRead = undefined;
+    boardDown = true;
+  };
+  expect(await topics.archiveTopic(topic.id, CUTOFF)).toBe('archived');
+  boardDown = false;
+  expect((await topics.readTopic(topic.id, { existing: false }))?.state).toBe('archived');
+  expect(await markers()).toMatchObject({ ok: true, value: [{ ask_id: Number(topic.id.slice(1)) }] });
+  await topics.reconcileArchivedTopics();
+  expect(await markers()).toMatchObject({ ok: true, value: [] });
+});
+
+test('reconciliation walks beyond the first 200 marked topics', async () => {
   const before = '2026-12-01T00:00:00.000Z';
   await write(rig, [
     {
@@ -209,14 +347,15 @@ test('archive reconciliation walks beyond the first 200 recent topics', async ()
       params: [before, NOW],
     },
     {
-      sql: `INSERT INTO ask_objects(ask_id, topic_id, body_json, updated_at) SELECT id, NULL, '{"tabs":[]}', ? FROM asks WHERE id > 10000`,
-      params: [before],
+      sql: `INSERT INTO ask_objects(ask_id, topic_id, body_json, updated_at, verify_pending) SELECT id, NULL, '{"tabs":[]}', ?, ? FROM asks WHERE id > 10000`,
+      params: [before, NOW],
     },
   ]);
   for (let id = 10001; id <= 10201; id += 1) running.add(`A${id}`);
-  await makeService().reconcileArchivedTopics(CUTOFF);
+  await makeService().reconcileArchivedTopics();
   expect(await rig.db().read('SELECT count(*) AS n FROM asks WHERE id > 10000 AND state = ?', ['open'])).toMatchObject({
     ok: true,
     value: [{ n: 201 }],
   });
+  expect(await markers()).toMatchObject({ ok: true, value: [] });
 });
