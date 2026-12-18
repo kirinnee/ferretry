@@ -572,6 +572,13 @@ Lead ruling 2026-11-16. Runner load swings the same perf tests 618-2273 ms on id
   - Tests: `scripts/ci/perf-scope.test.ts` (the decision, the gate script, `test.sh perf`'s skip handling, the file reader on real fixtures and the real workspace) and `scripts/test/ci-sets.ts` (the `perf-scope` job's events, environment and `needs` wiring, and that a failed or empty scope starts `perf`; `perf` still starts on exactly Quick's events and still never reads `proof`).
 - **A reused proof never covers perf.** A pull request's perf result is advisory, so it is no evidence about `main`'s: the `perf` job does not `need` `proof` and runs on EVERY push to `main`, even when [proof reuse](#proof-reuse-on-main) skips every other job, and the reused verdict in `full-status.sh` requires `perf` to have `success`ed (a skipped, failed or cancelled perf job fails `main`). A file that also fails to load in a process where another file named its failure is retried with it, not passed by omission. `scripts/test/ci-sets.ts` pins the case: advisory PR perf failure, identical-tree push with proof reuse, perf runs and its failure fails `main`.
 
+**A perf test asserts a percentile, never a max** (owner rule 2026-12-17). One interruption (a neighbouring process, a GC slice, the runner losing the CPU) is not a regression; four `receipts-caps` reds were one 224-545 ms slice out of ~28k. The rule for a time held on the event loop (the "longest hold" tests, e.g. the `*-masking-gap` family):
+
+- **Measure every gap, not the longest**: `gapsOfRepeated` from `@ferretry/std/testing/gaps` keeps each gap between two 1 ms ticks and repeats the work until it has **at least 101 gaps**. The repo's percentile is `sorted[floor(n × 0.99)]`, which IS the max at n ≤ 100 and drops one slow gap only from n = 101, so fewer than 101 gaps is not a p99 (`holdProblems` says so).
+- **Assert with `holdProblems(gaps, budgetMs)`**, all three parts at once: the **p99 gap is under the budget**, **at most 2 gaps are over it**, and **none is over 10× it**. The p99 tolerates an interruption; the ceiling still fails a real stall (one ~1 s slice among ~270 is the bug these tests exist for, and a bare p99 would hide it once n > 100).
+- **The budget does not move.** A test keeps its own number; only the statistic changes.
+- A slow RUN (the whole process starved) is not fixed by a percentile inside the run; that is what the blocking re-run on `main` is for.
+
 **The merge gate is the commit status `Full CI` on the exact PR head SHA.** Quick
 posts pending with `full set not run on this commit: add the full-ci label`. Full's
 verdict posts success only after Quick and every required Full job passed (`PWA Relevance` included), allowing

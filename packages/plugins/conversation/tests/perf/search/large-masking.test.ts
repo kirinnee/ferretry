@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
 import { workRedaction } from '../../../daemon/search/adapters/redaction.ts';
+import { describeGaps, gapsOf, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 
 /**
  * CORE-4c-5: the work search's masking of a field never holds the main thread. Caps (D): a task's ask with its clarifications up
@@ -38,35 +39,20 @@ function slicedRedaction(): Redaction {
   return { read: async fn => await fn(scope) };
 }
 
-const timed = async (work: () => Promise<unknown>): Promise<{ maxGap: number; ticks: number }> => {
-  let last = performance.now();
-  let maxGap = 0;
-  let ticks = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-    ticks += 1;
-  }, 1);
-  last = performance.now();
-  await work();
-  maxGap = Math.max(maxGap, performance.now() - last);
-  clearInterval(timer);
-  return { maxGap, ticks };
-};
-
 describe('the work search masks a large field without holding the main thread', () => {
-  test('the adapter masks 2 MiB with a max gap under 60 ms, where the synchronous door held the thread far longer', async () => {
+  test('the adapter masks 2 MiB with a p99 gap under 60 ms, where the synchronous door held the thread far longer', async () => {
     const big = bigText(2 * 1024 * 1024);
-    const before = await timed(async () => await slicedRedaction().read(scope => scope.text(big)));
-    const after = await timed(
+    // The control: the synchronous door is ONE burn of ~100 ms by construction, so its worst gap is a floor, not a budget.
+    const before = await gapsOf(async () => await slicedRedaction().read(scope => scope.text(big)));
+    const beforeWorst = Math.max(...before.gaps);
+    const after = await gapsOfRepeated(
       async () => await workRedaction(slicedRedaction()).batch(async scrub => await scrub(big)),
     );
     console.log(
-      `search field 2 MiB: before max gap ${before.maxGap.toFixed(1)} ms; after max gap ${after.maxGap.toFixed(1)} ms, ${after.ticks} ticks`,
+      `search field 2 MiB: before worst gap ${beforeWorst.toFixed(1)} ms; after ${describeGaps(after.gaps, 60)}, ${after.ticks} ticks, ${after.runs} runs`,
     );
-    expect(before.maxGap).toBeGreaterThan(60);
+    expect(beforeWorst).toBeGreaterThan(60);
     expect(after.ticks).toBeGreaterThan(20);
-    expect(after.maxGap).toBeLessThan(60);
+    expect(holdProblems(after.gaps, 60)).toEqual([]);
   }, 60_000);
 });
