@@ -406,8 +406,11 @@ of blindness after every password, on every sign-in).
   "Hidden from the ferret" line or timer.
 - **Reads are allowed at once**, for the ferret and for the owner's tools and viewer: `terminal.read`,
   `terminal.wait`, the viewer stream, and a page's text, script, console, network and picture reads.
-  `GET .../input-quarantines` lists none. Only a hold an older daemon left in its journal is still restored on start
-  and can still be ended or revealed by the owner (`POST .../input-quarantines/:key/end`, "Show anyway", both audited).
+  **There is no quarantine to list, end or "Show anyway"**: the registry, its journal replay and the routes
+  `GET|POST .../input-quarantines` are deleted. A `holds.jsonl` an older daemon left is never read.
+  Owner decisions: !A607 (2026-11-23, no lock after typing; the value stays out of tool results by masking, not by
+  hiding the surface) and 2026-12-17 ("Currently there's a 2-minute screen lock that blocks everything, which makes
+  everything very slow. You're gonna remove that").
 - **A sign-in plan or rule fill** that types a password into a page still has that field emptied shortly before a
   deadline (the browser's own cleanup, armed before the write). That cleanup holds nothing from the ferret, and its
   deadline is its own fact, **never shortened or lengthened by what the ferret reads**: five seconds after a submitted
@@ -422,13 +425,18 @@ of blindness after every password, on every sign-in).
     [browser captures](secrets.md#browser-captures), including the lifetime binary-export refusal after protected input.
   - _The pending-input rules_: while an input waits, the ferret's `terminal_send` / `browser_type` and the like are still
     refused (those values are the owner's to type); a code-only input lets typing through.
-  - _The restart replay lock_: from boot until the input half has restored, reads of every terminal and page
-    are refused. It is not tied to any answer and ends when the restore finishes.
+  - _No restart replay lock_: there is none. A read is never refused at boot or after one, and no hold can stay
+    unsettled with a deadline always two minutes away. A restart drops the redaction window with the rest of RAM, which
+    is the declared GAP below (masking after a restart).
 - **Declared GAP: a page or program that echoes a password is now readable by the ferret.** Masking recognises a
   value as it was typed; a page that shows it back in another form (reformatted, split, in an image), or a program
   that prints it differently, is shown. Before this change the quarantine was the boundary behind the mask; there is
   none now. A literal browser text echo is masked at capture; pixels outside the sensitive fields, such as a
   canvas a page draws, remain a gap. The owner accepted the bounded guarantee to remove the post-answer wait.
+- **Declared GAP: masking after a restart.** The redaction window is RAM only, so a daemon restart forgets which values
+  were just typed and stops masking them in terminal reads. Before, every terminal was closed from boot until the hold
+  journal replayed (and a hold that never settled blocked a terminal for good); that guard is gone with the quarantine.
+  A value the owner saved to the vault is still matched by digest, restart or not.
 - **Gone:** the old adaptive lock (10 s / 120 s by what the daemon proved), its reasons, the raise-time dummy probe, the
   page hold that followed its document, and the live-lock estimate on a pending input. The wire still has an optional
   `lock` field and `lockSeconds`; they are never set.
@@ -1707,10 +1715,10 @@ makes the input stricter.
 - **Declared GAP: nothing is held from the ferret after an answer.** A page or program that echoes a password in the
   clear, in a form masking does not recognise, is readable by the ferret at once. This is the owner's explicit call
   ([no lock after an answer](#no-lock-after-an-answer)): the old quarantine and page hold were the boundary behind the
-  mask, and they are gone.
-- **The audit trail is best effort.** The reveal and end acts are recorded through the common audit log,
-  which reports a persistence failure instead of propagating it. A reveal is refused if the call to record
-  it is rejected, but a record the log silently loses is lost.
+  mask, and they are gone, with their restart replay lock, their journal and the owner's end / "Show anyway" routes.
+- **The audit trail is best effort.** Each input's acts are recorded through the common audit log, which
+  reports a persistence failure instead of propagating it: a record the log silently loses is lost. (The owner's
+  "end quarantine" and "Show anyway" acts are gone with the quarantine, so nothing is audited for them.)
 - **A sign-in plan is for honest-client ferrets** (RF-5 is no-go: nobody can be walled on this machine). Ferrets
   here can read Ferretry's own files, so this stops misuse through their tools and page text, not a ferret that goes
   around Ferretry. A ferret that reads the admin token or `secrets.key` through its shell can already do everything a
@@ -1785,7 +1793,7 @@ makes the input stricter.
 | Phase | What                                                                                                                                    | State       |
 | ----- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | P0    | This contract and the schemas                                                                                                           | done        |
-| P1    | Terminal secret and plain: service, agent tools, deliver and cancel, quarantine, `fy input`                                             | done        |
+| P1    | Terminal secret and plain: service, agent tools, deliver and cancel, `fy input`                                                         | done        |
 | P2    | The app input, inputs of several fields, `chain` steps                                                                                  | done        |
 | P3    | Saved logins (one tap), "Save as", 2FA codes, `fy account` (alias `fy secret entry`), Settings › Saved logins (now Settings › Accounts) | done        |
 | P4    | Pages: browser fields, field shot, page holds, passkeys off, captcha handover                                                           | done        |
