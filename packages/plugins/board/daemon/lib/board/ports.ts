@@ -75,8 +75,17 @@ export interface BoardWrite<T> {
   readonly answer?: unknown;
 }
 
-/** What a task write may also do: reserve ids for tasks the same write creates. */
+/**
+ * Whether a write refuses a task on an ARCHIVED board (read-only). `refuse`: a person, a ferret or a daemon reaction to one writes
+ * it, so an archived board is left alone. `maintain`: the daemon keeps the board consistent (the clash settler, a relocation, a
+ * return to the lead), and an archived project's task is still written so that another project's write never answers about it.
+ */
+type ArchivedWrite = 'refuse' | 'maintain';
+
+/** What a task write may also do: reserve ids for tasks the same write creates, and say how an archived board is treated. */
 export interface WriteOptions {
+  /** How a task of an archived board is treated; absent, `refuse`. The store does not read it: the service judges it inside the write. */
+  readonly archived?: ArchivedWrite;
   /** The kinds of the tasks this write creates, in order: their ids are handed to `decide` and the counters move with the write. */
   readonly creates?: readonly TaskKind[];
 }

@@ -99,6 +99,20 @@ describe('effectiveBlocks', () => {
     should(effectiveBlocks(legacy, index)).deepEqual([]);
   });
 
+  it('should record no hold for a holder at a terminal stage (a finished task waits on nothing)', () => {
+    const parent = workTask({
+      stage: 'done',
+      made: ['F2'],
+      discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F3'] } },
+    });
+    const index = new BoardIndex(
+      [parent, child('F2', { origin: { kind: 'mitigation', of: 'F1' } }), boardTask({ id: 'F3' })],
+      'local',
+    );
+    should(recordedHolds(parent, index)).deepEqual([]);
+    should(effectiveBlocks(parent, index)).deepEqual([]);
+  });
+
   it('should drop a hold on a dropped child: it holds nothing until it is reopened', () => {
     const parent = workTask({ discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F3'] } } });
     const dropped = boardTask({ id: 'F3', dropped: { reason: 'no', at: '2026-12-16T00:00:00.000Z' } });

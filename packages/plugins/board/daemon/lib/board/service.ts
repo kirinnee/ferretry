@@ -34,7 +34,7 @@ import {
   type TaskRef,
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
-import { describeRelocationProblem, relocationProblems } from '../lanes/lane-set-policy.ts';
+import { refusedRelocations } from '../lanes/lane-set-policy.ts';
 import type { RelocationAuthority } from '../lanes/ports.ts';
 import { helperRefusal, NO_HELPERS, type HelperDirectory } from './helper-limits.ts';
 import type { FerretLivenessGuard, FerretRoster } from './activity.ts';
@@ -293,7 +293,7 @@ export class BoardService {
     return await this.outbox.drain();
   }
 
-  /** THE one write of a task: the store's read-decide-write; `card.moving` is asked of a lane change inside it (a no stores nothing), `board.card-moved` told once it landed. */
+  /** THE one write of a task: the store's read-decide-write; `card.moving` is asked of a lane change inside it (a no stores nothing), `board.card-moved` told once it landed. `options.archived`: a person's or a ferret's write refuses an archived board, the daemon's upkeep says `maintain`. */
   async write<T>(
     id: TaskId,
     decide: (current: Task | undefined, reserved: readonly TaskId[]) => Promise<BoardWrite<T>>,
@@ -306,7 +306,8 @@ export class BoardService {
     const result = await this.ports.store.write(
       id,
       async (current, reserved) => {
-        if (current !== undefined) await refuseArchived(this.ports.archived, current.projectId);
+        if (current !== undefined && options?.archived !== 'maintain')
+          await refuseArchived(this.ports.archived, current.projectId);
         const decision = await decide(current, reserved);
         const next = decision.task;
         landed = undefined;
@@ -346,6 +347,7 @@ export class BoardService {
       machineId: this.requireMachine(),
       laneSetsOf: async projects => await this.laneSetsOf(projects),
       now: () => this.ports.clock.now(),
+      // archived: 'maintain' — the settler keeps the machine's clash queue whole on every board, so no write answers about another project's task.
       write: async (id, settle) =>
         await this.write<Task | null>(
           id,
@@ -354,7 +356,7 @@ export class BoardService {
             return next === null ? { task: null, result: null } : { task: requireValidTask(next), result: next };
           },
           undefined,
-          undefined,
+          { archived: 'maintain' },
           true,
         ),
       written: async task => await this.afterWrite({ kind: 'daemon' }, task, [task.projectId]),
@@ -430,6 +432,7 @@ export class BoardService {
    */
   async closeEndedHelper(id: TaskId, cause?: string): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
+    // archived: skip — a sweep close of a helper on an archived board waits for the unarchive (the typed skip of `daemonWrite`).
     const closed = await this.daemonWrite(
       id,
       cause === undefined ? undefined : `ended-helper:${id}:${cause}`,
@@ -462,6 +465,7 @@ export class BoardService {
     reason: string,
   ): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
+    // archived: skip — as above, a gate close on an archived board waits for the unarchive.
     const closed = await this.daemonWrite(
       id,
       `nothing-to-try:${id}:${expect.laneId}:${expect.entry}`,
@@ -509,6 +513,7 @@ export class BoardService {
     cause?: string,
   ): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
+    // archived: 'maintain' — a finished ferret's task goes back to its lead on any board, so no task stays held by a ferret that is gone.
     const returned = await settle(
       async fresh =>
         await this.daemonWrite(
@@ -527,6 +532,7 @@ export class BoardService {
             const task = requireValidTask(returnTask(current, plan.lead, plan.from, context));
             return { task, result: task };
           },
+          { archived: 'maintain' },
         ),
     );
     if (returned === null) return false;
@@ -732,6 +738,7 @@ export class BoardService {
     doing: string,
     held: TaskHolders,
   ): Promise<Task> {
+    // archived: refuse (default) — a person or a ferret starting work on a task of an archived board is turned away.
     return await this.write(id, async current => {
       const boardTask = this.requireCard(current, id);
       // The caller's authority survives a change of assignee (a lead keeps the task it owns, the owner has it always), so
@@ -842,6 +849,7 @@ export class BoardService {
         : writeStamp(caller, requestId, { id, request, expect }, () => (replayed = true));
     // The effects of THIS write, delivered before it answers; the rest of the outbox is the sweep tick's.
     let ownEffects = new Set<string>();
+    // archived: refuse (default) — a person's or a ferret's act on an archived board is turned away, inside this write.
     const write = async (hold?: AdoptionHold, inSection = false) =>
       await this.write(
         id,
@@ -923,6 +931,7 @@ export class BoardService {
   ): Promise<TaskResponse | null> {
     const caller: BoardCaller =
       options.ferret === undefined ? { kind: 'daemon' } : { kind: 'daemon', ferret: options.ferret };
+    // archived: skip — a daemon lane move on a signal waits for the unarchive (the typed skip of `daemonWrite`).
     const moved = await this.daemonWrite(
       id,
       options.cause === undefined ? undefined : `trigger:${id}:${trigger}:${options.cause}`,
@@ -948,6 +957,7 @@ export class BoardService {
   async recordPullRequests(id: TaskId, update: PrUpdate, seen?: number): Promise<PrUpdateOutcome> {
     const caller: BoardCaller = { kind: 'daemon' };
     // Named by the edge: the update built from the task as read (`seen` = its revision), applied twice, is one write.
+    // archived: skip — the watcher's Work stage change and PR cache wait for the unarchive (its typed skip; a later poll tries again).
     const outcome = await this.daemonWrite(
       id,
       seen === undefined ? undefined : `pr-update:${id}:r${seen}`,
@@ -980,7 +990,9 @@ export class BoardService {
     by: RelocationAuthority = { kind: 'daemon' },
   ): Promise<readonly TaskId[]> {
     const refused =
-      by.kind === 'owner' ? new Map<string, string>() : await this.refusedRelocations(projectId, moves, by);
+      by.kind === 'owner'
+        ? new Map<string, string>()
+        : refusedRelocations((await this.ports.lanes.laneSet(projectId)) ?? { lanes: [] }, moves);
     const pending = (await this.ports.store.read()).cards.filter(task => {
       if (relocationTarget(task, projectId, moves) === undefined) return false;
       const why = refused.get(task.laneId);
@@ -992,42 +1004,34 @@ export class BoardService {
     });
     const moved: TaskId[] = [];
     for (const { id } of pending) {
-      const task = await this.write(id, async current => {
-        const to = relocationTarget(current, projectId, moves);
-        if (current === undefined || to === undefined || to === current.laneId) return { task: null, result: null };
-        const next = withEvent(
-          current,
-          {
-            type: 'moved',
-            from: current.laneId,
-            to,
-            backward: false,
-            reason: reason ?? `lane ${current.laneId} was removed from the board`,
-          },
-          { now: this.ports.clock.now(), actor: await actorOf(callerOf(by), this.ports.names) },
-        );
-        const valid = requireValidTask({ ...next, laneId: to });
-        return { task: valid, result: valid };
-      });
+      // archived: 'maintain' — a removed lane's tasks are moved on any board, or they would sit in a lane that no longer exists.
+      const task = await this.write(
+        id,
+        async current => {
+          const to = relocationTarget(current, projectId, moves);
+          if (current === undefined || to === undefined || to === current.laneId) return { task: null, result: null };
+          const next = withEvent(
+            current,
+            {
+              type: 'moved',
+              from: current.laneId,
+              to,
+              backward: false,
+              reason: reason ?? `lane ${current.laneId} was removed from the board`,
+            },
+            { now: this.ports.clock.now(), actor: await actorOf(callerOf(by), this.ports.names) },
+          );
+          const valid = requireValidTask({ ...next, laneId: to });
+          return { task: valid, result: valid };
+        },
+        undefined,
+        { archived: 'maintain' },
+      );
       if (task === null) continue;
       moved.push(task.id);
       await this.afterWrite(callerOf(by), task, [projectId]);
     }
     return moved;
-  }
-
-  /**
-   * The moves of a relocation that is not the owner's that only the owner may make (`relocationProblems`): into a
-   * closed lane or a lane the set lacks, forward out of a gate or past one. Judged against the lanes as they are now. Removed lane → why.
-   */
-  private async refusedRelocations(
-    projectId: BoardProjectId,
-    moves: Readonly<Record<string, string>>,
-    _by: Extract<RelocationAuthority, { kind: 'daemon' }>,
-  ): Promise<ReadonlyMap<string, string>> {
-    const after = (await this.ports.lanes.laneSet(projectId)) ?? { lanes: [] };
-    const problems = relocationProblems(after, after, moves);
-    return new Map(problems.map(problem => [problem.from, describeRelocationProblem(problem)]));
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -1064,6 +1068,7 @@ export class BoardService {
     const claiming = request.files.length > 0;
     const persist = async (): Promise<Task> => {
       const ready = await this.prepare(id, request, facts);
+      // archived: refuse (default) — moot for a NEW row (nothing to read), `create` has already refused an archived project above.
       await this.write(
         id,
         async current => {
@@ -1579,12 +1584,14 @@ export class BoardService {
     asked: unknown,
     ifReplayed: T,
     decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    options?: WriteOptions,
   ): Promise<T> {
+    // archived: refuse and SKIP unless `options.archived` is 'maintain' (then the board is written and nothing is skipped).
     return await skipArchived(async () => {
-      if (key === undefined) return await this.write(id, decide);
+      if (key === undefined) return await this.write(id, decide, undefined, options);
       let replayed = false;
       const stamp = daemonStamp(key, asked, () => (replayed = true));
-      const result = await this.write(id, decide, stamp);
+      const result = await this.write(id, decide, stamp, options);
       return replayed ? ifReplayed : result;
     }, ifReplayed);
   }

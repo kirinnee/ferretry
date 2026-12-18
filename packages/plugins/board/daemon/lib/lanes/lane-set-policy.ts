@@ -252,6 +252,16 @@ export const describeRelocationProblem = (problem: RelocationProblem): string =>
   }
 };
 
+/**
+ * The moves of a relocation that is not the owner's that only the owner may make, each with why (removed lane → sentence), judged
+ * against the lanes as they are now.
+ */
+export const refusedRelocations = (
+  after: Layout,
+  moves: Readonly<Record<string, string>>,
+): ReadonlyMap<string, string> =>
+  new Map(relocationProblems(after, after, moves).map(problem => [problem.from, describeRelocationProblem(problem)]));
+
 export const actorName = (actor: LaneActor): string => (actor.kind === 'owner' ? 'owner' : actor.name);
 
 /** The Unfiled board's lanes until the owner edits them: the `quick` template, already confirmed. */

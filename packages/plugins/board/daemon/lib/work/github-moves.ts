@@ -8,60 +8,78 @@
  * dependency rule the stage service applies (`waitingOn`, asked here of the task the write holds): a refusal there (the
  * task is not where this expects it, or it still waits on something) leaves the outcome as it was.
  */
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import { toString as textOf } from 'mdast-util-to-string';
 import { specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
 import { stagedWork } from './stage-rules.ts';
 
-/** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed, at column 0). */
-const MERGED_GREEN = /^merged green\.?[ \t]*$/i;
+/** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed). */
+const MERGED_GREEN = /^merged green\.?$/i;
 
-/** A line that starts a fence, an HTML block or comment, a blockquote, or a setext underline (at most three spaces in): markup the raw-line reader cannot follow. */
-const MARKUP = /^ {0,3}(?:```|~~~|<|>|(?:=+|-+)[ \t]*$)/;
+/** One HTML comment and nothing after its first `-->`: a hint no reader sees, so it hides no text a reader would. */
+const COMMENT = /^<!--(?:(?!-->)[\s\S])*-->$/;
 
-/** One complete single-line HTML comment at column 0 (a template hint): CommonMark ends that block on the same line, so it cannot hide another line. */
-const HINT = /^<!--.*-->[ \t]*$/;
+/** The CommonMark tree a spec reads as: the same tree a reader of the rendered page sees. */
+type Tree = ReturnType<typeof fromMarkdown>;
+type Node = Tree['children'][number];
 
-/** An HTML entity (named, decimal or hex): the rendered text can differ from the raw text, so a spec that uses one is left to a person. */
-const ENTITY = /&#?[a-z0-9]+;/i;
+/** What a text reads as once spelling is folded away: NFKC, lowercase, whitespace collapsed. */
+const spelled = (text: string): string => text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 
-/** What a line reads as once spelling is folded away: NFKC, lowercase, letters a-z only (so emphasis, extra spaces and markers all fold to the same word). */
-const folded = (line: string): string =>
-  line
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^a-z]/g, '');
+/** The same text with letters a-z only (so emphasis, spacing and markers all fold to the same word). */
+const folded = (text: string): string => spelled(text).replace(/[^a-z]/g, '');
+
+/** Whether a node is a block whose text names a built check: a heading, a paragraph, code, or HTML that is not one pure comment. */
+const mentionsBuiltCheck = (node: Tree | Node): boolean => {
+  if (node.type === 'heading' || node.type === 'paragraph') return folded(textOf(node)).includes('builtcheck');
+  if (node.type === 'code') return folded(node.value).includes('builtcheck');
+  return node.type === 'html' && !COMMENT.test(node.value.trim()) && folded(node.value).includes('builtcheck');
+};
+
+/** Whether this block is the `Built check` heading itself. */
+const isBuiltCheckHeading = (node: Tree | Node): boolean =>
+  node.type === 'heading' && spelled(textOf(node)) === 'built check';
+
+/** The blocks that carry text: a heading or a paragraph is read whole and not descended into (its words may span lines, emphasis and entities). */
+const textBlocks = (node: Tree | Node): readonly (Tree | Node)[] =>
+  node.type === 'heading' || node.type === 'paragraph'
+    ? [node]
+    : [node, ...('children' in node ? (node.children as readonly Node[]).flatMap(textBlocks) : [])];
 
 /**
- * The automatic move is a convenience; the safe default is a human move. So it asks for a PLAIN spec that TWO readers agree on:
+ * The automatic move is a convenience; the safe default is a human move. So it asks for a spec that TWO readers agree on, and
+ * the first reader is the CommonMark TREE (`mdast-util-from-markdown`), the one a reader of the rendered page sees, not a
+ * hand-written line reader (it was fooled seven times). All of these must hold:
  *
- * 0. lines that are exactly one complete single-line comment at column 0 (the `specTemplate` hints) are dropped before judging; any
- *    other `<` (a multi-line comment, an inline tag) refuses;
- * 1. no line anywhere opens a fence, an HTML block or comment, a blockquote, or is a setext underline or thematic line, and no HTML
- *    entity appears: the raw-line reader below does not parse Markdown, so a spec that uses any of it is left to a person;
- * 2. heading SPELLINGS are not matched, WORDS are counted: fold every line (NFKC, lowercase, a-z only); exactly ONE line in the whole
- *    spec may fold to something containing `builtcheck`, and it is `## Built check` at column 0. A heading in a list item, emphasis,
- *    or a second mention in prose all send the move to a person;
- * 3. the lines up to the next CommonMark heading boundary at column 0 hold exactly one non-blank line, and it is "merged green" at column 0;
- * 4. the shared spec reader (`specSection`, what the spec contract and the page read) finds the same one line.
+ * 1. exactly ONE heading in the whole tree, at any depth and in any nesting (a list item, a blockquote), reads "built check"
+ *    (NFKC, lowercase, whitespace collapsed; emphasis and entities are already resolved by the tree), and no other block (heading,
+ *    paragraph, code, HTML that is not one pure comment) has text whose letters-only fold contains "builtcheck";
+ * 2. that heading is a child of the root and of depth 2;
+ * 3. the root nodes after it, up to the next root heading of depth 2 or less, are exactly ONE paragraph reading
+ *    "merged green" (an optional final full stop), plus any number of HTML nodes that are pure comments;
+ * 4. the shared spec reader (`specSection`, what the spec contract and the page read) finds the same words.
  */
 export const asksMergedGreen = (markdown: string | undefined): boolean => {
   if (markdown === undefined) return false;
-  const lines = markdown
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .filter(line => !HINT.test(line));
-  if (lines.some(line => line.includes('<!--') || MARKUP.test(line) || ENTITY.test(line))) return false;
-  const named = lines.flatMap((line, index) => (folded(line).includes('builtcheck') ? [index] : []));
-  if (named.length !== 1) return false;
-  const start = named[0]!;
-  if (!/^## Built check *$/.test(lines[start]!)) return false;
-  const after = lines.slice(start + 1);
-  const boundary = after.findIndex(line => /^#{1,6}([ \t]|$)/.test(line));
-  const content = (boundary === -1 ? after : after.slice(0, boundary)).filter(line => line.trim() !== '');
-  if (content.length !== 1 || !MERGED_GREEN.test(content[0]!)) return false;
-  return MERGED_GREEN.test(specSection(lines.join('\n'), 'Built check')?.trim() ?? '');
+  const source = markdown.replace(/\r\n?/g, '\n');
+  const tree = fromMarkdown(source);
+  const blocks = textBlocks(tree);
+  const heading = blocks.filter(isBuiltCheckHeading);
+  if (heading.length !== 1 || blocks.filter(mentionsBuiltCheck).length !== 1) return false;
+  const start = tree.children.indexOf(heading[0] as Node);
+  const title = tree.children[start];
+  if (title?.type !== 'heading' || title.depth !== 2) return false;
+  const rest = tree.children.slice(start + 1);
+  const end = rest.findIndex(node => node.type === 'heading' && node.depth <= 2);
+  const content = (end === -1 ? rest : rest.slice(0, end)).filter(
+    node => node.type !== 'html' || !COMMENT.test(node.value.trim()),
+  );
+  const only = content[0];
+  if (content.length !== 1 || only?.type !== 'paragraph' || !MERGED_GREEN.test(textOf(only))) return false;
+  return MERGED_GREEN.test(specSection(source, 'Built check')?.trim() ?? '');
 };
 
 /**

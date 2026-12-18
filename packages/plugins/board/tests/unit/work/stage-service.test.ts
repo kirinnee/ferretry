@@ -1523,6 +1523,45 @@ describe('WorkService: every answer is the response the write stored, whatever h
   });
 });
 
+describe('WorkService: standing is judged on the row the write holds (round 11)', () => {
+  /** The task changes hands after the request read it and before its write ran: a ferret reassigned away in between. */
+  const reassignedBeforeWrite = (world: ReturnType<typeof workWorld>): void => {
+    const write = world.store.write.bind(world.store);
+    world.store.write = (async (...args: Parameters<typeof write>) => {
+      world.store.cards.set(F1, { ...stored(world, F1), owner: 'someone-else', assignee: 'someone-else' });
+      return await write(...args);
+    }) as typeof world.store.write;
+  };
+
+  it('should refuse a triage by a ferret the task was reassigned away from, and write nothing', async () => {
+    // Arrange
+    const world = workWorld([boardTask()], { helpers: DIRECTORY });
+    reassignedBeforeWrite(world);
+
+    // Act
+    const error = await refusal(world.work.triage(F1, { triage: triage() }, LEAD));
+
+    // Assert
+    should(error.code).equal('forbidden');
+    should(stored(world, F1).work).equal(undefined);
+  });
+
+  it('should refuse a stage move by a ferret the task was reassigned away from, and write nothing', async () => {
+    // Arrange
+    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }], {
+      helpers: DIRECTORY,
+    });
+    reassignedBeforeWrite(world);
+
+    // Act
+    const error = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
+
+    // Assert
+    should(error.code).equal('forbidden');
+    should(stored(world, F1).work?.stage).equal('triage');
+  });
+});
+
 describe('WorkService: an archived project takes no Work write (round 5)', () => {
   const NAME = 'Old project';
   const archived = (): Promise<string | undefined> => Promise.resolve(NAME);

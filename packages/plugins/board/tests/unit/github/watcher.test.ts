@@ -113,6 +113,8 @@ interface RigOptions {
   readonly lanes?: FakeLanes;
   /** The board each session's folder names, for the Unfiled refile; absent is none. */
   readonly sessionBoards?: Readonly<Record<string, string>>;
+  /** The archived boards (a name for an archived project's board, else `undefined`): the watcher leaves their tasks out of the watch. */
+  readonly archived?: GitHubWatcherPorts['archived'];
 }
 
 const rig = (options: RigOptions): Rig => {
@@ -185,6 +187,7 @@ const rig = (options: RigOptions): Rig => {
       diagnostics,
     }),
     version: options.version ?? '4.114.0',
+    ...(options.archived === undefined ? {} : { archived: options.archived }),
   });
   return {
     watcher,
@@ -333,6 +336,46 @@ describe('GitHubWatcher: polling', () => {
     should((await subject.watcher.tick()).polled).have.length(8);
     should((await subject.watcher.tick()).polled).have.length(2);
     should(subject.gh.calls.some(args => field(args, 'owner') === 'not-a-repo')).be.false();
+  });
+});
+
+describe('GitHubWatcher: an archived board is not watched (round 11)', () => {
+  it('should leave an archived project out of the poll, so its repository stops being asked about', async () => {
+    // Arrange: one open PR on the archived project's board, another on a board that is not archived
+    const subject = rig({
+      cards: [withLinks([link(940)], { projectId: OTHER_PROJECT }), withLinks([link(941)], { id: 'F2' })],
+      gh: new FakeGh(repoAnswer({ prs: { 941: prNode(941) } })),
+      archived: async projectId => (projectId === OTHER_PROJECT ? 'Old project' : undefined),
+    });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert: the repository is asked about the live board's PR only, and the archived task is not written
+    should(report.written).deepEqual(['F2']);
+    const query = subject.gh.calls
+      .filter(args => args[1] === 'graphql')
+      .flat()
+      .join(' ');
+    should(query).containEql('941');
+    should(query).not.containEql('940');
+    should(subject.stored('F1').links.prs[0]?.state).equal('unknown');
+  });
+
+  it('should poll no repository at all when every watched board is archived, and keep watching a board it cannot ask about', async () => {
+    // Arrange
+    const archivedAll = rig({ cards: [withLinks([link(940)])], archived: async () => 'Old project' });
+    const unaskable = rig({
+      cards: [withLinks([link(940)])],
+      gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940) } })),
+      archived: async () => {
+        throw new Error('projects are unreadable');
+      },
+    });
+
+    // Act / Assert
+    should((await archivedAll.watcher.tick()).polled).deepEqual([]);
+    should((await unaskable.watcher.tick()).polled).deepEqual([REPO]);
   });
 });
 

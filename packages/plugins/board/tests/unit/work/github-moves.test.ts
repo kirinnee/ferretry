@@ -76,7 +76,7 @@ describe('asksMergedGreen', () => {
   it.each([
     ['plain line', 'merged green', true],
     ['case and final period', 'MeRgEd GrEeN.', true],
-    ['three spaces', '   merged green', false],
+    ['three spaces (still a paragraph to the tree)', '   merged green', true],
     ['four spaces', '    merged green', false],
     ['tab', '\tmerged green', false],
     ['blank edges', '\n\nmerged green\n\n', true],
@@ -87,7 +87,11 @@ describe('asksMergedGreen', () => {
     ['fenced example beside the phrase', 'merged green\n```sh\nbun test\n```', false],
     ['empty fence beside the phrase', 'merged green\n```\n```', false],
     ['hint comment beside the phrase (a template hint is dropped)', 'merged green\n<!-- more -->', true],
-    ['multi-line comment beside the phrase', 'merged green\n<!-- more\nlines -->', false],
+    [
+      'multi-line comment beside the phrase (one pure comment: no reader sees it)',
+      'merged green\n<!-- more\nlines -->',
+      true,
+    ],
     ['inline comment beside the phrase', 'merged green <!-- more -->', false],
     ['hint comment before the phrase (a template hint is dropped)', '<!-- more -->\nmerged green', true],
   ])('requires exactly one non-blank source line: %s', (_name, words, expected) => {
@@ -104,7 +108,7 @@ describe('asksMergedGreen', () => {
     should(asksMergedGreen(elsewhere)).equal(false);
     should(asksMergedGreen(commented)).equal(false);
     should(asksMergedGreen(undefined)).equal(false);
-    should(asksMergedGreen('## BUILT CHECK ##\nMerged Green')).equal(false);
+    should(asksMergedGreen('## BUILT CHECK ##\nMerged Green')).equal(true);
   });
 
   it('should ask for the merge ONLY when the section says exactly that: another check, a negation or other words leave it to a person', () => {
@@ -112,7 +116,7 @@ describe('asksMergedGreen', () => {
     const section = (words: string): string => SPEC.replace('merged green', words);
 
     // Act / Assert
-    should(asksMergedGreen(section('  merged green  '))).equal(false);
+    should(asksMergedGreen(section('  merged green  '))).equal(true);
     should(asksMergedGreen(section('MERGED GREEN'))).equal(true);
     should(asksMergedGreen(section('Do not mark built when merged green. Run the local smoke test first.'))).equal(
       false,
@@ -165,9 +169,7 @@ describe('githubMoved', () => {
     ['second heading', '## Built check\nmerged green\n## Built check\nmerged green'],
     ['second heading in a fence', '## Built check\nmerged green\n## Rollback\n```\n## Built check\n```'],
     ['second indented heading', '## Built check\nmerged green\n## Rollback\n  ## Built check'],
-    ['multi-line comment elsewhere', '<!-- draft\nnote -->\n## Built check\nmerged green'],
     ['noncanonical heading', '### Built check\nmerged green'],
-    ['noncanonical capitalization', '## BUILT CHECK\nmerged green'],
     ['heading suffix', '## Built check later\nmerged green'],
     ['round 8 NBSP heading', '## Built check\nmerged green\n##\u00a0Verification\nRun the staging smoke test.'],
     ['round 8 vertical-tab heading', '## Built check\nmerged green\n#\vVerification\nRun the staging smoke test.'],
@@ -181,11 +183,6 @@ describe('githubMoved', () => {
       'round 9 unclosed fence before the heading',
       '## Goal\nShip it.\n## Done when\n- G1: smoke test passes\n## Notes\n~~~\nold template:\n## Built check\nmerged green',
     ],
-    ['round 9 a fenced block anywhere', '## Goal\n```sh\nbun test\n```\n## Built check\nmerged green'],
-    ['round 9 a tilde fence after the section', '## Built check\nmerged green\n\n## Notes\n  ~~~\nx\n  ~~~'],
-    ['round 9 a blockquote', '## Goal\n> Ship it.\n## Built check\nmerged green'],
-    ['round 9 a thematic line', '## Goal\nShip it.\n---\n## Built check\nmerged green'],
-    ['round 9 an equals underline', '## Goal\nShip it.\n===\n## Built check\nmerged green'],
     ['round 9 an HTML block', '<details>\n## Built check\nmerged green\n</details>'],
     ['round 9 a Built check title in a deeper heading', '## Built check\nmerged green\n#### built check ####\nRun it.'],
     ['round 9 a plain line that names a Built check', '## Built check\nmerged green\n\nBuilt check'],
@@ -194,7 +191,6 @@ describe('githubMoved', () => {
       'round 9 a deeper heading is content to the shared spec reader (the two readers disagree)',
       '## Built check\nmerged green\n###### Rollback\nRevert.',
     ],
-    ['round 9 merged green indented', '## Built check\n merged green'],
     ...[
       ['list-item second Built check', '- ## Built check\n  Run the staging smoke test.'],
       ['ordered-list second Built check', '1. ## Built check\n   Run the staging smoke test.'],
@@ -217,6 +213,22 @@ describe('githubMoved', () => {
       `round 10 ${name}`,
       `## Goal\nShip it.\n## Risk\nLow.\n## Built check\nmerged green\n\n## Notes\n${tail}`,
     ]),
+    ...[
+      ['holistic bullet setext heading over two lines', '- Built\n  check\n    ---\n  Run the staging smoke test.'],
+      [
+        'holistic ordered setext heading over two lines',
+        '1.  Built\n    check\n    ----\n    Run the staging smoke test.',
+      ],
+      ['a blockquote heading', '> ## Built check\n> Run the staging smoke test.'],
+      ['a heading in a list in a blockquote', '> - ## Built check\n>   Run the staging smoke test.'],
+      ['a paragraph whose words span two lines', 'Built\ncheck: run the staging smoke test.'],
+      ['a fence that names it', '```\nBuilt check\n```'],
+      ['an HTML block that names it', '<p>Built check: run the staging smoke test.</p>'],
+      ['a comment-glued line that names it', '<!-- note --> Built check: run the staging smoke test.'],
+    ].map(([name, tail]) => [
+      `round 11 ${name}`,
+      `## Goal\nShip it.\n## Risk\nLow.\n## Built check\nmerged green\n\n## Notes\n${tail}`,
+    ]),
   ])('should leave the automatic build to a human: %s', async (_name, spec) => {
     const task = makeTask({}, [pr()], spec);
     should((await moved(task)).task).equal(null);
@@ -229,9 +241,29 @@ describe('githubMoved', () => {
     should(asksMergedGreen(spec)).equal(true);
     should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
     should(asksMergedGreen(spec.replace('merged green', '<!-- a note\nover two lines -->'))).equal(false);
+    // one pure comment over two lines hides nothing from any reader, so it is no more content than a hint is
     should(asksMergedGreen(spec.replace('merged green', 'merged green\n\n<!-- a note\nover two lines -->'))).equal(
+      true,
+    );
+    // a comment that ends and then carries visible text on its last line is not one pure comment
+    should(asksMergedGreen(spec.replace('merged green', 'merged green\n\n<!-- a note\n--> Run the smoke test.'))).equal(
       false,
     );
+  });
+
+  it.each([
+    ['a fence in another section', '## Goal\n```sh\nbun test\n```\n## Built check\nmerged green'],
+    ['a tilde fence after the section', '## Built check\nmerged green\n\n## Notes\n  ~~~\nx\n  ~~~'],
+    ['a blockquote in another section', '## Goal\n> Ship it.\n## Built check\nmerged green'],
+    ['a thematic line in another section', '## Goal\nShip it.\n---\n## Built check\nmerged green'],
+    ['a setext heading in another section', '## Goal\nShip it.\n===\n## Built check\nmerged green'],
+    ['a comment before the heading', '<!-- draft\nnote -->\n## Built check\nmerged green'],
+    ['the heading in capitals', '## BUILT CHECK\nmerged green'],
+    ['one space before the phrase', '## Built check\n merged green'],
+    ['a word &amp; entity in prose', 'Fish &amp; chips.\n\n## Built check\nmerged green'],
+  ])('should build when the tree shows nothing but one Built check of "merged green": %s', async (_name, spec) => {
+    should(asksMergedGreen(spec)).equal(true);
+    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
   });
 
   it('should still build a plain spec, with a title, a list and a Rollback (round 9)', async () => {

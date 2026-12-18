@@ -144,10 +144,13 @@ export class WorkService {
       return triageChildOf(task, (await this.judgedTriage(task, request)).route);
     });
     if ('twin' in planned) return planned.twin;
+    // archived: refuse (default) — a person's or a ferret's triage of a task on an archived board is turned away, inside this write.
     const done = await this.host.write(
       id,
       async (current, reserved) => {
         const held = this.requireCard(current, id);
+        // Standing is judged on the row this write holds (as `act` does): a ferret reassigned since the read above moves nothing.
+        await this.requireMayMove(caller, held);
         const decided = triagedWork(held, record, await this.triageFacts(held));
         if (!decided.ok) throw refusal(decided.error);
         const child = triageChildOf(held, decided.value.route);
@@ -218,11 +221,14 @@ export class WorkService {
       await this.requireMayMove(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
+    // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
       this.host.write(
         id,
         async current => {
           const held = this.requireCard(current, id);
+          // Standing is judged on the row this write holds (as `act` does): a ferret reassigned since the read above moves nothing.
+          await this.requireMayMove(caller, held);
           const now = this.ports.clock.now();
           // What the task waits on is read on the task this write holds, so a dependency added a moment ago still counts.
           const waiting = await waitingOn(held, this.ports);

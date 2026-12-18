@@ -958,6 +958,25 @@ describe('planClashes and a recorded Work hold (one cycle rule)', () => {
     should(result.unqueued[0]?.why).containEql('&F3 -> &F1 -> &F2 -> &F3');
   });
 
+  it('should add a wait a finished holder’s recorded hold would only have turned into a note (round 11)', () => {
+    // Arrange: F1 ships its PR with a helper H, which is DONE and recorded a hold on mitigation F2; F2 waits on F3; F3 claims after F1.
+    const f1 = boardTask({ id: 'F1', ...linked(prOf(1)), ...NO_EDGE });
+    const helper = (stage: 'triage' | 'done') =>
+      workTask({ kind: 'make', stage, made: ['F2'] }, { id: 'H1', parent: { id: 'F1' } });
+    const f2 = workTask(
+      { kind: 'act', stage: 'spec', emergency: true, origin: { kind: 'mitigation', of: 'H1' } },
+      { id: 'F2', parent: null, dependsOn: [{ task: { id: 'F3' }, until: 'shipped' }] },
+    );
+    const f3 = boardTask({ id: 'F3', laneId: 'todo' });
+    const queue = (stage: 'triage' | 'done') =>
+      planClashes(f3, ['knip.json'], new BoardIndex([f3, f1, helper(stage), f2], MACHINE), laneSets);
+
+    // Act / Assert: a live holder closes the loop F3 -> F1 -> F2 -> F3 (a note); a done one holds nothing, so F3 queues behind F1
+    should(queue('triage').waits).eql([]);
+    should(queue('done').unqueued).eql([]);
+    should(queue('done').waits.map(wait => wait.card.id)).eql(['F1']);
+  });
+
   it('should report, not add, a wait whose PR already waits on this PR through a recorded hold', () => {
     // Arrange: F1 ships its own PR and holds on its mitigation F2, which rides F9's PR; F4 rides F9 too and claims after F1.
     const f9 = boardTask({ id: 'F9', ...linked(prOf(9)) });

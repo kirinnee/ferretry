@@ -540,6 +540,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       diagnostics,
     },
     watcher: {
+      archived,
       board: {
         snapshot: async scope => await service.snapshot(scope),
         recordPullRequests: async (id, update, seen) => await service.recordPullRequests(id, update, seen),

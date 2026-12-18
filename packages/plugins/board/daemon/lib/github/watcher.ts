@@ -25,6 +25,7 @@
  * the board's diagnostics hear it ONCE, and the watcher looks again at the idle pace. It never throws out
  * of a tick; a failure is reported and the next tick runs.
  */
+import type { ArchivedBoards } from '../board/archived.ts';
 import { ReleaseVersionSchema } from '../board/versions.ts';
 import { type Task, formatTaskRef, prUrlParts, type ReleasedIn, taskRevision } from '../../../contract/index.ts';
 import {
@@ -93,6 +94,8 @@ export interface GitHubWatcherPorts {
   readonly unfiled: Pick<UnfiledRefiler, 'run'>;
   /** This daemon's own version, for a set that still has a `release.running` lane (no shipped template does). */
   readonly version: string;
+  /** Which boards are archived (read-only): their tasks are left out of the watch, so their repositories stop being polled. Absent: none is. */
+  readonly archived?: ArchivedBoards;
 }
 
 /** What one tick did, for tests and for an operator who asks. */
@@ -202,7 +205,9 @@ export class GitHubWatcher {
   async tick(): Promise<WatchReport> {
     const { cards: tasks, laneSets } = await this.ports.board.snapshot('open');
     const nowMs = Date.parse(this.ports.clock.now());
-    const watched = tasks.filter(task => isWatched(task, laneSets) && !isSettled(task, laneSets));
+    const watched = await this.unarchived(
+      tasks.filter(task => isWatched(task, laneSets) && !isSettled(task, laneSets)),
+    );
     const projects = await this.projectRemotes(nowMs);
     const candidates = await this.candidates(watched, laneSets, projects);
     const polls = this.polls(watched, candidates);
@@ -225,6 +230,23 @@ export class GitHubWatcher {
   // -------------------------------------------------------------------------------------------------
   // Gathering
   // -------------------------------------------------------------------------------------------------
+
+  /**
+   * The tasks whose board is not archived. An archived board is read-only and the board's write skips it, so its PRs would never
+   * update and `needsPoll` would keep their repositories in every poll for ever. A board that cannot be asked about counts as open.
+   */
+  private async unarchived(tasks: readonly Task[]): Promise<readonly Task[]> {
+    const archived = this.ports.archived;
+    if (archived === undefined) return tasks;
+    const names = new Map(
+      await Promise.all(
+        [...new Set(tasks.map(task => task.projectId))].map(
+          async projectId => [projectId, await archived(projectId).catch(() => undefined)] as const,
+        ),
+      ),
+    );
+    return tasks.filter(task => names.get(task.projectId) === undefined);
+  }
 
   /** Each registered project's repository, read again after {@link PROJECT_REMOTES_TTL_MS}. */
   private async projectRemotes(nowMs: number): Promise<readonly ProjectRemote[]> {

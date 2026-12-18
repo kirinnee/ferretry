@@ -12,7 +12,14 @@
  * A child that ended without being done (dropped, failed, superseded) no longer holds anything: its work will never finish,
  * and the task it held must not wait for ever.
  */
-import { endedUnbuilt, kindOfUntil, type Task, type TaskId, type TaskRef } from '../../../contract/index.ts';
+import {
+  endedUnbuilt,
+  isTerminalStage,
+  kindOfUntil,
+  type Task,
+  type TaskId,
+  type TaskRef,
+} from '../../../contract/index.ts';
 import type { BoardIndex } from '../board/graph.ts';
 import { freedEventOf } from './open.ts';
 import type { SchedulerBlock } from './types.ts';
@@ -67,10 +74,12 @@ export const holdsOf = (
  * lane is closed (closing is reversible, so the edge still counts: "an edge freed by a derived event still counts, because
  * that event can un-happen"). A child that was dropped or ended unbuilt, or a Work child at `done`, holds nothing. The
  * hold leaves this list only when the parent replaces the outcome: deleting, freeing or overriding the visible wait does not release it.
+ * A HOLDER at a terminal stage (done, superseded, dropped) holds nothing: a finished task waits on nothing, so its recorded
+ * outcome adds no edge (it would turn a wait another task NEEDS into an "already waits" note in the clash queue).
  */
 export const recordedHolds = (task: Task, index: BoardIndex): readonly TaskRef[] => {
-  // A task with no Work block records no hold: most of a board, read once per card by every settle.
-  if (task.work === undefined) return NO_REFS;
+  // A task with no Work block records no hold (most of a board, read once per card by every settle); a finished one holds none.
+  if (task.work === undefined || isTerminalStage(task.work.stage)) return NO_REFS;
   const resolve = (ids: readonly TaskId[]): readonly Task[] => ids.flatMap(id => index.get({ id }) ?? []);
   const outcome = task.work?.discovery?.outcome;
   const fannedOut = outcome?.outcome === 'fanned-out' ? outcome.children : [];
