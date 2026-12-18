@@ -28,7 +28,7 @@ import daemon from '../../daemon/index.ts';
 import { definitionDigest } from '../../daemon/lib/catalog/digest.ts';
 import { claudeServers } from '../../daemon/lib/inventory/declarations.ts';
 import { mcpProjectKey } from '../../daemon/lib/inventory/folders.ts';
-import type { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
+import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import manifest from '../../manifest.ts';
 import { leaks, PWA_REDIRECT, world, type World } from './oauth/support.ts';
 
