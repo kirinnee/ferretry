@@ -448,8 +448,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       // A page still being opened has no owner until Chrome answers, so it is counted from the moment its session asked
       // (`opening`), not from when it lands: stopping here would close Chrome under it.
       const left = this.run;
-      if (left !== undefined && this.opening === 0 && left.viewers.size === 0 && this.sessionPages(left) === 0)
-        await this.stop();
+      if (left !== undefined && left.viewers.size === 0) await this.stopIfEmpty(left);
       return { status: await this.status(sessionId) };
     }
     if (action.action === 'start' || action.action === 'open' || action.action === 'new-page') {
@@ -950,8 +949,12 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   /** The disk lease is still owned by Chrome; its existing teardown releases it only after both children die. */
   private async stopIfEmpty(run: Running): Promise<void> {
-    if (this.run === run && !run.closed && this.opening === 0 && run.closingPages === 0 && this.sessionPages(run) === 0)
-      await this.stop();
+    const empty = (): boolean =>
+      this.run === run && !run.closed && this.opening === 0 && run.closingPages === 0 && this.sessionPages(run) === 0;
+    if (!empty()) return;
+    // Stop can follow a failed close observation. Only a fresh list can prove there are no late popups.
+    await this.refresh(run);
+    if (empty()) await this.stop();
   }
 
   /** Capture ordering BEFORE the asynchronous list, whose enrichment can finish after a different page's act. */
