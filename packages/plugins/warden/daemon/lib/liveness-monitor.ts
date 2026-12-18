@@ -199,8 +199,12 @@ export class WardenLivenessMonitor {
   /**
    * The model step over a nudge the reflex has just chosen. Clean silence (no work counter ever moved) is nudged as before.
    * With mixed signals one question is asked — and not again until a nudge interval has passed:
-   *   stuck → the nudge stands    working or unsure → leave it (the ferret stays un-nudged, so nothing is frozen on a guess)
-   *   no model to ask → no nudge on a guess: only a `frozen` verdict (a long silence, no strong life-sign) can act.
+   *   stuck → the nudge stands
+   *   working → leave it (the ferret stays un-nudged, so nothing is frozen on a guess)
+   *   unsure, a failed call, or no model to ask → no nudge on a guess, but the frozen backstop keeps counting:
+   *     only a `frozen` verdict (a long silence, no strong life-sign) can act, and frozen is a report, never a kill.
+   * Inside the re-ask window an unsure ferret takes that same no-nudge, frozen-capable step, so a wedged ferret
+   * with a hesitant or failing model is still reported.
    */
   private async judged(
     target: LivenessTarget,
@@ -212,23 +216,34 @@ export class WardenLivenessMonitor {
     const ports = this.ports;
     if (ports.judge === undefined || !workCountersMoved(step.track.ledger)) return step;
     const settings = reflexSettingsFor(target, this.tickSeconds);
+    /** No nudge, nothing frozen on a guess: the track as it was, minus the nudge, with the question's time. */
     const hold = (judgedAt: string | undefined): ReflexStep => {
-      const { nudgedAt: _nudged, ...rest } = step.track;
+      const { nudgedAt: _nudged, judgedUnsure: _unsure, ...rest } = step.track;
       return {
         ...step,
         nudge: false,
         track: { ...rest, ...(judgedAt === undefined ? {} : { judgedAt }), frozenTicks: 0 },
       };
     };
+    /** No nudge, but `frozenTicks` keep counting so the frozen step still fires; `judgedAt` throttles the next ask. */
+    const frozenOnly = (judgedAt: string | undefined): ReflexStep => {
+      const quiet = reflexStep(before, nowMs, settings, { nudgeAllowed: false, suspended: false });
+      return judgedAt === undefined ? quiet : { ...quiet, track: { ...quiet.track, judgedAt } };
+    };
     const asked = before.judgedAt === undefined ? Number.NaN : Date.parse(before.judgedAt);
-    if (Number.isFinite(asked) && nowMs - asked < settings.nudgeAfterSeconds * 1000) return hold(before.judgedAt);
+    if (Number.isFinite(asked) && nowMs - asked < settings.nudgeAfterSeconds * 1000) {
+      // `unsure` keeps the frozen backstop; `working` holds (the track records which).
+      return before.judgedUnsure === true ? frozenOnly(before.judgedAt) : hold(before.judgedAt);
+    }
     const verdict = await ports
       .judge(target, { assessment: step.assessment, ledger: step.track.ledger, sample, nowMs })
       .catch((): StuckVerdict => 'unsure');
+    const at = new Date(nowMs).toISOString();
     if (verdict === 'stuck') return step;
-    if (verdict === 'unavailable')
-      return reflexStep(before, nowMs, settings, { nudgeAllowed: false, suspended: false });
-    return hold(new Date(nowMs).toISOString());
+    if (verdict === 'unavailable') return frozenOnly(undefined);
+    if (verdict === 'working') return hold(at);
+    const quiet = frozenOnly(at);
+    return { ...quiet, track: { ...quiet.track, judgedUnsure: true } };
   }
 
   /**

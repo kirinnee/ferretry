@@ -137,6 +137,8 @@ export interface LivenessTrack {
   readonly nudgedAt?: string;
   /** When a model last judged the quiet of this episode (S2): it is not asked again until a nudge interval passes. */
   readonly judgedAt?: string;
+  /** The last answer was `unsure` (or the call failed): the frozen backstop keeps counting inside the re-ask window. */
+  readonly judgedUnsure?: boolean;
   /** When it was judged frozen. Cleared when any strong life-sign returns. */
   readonly frozenAt?: string;
   /** Consecutive ticks whose verdict was frozen: two are needed before it is believed. */
@@ -293,7 +295,7 @@ export function reflexStep(
   const verdict = options.suspended ? 'alive' : assessment.verdict;
   if (verdict === 'alive') {
     const revived = assessment.strongQuietSeconds < settings.nudgeAfterSeconds;
-    const { nudgedAt: _nudged, frozenAt: _frozen, judgedAt: _judged, ...rest } = track;
+    const { nudgedAt: _nudged, frozenAt: _frozen, judgedAt: _judged, judgedUnsure: _unsure, ...rest } = track;
     return {
       track: revived ? { ...rest, frozenTicks: 0 } : { ...track, frozenTicks: 0 },
       nudge: false,

@@ -100,30 +100,36 @@ describe('the model step of the stuck ladder', () => {
     should(`${judged.asked[0]}:nudge`).equal(plain.events[0]);
   });
 
-  it.each(['working', 'unsure'] as const)(
-    'should leave a mixed ferret alone on %s: no nudge, nothing frozen, and not asked again within a nudge interval',
-    async verdict => {
-      // Act
-      const judged = await run({ judge: () => verdict });
-
-      // Assert
-      should(judged.events).deepEqual([]);
-      should(judged.asked.length).be.aboveOrEqual(2);
-      for (let index = 1; index < judged.asked.length; index += 1)
-        should((judged.asked[index] as number) - (judged.asked[index - 1] as number)).be.aboveOrEqual(NUDGE_TICKS);
-    },
-  );
-
-  it('should nudge when a later answer is stuck', async () => {
+  it('should leave a mixed ferret alone on working: no nudge, nothing frozen, and not asked again within a nudge interval', async () => {
     // Act
-    const judged = await run({ judge: tick => (tick < 25 ? 'working' : 'stuck') });
+    const judged = await run({ judge: () => 'working' });
 
     // Assert
-    should(kinds(judged.events)[0]).equal('nudge');
-    should(Number(judged.events[0]?.split(':')[0])).be.aboveOrEqual(25);
+    should(judged.events).deepEqual([]);
+    should(judged.asked.length).be.aboveOrEqual(2);
+    for (let index = 1; index < judged.asked.length; index += 1)
+      should((judged.asked[index] as number) - (judged.asked[index - 1] as number)).be.aboveOrEqual(NUDGE_TICKS);
   });
 
-  it('should leave a ferret alone when the model step fails', async () => {
+  it('should not nudge on unsure but still report frozen at the plain reflex tick, asking no faster than a nudge interval', async () => {
+    // Arrange
+    const plain = await run({});
+
+    // Act
+    const judged = await run({ judge: () => 'unsure' });
+
+    // Assert
+    should(kinds(judged.events)).deepEqual(['frozen']);
+    should(judged.events[0]).equal(plain.events[1]);
+    should(judged.asked.length).be.aboveOrEqual(2);
+    for (let index = 1; index < judged.asked.length; index += 1)
+      should((judged.asked[index] as number) - (judged.asked[index - 1] as number)).be.aboveOrEqual(NUDGE_TICKS);
+  });
+
+  it('should not nudge on a failed model call but still report frozen at the plain reflex tick', async () => {
+    // Arrange
+    const plain = await run({});
+
     // Act
     const judged = await run({
       judge: () => {
@@ -132,7 +138,28 @@ describe('the model step of the stuck ladder', () => {
     });
 
     // Assert
+    should(kinds(judged.events)).deepEqual(['frozen']);
+    should(judged.events[0]).equal(plain.events[1]);
+    should(judged.asked.length).be.aboveOrEqual(2);
+    for (let index = 1; index < judged.asked.length; index += 1)
+      should((judged.asked[index] as number) - (judged.asked[index - 1] as number)).be.aboveOrEqual(NUDGE_TICKS);
+  });
+
+  it('should hold again, reporting nothing, when a later answer is working after an unsure one', async () => {
+    // Act
+    const judged = await run({ judge: tick => (tick < 15 ? 'unsure' : 'working') });
+
+    // Assert
     should(judged.events).deepEqual([]);
+  });
+
+  it('should nudge when a later answer is stuck', async () => {
+    // Act
+    const judged = await run({ judge: tick => (tick < 25 ? 'working' : 'stuck') });
+
+    // Assert
+    should(kinds(judged.events)[0]).equal('nudge');
+    should(Number(judged.events[0]?.split(':')[0])).be.aboveOrEqual(25);
   });
 
   it('should act only on frozen when there is no model to ask (no Jev key): no nudge on a guess', async () => {
