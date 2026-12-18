@@ -1,4 +1,5 @@
-import type { HarnessProtocolFact, RunnerKey } from '@ferretry/core-ferrets/contract';
+import type { HarnessProtocolFact, RunnerKey, RuntimeChannel } from '@ferretry/core-ferrets/contract';
+import { resolveChannel } from '@ferretry/plugin-runtimes/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import { COPILOT_HOME_ENV } from './environment.ts';
 
@@ -6,11 +7,15 @@ import { COPILOT_HOME_ENV } from './environment.ts';
  * What Copilot declares of its own protocol (`HarnessFacts.protocol`): `copilot --acp` streams, and the pane is the normal
  * route it falls back to. `streams` is MEASURED (docs/reply-streaming.md): a fake BYOK endpoint sent a 3 445-character reply as
  * 575 small deltas over about 15 s and the client saw each one.
+ *
+ * `defaultsTyped`: the route is OFFERED but `default` stays the pane. A GitHub sign-in over `copilot --acp` has never run live (only
+ * a fake bring-your-own-provider endpoint did), so only an explicit `channel: protocol` runs it.
  */
 export const COPILOT_PROTOCOL: HarnessProtocolFact = {
   kind: 'acp',
   streams: true,
   typedRoute: true,
+  defaultsTyped: true,
   evidence: 'GitHub Copilot CLI 1.0.121 --acp: 575 chunks over 14.8 s, first 0.06 s (fake BYOK endpoint)',
 };
 
@@ -38,7 +43,12 @@ export function acpArguments(options: {
   ];
 }
 
-/** The runner a resolved channel names for a NEW ferret: `protocol` is ACP; typed (or nothing said) is the pane, so the static answer stands. */
-export function routeOf(channel: 'typed' | 'protocol' | undefined): RunnerKey | undefined {
-  return channel === 'protocol' ? 'acp' : undefined;
+/**
+ * The runner a NEW Copilot ferret is created on, from its runtime's `channel` through the one resolver (`resolveChannel`, the same
+ * inputs the Replies control reads): `acp` for the protocol, `undefined` for the pane (Ferrets stamps `tmux`). Pure: no read, no wait.
+ */
+export function copilotRunnerFor(asked: RuntimeChannel | undefined, liveRepliesOn: boolean): RunnerKey | undefined {
+  return resolveChannel(asked, COPILOT_PROTOCOL, liveRepliesOn, 'GitHub Copilot').channel === 'protocol'
+    ? 'acp'
+    : undefined;
 }

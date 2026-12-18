@@ -10,6 +10,7 @@ import {
   type LaunchSpec,
   type Runner,
   type RunSpec,
+  type RuntimeChannel,
 } from '@ferretry/core-ferrets/contract';
 import type { AcpApi } from '@ferretry/plugin-acp/contract';
 import { ok, seconds } from '@ferretry/std';
@@ -19,9 +20,18 @@ import { COPILOT_FACTS, copilotHomes } from './lib/home.ts';
 import { COPILOT_EFFORTS } from './lib/models.ts';
 import { COPILOT_PROGRAM, COPILOT_VERSION } from './lib/release.ts';
 import { copilotScreen, copilotStartFailure } from './lib/screen.ts';
-import { acpArguments, COPILOT_ACP_NAMES, routeOf } from './lib/acp.ts';
+import { acpArguments, COPILOT_ACP_NAMES, copilotRunnerFor } from './lib/acp.ts';
 import { routedReaders } from './adapters/routed-readers.ts';
 import { sessionStore } from './adapters/session-store.ts';
+
+/**
+ * What `runnerFor` reads: the runtime file's `channel` key (Runtimes' cached configuration: no catalog, discovery or login read) and
+ * the machine's Live replies switch, the same two inputs the Replies control resolves with.
+ */
+export interface CopilotChannelSource {
+  asked(runtime: string): Promise<RuntimeChannel | undefined>;
+  liveOn(): boolean;
+}
 
 /** What a launch on an Anthropic subscription credential is refused with; Ferrets answers it as written. */
 const COPILOT_SUBSCRIPTION_REFUSAL =
@@ -42,8 +52,8 @@ export function copilotHarness(
   install: typeof installPinnedProgram = installPinnedProgram,
   /** The ACP runner, when this daemon has one: `runnerFor` names `acp` only while it is there. */
   acp: () => AcpApi | undefined,
-  /** The channel Runtimes resolved for a runtime (`typed` or `protocol`), from the runtime's file, this harness's protocol fact and Live replies. */
-  channelOf: (runtime: string) => Promise<'typed' | 'protocol' | undefined>,
+  /** The runtime's `channel` and Live replies; `runnerFor` resolves them against this harness's protocol fact. */
+  channel: CopilotChannelSource,
 ): Harness {
   const homes = copilotHomes(kernel);
   /** The version `binary --version` prints, or `undefined` when it is not a working Copilot CLI. */
@@ -169,11 +179,12 @@ export function copilotHarness(
   };
   return {
     key: 'copilot',
-    // The runner of a NEW ferret on a runtime: the ACP runner when Runtimes resolved that runtime's channel to `protocol`, else none
-    // said (the pane). Decided once, at creation; every later launch follows the ferret's record, never this answer.
+    // The runner of a NEW ferret on a runtime: the ACP runner when the runtime's channel resolves to `protocol` (only an explicit
+    // `protocol`: Copilot's `default` is the pane), else none said (the pane). Decided once, at creation; every later launch
+    // follows the ferret's record, never this answer. A failed read throws, and Ferrets stamps `tmux` with its fixed explanation.
     async runnerFor(runtime) {
       if (runtime === undefined || acp() === undefined) return undefined;
-      return routeOf(await channelOf(runtime));
+      return copilotRunnerFor(await channel.asked(runtime), channel.liveOn());
     },
     screenReader: copilotScreen,
     facts: COPILOT_FACTS,

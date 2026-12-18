@@ -64,12 +64,12 @@ function fakeAcp(options: { session?: string | undefined; runs?: boolean } = {})
   return { api, trusted, environment };
 }
 
-/** What `Runtimes.catalog()` answers for the runtimes of this test, as far as a harness reads it. */
-type View = { name: string; channel?: { resolved: 'typed' | 'protocol' } };
+/** What a runtime file's `channel` key says, by runtime name (a runtime left out has no file, or a file that says nothing). */
+type Channels = Readonly<Record<string, 'default' | 'typed' | 'protocol'>>;
 
 async function fixture(
   options: {
-    views?: readonly View[] | Error;
+    channels?: Channels | Error;
     noRuntimes?: boolean;
     noAcp?: boolean;
     runs?: boolean;
@@ -81,6 +81,8 @@ async function fixture(
     ...('session' in options ? { session: options.session } : {}),
     ...(options.runs === undefined ? {} : { runs: options.runs }),
   });
+  /** Every Runtimes read the harness makes: only the narrow channel read is allowed. */
+  const reads: string[] = [];
   const events = await readFile(new URL('../fixtures/events.jsonl', import.meta.url), 'utf8');
   const host = await testHost({
     plugins: [harnessOwner, daemon],
@@ -92,9 +94,18 @@ async function fixture(
         options.noRuntimes === true
           ? undefined
           : {
+              channel: async (id: string) => {
+                reads.push(`channel:${id}`);
+                if (options.channels instanceof Error) throw options.channels;
+                return options.channels?.[id];
+              },
               catalog: async () => {
-                if (options.views instanceof Error) throw options.views;
-                return options.views ?? [];
+                reads.push('catalog');
+                throw new Error('the catalog must not be read');
+              },
+              tools: async () => {
+                reads.push('tools');
+                throw new Error('discovery must not run');
               },
             },
     },
@@ -122,7 +133,7 @@ async function fixture(
     host.state('copilot').plant(COPILOT_SESSIONS, JSON.stringify({ format: 1, session: SESSION }), spec.ferret);
     host.putRoot('agent-homes', `${spec.ferret}/session-state/${SESSION}/events.jsonl`, events);
   };
-  return { host, harness, spec, acp, seedPane };
+  return { host, harness, spec, acp, seedPane, reads };
 }
 
 /** A launch on a runner of this key, answering the RunSpec it was given. */
@@ -160,42 +171,47 @@ describe('Copilot declares a streaming protocol with a normal route', () => {
       kind: 'acp',
       streams: true,
       typedRoute: true,
+      defaultsTyped: true,
       evidence: 'GitHub Copilot CLI 1.0.121 --acp: 575 chunks over 14.8 s, first 0.06 s (fake BYOK endpoint)',
     });
     await f.host.stop();
   });
 });
 
-describe('runnerFor follows the runtime channel Runtimes resolved (docs/reply-streaming.md)', () => {
-  const views: readonly View[] = [
-    { name: 'live', channel: { resolved: 'protocol' } },
-    { name: 'normal', channel: { resolved: 'typed' } },
-    { name: 'silent' },
-  ];
+describe('runnerFor resolves the runtime channel the one way (docs/reply-streaming.md): only an explicit protocol runs ACP', () => {
+  const channels: Channels = { live: 'protocol', normal: 'typed', plain: 'default' };
   test.each([
-    ['a runtime resolved to protocol → the ACP runner', 'live', 'acp'],
-    ['a runtime resolved to typed → no opinion, the pane', 'normal', undefined],
-    ['a runtime whose view says nothing of replies → the pane', 'silent', undefined],
-    ['a runtime Runtimes does not list → the pane', 'gone', undefined],
+    ['channel: protocol → the ACP runner', 'live', 'acp'],
+    ['channel: typed → the pane', 'normal', undefined],
+    ['channel: default, Live replies on → STILL the pane (Copilot defaults typed)', 'plain', undefined],
+    ['a runtime whose file says nothing → the pane', 'silent', undefined],
     ['a start that names no runtime → the pane', undefined, undefined],
   ] as const)('%s', async (_name, runtime, expected) => {
-    const f = await fixture({ views });
+    const f = await fixture({ channels });
     expect(await f.harness.runnerFor?.(runtime)).toBe(expected);
+    await f.host.stop();
+  });
+
+  test('it reads only the one runtime channel: never the catalog, discovery or a login', async () => {
+    const f = await fixture({ channels });
+    await f.harness.runnerFor?.('live');
+    await f.harness.runnerFor?.('normal');
+    expect(f.reads).toEqual(['channel:live', 'channel:normal']);
     await f.host.stop();
   });
 
   test('without Runtimes or the ACP runner it never names acp; a Runtimes that fails is left to Ferrets, which stamps tmux', async () => {
     const noRuntimes = await fixture({ noRuntimes: true });
     expect(await noRuntimes.harness.runnerFor?.('live')).toBeUndefined();
-    const noAcp = await fixture({ views, noAcp: true });
+    const noAcp = await fixture({ channels, noAcp: true });
     expect(await noAcp.harness.runnerFor?.('live')).toBeUndefined();
-    const broken = await fixture({ views: new Error('runtimes down') });
+    const broken = await fixture({ channels: new Error('runtimes down') });
     await expect(broken.harness.runnerFor?.('live')).rejects.toThrow('runtimes down');
     await Promise.all([noRuntimes, noAcp, broken].map(f => f.host.stop()));
   });
 
   test('the static runner is still the pane: only runnerFor can name acp', async () => {
-    const f = await fixture({ views });
+    const f = await fixture({ channels });
     expect(f.harness.runner).toBeUndefined();
     await f.host.stop();
   });
@@ -203,7 +219,9 @@ describe('runnerFor follows the runtime channel Runtimes resolved (docs/reply-st
 
 describe('a typed launch is today’s, byte for byte', () => {
   test('golden pane argv after the environment prefix, with the ACP runner present and Live replies on', async () => {
-    const f = await fixture({ views: [{ name: 'live', channel: { resolved: 'protocol' } }] });
+    const f = await fixture({ channels: { plain: 'default' } });
+    // A `default` Copilot runtime with Live replies on is created on the pane: the runner is none said, and the launch is the pane's.
+    expect(await f.harness.runnerFor?.('plain')).toBeUndefined();
     const { result, run } = await launched(f, 'start', 'tmux');
     expect(result.ok).toBe(true);
     const id = result.ok ? result.value.harnessConversation : '';

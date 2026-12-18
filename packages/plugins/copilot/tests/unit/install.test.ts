@@ -99,7 +99,7 @@ function world(options: Options = {}) {
     undefined,
     install,
     () => undefined,
-    async () => undefined,
+    { asked: async () => undefined, liveOn: () => true },
   );
   return { harness, files, spawned };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { acpArguments, COPILOT_ACP_NAMES, COPILOT_PROTOCOL, routeOf } from '../../daemon/lib/acp.ts';
+import { acpArguments, COPILOT_ACP_NAMES, COPILOT_PROTOCOL, copilotRunnerFor } from '../../daemon/lib/acp.ts';
 import { COPILOT_HOME_ENV } from '../../daemon/lib/environment.ts';
 import { COPILOT_FACTS } from '../../daemon/lib/home.ts';
 
@@ -38,6 +38,7 @@ describe('what Copilot declares about its protocol', () => {
       kind: 'acp',
       streams: true,
       typedRoute: true,
+      defaultsTyped: true,
       evidence: 'GitHub Copilot CLI 1.0.121 --acp: 575 chunks over 14.8 s, first 0.06 s (fake BYOK endpoint)',
     });
     expect(COPILOT_FACTS.protocol).toBe(COPILOT_PROTOCOL);
@@ -45,9 +46,12 @@ describe('what Copilot declares about its protocol', () => {
 });
 
 describe('the runner a channel names', () => {
-  test('protocol is the ACP runner; typed, and anything not said, is the pane (no answer, so the static default holds)', () => {
-    expect(routeOf('protocol')).toBe('acp');
-    expect(routeOf('typed')).toBeUndefined();
-    expect(routeOf(undefined)).toBeUndefined();
+  test('only an explicit protocol is the ACP runner, Live replies on or off; typed, default and nothing said are the pane', () => {
+    for (const live of [true, false]) {
+      expect(copilotRunnerFor('protocol', live)).toBe('acp');
+      expect(copilotRunnerFor('typed', live)).toBeUndefined();
+      expect(copilotRunnerFor('default', live)).toBeUndefined();
+      expect(copilotRunnerFor(undefined, live)).toBeUndefined();
+    }
   });
 });
