@@ -18,7 +18,9 @@ verdict | judge)
   # The perf tier is REPORT-ONLY on a pull request (scripts/ci/perf-tier.sh): its job shows its result and never
   # counts here, whatever that job ended as. On a push (main) it is blocking like every other job, and a reused proof
   # never covers it: an advisory PR run is no proof of main's perf, so the perf job runs on every push (ci.yaml) and
-  # the reused verdict below requires its success.
+  # the reused verdict below requires its success. The perf SCOPE job (ci.yaml `perf-scope`) decides, on a free runner, whether
+  # a pull request reaches any perf test at all; it is non-blocking and fail-open, so it never counts here: a perf job it
+  # skipped is accepted on a pull request exactly like one that ran, and on a push it never skips perf.
   # Proof reuse on main (scripts/ci/proof-reuse.sh): a push whose tree the merged pull request already
   # proved with the whole set. Only a `push` may say so, and it is honoured only with a URL to show for it.
   if [[ ${PROOF_REUSED:-} == true ]]; then
@@ -33,7 +35,7 @@ verdict | judge)
   if [[ ${proof_reused} == true ]]; then
     # Belt and braces: the jobs were skipped on purpose, so a failed or cancelled one is something else. The perf
     # job is the one job that was NOT skipped on purpose: it must have run, and passed (skipped = zero attempts).
-    if jq -e '.perf.result == "success" and all(.[]; .result != "failure" and .result != "cancelled")' <<<"${NEEDS:?job results required}" >/dev/null; then
+    if jq -e '.perf.result == "success" and all(del(.["perf-scope"])[]; .result != "failure" and .result != "cancelled")' <<<"${NEEDS:?job results required}" >/dev/null; then
       state=success
       description="proof reused: this tree already passed the full set in ${PROOF_URL}; perf ran on main and passed"
     else
@@ -93,9 +95,9 @@ gh api --method POST "repos/${GITHUB_REPOSITORY:?repository required}/statuses/$
 # this workflow exists for the same head SHA. A real `failure` always counts.
 remove_label=false
 if [[ ${mode} == verdict && ${state} == failure && ${EVENT_NAME:-} == pull_request ]]; then
-  if jq -e 'del(.proof, .perf) | any(.[]; .result == "failure")' <<<"${NEEDS}" >/dev/null; then
+  if jq -e 'del(.proof, .perf, .["perf-scope"]) | any(.[]; .result == "failure")' <<<"${NEEDS}" >/dev/null; then
     remove_label=true
-  elif jq -e 'del(.proof, .perf) | any(.[]; .result == "cancelled")' <<<"${NEEDS}" >/dev/null; then
+  elif jq -e 'del(.proof, .perf, .["perf-scope"]) | any(.[]; .result == "cancelled")' <<<"${NEEDS}" >/dev/null; then
     newer_run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
       --jq "any(.workflow_runs[]; .id > ${GITHUB_RUN_ID} and .name == \"${GITHUB_WORKFLOW:-CI}\")")"
     [[ ${newer_run} == true ]] || remove_label=true
