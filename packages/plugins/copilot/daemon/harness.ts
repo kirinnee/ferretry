@@ -11,6 +11,7 @@ import {
   type Runner,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
+import type { AcpApi } from '@ferretry/plugin-acp/contract';
 import { ok, seconds } from '@ferretry/std';
 import { COPILOT_SESSION_ID, type HarnessConfig, HarnessConfigSchema } from '../contract/index.ts';
 import { isolatedCommand, isolatedEnvironment, COPILOT_HOME_ENV } from './lib/environment.ts';
@@ -18,6 +19,8 @@ import { COPILOT_FACTS, copilotHomes } from './lib/home.ts';
 import { COPILOT_EFFORTS } from './lib/models.ts';
 import { COPILOT_PROGRAM, COPILOT_VERSION } from './lib/release.ts';
 import { copilotScreen, copilotStartFailure } from './lib/screen.ts';
+import { acpArguments, COPILOT_ACP_NAMES, routeOf } from './lib/acp.ts';
+import { routedReaders } from './adapters/routed-readers.ts';
 import { sessionStore } from './adapters/session-store.ts';
 
 /** What a launch on an Anthropic subscription credential is refused with; Ferrets answers it as written. */
@@ -37,6 +40,10 @@ export function copilotHarness(
   models: HarnessRuntimeDescriptor['models'],
   newSession: () => string = () => crypto.randomUUID(),
   install: typeof installPinnedProgram = installPinnedProgram,
+  /** The ACP runner, when this daemon has one: `runnerFor` names `acp` only while it is there. */
+  acp: () => AcpApi | undefined,
+  /** The channel Runtimes resolved for a runtime (`typed` or `protocol`), from the runtime's file, this harness's protocol fact and Live replies. */
+  channelOf: (runtime: string) => Promise<'typed' | 'protocol' | undefined>,
 ): Harness {
   const homes = copilotHomes(kernel);
   /** The version `binary --version` prints, or `undefined` when it is not a working Copilot CLI. */
@@ -79,6 +86,40 @@ export function copilotHarness(
   };
   let discovered: Awaited<ReturnType<typeof probe>>;
   const sessions = sessionStore(kernel);
+  const readers = routedReaders(kernel, sessions, acp);
+  /**
+   * `copilot --acp`: stdio on the ACP runner, no pane. The same wrapper, home and environment as the pane (`isolatedCommand`,
+   * the `env` the launch was handed), the same safety flags, and the model and effort as flags. Permissions are ACP requests
+   * (skip mode passes `--yolo` and takes the one-time allow; auto holds each for a person); a relaunch restores the session with
+   * `session/load` (the runner drops the replay). Its MCP servers come from the `mcp-config.json` `prepareHome` wrote.
+   */
+  const launchAcp = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], binary: string, resume?: string) => {
+    const port = acp();
+    if (port === undefined) throw new LaunchRefusal('The ACP runner is not available for GitHub Copilot');
+    port.trust([binary]);
+    port.trustEnvironment(COPILOT_ACP_NAMES);
+    const skip = config().permissionMode === 'skip';
+    const run: RunSpec = {
+      ferret: spec.ferret,
+      command: isolatedCommand(
+        spec.home,
+        binary,
+        acpArguments({
+          permissionMode: config().permissionMode,
+          ...(spec.model === undefined ? {} : { model: spec.model }),
+          ...(spec.effort === undefined ? {} : { effort: spec.effort }),
+        }),
+      ),
+      cwd: spec.folder,
+      env,
+      harness: 'copilot',
+      acp: { mcpServers: [], resume: 'session/load', permissions: skip ? 'allow-once' : 'ask' },
+    };
+    const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
+    if (!running.ok) return running;
+    const harnessConversation = resume ?? (await port.session(spec.ferret));
+    return ok({ running: running.value, ...(harnessConversation === undefined ? {} : { harnessConversation }) });
+  };
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     if (spec.harness !== 'copilot') throw new LaunchRefusal('This launch is not for GitHub Copilot');
     if (spec.credential !== undefined)
@@ -93,6 +134,8 @@ export function copilotHarness(
     await homes.prepareHome(spec);
     if (resume !== undefined && !COPILOT_SESSION_ID.test(resume))
       throw new LaunchRefusal('The GitHub Copilot session to resume is not a valid session ID');
+    // A ferret created on the ACP route is launched as `copilot --acp` with no pane; its session is the one the protocol makes.
+    if (runner.key === 'acp') return await launchAcp(spec, runner, env, installed.binary, resume);
     const session = resume ?? newSession();
     if (!COPILOT_SESSION_ID.test(session)) throw new LaunchRefusal('GitHub Copilot could not name a private session');
     const args = [
@@ -126,6 +169,12 @@ export function copilotHarness(
   };
   return {
     key: 'copilot',
+    // The runner of a NEW ferret on a runtime: the ACP runner when Runtimes resolved that runtime's channel to `protocol`, else none
+    // said (the pane). Decided once, at creation; every later launch follows the ferret's record, never this answer.
+    async runnerFor(runtime) {
+      if (runtime === undefined || acp() === undefined) return undefined;
+      return routeOf(await channelOf(runtime));
+    },
     screenReader: copilotScreen,
     facts: COPILOT_FACTS,
     // Prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
@@ -176,9 +225,8 @@ export function copilotHarness(
         reason: 'GitHub Copilot messages are sent through Conversation, which owns the send path',
       };
     },
-    replyDraft: async ferret => sessions.draft(ferret),
-    transcript: sessions.transcript,
-    usage: sessions.usage,
+    // A pane ferret keeps the readers it always had; an ACP ferret's come from the runner (see `routedReaders`).
+    ...readers,
     conversations: sessions.conversations,
   };
 }

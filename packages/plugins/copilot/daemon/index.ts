@@ -9,8 +9,16 @@ export default implementDaemon(manifest, {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(COPILOT_CONFIG) ?? {});
     return {
       hooks: {
-        'harnesses:copilot': copilotHarness(ctx.kernel, config, login =>
-          copilotModels(ctx.uses.logins.current(), login),
+        'harnesses:copilot': copilotHarness(
+          ctx.kernel,
+          config,
+          login => copilotModels(ctx.uses.logins.current(), login),
+          undefined,
+          undefined,
+          () => ctx.uses.acp.current(),
+          // What Runtimes resolved for the runtime's `channel` (its file, this harness's protocol fact and Live replies), read late.
+          async runtime =>
+            (await ctx.uses.runtimes.current()?.catalog())?.find(view => view.name === runtime)?.channel?.resolved,
         ),
         'start.decide': async input => {
           if (input.harness !== 'copilot') return { allow: true };
