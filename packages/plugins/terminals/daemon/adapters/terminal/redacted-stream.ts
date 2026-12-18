@@ -45,6 +45,10 @@ export class RedactingTerminalStreamService implements TerminalStreamService {
     private readonly generation: HoldGeneration,
   ) {}
 
+  async ended(sessionId: string, terminalId: string): Promise<boolean> {
+    return (await this.inner.ended?.(sessionId, terminalId)) ?? false;
+  }
+
   async write(sessionId: string, terminalId: string, bytes: Uint8Array): Promise<void> {
     await this.inner.write(sessionId, terminalId, bytes);
   }

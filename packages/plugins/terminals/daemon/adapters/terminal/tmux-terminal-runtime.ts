@@ -145,6 +145,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       '#{window_height}',
       '#{pane_id}',
       '#{pane_pid}',
+      '#{pane_current_command}',
     ].join(SEPARATOR);
     const result = await this.tmux.execute(['list-sessions', '-F', format]);
     if (result.code !== 0) {
@@ -169,6 +170,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         rows = '',
         paneId = '',
         panePid = '',
+        command = '',
       ] = line.split(SEPARATOR);
       const parsedCreatedAtMs = Date.parse(created);
       // An unreadable or unwritten opener contributes no key at all, so the view
@@ -201,6 +203,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         ...(opener === undefined ? {} : { openedBy: opener }),
         ...(name === '' ? {} : { name }),
         ...(/^%(?:0|[1-9][0-9]*)$/u.test(paneId) ? { paneId } : {}),
+        ...(command === '' ? {} : { foreground: command }),
       };
       if (!tmuxSession.startsWith('fy-webterm-') || !isRecordId(id) || !ownerId || !root.startsWith('/')) continue;
       const pid = Number(panePid);

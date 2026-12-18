@@ -1,5 +1,5 @@
 import type { WorktreeGuard } from '../../lib/terminal/worktree-guard.ts';
-import { instantFromEpochMs } from '@ferretry/std';
+import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import { isAbsolute, resolve } from 'node:path';
 import type {
   CloseFinishedTerminalsResponse,
@@ -10,6 +10,7 @@ import type {
   TerminalSize,
   TerminalView,
 } from '../../../contract/index.ts';
+import { terminalInUse } from '../../lib/terminal/in-use.ts';
 import { describeCapacity, groupTerminalHolders, isReclaimable } from '../../lib/terminal/holders.ts';
 import type {
   TerminalClock,
@@ -59,6 +60,19 @@ export interface TerminalServiceOptions {
   readonly owners?: TerminalOwnerDirectory;
   /** Told, once per owner, when its terminals were closed for being finished: the audit line. */
   readonly onClosed?: (holder: TerminalHolder, trigger: TerminalCloseTrigger) => Promise<void>;
+  /**
+   * Who is driving each of an owner's terminals right now, by terminal id (the name an agent shows as). Without it no
+   * terminal is ever "in use" by a ferret; a foreground job still is.
+   */
+  readonly driving?: (ownerId: string) => Promise<ReadonlyMap<string, string>>;
+  /** Told once when a terminal ended for good (it exited, or was closed), so the app can drop its tab and stop reconnecting. */
+  readonly onEnded?: (ownerId: string, terminalId: string) => void;
+}
+
+/** The wire's idle deadline: present only while no viewer is attached. */
+function idleDeadlineOf(lastActivityAtMs: number, viewers: number, idleTimeoutMs: number): { idleDeadline?: Instant } {
+  const deadline = idleDeadline(lastActivityAtMs, viewers, idleTimeoutMs);
+  return deadline === undefined ? {} : { idleDeadline: instantFromEpochMs(deadline) };
 }
 
 function key(ownerId: string, terminalId: string): string {
@@ -76,6 +90,10 @@ export class ManagedTerminalService {
   private readonly owners: TerminalOwnerDirectory | undefined;
   private readonly worktrees: WorktreeGuard | undefined;
   private readonly onClosed: TerminalServiceOptions['onClosed'];
+  private readonly driving: TerminalServiceOptions['driving'];
+  private readonly onEnded: TerminalServiceOptions['onEnded'];
+  /** How many viewer streams are attached to each terminal, by owner and id. */
+  private readonly viewers = new Map<string, number>();
 
   constructor(
     private readonly runtime: TerminalRuntimePort,
@@ -90,6 +108,8 @@ export class ManagedTerminalService {
     this.isDirectory = options.isDirectory;
     this.owners = options.owners;
     this.onClosed = options.onClosed;
+    this.driving = options.driving;
+    this.onEnded = options.onEnded;
     this.worktrees = options.worktrees;
   }
 
@@ -102,11 +122,53 @@ export class ManagedTerminalService {
 
   private async refresh(): Promise<void> {
     const records = await this.runtime.list();
+    const before = new Set(this.records.keys());
     this.records.clear();
     for (const record of records) this.records.set(key(record.ownerId, record.id), record);
+    // A terminal the last listing had and this one lacks ended behind the service's back: its shell exited. One this
+    // service closed itself left the map first, so it is announced where it was closed and never here as well.
+    for (const gone of before) if (!this.records.has(gone)) this.announceEnded(gone);
   }
 
-  private view(record: TerminalRecord): TerminalView {
+  private announceEnded(recordKey: string): void {
+    this.viewers.delete(recordKey);
+    const [ownerId = '', terminalId = ''] = recordKey.split('\n');
+    this.onEnded?.(ownerId, terminalId);
+  }
+
+  /** Whether the terminal is gone now (asked afresh). A listing that fails says nothing: it is not taken to have ended. */
+  async ended(sessionReference: string, terminalId: string): Promise<boolean> {
+    try {
+      const session = await this.session(sessionReference);
+      await this.refresh();
+      return !this.records.has(key(session.id, terminalId));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Counts one more viewer stream on a terminal; the returned function counts it off again, once. Never throws: a
+   * stream for a session or terminal that is not there simply counts nothing, and its own open reports why.
+   */
+  async attachViewer(sessionReference: string, terminalId: string): Promise<() => void> {
+    const session = await this.session(sessionReference).catch(() => undefined);
+    if (session === undefined) return () => undefined;
+    const viewer = key(session.id, terminalId);
+    this.viewers.set(viewer, (this.viewers.get(viewer) ?? 0) + 1);
+    let attached = true;
+    return () => {
+      if (!attached) return;
+      attached = false;
+      const left = (this.viewers.get(viewer) ?? 1) - 1;
+      if (left > 0) this.viewers.set(viewer, left);
+      else this.viewers.delete(viewer);
+    };
+  }
+
+  private view(record: TerminalRecord, driving?: string): TerminalView {
+    const viewers = this.viewers.get(key(record.ownerId, record.id)) ?? 0;
+    const inUse = terminalInUse(driving, record.foreground);
     return {
       id: record.id,
       sessionId: record.ownerId,
@@ -114,14 +176,16 @@ export class ManagedTerminalService {
       state: 'running',
       cols: record.cols,
       rows: record.rows,
-      viewers: 0,
+      viewers,
+      ...(inUse === undefined ? {} : { inUse }),
       // Spread rather than assigned: `openedBy: undefined` is a present key with
       // no value, and the wire's "unrecorded" is an ABSENT key.
       ...(record.openedBy === undefined ? {} : { openedBy: record.openedBy }),
       ...(record.name === undefined ? {} : { name: record.name }),
       createdAt: instantFromEpochMs(record.createdAtMs),
       lastActivityAt: instantFromEpochMs(record.lastActivityAtMs),
-      idleDeadline: instantFromEpochMs(idleDeadline(record.lastActivityAtMs, 0, this.idleTimeoutMs) ?? 0),
+      // Valid only with nobody attached (the wire's rule): a watched terminal has no idle clock running.
+      ...idleDeadlineOf(record.lastActivityAtMs, viewers, this.idleTimeoutMs),
     };
   }
 
@@ -152,10 +216,11 @@ export class ManagedTerminalService {
   async list(sessionReference: string): Promise<TerminalListView> {
     const session = await this.session(sessionReference);
     await this.refresh();
+    const driving = await this.driving?.(session.id).catch(() => undefined);
     const terminals = [...this.records.values()]
       .filter(record => record.ownerId === session.id)
       .toSorted((left, right) => left.createdAtMs - right.createdAtMs)
-      .map(record => this.view(record));
+      .map(record => this.view(record, driving?.get(record.id)));
     return {
       sessionId: session.id,
       terminals,
@@ -262,7 +327,8 @@ export class ManagedTerminalService {
   }
 
   async get(sessionReference: string, terminalId: string): Promise<TerminalView> {
-    return this.view(await this.record(sessionReference, terminalId));
+    const record = await this.record(sessionReference, terminalId);
+    return this.view(record, (await this.driving?.(record.ownerId).catch(() => undefined))?.get(record.id));
   }
 
   async rename(sessionReference: string, terminalId: string, title: unknown): Promise<TerminalView> {
@@ -344,7 +410,7 @@ export class ManagedTerminalService {
         if (standing === undefined || !isReclaimable(standing.standing)) continue;
         try {
           await this.runtime.kill(record);
-          this.records.delete(key(record.ownerId, record.id));
+          if (this.records.delete(key(record.ownerId, record.id))) this.announceEnded(key(record.ownerId, record.id));
           closedBy.set(record.ownerId, (closedBy.get(record.ownerId) ?? 0) + 1);
         } catch {
           failed += 1;
@@ -362,6 +428,6 @@ export class ManagedTerminalService {
   async close(sessionReference: string, terminalId: string): Promise<void> {
     const record = await this.record(sessionReference, terminalId);
     await this.runtime.kill(record);
-    this.records.delete(key(record.ownerId, record.id));
+    if (this.records.delete(key(record.ownerId, record.id))) this.announceEnded(key(record.ownerId, record.id));
   }
 }
