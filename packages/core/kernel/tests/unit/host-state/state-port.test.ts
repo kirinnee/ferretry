@@ -131,6 +131,70 @@ describe('StatePort: narrower damaged policy', () => {
     expect(events).toEqual(['narrower:unparsable', 'narrower:schema', 'narrower:unparsable']);
   });
 
+  test('an io fault that recovered is journaled again when it returns: fault, success, the same fault is two notes', async () => {
+    const notes = (events: string[]) => events.filter(event => event === 'io');
+    // Every line-wise read of a narrower journal: each notes a fault and each must clear it on a success.
+    const narrowLog = defineState({
+      name: 'nlog',
+      path: 'nlog.jsonl',
+      store: 'jsonl',
+      format: 1,
+      schema: z.strictObject({ count: z.number().int() }),
+      onDamaged: { narrower: 'reads as empty' },
+    });
+    const reads: Record<
+      string,
+      (port: ReturnType<typeof memoryStore>['port'], file: typeof narrowLog) => Promise<unknown>
+    > = {
+      records: async (port, file) => await port.records(file),
+      tail: async (port, file) => await port.tail(file, { maxBytes: 4096 }),
+      lines: async (port, file) => {
+        for await (const _ of port.lines(file)) void _;
+      },
+      range: async (port, file) => await port.range(file, { offset: 0, length: 4096 }),
+    };
+    for (const [name, look] of Object.entries(reads)) {
+      const events: string[] = [];
+      const { port, fs, path } = memoryStore({
+        files: [narrowLog],
+        report: event => events.push(event.damage.reason),
+      });
+      fs.seed(path('nlog.jsonl'), '{"format":1,"count":1}\n');
+      const good = {
+        readBytes: fs.readBytes,
+        readTail: fs.readTail,
+        readRange: fs.readRange,
+        streamBytes: fs.streamBytes,
+      };
+      const broken = async () => {
+        throw new Error('EIO: disk gone');
+      };
+      const fault = (on: boolean) => {
+        if (on) Object.assign(fs, { readBytes: broken, readTail: broken, readRange: broken, streamBytes: broken });
+        else Object.assign(fs, good);
+      };
+      const attempt = async () => {
+        try {
+          await look(port, narrowLog);
+        } catch {
+          // a subsystem-style refusal is not what this checks
+        }
+      };
+      fault(true);
+      await attempt();
+      await attempt();
+      expect([name, notes(events).length]).toEqual([name, 1]);
+      expect(port.narrowed().map(damage => damage.reason)).toEqual(['io']);
+      fault(false);
+      await attempt();
+      expect(port.narrowed()).toEqual([]);
+      fault(true);
+      await attempt();
+      await attempt();
+      expect([name, notes(events).length]).toEqual([name, 2]);
+    }
+  });
+
   test('a subsystem damage is announced once as well: the host is told when it appears, not on every look', async () => {
     const changed: number[] = [];
     const events: string[] = [];

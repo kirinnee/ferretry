@@ -366,6 +366,8 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       if (def.onDamaged === 'subsystem') throw new StoreDamagedError(read.error);
       return { records: [], unreadable: 0 };
     }
+    // A read that succeeded is a recovery: an io fault noted earlier is over, so the same fault later is news again.
+    healthy(at.label);
     return read.value;
   };
 
@@ -619,7 +621,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
           if (!step.value.ok) {
             note(def, step.value.error);
             if (def.onDamaged === 'subsystem') throw new StoreDamagedError(step.value.error);
-          }
+          } else healthy(at.label);
           return;
         }
       } finally {
@@ -665,6 +667,8 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
         note(def, damage);
         throw new StoreDamagedError(damage);
       }
+      // A read that succeeded is a recovery, as in `read`: a standing io fault is over.
+      healthy(at.label);
       const atEnd = offset + read.bytes.byteLength >= read.info.size;
       const window = scanJsonlWindow(read.bytes, offset, atEnd);
       let unreadable = window.problems;

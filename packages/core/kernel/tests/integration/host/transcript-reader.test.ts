@@ -264,9 +264,14 @@ describe('the Warden’s pending shell call, through the real Ferrets and the re
     const masked = await api.pendingToolUse?.(ferret);
     expect(JSON.stringify(masked)).not.toContain(SECRET);
     expect(masked?.input.command).toContain('*'.repeat(SECRET.length));
-    // A transcript that holds no start of the turn (no user message or result before the call) answers nothing.
+    // A complete fresh transcript (the initial prompt and one pending call): the window is the transcript's whole prefix, which
+    // proves the first message's start, so the call is answered.
     w.harness.bytes.set(ferret, parkedOn('git status', [], false));
-    expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    expect(await api.pendingToolUse?.(ferret)).toEqual({
+      toolUseId: 'tool-9',
+      tool: 'Bash',
+      input: { command: 'git status' },
+    });
     // The reviewer's probe: one assistant message, an unanswered `rm -rf ~`, a hundred answered Reads, then `ls`: the newest 200
     // records start inside the message, so what it did before them is unknown (a result inside the cut proves nothing).
     w.harness.bytes.set(ferret, longMessage(100));
@@ -280,8 +285,12 @@ describe('the Warden’s pending shell call, through the real Ferrets and the re
     // Whole in the window behind a message of an earlier turn, metas and all: its start is in view, and `ls` is the one call waiting.
     w.harness.bytes.set(ferret, longMessage(5, true, true));
     expect(await api.pendingToolUse?.(ferret)).toMatchObject({ toolUseId: 't-new', input: { command: 'ls' } });
-    // A user message alone before the message (no earlier assistant message in the window) is refused: nothing proves the start.
+    // A user message alone before the message, in a window that is the transcript's whole prefix: its start is proved by that.
     w.harness.bytes.set(ferret, longMessage(5));
+    expect(await api.pendingToolUse?.(ferret)).toMatchObject({ toolUseId: 't-new', input: { command: 'ls' } });
+    // A tail that is NOT the true start still refuses: the same shape, but the file reaches further back than the window (the
+    // prompt and the older call are cut off), so only the unproved rule applies, and the window begins inside the message.
+    w.harness.bytes.set(ferret, longMessage(150));
     expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
     // The same message short enough to be whole in the window, behind an earlier message: its start is in view.
     w.harness.bytes.set(ferret, longMessage(5, false, true));

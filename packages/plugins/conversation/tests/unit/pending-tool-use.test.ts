@@ -181,6 +181,70 @@ describe('one assistant message holding many calls, with results between them', 
   });
 });
 
+describe('only the model’s own events prove where its message starts', () => {
+  const ls = call('t1', { command: 'ls' }, 'Bash', 'm-now');
+  /** A user-role record that carries a message id (the reader keeps the id across roles). */
+  const userWithId: TranscriptEvent = { kind: 'message', role: 'user', text: 'echo', messageId: 'm-other' };
+  /** Synthetic assistant text: written by the harness, never by the model, yet filed as assistant with an id. */
+  const synthetic: TranscriptEvent = {
+    kind: 'message',
+    role: 'assistant',
+    text: 'No response requested.',
+    inputSource: 'harness',
+    messageId: 'm-synthetic',
+  };
+
+  test('a user-role record with a message id is no boundary: the window is refused', () => {
+    expect(pendingToolUseIn([userWithId, ls])).toBeUndefined();
+    expect(pendingToolUseIn([userWithId, call('t0', { file: 'x' }, 'Read', 'm-now'), ls])).toBeUndefined();
+  });
+
+  test('synthetic or harness-written assistant text with an id is no boundary: the window is refused', () => {
+    expect(pendingToolUseIn([synthetic, ls])).toBeUndefined();
+    expect(pendingToolUseIn([synthetic, userWithId, ls])).toBeUndefined();
+  });
+
+  test('a non-model call is not a boundary and a non-model newest call is not placed', () => {
+    const userCall: TranscriptEvent = { ...call('u0', { file: 'x' }, 'Read', 'm-other'), role: 'user' };
+    expect(pendingToolUseIn([userCall, ls])).toBeUndefined();
+    expect(pendingToolUseIn([...earlier, { ...ls, role: 'user' }])).toBeUndefined();
+  });
+
+  test('a real model message before the call still closes the earlier stretch, with other records around it', () => {
+    expect(pendingToolUseIn([userWithId, ...earlier, synthetic, ls])).toMatchObject({ toolUseId: 't1' });
+  });
+});
+
+describe('a window the reader proved is the complete prefix of the transcript', () => {
+  test('answers for the first message of a fresh transcript: the initial prompt and one pending call', () => {
+    const events = [asked, call('t1', { command: 'git status' })];
+    expect(pendingToolUseIn(events)).toBeUndefined();
+    expect(pendingToolUseIn(events, { completePrefix: true })).toEqual({
+      toolUseId: 't1',
+      tool: 'Bash',
+      input: { command: 'git status' },
+    });
+    expect(pendingToolUseIn([call('t1', { command: 'ls' })], { completePrefix: true })).toMatchObject({
+      toolUseId: 't1',
+    });
+  });
+
+  test('an unproved tail (no flag, or the flag false) stays refused', () => {
+    const events = [asked, meta(1), call('t1', { command: 'ls' })];
+    expect(pendingToolUseIn(events, {})).toBeUndefined();
+    expect(pendingToolUseIn(events, { completePrefix: false })).toBeUndefined();
+  });
+
+  test('the proof does not lift the other rules: a call naming no message, another waiting call or a result still refuse', () => {
+    const prefix = { completePrefix: true };
+    expect(pendingToolUseIn([asked, call('t1', { command: 'ls' }, 'Bash', null)], prefix)).toBeUndefined();
+    expect(
+      pendingToolUseIn([asked, call('t0', { command: 'ls' }), call('t1', { command: 'ls' })], prefix),
+    ).toBeUndefined();
+    expect(pendingToolUseIn([asked, call('t1', { command: 'ls' }), result('t1')], prefix)).toBeUndefined();
+  });
+});
+
 describe('the fake and the consumer views', () => {
   test('the fake answers from the events a test hands it', async () => {
     const fake = fakeConversation();
