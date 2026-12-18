@@ -80,6 +80,22 @@ describe('who moved the page a code card waits on', () => {
     }
   });
 
+  it('should say the ferret did when its act came just before the raise and the page moved after it', async () => {
+    // The act is older than the raise (so a look from the raise would miss it), yet it is the ferret's own navigation.
+    const actedAt = NOW - 1_000;
+    const asked: number[] = [];
+    const { w, request, move, send } = await raised({
+      pageSteer: since => {
+        asked.push(since);
+        return actedAt >= since ? 'acted' : undefined;
+      },
+    });
+    move();
+    await send();
+    should(w.service.pageMovedBy(request.id)).equal('ferret');
+    should(asked.every(since => since < actedAt)).equal(true);
+  });
+
   it('should keep saying the ferret did once it has, whatever the page does next', async () => {
     let steer: 'acted' | undefined = 'acted';
     const { w, request, move, send } = await raised({ pageSteer: () => steer });
@@ -94,7 +110,7 @@ describe('who moved the page a code card waits on', () => {
     const { w, request, move, send } = await raised({ pageSteer: () => undefined });
     move();
     await send();
-    await w.service.cancel(SESSION, request.id, OWNER).catch(() => undefined);
+    await w.service.cancel(SESSION, request.id, OWNER);
     should(w.service.pageMovedBy(request.id)).equal(undefined);
   });
 });
@@ -113,5 +129,13 @@ describe('the freeze a pending code card puts on its tab', () => {
 
     for (const op of ['type', 'keys', 'press', 'fill', 'navigate', 'open', 'close', 'script'] as const)
       should(holds.decide(TAB, op, 'ferret')).equal('allow');
+  });
+
+  it("should lift the freeze at the request's expiry, before the sweep writes its final state", async () => {
+    const { w, request } = await raised({ pageSteer: () => undefined });
+    const holds = new InputHoldsOverService(w.service, w.quarantine, () => NOW);
+    should(holds.decide(TAB, 'type', 'ferret')).deepEqual({ refused: 'input_pending' });
+    w.clock.ms = Date.parse(request.expiresAt);
+    should(holds.decide(TAB, 'type', 'ferret')).equal('allow');
   });
 });

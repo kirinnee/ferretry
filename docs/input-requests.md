@@ -543,15 +543,17 @@ stays on a page:
   `browser_scroll`, `browser_dialog`, `browser_navigate`, `browser_emulate`, `browser_close` and `browser_eval`. The ferret
   is told "an input request is pending … this tab is frozen to you". Reads, waits, pictures and `browser_list` stay
   allowed, and another tab of the same ferret is not frozen. A request that is `delivering` still holds; the freeze is
-  lifted when its final state is written, so it never outlives the request. The owner's tools and the viewer are
+  lifted when its final state is written, or at its expiry, whichever is first, so it never outlives the request. The owner's tools and the viewer are
   refused too (the owner types in the input, not in the tab). Typing a code into a **terminal** is the one thing a
   code-only input still lets a ferret do ([one-time codes](#one-time-codes-code)).
 - **Who moved the page is recorded.** A page input redrawn onto another document than the one it was raised on
   (`When the target changes`) files who moved it, from what the login observer saw of the ferret since the request
-  was raised: `site` when the ferret did not act on that tab (or one sharing its storage) or run a script, `ferret`
-  when it did, and `ferret` also when that cannot be asked. Once `ferret`, always. The freeze means a ferret act on the
-  tab can only have started before the request, so a later re-find may trust a `site` redraw and never a `ferret`
-  move. It is the daemon's own record (`InputRequestService.pageMovedBy`): no route, tool or input shows it to a
+  was raised: `site` when the ferret never acted on that tab (or one sharing its storage) or ran a script in the
+  session, `ferret` when it did, and `ferret` also when that cannot be asked. Once `ferret`, always. The ferret picks
+  when the request is raised, and an act it made just before (a click, a key press, a navigation) can land after it,
+  so the look is **not** limited to acts since the raise: every ferret act on the tab counts, because when the
+  raised-on document committed is not known (a later piece may narrow this once it is). A re-find may therefore
+  trust a `site` redraw only on a tab the ferret never drove, and never a `ferret` move. It is the daemon's own record (`InputRequestService.pageMovedBy`): no route, tool or input shows it to a
   ferret, and it ends with the request.
 - **The decision is made inside the page's own queue**, immediately before the act runs, for every caller:
   a request raised while an act waited in the queue stops it there.

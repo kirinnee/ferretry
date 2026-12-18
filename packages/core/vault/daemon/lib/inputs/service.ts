@@ -1304,8 +1304,11 @@ export class InputRequestService {
     target: { readonly kind: string; readonly key: string },
     options?: { readonly typing?: boolean },
   ): AgendaId | undefined {
+    const now = this.deps.clock.now();
     for (const { request } of this.held.values()) {
       if (request.sessionId !== sessionId || isFinal(request)) continue;
+      // A request past its expiry no longer holds, even in the seconds before the sweep writes its final state.
+      if (Date.parse(request.expiresAt) <= now) continue;
       if (options?.typing === true && request.fields.every(field => field.sensitivity === 'code')) continue;
       if (request.target.kind === target.kind && request.target.key === target.key) return request.agendaItemId;
     }
@@ -2728,8 +2731,10 @@ export class InputRequestService {
 
   /**
    * Files WHO moved the page (docs/input-requests.md, "Who moved the page"): the site when the login observer says the
-   * ferret did not act on this page (or one sharing its storage) or run a script since the card was raised, else the
-   * ferret. No observer, or one that cannot be asked, files the ferret: what cannot be told is never trusted.
+   * ferret never acted on this page (or one sharing its storage) or ran a script in this session, else the ferret. It
+   * asks from the beginning of time, not from the raise: the ferret picks when the card is raised, and an act it made
+   * just before can land after it. The commit time of the raised-on document is not known, so every act counts. No
+   * observer, or one that cannot be asked, files the ferret: what cannot be told is never trusted.
    */
   private noteMove(held: Held, facts: InputTargetFacts): void {
     if (held.movedBy === 'ferret') return;
@@ -2738,7 +2743,7 @@ export class InputRequestService {
     const page = { id: request.target.key, host: placeOf(facts, undefined) };
     const unsteered =
       observer?.pageSteer !== undefined &&
-      observer.pageSteer(request.sessionId, page, Date.parse(request.raisedAt)) === undefined;
+      observer.pageSteer(request.sessionId, page, Number.NEGATIVE_INFINITY) === undefined;
     held.movedBy = unsteered ? 'site' : 'ferret';
   }
 
