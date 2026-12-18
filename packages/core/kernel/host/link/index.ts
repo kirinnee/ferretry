@@ -10,6 +10,18 @@ export {
   type LinkDispatchOptions,
   type LinkEnd,
 } from './lib/daemon-end.ts';
+export { Forwarder, FORWARD_HELD_FRAMES, prefixed, rewrite, splitId, type ForwardTransport } from './lib/forward.ts';
+export {
+  DEFAULT_LINK_BACKOFF,
+  HostLink,
+  LINK_ATTEMPT_DEADLINE_MS,
+  LINK_MAX_FRAME_BYTES,
+  type Backoff,
+  type HostLinkOptions,
+  type LinkCarrierName,
+  type LinkDial,
+  type LinkState,
+} from './lib/host-link.ts';
 export { openHostLink, type HostKeySigner, type LinkClient, type OpenedLink } from './lib/open-link.ts';
 export {
   SessionClient,
