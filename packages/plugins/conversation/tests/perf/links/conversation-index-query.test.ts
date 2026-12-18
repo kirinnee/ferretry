@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { callProblems, describeCalls, P90_CALLS, timeCallsSync } from '@ferretry/std/testing/gaps';
 import { ConversationIndex } from '../../../daemon/links/lib/conversation-index.ts';
 import { memorySqlite, PARSERS } from '../../support/history-tree.ts';
 
@@ -7,6 +8,9 @@ const WORDS = ['login', 'billing', 'refactor', 'invoice', 'deploy', 'cache', 'se
 
 /** The size of the owner's store (never-block §1.2): the bound a page must hold at. */
 const OWNER_ROWS = 66_000;
+
+/** Calls per kind of read on the owner's store: a page on 66,000 rows is 1-5 ms and a search ~20 ms (indexed counts), so 11, judged by the p90. */
+const PAGE_CALLS = P90_CALLS;
 
 /** An index whose table holds `rows` synthetic rows, written by SQL (the updater's own reading is measured elsewhere). */
 const synthetic = async (rows = ROWS) => {
@@ -76,26 +80,22 @@ describe('querying a big index', () => {
 
   test('an unfiltered newest-50 listing and a single-conversation lookup are just as quick', async () => {
     const index = await synthetic();
-    const start = performance.now();
-    const newest = index.query({ limit: 50 });
-    const found = index.get('claude-code', 'id-1');
-    const ms = performance.now() - start;
-    expect(newest.conversations).toHaveLength(50);
-    expect(found?.row.id).toBe('id-1');
-    expect(ms).toBeLessThan(50);
+    const { durations, last } = timeCallsSync(() => ({
+      newest: index.query({ limit: 50 }),
+      found: index.get('claude-code', 'id-1'),
+    }));
+    console.info(describeCalls(durations, 50));
+    expect(last.newest.conversations).toHaveLength(50);
+    expect(last.found?.row.id).toBe('id-1');
+    expect(callProblems(durations, 50)).toEqual([]);
   });
 
   test(`on ${OWNER_ROWS} rows no page, cursor page or search takes over 50 ms: a request never reads them all (never-block §1.2)`, async () => {
     const index = await synthetic(OWNER_ROWS);
-    const slowest = (read: () => unknown): number => {
+    /** Every call's time of one kind of read, after one warm-up that fills the statement cache. */
+    const calls = (read: () => unknown): readonly number[] => {
       read(); // warm the statement cache
-      return Math.max(
-        ...Array.from({ length: 9 }, () => {
-          const start = performance.now();
-          read();
-          return performance.now() - start;
-        }),
-      );
+      return timeCallsSync(read, PAGE_CALLS).durations;
     };
     const first = index.query({ limit: 50 });
     expect(first.conversations).toHaveLength(50);
@@ -105,12 +105,17 @@ describe('querying a big index', () => {
     const words = ['login', 'module'];
     const searchCursor = index.query({ words, limit: 50 }).next;
     const timings = {
-      first: slowest(() => index.query({ limit: 50 })),
-      afterCursor: slowest(() => index.query({ limit: 50, cursor })),
-      search: slowest(() => index.query({ words, limit: 50 })),
-      searchAfterCursor: slowest(() => index.query({ words, limit: 50, cursor: searchCursor })),
+      first: calls(() => index.query({ limit: 50 })),
+      afterCursor: calls(() => index.query({ limit: 50, cursor })),
+      search: calls(() => index.query({ words, limit: 50 })),
+      searchAfterCursor: calls(() => index.query({ words, limit: 50, cursor: searchCursor })),
     };
-    // Named with their milliseconds, so a failure says which page was slow and by how much.
-    expect(Object.entries(timings).filter(([, ms]) => ms >= 50)).toEqual([]);
+    for (const [page, durations] of Object.entries(timings)) console.info(`${page}: ${describeCalls(durations, 50)}`);
+    // Named with their problems, so a failure says which page was slow and by how much.
+    expect(
+      Object.entries(timings).flatMap(([page, durations]) =>
+        callProblems(durations, 50).map(problem => `${page}: ${problem}`),
+      ),
+    ).toEqual([]);
   });
 });

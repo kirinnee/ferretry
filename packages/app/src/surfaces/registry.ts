@@ -21,6 +21,11 @@ export interface SurfaceEntry {
    */
   // biome-ignore lint/suspicious/noExplicitAny: a heterogeneous registry of halves typed by their own manifests.
   readonly app?: AppImplementation<any>;
+  /**
+   * The hash of this app half as the release compiled it (SHA-256 over `app/**`, `scripts/gen/lib/client-hashes.ts`): the
+   * same number the daemon lists beside the plugin in its signed list, so an entry whose hash matches runs from the app.
+   */
+  readonly clientHash?: string;
 }
 
 /** What the generated module exports. */

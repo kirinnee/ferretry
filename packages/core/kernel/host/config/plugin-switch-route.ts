@@ -12,6 +12,7 @@ import { ApiError, jsonResponse } from '../../contract/http.ts';
 import {
   buildPluginGraph,
   type GraphSubject,
+  inEffectSays,
   PLUGIN_SWITCH_NEEDS_CONFIRM,
   PluginSwitchBodySchema,
   type PluginSwitchAnswer,
@@ -120,9 +121,13 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
         ...(simple ? { simpleMode: true } : {}),
       };
       if (edit.kind === 'same') {
-        // The file already says so because the SAME edit is held for the owner: nothing is in effect, so nothing is
-        // behind and no restart would change a thing (the CLI says it waits for confirmation too).
-        if (file?.status.state === 'held')
+        // The file already says so because THIS edit is held for the owner: it is not in effect, so nothing is behind and
+        // no restart would change a thing (the CLI says it waits for confirmation too). A held edit that is some other
+        // change, with this switch already in the version in effect, leaves this one unchanged.
+        if (
+          file?.status.state === 'held' &&
+          !(file.written !== undefined && inEffectSays(file.written, plan.ids, request.to))
+        )
           return jsonResponse({
             ...base,
             outcome: 'pending',
