@@ -12,7 +12,7 @@
  *   holds ONE slot in a scope however many cards it is assigned (and until it stops, whatever became of the cards). It
  *   is counted per TREE (the card's topic, else the top of its tree), per project and for the machine, plus an optional USD
  *   per day. usage(tree) = max(L, H + W): L is the number of leads in the tree that run (working or waiting; two
- *   different ferrets are two leads, one ferret holding several parents is one), H the FERRETS the tree's helpers run (a helper task in a round counts its builder or fixer and its reviewers: `RunningEntry.ferrets`, at least 1), W is the number of those leads that are WORKING. A lead is WAITING only when every
+ *   different ferrets are two leads, one ferret holding several parents is one), H the FERRETS the tree's helpers run (a helper task in a round counts its builder or fixer and its reviewers: `RunningEntry.ferrets`, at least 1), W is the number of those leads that are WORKING. A lead of a project the caller left alone (`notPreemptible`) is always WORKING: it lends nothing. A lead is WAITING only when every
  *   parent it holds has a descendant IN FLIGHT (a running helper, or ready or stalled with no open block); a
  *   failed, parked, new, spec, blocked, built or proving child is held by nobody, so it is not waited on. A waiting
  *   lead lends its one slot to the FIRST helper of its own tree, never across trees (otherwise a tree would starve
@@ -116,10 +116,22 @@ function treeKeyOf(card: SchedulerCard, tree: Tree): string {
   return named?.topic !== undefined ? `topic:${named.topic}` : `top:${(above.at(-1) ?? card).id}`;
 }
 
-/** What `usageIn` reads besides the ferrets: the tree, and the cards a plan has already failed. */
+/** What `usageIn` reads besides the ferrets: the tree, the cards a plan has already failed, and the cards that never lend. */
 interface UsageContext {
   readonly tree: Tree;
   readonly failed: ReadonlySet<CardId>;
+  /** The input's `notPreemptible`: cards of a project the caller left alone. A lead among them holds its slot and lends none of it. */
+  readonly keep: ReadonlySet<CardId>;
+}
+
+/**
+ * Whether a lead is WAITING, so that its slot is lent to the helpers of its own tree: something below it is in flight, and it is
+ * not one the caller left alone. A project left alone means nothing NEW starts there and that its slots are not free: its leads
+ * count as working, so a helper of another project (an emergency under a parent reparented across projects) cannot ride on the
+ * slot a lead of an unreadable project holds.
+ */
+function isWaitingLead(entry: Held, helpers: ReadonlySet<CardId>, at: UsageContext): boolean {
+  return !at.keep.has(entry.card.id) && hasInFlightBelow(entry.card, helpers, at);
 }
 
 /**
@@ -165,7 +177,7 @@ function oneEntryPerFerret(entries: readonly Held[], helpers: ReadonlySet<CardId
     const ordered = [...group].sort((a, b) => byId(a.card.id, b.card.id));
     const helper = ordered.filter(entry => entry.as === 'helper').sort((a, b) => b.ferrets - a.ferrets)[0];
     if (helper !== undefined) return helper;
-    return ordered.find(entry => !hasInFlightBelow(entry.card, helpers, at)) ?? (ordered[0] as Held);
+    return ordered.find(entry => !isWaitingLead(entry, helpers, at)) ?? (ordered[0] as Held);
   });
   return [...chosen, ...anonymous];
 }
@@ -174,8 +186,8 @@ function oneEntryPerFerret(entries: readonly Held[], helpers: ReadonlySet<CardId
  * Slots in use in `scope` (one project, or the whole machine when `null`), minus the paused. FERRETS are counted (D6): each
  * named ferret once in the scope (`oneEntryPerFerret`). A slot belongs to a TREE (see `treeKeyOf`), and
  * usage(tree) = max(L, H + W): L the leads in it, H the helpers' ferrets running in it, W the leads that are WORKING. A lead is
- * WAITING only when every parent it holds has a descendant in flight; a waiting lead lends its slot to the helpers of its own
- * tree, never to another tree. Two leads with different ferrets are two leads. Leads that name no ferret (a hand-built input,
+ * WAITING only when every parent it holds has a descendant in flight (and its project was not left alone: that lead lends
+ * nothing); a waiting lead lends its slot to the helpers of its own tree, never to another tree. Two leads with different ferrets are two leads. Leads that name no ferret (a hand-built input,
  * a card this plan assigns) are ONE lead per tree, and join a named one rather than add to it. Project and machine totals are
  * the sum over trees.
  */
@@ -195,7 +207,7 @@ function usageIn(scope: string | null, held: readonly Held[], paused: ReadonlySe
   let total = 0;
   const leadTrees = new Set<string>();
   for (const [key, found] of trees) {
-    const waiting = (entry: Held): boolean => hasInFlightBelow(entry.card, helpers, at);
+    const waiting = (entry: Held): boolean => isWaitingLead(entry, helpers, at);
     const leads = found.named.map(entry => ({ working: !waiting(entry) }));
     if (found.anonymous.length > 0) {
       const anonymousWorking = !found.anonymous.every(waiting);
@@ -228,8 +240,6 @@ type Reserved = ReadonlyMap<string | null, number>;
 /** What `whyNotFit` reads: the plan's input and the state it has built so far. */
 interface Situation extends UsageContext {
   readonly input: ScheduleInput;
-  /** The cards no pause may take a slot from (the input's `notPreemptible`). */
-  readonly keep: ReadonlySet<CardId>;
   readonly held: readonly Held[];
   readonly paused: ReadonlySet<CardId>;
   readonly reserved: Reserved;

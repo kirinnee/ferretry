@@ -93,6 +93,7 @@ import {
   BoardIndex,
   isOpenOnBoard,
   taskCategory,
+  storedCategory,
   stillBuilding,
   ownerDelegation,
   BoardGateCheck,
@@ -268,11 +269,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     machineId,
     now: clock.now,
-    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit).
-    categoryOf: async task => {
-      const laneSet = await lanes.laneSet(task.projectId);
-      return laneSet === null ? undefined : taskCategory(task, new Map([[task.projectId, laneSet]]));
-    },
+    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit). A Work
+    // card's comes from its stage alone: a damaged lane file never stops a write to one (a deadline fail among them).
+    categoryOf: async task => await storedCategory(task, async project => await lanes.laneSet(project)),
   });
   const proposer = new InferredLaneProposer(lanes, gitFacts);
   const adoption = new ProjectAdoption({

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Task, WorkBlock } from '../../../contract/index.ts';
+import { MAX_TASK_NOTE_LENGTH, type Task, type WorkBlock } from '../../../contract/index.ts';
 import { failWrite, resumeWrite, SCHEDULER_ACTOR, stallWrite } from '../../../daemon/lib/work/plan-writes.ts';
 import type { WorkTask } from '../../../daemon/lib/work/to-scheduler.ts';
 import { NOW } from '../../support/board.ts';
@@ -75,7 +75,6 @@ describe('failing a task whose deadline passed', () => {
     ['finished', task({ stage: 'done', deadline: NOW })],
     ['built', task({ stage: 'built', deadline: NOW })],
     ['in another phase', task({ stage: 'spec', deadline: NOW })],
-    ['stalled on its way back to another phase', task({ stage: 'stalled', resumeTo: 'spec', deadline: NOW })],
     ['dropped', { ...task({ deadline: NOW }), dropped: { reason: 'no', at: NOW } as never } as WorkTask],
   ])('a task that is %s is never failed: its own row says the deadline is not judged on it', (_what, current) => {
     expect(failWrite(current, LATER)).toEqual({ kind: 'same' });
@@ -84,14 +83,50 @@ describe('failing a task whose deadline passed', () => {
   test('what the task waited on colours the note, labelled with the instant of the picture it was read at', () => {
     const next = stored(failWrite(task({ deadline: NOW }), LATER, { what: ['done-after F1', 'a slot'], asOf: NOW }));
     expect(next.history.at(-1)).toMatchObject({
-      text: `failed: deadline passed (it was due ${NOW}); it was waiting on done-after F1, a slot (as of ${NOW})`,
+      text: `failed: deadline passed (it was due ${NOW}); as of ${NOW} it was waiting on done-after F1, a slot`,
     });
     const nothing = stored(failWrite(task({ deadline: NOW }), LATER, { what: [], asOf: NOW }));
     expect(nothing.history.at(-1)).toMatchObject({ text: `failed: deadline passed (it was due ${NOW})` });
   });
 
+  test.each(['spec', 'plans', 'work'] as const)(
+    'a task stalled on its way back to %s fails past its deadline, whatever it returns to (GPT r9 #4)',
+    resumeTo => {
+      const next = stored(failWrite(task({ stage: 'stalled', resumeTo, deadline: NOW }), LATER));
+      expect(next.work?.stage).toBe('failed');
+      expect(next.work?.resumeTo).toBeUndefined();
+    },
+  );
+
+  test('the note is bounded to the contract note limit: the deadline and the snapshot first, then what fits, then "and N more"', () => {
+    const what = Array.from({ length: 200 }, (_, i) => `kind-${'a'.repeat(40)}-${i}`);
+    const text = (
+      stored(failWrite(task({ deadline: NOW }), LATER, { what, asOf: NOW })).history.at(-1) as { text: string }
+    ).text;
+    expect(text.length).toBeLessThanOrEqual(MAX_TASK_NOTE_LENGTH);
+    expect(text.startsWith(`failed: deadline passed (it was due ${NOW}); as of ${NOW} it was waiting on kind-`)).toBe(
+      true,
+    );
+    expect(text).toMatch(/, and \d+ more$/);
+    // every item before the cut is whole, in order, and the count of the rest is exact
+    const shown = text.slice(text.indexOf('waiting on ') + 11, text.lastIndexOf(', and ')).split(', ');
+    expect(shown).toEqual(what.slice(0, shown.length));
+    expect(text.endsWith(`, and ${what.length - shown.length} more`)).toBe(true);
+    // one more item would not have fit
+    const lead = text.slice(0, text.indexOf('waiting on ') + 11);
+    const wider = `${lead}${what.slice(0, shown.length + 1).join(', ')}, and ${what.length - shown.length - 1} more`;
+    expect(wider.length).toBeGreaterThan(MAX_TASK_NOTE_LENGTH);
+  });
+
+  test('a single item longer than the whole note is counted, never written: the note still fits', () => {
+    const next = stored(failWrite(task({ deadline: NOW }), LATER, { what: ['x'.repeat(5000), 'y'], asOf: NOW }));
+    expect((next.history.at(-1) as { text: string }).text).toBe(
+      `failed: deadline passed (it was due ${NOW}); as of ${NOW} it was waiting on 2 things`,
+    );
+  });
+
   test('a task with no triage record is refused', () => {
-    expect(failWrite(workTask({ stage: 'work' }) as WorkTask, LATER)).toMatchObject({ kind: 'refused' });
+    expect(failWrite(workTask({ stage: 'work', deadline: NOW }) as WorkTask, LATER)).toMatchObject({ kind: 'refused' });
   });
 });
 

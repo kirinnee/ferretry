@@ -18,6 +18,7 @@
 import { InstantSchema } from '@ferretry/std';
 import {
   CardPhaseSchema,
+  MAX_TASK_NOTE_LENGTH,
   type CardStage,
   type Task,
   type TaskActor,
@@ -26,7 +27,7 @@ import {
   phaseContextOf,
 } from '../../../contract/index.ts';
 import { withEvent } from '../board/task-actions.ts';
-import { isPastDeadline } from './scheduler.ts';
+import { deadlineLapsed } from './deadline.ts';
 import type { WorkTask } from './to-scheduler.ts';
 
 /** What a stage write stores and why it says so. `null`: the task already stands there. */
@@ -83,29 +84,41 @@ export interface WaitedOn {
   readonly asOf: string;
 }
 
-/** Whether a deadline is judged on this task's own row: it is not dropped and stands at `work`, or `stalled` on its way back to it. */
-const judged = (task: WorkTask): boolean =>
-  task.dropped === null &&
-  (task.work.stage === 'work' || (task.work.stage === 'stalled' && task.work.resumeTo === 'work'));
+/** The most a fail's note may hold: the contract's one note limit. The note is words, so it can never veto the write. */
+const NOTE_LIMIT = MAX_TASK_NOTE_LENGTH;
+
+/**
+ * The fail's note, bounded to {@link NOTE_LIMIT}: the deadline first, then (when it was waiting) the "as of" snapshot, then as many
+ * wait items as fit, then "and N more". Whatever the lists hold, the note fits, so what a task waited on never stops it failing.
+ */
+const failNote = (due: string, waited: WaitedOn | undefined): string => {
+  const head = `failed: deadline passed (it was due ${due})`;
+  const items = waited?.what ?? [];
+  if (waited === undefined || items.length === 0) return head;
+  const lead = `${head}; as of ${waited.asOf} it was waiting on `;
+  for (let shown = items.length; shown > 0; shown -= 1) {
+    const more = items.length - shown;
+    const text = `${lead}${items.slice(0, shown).join(', ')}${more === 0 ? '' : `, and ${more} more`}`;
+    if (text.length <= NOTE_LIMIT) return text;
+  }
+  // not even one item fits beside the lead (an item longer than the note itself): the count says how much was left out
+  return `${lead}${items.length} things`;
+};
 
 /**
  * The deadline passed: stage `failed`, with the reason and the deadline in the note. Decided on the row as it is NOW and on
- * nothing else: a task whose deadline is absent or still ahead of `now`, or one that is not at `work` (finished, built, dropped,
- * another phase's), is never failed. A deadline overrides every wait, so what the task waited on only colours the note.
+ * nothing else ({@link deadlineLapsed}): a task whose deadline is absent or still ahead of `now`, or one that is finished or not
+ * at a stage a deadline is judged at, is never failed. A deadline overrides every wait, so what the task waited on only colours
+ * the note.
  */
 export const failWrite = (task: WorkTask, now: string, waited?: WaitedOn): PlanWrite => {
   const work = task.work;
-  if (work.stage === 'failed' || !judged(task)) return { kind: 'same' };
+  if (work.stage === 'failed' || !deadlineLapsed(task, InstantSchema.parse(now))) return { kind: 'same' };
   const move = moved(work, 'failed');
   if (!move.ok) return { kind: 'refused', why: move.why };
-  const due = work.deadline === undefined ? null : InstantSchema.parse(work.deadline);
-  if (!isPastDeadline(due, InstantSchema.parse(now))) return { kind: 'same' };
-  const deadline = work.deadline === undefined ? '' : ` (it was due ${work.deadline})`;
-  const wait =
-    waited === undefined || waited.what.length === 0
-      ? ''
-      : `; it was waiting on ${waited.what.join(', ')} (as of ${waited.asOf})`;
-  return written(task, { ...without(work), stage: 'failed' }, `failed: deadline passed${deadline}${wait}`, now);
+  // `deadlineLapsed` held, so the deadline is an instant
+  const due = InstantSchema.parse(work.deadline);
+  return written(task, { ...without(work), stage: 'failed' }, failNote(due, waited), now);
 };
 
 /** A stalled task that now fits, or no longer waits for a slot, goes back to the stage it left. */

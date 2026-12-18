@@ -17,6 +17,9 @@ import {
 } from '../../../contract/index.ts';
 import { type BoardFile, BoardFiles, LaneSetFiles } from '../../../daemon/adapters/lanes/index.ts';
 import manifest from '../../../manifest.ts';
+import { SqliteTaskStore } from '../../../daemon/adapters/store/sqlite-task-store.ts';
+import { storedCategory } from '../../../daemon/lib/board/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
 import { workHeldSql } from '../../../daemon/adapters/store/work-held.ts';
 import { workPlanner, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
 import { lanes, MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
@@ -498,7 +501,7 @@ describe('a deadline overrides every wait, on the real store', () => {
     should((await planner.tick()).failed).deepEqual(['F2']);
     const note = (await rig.store.get('F2' as TaskId))?.history.at(-1) as { text: string };
     should(note.text).equal(
-      `failed: deadline passed (it was due ${NOW}); it was waiting on done-after F1 (as of ${LATER})`,
+      `failed: deadline passed (it was due ${NOW}); as of ${LATER} it was waiting on done-after F1`,
     );
   });
 
@@ -993,5 +996,221 @@ describe('a roster of more than one batch is one snapshot', () => {
     should((refused as { detail?: string }).detail).equal('the roster kept changing while it was read');
     rig.hooks.afterRead = undefined;
     should((await rig.store.workHeldBy(ferrets)).map(task => task.id)).deepEqual(['F1']);
+  });
+});
+
+describe('a deadline fail on the ASSEMBLED store and the real files (GPT r9 #1-#4)', () => {
+  const FILE = manifest.data.state.find(file => file.name === 'boards') as StateFileDef<string, BoardFile>;
+  const down = (what: string) => async (): Promise<never> => {
+    throw new Error(`${what} down`);
+  };
+
+  /**
+   * The store as the daemon assembles it: the SAME category function the wiring installs (`storedCategory`), reading the project's
+   * lane set from real lane-set files that a test can damage, over the rig's real sqlite file.
+   */
+  const assembled = async (
+    tasks: readonly Task[],
+    config: unknown,
+    live: Set<string>,
+    over: Partial<WorkPlannerNeeds> = {},
+  ) => {
+    const folder = new MemoryStateFolder();
+    const laneFiles = new LaneSetFiles(new BoardFiles(folder.port([FILE]), FILE));
+    for (const project of [PROJECT, OTHER_PROJECT])
+      await laneFiles.transact(project as BoardProjectId, () => ({
+        next: lanes(project as BoardProjectId),
+        result: null,
+      }));
+    const base = await world(tasks, config, live);
+    const store = new SqliteTaskStore({
+      db: base.rig.db,
+      serial: new KeyedSerial(),
+      diagnostics: { warn: () => undefined },
+      machineId: () => MACHINE,
+      now: () => LATER,
+      categoryOf: async task => await storedCategory(task, async project => await laneFiles.read(project)),
+    });
+    const laneSetsFor = async (projects: readonly string[]) =>
+      new Map(
+        (
+          await Promise.all(
+            projects.map(async project => [project, await laneFiles.read(project as BoardProjectId)] as const),
+          )
+        ).filter(([, set]) => set !== null) as never,
+      );
+    const needs: WorkPlannerNeeds = { ...base.needs, store, service: { laneSetsFor } as never, ...over };
+    const damage = (project: string) => folder.plant(FILE, '{ not json', project);
+    return { ...base, store, needs, damage, planner: workPlanner(needs) };
+  };
+  const stageIn = async (store: SqliteTaskStore, id: string) => (await store.get(id as TaskId))?.work?.stage;
+
+  it('should fail an overdue F1 whose OWN project lane file was already damaged', async () => {
+    const { planner, store, damage } = await assembled([named('F1', { deadline: NOW })], {}, new Set());
+    damage(PROJECT);
+
+    const report = await planner.tick();
+
+    should(report.failed).deepEqual(['F1']);
+    should(report.refused).deepEqual([]);
+    should(await stageIn(store, 'F1')).equal('failed');
+  });
+
+  it('should fail an overdue F1 whose own lane file is damaged BETWEEN the plan and the commit', async () => {
+    const { needs, store, damage } = await assembled([named('F1', { deadline: NOW })], {}, new Set());
+    const racingStore = racing(store as never, async () => damage(PROJECT));
+
+    const report = await workPlanner({ ...needs, store: racingStore as never }).tick();
+
+    should(report.failed).deepEqual(['F1']);
+    should(report.refused).deepEqual([]);
+    should(await stageIn(store, 'F1')).equal('failed');
+  });
+
+  it('should still read a lane set for a task with no work block: a damaged file refuses ITS write', async () => {
+    const { store, damage } = await assembled([], {}, new Set());
+    damage(PROJECT);
+    const legacy = { ...named('F5'), work: undefined } as Task;
+
+    const refused = await store
+      .write('F5' as TaskId, async () => ({ task: legacy, result: null }))
+      .catch((e: unknown) => e);
+
+    should(refused).be.an.Error();
+  });
+
+  it('should fail F1 when ONLY the roster read (ferrets.list) throws', async () => {
+    const { planner, store } = await assembled([named('F1', { deadline: NOW }), named('F2')], caps(1), new Set(['a']), {
+      ferrets: { list: down('ferrets') } as never,
+    });
+
+    const report = await planner.tick();
+
+    should(report.plan).equal(null);
+    should(report.failed).deepEqual(['F1']);
+    should(await stageIn(store, 'F1')).equal('failed');
+    should(await stageIn(store, 'F2')).equal('work');
+  });
+
+  it('should fail F1 when ONLY the asks read throws', async () => {
+    const { planner, store } = await assembled([named('F1', { deadline: NOW })], {}, new Set(), {
+      obligations: { openAll: down('asks') },
+    });
+
+    const report = await planner.tick();
+
+    should(report.plan).equal(null);
+    should(report.failed).deepEqual(['F1']);
+    should(await stageIn(store, 'F1')).equal('failed');
+  });
+
+  it('should fail F1 when the holding scan (workHeldBy) fails', async () => {
+    const { needs, store } = await assembled(
+      [named('F1', { deadline: NOW }), named('F2', {}, { assignee: 'a' })],
+      {},
+      new Set(['a']),
+    );
+    const scanless = Object.create(store, { workHeldBy: { value: down('holding scan') } }) as typeof store;
+
+    const report = await workPlanner({ ...needs, store: scanless }).tick();
+
+    should(report.plan).equal(null);
+    should(report.problem).containEql('roster unknown');
+    should(report.failed).deepEqual(['F1']);
+    should(await stageIn(store, 'F1')).equal('failed');
+  });
+
+  it('should fail a stalled F1 past its deadline whatever it returns to, and leave the resume of a stall within its deadline alone', async () => {
+    const { planner, store } = await assembled(
+      [
+        named('F1', { stage: 'stalled', resumeTo: 'spec', deadline: NOW }),
+        named('F2', { stage: 'stalled', resumeTo: 'plans', deadline: NOW }),
+        named('F3', { stage: 'stalled', resumeTo: 'work', deadline: NOW }),
+        named('F4', { stage: 'stalled', resumeTo: 'spec' }),
+      ],
+      {},
+      new Set(),
+    );
+
+    const report = await planner.tick();
+
+    should(report.failed).deepEqual(['F1', 'F2', 'F3']);
+    should(await stageIn(store, 'F4')).equal('stalled');
+    should(report.resumed).deepEqual([]);
+    should(((await store.get('F1' as TaskId)) as Task).work?.resumeTo).equal(undefined);
+  });
+
+  it('should fail F1 with 64 open world blocks of 48 characters: the bounded note is stored', async () => {
+    const worldBlocks = Array.from({ length: 64 }, (_, i) => ({
+      kind: `${'a'.repeat(46)}${String(i + 10)}`,
+      on: null,
+      freedBy: 'by-hand',
+      since: NOW,
+      note: 'x',
+    }));
+    const { planner, store } = await assembled(
+      [named('F1', { deadline: NOW }, { worldBlocks } as unknown as Partial<Task>)],
+      {},
+      new Set(),
+    );
+
+    const report = await planner.tick();
+
+    should(report.failed).deepEqual(['F1']);
+    should(report.refused).deepEqual([]);
+    const note = ((await store.get('F1' as TaskId)) as Task).history.at(-1) as { text: string };
+    should(note.text.length).be.belowOrEqual(2048);
+    should(note.text).match(/, and \d+ more$/);
+  });
+});
+
+describe('a closed project holds its slots and lends none (GPT r9 #5, on the real store and files)', () => {
+  const FILE = manifest.data.state.find(file => file.name === 'boards') as StateFileDef<string, BoardFile>;
+  const inQ = (task: Task): Task => ({ ...task, projectId: OTHER_PROJECT as never });
+  const lanesFor = async (damagedQ: boolean) => {
+    const folder = new MemoryStateFolder();
+    const store = new LaneSetFiles(new BoardFiles(folder.port([FILE]), FILE));
+    for (const project of [PROJECT, OTHER_PROJECT])
+      await store.transact(project as BoardProjectId, () => ({ next: lanes(project as BoardProjectId), result: null }));
+    if (damagedQ) folder.plant(FILE, '{ not json', OTHER_PROJECT);
+    return {
+      service: {
+        laneSetsFor: async (projects: readonly string[]) =>
+          new Map(
+            (
+              await Promise.all(
+                projects.map(async project => [project, await store.read(project as BoardProjectId)] as const),
+              )
+            ).filter(([, set]) => set !== null) as never,
+          ),
+      } as never,
+    };
+  };
+  // Q's live lead a holds parent F9; P's F1 is an emergency child of F9 that already waits (stalled, back to work); the machine holds ONE
+  const cross = () => [
+    named('F1', { emergency: true, stage: 'stalled', resumeTo: 'work' }, { parent: { id: 'F9' } as never }),
+    inQ(named('F9', {}, { assignee: 'a' })),
+  ];
+  const capOne = { capacity: { machine: { maxRunning: 1 } } };
+
+  it('should keep the emergency child of a CLOSED project lead stalled under cap 1: no assign, no resume, no pause', async () => {
+    const { planner, rig } = await world(cross(), capOne, new Set(['a']), await lanesFor(true));
+
+    const report = await planner.tick();
+
+    should(report.plan?.assign).deepEqual([]);
+    should(report.plan?.preempt).deepEqual([]);
+    should(report.resumed).deepEqual([]);
+    should((await rig.store.get('F1' as TaskId))?.work?.stage).equal('stalled');
+  });
+
+  it('should still lend the lead slot when Q is open: the emergency child starts and is resumed', async () => {
+    const { planner, rig } = await world(cross(), capOne, new Set(['a']), await lanesFor(false));
+
+    const report = await planner.tick();
+
+    should(report.plan?.assign).deepEqual([{ card: 'F1', to: 'helper' }]);
+    should(report.resumed).deepEqual(['F1']);
+    should((await rig.store.get('F1' as TaskId))?.work?.stage).equal('work');
   });
 });

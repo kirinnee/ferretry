@@ -354,6 +354,49 @@ describe('plan: emergencies', () => {
     should(assigned(p)).eql(['fire']);
   });
 
+  describe('a lead of a project left alone holds its slot and lends none of it (GPT r9 #5)', () => {
+    // F9 is a live lead in q with its helper child F1 in p (a parent reparented across projects); the machine cap is 1
+    const tree = (): SchedulerCard[] => [
+      card('F9', { leaf: false, state: 'running', project: 'q' }),
+      card('F1', { parent: 'F9', project: 'p', emergency: true, state: 'stalled' }),
+    ];
+    const base = {
+      projects: { p: cap(3), q: cap(3) },
+      machine: cap(1),
+      running: [{ card: 'F9', as: 'lead' as const }],
+    };
+
+    it('keeps the emergency child waiting under cap 1 when the lead is not preemptible (Q closed)', () => {
+      const closed = plan(input(tree(), { ...base, notPreemptible: ['F9'] }), NOW);
+      should(closed.assign).eql([]);
+      should(closed.preempt).eql([]);
+      should(closed.stalled).eql([{ card: 'F1', code: 'capacity', why: 'machine is at capacity (1 of 1 running)' }]);
+    });
+
+    it('still lends the slot when the lead is in an open project (Q open): the child starts', () => {
+      const open = plan(input(tree(), base), NOW);
+      should(open.assign).eql([{ card: 'F1', to: 'helper' }]);
+      should(open.stalled).eql([]);
+    });
+
+    it('counts the closed lead as working when one ferret holds a waiting and a working parent', () => {
+      const cards = [
+        card('F9', { leaf: false, state: 'running', project: 'q' }),
+        card('F8', { leaf: false, state: 'running', project: 'q' }),
+        card('F1', { parent: 'F9', project: 'q', state: 'ready' }),
+      ];
+      const running: ScheduleInput['running'] = [
+        { card: 'F9', as: 'lead', ferret: 'a' },
+        { card: 'F8', as: 'lead', ferret: 'a' },
+      ];
+      const p = plan(
+        input(cards, { projects: { q: cap(3) }, machine: cap(1), running, notPreemptible: ['F9', 'F8'] }),
+        NOW,
+      );
+      should(p.assign).eql([]);
+    });
+  });
+
   it('does not preempt for a blocked emergency', () => {
     const cards = [card('lo', { state: 'running' }), card('fire', { emergency: true, blocks: [decision()] })];
     const p = plan(input(cards, { projects: { p: cap(1) }, running: running('lo') }), NOW);

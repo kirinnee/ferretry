@@ -34,6 +34,8 @@ export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanner => {
   const { kernel } = needs;
   const diagnostics = { warn: (message: string): void => kernel.log.warn(message) };
   return new WorkPlanner({
+    // A deadline fail's rows: the open board's cards and nothing else, so no roster, lane file or holding scan can stop one.
+    candidates: async () => (await needs.store.read('open')).cards,
     board: async live =>
       // The open board and the roster's holdings are ONE snapshot: no card was written while they were read (a board that keeps
       // changing is refused, and the planner then plans nothing). The snapshot is named by the board's change counter, which a

@@ -51,6 +51,8 @@ const rig = (tasks: readonly Task[], work: unknown = {}, over: Partial<PlannerPo
     beforeWrite: undefined as (() => void) | undefined,
   };
   const ports: PlannerPorts = {
+    // the open rows and nothing else: what a deadline fail is decided from
+    candidates: async () => [...map.values()],
     board: async () => ({
       tasks: [...map.values()],
       index: new BoardIndex([...map.values()], MACHINE),
@@ -790,7 +792,7 @@ describe('capacity is the live roster: a ferret holds ONE slot however many task
     expect(report.stalled).toEqual(['F5']);
   });
 
-  test('a board whose roster cannot be read plans nothing, writes nothing and says why', async () => {
+  test('a board whose roster cannot be read plans and writes nothing but a deadline fail, and says why', async () => {
     const r = rig([named('F1', { deadline: NOW }), named('F2')], caps(1), {
       board: async () => {
         throw new Error('the board is unavailable');
@@ -800,7 +802,11 @@ describe('capacity is the live roster: a ferret holds ONE slot however many task
     expect(report.plan).toBeNull();
     expect(report.problem).toContain('roster unknown');
     expect(report.problem).toContain('unavailable');
-    expect(r.writes).toEqual([]);
+    // F1's own row says its deadline passed: it fails whatever else cannot be read; F2 (nothing wrong with it) is left alone
+    expect(r.writes).toEqual(['F1']);
+    expect(report.failed).toEqual(['F1']);
+    expect(report.stalled).toEqual([]);
+    expect(report.resumed).toEqual([]);
     expect(r.warnings.join(' ')).toContain('could not read the roster');
     expect((await r.planner.preview()).plan).toBeNull();
   });
@@ -909,7 +915,7 @@ describe("a fail reads only the task's own row: a deadline overrides every wait"
     expect(report.failed).toEqual(['F2']);
     expect(stageOf(r, 'F2')).toBe('failed');
     expect(noteOf(r, 'F2')).toBe(
-      `failed: deadline passed (it was due ${NOW}); it was waiting on done-after F1 (as of ${LATER})`,
+      `failed: deadline passed (it was due ${NOW}); as of ${LATER} it was waiting on done-after F1`,
     );
   });
 
@@ -917,7 +923,7 @@ describe("a fail reads only the task's own row: a deadline overrides every wait"
     const r = rig([overdue({ dependsOn: [], worldBlocks: [block] }, { stage: 'stalled', resumeTo: 'work' })]);
     expect((await r.planner.tick()).failed).toEqual(['F2']);
     expect(noteOf(r, 'F2')).toBe(
-      `failed: deadline passed (it was due ${NOW}); it was waiting on a slot, someone-else (as of ${LATER})`,
+      `failed: deadline passed (it was due ${NOW}); as of ${LATER} it was waiting on a slot, someone-else`,
     );
   });
 
@@ -1017,10 +1023,11 @@ describe('a stall or a resume commits only while the board is at the counter its
     const report = await r.planner.tick();
     expect(report.stalled).toEqual(['F2', 'F3']);
     expect(report.failed).toEqual(['F4']);
+    // the fail goes first and moves the counter: the board is read again before the stalls, which stand on that counter
     expect(r.guards).toEqual([
-      { revision: 1, committed: expect.any(Function) },
-      { revision: 2, committed: expect.any(Function) },
       {},
+      { revision: 2, committed: expect.any(Function) },
+      { revision: 3, committed: expect.any(Function) },
     ]);
     expect(r.set.revision).toBe(4);
   });
@@ -1237,5 +1244,211 @@ describe('one project the planner cannot trust never stops the others', () => {
       expect(report.plan?.preempt).toEqual([{ pause: 'F2', for: 'F1' }]);
       expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
     });
+  });
+});
+
+describe('a deadline fail stands on its own row only: nothing else unreadable stops one (r9 A)', () => {
+  const capOne = { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } };
+  const down = (what: string) => async (): Promise<never> => {
+    throw new Error(`${what} down`);
+  };
+
+  test('P1: only asks() throws: the tick does not reject, F1 fails, and nothing else is planned', async () => {
+    const r = rig([named('F1', { deadline: NOW }), named('F2')], {}, { asks: down('asks') });
+    const report = await r.planner.tick();
+    expect(stageOf(r, 'F1')).toBe('failed');
+    expect(report.failed).toEqual(['F1']);
+    expect(report.plan).toBeNull();
+    expect(report.problem).toContain('asks down');
+    expect(r.writes).toEqual(['F1']);
+    expect(r.warnings.join(' ')).toContain('asks down');
+  });
+
+  test('P2: only ferrets.list (the roster) throws: F1 fails, the plan says the roster is unknown', async () => {
+    const r = rig([named('F1', { deadline: NOW })], {}, { live: down('ferrets') });
+    const report = await r.planner.tick();
+    expect(stageOf(r, 'F1')).toBe('failed');
+    expect(report).toMatchObject({ plan: null, failed: ['F1'], stalled: [], resumed: [] });
+    expect(report.problem).toContain('roster unknown');
+  });
+
+  test('only the round-roles read throws: F1 fails, no stall or resume is written', async () => {
+    const r = rig([named('F1', { deadline: NOW }), named('F2'), named('F3')], capOne, { roles: down('roles') });
+    const report = await r.planner.tick();
+    expect(report).toMatchObject({ plan: null, failed: ['F1'], stalled: [] });
+    expect(stageOf(r, 'F2')).toBe('work');
+  });
+
+  test('the holding scan fails (the combined board read throws): the overdue F1 and the stalled-over-deadline F3 still fail', async () => {
+    const r = rig(
+      [named('F1', { deadline: NOW }), named('F2'), named('F3', { deadline: NOW, stage: 'stalled', resumeTo: 'work' })],
+      {},
+      { board: down('holdings') },
+    );
+    const report = await r.planner.tick();
+    expect(report.failed).toEqual(['F1', 'F3']);
+    expect(stageOf(r, 'F2')).toBe('work');
+    expect(report.plan).toBeNull();
+    // the picture could not be read, so the reason is read from the task's own row: a stall says it waited for a slot
+    expect(((r.tasks.get('F3') as Task).history.at(-1) as { text: string }).text).toBe(
+      `failed: deadline passed (it was due ${NOW}); as of ${LATER} it was waiting on a slot`,
+    );
+  });
+
+  test('P4: a schedule refusal anywhere on the board (a duplicate id on an unrelated card) stops no fail', async () => {
+    const f1 = named('F1', { deadline: NOW });
+    const dup = named('F2');
+    const r = rig(
+      [f1, dup],
+      {},
+      {
+        board: async () => ({ tasks: [f1, dup, dup], index: new BoardIndex([f1, dup], MACHINE), revision: 1 }),
+      },
+    );
+    const preview = await r.planner.preview();
+    const report = await r.planner.tick();
+    expect(preview.plan).toBeNull();
+    expect(report).toMatchObject({ plan: null, failed: ['F1'], problem: 'duplicate task id F2' });
+    expect(stageOf(r, 'F1')).toBe('failed');
+    expect(stageOf(r, 'F2')).toBe('work');
+  });
+
+  test('a read of the compute that THROWS (not a refusal) is a problem, never a rejected tick, and the fail stands', async () => {
+    const r = rig(
+      [named('F1', { deadline: NOW })],
+      {},
+      {
+        work: () => {
+          throw new Error('config unreadable');
+        },
+      },
+    );
+    const report = await r.planner.tick();
+    expect(report.failed).toEqual(['F1']);
+    expect(report.problem).toContain('config unreadable');
+    expect((await r.planner.preview()).problem).toContain('config unreadable');
+  });
+
+  test('the deadline rows cannot be read: it is said, nothing fails, and the rest of the plan still goes on', async () => {
+    const r = rig([named('F1'), named('F2'), named('F3')], capOne, { candidates: down('rows') });
+    const report = await r.planner.tick();
+    expect(report.failed).toEqual([]);
+    expect(report.stalled).toEqual(['F2', 'F3']);
+    expect(report.problem).toBe('the deadlines could not be read: rows down');
+    expect(r.warnings.join(' ')).toContain('could not read the deadlines: rows down');
+  });
+
+  test('the deadline rows AND the roster cannot be read: both are said', async () => {
+    const r = rig([named('F1', { deadline: NOW })], {}, { candidates: down('rows'), live: down('ferrets') });
+    const report = await r.planner.tick();
+    expect(report.plan).toBeNull();
+    expect(report.problem).toContain('the deadlines could not be read: rows down; roster unknown');
+    expect(stageOf(r, 'F1')).toBe('work');
+  });
+
+  test('a replan whose compute throws after a fail and a refused stall keeps the report of what was written', async () => {
+    let reads = 0;
+    const r = rig([named('F1'), named('F2'), named('F3', { deadline: NOW })], capOne, {
+      board: async () => {
+        reads += 1;
+        if (reads >= 3) throw new Error('the board is unavailable');
+        const tasks = [...r.tasks.values()];
+        return { tasks, index: new BoardIndex(tasks, MACHINE), revision: r.set.revision };
+      },
+      // the fail is written first; the next write (the stall) finds the board moved
+      changed: () => {
+        r.set.beforeWrite = () => r.commit(() => undefined);
+      },
+    });
+    const report = await r.planner.tick();
+    expect(report.failed).toEqual(['F3']);
+    expect(report.refused).toEqual([{ task: 'F2', ...MOVED }]);
+    expect(report.problem).toContain('the board is unavailable');
+    expect(stageOf(r, 'F3')).toBe('failed');
+  });
+
+  test('a fail that moved the board is followed by ONE quiet second look: the stalls stand on the counter it left', async () => {
+    const r = rig([named('F1'), named('F2'), named('F3', { deadline: NOW })], capOne);
+    const report = await r.planner.tick();
+    expect(report).toMatchObject({ failed: ['F3'], stalled: ['F2'], refused: [] });
+    expect(r.guards[1]).toMatchObject({ revision: 2 });
+  });
+});
+
+describe('a stalled task fails past its deadline, whatever it returns to (r9 A, GPT #4)', () => {
+  test.each(['spec', 'plans', 'work'] as const)(
+    'stalled on its way back to %s fails, and its resumeTo goes',
+    async resumeTo => {
+      const r = rig([named('F1', { stage: 'stalled', resumeTo, deadline: NOW })]);
+      const report = await r.planner.tick();
+      expect(report.failed).toEqual(['F1']);
+      expect(report.plan?.failed).toEqual([]);
+      const task = r.tasks.get('F1') as Task;
+      expect(task.work?.stage).toBe('failed');
+      expect(task.work?.resumeTo).toBeUndefined();
+      expect((task.history.at(-1) as { text: string }).text).toContain('a slot');
+    },
+  );
+
+  test('a stalled task of another phase within its deadline is untouched: its resume belongs to the workflow that recorded it', async () => {
+    const r = rig([
+      named('F1', { stage: 'stalled', resumeTo: 'spec' }),
+      named('F2', { stage: 'stalled', resumeTo: 'plans', deadline: '2026-12-01T00:00:00.000Z' }),
+    ]);
+    const report = await r.planner.tick();
+    expect(r.writes).toEqual([]);
+    expect(report).toMatchObject({ failed: [], resumed: [], stalled: [] });
+  });
+
+  test('P3: the preview shows the stalled-to-spec fail the tick will write', async () => {
+    const r = rig([named('F1', { stage: 'stalled', resumeTo: 'spec', deadline: NOW })]);
+    expect((await r.planner.preview()).plan?.failed).toEqual([{ card: 'F1', why: 'deadline passed' }]);
+  });
+});
+
+describe('the fail note is bounded to the contract note limit and can never veto the write (r9 A, GPT #2)', () => {
+  const MAX = 2048;
+  const noteOfF1 = (r: Rig) => ((r.tasks.get('F1') as Task).history.at(-1) as { text: string }).text;
+  const kinds = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      kind: `${'a'.repeat(46)}${String(i + 10)}`,
+      on: null,
+      freedBy: 'by-hand',
+      since: NOW,
+      note: 'x',
+    }));
+
+  test.each([43, 64])('P5: %d open world blocks of 48 characters: F1 fails with a note that fits', async count => {
+    const r = rig([named('F1', { deadline: NOW }, { worldBlocks: kinds(count) } as unknown as Partial<Task>)]);
+    const report = await r.planner.tick();
+    expect(report.failed).toEqual(['F1']);
+    expect(report.refused).toEqual([]);
+    expect(stageOf(r, 'F1')).toBe('failed');
+    const text = noteOfF1(r);
+    expect(text.length).toBeLessThanOrEqual(MAX);
+    expect(text.startsWith(`failed: deadline passed (it was due ${NOW}); as of ${LATER} it was waiting on `)).toBe(
+      true,
+    );
+    expect(text).toMatch(/, and \d+ more$/);
+  });
+
+  test('the largest dependency list (128 open dependencies) fails with a note that fits, and says how many more', async () => {
+    const targets = Array.from({ length: 128 }, (_, i) => `F${i + 2}`);
+    const dependsOn = targets.map(id => ({ task: { id }, until: 'done-after' })) as never;
+    const r = rig([...targets.map(id => named(id)), named('F1', { deadline: NOW }, { dependsOn })]);
+    const report = await r.planner.tick();
+    expect(report.failed).toEqual(['F1']);
+    expect(report.refused).toEqual([]);
+    const text = noteOfF1(r);
+    expect(text.length).toBeLessThanOrEqual(MAX);
+    expect(text).toContain('done-after F2, done-after F3,');
+    expect(text).toMatch(/, and \d+ more$/);
+  });
+
+  test('a short wait list is named whole, with no "more"', async () => {
+    const r = rig([named('F1', { deadline: NOW }, { worldBlocks: kinds(3) } as unknown as Partial<Task>)]);
+    await r.planner.tick();
+    expect(noteOfF1(r)).not.toContain(' more');
+    expect(noteOfF1(r)).toContain(`${'a'.repeat(46)}12`);
   });
 });
