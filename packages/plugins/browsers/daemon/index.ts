@@ -487,6 +487,7 @@ export function buildBrowsers(
           ...(needer.id === 'accounts'
             ? {
                 copy: secureCopy,
+                profiles: { profileOf: (ferret: FerretId, key: string) => pages.profileOf(ferret, key) },
                 pageAddressOf: async (ferret: FerretId, name: string) => await tools.pageAddressOf(ferret, name),
                 identities: {
                   guide: (guide: BrowserIdentityGuide) => {

@@ -1,6 +1,7 @@
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
 import { InputTargetFactsSchema } from '@ferretry/core-vault/contract';
 import type { BrowserElementTarget } from '../../../contract/wire/target.ts';
+import type { BrowserPageSummary } from '../../../contract/wire/browser.ts';
 import { browserElementOf, type BrowserScreenshotOptions } from '../../pages/page-acts.ts';
 import type { BrowserInputFacts } from '../../target/lib/contracts.ts';
 import { CaptureFields, type CaptureRect, type CaptureScan } from './fields.ts';
@@ -15,13 +16,16 @@ export interface CaptureFrameEvent {
 }
 
 /** Keep action controls available when observations from a changing context must be withheld. */
-export function withheldPageStatus(id: string, pages: readonly string[]): Record<string, unknown> {
+export function withheldPageStatus(
+  id: string,
+  pages: readonly Pick<BrowserPageSummary, 'id' | 'incognito' | 'openerId'>[],
+): Record<string, unknown> {
   return {
     url: 'about:blank',
     title: '[capture withheld]',
     activePageId: id,
     actedPageId: id,
-    pages: pages.map(id => ({ id, url: 'about:blank', title: '[capture withheld]' })),
+    pages: pages.map(page => ({ ...page, url: 'about:blank', title: '[capture withheld]' })),
     pageState: 'ready',
     canGoBack: false,
     canGoForward: false,

@@ -257,7 +257,7 @@ export class Tabs {
         id,
         url: options.url ?? 'about:blank',
         title: '',
-        ...(options.incognito === true ? { incognito: true } : {}),
+        incognito: options.incognito === true,
       });
       return this.acted(`new${options.incognito === true ? '-incognito' : ''}`, id);
     },
