@@ -10,7 +10,7 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 
 const Scene = () => {
   const [open, setOpen] = useState(params.has('initial'));
-  const [nested, setNested] = useState(false);
+  const [nested, setNested] = useState(params.has('nested'));
   const [backgroundClicks, setBackgroundClicks] = useState(0);
   const [dismissible, setDismissible] = useState(params.has('dismissible'));
   return (

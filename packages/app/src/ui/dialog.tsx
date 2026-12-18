@@ -26,7 +26,7 @@ interface DialogBase {
   readonly closeLabel?: string;
   /** Full-screen follows the visible viewport, including the on-screen keyboard. */
   readonly variant?: 'centred' | 'fullscreen';
-  /** False blocks Escape, the scrim/header close, and full-screen Back. Caller-owned answer/dismiss buttons still work. */
+  /** False blocks incidental dismissal, including in-app Back. Real browser departures remain possible (see theme standard). */
   readonly dismissible?: boolean;
   /** `body` (default): the body scrolls. `content`: the body clips and a child owns the one scroller (a search box above a list). */
   readonly scroller?: 'body' | 'content';

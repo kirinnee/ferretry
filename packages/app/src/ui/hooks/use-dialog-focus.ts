@@ -135,6 +135,9 @@ export function useDialogFocus(
       // completely alone — not even `stopPropagation`, or the top layer's own
       // handler could be starved depending on who registered first.
       if (!isTopEscapeLayer(token)) return;
+      // The dialog already handled Escape. Do not also deliver a platform close request to a
+      // full-screen dialog underneath (or close two layers from this one keystroke).
+      event.preventDefault();
       event.stopPropagation();
       onCloseRef.current();
     };
@@ -149,8 +152,10 @@ export function useDialogFocus(
   // deliberately focuses its search input in a child useEffect would otherwise
   // race ahead of a parent passive effect, and the restore would land on the
   // drawer's soon-to-be-removed input instead of on the trigger.
+  const focusGeneration = useRef(0);
   useLayoutEffect(() => {
     if (!open) return;
+    const generation = ++focusGeneration.current;
     const previous = document.activeElement as HTMLElement | null;
     const panel = ref.current;
     if (autoFocus) {
@@ -163,9 +168,15 @@ export function useDialogFocus(
       // Cleanup covers both a closing prop and unmount. Return focus only if it is still ours;
       // another surface that took focus must keep it. Retain the panel itself because React may
       // have cleared its ref already when unmounting.
-      const active = document.activeElement;
-      const ours = active === null || active === document.body || panel?.contains(active) === true;
-      if (ours && previous && typeof previous.focus === 'function' && document.contains(previous)) previous.focus();
+      // Layout cleanup runs during React's mutation phase. React can then restore its selection
+      // to a still-mounted hidden menu, undoing a synchronous focus return. Wait until the
+      // commit finishes, and let a StrictMode replay or a reopened dialog cancel that return.
+      queueMicrotask(() => {
+        if (focusGeneration.current !== generation) return;
+        const active = document.activeElement;
+        const ours = active === null || active === document.body || panel?.contains(active) === true;
+        if (ours && previous && typeof previous.focus === 'function' && document.contains(previous)) previous.focus();
+      });
     };
   }, [open, autoFocus, ref]);
 

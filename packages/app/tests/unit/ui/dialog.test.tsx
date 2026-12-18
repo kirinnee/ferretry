@@ -118,13 +118,13 @@ describe('Dialog', () => {
     expect(document.querySelector('[aria-label="Close"]')).toBeNull();
     await interact(() => pressKey(document, 'Escape'));
     await interact(() => scrim().click());
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await interact(() => {
-        window.history.replaceState({}, '');
-        window.dispatchEvent(new PopStateEvent('popstate'));
-      });
-      expect(window.history.state.fyBackDismiss).toBeString();
-    }
+    const push = spyOn(window.history, 'pushState');
+    await interact(() => {
+      window.history.replaceState({}, '');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(push).not.toHaveBeenCalled();
+    push.mockRestore();
     expect(closes).toBe(0);
     const lengthBeforeRuleChange = window.history.length;
     await mounted.render(dialog({ ...props, dismissible: true }));
@@ -136,8 +136,76 @@ describe('Dialog', () => {
       window.history.replaceState({}, '');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    expect(closes).toBe(4);
+    // The fallback entry was consumed above; it is never re-armed after a required answer.
+    expect(closes).toBe(3);
     await mounted.unmount();
+  });
+
+  it('keeps only the top of simultaneously mounted dialogs interactive and restores them in order', async () => {
+    const scene = (topOpen: boolean) => (
+      <>
+        {dialog({ title: 'Lower' })}
+        {dialog({ title: 'Top', open: topOpen })}
+      </>
+    );
+    const mounted = await mount(<StrictMode>{scene(true)}</StrictMode>);
+    const panels = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')];
+    const lower = must(panels[0], 'lower dialog');
+    const top = must(panels[1], 'top dialog');
+    expect(lower?.closest('.fy-dialog')?.hasAttribute('inert')).toBe(true);
+    expect(top?.closest('.fy-dialog')?.hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(top);
+    await mounted.render(<StrictMode>{scene(false)}</StrictMode>);
+    expect(lower?.closest('.fy-dialog')?.hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(lower);
+    expect(mounted.container.hasAttribute('inert')).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('uses one CloseWatcher without history or re-arming, and reads the latest dismissal rule', async () => {
+    const watchers: FakeCloseWatcher[] = [];
+    class FakeCloseWatcher extends EventTarget {
+      destroyed = false;
+      constructor() {
+        super();
+        watchers.push(this);
+      }
+      destroy() {
+        this.destroyed = true;
+      }
+    }
+    const previous = Object.getOwnPropertyDescriptor(window, 'CloseWatcher');
+    Object.defineProperty(window, 'CloseWatcher', { configurable: true, value: FakeCloseWatcher });
+    const push = spyOn(window.history, 'pushState');
+    let closes = 0;
+    const scene = (dismissible: boolean) => (
+      <StrictMode>{dialog({ variant: 'fullscreen', dismissible, onClose: () => closes++ })}</StrictMode>
+    );
+    try {
+      const mounted = await mount(scene(false));
+      expect(watchers).toHaveLength(1);
+      const watcher = must(watchers[0], 'watcher');
+      const cancel = new Event('cancel', { cancelable: true });
+      watcher.dispatchEvent(cancel);
+      expect(cancel.defaultPrevented).toBe(true);
+      expect(closes).toBe(0);
+      expect(watchers).toHaveLength(1);
+      expect(push).not.toHaveBeenCalled();
+      await mounted.render(scene(true));
+      const allowed = new Event('cancel', { cancelable: true });
+      watcher.dispatchEvent(allowed);
+      expect(allowed.defaultPrevented).toBe(false);
+      await interact(() => watcher.dispatchEvent(new Event('close')));
+      expect(closes).toBe(1);
+      expect(watchers).toHaveLength(1);
+      await mounted.unmount();
+      expect(watcher.destroyed).toBe(true);
+      expect(back).not.toHaveBeenCalled();
+    } finally {
+      if (previous) Object.defineProperty(window, 'CloseWatcher', previous);
+      else Reflect.deleteProperty(window, 'CloseWatcher');
+      push.mockRestore();
+    }
   });
 
   it('leaves explicit answer and dismiss actions to the caller', async () => {

@@ -3,16 +3,20 @@ import { useEffect, useRef } from 'react';
 const MARKER = 'fyBackDismiss';
 const layers: string[] = [];
 
+// Structural typing keeps the fallback available on engines without this platform API.
+interface PlatformCloseWatcher extends EventTarget {
+  destroy(): void;
+}
+type CloseWatcherConstructor = new () => PlatformCloseWatcher;
+
 const markerOf = (state: unknown): unknown =>
   typeof state === 'object' && state !== null ? (state as Record<string, unknown>)[MARKER] : undefined;
 
 /**
- * Lets the platform Back (a phone's back gesture, the browser button) dismiss an overlay instead of leaving
- * the page behind it. While `active`, one history entry is pushed at the SAME address, so Back lands on the
- * entry below and the overlay closes; a dismissal made any other way takes that entry back out. If the page
- * navigated away meanwhile, the entry is no longer the current one and is left alone rather than undoing the
- * navigation. `dismissible: false` holds the overlay through repeated Back presses; a caller must
- * answer or explicitly dismiss it. Only the newest overlay handles a Back press.
+ * Handle in-app platform close requests without depending on skippable history entries. A required
+ * answer stays open, even when the browser consumes its watcher with a non-cancelable close request.
+ * Watchers are never re-armed: a later real browser departure belongs to the Requests host, which
+ * re-lists waiting Requests on return. Engines without CloseWatcher get one best-effort history entry.
  */
 export function useBackDismiss(
   active: boolean,
@@ -35,21 +39,30 @@ export function useBackDismiss(
     queueMicrotask(() => {
       if (cancelled) return;
       const token = `${Date.now()}-${Math.random()}`;
+      layers.push(token);
+      const CloseWatcher = (window as Window & { CloseWatcher?: CloseWatcherConstructor }).CloseWatcher;
+      if (CloseWatcher !== undefined) {
+        const watcher = new CloseWatcher();
+        watcher.addEventListener('cancel', event => {
+          if (layers.at(-1) !== token || !dismissibleRef.current) event.preventDefault();
+        });
+        watcher.addEventListener('close', () => {
+          if (layers.at(-1) === token && dismissibleRef.current) dismissRef.current();
+        });
+        release = () => {
+          watcher.destroy();
+          layers.splice(layers.indexOf(token), 1);
+        };
+        return;
+      }
       const kept =
         typeof window.history.state === 'object' && window.history.state !== null ? window.history.state : {};
       window.history.pushState({ ...kept, [MARKER]: token }, '');
-      layers.push(token);
       let pushed = true;
       const onPop = (): void => {
         if (!pushed || layers.at(-1) !== token || markerOf(window.history.state) === token) return;
-        // A required answer consumes Back but stays open. Re-arm the SAME entry so repeated Back
-        // cannot leave the app; changing the caller's rule later does not push another entry.
-        if (!dismissibleRef.current) {
-          window.history.pushState({ ...kept, [MARKER]: token }, '');
-          return;
-        }
         pushed = false;
-        dismissRef.current();
+        if (dismissibleRef.current) dismissRef.current();
       };
       window.addEventListener('popstate', onPop);
       release = () => {
