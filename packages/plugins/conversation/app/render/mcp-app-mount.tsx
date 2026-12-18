@@ -40,7 +40,7 @@ const McpAppHost = lazy(() => import('./mcp-app-host.tsx').then(module => ({ def
  * the row does not move when the host arrives and no wrong words flash. The marker line holds a non-breaking space; the host
  * writes the app's name into it.
  */
-function McpAppPlaceholder() {
+export function McpAppPlaceholder() {
   return (
     <div className="fy-mcp-app" data-mcp-app="frame" data-mcp-app-loading="">
       <p aria-hidden="true" className="fy-mcp-app__marker">
