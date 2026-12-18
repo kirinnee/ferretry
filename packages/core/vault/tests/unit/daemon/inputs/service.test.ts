@@ -1646,7 +1646,7 @@ describe('when the terminal changes under the card (#B100)', () => {
   });
 });
 
-describe('a one-time code (`code`): visible, never locked, never masked when the owner typed it', () => {
+describe('a one-time code (`code`): typed for the ferret, never shown to it, never locked', () => {
   const CODE: InputRaise = { ...RAISE, prompt: 'The bastion wants the 2FA code', sensitivity: 'code' };
   /** An OTP prompt that shows what is typed: ssh's keyboard-interactive "Verification code:" with echo on. */
   const OTP: InputTargetFacts = {
@@ -1657,32 +1657,35 @@ describe('a one-time code (`code`): visible, never locked, never masked when the
     promptLine: 'Verification code:',
   } as InputTargetFacts;
 
-  it('I23 should raise a card that says the ferret can see the code, flagged neutral, with no lock and no ping', async () => {
+  it('I23 should raise a card that says the ferret never sees the code, flagged neutral, with no lock and no ping', async () => {
     // Act
     const { w, view, request } = await raised({ facts: OTP }, CODE);
 
     // Assert
     should(request.sensitivity).equal('code');
-    should(request.risk).eql({ level: 'neutral', reason: 'One-time code: the ferret can see it.' });
+    should(request.risk).eql({ level: 'neutral', reason: 'One-time code: the ferret never sees it.' });
     should(request.fields[0]).containDeep({ label: 'Code', sensitivity: 'code' });
     should(request.lock).be.undefined();
     should(view.lockSeconds).be.undefined();
     should(w.cards[0]?.title).equal('Needs a code');
-    should(w.cards[0]?.ask).equal('Type it into the terminal. One-time code: the ferret can see it.');
+    should(w.cards[0]?.ask).equal('Type it into the terminal. One-time code: the ferret never sees it.');
     should(w.cards[0]?.blocking).be.false();
   });
 
-  it('should type the code with no quarantine and keep it out of the redaction window', async () => {
+  it('W1-22 should type the code with no quarantine and mask it from every read, as a secret', async () => {
     // Arrange
     const { w, service, values, id, digest } = await raised({ facts: OTP }, CODE);
 
     // Act
     const done = await service.deliver(SESSION, id, bodyFor(digest), HOST);
 
-    // Assert — the ferret may read it straight away, as the card said.
+    // Assert — the owner's code is typed, then it never reaches a read: terminal text, page text or an answer.
     should(done.state).equal('delivered');
     should(w.writes).eql([{ text: VALUE, submit: true }]);
-    should(values.scrub(SESSION, `screen: ${VALUE}`)).equal(`screen: ${VALUE}`);
+    should(values.scrub(SESSION, `screen: ${VALUE}`)).not.containEql(VALUE);
+    should(values.scrubAll(`the page shows ${VALUE}`)).not.containEql(VALUE);
+    should(JSON.stringify(done)).not.containEql(VALUE);
+    should(JSON.stringify([w.events, w.audits, w.closed, w.told, w.cards])).not.containEql(VALUE);
     should(w.quarantineEvents.length).equal(0);
     should(service.quarantinedUntil(SESSION, ['dev'])).be.undefined();
   });

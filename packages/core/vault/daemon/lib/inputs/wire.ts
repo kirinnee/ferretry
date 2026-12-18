@@ -82,8 +82,8 @@ export type InputLockReason = z.infer<typeof InputHoldReasonSchema>;
 export type InputLock = z.infer<typeof InputHoldSchema>;
 
 /**
- * ONE SENTENCE EACH for what the ferret can read (C41): a plain value, and a one-time code (not secret either, but
- * neutral). The daemon's flag on a field and the app's and CLI's words are these; a client that tells one only once
+ * ONE SENTENCE EACH for what the ferret can read (C41): a plain value, and a one-time code (never shown to it,
+ * and neutral). The daemon's flag on a field and the app's and CLI's words are these; a client that tells one only once
  * compares the risk to them, never searches the text.
  */
 /**
@@ -102,7 +102,7 @@ export const inputContextLines = (context: string | null | undefined): string | 
 };
 
 export const INPUT_PLAIN_VALUE_NOTICE = 'Not secret: the ferret can see this value.';
-export const INPUT_CODE_VISIBLE_NOTICE = 'One-time code: the ferret can see it.';
+export const INPUT_CODE_HIDDEN_NOTICE = 'One-time code: the ferret never sees it.';
 
 /** What the card says about each reason: one fixed, plain sentence, never page or terminal text. */
 export const INPUT_LOCK_WORDS: Readonly<Record<InputLockReason, string>> = {

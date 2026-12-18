@@ -175,6 +175,8 @@ provider whose scope has no `textAsync` answers `text` unbounded (the Vault alwa
 
 ### Browser captures
 
+A one-time code the owner types into an input request (`code`) is masked here and in terminal reads exactly like a `secret`: typed for the ferret, never shown to it ([input requests](input-requests.md#one-time-codes-code)).
+
 The browser worker keeps a private exact-value mask for values delivered through an input request or a vault fill,
 and for values of at least six characters observed in password inputs or fields with `current-password`, `new-password` or `one-time-code`
 autocomplete. It applies these masks to text reads, snapshots, accessibility trees, DOM/eval results, console logs,

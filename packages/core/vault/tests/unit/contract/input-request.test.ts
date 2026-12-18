@@ -841,7 +841,7 @@ describe('a one-time code (`code`)', () => {
   it('should rank a neutral flag above green and below amber', () => {
     // Arrange
     const green = { level: 'green', reason: 'A password field on a secure page.' } as const;
-    const neutral = { level: 'neutral', reason: 'One-time code: the ferret can see it.' } as const;
+    const neutral = { level: 'neutral', reason: 'One-time code: the ferret never sees it.' } as const;
     const amber = { level: 'amber', reason: 'Not https.' } as const;
 
     // Act / Assert

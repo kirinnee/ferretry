@@ -41,7 +41,7 @@ import {
   INPUT_ERROR_CODES,
   INPUT_JOURNAL_EVENT_TYPES,
   INPUT_QUARANTINE_EVENT_TYPES,
-  INPUT_CODE_VISIBLE_NOTICE,
+  INPUT_CODE_HIDDEN_NOTICE,
   INPUT_PLAIN_VALUE_NOTICE,
   INPUT_SINGLE_FIELD_ID,
   type InputActor,
@@ -1992,7 +1992,7 @@ export class InputRequestService {
       const clearMs = clear === undefined || !submitted ? QUARANTINE_MS : INPUT_BROWSER_HOLD_SECONDS * 1000;
       // Every value that is masked is held before it is typed, so a read racing the write already hides it.
       for (const [index, field] of fields.entries())
-        if (maskedFromReads(field, typed))
+        if (maskedFromReads(field))
           this.deps.values.hold(request.sessionId, (values[index] as InputFieldValue).text, request.agendaItemId);
       // A grant fill types only while its line is still held: a revoke, an expiry or a stop since the last look ends it
       // here, with nothing awaited between this check and the write.
@@ -3151,14 +3151,12 @@ function typedValues(request: InputRequest, body: InputDeliverBody): Map<string,
 }
 
 /**
- * Whether a delivered value is held in the redaction window (masked from every read): a `secret` and a `private`
- * value always; a `plain` value never; a one-time `code` only when the DAEMON made it from a saved 2FA seed (not in
- * `typed`): defence in depth for text reads. No tool, result or route RETURNS a daemon-made code; the ferret may still
- * see it on screen (a screenshot, a scripted read), which the owner allowed. A code the owner typed is not secret.
+ * Whether a delivered value is held in the redaction window (masked from every read): everything but a `plain` value.
+ * A one-time `code` is masked like a `secret` (owner ruling 17 Dec: typed for the ferret, never shown to it), whether
+ * the owner typed it or the daemon made it from a saved 2FA seed. Fails closed: a sensitivity this does not name is masked.
  */
-function maskedFromReads(field: InputRequestField, typed: ReadonlyMap<string, string>): boolean {
-  if (field.sensitivity === 'plain') return false;
-  return field.sensitivity !== 'code' || !typed.has(field.id);
+function maskedFromReads(field: InputRequestField): boolean {
+  return field.sensitivity !== 'plain';
 }
 
 const PLAIN_FLAG = INPUT_PLAIN_VALUE_NOTICE;
@@ -3180,8 +3178,8 @@ const ACTION_MOVED_FLAG: InputRisk = {
 const PRIVATE_FLAG =
   'This value will show on screen as it is typed, and the ferret can read the terminal as soon as you send it.';
 /** A one-time code is not secret: neutral, neither the red of a plain value nor the amber of a private one. */
-const CODE_FLAG: InputRisk = { level: 'neutral', reason: INPUT_CODE_VISIBLE_NOTICE };
-const CODE_ASK = INPUT_CODE_VISIBLE_NOTICE;
+const CODE_FLAG: InputRisk = { level: 'neutral', reason: INPUT_CODE_HIDDEN_NOTICE };
+const CODE_ASK = INPUT_CODE_HIDDEN_NOTICE;
 
 /**
  * The flag a card carries, from what was seen at the target: it is never a refusal, the owner decides. The

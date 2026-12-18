@@ -2,6 +2,9 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { InputRaise, InputTargetFacts } from '../../../../contract/index.ts';
 import { account, page, pageField, SESSION, SIGN_IN, site, terminal } from './grant-fixtures.ts';
+import { EphemeralAwareRedactor } from '../../../../daemon/lib/inputs/ephemeral-redactor.ts';
+import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
+import { NO_REDACTION } from '../../../../daemon/lib/secrets/redaction.ts';
 import { OWNER, refusal, world, type WorldOptions } from './world.ts';
 
 /**
@@ -498,5 +501,40 @@ describe('a code that did not go through on a terminal', () => {
     should(again?.state).equal('pending');
     should(again?.agendaItemId).equal('A2');
     should(again?.pictured).be.undefined();
+  });
+});
+
+describe('W1-22: a code the owner types never reaches the ferret', () => {
+  const TYPED = 'OWNER-CODE-482913-NEVER-LEAKS';
+  const SENT = (w: ReturnType<typeof world>, request: Awaited<ReturnType<ReturnType<typeof world>['pending']>>) =>
+    w.send(request, { fields: [{ field: 'code', padded: padInputValue(TYPED) }] });
+
+  it('should answer the ferret that it was entered, with the value in no answer, event, audit, note or push', async () => {
+    const w = world({ facts: codePage() });
+    await w.service.raise(SESSION, CODE_RAISE);
+    const request = await w.pending();
+
+    const result = await w.service.deliver(SESSION, request.id, SENT(w, request), OWNER);
+    const waiting = await w.service.agentView(SESSION, request.agendaItemId, 0);
+    const listed = await w.service.list(OWNER, SESSION);
+
+    should(w.writes.map(write => write.values)).eql([[TYPED]]);
+    should(result).match({ state: 'delivered' });
+    for (const surface of [result, waiting, listed]) should(JSON.stringify(surface)).not.containEql(TYPED);
+    should(JSON.stringify([w.events, w.audits, w.notes, w.told, w.cards, w.rebuzzed])).not.containEql(TYPED);
+  });
+
+  it('should mask the typed code from the reads a terminal or a page makes, as it does a secret', async () => {
+    const w = world({ facts: codePage() });
+    await w.service.raise(SESSION, CODE_RAISE);
+    const request = await w.pending();
+    await w.service.deliver(SESSION, request.id, SENT(w, request), OWNER);
+
+    // The redactor every terminal and browser read passes through (one pass over the original text, keyed and data too).
+    const reads = new EphemeralAwareRedactor(NO_REDACTION, w.values);
+
+    should(await reads.redact(`Verification code: ${TYPED}`)).not.containEql(TYPED);
+    should(JSON.stringify(await reads.redactData({ field: { value: TYPED }, [TYPED]: 1 }))).not.containEql(TYPED);
+    should(w.values.scrub(SESSION, `the page shows ${TYPED}`)).not.containEql(TYPED);
   });
 });
