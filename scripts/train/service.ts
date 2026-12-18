@@ -23,6 +23,7 @@ import {
   trainTitle,
 } from './lib/manifest.ts';
 import { dependantsOf, dependenciesOf, order, withDependsOn } from './lib/order.ts';
+import { confirmedOpening, openingInput, openingRecord } from './lib/opening.ts';
 import { type ProbeVerdict, probeLabel } from './lib/probe.ts';
 import { buildReport, reportText } from './lib/report.ts';
 import {
@@ -49,7 +50,7 @@ import {
   type TrainPrInfo,
   type TrainRecord,
 } from './lib/types.ts';
-import type { NotifyKind, OpenTrainPr, Ports, ReachOf } from './ports.ts';
+import type { NotifyKind, Ports, ReachOf } from './ports.ts';
 import { conflictingWith } from './lib/attribution.ts';
 
 /** The host's `gh` is logged in as someone other than `github.account`: the tick refuses, loudly. */
@@ -1203,23 +1204,7 @@ class Run {
       await this.tellLeftOut(built.left);
       return this.log(`train ${n}: nothing merged cleanly; no train cut`);
     }
-    const members = built.members;
-    const record: TrainRecord = {
-      n,
-      prNumber: 0,
-      prUrl: '',
-      kind: decision.kind,
-      baseSha: built.baseSha,
-      headSha: built.headSha,
-      cutAt: this.now.toISOString(),
-      pushedAt: this.now.toISOString(),
-      members,
-      phase: 'testing',
-      infraReruns: 0,
-      fixes: [],
-      ejected: [],
-      rounds: {},
-    };
+    const record = openingRecord(n, decision.kind, built, this.now.toISOString());
     // Journal the already-published branch before attempting creation. A refused create must retry the PR on this
     // head, never build/push train/<n> again with an empty lease. An uncertain create is confirmed before retrying.
     this.patch({
@@ -1239,23 +1224,10 @@ class Run {
     if (pending === undefined) return;
     const { train: record } = pending;
     const { n, members } = record;
-    const input: OpenTrainPr = {
-      branch: trainBranch(record.n),
-      headSha: record.headSha,
-      base: this.cfg.base,
-      title: trainTitle(n, members),
-      body: pending.body,
-    };
+    const input = openingInput(pending, this.cfg.base);
     const existing = recover ? await this.p.gh.findTrainPr(input) : undefined;
     const opened = existing ?? (await this.p.gh.openTrainPr(input));
-    this.patch({
-      lastN: n,
-      opening: undefined,
-      current: { ...record, prNumber: opened.number, prUrl: opened.url },
-      reviewHoldSince: undefined,
-      followOn: ['night', 'follow-on'].includes(record.kind) ? this.st.followOn : false,
-      ...(pending.nightKey === undefined ? {} : { lastNightKey: pending.nightKey }),
-    });
+    this.patch(confirmedOpening(this.st, pending, opened));
     await this.save();
     await this.p.gh.addLabels(opened.number, [LABEL.train]);
     this.log(`cut train ${n} (${record.kind}): ${members.map(m => `#${m.pr}`).join(' ')} → ${opened.url}`);
