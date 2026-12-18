@@ -25,6 +25,57 @@ import {
 } from './rig.ts';
 
 describe('the handshake', () => {
+  test('a numeric protocol mismatch reaches admission and returns its specific refusal', () => {
+    // Arrange
+    const transport = new MemoryTransport<BusFrame>();
+    let judged = 0;
+    new BusEngine({
+      side: 'host',
+      transport: transport as SizedTransport<never>,
+      clock: fixedClock(),
+      admit: () => {
+        judged += 1;
+        return { ok: false, code: 'protocol-mismatch' };
+      },
+    });
+
+    // Act
+    transport.receive({ ...HELLO, protocol: 2 });
+
+    // Assert
+    expect(judged).toBe(1);
+    expect(transport.sent[0]).toEqual({
+      t: 'refused',
+      code: 'protocol-mismatch',
+      sentence: HELLO_REFUSALS['protocol-mismatch'],
+    });
+    expect(transport.closedWith?.code).toBe('refused');
+  });
+
+  test('a nonnumeric, negative, fractional or unsafe protocol remains malformed before admission', () => {
+    for (const protocol of ['2', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      // Arrange
+      const transport = new MemoryTransport<BusFrame>();
+      let judged = 0;
+      new BusEngine({
+        side: 'host',
+        transport: transport as SizedTransport<never>,
+        clock: fixedClock(),
+        admit: () => {
+          judged += 1;
+          return { ok: false, code: 'protocol-mismatch' };
+        },
+      });
+
+      // Act
+      transport.receive({ ...HELLO, protocol });
+
+      // Assert
+      expect(judged).toBe(0);
+      expect(transport.closedWith?.code).toBe('malformed');
+    }
+  });
+
   test('hello then welcome: both ends are ready, the host knows who the process is and the limits are adopted', async () => {
     const rig = await makeRig({ welcome: { maxFrameBytes: 4_096 } });
     expect(rig.host.state).toBe('ready');

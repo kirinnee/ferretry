@@ -102,6 +102,10 @@ export class FakeSpawn implements HostedSpawn {
     private readonly exitOnKill = true,
   ) {}
 
+  async verify(): Promise<{ readonly kind: 'verified'; readonly sha256: BuildHash }> {
+    return { kind: 'verified', sha256: BUILD };
+  }
+
   async start(plan: LaunchPlan): Promise<HostedChild> {
     if (this.failNext) {
       this.failNext = false;

@@ -41,8 +41,19 @@ export interface HostedChild {
   kill(): void;
 }
 
-/** The port that starts a process from a plan. A rejection means it could not be started. */
-export interface HostedSpawn {
+/** The independent host-side proof, separate from the build claimed by the child's hello. */
+export type ExecutableCheck =
+  | { readonly kind: 'verified'; readonly sha256: BuildHash }
+  | { readonly kind: 'gap'; readonly sentence: string }
+  | { readonly kind: 'refused'; readonly sentence: string };
+
+/** Checks the exact hosted executable in a plan against the running daemon's cached executable hash. */
+export interface ExecutableVerifier {
+  verify(plan: LaunchPlan): Promise<ExecutableCheck>;
+}
+
+/** The port that checks and starts a process from a plan. A rejection means it could not be started. */
+export interface HostedSpawn extends ExecutableVerifier {
   start(plan: LaunchPlan): Promise<HostedChild>;
 }
 
@@ -50,6 +61,8 @@ export interface HostedSpawn {
 export interface HostedStatus extends ProcessStatus {
   /** From the plan of the latest start; absent until one has been planned. */
   readonly confinement?: Confinement;
+  /** Independent executable verification, or the declared development gap; absent before the first check. */
+  readonly buildCheck?: ExecutableCheck;
 }
 
 export interface SupervisorOptions {
@@ -88,6 +101,7 @@ export class HostedSupervisor {
   private timer: Cancel | undefined;
   /** The confinement of the latest planned start (the sentence a doctor shows when limits are not enforced). */
   private confinement: Confinement | undefined;
+  private buildCheck: ExecutableCheck | undefined;
   /** The start in flight, if any: a stop that arrives during it waits for it to notice. */
   private starting: Promise<void> | undefined;
   /** The owner's latest intent, including while a probe, spawn or exit is in flight. */
@@ -130,6 +144,10 @@ export class HostedSupervisor {
       if (this.current !== 'parked') this.current = 'stopped';
       return;
     }
+    if (run.asked) {
+      await run.finished;
+      return;
+    }
     run.asked = true;
     this.current = 'draining';
     if (run.phase === 'ending') {
@@ -165,6 +183,7 @@ export class HostedSupervisor {
       budget: this.budget.state,
       ...(last === undefined ? {} : { lastExit: last }),
       ...(this.confinement === undefined ? {} : { confinement: this.confinement }),
+      ...(this.buildCheck === undefined ? {} : { buildCheck: this.buildCheck }),
     };
   }
 
@@ -203,6 +222,15 @@ export class HostedSupervisor {
       this.confinement = plan.confinement;
       if (this.stopAsked) {
         this.settle({ cause: 'asked' });
+        return;
+      }
+      this.buildCheck = await options.spawn.verify(plan);
+      if (this.stopAsked) {
+        this.settle({ cause: 'asked' });
+        return;
+      }
+      if (this.buildCheck.kind === 'refused') {
+        this.settle({ cause: 'build-refused', sentence: this.buildCheck.sentence });
         return;
       }
       child = await options.spawn.start(plan);

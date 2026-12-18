@@ -230,6 +230,7 @@ describe('how a hosted process is launched', () => {
 
   test('on Linux with a proven manager it runs in a scope in its own slice, with S4’s four limits', () => {
     const plan = planLaunch(base);
+    expect(plan.executable).toEqual(['/opt/fyd']);
     expect(plan.confinement).toEqual({ kind: 'scope', slice: 'ferretry_tails.slice' });
     expect(plan.argv).toEqual([
       'systemd-run',
@@ -258,6 +259,7 @@ describe('how a hosted process is launched', () => {
 
   test('without a manager it runs unconfined and says why; macOS is a stub with its own sentence', () => {
     const linux = planLaunch({ ...base, userManager: false });
+    expect(linux.executable).toEqual(['/opt/fyd']);
     expect(linux.argv).toEqual(['/opt/fyd', 'tails']);
     expect(linux.confinement).toEqual({ kind: 'none', sentence: unconfinedSentence('linux') });
     expect(unconfinedSentence('linux')).toContain('systemd');

@@ -279,6 +279,8 @@ A transport carries length-prefixed frames as bytes and nothing else; it holds n
 - **Stdio and socket.** The adapters open **no listener** and no TCP. The socket's path, its `0600` file and `0700`
   directory permissions and any check of who connected are **not here**: the code that creates the socket (FT-3, and
   FT-4 for a remote host) owns them. The adapter cannot enforce them.
+- **Stdio failures.** Read, write and flush failures close a link once. Both pipe directions keep their stream-error
+  handlers through teardown, including a late `EPIPE`. The spawn adapter also handles stderr errors and discards its bytes.
 
 ## What hosting does
 
@@ -293,8 +295,14 @@ says hello, beats, and drains when asked. The code is `host/hosted/`; the superv
   repeats that in its hello. An epoch is at least the clock's millisecond count and always above this supervisor's last one.
   No persisted counter guarantees uniqueness across daemon restarts; wall-clock rollback can reuse an earlier epoch.
   Admission compares the hello to the identity of the child launched on its private pipe.
+- **Executable build.** Before spawning, the supervisor independently checks the SHA-256 of the exact hosted executable
+  in the plan (inside any scope wrapper) against the running daemon's executable hash, cached once at startup. Linux reads
+  `/proc/self/exe`, so replacing the installed pathname does not change the running daemon's reference; other platforms
+  use `process.execPath`. A mismatch refuses the launch with `fyd tails is a different build than this daemon; reinstall`
+  (or `fyd work`). An unreadable hash refuses too. `status().buildCheck` carries `verified`, `refused` or the source-run gap.
 - **Hello.** Checked in this order: parked, protocol, identity (kind, owner, instance), epoch (older → `stale-epoch`, newer → `unknown-process`),
-  build. The welcome carries the kind's beat pair, the grants and the host methods.
+  build, retained as a second check. A well-formed numeric protocol mismatch reaches admission and receives its specific
+  refusal. The welcome carries the kind's beat pair, the grants and the host methods.
 - **Grants.** A process gets only the host methods its owner's manifest `tail` half names, and `fetch`, `spawn` and `secret.use` also need the
   owner's `network`, `spawn` or `secrets` permission. No default of "all".
   The host holds the engine to that list: a host method that is not granted answers `not-granted` and its handler never runs, and a
@@ -303,6 +311,7 @@ says hello, beats, and drains when asked. The code is `host/hosted/`; the superv
 - **Stop while starting.** An owner stop that arrives during the probe or the start waits for it, ends the new child if there is one, and
   settles as a stop: never counted, never restarted. Before hello it ends the live child immediately; during crash teardown it joins
   the child's exit and cancels the pending restart. An owner start during teardown joins that exit before replacing the child.
+  Concurrent stops join one drain and its exit, without another drain deadline.
 - **Confinement.** The latest plan's confinement is on the supervisor's status, so the sentence of an unconfined start (`limits not enforced: …`)
   is there for the doctor to show.
 - **Crashes.** Every end the host did not ask for counts: an exit, missed beats (the hello timeout too), `unwell`, `overflow`, a refused
@@ -313,8 +322,10 @@ says hello, beats, and drains when asked. The code is `host/hosted/`; the superv
   in a slice), the default beat (the longest loop stall seen was ~110 ms, M). Lanes `translate 5, send 5, approval 2, mcp 3, stop 4` (G): the lanes
   other than `stop` add up to less than the 16 per caller, so a caller's own `stop` always has a slot. The Work host's numbers are guesses until it runs something.
 
-**GAP:** the build check is as good as the process's honesty. `fyd tails` and `fyd work` read the build from the `FYD_HOSTED` the host wrote and
-repeat it, so a replaced `fyd` binary passes `build-mismatch`. The kernel has no compiled build hash to compare against yet.
+**GAP (source runs):** a development launch through Bun and a TypeScript entry has no compiled daemon executable to
+compare. `status().buildCheck` explicitly declares that gap; hashing the Bun interpreter would not prove the script's build.
+The hello build field still has to match `FYD_HOSTED`. A compiled daemon never takes this development exception for a
+candidate interpreter/script launch: it refuses it.
 
 ## What CORE-30 builds
 

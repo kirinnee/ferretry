@@ -29,6 +29,36 @@ function rig(hello = false) {
 }
 
 describe('joining a hosted child before replacing it', () => {
+  test('concurrent stops share one drain and both finish when the child exits, without an orphaned deadline', async () => {
+    // Arrange
+    const { clock, spawn, subject } = rig(true);
+    await subject.start();
+    await settle();
+    let firstDone = false;
+    let secondDone = false;
+
+    // Act
+    const first = subject.stop().then(() => {
+      firstDone = true;
+    });
+    const second = subject.stop().then(() => {
+      secondDone = true;
+    });
+    await settle();
+    spawn.starts[0]?.exit(0);
+    await settle();
+
+    // Assert: both promises finish before advancing the drain clock.
+    expect(firstDone).toBe(true);
+    expect(secondDone).toBe(true);
+    expect(clock.pending()).toBe(0);
+    await Promise.all([first, second]);
+    await clock.advance(60_000);
+    await settle();
+    expect(subject.status().budget.crashes).toBe(0);
+    expect(spawn.starts).toHaveLength(1);
+  });
+
   test('stop before hello ends the live child and joins its exit without counting a crash', async () => {
     // Arrange: start has returned, but no hello has arrived.
     const { clock, spawn, subject } = rig();

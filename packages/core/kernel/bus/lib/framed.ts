@@ -109,6 +109,7 @@ export class FramedTransport<Out> implements SizedTransport<Out> {
     while (!this.closed && this.queue[0] !== undefined) {
       const chunk = this.queue[0];
       const taken = this.link.write(chunk);
+      if (this.closed) return;
       this.queued -= taken;
       if (taken < chunk.length) {
         this.queue[0] = chunk.subarray(taken);

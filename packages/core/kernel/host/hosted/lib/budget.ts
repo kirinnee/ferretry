@@ -20,6 +20,8 @@ export type RunEnd =
   | { readonly cause: 'overflow' }
   /** The host refused the hello. */
   | { readonly cause: 'refused' }
+  /** The host independently refused the executable before it was spawned. */
+  | { readonly cause: 'build-refused'; readonly sentence: string }
   /** The process broke the wire (`malformed`, `too-large`). */
   | { readonly cause: 'broke-the-wire' };
 
@@ -36,6 +38,8 @@ export function exitSentence(end: RunEnd): string {
       return 'The process said it was broken and asked to be restarted.';
     case 'overflow':
       return 'The process stopped reading what the host sent it and was ended.';
+    case 'build-refused':
+      return end.sentence;
     case 'refused':
       return 'The process was refused at its hello and ended.';
     case 'broke-the-wire':

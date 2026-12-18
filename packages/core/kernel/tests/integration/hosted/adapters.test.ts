@@ -7,6 +7,9 @@ import { HostedSupervisor } from '../../../host/hosted/lib/supervisor.ts';
 import { systemClock } from '../../../host/adapters/clock.ts';
 import { BUILD, INSTANCE, OWNER, TAILS } from '../../unit/hosted/rig.ts';
 import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { spawn } from 'node:child_process';
 
 const FYD = join(import.meta.dir, '../../../host/fyd.ts');
 const launched = {
@@ -22,12 +25,83 @@ async function until(what: string, done: () => boolean, limitMs = 30_000): Promi
 }
 
 const plain = (argv: readonly string[]) => ({
+  executable: argv.slice(0, 1),
   argv,
   env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
   confinement: { kind: 'none' as const, sentence: '' },
 });
 
 describe('the real spawn', () => {
+  for (const stream of ['stdin', 'stdout', 'stderr'] as const) {
+    test(`a ${stream} failure closes the child link once, even before spawn or after teardown`, async () => {
+      // Arrange: a fake child supplies erroring streams through the real spawn adapter's constructor seam.
+      const input = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill: () => true,
+      });
+      for (const pipe of [input.stdin, input.stdout, input.stderr]) pipe.on('error', () => undefined);
+      const startProcess = (() => input) as unknown as typeof spawn;
+      const starting = nodeHostedSpawn(startProcess).start(plain(['/nonexistent/fake-child']));
+      input[stream].emit('error', new Error('early stream failure'));
+      input.emit('spawn');
+      const subject = await starting;
+      let closed = 0;
+      subject.link.onClose(() => {
+        closed += 1;
+        subject.link.close();
+      });
+
+      // Act
+      await until('the early stream error closes the child link', () => closed === 1);
+      for (const pipe of [input.stdin, input.stdout, input.stderr]) pipe.emit('error', new Error('late failure'));
+      input.emit('error', new Error('late process failure'));
+      input.emit('error', new Error('another process failure'));
+      input.emit('exit', null, null);
+
+      // Assert
+      expect(closed).toBe(1);
+      expect(await subject.exited).toBe('unknown');
+    });
+  }
+
+  test('a child that exits mid-write reports one close and keeps EPIPE handled through teardown', async () => {
+    // Arrange: block in read until the parent has a write in flight, then exit without consuming the pipe.
+    const errors: string[] = [];
+    const startProcess: typeof spawn = ((...args: Parameters<typeof spawn>) => {
+      const input = spawn(...args);
+      input.stdin?.on('error', (error: NodeJS.ErrnoException) => errors.push(error.code ?? 'unknown'));
+      return input;
+    }) as typeof spawn;
+    const child = await nodeHostedSpawn(startProcess).start(plain(['sh', '-c', 'read -r line; exit 0']));
+    const deadline = setTimeout(() => child.kill(), 10_000);
+    let closed = 0;
+    const stop = child.link.onClose(() => {
+      closed += 1;
+      child.link.close();
+    });
+
+    try {
+      // Act: this is larger than the pipe's capacity, so exit interrupts its pending flush.
+      child.link.write(new TextEncoder().encode(`go\n${'x'.repeat(8 * 1024 * 1024)}`));
+      await child.exited;
+      await until('the broken pipe closes the link', () => closed > 0);
+      await until('the pending write fails with EPIPE', () => errors.includes('EPIPE'), 5_000);
+      stop();
+      child.link.close();
+
+      // Assert
+      expect(closed).toBe(1);
+      expect(errors).toContain('EPIPE');
+      expect(child.link.write(new Uint8Array(1))).toBe(0);
+    } finally {
+      clearTimeout(deadline);
+      child.kill();
+      await child.exited;
+    }
+  });
+
   test('a program that does not exist rejects, which the supervisor counts as a crash', async () => {
     await expect(nodeHostedSpawn().start(plain(['/nonexistent/fyd-program']))).rejects.toBeDefined();
   });
@@ -144,6 +218,7 @@ describe('`fyd tails`, started for real', () => {
     expect(status.state).toBe('stopped');
     expect(status.lastExit?.counted).toBe(false);
     expect(status.budget.crashes).toBe(0);
+    expect(status).toMatchObject({ buildCheck: { kind: 'gap' } });
   }, 60_000);
 
   test('started by hand with no identity, it says so and exits 64', () => {

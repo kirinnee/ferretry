@@ -73,6 +73,8 @@ export interface LaunchInput {
 }
 
 export interface LaunchPlan {
+  /** The exact hosted executable before the kind's word or any scope wrapper; used for independent hashing. */
+  readonly executable: readonly string[];
   readonly argv: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly confinement: Confinement;
@@ -114,11 +116,13 @@ export function planLaunch(input: LaunchInput): LaunchPlan {
   const env = { ...input.environment, [HOSTED_ENVIRONMENT]: encodeLaunched(input.launched) };
   if (input.platform === 'linux' && input.userManager)
     return {
+      executable: [...input.executable],
       argv: [...scopeCommand(input), ...own],
       env,
       confinement: { kind: 'scope', slice: sliceName(input.product, input.kind.slice) },
     };
   return {
+    executable: [...input.executable],
     argv: own,
     env,
     confinement: { kind: 'none', sentence: unconfinedSentence(input.platform) },

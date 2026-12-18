@@ -558,7 +558,7 @@ describe('a stop that arrives while it is starting is not lost', () => {
       instance: INSTANCE,
       build: BUILD,
       clock,
-      spawn: { start: async plan => (await launch.wait, inner.start(plan)) },
+      spawn: { verify: () => inner.verify(), start: async plan => (await launch.wait, inner.start(plan)) },
       planFor,
       declaration: () => ({ hostMethods: [] }),
     });
@@ -586,7 +586,10 @@ describe('a stop that arrives while it is starting is not lost', () => {
       instance: INSTANCE,
       build: BUILD,
       clock,
-      spawn: { start: async () => (await launch.wait, Promise.reject(new Error('no such program'))) },
+      spawn: {
+        verify: async () => ({ kind: 'verified', sha256: BUILD }),
+        start: async () => (await launch.wait, Promise.reject(new Error('no such program'))),
+      },
       planFor,
       declaration: () => ({ hostMethods: [] }),
     });
