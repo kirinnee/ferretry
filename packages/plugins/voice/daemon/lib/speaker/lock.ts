@@ -108,6 +108,11 @@ export interface TurnSummary {
    * compare; `embedding` is absent when the stretch was not embedded (too short, or the embed failed): the windows' verdict stands.
    */
   readonly stretch?: { readonly seconds: number; readonly embedding?: Float32Array };
+  /**
+   * A short turn of the caller's, held for more speech, that this turn carries on (V2): its seconds of speech and its best window.
+   * The two are judged as ONE turn on the evidence of both: the seconds add up and the best is the better of the two.
+   */
+  readonly joined?: { readonly seconds: number; readonly best: number };
 }
 
 export interface Judgement {
@@ -319,11 +324,16 @@ export class SpeakerLock {
     const adaptable = this.mixedTurn ? [] : this.adaptable;
     this.adaptable = [];
     this.mixedTurn = false;
+    // A held short turn counts with this one: the seconds add up, the best is the better of the two (its stretch was never embedded).
+    const { joined } = turn;
+    const best = Math.max(turn.best, joined?.best ?? -1);
+    const seconds = turn.seconds + (joined?.seconds ?? 0);
     // A stretch of `me` windows too short to compare is judged as a short turn is.
     const short =
-      turn.seconds < t.longSeconds || (turn.stretch !== undefined && turn.stretch.seconds < t.stageTwoMidSeconds);
-    const stage = learning || short || !turn.hasMe ? undefined : this.stageTwo(turn.stretch);
-    let accepted = learning || (short ? turn.best >= t.shortStrongScore : turn.hasMe && stage?.passed !== false);
+      seconds < t.longSeconds ||
+      (joined === undefined && turn.stretch !== undefined && turn.stretch.seconds < t.stageTwoMidSeconds);
+    const stage = learning || short || !turn.hasMe || joined !== undefined ? undefined : this.stageTwo(turn.stretch);
+    let accepted = learning || (short ? best >= t.shortStrongScore : turn.hasMe && stage?.passed !== false);
     if (accepted) {
       this.lastAcceptedEnd = turn.atMs;
       // Only a turn that was the caller's clear voice from end to end adapts the print: a mixed turn is how a TV got in.
@@ -340,13 +350,13 @@ export class SpeakerLock {
       const justAfter =
         this.lastAcceptedEnd !== undefined &&
         turn.atMs - this.lastAcceptedEnd <= t.shortGraceMs &&
-        turn.best >= (turn.overReply || turn.nearReply === true ? t.bareStopScore : t.otherScore);
+        best >= (turn.overReply || turn.nearReply === true ? t.bareStopScore : t.otherScore);
       // A stop word is the owner's cut while the reply plays, or just after its sound (it may be paused or hushed): but only in a voice
       // that scores as the caller's (`bareStopScore`); another voice's short phrase over the reply is never sent as the owner's turn
       // (the page still cuts the reply's AUDIO on its own words).
       accepted =
         justAfter ||
-        (turn.best >= t.bareStopScore &&
+        (best >= t.bareStopScore &&
           ((turn.overReply && stopsSpeech(turn.words)) || (turn.nearReply === true && hasStopWord(turn.words))));
       return accepted ? { verdict: 'me' } : { verdict: 'unsure', code: SPEAKER_DROP_CODES.unsure };
     }

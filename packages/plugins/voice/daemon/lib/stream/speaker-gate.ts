@@ -18,6 +18,7 @@ import {
   type SpeakerVerdict,
 } from '../../../contract/speaker.ts';
 import { type Claim, DroppedTurns, type DroppedWindow } from '../speaker/dropped.ts';
+import { HeldShort, SHORT_HOLD } from '../speaker/held-short.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
 import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
 import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stretch.ts';
@@ -90,6 +91,8 @@ export class SpeakerGate {
   private embeds: DroppedWindow[] = [];
   /** The last few turns the lock dropped, for "That was me": in memory only, gone with the stream. */
   private readonly dropped = new DroppedTurns();
+  /** A short turn the lock could not judge that scores as the caller's: held for the next turn, judged with it (V2). */
+  private readonly short = new HeldShort();
   /** How the person's claims ended (the newest few), each repeated in the snapshots of the next {@link SPEAKER_CLAIM_SHOWN_MS}, then gone. */
   private claims: { readonly outcome: ClaimOutcome; readonly untilMs: number }[] = [];
   private audioMs = 0;
@@ -225,6 +228,7 @@ export class SpeakerGate {
   end(): void {
     this.cancelTurn();
     this.lock = undefined;
+    this.short.clear();
     this.dropped.clear();
   }
 
@@ -305,9 +309,11 @@ export class SpeakerGate {
 
   /**
    * The drop code of the turn that just ended (at `atMs` on the stream clock, with these final words) when the lock does not let
-   * it through; `undefined` lets it through.
+   * it through; `undefined` lets it through. `holdable`: the stream may wait for more speech, so a turn too short to tell that
+   * scores as the caller's (`bareStopScore`) is HELD ({@link SHORT_HOLD}), not dropped: nothing is sent, and the next turn is judged
+   * with it. A bare stop is never held, a confident other voice (under that bar) is dropped as before.
    */
-  judge(atMs: number, words: string): SpeakerDropCode | undefined {
+  judge(atMs: number, words: string, holdable = false): SpeakerDropCode | typeof SHORT_HOLD | undefined {
     const lock = this.lock;
     const reading = this.reading;
     this.reading = undefined;
@@ -316,7 +322,13 @@ export class SpeakerGate {
     const seconds = Math.max(0, this.audioMs / 1000 - MARGIN_SECONDS);
     const wasLocked = lock.state === 'locked';
     const thrownVoice = this.thrownVoice();
+    // A held short turn counts with this one when this one scores as the caller's too; a bare stop is judged alone.
+    const stop = isStopWordOnly(words);
+    const carried = this.short.evidence;
+    const strong = best >= SPEAKER_THRESHOLDS.bareStopScore;
+    const joined = carried !== undefined && strong && !stop ? carried : undefined;
     const judgement = lock.judge({
+      ...(joined === undefined ? {} : { joined }),
       hasMe: reading.hasMe,
       best,
       seconds,
@@ -349,12 +361,18 @@ export class SpeakerGate {
     // (`thrownVoice`): its stop is not the caller's. With no thrown print (first learning) no verdict is the caller's.
     // Once locked that is asked of EVERY verdict: a `me` the short-turn rules gave (just after the caller) is no proof of the caller's voice.
     let code = judgement.code;
-    if (isStopWordOnly(words)) {
+    if (stop) {
       const callers = wasLocked ? stopIsCallers(judgement.verdict, best) : !thrownVoice;
       if (callers && code === SPEAKER_DROP_CODES.unsure) code = undefined;
       else if (!callers && code === undefined) code = SPEAKER_DROP_CODES.unsure;
       this.logStop(judgement.verdict, best, code === undefined);
       if (code === undefined) return undefined;
+    }
+    if (code === undefined && joined !== undefined) this.short.clear(); // the held words were judged with this turn and go with it
+    if (code === SPEAKER_DROP_CODES.unsure && holdable && strong && !stop) {
+      this.short.hold(seconds, best, this.embeds);
+      this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, turn: this.turn, held: 'short' });
+      return SHORT_HOLD;
     }
     if (code !== undefined) {
       // A mixed turn (the person's windows, then another voice's, and the page shows only the person's words) teaches the print the
@@ -367,6 +385,15 @@ export class SpeakerGate {
       );
     }
     return code;
+  }
+
+  /**
+   * Nothing followed a held short turn in time (or a bare stop came): it is dropped as it would have been, visible and claimable with
+   * "That was me" under `turn`, with `words` (the held ones, joined). Nothing held: nothing happens.
+   */
+  expireHold(turn: number, words: string): void {
+    const held = this.short.take();
+    if (held !== undefined) this.dropped.keep(turn, words, held.embeds);
   }
 
   /**

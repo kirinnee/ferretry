@@ -48,8 +48,10 @@ describe('(a) the speaker lock never drops an unsure bare stop', () => {
     expect(r.sent).toHaveLength(1);
   });
 
-  test('a sentence with "stop" in it is not a bare stop: an unsure one is still dropped', async () => {
+  test('a sentence with "stop" in it is not a bare stop: an unsure one is held (V2), then dropped unsent', async () => {
     const r = await later(BORDER, 'Stop, use the other file.', 600);
+    expect(r.sent).toHaveLength(1); // held for more speech, nothing sent
+    await r.talk(6_000);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'speaker_unsure' });
     expect(r.sent).toHaveLength(1);
   });

@@ -6,6 +6,10 @@
  * stays until the chat has the real message, the row whose send id is `<streamId>:<turn>`, and then the bubble is gone: to the
  * person it was one message that corrected itself. It is never sent, never stored and never read aloud. Reduced motion: no fade.
  *
+ * Words the machine HOLDS (an unfinished sentence, or a turn too short to tell) are ONE bubble marked "Not sent yet" that grows as
+ * more words join it (the draft reducer, `draft.ts`); when it sends, the chat's own message replaces it, and when it runs out it is
+ * the greyed one below. Never a stack of fragments.
+ *
  * A turn the SPEAKER LOCK did not send (another voice, or too short to tell) stays as a GREYED, struck-through bubble with the
  * reason under it ("Not sent — another voice"): the person sees what was ignored. It is never a message. Under it ONE button,
  * "That was me", sends those words at once as the person's own message (the machine does it, and learns the voice); it hides on the
@@ -20,7 +24,7 @@ import {
   CLAIM_LABEL,
   sendClaim,
 } from '../features/speaker-lock/claim.ts';
-import { notSentLabel } from '../features/speaker-lock/speaker-view.ts';
+import { HELD_LABEL, notSentLabel } from '../features/speaker-lock/speaker-view.ts';
 import type { LiveDraft } from '../lib/voice-mode/draft.ts';
 import { Button } from '../shell-voice.ts';
 
@@ -84,13 +88,32 @@ function NotSentBubble({
   );
 }
 
+/** Words the machine holds: one message that has not been sent, with the words so far and a small badge saying so. */
+function HeldBubble({ draft }: { readonly draft: LiveDraft }) {
+  return (
+    <div
+      aria-live="off"
+      className="fy-voice-draft fy-voice-draft--held"
+      data-live-draft={draft.turn}
+      data-live-draft-held="true"
+    >
+      <span className="fy-voice-draft__held-words">{draft.text}</span>
+      <span className="kt-badge fy-voice-draft__held-badge">
+        <span className="kt-badge__text">{HELD_LABEL}</span>
+      </span>
+    </div>
+  );
+}
+
 export function LiveDraftBubbles({ drafts, rows, ferretId }: LiveDraftProps) {
   const shown = pendingDrafts(drafts, rows);
   if (shown.length === 0) return null;
   return (
     <>
       {shown.map(draft =>
-        draft.notSent !== undefined ? (
+        draft.held === true ? (
+          <HeldBubble draft={draft} key={draft.turn} />
+        ) : draft.notSent !== undefined ? (
           <NotSentBubble
             draft={draft}
             key={draft.turn}
