@@ -39,7 +39,7 @@ const words = (size: number): string => 'ordinary words '.repeat(Math.ceil(size 
 const CAP = 48_900_000;
 
 describe('the mailbox masking never holds the main thread for long', () => {
-  it('a 48.9 MB masked body (one string): p99 gap under 60 ms', async () => {
+  it('a 48.9 MB masked body (one string): p90 gap under 60 ms', async () => {
     // The handler's own answer is built before the clock starts: only what maskedBody does with it is measured.
     const built = jsonResponse({ message: words(CAP), id: 'x' });
     const route = maskedBody(redaction, async () => built);
@@ -53,7 +53,7 @@ describe('the mailbox masking never holds the main thread for long', () => {
   // DECLARED GAP (M, load 10-15): the answer is parsed and serialised whole, and JSON.stringify of 36 MB of 150,000 small
   // objects is one hold of 32-52 ms by itself (JSON.parse 11-14 ms), which no mask can slice. The walk between them is paced
   // (the timer keeps ticking); the bound is therefore 100 ms, a guard on the walk, not the 60 ms of the row. Reported to anitra.
-  it('a 150,000-string body (many small texts): the walk is paced, p99 gap under 100 ms', async () => {
+  it('a 150,000-string body (many small texts): the walk is paced, p90 gap under 100 ms', async () => {
     const built = jsonResponse({
       rows: Array.from({ length: 150_000 }, (_, id) => ({ id, message: `${words(200)} ${KEY}` })),
     });
@@ -66,7 +66,7 @@ describe('the mailbox masking never holds the main thread for long', () => {
     expect(holdProblems(gaps, 100)).toEqual([]);
   }, 120_000);
 
-  it('a ledger of 40 records of 1.2 MB (the tracker`s read, message and matchText): p99 gap under 60 ms', async () => {
+  it('a ledger of 40 records of 1.2 MB (the tracker`s read, message and matchText): p90 gap under 60 ms', async () => {
     const records = Array.from({ length: 40 }, (_, index) => ({
       sendId: `s${index}`,
       message: `${words(1_200_000)} ${KEY}`,

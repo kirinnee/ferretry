@@ -62,6 +62,41 @@ The generic agenda answer **refuses** `kind: 'input'` (400 `use_input_form`), so
 typed into the agent's pane as `[answer to ^A7] hunter2`. The agent adds `kind: 'input'` items only
 through the input tool; the generic add refuses it.
 
+### Where the owner answers: the Requests modal
+
+An input is the first **Request** the app shows in the one **Requests modal**, and Asks (not Vault) owns that modal
+(`packages/core/asks/app/features/requests/`). The shell mounts it once per paired machine at the frame root
+(`shell.background`), so it is there on every page, phone included, and it draws nothing while no Request waits.
+
+- **Vault gives it Requests; it does not host it.** Vault's app half mounts a background view that registers Vault's
+  _request kind_ with the shell's request seam (`useRegisterRequestKind`, `@ferretry/app`). A kind reads this machine's
+  waiting Requests (`GET /v1/input-requests`, quiet) and says when they changed (an ask changing); each carries its
+  `ask` (`A7`), a `rank`, when it was raised, a heading and how to draw itself. Asks never reads inside one, and Vault
+  never reads the queue.
+- **Order.** The lowest rank first (a code is rank 0: it expires in seconds), the newest first inside a rank. A Request past
+  `pending` (delivering, delivered, refused, expired, cancelled) stays on screen while it is the one shown, so it can say
+  what happened, and is never offered next.
+- **One modal at a time, app-wide.** Every open dialog makes the page inert, so two machines' modals would lock each other
+  out: a machine with a Request joins one queue and shows when it holds the seat. The dialog stays mounted while it waits and
+  after it closes, so the focus goes back to where it was.
+- **A tap names a Request.** `?ask=A3` on a notification's routed address (`notificationOpened`), an app opened cold by that
+  address, and `openRequest({ daemon, ask })` all open exactly that Request. `openRequest` is on the shell's public
+  API (`@ferretry/app`, beside `useRegisterRequestKind`), so any plugin's app half can call it; the modal consumes the same
+  dispatch. The tap stays pending until a kind lists that Request and nothing else is opened meanwhile. A tap the app was
+  opened with (cold, or made before the modal mounted) cannot know every kind has registered (Vault registers a moment after
+  Asks), so only a 10 s deadline gives it up; a tap made while the app runs is also given up once every registered kind has
+  listed since it without the Request, or after 5 s (then the queue order takes over). A machine with no such Request opens nothing; a locked machine says so,
+  with the Unlock.
+- **Each kind is read on its own.** A kind keeps its own last list, at most one read in flight, and a dirty mark: its change
+  event re-reads that kind only (once, when the read in flight finishes), so a finished read is never discarded for a newer
+  one. A kind that is slow shows nothing of its own yet and holds no other kind's Requests back; a kind that cannot be read
+  right now keeps showing what it last listed; a kind that leaves (even the last) takes its Requests and the seat at once.
+- **A Request older than a minute** is observed by its kind the moment it opens (`observe`), and the list is read again.
+- **Agendas are unchanged**: an agenda item is still answered on its own page; the modal is only for a Request that needs a
+  typed or tapped answer now. `<html data-fy-input-modal="open">` is the one plain signal that the modal is up.
+
+The dialog is one call site (`requests-host.tsx`); the full-screen variant is a change to that call alone.
+
 ## The shapes
 
 - **`InputRaiseSchema`**: what the agent says: the target (`%terminal:<key>` or `%browser:<key>`), a

@@ -8,7 +8,7 @@ import { TranscriptFiles } from '../../daemon/adapters/transcripts.ts';
 import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 import { SECRET, standIn } from '../support/masking-stand-in.ts';
 
-test('an 8 MiB record: p99 gap under 60 ms, and the sync text is never asked for it', async () => {
+test('an 8 MiB record: p90 gap under 60 ms, and the sync text is never asked for it', async () => {
   const gauge = { big: 0, sliced: 0 };
   const written: unknown[] = [];
   const files = new TranscriptFiles(
