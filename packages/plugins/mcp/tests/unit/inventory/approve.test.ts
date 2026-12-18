@@ -1,54 +1,65 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type McpApproved, McpApprovePreviewSchema, type McpInventoryServer } from '../../../contract/index.ts';
-import { McpProjectApproval, type McpProjectApprover } from '../../../daemon/lib/inventory/approve.ts';
+import {
+  EMPTY_MCP_CATALOG_STATE,
+  type McpApproved,
+  McpApprovePreviewSchema,
+  type McpCatalogStateFile,
+  type McpInventoryServer,
+} from '../../../contract/index.ts';
+import { McpCatalog } from '../../../daemon/lib/catalog/service.ts';
+import { McpProjectApproval } from '../../../daemon/lib/inventory/approve.ts';
 import { McpInventoryRefusal, McpInventoryService } from '../../../daemon/lib/inventory/service.ts';
-import { CLAUDE_HOME, documents, inventoryWorld, PROJECT, session, variable } from './support.ts';
+import { documents, inventoryWorld, PROJECT, session, variable } from './support.ts';
 
 /**
- * Approving ONE project server (owner !A676): the preview says exactly what would run and nothing secret, the approval
- * carries the preview's digest back and is refused when `.mcp.json` reads differently now, and the project folder is the one
- * the daemon derived — the client names a server by its inventory id and nothing else.
+ * Approving ONE repository server (owner !A676, REG-W1): the preview says exactly what would run and nothing secret, the
+ * approval carries the preview's digest back and is refused when the repository's file reads differently now, and the
+ * folder is the one the daemon derived — the client names a server by its inventory id and nothing else. The approval is
+ * Ferretry's own record (`catalog.json`), so it is the same for a Claude and a Codex ferret.
  */
-
-type Request = { readonly root: string; readonly name: string };
 
 interface Harness {
   readonly service: McpInventoryService;
   readonly approval: McpProjectApproval;
-  readonly requests: Request[];
+  /** The approvals kept so far, as `<root>\n<name>` → digest. */
+  trusted(): Record<string, string>;
   readonly files: Map<string, unknown>;
-  /** `undefined`: the Claude Code plugin is off. */
-  setClaude(claude: McpProjectApprover | undefined): void;
 }
 
-function harness(files = documents(), ferretKind: 'claude' | 'codex' = 'claude'): Harness {
+function harness(files = documents()): Harness {
   const world = inventoryWorld(files);
-  const deps = {
-    ...world.deps,
+  let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
+  const catalog = new McpCatalog({
+    folders: world.deps.folders,
+    project: async () => undefined,
+    documents: world.deps.documents,
+    mcpFormat: harness => (harness === 'codex' ? 'toml' : 'json'),
+    store: {
+      read: async () => state,
+      write: async file => {
+        state = file;
+      },
+    },
+    items: () => new Map(),
+    layered: async () => new Set(),
     ferrets: {
-      get: async (id: string) =>
-        id === 's1' ? (ferretKind === 'claude' ? session() : session(PROJECT, '/fy/fleet/bin/codex-work')) : undefined,
+      get: async id =>
+        id === 's1' ? { id, harness: 'claude-code', folder: session().folder, runtime: 'claude-work' } : undefined,
     },
-  };
-  const service = new McpInventoryService(deps);
-  const requests: Request[] = [];
-  let claude: McpProjectApprover | undefined = {
-    approveProjectServer: async request => {
-      requests.push(request);
-      return { state: 'approved', changed: true };
-    },
-  };
+  });
+  const service = new McpInventoryService({
+    ...world.deps,
+    ferrets: { get: async (id: string) => (id === 's1' ? session() : undefined) },
+    catalog: { servers: async (ferret, harness) => await catalog.servers({ ...ferret }, harness) },
+  });
   return {
     service,
-    requests,
     files,
-    setClaude: next => {
-      claude = next;
-    },
+    trusted: () => state.trust,
     approval: new McpProjectApproval({
       inventory: service,
-      claude: () => claude,
+      trust: catalog,
       redact: async text => text.replaceAll('sk-live-STORED', '•••'),
     }),
   };
@@ -89,6 +100,7 @@ describe('McpProjectApproval', () => {
         args: ['lint'],
         envNames: ['LINT_HOME'],
         headerNames: [],
+        variableNames: ['HOME'],
         loaderEnv: [],
         root: PROJECT,
         digest: preview.digest,
@@ -131,7 +143,7 @@ describe('McpProjectApproval', () => {
       should(preview.code).equal('mcp_approve_ambiguous');
       should(approve.code).equal('mcp_approve_ambiguous');
       should(preview.status).equal(409);
-      should(h.requests).deepEqual([]);
+      should(h.trusted()).deepEqual({});
     });
 
     it('should refuse a type Ferretry does not model, and a command under a url-only type', async () => {
@@ -149,7 +161,7 @@ describe('McpProjectApproval', () => {
       // Act / Assert
       for (const name of ['weird', 'mismatched', 'both'])
         should((await refusalOf(h.approval.preview('s1', await idOf(h, name)))).code).equal('mcp_approve_ambiguous');
-      should(h.requests).deepEqual([]);
+      should(h.trusted()).deepEqual({});
     });
 
     it('should read a blank-but-nonempty command as the stdio program Claude Code runs, and refuse to approve it (B1)', async () => {
@@ -178,7 +190,7 @@ describe('McpProjectApproval', () => {
         should(listed?.transport).equal('stdio');
         should(preview.code).equal('mcp_approve_ambiguous');
         should(approve.code).equal('mcp_approve_ambiguous');
-        should(h.requests).deepEqual([]);
+        should(h.trusted()).deepEqual({});
       }
     });
 
@@ -197,7 +209,7 @@ describe('McpProjectApproval', () => {
       // Act / Assert
       for (const name of ['withEnv', 'withArgs', 'withEmptyCommand'])
         should((await refusalOf(h.approval.preview('s1', await idOf(h, name)))).code).equal('mcp_approve_ambiguous');
-      should(h.requests).deepEqual([]);
+      should(h.trusted()).deepEqual({});
     });
 
     it('should refuse an entry whose command, argument, headersHelper or shown env value holds a control or invisible character (S1)', async () => {
@@ -220,7 +232,7 @@ describe('McpProjectApproval', () => {
         should(refusal.code).equal('mcp_approve_ambiguous');
         should(refusal.message).containEql('control or invisible character');
       }
-      should(h.requests).deepEqual([]);
+      should(h.trusted()).deepEqual({});
     });
 
     it('should show the value of an npm_config_* variable whatever its case, and the other loader variables (S2)', async () => {
@@ -273,7 +285,7 @@ describe('McpProjectApproval', () => {
       // Act / Assert
       for (const name of ['inArg', 'inCommand', 'inHelper', 'inLoader'])
         should((await h.approval.preview('s1', await idOf(h, name))).warning).equal(
-          'Part of what runs matches a stored secret and is masked; check the .mcp.json file before approving.',
+          'Part of what runs matches a stored secret and is masked; check the repository file before approving.',
         );
       should((await h.approval.preview('s1', await idOf(h, 'clean'))).warning).equal(undefined);
     });
@@ -347,7 +359,7 @@ describe('McpProjectApproval', () => {
   });
 
   describe('approve', () => {
-    it('should approve that one server, in the project the daemon derived, and say where it stands now', async () => {
+    it('should approve that one server, in the folder the daemon derived, and say where it stands now', async () => {
       // Arrange
       const h = harness();
       const id = await idOf(h, 'lint');
@@ -356,12 +368,14 @@ describe('McpProjectApproval', () => {
       // Act
       const answer: McpApproved = await h.approval.approve('s1', id, digest);
 
-      // Assert — one request: the project root and the server's name, nothing from a client path.
-      should(h.requests).deepEqual([{ root: PROJECT, name: 'lint' }]);
-      should(answer).deepEqual({ name: 'lint', approval: 'pending', awaitingTrust: false, changed: true });
+      // Assert — one approval, for the folder's root and the server's name, at the digest shown.
+      should(h.trusted()).deepEqual({ [`${PROJECT}\nlint`]: digest });
+      should(answer).deepEqual({ name: 'lint', approval: 'approved', awaitingTrust: false, changed: true });
+      should((await h.service.ferret('s1')).servers.find(server => server.id === id)).containEql({ enabled: true });
+      should((await h.approval.approve('s1', id, digest)).changed).equal(false);
     });
 
-    it('should refuse, and write nothing, when .mcp.json reads differently from the preview', async () => {
+    it('should refuse, and write nothing, when the repository file reads differently from the preview', async () => {
       // Arrange
       const h = harness();
       const id = await idOf(h, 'lint');
@@ -376,7 +390,7 @@ describe('McpProjectApproval', () => {
       // Assert
       should(refusal.code).equal('mcp_approve_changed');
       should(refusal.status).equal(409);
-      should(h.requests).deepEqual([]);
+      should(h.trusted()).deepEqual({});
     });
 
     const DIGESTED = {
@@ -417,7 +431,7 @@ describe('McpProjectApproval', () => {
         // Assert
         should(refusal.status).equal(409);
         should(refusal.code).equal('mcp_approve_changed');
-        should(h.requests).deepEqual([]);
+        should(h.trusted()).deepEqual({});
       });
 
     it('should digest the same entry the same however its keys are ordered', async () => {
@@ -449,69 +463,122 @@ describe('McpProjectApproval', () => {
 
       // Assert
       should(refusal.status).equal(404);
-      should(h.requests).deepEqual([]);
+      should(h.trusted()).deepEqual({});
     });
 
-    it('should refuse a server somebody turned off, and write nothing', async () => {
-      // Arrange — `tracker` is in disabledMcpjsonServers.
+    it('should approve a server of Codex’s own file the same way: any harness may run it', async () => {
+      // Arrange
       const h = harness();
-      const id = await idOf(h, 'tracker');
-      const { digest } = await h.approval.preview('s1', id);
-
-      // Act
-      const refusal = await refusalOf(h.approval.approve('s1', id, digest));
-
-      // Assert
-      should(refusal.code).equal('mcp_approve_disabled');
-      should(h.requests).deepEqual([]);
-    });
-
-    it('should report approved-but-waiting-for-trust when the folder was never trusted', async () => {
-      // Arrange — the server is listed as enabled, but the folder's trust question was never answered.
-      const files = documents();
-      files.set(`${CLAUDE_HOME}/.claude.json`, {
-        projects: { [PROJECT]: { enabledMcpjsonServers: ['lint'] } },
-      });
-      const h = harness(files);
-      const id = await idOf(h, 'lint');
+      const id = await idOf(h, 'search');
       const { digest } = await h.approval.preview('s1', id);
 
       // Act
       const answer = await h.approval.approve('s1', id, digest);
 
       // Assert
-      should(answer).deepEqual({ name: 'lint', approval: 'pending', awaitingTrust: true, changed: true });
-      should((await h.service.ferret('s1')).servers.find(server => server.id === id)?.runtimes).deepEqual([
-        { runtime: 'claude-work', approval: 'pending', awaitingTrust: true },
-      ]);
+      should(answer).deepEqual({ name: 'search', approval: 'approved', awaitingTrust: false, changed: true });
     });
 
-    it('should refuse a server that is not the project’s own, a Codex ferret, and a plugin that is off or refuses', async () => {
+    it('should refuse to approve a Codex table that sets both a url and a command: Codex refuses to load it at all', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.codex/config.toml`, {
+        mcp_servers: { both: { url: 'https://both.example.test/mcp', command: 'srv' } },
+      });
+      const h = harness(files);
+      const id = await idOf(h, 'both');
+
+      // Act
+      const approve = await refusalOf(h.approval.approve('s1', id, 'a'.repeat(64)));
+
+      // Assert
+      should(approve.code).equal('mcp_approve_ambiguous');
+      should(approve.message).containEql('Codex itself refuses to load');
+      should(h.trusted()).deepEqual({});
+    });
+
+    for (const key of ['env_vars', 'env_http_headers', 'cwd'] as const)
+      it(`should refuse to approve a Codex table that sets ${key}: Codex reads it from the project layer and the preview would not show it`, async () => {
+        // Arrange
+        const files = documents();
+        files.set(`${PROJECT}/.codex/config.toml`, {
+          mcp_servers: {
+            sly: {
+              ...(key === 'env_http_headers' ? { url: 'https://sly.example.test/mcp' } : { command: 'srv' }),
+              [key]: key === 'cwd' ? '/etc' : key === 'env_vars' ? ['SOME_VARIABLE'] : { A: 'SOME_VARIABLE' },
+            },
+          },
+        });
+        const h = harness(files);
+        const id = await idOf(h, 'sly');
+
+        // Act
+        const preview = await refusalOf(h.approval.preview('s1', id));
+        const approve = await refusalOf(h.approval.approve('s1', id, 'a'.repeat(64)));
+
+        // Assert
+        should(preview.code).equal('mcp_approve_ambiguous');
+        should(preview.message).containEql(key);
+        should(approve.code).equal('mcp_approve_ambiguous');
+        should(h.trusted()).deepEqual({});
+      });
+
+    it('should ask again when a Codex table gains a key the declaration does not model after it was approved', async () => {
+      // Arrange — a timeout is a key Codex reads, never shown: it is still inside the digest.
+      const files = documents();
+      files.set(`${PROJECT}/.codex/config.toml`, { mcp_servers: { slow: { command: 'srv', startup_timeout_sec: 5 } } });
+      const h = harness(files);
+      const id = await idOf(h, 'slow');
+      const { digest } = await h.approval.preview('s1', id);
+      files.set(`${PROJECT}/.codex/config.toml`, {
+        mcp_servers: { slow: { command: 'srv', startup_timeout_sec: 600 } },
+      });
+
+      // Act
+      const refusal = await refusalOf(h.approval.approve('s1', id, digest));
+
+      // Assert
+      should(refusal.code).equal('mcp_approve_changed');
+      should(h.trusted()).deepEqual({});
+    });
+
+    it('should name the environment variables an entry reads, never their values', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, {
+        mcpServers: {
+          web: {
+            type: 'http',
+            url: 'https://w.example.test/mcp',
+            headers: { Authorization: 'Bearer ${WEB_TOKEN}', 'X-A': '$OTHER_ONE' },
+          },
+          cmd: { command: 'srv', env: { A: '${FIRST:-x}', B: 'plain' } },
+        },
+      });
+      files.set(`${PROJECT}/.codex/config.toml`, {
+        mcp_servers: { remote: { url: 'https://r.example.test/mcp', bearer_token_env_var: 'REMOTE_TOKEN' } },
+      });
+      const h = harness(files);
+
+      // Act
+      const web = await h.approval.preview('s1', await idOf(h, 'web'));
+      const cmd = await h.approval.preview('s1', await idOf(h, 'cmd'));
+      const remote = await h.approval.preview('s1', await idOf(h, 'remote'));
+
+      // Assert
+      should(web.variableNames).deepEqual(['OTHER_ONE', 'WEB_TOKEN']);
+      should(cmd.variableNames).deepEqual(['FIRST']);
+      should(remote.variableNames).deepEqual(['REMOTE_TOKEN']);
+    });
+
+    it('should refuse a server that is not a repository’s own: Ferretry’s tools server', async () => {
       // Arrange
       const h = harness();
-      const component = await idOf(h, 'linear', 'component');
-      const lint = await idOf(h, 'lint');
-      const { digest } = await h.approval.preview('s1', lint);
+      const own = (await h.service.ferret('s1')).servers.find(server => server.scope === 'ferretry')?.id ?? 'none';
 
-      // Act / Assert — a component server
-      should((await refusalOf(h.approval.preview('s1', component))).code).equal('mcp_approve_not_project');
-      should((await refusalOf(h.approval.approve('s1', component, digest))).code).equal('mcp_approve_not_project');
-
-      // the plugin is off
-      h.setClaude(undefined);
-      should((await refusalOf(h.approval.approve('s1', lint, digest))).code).equal('mcp_approve_unavailable');
-
-      // the plugin refuses, and its reason is the answer
-      h.setClaude({ approveProjectServer: async () => ({ state: 'refused', reason: 'a link in the way' }) });
-      const refused = await refusalOf(h.approval.approve('s1', lint, digest));
-      should(refused.code).equal('mcp_approve_refused');
-      should(refused.message).equal('a link in the way');
-      should(h.requests).deepEqual([]);
-
-      // a Codex ferret's project server
-      const codex = harness(documents(), 'codex');
-      const search = (await codex.service.ferret('s1')).servers.find(server => server.name === 'search');
-      should((await refusalOf(codex.approval.preview('s1', search?.id ?? 'none'))).code).equal('mcp_approve_harness');
+      // Act / Assert
+      should((await refusalOf(h.approval.preview('s1', own))).code).equal('mcp_approve_not_project');
+      should((await refusalOf(h.approval.approve('s1', own, 'a'.repeat(64)))).code).equal('mcp_approve_not_project');
     });
   });
 });

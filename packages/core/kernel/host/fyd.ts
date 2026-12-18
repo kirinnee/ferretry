@@ -5,10 +5,10 @@
 import { clearYamlLogSwitches } from '@ferretry/std/yaml';
 import { chmod, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import type { DaemonImplementation } from '../manifest/implement.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { childEnvironments } from './adapters/process.ts';
 import { answerArguments, EXIT_USAGE } from './arguments.ts';
+import type { GeneratedRegistry } from './generated-registry.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
 import { PLUGIN_CHILD_FLAG, runPluginChild } from './plugin-child.ts';
 import { runCheck } from './check-run.ts';
@@ -23,11 +23,6 @@ import { filterByLevel, renderSettings, settingsForRun } from './home-settings.t
 import { stopOnSignalReporting } from './stop-signals.ts';
 import { bootTimings } from './session/timings.ts';
 import { bundledInstructionText, fileLogSink, realAdapters } from './wiring.ts';
-
-interface GeneratedRegistry {
-  readonly daemonImplementations: readonly DaemonImplementation[];
-  readonly contractHashes?: Readonly<Record<string, { readonly effective: string; readonly member?: string }>>;
-}
 
 /** The manifest's version, which `scripts/release/bump.sh` stamps; the JSON import is bundled into the compiled binary. */
 const VERSION = pkg.version;
@@ -111,6 +106,7 @@ async function main(): Promise<number> {
       childEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: homedir() },
       ...childEnvironments(process.env),
     }),
+    clientHash: id => registry.clientHalfHashes?.[id],
     contractHash: (id, surface) =>
       (surface === 'member' ? registry.contractHashes?.[id]?.member : registry.contractHashes?.[id]?.effective) ??
       'unhashed',

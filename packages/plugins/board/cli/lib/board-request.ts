@@ -20,7 +20,7 @@ import {
   type TaskRef,
   type TaskVisibility,
   CardVisibilitySchema,
-  DependencyUntilSchema,
+  BlockWordSchema,
   ExternalLaneTriggerSchema,
   parseTaskRef,
   prUrlParts,
@@ -235,26 +235,74 @@ export function buildTriggerAction(event: string, reason?: string): TaskActionRe
 
 export const buildFocusAction = (): TaskActionRequest => ({ action: 'focus' });
 
-export const buildBlockAction = (why: readonly string[]): TaskActionRequest =>
-  action({ action: 'block', reason: words(why) }, 'cannot block (say why)');
+/** What `fy task block --kind` adds to a block: its kind, the task it waits on, the event that frees it, a nudge date. */
+export interface BlockKindOptions {
+  readonly kind?: string;
+  readonly on?: string;
+  readonly freedBy?: string;
+  readonly nudge?: string;
+}
 
-export const buildUnblockAction = (reason: string | undefined): TaskActionRequest =>
-  action(
-    { action: 'unblock', ...(present(reason) === undefined ? {} : { reason: present(reason) }) },
+const wordOption = (value: string | undefined, label: string): string | undefined => {
+  const given = present(value);
+  if (given === undefined) return undefined;
+  const parsed = BlockWordSchema.safeParse(given);
+  return parsed.success
+    ? parsed.data
+    : refuse(`${label} must be a lowercase word, dashes allowed (build-after), got "${given}"`);
+};
+
+export const buildBlockAction = (why: readonly string[], options: BlockKindOptions = {}): TaskActionRequest => {
+  const kind = wordOption(options.kind, '--kind');
+  const freedBy = wordOption(options.freedBy, '--freed-by');
+  const on = present(options.on);
+  const nudge = present(options.nudge);
+  if (kind === undefined && (on !== undefined || freedBy !== undefined || nudge !== undefined))
+    refuse('--on, --freed-by and --nudge need --kind: what kind of wait is it?');
+  return action(
+    {
+      action: 'block',
+      reason: words(why),
+      ...(kind === undefined ? {} : { kind }),
+      ...(on === undefined ? {} : { on: requireTaskRef(on, '--on') }),
+      ...(freedBy === undefined ? {} : { freedBy }),
+      ...(nudge === undefined ? {} : { nudgeAt: nudge }),
+    },
+    'cannot block (say why)',
+  );
+};
+
+export const buildUnblockAction = (
+  reason: string | undefined,
+  options: { readonly kind?: string; readonly on?: string } = {},
+): TaskActionRequest => {
+  const kind = wordOption(options.kind, '--kind');
+  const on = present(options.on);
+  if (kind === undefined && on !== undefined) refuse('--on needs --kind: which block is it?');
+  return action(
+    {
+      action: 'unblock',
+      ...(present(reason) === undefined ? {} : { reason: present(reason) }),
+      ...(kind === undefined ? {} : { kind }),
+      ...(on === undefined ? {} : { on: requireTaskRef(on, '--on') }),
+    },
     'cannot unblock',
   );
+};
 
 export function buildDependAction(
   dependency: string,
-  options: { readonly until?: string; readonly override?: string },
+  options: { readonly until?: string; readonly freedBy?: string; readonly override?: string },
 ): TaskActionRequest {
-  const until = requireChoice(present(options.until) ?? 'shipped', DependencyUntilSchema.options, '--until');
+  const until = wordOption(options.until, '--until') ?? 'shipped';
+  const freedBy = wordOption(options.freedBy, '--freed-by');
   const override = present(options.override);
   return action(
     {
       action: 'depend',
       task: requireTaskRef(dependency, 'dependency id'),
       until,
+      ...(freedBy === undefined ? {} : { freedBy }),
       ...(override === undefined ? {} : { override: { reason: override } }),
     },
     'cannot depend',

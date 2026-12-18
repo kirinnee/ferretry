@@ -384,6 +384,18 @@ export function deriveLoginChange(
         orphanedSecrets: [],
       };
     }
+    case 'login.auto-move':
+      return {
+        writes: [{ id: change.id, patch: { allowAutoMove: change.allowed ? true : undefined } }],
+        summary: `${change.allowed ? 'Allow' : 'Stop allowing'} automatic moves for login ${change.id}`,
+        consequences: change.allowed
+          ? [
+              'The Warden may move a ferret between this login and another one by itself, only when you marked both.',
+              'A change by anyone but you waits for your confirmation.',
+            ]
+          : ['The Warden asks you before moving a ferret to or from this login.'],
+        orphanedSecrets: [],
+      };
     case 'login.enable':
       return {
         writes: [{ id: change.id, patch: { disabled: undefined } }],

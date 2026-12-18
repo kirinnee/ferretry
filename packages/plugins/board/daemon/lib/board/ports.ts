@@ -229,6 +229,8 @@ export interface BoardStore {
 export interface LaneSetSource {
   /** The board a session works on: its `config.projectId`. `UNFILED_PROJECT_ID` when it has none. */
   projectOf(ferret: string): Promise<BoardProjectId>;
+  /** The order a card's pull requests merge in across the project's repos (`owner/name`, first merges first); empty when Projects is off or the board is Unfiled. */
+  repoOrder(projectId: BoardProjectId): Promise<readonly string[]>;
   /** A project's current lane set, or `null` while it has none (a create or refile there is refused). */
   laneSet(projectId: BoardProjectId): Promise<LaneSet | null>;
 }

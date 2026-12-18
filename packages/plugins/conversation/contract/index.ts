@@ -10,6 +10,7 @@ export * from './hooks.ts';
 export * from './lines.ts';
 export * from './ids.ts';
 export * from './policy.ts';
+export * from './pending-tool-use.ts';
 export * from './port.ts';
 export * from './state.ts';
 export * from './wire-channel.ts';

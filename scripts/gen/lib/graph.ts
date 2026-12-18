@@ -3,6 +3,7 @@
  * the edges `needs` and taken hooks make, the order they give, and every way the graph can be wrong
  * (`plugin-graph`, `core-closed`). Pure over loaded manifests; no subsystem is named.
  */
+import { RUNNER_KEYS } from '../../../packages/core/ferrets/contract/ids.ts';
 import { CORE_IDS, KERNEL_BOUND_PORTS, KERNEL_ONLY_PORTS } from '../../../packages/core/kernel/contract/index.ts';
 import type { HookDef, PortToken } from '../../../packages/core/kernel/contract/index.ts';
 import {
@@ -258,4 +259,77 @@ export function hookOrder(graph: StartGraph): ReadonlyMap<string, readonly { id:
         b.priority - a.priority || (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0) || a.id.localeCompare(b.id),
     );
   return result;
+}
+
+/**
+ * `chat-set-closed` (docs/code-plugins.md "Simple mode"): a chat-set plugin NEEDS only the core or another chat-set
+ * plugin, because simple mode turns every other plugin off and the chat set must still run. The core is checked by
+ * `core-closed`; this is the same rule one ring out. Only a hard `needs` is closed: a `uses` or a taken hook is
+ * optional by definition (the plugin runs when the provider is off), and the simple-mode boot test is what proves the
+ * chat set really does run without them.
+ */
+export function chatSetClosedFindings(graph: StartGraph): Finding[] {
+  const check = 'chat-set-closed';
+  const findings: Finding[] = [];
+  const kept = (id: string): boolean => isCore(id) || graph.manifests.get(id)?.chatSet === true;
+  for (const id of graph.ids.filter(candidate => graph.manifests.get(candidate)?.chatSet === true)) {
+    const manifest = graph.manifests.get(id) as Manifest;
+    for (const token of tokens(manifest.needs))
+      for (const provider of graph.providers.get(token.name) ?? [])
+        if (!kept(provider))
+          findings.push({ check, where: id, message: `needs "${token.name}", provided by plugin ${provider}` });
+  }
+  return findings;
+}
+
+/** What the kept set (core + chat set) must still PROVIDE, or simple mode strands a chat (docs/simple-mode.md). */
+export interface SimpleModeNeeds {
+  /** hook name → the keys some kept plugin must take */
+  readonly hooks: Readonly<Record<string, readonly string[]>>;
+  /** port names some kept plugin must provide */
+  readonly ports: readonly string[];
+}
+
+/**
+ * The real requirement: a ferret of every harness runs on `tmux` or `acp` (every `RUNNER_KEYS` key, so a new runner
+ * must be provided or the check says so), a browser reaches the daemon over `direct` or `relay`, and each ferret's
+ * memory-capped slice comes from `placement`.
+ */
+export const SIMPLE_MODE_NEEDS: SimpleModeNeeds = {
+  hooks: { runners: RUNNER_KEYS, carriers: ['direct', 'relay'] },
+  ports: ['placement'],
+};
+
+/**
+ * `chat-set-closed`, second half: closure over `needs` is not enough, because a runner, a carrier or the placement
+ * port is reached by a taken hook or an optional `uses` that no `needs` names, and the plugin that serves it may sit
+ * outside the set (the miss that left simple mode with no runner and no way in). Each required key or port has to have
+ * a provider that is core or in the chat set.
+ */
+export function chatSetServesFindings(graph: StartGraph, required: SimpleModeNeeds = SIMPLE_MODE_NEEDS): Finding[] {
+  const check = 'chat-set-closed';
+  const findings: Finding[] = [];
+  const kept = (id: string): boolean => isCore(id) || graph.manifests.get(id)?.chatSet === true;
+  for (const [hook, keys] of Object.entries(required.hooks))
+    for (const key of keys) {
+      const takers = graph.ids.filter(id =>
+        (graph.manifests.get(id)?.hooks?.takes ?? []).some(take => take.hook.name === hook && take.key === key),
+      );
+      if (!takers.some(kept))
+        findings.push({
+          check,
+          where: takers[0] ?? hook,
+          message: `simple mode keeps no taker of ${hook}:${key}${takers.length > 0 ? ` (only ${takers.join(', ')}, not in the chat set)` : ''}`,
+        });
+    }
+  for (const port of required.ports)
+    if (!(graph.providers.get(port) ?? []).some(kept)) {
+      const only = graph.providers.get(port) ?? [];
+      findings.push({
+        check,
+        where: only[0] ?? port,
+        message: `simple mode keeps no provider of port "${port}"${only.length > 0 ? ` (only ${only.join(', ')}, not in the chat set)` : ''}`,
+      });
+    }
+  return findings;
 }

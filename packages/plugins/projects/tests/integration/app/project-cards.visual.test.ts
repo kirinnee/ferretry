@@ -306,3 +306,62 @@ describe('the Projects list reads as cards', () => {
       expect(width[0]).toBeLessThanOrEqual(width[1] as number);
     }));
 });
+
+describe('the same project on several machines is one card with a chip each (owner Q3)', () => {
+  for (const viewport of VIEWPORTS)
+    for (const scheme of ['light', 'dark'] as const)
+      it(`draws one chip per machine, this machine marked and an away machine greyed with its age (${viewport.name}, ${scheme})`, () =>
+        withTab(viewport, scheme, 'projects=2&discoveries=0&machines=1', async (tab, shot) => {
+          await shot('machines');
+          const cards = await tab.evaluate(() =>
+            [...document.querySelectorAll('[data-project-card]')].map(card => ({
+              name: card.getAttribute('data-project-card'),
+              chips: [...card.querySelectorAll('[data-machine-chip]')].map(chip => {
+                const box = chip.getBoundingClientRect();
+                const cardBox = card.getBoundingClientRect();
+                return {
+                  machine: chip.getAttribute('data-machine-chip'),
+                  text: (chip as HTMLElement).innerText.trim(),
+                  href: chip.getAttribute('href'),
+                  reachable: chip.getAttribute('data-reachable'),
+                  tone: chip.getAttribute('data-tone'),
+                  height: box.height,
+                  inside: box.left >= cardBox.left && box.right <= cardBox.right,
+                  hit: document
+                    .elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+                    ?.closest('a')
+                    ?.getAttribute('href'),
+                };
+              }),
+            })),
+          );
+          // Three rows, not five: project-1 is on this machine, "box" and "tablet"; project-2 only here; "box-only" only on box.
+          expect(cards.map(card => card.name)).toEqual(['project-1', 'project-2', 'box-only']);
+          expect(
+            cards[0]?.chips.map(chip => [chip.machine, chip.reachable, chip.tone, chip.text]),
+            'this machine first, the away machine greyed with its age',
+          ).toEqual([
+            ['laptop', 'true', 'accent', 'laptop'],
+            ['box', 'true', null, 'box'],
+            ['tablet', 'false', null, 'tablet · seen 3h ago'],
+          ]);
+          expect(cards[1]?.chips, 'a project on this machine only draws no chips').toEqual([]);
+          expect(cards[2]?.chips.map(chip => chip.machine)).toEqual(['box']);
+          for (const chip of cards.flatMap(card => card.chips)) {
+            expect(chip.href, 'a chip opens that machine’s own project').toMatch(
+              /^\/d\/(fake|box|tablet)\/projects\//u,
+            );
+            expect(chip.hit, 'a chip is above the card cover and takes its own tap').toBe(chip.href);
+            expect(chip.inside, 'inside the card').toBe(true);
+          }
+          const page = await tab.evaluate(() => [
+            document.documentElement.scrollWidth,
+            document.documentElement.clientWidth,
+          ]);
+          expect(page[0], 'no sideways scroll').toBeLessThanOrEqual(page[1] as number);
+
+          await tab.locator('[data-machine-chip="box"]').first().click();
+          const navigated = await tab.evaluate(() => (window as unknown as { __navigated: string[] }).__navigated);
+          expect(navigated.at(-1)).toBe('/d/box/projects/00000000-0000-4000-8000-000000000101');
+        }));
+});

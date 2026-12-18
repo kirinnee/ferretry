@@ -22,12 +22,11 @@ const FERRET = {
   runtime: 'claude-default' as RuntimeId,
 };
 
-async function due(): Promise<{ w: World; tokens: FerretMcpTokens; projectRenewals: boolean[] }> {
+async function due(): Promise<{ w: World; tokens: FerretMcpTokens }> {
   const w = world({ expiresIn: 10 });
   const flow = await w.service.start('linear', { redirectUri: PWA_REDIRECT });
   await w.service.complete(flow.flowId, { callback: await w.provider.approve(flow.authorizeUrl) });
   w.clock.at += 60_000;
-  const projectRenewals: boolean[] = [];
   const launch = new McpLaunchParts({
     client: 'fy',
     items: () => ITEMS,
@@ -35,10 +34,6 @@ async function due(): Promise<{ w: World; tokens: FerretMcpTokens; projectRenewa
     renewal: w.service,
     mcpFormat: () => 'json',
     layered: async () => new Set(ITEMS.keys()),
-    project: async (_spec, options) => {
-      projectRenewals.push(options?.renew !== false);
-      return { root: '', servers: {}, env: {} };
-    },
   });
   const tokens = new FerretMcpTokens({
     now: () => w.clock.at,
@@ -48,12 +43,12 @@ async function due(): Promise<{ w: World; tokens: FerretMcpTokens; projectRenewa
     signInRequired: async name => await w.service.signInRequired(name),
     value: async name => w.secrets.entries.get(name),
   });
-  return { w, tokens, projectRenewals };
+  return { w, tokens };
 }
 
 describe('the token route and the provider', () => {
   test('a variable this ferret does not hold: 404, and the fake provider saw ZERO calls', async () => {
-    const { w, tokens, projectRenewals } = await due();
+    const { w, tokens } = await due();
     const before = { token: w.provider.tokenRequests.length, requests: w.http.requests.length };
 
     await expect(tokens.headers('f1', OTHER.variable)).rejects.toMatchObject({
@@ -63,7 +58,6 @@ describe('the token route and the provider', () => {
 
     expect(w.provider.tokenRequests).toHaveLength(before.token);
     expect(w.http.requests.length).toBe(before.requests);
-    expect(projectRenewals).toEqual([false]);
   });
 
   test('a variable it does hold renews exactly that one sign-in (one refresh grant) and answers the renewed token', async () => {

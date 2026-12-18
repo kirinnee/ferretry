@@ -16,14 +16,20 @@ import {
   McpCheckRequestSchema,
   McpOAuthCompleteRequestSchema,
   McpOAuthCompletionSchema,
+  McpOAuthRefreshedSchema,
   McpOAuthConnectionListSchema,
   McpOAuthFlowCancelledSchema,
   McpOAuthFlowSchema,
   McpOAuthSignedOutSchema,
   McpOAuthStartRequestSchema,
+  McpSwitchRequestSchema,
+  McpSwitchedSchema,
+  type McpSwitchRequest,
+  type McpSwitched,
   type McpCheckResult,
   type McpInventory,
   type McpOAuthCompletion,
+  type McpOAuthRefreshed,
   type McpOAuthConnection,
   type McpOAuthFlow,
   type McpOAuthFlowCancelled,
@@ -53,6 +59,8 @@ export interface McpInventorySubsystem {
   /** What approving one project server would let run, and the approval itself (owner !A676). */
   approvePreview(ferretId: string, id: string): Promise<McpApprovePreview>;
   approve(ferretId: string, id: string, digest: string): Promise<McpApproved>;
+  /** One row's on/off switch, for one ferret or its whole project (REG-W1). */
+  switchRow(ferretId: string, request: McpSwitchRequest): Promise<McpSwitched>;
 }
 
 /** The five sign-in acts (today's `mcp-oauth.ts`). */
@@ -62,6 +70,8 @@ export interface McpOAuthSubsystem {
   complete(flowId: string, request: McpOAuthCompleteRequest): Promise<McpOAuthCompletion>;
   cancel(flowId: string): Promise<McpOAuthFlowCancelled>;
   signOut(component: string): Promise<McpOAuthSignedOut>;
+  /** Renew one sign-in now, with no browser. */
+  refresh(component: string): Promise<McpOAuthRefreshed>;
 }
 
 /** Adding a server for one ferret (today's `session-mcp.ts`). */
@@ -109,8 +119,14 @@ export function inventoryRoutes(subsystem: McpInventorySubsystem): {
   readonly 'GET /v1/ferrets/:ferretId/mcp/servers': RouteHandler;
   readonly 'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview': RouteHandler;
   readonly 'POST /v1/ferrets/:ferretId/mcp/servers/approve': RouteHandler;
+  readonly 'POST /v1/ferrets/:ferretId/mcp/servers/switch': RouteHandler;
 } {
   return {
+    'POST /v1/ferrets/:ferretId/mcp/servers/switch': async call => {
+      const id = ferretId(call);
+      const request = await parseBody(call.request, McpSwitchRequestSchema);
+      return await answer(async () => McpSwitchedSchema.parse(await subsystem.switchRow(id, request)));
+    },
     'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview': async call => {
       const id = ferretId(call);
       const request = await parseBody(call.request, McpApprovePreviewRequestSchema);
@@ -137,6 +153,7 @@ export function oauthRoutes(subsystem: McpOAuthSubsystem): {
   readonly 'GET /v1/mcp/auth': RouteHandler;
   readonly 'POST /v1/mcp/auth/:component': RouteHandler;
   readonly 'DELETE /v1/mcp/auth/:component': RouteHandler;
+  readonly 'POST /v1/mcp/auth/:component/refresh': RouteHandler;
   readonly 'POST /v1/mcp/auth/flows/:flowId': RouteHandler;
   readonly 'DELETE /v1/mcp/auth/flows/:flowId': RouteHandler;
 } {
@@ -151,6 +168,10 @@ export function oauthRoutes(subsystem: McpOAuthSubsystem): {
     'DELETE /v1/mcp/auth/:component': async call => {
       const component = parameter(call, 'component', 'server name');
       return await answer(async () => McpOAuthSignedOutSchema.parse(await subsystem.signOut(component)));
+    },
+    'POST /v1/mcp/auth/:component/refresh': async call => {
+      const component = parameter(call, 'component', 'server name');
+      return await answer(async () => McpOAuthRefreshedSchema.parse(await subsystem.refresh(component)));
     },
     'POST /v1/mcp/auth/flows/:flowId': async call => {
       const flow = parameter(call, 'flowId', 'sign-in id');

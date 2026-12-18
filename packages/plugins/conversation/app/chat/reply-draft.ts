@@ -1,0 +1,191 @@
+/**
+ * THE REPLY THE FERRET IS WRITING RIGHT NOW, as the chat holds and draws it (`docs/reply-streaming.md`).
+ *
+ * The daemon sends `draft` frames (`SessionReplyDraftSchema`) for a harness that can stream; the transcript stays the truth.
+ * This file is the whole of the chat's rule for them, pure and total, so the stream hook and the screen only wire it:
+ *
+ *   - `reduceDraft`  — one frame applied to what the chat holds (a piece that cannot apply is ignored until the next
+ *                      `from: 0`; an `end` marks the draft over and dated);
+ *   - `draftCovers`  — has the transcript's own assistant message caught up with the draft? (the "covered" rule);
+ *   - `withDraft`    — the rows to draw: the transcript with the draft as the LAST assistant row while it is not covered,
+ *                      and the covering row stamped with `speechId` so Voice never speaks the draft's lines twice.
+ *
+ * ONE RENDER. The draft and the covering row are decided from the same rows in the same call, so the draft is gone in the very
+ * render the real message appears: no duplicate, no flicker, no gap.
+ */
+import { applyDraftPiece, type SessionReplyDraft } from '@ferretry/core-ferrets/contract';
+import type { TranscriptEntry } from './transcript-entries.ts';
+
+/** What the chat holds of one draft. */
+export interface HeldDraft {
+  readonly id: string;
+  /** The whole draft so far. */
+  readonly text: string;
+  /** The daemon said the draft is over (landed, interrupted or gone). */
+  readonly ended?: true;
+  /** When the chat heard it end (ms). */
+  readonly endedAt?: number;
+}
+
+/** An ended draft the transcript never covered (an interrupted turn) goes this long after it ended. */
+export const DRAFT_LINGER_MS = 10_000;
+
+/** How many characters of the draft's start the covering message must match (after normalising). */
+export const COVER_PREFIX_CHARS = 60;
+
+/** The row id of a draft, and the `speechId` its covering message carries. */
+export const draftRowId = (draftId: string): string => `draft:${draftId}`;
+
+/** How many draft-to-row memories a chat keeps: one per reply block, and a turn has few. */
+const MEMORY_LIMIT = 64;
+
+/**
+ * Applies one `draft` frame to what the chat holds. A piece with the held id applies at its `from`; a piece it cannot
+ * apply (past what is held: a frame was missed) leaves the draft as it was; a piece of ANOTHER id replaces the draft only
+ * when it starts at `0`. An `end` of the held id marks it ended at `now`; an `end` of any other id is not this draft's.
+ */
+export const reduceDraft = (held: HeldDraft | null, frame: SessionReplyDraft, now: number): HeldDraft | null => {
+  if (frame.end === true)
+    return held?.id === frame.id ? { id: held.id, text: held.text, ended: true, endedAt: now } : held;
+  // The schema pairs `from` with `text`; a frame with neither is not a piece.
+  if (frame.from === undefined || frame.text === undefined) return held;
+  const piece = { from: frame.from, text: frame.text };
+  if (held?.id === frame.id) {
+    const next = applyDraftPiece(held.text, piece);
+    return next === undefined ? held : { id: frame.id, text: next };
+  }
+  return frame.from === 0 ? { id: frame.id, text: frame.text } : held;
+};
+
+/** Lowercase letters and digits only: what two renderings of one message have in common (markdown marks, wraps, spacing go). */
+export const normalizeForCover = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/gu, '');
+
+/**
+ * The rows that open a turn: the person's message, or a send of theirs still landing (its ledger row) that the chat
+ * already held when it first held the draft (`before`). A send made WHILE the reply grows is not the turn's opener: the
+ * reply's own message lands before it, and it must still cover the draft.
+ */
+const opensTurn = (entry: TranscriptEntry, before: ReadonlySet<string>): boolean =>
+  entry.kind === 'user' || (entry.kind === 'ledger' && before.has(entry.id));
+
+/** What the chat knows of ONE draft besides its text: which rows it may never be covered by, and what covered it. */
+export interface DraftNote {
+  /** The row ids the chat held when it FIRST held this draft. A row that was already there can never be the draft's message. */
+  readonly before: ReadonlySet<string>;
+  /** The row that covered this draft. Once set it is never replaced, and no other draft may take that row. */
+  readonly covering?: string;
+  /** The row ids the chat held when it first drew the draft ended: a turn-opening row beyond them means the turn moved on. */
+  readonly rowsAtEnd?: ReadonlySet<string>;
+}
+
+/** What the chat remembers per draft id (oldest first), so a stamp and a snapshot survive every re-read. */
+export type DraftMemory = ReadonlyMap<string, DraftNote>;
+
+const idsOf = (entries: readonly TranscriptEntry[]): ReadonlySet<string> => new Set(entries.map(entry => entry.id));
+
+/**
+ * Does the transcript hold the message this draft was growing into? An assistant row AFTER the turn's last opening row
+ * (the person's message, or a send of theirs still landing that the chat held before the draft) whose normalised text starts with the draft's first
+ * `min(60, n)` normalised characters — and that is NOT a row the chat already held when it first held the draft
+ * (`before`: a draft's first frame is short, so an older answer would match it) and NOT a row another draft took
+ * (`taken`). A draft with nothing to match (no letter or digit yet) is covered by nothing.
+ */
+export const draftCovers = (
+  entries: readonly TranscriptEntry[],
+  draft: HeldDraft,
+  before: ReadonlySet<string> = new Set(),
+  taken: ReadonlySet<string> = new Set(),
+): TranscriptEntry | undefined => {
+  const prefix = normalizeForCover(draft.text).slice(0, COVER_PREFIX_CHARS);
+  if (prefix === '') return undefined;
+  const lastOpening = entries.findLastIndex(entry => opensTurn(entry, before));
+  return entries
+    .slice(lastOpening + 1)
+    .find(
+      entry =>
+        entry.kind === 'assistant' &&
+        !before.has(entry.id) &&
+        !taken.has(entry.id) &&
+        normalizeForCover(entry.text).startsWith(prefix),
+    );
+};
+
+/** Is the draft still worth drawing at `now` (an ended one lingers {@link DRAFT_LINGER_MS}) and has no newer turn opened since it ended? */
+const drawable = (entries: readonly TranscriptEntry[], draft: HeldDraft, note: DraftNote, now: number): boolean => {
+  if (draft.endedAt !== undefined && now - draft.endedAt >= DRAFT_LINGER_MS) return false;
+  // An ended draft that no message covered is dropped when a newer turn-opening row appears: the turn moved on. The rows
+  // are compared by id against what the chat held when the draft ended — never the daemon's clock against this device's.
+  const atEnd = note.rowsAtEnd;
+  return (
+    atEnd === undefined ||
+    !entries.some(entry => (entry.kind === 'user' || entry.kind === 'ledger') && !atEnd.has(entry.id))
+  );
+};
+
+export interface DrawnRows {
+  readonly entries: readonly TranscriptEntry[];
+  readonly memory: DraftMemory;
+}
+
+/** The index to put the draft at: after the last row that is not an undelivered send's ledger row. */
+const draftSlot = (entries: readonly TranscriptEntry[]): number =>
+  entries.findLastIndex(entry => entry.kind !== 'ledger') + 1;
+
+/**
+ * The rows to draw. `entries` are the transcript's (with the send ledger placed in them); `draft` is what the chat holds;
+ * `memory` is what it already knew. The covering row — now or remembered — carries `speechId: 'draft:<id>'`; the draft is
+ * a last assistant row (`draft:<id>`) while nothing covers it.
+ *
+ * A row covers at most ONE draft and its stamp is never overwritten, and a row the chat already held when it first held
+ * the draft never covers it: otherwise, in a turn of several reply blocks, an earlier block would match the next draft's
+ * short first frame and Voice would speak that block again.
+ */
+export const withDraft = (
+  entries: readonly TranscriptEntry[],
+  draft: HeldDraft | null,
+  memory: DraftMemory,
+  now: number,
+): DrawnRows => {
+  const remembered = new Map(memory);
+  let note: DraftNote | undefined;
+  let covering: TranscriptEntry | undefined;
+  if (draft !== null) {
+    const known: DraftNote = remembered.get(draft.id) ?? { before: idsOf(entries) };
+    if (known.covering === undefined) {
+      const taken = new Set<string>();
+      for (const other of remembered.values()) if (other.covering !== undefined) taken.add(other.covering);
+      covering = draftCovers(entries, draft, known.before, taken);
+    } else {
+      covering = entries.find(entry => entry.id === known.covering);
+    }
+    // A stamp once set is kept even while its row is not in this read.
+    const coveringId = covering?.id ?? known.covering;
+    note = {
+      before: known.before,
+      ...(coveringId === undefined ? {} : { covering: coveringId }),
+      ...(draft.ended === true ? { rowsAtEnd: known.rowsAtEnd ?? idsOf(entries) } : {}),
+    };
+    remembered.delete(draft.id);
+    remembered.set(draft.id, note);
+  }
+  while (remembered.size > MEMORY_LIMIT) {
+    const oldest = remembered.keys().next().value;
+    if (oldest === undefined) break;
+    remembered.delete(oldest);
+  }
+  const speech = new Map<string, string>();
+  for (const [draftId, held] of remembered)
+    if (held.covering !== undefined) speech.set(held.covering, draftRowId(draftId));
+  const stamped =
+    speech.size === 0
+      ? entries
+      : entries.map(entry => {
+          const speechId = speech.get(entry.id);
+          return speechId === undefined ? entry : { ...entry, speechId };
+        });
+  if (draft === null || note === undefined || covering !== undefined || !drawable(entries, draft, note, now))
+    return { entries: stamped, memory: remembered };
+  const row: TranscriptEntry = { id: draftRowId(draft.id), kind: 'assistant', text: draft.text };
+  const slot = draftSlot(stamped);
+  return { entries: [...stamped.slice(0, slot), row, ...stamped.slice(slot)], memory: remembered };
+};

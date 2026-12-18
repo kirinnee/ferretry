@@ -12,7 +12,10 @@
  * `resumePermission` is a permission request the agent asks DURING a `session/resume` / `load` and waits on before it answers the handshake
  * (the way dsh / OpenCode can); what it was answered is logged as `resumePermissionAnswer`.
  *
- * Script: { log, received, session?, newError?, newErrorCode?, holdInitialize?, replay?: update[], journal?: { seq, update }[], resendAll?: boolean, cgroup?: string, stderr?: string, prompts: Step[][] }
+ * `lateReplay` is replay a `session/load` sends AFTER its answer, each `after` ms from the request (an agent that streams history
+ * without waiting for it).
+ *
+ * Script: { log, received, session?, newError?, newErrorCode?, holdInitialize?, replay?: update[], lateReplay?: { after, update }[], journal?: { seq, update }[], resendAll?: boolean, cgroup?: string, stderr?: string, prompts: Step[][] }
  * Step:   { update, seq?, meta? } | { permission } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { fail: code } | { end: stopReason }
  */
 import { appendFileSync, closeSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
@@ -26,6 +29,7 @@ interface Script {
   newErrorCode?: number;
   holdInitialize?: boolean;
   replay?: unknown[];
+  lateReplay?: { after: number; update: unknown }[];
   journal?: { seq: number; update: unknown }[];
   resendAll?: boolean;
   resumePermission?: Record<string, unknown>;
@@ -146,6 +150,12 @@ function handle(message: {
               params: { sessionId: SESSION, update: numbered(entry.update, entry.seq) },
             });
       }
+      if (method === 'session/load')
+        for (const late of script.lateReplay ?? [])
+          setTimeout(
+            () => send({ method: 'session/update', params: { sessionId: SESSION, update: late.update } }),
+            late.after,
+          );
       if (script.resumePermission === undefined) send({ id, result: {} });
       else {
         const requestId = nextId++;

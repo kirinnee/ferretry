@@ -30,6 +30,7 @@ import {
 } from '../../../contract/index.ts';
 import { Announcer, type AnnouncedPart } from './announce.ts';
 import { type KeywordPort, type ReplyKeywords, openKeywords } from './keyword-spotter.ts';
+import { onClaimFrame } from './claim.ts';
 import { Deliverer, type SendMessage, type TurnMarks } from './deliver.ts';
 import { decodeWithin } from './decode-within.ts';
 import { dictationDone, isDictation } from './dictate.ts';
@@ -245,6 +246,7 @@ export class VoiceStream implements SocketHandler {
     if (this.start !== undefined) {
       const answer = decodeSpeakerFrame(text);
       if (answer !== undefined) return void this.speaker.answer(answer);
+      if (onClaimFrame(text, this.speaker, this.deliverer)) return;
       // One line to speak. A device that did not ask for the reply voice has no business sending one: that is a protocol error.
       if (this.start.reply !== 'machine') throw new StreamProtocolError('this stream did not ask for the reply voice');
       this.replyOut.onFrame(text);
@@ -464,7 +466,7 @@ export class VoiceStream implements SocketHandler {
   private async hear(muted = false): Promise<void> {
     const at = this.samples.length;
     if (at - this.seenLength > BEHIND) return this.failTurn('engine_behind');
-    const from = Math.max(this.turnStart, at - (this.holdSamples + SECOND));
+    const from = Math.max(this.turnStart, Math.min(this.seenLength - SECOND, at - (this.doneSamples + SECOND))); // the pause + 1 s, back to the last point scanned: no unscanned gap
     const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(from, at)));
     this.seenLength = at;
     const last = spans[spans.length - 1];
@@ -545,7 +547,7 @@ export class VoiceStream implements SocketHandler {
       applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS),
     );
     if (drop === 'stop_word') this.setWords(text, true); // the page judges the person's "Stop." on these FINAL words (`bareStopped`)
-    if (drop === 'stop_word') this.deliverer.bareStopped(turn);
+    if (drop === 'stop_word') this.deliverer.bareStopped(turn, this.speaker.callersStop() && !this.replyOut.sameStop);
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Another voice (a second person, a video in the room) is not this person's turn: its words stay visible, greyed, and it is never sent, kept or joined to held words.
     const other = this.speaker.judge(speechEndMs, text);
@@ -553,6 +555,7 @@ export class VoiceStream implements SocketHandler {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: other });
     }
+    if (this.replyOut.stopsIdle(text, this.start?.purpose, onset)) this.deliverer.bareStopped(turn, false, true); // nothing to cut: stop and wait
     // Words held from the turn before are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message.
     const words = this.held.join(text);
     if (this.start?.purpose === 'chat' && this.held.holds(words, heardLength, ending)) {
@@ -596,6 +599,7 @@ export class VoiceStream implements SocketHandler {
       return this.settle({ turn, outcome: 'cancelled', code: 'phone_silent' });
     }
     await this.deliverer.deliver(text, turn, marks);
+    this.emit(() => undefined); // the outcome goes down at once, not on the next tick: the page shows the words as sent
   }
 
   /** A load that was superseded (the engine unloaded while this stream waited) is asked again once. */
@@ -650,7 +654,7 @@ export class VoiceStream implements SocketHandler {
       this.turn += 1;
       this.turnBegan = Math.floor(onsetUnit);
       this.overReply = true;
-      this.deliverer.bareStopped(this.turn);
+      this.deliverer.bareStopped(this.turn, true);
       this.settle({ turn: this.turn, outcome: 'dropped', code: 'stop_word' });
     }
     this.setWords(bare ? words : (this.keywords?.withKeyword(this.words?.text ?? '') ?? words), bare);

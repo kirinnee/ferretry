@@ -413,3 +413,15 @@ describe('pickReplyToSend: the reply to ONE send, with evidence the send’s own
     expect(pickReplyToSend(twice, send)?.reason).toBe('no-message');
   });
 });
+
+describe('a message that covered a reply draft', () => {
+  test('the pick is keyed by the draft it replaced, so one reply has one key', () => {
+    const rows = [
+      { id: 'u1', kind: 'user', text: 'go' },
+      { id: 'a9', speechId: 'draft:d1', kind: 'assistant', text: 'Done.' },
+    ];
+    expect(pickLatestReply(rows).key).toBe('draft:d1');
+    expect(pickLatestReply(rows, 'every').key).toBe('draft:d1');
+    expect(pickLatestReply([rows[0] as never, { id: 'a8', kind: 'assistant', text: 'Hi.' }]).key).toBe('a8');
+  });
+});

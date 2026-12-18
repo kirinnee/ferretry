@@ -180,7 +180,7 @@ describe('the stuck-input item (B144)', () => {
     since,
   });
 
-  it('should list every stuck ferret in one item that pings, oldest wait first, and name a single one', async () => {
+  it('should list every stuck ferret in one quiet item (no ping), oldest wait first, and name a single one', async () => {
     const { port, raised } = machine();
     const list = new StuckInputList(new Members(), port, () => '2026-11-06T09:00:00.000Z');
 
@@ -188,8 +188,9 @@ describe('the stuck-input item (B144)', () => {
     should(raised[0]).containDeep({
       ref: INPUT_STUCK_REF,
       members: ['annabeth'],
-      request: { title: 'annabeth is stuck on an unsent message', notice: true, ping: true },
+      request: { title: 'annabeth is stuck on an unsent message', notice: true },
     });
+    should(raised[0]?.request.ping).be.undefined();
     await list.add(stuck('braelynn', '2026-11-02T05:40:00Z'));
     should(raised[1]?.request.title).equal('2 ferrets are stuck on unsent messages');
     should(raised[1]?.request.waitingSince).equal('2026-11-02T05:40:00Z');
@@ -215,7 +216,7 @@ describe('the stuck-inbox item (B148)', () => {
     since,
   });
 
-  it('should list every stuck inbox in one item that pings, oldest wait first, and name a single one', async () => {
+  it('should list every stuck inbox in one quiet item (no ping), oldest wait first, and name a single one', async () => {
     const { port, raised } = machine();
     const list = new StuckInboxList(new Members(), port, () => '2026-11-06T09:00:00.000Z');
 
@@ -227,9 +228,9 @@ describe('the stuck-inbox item (B148)', () => {
         title: 'ryu’s inbox is stuck',
         subject: 'ryu: 3 messages waiting, oldest 30m past due — the safe re-check did not move it',
         notice: true,
-        ping: true,
       },
     });
+    should(raised[0]?.request.ping).be.undefined();
     await list.add(stuck('elta', '2026-11-03T15:49:00Z'));
     should(raised[1]?.request.title).equal('2 ferrets have stuck inboxes');
     should(raised[1]?.request.waitingSince).equal('2026-11-02T08:12:00Z');

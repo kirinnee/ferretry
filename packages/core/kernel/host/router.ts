@@ -105,3 +105,17 @@ export function compareRouteSpecificity(left: RoutePattern, right: RoutePattern)
 export function orderRoutesBySpecificity<Route extends RoutePattern>(routes: readonly Route[]): readonly Route[] {
   return [...routes].sort(compareRouteSpecificity);
 }
+
+/**
+ * The first segment after `/v1/` of every route that names it (a literal, not a `:parameter` or a `*rest`), sorted: the
+ * names the daemon's own routes claim. A plugin served by a `/v1/:pluginId/*rest` catch-all must never be given one,
+ * or it would take whatever of that built-in path no more specific route answers.
+ */
+export function claimedSegmentsOf(routes: readonly RoutePattern[]): readonly string[] {
+  const claimed = new Set<string>();
+  for (const route of routes) {
+    const [root, first] = splitPath(route.path);
+    if (root === 'v1' && first !== undefined && !first.startsWith(':') && !first.startsWith('*')) claimed.add(first);
+  }
+  return [...claimed].sort();
+}

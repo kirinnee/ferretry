@@ -24,7 +24,10 @@ export function isInternalRoot(name: RootName): boolean {
  * plugin under `state/<plugin>/`: `fleet` is `<home>/fleet` (today's fleet folder, already one of the fence's pinned
  * paths, so no owner's root ever reaches it). Each is held by one plugin alone (`host/roots.ts`, `ROOT_OWNERS`).
  */
-export const HOME_ROOT_FOLDERS: Readonly<Partial<Record<RootName, string>>> = Object.freeze({ fleet: 'fleet' });
+export const HOME_ROOT_FOLDERS: Readonly<Partial<Record<RootName, string>>> = Object.freeze({
+  fleet: 'fleet',
+  'plugin-sources': 'plugins',
+});
 
 /** Whether a root is one the kernel makes and serves under the home: per plugin, or at a fixed place. */
 export function isKernelMadeRoot(name: RootName): boolean {

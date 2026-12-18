@@ -267,6 +267,19 @@ export class SpeakerLock {
     return seen;
   }
 
+  /**
+   * "That was me": the person says a turn this lock dropped was theirs, so its windows (all of them, whatever they scored) are
+   * a clean sample of their voice. They adapt the enrolled voiceprint like a clear turn of theirs would, under the same cap (the
+   * enrolment stays at least `enrolShareMin` of the print). Nothing else changes: no re-learning, no question, no state. While no
+   * print is held (learning, or learning again) there is nothing to adapt and this does nothing; it returns whether it adapted.
+   */
+  adaptFrom(windows: readonly { readonly embedding: Float32Array; readonly seconds: number }[]): boolean {
+    const into = this.voiceprints[0];
+    if (this.state !== 'locked' || into === undefined) return false;
+    for (const each of windows) this.adapt(into, normalised(each.embedding), each.seconds);
+    return windows.length > 0;
+  }
+
   /** A turn is opening (or was given up): nothing of the turn before is carried into it, whatever became of that one. */
   beginTurn(): void {
     this.learnedThisTurn = false;

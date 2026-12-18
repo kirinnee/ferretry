@@ -21,6 +21,7 @@ const signedIn = {
   signedInAt: AT,
   expiresAt: '2026-12-18T09:30:00.000Z',
   renewable: true,
+  origin: { kind: 'global' },
   scope: 'read search',
   secrets: ['MCP_DOCS_SEARCH_TOKEN'],
 };
@@ -48,7 +49,13 @@ const mcpServers = {
       source: 'config/mcp/tracker.yaml',
       runtimes: [{ runtime: 'claude-agent', approval: 'pending' }],
       signIn: { subject: 'tracker', required: true },
-      connection: { component: 'tracker', state: 'needs-sign-in', renewable: false, secrets: [] },
+      connection: {
+        component: 'tracker',
+        state: 'needs-sign-in',
+        renewable: false,
+        origin: { kind: 'global' },
+        secrets: [],
+      },
     },
     {
       id: 'files',

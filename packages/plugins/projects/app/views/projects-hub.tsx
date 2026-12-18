@@ -25,17 +25,26 @@
  * refusal, and that is the whole protocol between this component and its caller.
  */
 
-import type { ProjectRegistration, ProjectsConnectAccount, RegisterProjectRequest } from '../../contract/index.ts';
+import type {
+  ProjectInfo,
+  ProjectRegistration,
+  ProjectsConnectAccount,
+  RegisterProjectRequest,
+} from '../../contract/index.ts';
 import { ChoiceCards } from '@ferretry/app';
 import { FolderOpen, GitBranch, Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { SuggestionStopReason } from '../../contract/index.ts';
+import type { ProjectGroup } from '../lib/machine-groups.ts';
+import { projectPath } from '../lib/paths.ts';
 import type { SuggestedRow } from '../lib/suggestions-model.ts';
 import type { ProjectsSlice } from '../lib/projects-store.ts';
 import { CreateProjectFlow } from '../features/create-project/create-project-flow.tsx';
 import type { CreateDraft } from '../features/create-project/create-project-model.ts';
 import type { ProjectsClient } from '../lib/client.ts';
 import { activeProjectFerrets, type FerretRow, projectFerrets } from '../lib/ferrets.ts';
+import { archivedCount, inView, type ProjectsView } from '../features/archive/archive-model.ts';
+import { BringBackOffer } from '../features/archive/bring-back-offer.tsx';
 import { AddProjectForm } from './add-project-form.tsx';
 import { ProjectCard } from './project-card.tsx';
 import { ProjectSuggestions } from './project-suggestions.tsx';
@@ -66,6 +75,11 @@ interface ProjectsHubProps {
   readonly ferrets?: readonly FerretRow[] | null;
   /** The daemon this registry belongs to: where a card's "Start a ferret here" goes. Without it the card has no start button. */
   readonly daemon?: string;
+  /**
+   * The registered list as ROWS ACROSS MACHINES: the same project on two machines is one row with a chip each (owner Q3).
+   * Absent, the list is this machine's own projects, one row each, with no chips.
+   */
+  readonly groups?: readonly ProjectGroup[];
   readonly status: ProjectRegistrationStatus | null;
   /**
    * Sends one request and answers whether the daemon accepted it. `true` is the
@@ -98,6 +112,27 @@ interface ProjectsHubProps {
 }
 
 const FORM_ID = 'add-project-form';
+
+/** One drawn row: the record it opens, and the machines behind it when the list was grouped. */
+interface ListedProject {
+  readonly key: string;
+  readonly project: ProjectInfo;
+  readonly group: ProjectGroup | undefined;
+  /** The record is on the machine this page reads. */
+  readonly here: boolean;
+}
+
+/** Where a row opens: this machine's project by the page's own builder, another machine's by its own address. */
+const rowHref = (
+  group: ProjectGroup | undefined,
+  id: string,
+  projectHref: ((projectId: string) => string) | undefined,
+): string | undefined =>
+  group !== undefined && !group.primary.here
+    ? projectPath(group.primary.daemon, id)
+    : projectHref === undefined
+      ? undefined
+      : projectHref(id);
 
 /** The empty state's two ways in: each opens the create stepper on its own first page. */
 const FIRST_PROJECT = [
@@ -158,6 +193,7 @@ export function ProjectsHub({
   onLookAgain = () => undefined,
   ferrets,
   daemon,
+  groups,
   status,
   onRegister,
   onDismiss,
@@ -171,6 +207,8 @@ export function ProjectsHub({
   const [draft, setDraft] = useState<ProjectRegistrationDraft>(emptyProjectRegistrationDraft);
   const [open, setOpen] = useState(initiallyOpen);
   const [source, setSource] = useState<CreateDraft['source']>('folder');
+  // The main list holds what is in use; the Archived filter holds what was set aside (Projects design, "Archived").
+  const [view, setView] = useState<ProjectsView>('active');
   // A confirmed discovery is a project that already exists but has not been through its steps: once the daemon accepts it,
   // the steps open at Repos for it (B5-19 S11). `confirmed` is the folder just sent; the registered status names the record.
   const [confirmed, setConfirmed] = useState<string | null>(null);
@@ -182,7 +220,16 @@ export function ProjectsHub({
     if (!status.alreadyRegistered) setFinishing(status.project);
   }, [confirmed, status]);
   const projects = slice.projects;
-  const unread = projects === null;
+  // The rows drawn: across machines when the caller grouped them, else this machine's own, one row each.
+  const rows: readonly ListedProject[] =
+    groups !== undefined
+      ? groups.map(group => ({ key: group.key, project: group.primary.project, group, here: group.primary.here }))
+      : (projects ?? []).map(project => ({ key: project.id, project, group: undefined, here: true }));
+  const unread = projects === null && rows.length === 0;
+  const archivedN = archivedCount(rows);
+  // The filter is gone once nothing is archived, so a reader is never left looking at an empty Archived view.
+  const showing: ProjectsView = archivedN === 0 ? 'active' : view;
+  const listed = inView(rows, showing);
   const loading = slice.status === 'idle' || slice.status === 'loading';
 
   const submit = (request: RegisterProjectRequest): void => {
@@ -211,8 +258,8 @@ export function ProjectsHub({
               Projects
             </Heading>
             <p className="m-0 max-w-prose text-ui leading-base text-muted">
-              The folders this machine knows by name. Folders that hold repos are suggested below. Nothing becomes a
-              project until you tap it.
+              The folders your machines know by name. A project on several machines is one row: tap a machine to open it
+              there. Folders that hold repos are suggested below. Nothing becomes a project until you tap it.
             </p>
           </div>
           <button
@@ -269,6 +316,20 @@ export function ProjectsHub({
 
         <RegisteredNotice status={status} onDismiss={onDismiss} />
 
+        {/* A suggested folder that a deleted project had: nothing was made; the board comes back or a new project starts. */}
+        {status?.phase === 'refused' &&
+          status.bringBack !== undefined &&
+          status.request.kind === 'confirmed-discovery' && (
+            <BringBackOffer
+              deleted={status.bringBack}
+              onChoose={restore => {
+                void onRegister({ ...status.request, restore }).then(accepted => {
+                  if (accepted) setConfirmed(status.request.path);
+                });
+              }}
+            />
+          )}
+
         {slice.status === 'error' && (
           <p className="m-0 flex items-start gap-sm text-ui text-err" role="alert">
             <TriangleAlert className="mt-0.5 shrink-0" size={16} aria-hidden="true" />
@@ -285,18 +346,41 @@ export function ProjectsHub({
               id="registered-projects-heading"
             >
               <FolderOpen className="text-muted" size={16} aria-hidden="true" />
-              Registered
-              {!unread && projects.length > 0 && (
+              {showing === 'archived' ? 'Archived' : 'Registered'}
+              {!unread && rows.length > 0 && (
                 <span className="rounded-control bg-surface-2 px-1.5 py-0.5 text-meta font-medium text-muted">
-                  {projects.length}
+                  {listed.length}
                 </span>
               )}
             </h2>
+            {archivedN > 0 && (
+              <fieldset className="m-0 flex flex-wrap items-center gap-xs border-0 p-0" data-projects-filter="">
+                <legend className="sr-only">Which projects to show</legend>
+                <button
+                  type="button"
+                  className="kt-tab"
+                  aria-pressed={showing === 'active'}
+                  data-projects-filter-active=""
+                  onClick={() => setView('active')}
+                >
+                  In use
+                </button>
+                <button
+                  type="button"
+                  className="kt-tab"
+                  aria-pressed={showing === 'archived'}
+                  data-projects-filter-archived=""
+                  onClick={() => setView('archived')}
+                >
+                  Archived ({archivedN})
+                </button>
+              </fieldset>
+            )}
             {unread ? (
               <p className="m-0 text-meta leading-base text-faint" data-registered-state="unread">
                 Ferretry has not read this registry, so it cannot say what is in it.
               </p>
-            ) : projects.length === 0 ? (
+            ) : rows.length === 0 ? (
               <div className="grid gap-sm" data-registered-state="empty">
                 <p className="m-0 text-meta leading-base text-faint">No projects registered yet. Start with one:</p>
                 {client === undefined ? null : (
@@ -308,20 +392,27 @@ export function ProjectsHub({
                   />
                 )}
               </div>
+            ) : listed.length === 0 ? (
+              <p className="m-0 text-meta leading-base text-faint" data-registered-state="all-archived">
+                Every project is archived. Open the Archived filter to bring one back.
+              </p>
             ) : (
               <ul className="fy-pcards" data-project-cards="">
-                {projects.map(project => (
+                {listed.map(({ key, project, group, here }) => (
                   <ProjectCard
                     activeFerrets={
-                      ferrets === null || ferrets === undefined
+                      // Ferrets were read from THIS machine: a copy on another machine claims no count.
+                      !here || ferrets === null || ferrets === undefined
                         ? 0
                         : activeProjectFerrets(projectFerrets(project.path, ferrets)).length
                     }
-                    daemon={daemon}
-                    href={project.id === undefined || projectHref === undefined ? undefined : projectHref(project.id)}
-                    key={project.id ?? project.path}
+                    daemon={group === undefined ? daemon : group.primary.daemon}
+                    href={rowHref(group, project.id, projectHref)}
+                    key={key}
                     onNavigate={onNavigate}
                     project={project}
+                    group={group}
+                    now={now}
                   />
                 ))}
               </ul>
@@ -329,21 +420,25 @@ export function ProjectsHub({
           </section>
         )}
 
-        <ProjectSuggestions
-          rows={suggestions}
-          unreadReason={suggestionsError}
-          status={status}
-          scanning={scanning}
-          stoppedBy={stoppedBy}
-          onNotNow={onNotNow}
-          onLookAgain={onLookAgain}
-          onConfirm={path => {
-            void onRegister(confirmDiscoveryRequest(path)).then(accepted => {
-              if (accepted) setConfirmed(path);
-            });
-          }}
-          now={now}
-        />
+        {/* Below the registry, so it is drawn only once the registry is: a block already on screen under a loader would be carried
+            up or down by the registry's own late answer. Drawn last, nothing is under it for ITS late answer to move. */}
+        {!(unread && loading) && (
+          <ProjectSuggestions
+            rows={suggestions}
+            unreadReason={suggestionsError}
+            status={status}
+            scanning={scanning}
+            stoppedBy={stoppedBy}
+            onNotNow={onNotNow}
+            onLookAgain={onLookAgain}
+            onConfirm={path => {
+              void onRegister(confirmDiscoveryRequest(path)).then(accepted => {
+                if (accepted) setConfirmed(path);
+              });
+            }}
+            now={now}
+          />
+        )}
       </div>{' '}
     </section>
   );

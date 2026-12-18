@@ -28,6 +28,13 @@ export type RootName =
    */
   | 'fleet'
   /**
+   * The folder an owner (or a ferret) writes ADDED plugins in (`<home>/plugins`, one folder per plugin id: `manifest.ts` and its
+   * halves): Plugin Host alone, even if another plugin declares it. Internal and writable, made `0700` by the kernel, and reached
+   * as `fleet` is: a handle may be scoped to ONE relative folder (`{ subfolder: '<id>' }`). Nothing in it is read as a secret;
+   * Plugin Host runs only a copy the owner approved, never a file read from here.
+   */
+  | 'plugin-sources'
+  /**
    * One harness's OWN home on this machine, as the harness itself resolves it (`CLAUDE_CONFIG_DIR` or `~/.claude`,
    * `CODEX_HOME` or `~/.codex`), for the first-run import's scan: an owner's root, READ-ONLY, Runtimes alone. The
    * handle is scoped to the ABSOLUTE folder the caller names (`{ subfolder: '/home/me/.claude' }`, exactly as
