@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { mcpOAuthRedirectPath, mcpOAuthSecretNames } from '../../../contract/index.ts';
+import { mcpOAuthRedirectPath, mcpOAuthSecretNames, mcpProjectSubject } from '../../../contract/index.ts';
 import should from 'should';
 import {
   MAX_REGISTRATIONS_PER_COMPONENT,
@@ -422,7 +422,7 @@ describe('McpOAuthService', () => {
       // Arrange
       const w = world({ expiresIn: 60 });
       should(await w.service.connections()).deepEqual([
-        { component: 'linear', state: 'needs-sign-in', renewable: false, secrets: [] },
+        { component: 'linear', state: 'needs-sign-in', renewable: false, origin: { kind: 'global' }, secrets: [] },
       ]);
       await signIn(w);
       w.servers = [];
@@ -564,6 +564,227 @@ describe('McpOAuthService', () => {
       // Assert
       should(w.secrets.entries.get(NAMES.access)).equal('access-without-expiry');
       should(w.state.document.connections.linear).not.have.property('expiresAt');
+    });
+  });
+
+  describe('refreshing now (the Sign-ins list)', () => {
+    it('should renew a sign-in that is not due, and answer where it stands', async () => {
+      // Arrange
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      const before = w.secrets.entries.get(NAMES.access);
+
+      // Act
+      const answer = await w.service.refreshNow('linear');
+
+      // Assert
+      should(answer.component).equal('linear');
+      should(answer.outcome).equal('renewed');
+      should(answer.connection).containEql({ state: 'signed-in', renewable: true });
+      should(answer.connection).not.have.property('lastRenewError');
+      should(w.provider.tokenRequests[1]?.get('grant_type')).equal('refresh_token');
+      should(w.secrets.entries.get(NAMES.access)).not.equal(before);
+      should(leaks(w.provider, answer, w.state.document)).deepEqual([]);
+    });
+
+    it('should say why a renewal the provider rejected failed, and ask for a new sign-in', async () => {
+      // Arrange
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      w.provider.refreshError = 'invalid_grant';
+
+      // Act
+      const answer = await w.service.refreshNow('linear');
+
+      // Assert
+      should(answer.outcome).equal('failed');
+      should(answer.connection).containEql({ state: 'needs-sign-in', renewable: false, lastRenewError: 'refused' });
+      should(w.state.document.connections.linear).containEql({ needsSignIn: true, lastRenewError: 'refused' });
+      await refusedWith(w.service.refreshNow('linear'), 'mcp_auth_cannot_refresh');
+    });
+
+    it('should keep a sign-in renewable after a renewal that failed for another reason, and forget the failure once one works', async () => {
+      // Arrange
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      w.provider.refreshError = 'temporarily_unavailable';
+
+      // Act
+      const failed = await w.service.refreshNow('linear');
+      w.provider.refreshError = undefined;
+      w.http.failing.add(`${w.provider.origin}/auth/token`);
+      const silent = await w.service.refreshNow('linear');
+      w.http.failing.clear();
+      const worked = await w.service.refreshNow('linear');
+
+      // Assert
+      should(failed.connection).containEql({ state: 'signed-in', renewable: true, lastRenewError: 'provider error' });
+      should(silent.connection).containEql({ renewable: true, lastRenewError: 'no answer' });
+      should([failed.outcome, silent.outcome, worked.outcome]).deepEqual(['failed', 'failed', 'renewed']);
+      should(worked.connection).containEql({ state: 'signed-in', renewable: true });
+      should(worked.connection).not.have.property('lastRenewError');
+      should(w.state.document.connections.linear).not.have.property('lastRenewError');
+    });
+
+    it('should renew for a press that joined a launch’s refresh which decided the sign-in was not due', async () => {
+      // Arrange — the launch’s refresh is parked on its first read of the record.
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      const grants = w.provider.tokenRequests.length;
+      const realRead = w.state.read.bind(w.state);
+      let parked = true;
+      let open!: () => void;
+      const gate = new Promise<void>(resolve => (open = resolve));
+      w.state.read = async () => {
+        if (!parked) return await realRead();
+        parked = false;
+        await gate;
+        return await realRead();
+      };
+      const launch = (w.service as unknown as { refreshOnce(component: string): Promise<string> }).refreshOnce(
+        'linear',
+      );
+
+      // Act — a press arrives while it waits; then the launch finds nothing due.
+      const pressed = w.service.refreshNow('linear');
+      open();
+
+      // Assert — the launch said "skipped", and the press still renewed on its own, not on that answer.
+      should(await launch).equal('skipped');
+      should((await pressed).outcome).equal('renewed');
+      should(w.provider.tokenRequests.length).equal(grants + 1);
+    });
+
+    it('should spend the refresh token once when two presses join a launch’s refresh that decided the sign-in was not due', async () => {
+      // Arrange — the launch’s refresh is parked on its first read of the record.
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      const grants = w.provider.tokenRequests.length;
+      const realRead = w.state.read.bind(w.state);
+      let parked = true;
+      let open!: () => void;
+      const gate = new Promise<void>(resolve => (open = resolve));
+      w.state.read = async () => {
+        if (!parked) return await realRead();
+        parked = false;
+        await gate;
+        return await realRead();
+      };
+      const launch = (w.service as unknown as { refreshOnce(component: string): Promise<string> }).refreshOnce(
+        'linear',
+      );
+
+      // Act — two presses arrive while it waits; then the launch finds nothing due.
+      const first = w.service.refreshNow('linear');
+      const second = w.service.refreshNow('linear');
+      open();
+
+      // Assert — both renewed on ONE shared refresh: a rotating provider would refuse a second spend.
+      should(await launch).equal('skipped');
+      should([(await first).outcome, (await second).outcome]).deepEqual(['renewed', 'renewed']);
+      should(w.provider.tokenRequests.length).equal(grants + 1);
+      should((await w.service.connections())[0]).containEql({ state: 'signed-in', renewable: true });
+    });
+
+    it('should say failed, not renewed, when the renewal itself broke', async () => {
+      // Arrange
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      w.internal.value = async () => {
+        throw new Error('the store is unreadable');
+      };
+
+      // Act
+      const answer = await w.service.refreshNow('linear');
+
+      // Assert
+      should(answer.outcome).equal('failed');
+      should(answer.connection).not.have.property('lastRenewError');
+    });
+
+    it('should say a launch’s failed renewal too, and say why a sign-in with no refresh token cannot renew', async () => {
+      // Arrange
+      const w = world({ expiresIn: 10 });
+      await signIn(w);
+      await w.internal.remove(NAMES.refresh);
+      w.clock.at += 20_000;
+
+      // Act
+      await w.service.refreshForLaunch([NAMES.access]);
+
+      // Assert
+      should((await w.service.connections())[0]).containEql({
+        state: 'needs-sign-in',
+        lastRenewError: 'no refresh token',
+      });
+      await refusedWith(w.service.refreshNow('linear'), 'mcp_auth_cannot_refresh');
+    });
+
+    it('should refuse a sign-in the provider gave no refresh token for, and a server nobody knows', async () => {
+      // Arrange
+      const w = world({ noRefresh: true });
+      await signIn(w);
+
+      // Act / Assert
+      const message = await refusedWith(w.service.refreshNow('linear'), 'mcp_auth_cannot_refresh');
+      should(message).containEql('no way to renew');
+      await refusedWith(w.service.refreshNow('nope'), 'mcp_auth_unknown_component');
+    });
+
+    it('should refuse a server that has never signed in', async () => {
+      // Arrange
+      const w = world();
+
+      // Act / Assert
+      const message = await refusedWith(w.service.refreshNow('linear'), 'mcp_auth_cannot_refresh');
+      should(message).containEql('signed in again first');
+    });
+
+    it('should answer the server that vanished while its renewal ran as unknown', async () => {
+      // Arrange
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      const original = w.provider.handle;
+      (w.http as unknown as { handler: (request: Request) => Promise<Response> }).handler = async request => {
+        const answer = await original(request);
+        if (new URL(request.url).pathname === '/auth/token')
+          w.state.document = { ...w.state.document, connections: {} };
+        return answer;
+      };
+      w.servers = [];
+
+      // Act / Assert
+      await refusedWith(w.service.refreshNow('linear'), 'mcp_auth_unknown_component');
+    });
+  });
+
+  describe('where a sign-in comes from', () => {
+    it('should say a component is global, a project server a repo, and use the repo name its list gives', async () => {
+      // Arrange
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      const subject = mcpProjectSubject('docs', 'a1b2c3d4e5f6');
+
+      // Act
+      const global = await w.service.connections();
+      w.servers = [
+        { component: 'linear', url: w.provider.serverUrl, auth: 'oauth', origin: { kind: 'repo', name: 'infra' } },
+      ];
+      const named = await w.service.connections();
+      w.state.document = {
+        ...w.state.document,
+        connections: { ...w.state.document.connections, [subject]: w.state.document.connections.linear as never },
+      };
+      w.servers = [];
+      const gone = await w.service.connections();
+
+      // Assert
+      should(global[0]?.origin).deepEqual({ kind: 'global' });
+      should(named[0]?.origin).deepEqual({ kind: 'repo', name: 'infra' });
+      should(gone.map(entry => [entry.component, entry.origin])).deepEqual([
+        [subject, { kind: 'repo' }],
+        ['linear', { kind: 'global' }],
+      ]);
     });
   });
 

@@ -69,6 +69,7 @@
         "packages/plugins/onboarding/tests/integration/app/living-background",
         "packages/plugins/onboarding/tests/integration/app/end-page",
         "packages/app/tests/integration/b",
+        "packages/plugins/streaming/",
         "packages/core/ferrets/"
       ]
     },

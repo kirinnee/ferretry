@@ -136,3 +136,55 @@ export function eventSession(
     updatedAt: Date.parse(last.timestamp),
   };
 }
+
+/** An event that closes a reply block: whatever deltas came before it are in the transcript now (or will never be). */
+const BLOCK_ENDS: ReadonlySet<string> = new Set([
+  'user.message',
+  'assistant.message',
+  'tool.execution_start',
+  'tool.execution_complete',
+  'session.error',
+]);
+
+/**
+ * The events of a file's last window. A window that starts inside the file begins mid-line, so its first line is dropped
+ * whole rather than trusted; `whole` says the window is the whole file.
+ */
+export function decodeTail(window: string, whole: boolean): readonly EventLine[] {
+  if (whole) return decodeEvents(window);
+  const cut = window.indexOf('\n');
+  return cut === -1 ? [] : decodeEvents(window.slice(cut + 1));
+}
+
+/**
+ * The assistant reply being written right now: the `assistant.message_delta` pieces after the last event that closed a block,
+ * joined in order, with the first delta's event id (stable while the block grows). `undefined` when there are none, or when the
+ * last block already ended in its final `assistant.message`. `whole: false` means the events are only a window of the file, so
+ * a run with no block end before it in the window may have started earlier: its id and head are unknown, and it is not guessed.
+ */
+export function replyDraft(
+  events: readonly EventLine[],
+  whole: boolean,
+): { readonly id: string; readonly text: string } | undefined {
+  let proved = whole;
+  let id: string | undefined;
+  let started = false;
+  let pieces: string[] = [];
+  for (const event of events) {
+    if (BLOCK_ENDS.has(event.type)) {
+      proved = true;
+      id = undefined;
+      started = false;
+      pieces = [];
+      continue;
+    }
+    const piece = event.type === 'assistant.message_delta' ? text(event.data.deltaContent) : undefined;
+    if (piece === undefined || piece === '') continue;
+    if (id === undefined) {
+      id = event.id;
+      started = proved;
+    }
+    pieces.push(piece);
+  }
+  return id === undefined || !started ? undefined : { id, text: pieces.join('') };
+}

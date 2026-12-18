@@ -9,14 +9,20 @@ export interface MergeGateIo {
   diagnostic(message: string): void;
 }
 
-/** The words for what a PR still waits on, one line per task of its merge unit: `&F20 waits on &F18 (until shipped)`. */
-export function mergeGateLines(answer: Pick<BoardMergeGateResponse, 'waits'>): readonly string[] {
+/** The words for what a PR still waits on, one line per task of its merge unit: `&F20 waits on &F18 (until shipped)`, then one per earlier repo's PR of the same card: `merge AtomiCloud/zinc#12 first`. */
+export function mergeGateLines(answer: Pick<BoardMergeGateResponse, 'waits' | 'repoWaits'>): readonly string[] {
   const byTask = new Map<string, string[]>();
   for (const wait of answer.waits) {
     const task = formatTaskRef(wait.card);
     byTask.set(task, [...(byTask.get(task) ?? []), `${formatTaskRef(wait.on)} (until ${wait.until})`]);
   }
-  return [...byTask].map(([task, blockers]) => `${task} waits on ${blockers.join(', ')}`);
+  const waits = [...byTask].map(([task, blockers]) => `${task} waits on ${blockers.join(', ')}`);
+  // One line per earlier repo's PR, in the project's repo order: "merge AtomiCloud/zinc#12 first".
+  const first = [...new Set(answer.repoWaits.map(wait => wait.first))].map(url => {
+    const pr = prUrlParts(url);
+    return `merge ${pr === null ? url : `${pr.repo}#${String(pr.number)}`} first`;
+  });
+  return [...waits, ...first];
 }
 
 /**

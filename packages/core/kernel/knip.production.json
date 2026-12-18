@@ -1,4 +1,7 @@
 {
-  "entry": [],
-  "project": ["**/*.{ts,tsx}", "!tests/**", "!testing/**"]
+  "entry": ["bus/index.ts"],
+  "project": ["**/*.{ts,tsx}", "!tests/**", "!testing/**"],
+  "allowed": {
+    "entry:bus/index.ts": "the process bus engine (FT-2) is library code that no boot step calls yet: FT-3 (hosted processes) and FT-4 (host link) import it, and until they land bus/index.ts is its only door. Delete this entry when FT-3 merges."
+  }
 }

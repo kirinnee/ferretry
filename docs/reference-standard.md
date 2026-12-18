@@ -305,7 +305,10 @@ What "proved" means per kind:
 survives a reload, Back leaves it, and the id is no longer dropped on the way (the Tasks sheet opened
 with no task selected). Chat included: the host's own Tasks destination is only the fallback when the task
 route is unavailable (an older daemon without `/v1/board`, or a host with no router). A task id is unique on
-its machine only, so the destination always carries the daemon the reference was proved against.
+its machine only, so the destination always carries the daemon the reference was proved against. A surface that
+has the task's address names it (`taskHref` on the reference surface, read by the Markdown reader and Conversation's
+chip alike), and that address is the link's `href`, so a modified or middle click reaches the task in a new tab;
+without it the link is the reference envelope, as before.
 
 > **Task proof is the whole machine; the menu is the project.** The proof set behind `&F12` is the id of
 > EVERY task on this machine's board — whatever its project, lane, state or assignee, closed and dropped
@@ -328,10 +331,12 @@ its machine only, so the destination always carries the daemon the reference was
 > ferret's own slice (`ferret = <session>`). The chat's task search keeps the ferret slice. Offering
 > every task on the machine would drown the menu; proving every task costs one id list.
 >
-> **The Board's task detail does not use this gate.** Its text is drawn by the Board's own small renderer
-> (`packages/plugins/board/app/views/prose.tsx`), which turns any well-formed `&B`, `&F`, `&I` or `&C` id into a link
-> to that task's Board path with no daemon read, so there a task id that names no task is still a link. `^A48`, `@file` and the other kinds are plain text there. This is
-> a declared exception to proof before link, not a second implementation of it.
+> **The Board's task detail uses this gate.** Its text is drawn by the one Work prose view (`WorkProse`,
+> [hypermedia.md](hypermedia.md#work-text)), not a renderer of the Board's own, and `&F12` links there only
+> when the Board proved the task (`TaskReferences`: the same machine-wide id list). A proved task link is a real
+> address, `/d/<daemon>/board/F12` for the machine the page is drawn for, so a new tab or a middle click opens the
+> task itself; a plain click is taken after the task is proved again. `^A48`, `@file` and the other kinds follow the
+> surface the page sits in.
 >
 > **Old references resolve through the project read.** A task imported from one of this session's old
 > tasks carries `legacyRef = <session>:<oldId>`. `&F12` in the transcript is proved when `F12` is a task on the

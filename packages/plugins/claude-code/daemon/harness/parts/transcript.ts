@@ -12,7 +12,7 @@ import type { FencedPath, FerretId, RootHandle, RootStat } from '@ferretry/kerne
 import { milliseconds, type ReplyTurn, replyTurnOf } from '@ferretry/std';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
 import { HOME_FILES } from '../../lib/harness/launch.ts';
-import { parseEntries } from '../../lib/harness/transcript.ts';
+import { parseEntries, parseReplyEntries } from '../../lib/harness/transcript.ts';
 import {
   advanceCursor,
   advanceFrom,
@@ -214,7 +214,7 @@ export async function replyTurn(core: ClaudeCore, ferret: FerretId): Promise<Rep
   if (kept?.stamp === stamp) return kept.turn;
   // A transcript that cannot be read is a throw, which `Harness.replyDraft` reads as "no draft".
   const tail = await found.home.readTail(found.file, TAIL_READ_BYTES);
-  const read = replyTurnOf(parseEntries(tail.bytes, Math.max(0, tail.size - tail.bytes.length)));
+  const read = replyTurnOf(parseReplyEntries(tail.bytes));
   const newest = read?.newest;
   const turn =
     read === undefined || newest === undefined

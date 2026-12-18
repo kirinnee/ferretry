@@ -293,7 +293,13 @@ describe('the action builders', () => {
       until: 'released',
       override: { reason: 'urgent' },
     });
-    should(() => buildDependAction('F2', { until: 'never' })).throw(/--until must be one of shipped \| released/u);
+    should(buildDependAction('F2', { until: 'done-after', freedBy: 'built' })).eql({
+      action: 'depend',
+      task: { id: 'F2' },
+      until: 'done-after',
+      freedBy: 'built',
+    });
+    should(() => buildDependAction('F2', { until: 'Never Now' })).throw(/--until must be a lowercase word/u);
     should(() => buildDependAction('junk', {})).throw(/expected a dependency id like &F21/u);
   });
 
@@ -595,5 +601,48 @@ describe('public and private tasks', () => {
   it('should refuse --private together with --all', () => {
     // Act + Assert
     should(() => buildBoardQuery({ private: true, all: true }, everything)).throw(/pass --private or --all, not both/u);
+  });
+});
+
+describe('the block kind builders (Work)', () => {
+  it('should leave the old block alone when no kind is named', () => {
+    should(buildBlockAction(['waiting', 'on', 'infra'])).eql({ action: 'block', reason: 'waiting on infra' });
+    should(buildUnblockAction(undefined)).eql({ action: 'unblock' });
+  });
+
+  it('should build a block on the world and a block on a task', () => {
+    should(buildBlockAction(['owner', 'picks'], { kind: 'decision', nudge: '2027-01-01T00:00:00.000Z' })).eql({
+      action: 'block',
+      reason: 'owner picks',
+      kind: 'decision',
+      nudgeAt: '2027-01-01T00:00:00.000Z',
+    });
+    should(buildBlockAction(['needs', 'it'], { kind: 'build-after', on: '&F2', freedBy: 'merged' })).eql({
+      action: 'block',
+      reason: 'needs it',
+      kind: 'build-after',
+      on: { id: 'F2' },
+      freedBy: 'merged',
+    });
+  });
+
+  it('should refuse a block option with no kind, and a kind that is not a word', () => {
+    should(() => buildBlockAction(['x'], { on: 'F2' })).throw(/need --kind/u);
+    should(() => buildBlockAction(['x'], { kind: 'Not A Word' })).throw(/--kind must be a lowercase word/u);
+    should(() => buildBlockAction(['x'], { kind: 'build-after', on: 'junk' })).throw(/--on/u);
+  });
+
+  it('should build an unblock of a kind, with the task it waited on', () => {
+    should(buildUnblockAction('done', { kind: 'decision' })).eql({
+      action: 'unblock',
+      reason: 'done',
+      kind: 'decision',
+    });
+    should(buildUnblockAction(undefined, { kind: 'build-after', on: 'F2' })).eql({
+      action: 'unblock',
+      kind: 'build-after',
+      on: { id: 'F2' },
+    });
+    should(() => buildUnblockAction(undefined, { on: 'F2' })).throw(/--on needs --kind/u);
   });
 });

@@ -37,6 +37,8 @@ const RecordSchema = z.strictObject({
   expiresAt: Text.optional(),
   renewable: z.boolean(),
   needsSignIn: z.boolean().optional(),
+  /** Why the last renewal failed, in fixed words; cleared by the next one that works. */
+  lastRenewError: z.string().min(1).max(128).optional(),
 });
 
 export const McpOAuthStateFileSchema = z.strictObject({

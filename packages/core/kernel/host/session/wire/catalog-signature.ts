@@ -15,16 +15,20 @@ export const CATALOG_MANIFEST_SIGNATURE_LABEL = 'ferretry-catalog-manifest-v1' a
 export const CATALOG_VERSIONS_SIGNATURE_LABEL = 'ferretry-catalog-versions-v1' as const;
 export const CATALOG_LINK_SIGNATURE_LABEL = 'ferretry-catalog-link-v1' as const;
 
-export type CatalogSignatureKind = 'manifest' | 'versions' | 'link';
+/** A daemon's own signed list of the plugins it runs (Plugin Host, docs/code-plugins.md): the catalog machinery, under its own label. */
+export const PLUGIN_LIST_SIGNATURE_LABEL = 'ferretry-plugin-list-v1' as const;
+
+export type CatalogSignatureKind = 'manifest' | 'versions' | 'link' | 'plugin-list';
 
 const LABELS: Readonly<Record<CatalogSignatureKind, string>> = {
   manifest: CATALOG_MANIFEST_SIGNATURE_LABEL,
   versions: CATALOG_VERSIONS_SIGNATURE_LABEL,
   link: CATALOG_LINK_SIGNATURE_LABEL,
+  'plugin-list': PLUGIN_LIST_SIGNATURE_LABEL,
 };
 
 export function isCatalogSignatureKind(kind: unknown): kind is CatalogSignatureKind {
-  return kind === 'manifest' || kind === 'versions' || kind === 'link';
+  return kind === 'manifest' || kind === 'versions' || kind === 'link' || kind === 'plugin-list';
 }
 
 /** `label ‖ 0x00 ‖ digest`, today's layout. */

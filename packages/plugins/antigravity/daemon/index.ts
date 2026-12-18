@@ -10,7 +10,7 @@ import { antigravitySignInRoutes } from './lib/sign-in-routes.ts';
 export default implementDaemon(manifest, {
   build(ctx) {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(ANTIGRAVITY_CONFIG) ?? {});
-    const harness = antigravityHarness(ctx.kernel, config);
+    const harness = antigravityHarness(ctx.kernel, config, () => ctx.uses.acp.current());
     // ONE machine-level home that agy's own sign-in runs in. Ferrets keep their private homes; how a sign-in made here
     // reaches them is not built yet (README: Known gaps).
     const signInHome = async (): Promise<string> => {

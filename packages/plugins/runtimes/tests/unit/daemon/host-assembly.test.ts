@@ -223,6 +223,28 @@ describe('launchFactsSource', () => {
     should(await facts.facts('work')).deepEqual(EXPECTED_FACTS);
   });
 
+  it('should carry a model’s window and whether it is the owner’s own number, and state none for a model that has none', async () => {
+    const withWindows = JSON.stringify({
+      ...claudeManifest,
+      accounts: claudeManifest.accounts.map(account => ({
+        ...account,
+        models: [
+          { id: 'm', displayName: 'M', available: true, context: 300_000, contextOwn: true },
+          { id: 'listed', displayName: 'L', available: true, context: 500_000 },
+          { id: 'bare', displayName: 'B', available: true },
+        ],
+      })),
+    });
+
+    const facts = await source({ 'manifest.json': withWindows });
+
+    should((await facts.facts('work'))?.windows.models).deepEqual([
+      { id: 'm', context: 300_000, contextOwn: true },
+      { id: 'listed', context: 500_000 },
+      { id: 'bare' },
+    ]);
+  });
+
   it('E-245: should carry the account’s auto-only refusal, and none for an account without one', async () => {
     const refused = JSON.stringify({
       ...claudeManifest,

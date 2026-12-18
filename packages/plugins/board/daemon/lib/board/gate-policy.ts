@@ -27,6 +27,7 @@ import {
   type LaneSet,
   laneOf,
   NOTHING_TO_TRY_PREFIX,
+  openNonCardBlocks,
   tryItText,
   type Workflow,
 } from '../../../contract/index.ts';
@@ -267,7 +268,16 @@ export const saysNothingToTry = (howToTest: string | null | undefined): boolean 
 /** The task as the try-it verdict reads it: what it is, what it waits on, what its steps and its shipped PRs say. */
 export type TryItFacts = Pick<
   Task,
-  'ask' | 'askedBy' | 'parent' | 'visibility' | 'visibilitySource' | 'blocked' | 'howToTest' | 'links' | 'kind'
+  | 'ask'
+  | 'askedBy'
+  | 'parent'
+  | 'visibility'
+  | 'visibilitySource'
+  | 'blocked'
+  | 'worldBlocks'
+  | 'howToTest'
+  | 'links'
+  | 'kind'
 > & {
   readonly blockedBy?: readonly TaskRef[] | undefined;
   /** Its live sub-cards still being built (a backlog, active or review lane); absent reads as none. */
@@ -296,6 +306,8 @@ export const tryItVerdict = (task: TryItFacts, gate: Pick<TaskGate, 'options'>):
   if (task.blocked !== null && task.blocked !== undefined) {
     return { kind: 'wait', why: `it is blocked: ${task.blocked.reason}` };
   }
+  const waiting = openNonCardBlocks(task)[0];
+  if (waiting !== undefined) return { kind: 'wait', why: `it is blocked (${waiting.kind}): ${waiting.note}` };
   const building = task.building ?? 0;
   if (building > 0) {
     return {

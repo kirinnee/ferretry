@@ -210,6 +210,7 @@ const SWEEP: readonly Entry[] = [
   ['terminals', 'tmux.sock', false],
   ['logins', 'credentials', true],
   ['warden', 'dialog-frames', true],
+  ['warden', 'episode-key.json', false],
 ].map(([plugin, path, folder]) => ({ plugin: plugin as string, path: path as string, folder: folder as boolean }));
 
 const declared = (list: readonly Entry[]): string[] => list.map(entry => `${entry.plugin}/${entry.path}`).sort();

@@ -335,6 +335,10 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     '--permission-mode',
     inputs.permissionMode === 'skip' ? 'bypassPermissions' : 'auto',
     CLAUDE_NO_QUESTIONS_FLAG,
+    // The merged MCP catalog is the ONLY source (REG-W1): Claude reads no `.mcp.json`, user or local list of its own, so a
+    // repository's server runs only once approved, and under the name and on/off switch the catalog gave it. Always set,
+    // even with no `--mcp-config` file: a ferret with no server then has none, instead of every repository's.
+    CLAUDE_STRICT_MCP_FLAG,
     ...(inputs.hasMcp || inputs.channels === true ? ['--mcp-config', `${inputs.home}/${HOME_FILES.mcp}`] : []),
     inputs.conversation.kind === 'new' ? '--session-id' : '--resume',
     inputs.conversation.id,
@@ -342,6 +346,9 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     ...(inputs.model === undefined ? [] : startupModelArguments(inputs.model)),
   ];
 }
+
+/** Claude takes MCP servers only from `--mcp-config` (the merged catalog), ignoring `.mcp.json` and every settings list. */
+export const CLAUDE_STRICT_MCP_FLAG = '--strict-mcp-config';
 
 /**
  * The question tool (owner !A527, again 2026-11-17: "make sure ferrets dont use question tool"): WITHHELD from EVERY ferret,

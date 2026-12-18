@@ -70,7 +70,7 @@ function renewalFor(
   return renewKeyOf(
     ferretId,
     new SessionCredentialGateway({
-      baseUrl: daemonAddressing(environment, home).baseUrl,
+      baseUrl: daemonAddressing(environment, home, binary).baseUrl,
       bearer,
       ...(ferretId === undefined ? {} : { ferretId }),
       restart: restartWaiting(io, binary),

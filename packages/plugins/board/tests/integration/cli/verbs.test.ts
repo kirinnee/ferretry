@@ -262,7 +262,7 @@ describe('the other card verbs', () => {
 describe('fy task merge-gate', () => {
   const PR = 'https://github.com/kirinnee/ferretry/pull/42';
   const gate = (overrides: object) => ({
-    'GET /v1/board/merge-gate': { pr: PR, unit: [], waits: [], unreadable: [], ...overrides },
+    'GET /v1/board/merge-gate': { pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [], ...overrides },
   });
 
   it('should exit 0 and print nothing when the PR waits on nothing', async () => {

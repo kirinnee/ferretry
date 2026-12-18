@@ -103,6 +103,17 @@ export const VoiceEngineViewSchema = z.strictObject({
   runtime: VoiceRuntimeSchema.optional(),
   /** Present when this machine can run Google's engine with more than one model. */
   choice: VoiceEngineChoiceSchema.optional(),
+  /**
+   * The speaker recognition model that is fetched beside the native engine: Install's `sizeBytes` already counts it, Remove deletes it,
+   * and its credit and licence (CC-BY-4.0 asks for it) are shown wherever it is named. Present only while the native engine is the plan.
+   */
+  speaker: z
+    .strictObject({
+      label: z.string().min(1).max(200),
+      sizeBytes: z.number().int().positive(),
+      notice: z.string().min(1).max(1200),
+    })
+    .optional(),
 });
 export type VoiceEngineView = z.infer<typeof VoiceEngineViewSchema>;
 

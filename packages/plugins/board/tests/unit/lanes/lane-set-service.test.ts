@@ -76,7 +76,10 @@ function world(parents: boolean = true) {
   const relocator = new Relocator();
   const service = new LaneSetService(
     store,
-    { projects: async () => [project(FERRETRY_ID, '/work/ferretry'), project(DOCS_ID, '/work/docs')] },
+    {
+      projects: async () => [project(FERRETRY_ID, '/work/ferretry'), project(DOCS_ID, '/work/docs')],
+      repoOrder: async id => (id === FERRETRY_ID ? ['o/zinc', 'o/argon'] : []),
+    },
     { projectOf: async ferretId => (ferretId === 'ms8-abcd1234' ? FERRETRY_ID : UNFILED_PROJECT_ID) },
     agenda,
     relocator,
@@ -114,6 +117,15 @@ describe('LaneSetService reads', () => {
       [FERRETRY_ID, 'ferretry', '/work/ferretry', null],
       [DOCS_ID, 'docs', '/work/docs', null],
     ]);
+  });
+
+  it('should carry each registered project repo order, and leave Unfiled without one', async () => {
+    const { service } = world();
+
+    const boards = await service.projects();
+
+    should(boards.map(board => board.repoOrder)).deepEqual([undefined, ['o/zinc', 'o/argon'], []]);
+    should(await service.repoOrder(FERRETRY_ID)).deepEqual(['o/zinc', 'o/argon']);
   });
 
   it('should answer hasLaneSet and project for stored, default and absent lanes', async () => {

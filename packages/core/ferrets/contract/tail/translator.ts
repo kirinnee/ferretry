@@ -1,31 +1,56 @@
-import type { UnifiedRecord } from './unified.ts';
+import type { Instant } from '@ferretry/std';
+import type { RegisterOp } from './registers.ts';
+import type { SendProof } from './send.ts';
+import type { TailGap, UnifiedRecord } from './unified.ts';
 
 /**
- * The Translator port: one per harness, turning that harness's own bytes into {@link UnifiedRecord}s (CORE-32, 33,
- * and the built-in harness's own). It is incremental: bytes read = bytes appended, never the whole file again.
- * TYPES ONLY here.
+ * The Translator port (FT-0 replaces CORE-0's bytes-only version): one per harness, turning that harness's own input
+ * into {@link UnifiedRecord}s, register changes and send proofs. Core never names a harness: a protocol's own events
+ * are the plugin's type `E`. TYPES ONLY here.
  */
 
 /** Where a translator stopped, opaque to everyone but that translator. It must survive a restart (persist as JSON). */
 export type TranslatorCursor = string;
 
-export interface TranslatorInput {
-  /** The next bytes of the source after `cursor`; a partial last line is left unconsumed. */
-  readonly bytes: Uint8Array;
+/** One piece of input. */
+export type SourceInput<E> =
+  | {
+      readonly source: 'transcript';
+      /** The next whole lines of the file, starting at byte `from`; a partial last line is left unconsumed. */
+      readonly bytes: Uint8Array;
+      readonly from: number;
+      readonly file: string;
+    }
+  | {
+      readonly source: 'pane';
+      /** The screen text, already masked. */
+      readonly look: string;
+      readonly at: Instant;
+    }
+  | {
+      readonly source: 'protocol';
+      /** Already zod-parsed by the plugin; unknown fields tolerated. */
+      readonly events: readonly E[];
+    };
+
+export interface TranslatorInput<E> {
+  readonly input: SourceInput<E>;
   readonly cursor?: TranslatorCursor;
-  /** Which stream the bytes came from: the harness's transcript, or the pane (where a harness has no transcript). */
-  readonly source: 'transcript' | 'pane';
 }
 
 export interface TranslatorOutput {
   readonly records: readonly UnifiedRecord[];
+  readonly registers: readonly RegisterOp[];
+  readonly proofs: readonly SendProof[];
+  readonly gaps: readonly TailGap[];
   readonly cursor: TranslatorCursor;
-  /** How many of `bytes` were consumed; the rest are offered again with the next read. */
+  /** transcript: bytes consumed; protocol: events consumed; pane: 0 or 1. */
   readonly consumed: number;
 }
 
-export interface Translator {
+/** Pure and incremental: same input and cursor → same output. No I/O, no clock. */
+export interface Translator<E = never> {
   /** The harness this translates (`claude-code`, `codex`, …), as its plugin names it. */
   readonly harness: string;
-  translate(input: TranslatorInput): TranslatorOutput;
+  translate(input: TranslatorInput<E>): TranslatorOutput;
 }

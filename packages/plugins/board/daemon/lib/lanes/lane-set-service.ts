@@ -44,6 +44,8 @@ export interface ProjectBoard {
   /** The registered folder; `null` for the Unfiled board. */
   readonly path: string | null;
   readonly laneSet: LaneSet | null;
+  /** The order the project's repos merge in; absent for the Unfiled board. */
+  readonly repoOrder?: string[];
 }
 
 export class LaneSetService implements LaneSetSource {
@@ -59,6 +61,10 @@ export class LaneSetService implements LaneSetSource {
 
   projectOf(ferretId: string): Promise<BoardProjectId> {
     return this.ferrets.projectOf(ferretId);
+  }
+
+  repoOrder(projectId: BoardProjectId): Promise<readonly string[]> {
+    return this.registry.repoOrder(projectId);
   }
 
   async laneSet(projectId: BoardProjectId): Promise<LaneSet | null> {
@@ -83,7 +89,13 @@ export class LaneSetService implements LaneSetSource {
       },
     ];
     for (const project of registered) {
-      boards.push({ id: project.id, name: project.name, path: project.path, laneSet: await this.laneSet(project.id) });
+      boards.push({
+        id: project.id,
+        name: project.name,
+        path: project.path,
+        laneSet: await this.laneSet(project.id),
+        repoOrder: [...(await this.registry.repoOrder(project.id))],
+      });
     }
     return boards;
   }

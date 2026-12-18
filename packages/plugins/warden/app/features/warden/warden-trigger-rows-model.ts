@@ -67,6 +67,7 @@ type ResultKey =
   | 'held'
   | 'failed'
   | 'closed'
+  | 'answered'
   | 'working'
   | 'handed'
   | 'skipped'
@@ -101,6 +102,7 @@ const RESULTS: Readonly<Record<ResultKey, WardenChip>> = {
   held: chip('Held', 'warn'),
   failed: chip('Failed', 'err'),
   closed: chip('Closed browser', 'pend'),
+  answered: chip('Answered prompt', 'ok'),
   working: chip('Investigating', 'accent'),
   handed: chip('Handed to LLM', 'accent'),
   skipped: chip('Skipped', 'pend'),
@@ -119,6 +121,8 @@ const ACT_RESULT: Readonly<Record<WardenActionKind, { readonly key: ResultKey; r
   stop: { key: 'stopped' },
   failover: { key: 'moved' },
   close_leftover: { key: 'closed' },
+  approve_command: { key: 'answered', label: 'Pressed Yes' },
+  refuse_command: { key: 'answered', label: 'Declined prompt' },
 };
 
 /** What an investigation's verdict came to, when it kept no act of its own. */
@@ -136,6 +140,8 @@ const RULE_FLAGS: Partial<Record<WardenActionKind, WardenChip>> = {
   failover: chip('usage limit', 'warn'),
   revive: chip('ferret died', 'err'),
   close_leftover: chip('leftover browser', 'pend'),
+  approve_command: chip('command prompt', 'pend'),
+  refuse_command: chip('command prompt', 'pend'),
 };
 
 const UNKNOWN_FLAG = chip('flagged', 'pend');

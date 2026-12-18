@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
-import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { parse } from 'durian-hypermedia';
@@ -13,6 +13,13 @@ import { settleFences } from '../../../../app/hypermedia/fence-boundaries.ts';
 import { fyRenderParseBlock } from '../../../../app/hypermedia/fy-render-parse.ts';
 import { fyRenderFences } from '../../../../app/render/fences.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
+
+/** A flush that lets real time pass (a streaming message is asked for at its stream interval, a timer). */
+const flushForAWhile = (callback: () => Promise<void>): Promise<void> =>
+  interact(async () => {
+    await new Promise<void>(resolve => setTimeout(resolve, 20));
+    await callback();
+  });
 
 /** A block draws only once it is near the viewport, and happy-dom has no layout to say so. */
 class OnScreen {
@@ -397,13 +404,14 @@ describe('a fence still streaming in never tears down what is drawn', () => {
   it('keeps the same frame, shows the partial fence as inert code, then draws it when its closer arrives', async () => {
     const f = fixture();
     const surface = { ...f.surface, fences: fyRenderFences({ cardEmbed: { daemon: 'd1' } }) };
-    const tree = (text: string) =>
+    // A message growing is a STREAMING one (`arriving`): its last document stays drawn while the next is read; the final text is not.
+    const tree = (text: string, arriving = true) =>
       inShell(
         <ReferenceSurfaceProvider surface={surface}>
-          <HypermediaProse text={text} />
+          <HypermediaProse text={text} arriving={arriving} />
         </ReferenceSurfaceProvider>,
       ) as never;
-    const mounted = await mount(tree(HTML));
+    const mounted = await mount(tree(HTML, false));
     await interact(() => Promise.resolve());
     const { container } = mounted;
     const frame = must(container.querySelector('iframe[data-fy-render-frame="html"]'), 'the html frame');
@@ -421,10 +429,22 @@ describe('a fence still streaming in never tears down what is drawn', () => {
       expect(container.querySelectorAll('[data-fy-render-type]').length).toBe(1);
       expect(container.querySelectorAll('[data-fy-render-type="svg"]').length).toBe(0);
     }
+    // A growing message is asked for at its stream interval: the partial fence is drawn (as code) when its reading comes.
+    await settleUntil(
+      () => container.querySelector('.code-block code')?.textContent?.includes('type: svg') === true,
+      'the partial fence as code',
+      flushForAWhile,
+      200,
+    );
     expect(container.querySelector('.code-block code')?.textContent).toContain('type: svg');
 
-    await mounted.render(tree(`${HTML}\n\n${SVG_OPEN}\n${'```'}`));
-    await interact(() => Promise.resolve());
+    await mounted.render(tree(`${HTML}\n\n${SVG_OPEN}\n${'```'}`, false));
+    await settleUntil(
+      () => container.querySelector('[data-fy-render-type="svg"] img') !== null,
+      'the closed fence drawn',
+      flushForAWhile,
+      200,
+    );
     expect(container.querySelector('iframe[data-fy-render-frame="html"]')).toBe(frame);
     expect(container.querySelectorAll('[data-fy-render-type="svg"] img').length).toBe(1);
     expect(container.querySelectorAll('.dh-error').length).toBe(0);

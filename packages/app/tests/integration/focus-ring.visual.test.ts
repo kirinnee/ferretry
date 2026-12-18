@@ -96,6 +96,8 @@ interface Page {
   readonly scene: 'app' | 'frame';
   readonly path: string;
   readonly ready: string;
+  /** How many Tab stops the walk may take before it counts as stuck (default 80); a page whose list is long takes more. */
+  readonly cap?: number;
 }
 const PAGES: readonly Page[] = [
   { name: 'usage-analytics', scene: 'app', path: '/d/ws/insights', ready: '.fy-main' },
@@ -103,7 +105,8 @@ const PAGES: readonly Page[] = [
   { name: 'new-ferret', scene: 'app', path: '/d/ws/new', ready: '.fy-main' },
   { name: 'projects', scene: 'app', path: '/d/ws/projects', ready: '.fy-main' },
   { name: 'settings-budgets', scene: 'app', path: '/d/ws/settings/usage/budgets', ready: '.fy-page' },
-  { name: 'settings-logins', scene: 'app', path: '/d/ws/settings/logins/logins', ready: '.fy-page' },
+  // Each login row has its own "Allow automatic moves" switch (Warden, 17 Dec), so the walk round takes more than 80 stops.
+  { name: 'settings-logins', scene: 'app', path: '/d/ws/settings/logins/logins', ready: '.fy-page', cap: 120 },
   { name: 'settings-speedups', scene: 'app', path: '/d/ws/settings/voice/speedups', ready: '.fy-page' },
   { name: 'onboarding-step', scene: 'frame', path: '/?scene=stack', ready: '[data-step-page]' },
 ].filter(page => only.length === 0 || only.includes(page.name)) as Page[];
@@ -134,7 +137,7 @@ describe('a keyboard focus ring is never cut by a clipping ancestor', () => {
             await tab.goto(`${origins[page.scene]}${page.path}${joiner}theme=studio-${scheme}`);
             await tab.waitForSelector(page.ready, { timeout: 30_000 });
             await tab.waitForTimeout(1_200);
-            const walk = await walkFocusRings(tab);
+            const walk = await walkFocusRings(tab, page.cap);
             const primary = walk.stops.flatMap(stop => (stop.primary === undefined ? [] : [stop.primary]));
             report[`${page.name}@${viewport.name}-${scheme}`] = {
               stops: walk.stops.length,

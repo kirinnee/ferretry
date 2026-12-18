@@ -3,7 +3,11 @@
     "tests/**/*.test.{ts,tsx}",
     "tests/types/*.types.ts",
     "tests/**/fixtures/**/*.{ts,tsx}",
-    "tests/support/offline-guard.ts"
+    "tests/support/offline-guard.ts",
+    "bus/index.ts"
   ],
-  "project": ["**/*.{ts,tsx}"]
+  "project": ["**/*.{ts,tsx}"],
+  "allowed": {
+    "entry:bus/index.ts": "the process bus engine (FT-2) is library code that no boot step calls yet: FT-3 (hosted processes) and FT-4 (host link) import it, and until they land bus/index.ts is its only door. Delete this entry when FT-3 merges."
+  }
 }

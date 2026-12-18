@@ -11,6 +11,8 @@ import { filesRoutes } from './features/files/index.ts';
 import { type PostServices, postRoutes } from './features/post/index.ts';
 import { type FerretChoiceServices, ferretChoicesRoute } from './features/ferrets/index.ts';
 import { mergeRoutes } from './features/merge/index.ts';
+import { rerunRoutes } from './features/rerun/index.ts';
+import { releasesRoutes } from './features/releases/index.ts';
 import type { PullsCache } from './lib/cache/store.ts';
 
 /** What every later unit's routes and jobs are built from: the one GitHub client (one budget) and the one cache. */
@@ -35,6 +37,7 @@ export interface PullsServices {
 export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof watchFeature>) => ({
   ...ciRoutes(services, services.logs), // E8: CI runs, jobs, steps and timing; P4: a job's log
   ...branchesRoutes(services), // G3 U5: the latest PR of each branch
+  ...releasesRoutes(services), // P4: the latest release and what waits to be released
   ...ferretPullRoutes({ ...services, ...services.ferret }), // P12: a ferret's own PR and CI
   // E6 · review threads
   'GET /v1/pulls/:project/:repo/:number/threads': threadsRoute({
@@ -53,4 +56,10 @@ export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof wa
   }), // E7 and P5
   'GET /v1/pulls/:project/:repo/:number/ferrets': ferretChoicesRoute(services), // P5: where a quote can go
   ...mergeRoutes({ ...services.post, projects: services.projects, accounts: services.accounts }), // owner Q4: the person merges
+  ...rerunRoutes({
+    ...services.post,
+    github: services.github,
+    projects: services.projects,
+    accounts: services.accounts,
+  }), // a person re-runs a run's failed jobs
 });
