@@ -280,11 +280,11 @@ export const raceHeadStartMs = (lastRtt: number | undefined): number =>
     : Math.min(RACE_HEAD_START_CAP_MS, Math.max(RACE_HEAD_START_FLOOR_MS, 4 * lastRtt));
 
 /**
- * How long a walk waits on another walk's race for the same machine before it races for itself. It exceeds the longest
- * race there is — the longest head start, then the relay leg's own deadline (the follower is dialled after the head
- * start and may run its whole deadline), plus one more head start for the follower to be found and dialled — so it only
- * ever fires for a walk that was abandoned without its race ending; a slow but live relay is waited on, never raced
- * again (which would re-dial the tunnel and flip the page). A race that ends undecided settles at once instead
+ * How long a walk waits on another walk's race for the same machine before it races for itself. It exceeds one race
+ * attempt — the longest head start, then the relay leg's own deadline (the follower is dialled after the head start
+ * and may run its whole deadline), plus one more head start for the follower to be found and dialled — so a slow but
+ * live relay is normally waited on without racing again. A lead walking a second relay or retrying a 4429 busy refusal
+ * can outlast the cap, so a waiter may rarely race again. A race that ends undecided settles at once instead
  * ({@link CarrierRouter}'s `ended` hook), so this is the last resort, not the usual wait.
  */
 export const RACE_JOIN_CAP_MS = RACE_HEAD_START_CAP_MS + RELAY_SESSION_DEADLINE_MS + RACE_HEAD_START_CAP_MS;
@@ -308,6 +308,8 @@ interface WalkPlan {
   raceable?: boolean;
   /** The race this walk is running for its machine, until it commits or gives up. */
   leads?: RaceFlight;
+  /** The session ended: this walk must never become a race lead, even after an awaited check. */
+  over?: true;
 }
 
 /** One walk's race, which the walks that start behind it for the same machine wait on. */
@@ -964,6 +966,7 @@ export class CarrierRouter {
       if (this.#current(daemonId, entry) === undefined) return 'stale';
       const running = this.#racing.get(daemonId);
       if (running === undefined) {
+        if (plan.over === true) return 'stale';
         plan.leads = this.#startRace(daemonId);
         return 'lead';
       }
@@ -1146,7 +1149,10 @@ export class CarrierRouter {
       },
       // The session ended without a decision (closed mid-race, its socket withdrawn, refused): the walks waiting on its
       // race go on at once rather than waiting out the cap. After a commit or exhaustion the flight is already settled.
-      ended: () => plan.leads?.settle(),
+      ended: () => {
+        plan.over = true;
+        plan.leads?.settle();
+      },
       exhausted: (failures: readonly LegFailure[]) => {
         plan.leads?.settle();
         if (!decides) {

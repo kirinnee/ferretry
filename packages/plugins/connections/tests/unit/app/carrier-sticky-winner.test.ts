@@ -144,7 +144,6 @@ describe('the first race decides, and every later walk on the page uses that win
 
     expect(await second).toBe(200);
     expect(carriedOver(r.fx)).toEqual(['/v1/carriers tunnel', '/v1/carriers tunnel']);
-    console.log('after first', hostsOf(r.network.dialled));
     expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, TUNNEL_HOST]);
     expect(r.network.sent.get(RELAY_HOST) ?? []).toEqual([]);
     r.fx.layer.close();
@@ -453,6 +452,70 @@ describe('a race that ends undecided lets the walks behind it go at once', () =>
     r.timers.fireExactly(HEAD_START_MS);
     expect(await second).toBe(200);
     r.fx.layer.close();
+  });
+});
+
+describe('an ended walk cannot become the next race lead', () => {
+  test('the lead and its first waiter close in the same tick: the third walk races at once', async () => {
+    // Arrange: one race, a waiting stream, then a waiting request.
+    const { r } = await page({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
+    const streams = await r.connect();
+    const requests = await r.connect();
+    const events = { onFrame: () => undefined, onClose: () => undefined };
+    const lead = streams?.socket('/v1/carriers/stream', events);
+    await pause();
+    const waiter = streams?.socket('/v1/carriers/stream', events);
+    const third = requests?.request(request).then(
+      answer => answer.status,
+      () => undefined,
+    );
+    await pause();
+    try {
+      expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST]);
+      expect(r.timers.pending.filter(timer => timer.ms === RACE_JOIN_CAP_MS)).toHaveLength(2);
+
+      // Act: both ended hooks run before either waiting walk resumes.
+      lead?.close();
+      waiter?.close();
+      await pause();
+
+      // Assert: the ended waiter cannot strand the request behind a race nobody will dial.
+      expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, TUNNEL_HOST]);
+      r.timers.fireExactly(HEAD_START_MS);
+      expect(await third).toBe(200);
+    } finally {
+      lead?.close();
+      waiter?.close();
+      r.fx.layer.close();
+    }
+  });
+
+  test('a session closes while the join checks the sticky winner: the next walk races at once', async () => {
+    // Arrange: start a socket directly so no session handshake adds microtasks to the join.
+    const { r, ask } = await page({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
+    const lead = r.router.dial(r.daemon)({
+      onBinary: () => undefined,
+      onText: () => undefined,
+      onClose: () => undefined,
+    });
+    try {
+      // Act: candidates has checked the sticky winner; joinRace is awaiting its own check.
+      await Promise.resolve();
+      lead.close(1000, 'the browser closed this session');
+      await pause();
+      expect(r.network.dialled).toEqual([]);
+      const next = ask();
+      await pause();
+
+      // Assert: the ended socket did not leave an orphaned flight for the next walk to join.
+      expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST]);
+      expect(r.timers.pending.filter(timer => timer.ms === RACE_JOIN_CAP_MS)).toHaveLength(0);
+      r.timers.fireExactly(HEAD_START_MS);
+      expect(await next).toBe(200);
+    } finally {
+      lead.close(1000, 'the browser closed this session');
+      r.fx.layer.close();
+    }
   });
 });
 
