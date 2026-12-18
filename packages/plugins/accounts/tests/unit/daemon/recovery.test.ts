@@ -65,15 +65,21 @@ const providerButton = {
   auth: true,
 };
 
-function recovery(links: readonly IdentityLink[], over: { audit?: () => Promise<void> } = {}) {
+/** `covered`: whether existing authority covers a provider press in this chain (default: it does). */
+function recovery(links: readonly IdentityLink[], over: { audit?: () => Promise<void>; covered?: boolean } = {}) {
   const presses: unknown[] = [];
+  const chains: unknown[] = [];
   const guide = new IdentityRecovery({
     links: { links: async () => links },
     accounts: { list: async () => WORLD },
     audit: over.audit ?? (async press => void presses.push(press)),
     providerHosts: { google: ['idp.example'] },
+    chainCovered: async chain => {
+      chains.push(chain);
+      return over.covered !== false;
+    },
   });
-  return { guide, presses };
+  return { guide, presses, chains };
 }
 const ask = (identity: string, from: string, facts: BrowserLoginFacts) => ({ ferret: 'f1', identity, from, facts });
 
@@ -124,6 +130,45 @@ describe('the next step of a login page', () => {
     should(presses).eql([
       { ferret: 'f1', identity: 'work', host: 'code.example', step: 'provider-button', signIn: SI(2) },
     ]);
+  });
+
+  it('should hand a provider press to the owner when no existing approval covers the chain, and press and log nothing', async () => {
+    const { guide, presses, chains } = recovery([edge(1, 'work')], { covered: false });
+
+    const act = await guide.next(
+      ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] })),
+    );
+    const chooser = await guide.next(
+      ask(
+        'work',
+        'code.example',
+        page('idp.example', {
+          url: 'https://idp.example/choose',
+          chooser: true,
+          buttons: [
+            { selector: 'b', label: 'Continue as gee', mentions: [0], auth: true, url: 'https://idp.example/go' },
+          ],
+        }),
+      ),
+    );
+
+    should(act).eql({ do: 'hand-over', because: 'authority' });
+    should(chooser).eql({ do: 'hand-over', because: 'authority' });
+    should(presses).eql([]);
+    should(chains[0]).eql({ ferret: 'f1', identity: 'work', site: SI(2), provider: SI(1) });
+  });
+
+  it('should hand a provider press to the owner when no authority source is wired at all', async () => {
+    const guide = new IdentityRecovery({
+      links: { links: async () => [edge(1, 'work')] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: { google: ['idp.example'] },
+    });
+
+    should(
+      await guide.next(ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] }))),
+    ).eql({ do: 'hand-over', because: 'authority' });
   });
 
   it('should answer a probe the same but log no press, since nothing is pressed yet', async () => {

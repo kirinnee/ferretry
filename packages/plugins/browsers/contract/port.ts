@@ -168,8 +168,12 @@ export type BrowserRecoveryAct =
     }
   /** Raise the Vault's input card for this sign-in on the page: a standing rule fills it, else the owner's card waits. */
   | { readonly do: 'raise'; readonly signIn: string }
-  /** The page needs a person (a passkey, "verify it's you"): hand it to the owner, press nothing. */
-  | { readonly do: 'hand-over' }
+  /**
+   * The page needs a person (a passkey, "verify it's you"): hand it to the owner, press nothing. `because: 'authority'`:
+   * the press (provider button or chooser) is one no existing approval covers for this profile and chain, so the owner
+   * decides it instead.
+   */
+  | { readonly do: 'hand-over'; readonly because?: 'authority' }
   | { readonly do: 'none' };
 
 /**

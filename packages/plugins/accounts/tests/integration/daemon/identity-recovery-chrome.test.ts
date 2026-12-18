@@ -327,6 +327,8 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
       accounts: { list: async () => listing },
       audit: async press => void presses.push(press),
       providerHosts: { google: [fixture.idpHost] },
+      // The owner's standing approval covers this chain: the press is theirs already.
+      chainCovered: async () => true,
     });
 
     // Browsers: the real launcher and a real Chrome per identity.
@@ -529,6 +531,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         },
         act: kernel.kernel.act,
         sleep: async ms => await Bun.sleep(ms),
+        profileOf: async (session, key) => await pages.profileOf(session, key),
         raise: async (ferret, raise) => {
           const view = await inputs.raise(ferret, raise);
           transcript.push(JSON.stringify(view));

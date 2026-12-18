@@ -40,6 +40,19 @@ export interface RecoveryDeps {
   readonly providerHosts: ProviderHosts;
   /** One login at a time per browser profile (`profile-login-lock.ts`); absent, a sign-in never waits. */
   readonly loginLock?: { begin(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease> };
+  /**
+   * Whether existing authority (a standing rule or a plan line the owner approved) covers pressing a chain's provider
+   * button or chooser for this ferret in this profile. Absent, or false: nothing covers it and the owner decides.
+   */
+  readonly chainCovered?: (ask: ChainAsk) => Promise<boolean>;
+}
+
+/** The chain a provider press would start: the relying site's sign-in and the provider's, in one profile. */
+export interface ChainAsk {
+  readonly ferret: string;
+  readonly identity: string;
+  readonly site: string;
+  readonly provider: string;
 }
 
 const lower = (text: string): string => text.toLowerCase();
@@ -109,6 +122,10 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     if (host !== from && !here(provider)) return NONE;
     if (host === from && !facts.login) return NONE;
     if (facts.verify) return { do: 'hand-over' };
+    // A press that starts a fresh session at the relying site needs authority that covers THIS chain, not just a live
+    // provider session: with none, the owner decides (nothing is pressed).
+    if (!(await this.covered({ ferret, identity, site: viaSite.id, provider: provider.id })))
+      return { do: 'hand-over', because: 'authority' };
     if (host === from) {
       const hosts = this.deps.providerHosts[viaSite.method.kind] ?? [];
       const button = facts.buttons.find(
@@ -134,6 +151,10 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     if (entry === undefined) return NONE;
     await this.pressed({ ferret, identity, from, facts }, 'account-chooser', provider.id);
     return { do: 'click', selector: entry.selector, origins: [originOf(facts.url) as string], provider: false };
+  }
+
+  private async covered(ask: ChainAsk): Promise<boolean> {
+    return (await this.deps.chainCovered?.(ask).catch(() => false)) === true;
   }
 
   private async pressed(

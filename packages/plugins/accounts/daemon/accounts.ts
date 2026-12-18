@@ -35,6 +35,7 @@ import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
 import { ProfileLoginLock } from './lib/profile-login-lock.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
+import { ChainAuthority } from './lib/sign-in-grants/chain.ts';
 import { AUDIT } from '../contract/policy.ts';
 import { LoginDirectory } from './lib/logins.ts';
 import type { AccountSealedStore } from './lib/seal.ts';
@@ -61,6 +62,8 @@ export interface AccountsCore {
   readonly identities: IdentityObserver;
   /** Who is asking, for the order of a sign-in card (`input.saved`). */
   readonly choice: SessionSignInContext;
+  /** What already approved authority covers a provider press in recovery; the grants attach once they are built. */
+  readonly chain: ChainAuthority;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -237,9 +240,11 @@ export function buildAccounts(
     nowMs: () => kernel.clock.nowMs(),
   });
   // Told to Browsers once everything is up (W-124 U7): which identity a site lives in, and the next step of a login page.
+  const chain = new ChainAuthority();
   const recovery = new IdentityRecovery({
     links,
     accounts,
+    chainCovered: async ask => await chain.covers(ask),
     providerHosts: PROVIDER_LOGIN_HOSTS,
     loginLock: new ProfileLoginLock({
       profileOf: async (ferret, page) =>
@@ -278,6 +283,7 @@ export function buildAccounts(
     links,
     relink,
     identities,
+    chain,
     ...(vault === undefined ? {} : { vault }),
   };
   return {

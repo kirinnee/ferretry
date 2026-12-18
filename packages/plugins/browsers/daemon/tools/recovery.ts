@@ -1,7 +1,12 @@
 import type { InputRaise } from '@ferretry/core-vault/contract';
 import type { ActRunner } from '@ferretry/kernel/contract';
 import { loginAddress } from '../challenges/recognise.ts';
-import type { BrowserIdentityGuide, BrowserLoginFacts, BrowserRecoveryAct } from '../../contract/port.ts';
+import type {
+  BrowserIdentityGuide,
+  BrowserLoginFacts,
+  BrowserRecoveryAct,
+  BrowserSignInLease,
+} from '../../contract/port.ts';
 import {
   RecoveryPage,
   type RecoveryBrowser,
@@ -26,9 +31,18 @@ import {
  * THE PROFILE'S TURN IS TAKEN LAZILY: a page whose next step is none returns at once, with no lock and no wait. Only a login
  * wall takes the turn, and it reads the page and asks again once it has it.
  *
- * THE PROFILE'S TURN IS KEPT while the owner is the one acting: past a card that waits for them or a page handed over, the
- * turn is released only when that settles (answered, refused, expired, cancelled, handed back), still capped by Accounts'
- * hold limit. A crash releases it at once.
+ * ONLY THE SHARED PROFILE HEALS: the page's live profile (`profileOf`) must be the identity that holds the site. An incognito
+ * or throwaway page has none and is never recovered, whatever its page id says.
+ *
+ * ONE RECOVERY, ONE OWNER REQUEST. Recoveries are coalesced by (profile, sign-in root) BEFORE anything queues: an overlapping
+ * call is told one is under way and starts nothing. The recovery outlives the ferret's act while the owner acts: past a card
+ * or a hand-over it waits for that to settle (answered, refused, expired, cancelled, handed back), then reads the live page
+ * and carries on with the SAME state (steps seen, chain destination, turn on the profile), so a refused request meets the
+ * same wall and stops rather than asking again, and a later code challenge is a step of this recovery, not a second one.
+ * The turn is released when the recovery ends (still capped by Accounts' hold limit); a crash releases it at once.
+ *
+ * ONLY A VERIFIED SIGN-IN IS LOGGED: `signed-back-in` is emitted once the live page shows the wall gone (same site, no
+ * field, no login, chooser or verification) - after the owner's step too - never on a wall with no recognised next action.
  */
 
 const MAX_STEPS = 8;
@@ -51,6 +65,8 @@ export interface LoginRecoveryPorts {
   readonly act: ActRunner;
   readonly raise: (ferret: string, raise: InputRaise) => Promise<RecoveryRaised>;
   readonly sleep: (ms: number) => Promise<void>;
+  /** The live shared profile of the ferret's page (`BrowserProfileScopePort.profileOf`); `undefined`: incognito, throwaway, closed or foreign. */
+  readonly profileOf: (ferret: string, page: string) => Promise<string | undefined>;
 }
 
 /** What the graph says of a site a ferret is opening. */
@@ -90,14 +106,31 @@ const SENSITIVITY = { username: 'plain', password: 'secret', code: 'code' } as c
 const shape = (facts: BrowserLoginFacts): string =>
   JSON.stringify([facts.host, facts.fields, facts.buttons.map(each => [each.selector, each.label])]);
 
-/** What keeps the profile's turn past the end of a recovery: the owner's card or hand-over, until it settles. */
-interface Hold {
-  until?: Settled;
+/** One recovery's state, carried from its first step through every step the owner takes. */
+interface Run {
+  readonly page: RecoveryPage;
+  readonly names: readonly string[];
+  readonly seen: Set<string>;
+  last?: RecoverySnapshot;
+  destination?: Extract<BrowserRecoveryAct, { do: 'click' }>;
+  did: number;
+  step: number;
+}
+
+/** What one stretch of a recovery came to: the line for the ferret, and what the owner must settle before it goes on. */
+interface Segment {
+  readonly say: string | undefined;
+  readonly until?: Settled;
+}
+
+/** A recovery under way for one (profile, sign-in root): `owner` once it waits on the owner's request. */
+interface Active {
+  owner: boolean;
 }
 
 export class LoginRecovery {
-  /** Pages whose recovery is waiting on the owner: a later act on one does not queue a second recovery behind the first. */
-  private readonly waiting = new Set<string>();
+  /** Recoveries under way, by profile and sign-in root: an overlapping call joins this one instead of queuing another. */
+  private readonly active = new Map<string, Active>();
 
   constructor(private readonly ports: LoginRecoveryPorts) {}
 
@@ -137,30 +170,83 @@ export class LoginRecovery {
   /** Signs the page back in when it shows a login the graph holds; the line to tell the ferret, or nothing to say. */
   async recover(ask: LoginRecoveryAsk, control: RecoveryControl): Promise<string | undefined> {
     const guide = this.ports.guide();
-    if (guide === undefined || this.waiting.has(ask.page)) return undefined;
-    // A page that needs nothing neither waits for the profile's turn nor takes it: only a login wall queues.
-    if (!(await this.needsSignIn(guide, ask, control))) return undefined;
-    // One login at a time per profile: this one starts when its turn comes, or says why it did not. It reads the page
-    // and asks again once it has the turn, so a ferret that waited finds a profile the other one signed in.
-    const turn = (await guide.beginSignIn?.({ ferret: ask.sessionId, page: ask.page }).catch(() => undefined)) ?? {
-      release: () => undefined,
-    };
-    if ('refused' in turn) return turn.refused;
-    const hold: Hold = {};
+    if (guide === undefined) return undefined;
+    // Only the page's live SHARED profile, and only the one that holds this site: incognito and throwaway pages never heal.
+    const profile = await this.ports.profileOf(ask.sessionId, ask.page).catch(() => undefined);
+    if (profile === undefined || profile !== ask.identity) return undefined;
+    const key = JSON.stringify([profile, ask.from]);
+    const under = this.active.get(key);
+    if (under !== undefined)
+      return under.owner
+        ? `Sign-in recovery for ${ask.from} is already under way on this browser profile, with one request to the owner. Nothing more was started or asked; wait for it.`
+        : undefined;
+    const mine: Active = { owner: false };
+    // Registered before any await below, so two overlapping acts cannot both pass.
+    this.active.set(key, mine);
+    const end = (): void => void this.active.delete(key);
+    let held: { release: () => void } | undefined;
     try {
-      return await this.signBackIn(guide, ask, control, hold);
-    } finally {
-      // The owner is still acting (a card is open, a page is handed over): the turn goes when that is over, not now.
-      if (hold.until === undefined) turn.release();
-      else {
-        const { page } = ask;
-        this.waiting.add(page);
-        const done = (): void => {
-          this.waiting.delete(page);
-          turn.release();
-        };
-        void hold.until.then(done, done);
+      // A page that needs nothing neither waits for the profile's turn nor takes it: only a login wall queues.
+      if (!(await this.needsSignIn(guide, ask, control))) {
+        end();
+        return undefined;
       }
+      // One login at a time per profile: this one starts when its turn comes, or says why it did not. It reads the page
+      // and asks again once it has the turn, so a ferret that waited finds a profile the other one signed in.
+      const turn: BrowserSignInLease = (await guide
+        .beginSignIn?.({ ferret: ask.sessionId, page: ask.page })
+        .catch(() => undefined)) ?? { release: () => undefined };
+      if ('refused' in turn) {
+        end();
+        return turn.refused;
+      }
+      held = turn;
+      const run: Run = {
+        page: new RecoveryPage(this.ports.browser, this.ports.act, ask, control),
+        names: await guide.names({ identity: ask.identity, from: ask.from }).catch(() => []),
+        seen: new Set(),
+        did: 0,
+        step: 0,
+      };
+      const first = await this.drive(guide, ask, run);
+      if (first.until === undefined) {
+        turn.release();
+        end();
+        return first.say;
+      }
+      // The owner is acting (a card is open, a page is handed over): the recovery, its turn and its state go on until
+      // that settles, then the live page is read again.
+      mine.owner = true;
+      void this.resume(guide, ask, run, first.until, () => {
+        turn.release();
+        end();
+      });
+      return first.say;
+    } catch (error) {
+      held?.release();
+      end();
+      throw error;
+    }
+  }
+
+  /** After the owner's step settles: read the live page and carry the same recovery on, until nothing waits on them. */
+  private async resume(
+    guide: BrowserIdentityGuide,
+    ask: LoginRecoveryAsk,
+    run: Run,
+    first: Settled,
+    done: () => void,
+  ): Promise<void> {
+    try {
+      let waiting: Settled | undefined = first;
+      while (waiting !== undefined) {
+        await waiting.catch(() => undefined);
+        waiting = (await this.drive(guide, ask, run)).until;
+      }
+    } catch {
+      // The page went away or can no longer be verified: nothing was signed back in, so nothing is logged.
+    } finally {
+      done();
     }
   }
 
@@ -190,63 +276,71 @@ export class LoginRecovery {
     return act.do !== 'none';
   }
 
-  private async signBackIn(
-    guide: BrowserIdentityGuide,
-    ask: LoginRecoveryAsk,
-    control: RecoveryControl,
-    hold: Hold,
-  ): Promise<string | undefined> {
-    const seen = new Set<string>();
-    const names = await guide.names({ identity: ask.identity, from: ask.from }).catch(() => []);
-    const page = new RecoveryPage(this.ports.browser, this.ports.act, ask, control);
-    let last: RecoverySnapshot | undefined;
-    let destination: Extract<BrowserRecoveryAct, { do: 'click' }> | undefined;
-    let did = 0;
-    for (let step = 0; step < MAX_STEPS; step += 1) {
-      const snapshot = await this.settled(page, names, last);
-      if (snapshot === undefined) return 'Sign-in recovery stopped: the page could not be verified. Read the page.';
+  private async drive(guide: BrowserIdentityGuide, ask: LoginRecoveryAsk, run: Run): Promise<Segment> {
+    const { page, names, seen } = run;
+    while (run.step < MAX_STEPS) {
+      run.step += 1;
+      const snapshot = await this.settled(page, names, run.last);
+      if (snapshot === undefined)
+        return { say: 'Sign-in recovery stopped: the page could not be verified. Read the page.' };
       const { facts } = snapshot;
-      last = snapshot;
+      run.last = snapshot;
       const origin = new URL(facts.url).origin;
+      const { destination } = run;
       if (facts.host === ask.from && origin !== ask.origin)
-        return 'Sign-in recovery stopped: the site origin changed. Read the page.';
+        return { say: 'Sign-in recovery stopped: the site origin changed. Read the page.' };
       if (
         destination !== undefined &&
         ((!destination.origins.includes(origin) && (destination.provider || origin !== ask.origin)) ||
           (destination.provider && !loginAddress(facts.url)))
       )
-        return 'Sign-in recovery stopped: the provider click landed outside the authorized sign-in destination. Read the page.';
+        return {
+          say: 'Sign-in recovery stopped: the provider click landed outside the authorized sign-in destination. Read the page.',
+        };
       const act = await guide.next({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, facts });
-      if (act.do === 'none') return did === 0 ? undefined : await this.ended(guide, ask, facts);
+      if (act.do === 'none') return { say: run.did === 0 ? undefined : await this.ended(guide, ask, facts) };
       const key = JSON.stringify([act, shape(facts)]);
-      if (seen.has(key)) return `Sign-in recovery stopped at ${facts.host}: the page did not change. Read the page.`;
+      if (seen.has(key))
+        return { say: `Sign-in recovery stopped at ${facts.host}: the page did not change. Read the page.` };
       seen.add(key);
+      run.did += 1;
       if (act.do === 'hand-over') {
         const handed = await page.handOver(snapshot);
-        if (handed !== undefined) hold.until = handed.handedBack;
-        return `Sign-in recovery stopped at ${facts.host}: it asks for a passkey or to verify it is you. The page was handed to the owner; wait for them.`;
+        const say =
+          act.because === 'authority'
+            ? `Sign-in recovery stopped at ${facts.host}: no approval the owner already gave covers signing in through this provider, so nothing was pressed. The page was handed to the owner; wait for them.`
+            : `Sign-in recovery stopped at ${facts.host}: it asks for a passkey or to verify it is you. The page was handed to the owner; wait for them.`;
+        return handed === undefined ? { say } : { say, until: handed.handedBack };
       }
-      did += 1;
       if (act.do === 'click') {
         await page.click(act, snapshot);
-        destination = act;
+        run.destination = act;
         continue;
       }
       await page.check(snapshot);
       const raised = await this.ports.raise(ask.sessionId, this.card(ask, facts, act));
-      destination = undefined;
-      if (raised.outcome === 'asked') {
-        hold.until = raised.settled;
-        return `Sign-in recovery reached the login at ${facts.host}. No standing rule covers it, so the owner has an input request to answer; wait with input_wait. Nothing was typed.`;
-      }
+      delete run.destination;
+      if (raised.outcome === 'asked')
+        return {
+          say: `Sign-in recovery reached the login at ${facts.host}. No standing rule covers it, so the owner has an input request to answer; wait with input_wait. Nothing was typed.`,
+          until: raised.settled,
+        };
       if (raised.outcome === 'refused')
-        return `Sign-in recovery stopped at ${facts.host}: the input request was refused.`;
+        return { say: `Sign-in recovery stopped at ${facts.host}: the input request was refused.` };
     }
-    return `Sign-in recovery stopped after ${String(MAX_STEPS)} steps. Read the page.`;
+    return { say: `Sign-in recovery stopped after ${String(MAX_STEPS)} steps. Read the page.` };
   }
 
   private async ended(guide: BrowserIdentityGuide, ask: LoginRecoveryAsk, facts: BrowserLoginFacts): Promise<string> {
-    const back = facts.host === ask.from && facts.fields.length === 0;
+    // VERIFIED only: the live page is the site again with nothing left to do. A same-site wall with no field and no
+    // recognised next action is still a wall, and is never logged as a success.
+    const back =
+      facts.host === ask.from &&
+      facts.fields.length === 0 &&
+      !facts.login &&
+      !facts.chooser &&
+      !facts.passwordForm &&
+      !facts.verify;
     // Never silent: Accounts puts the sign-back-in on the security log (names only). A log that cannot take it is said so.
     const logged =
       back && guide.signedBack !== undefined
