@@ -174,15 +174,26 @@ export default implementCli(manifest, {
           await board.skip(invocation.args, withJson(invocation));
         }),
         'task block': verb(async invocation => {
-          await board.block(first(invocation), rest(invocation), withJson(invocation));
+          await board.block(first(invocation), rest(invocation), {
+            ...withJson(invocation),
+            kind: text(invocation, 'kind'),
+            on: text(invocation, 'on'),
+            freedBy: text(invocation, 'freed-by'),
+            nudge: text(invocation, 'nudge'),
+          });
         }),
         'task unblock': verb(async invocation => {
-          await board.unblock(first(invocation), withReason(invocation));
+          await board.unblock(first(invocation), {
+            ...withReason(invocation),
+            kind: text(invocation, 'kind'),
+            on: text(invocation, 'on'),
+          });
         }),
         'task depend': verb(async invocation => {
           await board.depend(first(invocation), invocation.args[1] ?? '', {
             json: json(invocation),
             until: text(invocation, 'until'),
+            freedBy: text(invocation, 'freed-by'),
             override: text(invocation, 'override'),
           });
         }),

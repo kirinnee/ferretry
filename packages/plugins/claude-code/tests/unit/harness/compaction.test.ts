@@ -69,12 +69,14 @@ describe('the compaction hooks in the fixed layer', () => {
   it('puts SessionStart (matcher compact) and PreCompact into the overlay, and into the fingerprinted settings nowhere else', () => {
     for (const mode of ['auto', 'skip'] as const) {
       const layer = fixedLayer(mode, '/work');
-      should(layer.overlay.hooks.SessionStart).eql([
+      should(layer.overlay.hooks.SessionStart?.slice(0, 1)).eql([
         { matcher: 'compact', hooks: [{ type: 'command', command: CLAUDE_REABSORB_COMMAND }] },
       ]);
-      should(layer.overlay.hooks.PreCompact).eql([{ hooks: [{ type: 'command', command: CLAUDE_KEEP_COMMAND }] }]);
-      // M7: the question hook is gone, so these two are the whole of it.
-      should(Object.keys(layer.overlay.hooks).toSorted()).eql(['PreCompact', 'SessionStart']);
+      should(layer.overlay.hooks.PreCompact?.slice(0, 1)).eql([
+        { hooks: [{ type: 'command', command: CLAUDE_KEEP_COMMAND }] },
+      ]);
+      // M7: the question hook is gone; the rest are the report hooks (./signal-hook.ts), which have their own test.
+      should(Object.keys(layer.overlay.hooks).toSorted()).eql(['Notification', 'PreCompact', 'SessionStart', 'Stop']);
       should('hooks' in layer.settings).equal(false);
     }
     should(CLAUDE_COMPACT_MATCHER).equal('compact');
@@ -188,7 +190,9 @@ describe('the compaction hooks a launch writes, with the work switch on and off'
 
   it('with Board off (no part), the payloads are core’s alone and name no task or board verb', async () => {
     const hooks = overlayHooks([]);
-    should(hooks).eql(JSON.parse(JSON.stringify({ ...CLAUDE_COMPACTION_HOOKS })));
+    should({ PreCompact: hooks.PreCompact.slice(0, 1), SessionStart: hooks.SessionStart.slice(0, 1) }).eql(
+      JSON.parse(JSON.stringify({ ...CLAUDE_COMPACTION_HOOKS })),
+    );
     const reabsorb = await run(hooks.SessionStart[0]?.hooks[0]?.command ?? '', { FY_SESSION_ID: 'sess-42' });
     const keep = await run(hooks.PreCompact[0]?.hooks[0]?.command ?? '', {});
     should(reabsorb.out).not.match(/\bfy (?:task|board)\b/u);

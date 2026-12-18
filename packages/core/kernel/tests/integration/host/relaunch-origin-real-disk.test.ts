@@ -383,7 +383,8 @@ test('a revive through the consumer port as a person of an owner-started ferret 
   try {
     const before = runner.starts;
     const answer = await h
-      .provided(FerretsPort, 'warden')
+      // The person's own message through the Mailbox: the lead was stopped by the owner, and only the owner starts it again.
+      .provided(FerretsPort, 'mailbox')
       .resume(leadId as FerretId, undefined, { origin: { kind: 'person' } });
     expect(answer.ok).toBe(true);
     expect(runner.starts).toBe(before + 1);
@@ -423,19 +424,36 @@ test('an owner-started ferret revived by an AGENT is still fenced by the call it
 
 // ─── the host's boot recovery applies the STORED birth, not the daemon's own origin ───────────────────────────────────
 
-/** Runs the boot pass to its end: the driven clock moves while the pass is pending. */
+/**
+ * Runs the boot pass to its end: the driven clock moves while the pass is pending, until it ends.
+ *
+ * WHY NOT A FIXED NUMBER OF STEPS, AND WHY A REAL PAUSE. The Ferrets lineage index is written by a REAL worker thread,
+ * but its write deadline and its retry run on this DRIVEN clock. A step that moves the clock a second while the worker
+ * is still answering times the write out ("the lineage index could not be written; trying again shortly", seen even in a
+ * quiet local run), and the retry is a driven timer. The revival waits for that commit, so when a fixed 60-step loop
+ * stopped moving the clock the retry never fired and the test hung to its 120 s ceiling: 4 of 274 Integration Shards (b)
+ * runs, 2026-12-14..17, on a runner shared by five groups. Reproduced locally by moving the clock 5 s per step with no
+ * turns between (6 of 6 hung). So each step also gives the real thread {@link BOOT_PASS_PACE_MS} of real time, the clock
+ * moves until the pass ends, and a pass that has not ended within {@link BOOT_PASS_REAL_MS} fails saying so.
+ */
+const BOOT_PASS_PACE_MS = 5;
+const BOOT_PASS_REAL_MS = 90_000;
 async function bootPass(h: Awaited<ReturnType<typeof swappedHelper>>['h']): Promise<void> {
   let done = false;
   const pass = h.runJob('ferrets.auto-resume').finally(() => {
     done = true;
   });
-  for (let step = 0; step < 60 && !done; step++) {
+  const deadline = performance.now() + BOOT_PASS_REAL_MS;
+  for (let step = 0; !done; step++) {
+    if (performance.now() > deadline)
+      throw new Error(`the boot pass did not end within ${BOOT_PASS_REAL_MS} ms of real time (${step} clock steps)`);
     await h.clock.advance(1000);
     for (let turn = 0; turn < 40; turn++) {
       await h.clock.advance(0);
       await Bun.sleep(0);
     }
     await h.settle();
+    await Bun.sleep(BOOT_PASS_PACE_MS);
   }
   await pass;
   await h.settle();
@@ -505,8 +523,9 @@ test('a record with NO birth is fenced on a person’s revive, even for the lead
     f.runner.reboot();
     h = await h.restart();
     const before = f.runner.starts;
+    // Through the Mailbox as the person (the owner stopped this lead, so only the owner's revive reaches the folder check).
     const answer = await h
-      .provided(FerretsPort, 'warden')
+      .provided(FerretsPort, 'mailbox')
       .resume(f.leadId as FerretId, undefined, { origin: { kind: 'person' } });
     expect(answer.ok).toBe(false);
     if (!answer.ok) expect(answer.error.reason).toContain('does not say who first started it');

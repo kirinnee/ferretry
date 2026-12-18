@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { orderRoutesBySpecificity, Router } from '../../../host/router.ts';
+import { claimedSegmentsOf, orderRoutesBySpecificity, Router } from '../../../host/router.ts';
 
 const routes = (paths: readonly string[]) => paths.map(path => ({ method: 'GET', path }));
 
@@ -42,5 +42,24 @@ describe('routing by specificity (§7.10)', () => {
   test('a route whose available() is false is not in the table', () => {
     const router = new Router([{ method: 'GET', path: '/v1/x', available: () => false }]);
     expect(router.lookup('GET', '/v1/x').kind).toBe('not-found');
+  });
+});
+
+describe('the names the route table claims', () => {
+  test('are the first segment after /v1/ of every route that spells one, sorted once, and nothing a parameter or catch-all stands for', () => {
+    expect(
+      claimedSegmentsOf(
+        routes([
+          '/v1/sessions/:id',
+          '/v1/pair',
+          '/v1/:pluginId/*rest',
+          '/v1/*everything',
+          '/v1/sessions/list',
+          '/healthz',
+          '/v2/other/x',
+          '/v1',
+        ]),
+      ),
+    ).toEqual(['pair', 'sessions']);
   });
 });

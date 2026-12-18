@@ -1526,6 +1526,24 @@
       "caller": "any",
       "capability": {
         "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "actor kinds and ids, instants, a boot id and one bounded reason sentence; no pane or vault text"
+      },
+      "key": "GET /v1/ferrets/:ferretId/causes",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/causes"
+    },
+    {
+      "audit": {
+        "skip": "a ferret read records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
         "capability": "terminal"
       },
       "guard": "secrets",
@@ -1868,6 +1886,25 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/signal"
+    },
+    {
+      "audit": {
+        "skip": "a harness hook report is a fact about the ferret, rate-limited per ferret, and records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "takes one kind word and answers none of the ferret’s text"
+      },
+      "key": "POST /v1/ferrets/hook-event",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a repeat only brings a sweep forward again; sweeps coalesce and the rate limit bounds them",
+      "noStore": true,
+      "path": "/v1/ferrets/hook-event"
     },
     {
       "audit": {

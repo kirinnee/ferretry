@@ -277,6 +277,7 @@ describe('MCP launch renewal through the daemon half', () => {
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },
         clock: { nowMs: () => w.clock.at + 60_000 },
+        lifecycle: { onStop: () => undefined },
         state,
         fetch: {
           request: async (url: string | URL, init?: RequestInit) => {
@@ -305,8 +306,9 @@ describe('MCP launch renewal through the daemon half', () => {
     // …the renewed sign-in was filed with a later expiry…
     const filed = written.at(-1) as typeof carried | undefined;
     expect(Date.parse(filed?.connections.linear?.expiresAt ?? '')).toBeGreaterThan(Date.parse(record.expiresAt ?? ''));
-    // …and the launch names the token by reference only.
-    expect(envOf(parts)).toEqual({ [NAMES.variable]: optionalSecretReference(NAMES.access) });
+    // …and the launch names no token at all: a signed-in server goes through its wrapper, which this stub kernel cannot start
+    // (no spawn port), so the server is left out rather than ever being written with a token variable.
+    expect(envOf(parts)).toEqual({});
     expect(leaks(w.provider, parts, logged)).toEqual([]);
     expect(JSON.stringify(parts)).not.toContain('fake-access-value');
     expect(logged.join('\n')).not.toContain('fake-access-value');

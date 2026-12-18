@@ -1271,3 +1271,35 @@ test('a configured binary path that is not there is named, and the fix is that p
     },
   });
 });
+
+test('a registered harness says how its replies are talked to: one plain line until it declares a measured protocol', async () => {
+  const f = await fixture();
+  const channelOf = async () => {
+    const listed = await f.host.request('GET', '/v1/runtimes');
+    return listed
+      .json<{ runtimes: { name: string; channel?: unknown }[] }>()
+      .runtimes.find(row => row.name === 'custom')?.channel;
+  };
+  expect(await channelOf()).toEqual({
+    asked: 'default',
+    resolved: 'typed',
+    replies: { control: 'line', line: 'Fourth has no live route in Ferretry yet, so it runs normally.' },
+  });
+  (f.facts as { protocol?: unknown }).protocol = {
+    kind: 'acp',
+    streams: true,
+    typedRoute: true,
+    evidence: 'measured',
+  };
+  expect(await channelOf()).toMatchObject({
+    resolved: 'protocol',
+    replies: { control: 'choice', protocol: 'acp', defaultsTo: 'protocol', liveRepliesOn: true },
+  });
+});
+
+test('the Replies control cannot write to a registered harness yet: its protocol route is its own plugin’s later change', async () => {
+  const f = await fixture();
+  const staged = await f.proposal({ kind: 'runtime.channel', name: 'custom', channel: 'typed' });
+  expect(staged.status).toBe(409);
+  expect(JSON.stringify(staged.body)).toContain('Fourth: not supported by Ferretry yet');
+});

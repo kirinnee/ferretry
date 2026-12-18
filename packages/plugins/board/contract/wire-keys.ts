@@ -40,6 +40,7 @@ export const taskWire = {
   mergeGate: (answer: BoardMergeGateResponse): unknown => ({
     ...answer,
     waits: answer.waits.map(wait => respelled(wait, 'card', 'task')),
+    repoWaits: answer.repoWaits.map(wait => respelled(wait, 'card', 'task')),
   }),
 };
 
@@ -48,7 +49,13 @@ const board = (raw: unknown): unknown => respelled(raw, 'tasks', 'cards');
 const task = (raw: unknown): unknown => respelled(raw, 'task', 'card');
 const mergeGate = (raw: unknown): unknown =>
   isRecord(raw) && Array.isArray(raw.waits)
-    ? { ...raw, waits: raw.waits.map(wait => respelled(wait, 'task', 'card')) }
+    ? {
+        ...raw,
+        waits: raw.waits.map(wait => respelled(wait, 'task', 'card')),
+        ...(Array.isArray(raw.repoWaits)
+          ? { repoWaits: raw.repoWaits.map(wait => respelled(wait, 'task', 'card')) }
+          : {}),
+      }
     : raw;
 
 export const readBoard = (raw: unknown): BoardResponse => BoardResponseSchema.parse(board(raw));

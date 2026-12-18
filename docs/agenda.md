@@ -376,7 +376,8 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
   - **The ferret writes every tab whole**, so the tabs always hold the whole current state of the item it raises.
   - **The conversation is only the log.** The ferret answers there briefly and points at the tabs; it never retypes
     a tab into the conversation.
-  - **Explainer mode by default, in hypermedia — the parts the agenda draws.** The agenda reads a tab as Durian
+  - **Explainer mode by default, in hypermedia — the parts the agenda draws.** The agenda draws an ask's words with the one
+    Work prose view (`WorkProse`, [hypermedia.md](hypermedia.md#work-text)). The agenda reads a tab as Durian
     hypermedia with **no `fy-render` door** (the surface table in
     [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)): a `fy-render` block written in a tab stays
     a code fence, so a chart, a picture, an interactive `html` page, a `task` or a `board` block does **not** draw
@@ -760,7 +761,7 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
 - **Visible to search.** Machine items are indexed for `/v1/search` and the `search_work` tool like a session's
   agenda items, so any caller who may search work can read their text. That is the same exposure session items
   already have; it is not an extra privilege, and the owner-only `GET` stays the only route that lists the board.
-- **Ping decides the buzz.** A Warden notice buzzes the phone exactly when its request says `ping` (urgency `NOTICE_BUZZ_URGENCY`, which Access buzzes from, once per ask, so an in-place re-word never buzzes again); without `ping` it is quiet. The orphans list always pings (only the owner can act on those tasks); it is raised again only when a task joins it.
+- **Ping decides the buzz.** A Warden notice buzzes the phone exactly when its request says `ping` (urgency `NOTICE_BUZZ_URGENCY`, which Access buzzes from, once per ask, so an in-place re-word never buzzes again); without `ping` it is quiet. The orphans list, the stuck-queue list and the unsent-message list never ping: a ferret’s lead is told instead (`warden/daemon/lib/lead.ts`: its parent, else that parent’s parent while the parent has finished, one message per episode, one Activity entry), and the list holds only what has no lead above it, so the owner reads it silently. A ferret’s first Warden notification of an episode pings; a second one for the same ferret is listed quietly. The orphans list is raised again only when a task joins it.
 - **One item per cause.** The same `sourceRef` refreshes in place:
   - `warden:auto-move-failed` — "N ferrets could not be moved", listing each (up to 12, then "…and N more."). A
     ferret that stops, is gone, or moved to another login drops off; the item resolves when the list is empty. A

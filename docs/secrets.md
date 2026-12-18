@@ -1810,6 +1810,11 @@ Claude ferret the renewed access token of an MCP server its own launch already h
   `not_this_ferrets_server`. The route cannot be pointed at a secret the launch did not already put in the ferret's environment, so
   it adds nothing beyond the documented GAP ([mcp-oauth.md](mcp-oauth.md#what-this-does-not-protect-against): an agent
   can read its own environment). It extends that boundary in time (the renewed token), not in kind.
+- **The same getter feeds a server's wrapper, and moves the token out of the ferret.** A signed-in streamable-HTTP server no
+  longer reaches a ferret as a variable and a header at all: the daemon reads the token through this getter and sends it on
+  the stdin of that server's [wrapper](mcp-oauth.md#one-wrapper-per-server), a process of its own that holds it in memory
+  and adds it to each call. The route above then answers only for the servers that have no wrapper (a legacy `/sse`
+  address, a project server).
 - **One Vault operation, for what the caller itself wrote.** The Vault has no general getter and none may be added.
   `MintedValueReader.mintedValue(name)` is the single exception: it is not a member of `VaultApi` at all
   (read through `mintedValueOf`) and exists only for a plugin whose manifest declares

@@ -223,6 +223,7 @@ export function launchFactsSource(
               models: account.models.map(model => ({
                 id: model.id,
                 ...(model.context === undefined ? {} : { context: model.context }),
+                ...(model.contextOwn === undefined ? {} : { contextOwn: model.contextOwn }),
               })),
             },
           };

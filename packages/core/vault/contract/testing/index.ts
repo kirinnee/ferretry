@@ -333,6 +333,17 @@ export class FakeRedaction implements Redaction {
           .filter(([, value]) => value !== '' && Buffer.from(bytes).includes(Buffer.from(value)))
           .map(([name]) => name),
       text: s => values.reduce((out, [secret, value]) => out.split(value).join(secretMask(secret)), s),
+      // The real rule: the last 11 characters, or the longest proper prefix of a value the text ends with if longer.
+      heldBack: s => {
+        let held = Math.min(11, s.length);
+        for (const [, value] of values)
+          for (let length = Math.min(value.length - 1, s.length); length > held; length--)
+            if (s.endsWith(value.slice(0, length))) {
+              held = length;
+              break;
+            }
+        return held;
+      },
       cells: (grid: CellGrid): CellGrid => {
         const rows = grid.rows.map(row => {
           const masked = ranges(row.join(''));

@@ -31,10 +31,14 @@ import {
   type TaskEvent,
   type TaskId,
   categoryOf,
+  EXTERNAL_WAIT_KIND,
   firstLaneOfCategory,
   formatTaskRef,
   gateOptions,
   isBackwardMove,
+  isShipWait,
+  isStoredUntil,
+  kindOfUntil,
   LANE_CATEGORIES,
   type Lane,
   type LaneSet,
@@ -66,9 +70,19 @@ import {
   OPERATION_STANDINGS,
   refusalMessage,
 } from './authority.ts';
-import { queueBehindClashes } from './clash-queue.ts';
+import { queueHolds, settleClashes } from './clash-queue.ts';
+import { writesDependencyGraph } from './working-index.ts';
 import { BoardError } from './errors.ts';
 import { type BoardIndex, blockedBy, dependencyCycle, type LaneSets, parentLoop } from './graph.ts';
+import {
+  blockCycle,
+  freeDependency,
+  freeWorldBlock,
+  putExternalWait,
+  putWorldBlock,
+  requireEventPossible,
+  waitsOnExternal,
+} from '../work/blocks-service.ts';
 import { laneFromFacts } from './lane-facts.ts';
 import { closedLaneOf, shippedCloseReason, SUB_TASK_SHIPPED_REASON } from './sub-task-close.ts';
 import { taskVisibility, visibilityChosen, visibilityVerdict, withDefaultVisibility } from './visibility.ts';
@@ -83,7 +97,7 @@ export interface TaskContext {
   readonly handsDown?: boolean;
   /** The lead of the caller's own that holds the task, when the caller may CLAIM it (`claimableFrom`). */
   readonly claimedFrom?: string;
-  /** The ended owner ferret a live lead may ADOPT the task from (the service judged the orphan: `BoardService.orphanedOwner`). */
+  /** The ended owner ferret a live lead may ADOPT the task from (the service judged the orphan: `orphanedOwnerOf`). */
   readonly adoptedFrom?: string;
   /** The lanes of the task's own board. */
   readonly laneSet: LaneSet;
@@ -599,25 +613,53 @@ const depend = (
   const ref = formatTaskRef(boardTask);
   const blocker = requireLocalTask(context.index, action.task, 'dependency');
   if (blocker.id === boardTask.id) throw new BoardError('invalid', `${ref} cannot depend on itself`);
+  requireEventPossible(blocker, action.until, action.freedBy);
   const override =
     action.override === undefined
       ? undefined
       : { by: 'owner' as const, reason: action.override.reason, at: context.now };
   const task = { id: blocker.id };
-  const existing = boardTask.dependsOn.find(dependency => sameRef(dependency.task, task));
-  if (existing !== undefined && override === undefined && existing.until === action.until) {
-    throw new BoardError('invalid', `${ref} already depends on ${formatTaskRef(task)}`);
+  if (action.nudgeAt !== undefined && Date.parse(action.nudgeAt) <= Date.parse(context.now))
+    throw new BoardError('invalid', `the nudge date ${action.nudgeAt} is not in the future`);
+  // ONE block per (task, target). An entry an older build marked freed is history, so it is no wait here.
+  const existing = boardTask.dependsOn.find(
+    dependency => sameRef(dependency.task, task) && dependency.freedAt === undefined,
+  );
+  if (existing !== undefined) {
+    const sameKind = kindOfUntil(existing.until) === kindOfUntil(action.until);
+    if (sameKind && override === undefined) {
+      throw new BoardError('invalid', `${ref} already depends on ${formatTaskRef(task)}`);
+    }
+    // The older spelling could always swap `shipped` for `released`; any other second kind is refused and the wait stays.
+    if (!sameKind && !(isStoredUntil(existing.until) && isStoredUntil(action.until))) {
+      throw new BoardError(
+        'invalid',
+        `${ref} already waits on ${formatTaskRef(task)} (${kindOfUntil(existing.until)}): unblock it first`,
+      );
+    }
   }
-  if (existing === undefined) {
-    const cycle = dependencyCycle(context.index, boardTask.id, task);
+  if (override === undefined) {
+    // A block kind (Work) is judged on the OPEN blocks (B's wouldCycle); the older
+    // `shipped`/`released` spelling keeps the walk over every dependency. Every write whose entry is open is judged.
+    const cycle = isStoredUntil(action.until)
+      ? dependencyCycle(context.index, boardTask.id, task)
+      : blockCycle(context.index, boardTask.id, task);
     if (cycle !== null) throw new BoardError('cycle', `that dependency would close a cycle: ${cycle}`);
   }
   const kept = override ?? existing?.override;
-  const entry = { task, until: action.until, ...(kept === undefined ? {} : { override: kept }) };
+  const entry = {
+    task,
+    until: action.until,
+    ...(action.freedBy === undefined ? {} : { freedBy: action.freedBy }),
+    ...(isStoredUntil(action.until) ? {} : { since: existing?.since ?? context.now }),
+    ...(action.note === undefined ? {} : { note: action.note }),
+    ...(action.nudgeAt === undefined ? {} : { nudgeAt: action.nudgeAt }),
+    ...(kept === undefined ? {} : { override: kept }),
+  };
   const dependsOn =
     existing === undefined
-      ? [...boardTask.dependsOn, entry]
-      : boardTask.dependsOn.map(dependency => (sameRef(dependency.task, task) ? entry : dependency));
+      ? [...boardTask.dependsOn.filter(dependency => !sameRef(dependency.task, task)), entry]
+      : boardTask.dependsOn.map(dependency => (dependency === existing ? entry : dependency));
   return {
     task: {
       ...withEvent(
@@ -626,6 +668,77 @@ const depend = (
         context,
       ),
       dependsOn,
+    },
+  };
+};
+
+/** A block of a kind (Work): on a task it is a dependency of that kind; on the world it is a note in `worldBlocks`. */
+const blockOfKind = (
+  task: Task,
+  action: Extract<TaskActionRequest, { action: 'block' }> & { readonly kind: string },
+  context: TaskContext,
+): TaskOutcome => {
+  if (action.on !== undefined) {
+    return depend(
+      task,
+      {
+        action: 'depend',
+        task: action.on,
+        until: action.kind,
+        ...(action.freedBy === undefined ? {} : { freedBy: action.freedBy }),
+        note: action.reason,
+        ...(action.nudgeAt === undefined ? {} : { nudgeAt: action.nudgeAt }),
+      },
+      context,
+    );
+  }
+  const write = putWorldBlock(
+    task,
+    { kind: action.kind, note: action.reason, freedBy: action.freedBy, nudgeAt: action.nudgeAt },
+    context.now,
+  );
+  return { task: { ...withEvent(task, write.event, context), worldBlocks: [...write.worldBlocks] } };
+};
+
+/** Frees the open block of a kind: on `on` when it names a task (the dependency keeps its place), else on the world. */
+const unblockOfKind = (
+  task: Task,
+  action: Extract<TaskActionRequest, { action: 'unblock' }> & { readonly kind: string },
+  context: TaskContext,
+): TaskOutcome => {
+  if (action.on !== undefined) {
+    const dependsOn = freeDependency(task, action.kind, action.on, context.index.machineId);
+    // The clash order is waived only by a ship wait freed while the queue holds the task behind that target NOW (the claims
+    // clash and the other unit goes first, read from the board the gate reads): any other kind, or no clash yet, never waives
+    // a clash that was not there to waive. A wait freed without waiving the clash comes back as the claim wait (`settleClashes`).
+    const target = context.index.isLocal(action.on) ? context.index.get(action.on) : undefined;
+    const waives =
+      isShipWait(action.kind) &&
+      target !== undefined &&
+      queueHolds({ ...task, dependsOn: [...dependsOn] }, target, context);
+    return {
+      task: {
+        ...withEvent(
+          task,
+          {
+            type: 'unblocked',
+            kind: kindOfUntil(action.kind),
+            reason: action.reason ?? null,
+            on: action.on,
+            ...(waives ? { waives: true as const } : {}),
+          },
+          context,
+        ),
+        dependsOn: [...dependsOn],
+      },
+    };
+  }
+  const write = freeWorldBlock(task, action.kind, action.reason);
+  return {
+    task: {
+      ...withEvent(task, write.event, context),
+      worldBlocks: [...write.worldBlocks],
+      ...(write.clearsExternal ? { blocked: null } : {}),
     },
   };
 };
@@ -844,13 +957,12 @@ const file = (
     };
   }
   if (held) throw new BoardError('invalid', `${ref} already claims ${action.path}`);
-  // A claim that clashes with an open task's queues this one behind it (docs/design/clash-queue.md).
+  // A claim that clashes with an open task's queues this one behind it: `applyAction` settles it (docs/design/clash-queue.md).
   return {
-    task: queueBehindClashes(
-      { ...withEvent(task, { type: 'file-claimed', path: action.path }, context), files: [...task.files, action.path] },
-      [action.path],
-      context,
-    ),
+    task: {
+      ...withEvent(task, { type: 'file-claimed', path: action.path }, context),
+      files: [...task.files, action.path],
+    },
   };
 };
 
@@ -1058,6 +1170,21 @@ export const applyAction = (
   refileTarget: LaneSet | null = null,
   parentStanding: BoardStanding | null = null,
 ): TaskOutcome => {
+  const outcome = applyOne(task, action, context, refileTarget, parentStanding);
+  // ONE invariant, enforced here for every write that touches a task's waits or claims (`writesDependencyGraph`): the clash queue
+  // runs again for the task, so every wait the merge gate holds is a stored row. The service settles the tasks it reaches.
+  return outcome.task === null || !writesDependencyGraph(action)
+    ? outcome
+    : { ...outcome, task: settleClashes(outcome.task, context) };
+};
+
+const applyOne = (
+  task: Task,
+  action: TaskActionRequest,
+  context: TaskContext,
+  refileTarget: LaneSet | null,
+  parentStanding: BoardStanding | null,
+): TaskOutcome => {
   const ref = formatTaskRef(task);
   switch (action.action) {
     case 'move':
@@ -1068,17 +1195,25 @@ export const applyAction = (
     case 'block':
       requireStanding('block', context.standing, task);
       requireOpen(task, 'block');
+      if (action.kind !== undefined) return blockOfKind(task, { ...action, kind: action.kind }, context);
       return {
         task: {
           ...withEvent(task, { type: 'blocked', reason: action.reason }, context),
-          blocked: { on: 'external', reason: action.reason, since: context.now },
+          ...putExternalWait(task, action.reason, context.now),
         },
       };
     case 'unblock':
       requireStanding('unblock', context.standing, task);
-      if (task.blocked === null) throw new BoardError('invalid', `${ref} is not blocked`);
+      if (action.kind !== undefined) return unblockOfKind(task, { ...action, kind: action.kind }, context);
+      if (!waitsOnExternal(task)) throw new BoardError('invalid', `${ref} is not blocked`);
       return {
-        task: { ...withEvent(task, { type: 'unblocked', reason: action.reason ?? null }, context), blocked: null },
+        task: {
+          ...withEvent(task, { type: 'unblocked', reason: action.reason ?? null }, context),
+          blocked: null,
+          ...(task.worldBlocks === undefined
+            ? {}
+            : { worldBlocks: task.worldBlocks.filter(block => block.kind !== EXTERNAL_WAIT_KIND) }),
+        },
       };
     case 'depend':
       return depend(task, action, context);

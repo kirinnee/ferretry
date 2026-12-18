@@ -22,7 +22,8 @@ import {
   type PrLink,
   type TaskRef,
 } from '../../contract/index.ts';
-import type { FerretNames } from './board-present.ts';
+import { compareRepos } from '@ferretry/plugin-projects/contract';
+import { type FerretNames, prSetOf } from './board-present.ts';
 
 type Lanes = Pick<LaneSet, 'lanes'>;
 
@@ -57,6 +58,16 @@ export const activityText = (task: Pick<TaskView, 'activity'>, category: LaneCat
 // ---------------------------------------------------------------------------------------------------
 // Links
 // ---------------------------------------------------------------------------------------------------
+
+/** A card's PRs in the order the project merges its repos (first merges first); the same repo's PRs by number. Total. */
+export const prsInMergeOrder = (prs: readonly PrLink[], order: readonly string[]): readonly PrLink[] =>
+  [...prs].sort((left, right) => compareRepos(order, left.repo, right.repo) || left.number - right.number);
+
+/** The line above a many-repo card's PRs: "2 of 3 merged"; `null` for one repo. */
+export const prSetLine = (prs: readonly Pick<PrLink, 'repo' | 'state'>[]): string | null => {
+  const set = prSetOf(prs);
+  return set === null ? null : `${set.merged} of ${set.total} merged`;
+};
 
 export interface PrLine {
   readonly pr: PrLink;

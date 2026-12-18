@@ -430,6 +430,34 @@ describe('DOM tests — the mcp-servers panel', () => {
     );
   });
 
+  it('shows a server whose renewal failed in yellow with the one button that fixes it', async () => {
+    const failed = McpInventorySchema.parse({
+      ...MCP,
+      servers: MCP.servers.map(server =>
+        server.name === 'notion'
+          ? {
+              ...server,
+              connection: {
+                component: NOTION_SUBJECT,
+                state: 'needs-sign-in',
+                renewable: false,
+                lastRenewError: 'refused',
+                origin: { kind: 'repo', name: 'app' },
+                secrets: [],
+              },
+            }
+          : server,
+      ),
+    });
+    const { root } = await panel({ [SERVERS]: failed });
+
+    const status = root.querySelector('[data-mcp-row="notion"] [data-mcp-status]');
+    expect(status?.getAttribute('data-mcp-status')).toBe('warn');
+    expect(status?.textContent).toBe('Renew failed: refused');
+    expect(root.querySelectorAll('[data-mcp-row="notion"] [data-mcp-sign-in]').length).toBe(1);
+    expect(text(root, '[data-mcp-sign-in="notion"]')).toBe('Sign in');
+  });
+
   it('signs a project server in under its project subject once a check says it asks, and reads again', async () => {
     const answers: Answers = {
       [SERVERS]: MCP,

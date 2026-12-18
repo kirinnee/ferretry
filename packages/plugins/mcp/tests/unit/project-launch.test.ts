@@ -202,7 +202,8 @@ async function setup(
   options: SetupOptions = {},
 ): Promise<Setup> {
   const server = options.server ?? 'docs';
-  const w = world({ expiresIn: 10 });
+  // A legacy `/sse` address has no wrapper, so these tests read the sign-in-by-variable path; the wrapped path is `launch-wrapped.test.ts`.
+  const w = world({ expiresIn: 10, sse: true });
   const subject = mcpProjectSubject(server, mcpProjectKey(REPO));
   w.servers.push({ component: subject, url: w.provider.serverUrl, auth: 'oauth', optional: true });
   const flow = await w.service.start(subject, { redirectUri: PWA_REDIRECT });
@@ -268,6 +269,7 @@ async function setup(
       identity: { binaries: { client: 'fy' } },
       config: { collection: () => new Map(), file: () => undefined, fileState: () => ({ state: 'absent' }) },
       clock: { nowMs: () => w.clock.at + 60_000 },
+      lifecycle: { onStop: () => undefined },
       state,
       fetch: {
         request: async (url: string | URL, init?: RequestInit) => {
@@ -380,7 +382,7 @@ describe('a repository server’s sign-in, from a worktree or a subfolder (Proje
         {
           name: 'docs',
           config: expect.objectContaining({
-            type: 'http',
+            type: 'sse',
             headers: { Authorization: `Bearer \${${s.variable}}` },
             headersHelper: expect.stringContaining('fy'),
           }),

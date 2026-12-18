@@ -308,6 +308,26 @@ export interface HarnessFacts {
   readonly historyPool?: string;
   /** Whether the harness's pane footer reports background terminals (only Codex's does). Absent: it does not, and none is counted. */
   readonly paneReportsBackgroundTerminals?: boolean;
+  /**
+   * The protocol this harness can be talked to over, and what was MEASURED of it. Absent: the harness offers none (Claude
+   * Code), or nobody has declared one yet; a runtime on it is always typed. Runtimes reads it to resolve a runtime's `channel`.
+   */
+  readonly protocol?: HarnessProtocolFact;
+}
+
+/**
+ * What a harness declares about its own protocol, as data. `streams` is a MEASURED fact: it is true only when a recorded
+ * run showed the protocol delivering a reply in several chunks over time (the evidence line says which run). A protocol
+ * that does not stream is never offered as a choice.
+ */
+export interface HarnessProtocolFact {
+  readonly kind: 'app-server' | 'acp';
+  /** Measured: the protocol streams a reply live. `false` means the protocol is not offered. */
+  readonly streams: boolean;
+  /** Whether a pane route exists to fall back to ("use it normally"). `false`: the protocol is the only route. */
+  readonly typedRoute: boolean;
+  /** One line: the version, the date and the numbers that make `streams` true or false. */
+  readonly evidence: string;
 }
 
 /**
@@ -386,6 +406,14 @@ export interface Harness {
    * ferret's record and resolves its runner from that record, never from a single global.
    */
   readonly runner?: RunnerKey;
+  /**
+   * The runner for a NEW ferret on this runtime (`undefined` for a start that names none), for a harness whose route
+   * depends on the runtime (a protocol on one runtime, a pane on another). Ferrets asks it once, when it creates the
+   * record, and stamps the answer on `FerretRecord.runner`; every later launch reads the record and never asks again.
+   * It wins over {@link Harness.runner}; `undefined` falls to it. A throw, or a key that is not a runner, stamps `tmux` and
+   * the ferret's history says why. Absent: `runner` decides, as before.
+   */
+  runnerFor?(runtime: string | undefined): Promise<RunnerKey | undefined>;
   /** What this harness says about itself as data (`FerretsApi.harnessFacts`); see {@link HarnessFacts}. */
   readonly facts: HarnessFacts;
   /**

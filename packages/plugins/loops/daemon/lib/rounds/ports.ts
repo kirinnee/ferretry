@@ -1,0 +1,135 @@
+/**
+ * THE RUNNER'S PORTS (E10). Everything the round runner needs from outside the loops plugin is one of these small interfaces,
+ * so the state machine is tested with fakes and the wiring (`wiring.ts`) is the only place that knows which plugin answers which.
+ * Each is narrower than the plugin behind it on purpose: the runner asks for what it uses and cannot reach for more.
+ */
+import type { ReviewTag } from '../../../contract/index.ts';
+import type { Result } from '@ferretry/std';
+import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
+
+/** What the runner reads of a make task: only what it decides on. */
+export interface TaskFacts {
+  readonly task: string;
+  readonly project: string;
+  /** The task's own stage (`work`, `built`, `superseded`...); `undefined` for a task with no work block (a legacy task). */
+  readonly stage: string | undefined;
+  readonly kind: string | undefined;
+  readonly size: 'tiny' | 'small' | 'medium' | 'large' | undefined;
+  readonly risk: 'low' | 'medium' | 'high' | undefined;
+  readonly reviewTags: readonly ReviewTag[];
+  /** The triage's ranked performance parameters as they were written, or `undefined` when it ranked none. */
+  readonly performance: { readonly params: readonly string[]; readonly mode: 'absolute' | 'felt' } | undefined;
+  readonly specMarkdown: string | undefined;
+  /** The digest (sha-256, hex) of the spec's markdown: the identity of the spec version a round was opened under. */
+  readonly specDigest: string | undefined;
+  /** Whether the current spec carries an approval (owner, lead, or "needed none"). Commands run only when it does. */
+  readonly specApproved: boolean;
+  readonly deadlineMs: number | undefined;
+  readonly prUrl: string | undefined;
+  /** The ferret holding the task (its assignee, else its owner): a lead may start rounds only on a task it holds. */
+  readonly holder: string | undefined;
+}
+
+export interface RoundBoard {
+  /** The task, or `undefined` when there is none. */
+  facts(task: string): Promise<TaskFacts | undefined>;
+  /**
+   * The rounds passed on `sha`: move the task to built. `moved: false` says why not (the stage move is the Board's E2; until it
+   * is there the lead is told to make it), and is never a failed judgement.
+   */
+  built(
+    task: string,
+    sha: string,
+    /** The digest of the approved spec the pass was judged under: the Board refuses a move for a spec that is not current. */
+    spec: string,
+  ): Promise<{ readonly moved: true } | { readonly moved: false; readonly reason: string }>;
+  /** A note on the task's history, written as `by` (the lead, who holds the task). Best effort: a refused note is not a failed round. */
+  note(task: string, by: string, text: string): Promise<void>;
+}
+
+/** Where a role's ferret stands, in the words the runner decides on. */
+export type RoleStanding = 'live' | 'ended' | 'gone';
+
+interface StartedRole {
+  readonly ferret: string;
+}
+
+export interface RoundFerrets {
+  /**
+   * Starts a role's ferret under the lead (`by: 'loop'`), idempotent on `requestId`: a replay answers the SAME ferret. A refusal
+   * (no such runtime, the folder, the start gate) is a sentence for the lead.
+   */
+  start(request: {
+    readonly requestId: string;
+    readonly lead: string;
+    readonly folder: string;
+    readonly runtime: string;
+    readonly title: string;
+    readonly prompt: string;
+  }): Promise<Result<StartedRole, string>>;
+  standing(ferret: string): Promise<RoleStanding>;
+  /** Asks a live role to stop (polite). Never kills. */
+  stop(ferret: string, reason: string): Promise<void>;
+  /** Whether the lead is a live or resumable ferret that exists: a run for a lead that is gone is stopped. */
+  leadExists(lead: string): Promise<boolean>;
+}
+
+export interface RoundGit {
+  /** The commit the lead's folder's work is on now (a full lower-case sha), or why it could not be read. */
+  head(lead: string, folder: string): Promise<Result<string, string>>;
+}
+
+export interface RoundCi {
+  checksOn(project: string, repo: { readonly owner: string; readonly name: string }, sha: string): Promise<ChecksRead>;
+  required(
+    project: string,
+    repo: { readonly owner: string; readonly name: string },
+    branch: string,
+  ): Promise<RequiredChecks>;
+}
+
+/** A checkout of ONE commit that commands run in, and its removal. */
+export interface CommandSnapshot {
+  /** Runs ONE command of an APPROVED spec's `Built check` in the checkout, as the lead (its limits, a sealed environment, no secret), killed at `timeoutMs`. It never throws. */
+  run(input: { readonly command: string; readonly timeoutMs: number }): Promise<CommandResult>;
+  /** Removes the checkout. Never throws. */
+  close(): Promise<void>;
+}
+
+/** What a checkpoint command did. `tail` is the last part of its output, already clipped. */
+export interface CommandResult {
+  readonly exitCode: number | null;
+  readonly timedOut: boolean;
+  readonly tail: string;
+}
+
+export interface RoundCommands {
+  /** Whether `folder` is the lead's own work folder or inside it: a command runs only where the lead itself could. */
+  reaches(lead: string, folder: string): boolean;
+  /**
+   * Checks out `sha` into a DETACHED worktree of the lead's repository (`git worktree add --detach`), so what a command sees is
+   * exactly that commit whatever the lead's folder does meanwhile. A failure is a sentence.
+   */
+  open(lead: string, folder: string, sha: string): Promise<Result<CommandSnapshot, string>>;
+}
+
+/** Who makes the model a runtime runs: its model provider's catalogue, else its harness. */
+export interface RoundMakers {
+  /** The maker of the runtime named, or `undefined` when no runtime has that name (the sentence is the caller's). */
+  makerOf(runtime: string): Promise<string | undefined>;
+}
+
+export interface RoundWake {
+  /** Types a line to a ferret as Ferretry's Loops; `sendId` makes a repeat a no-op. False when it could not be delivered. */
+  send(ferret: string, sendId: string, message: string): Promise<boolean>;
+}
+
+/** The start gate and the numbers that bound a start. */
+export interface RoundLimits {
+  /** `open: false` says why nothing new may start (a halt, a broken settings file). */
+  gate(project: string): Promise<{ readonly open: true } | { readonly open: false; readonly reason: string }>;
+  /** How many round ferrets may be alive at once on the machine (`concurrentRuns`), and in this project. */
+  ceiling(project: string): { readonly machine: number; readonly project: number };
+  /** The wall clock one role may have (the project's `run.minutes`). */
+  roleMs(project: string): number;
+}

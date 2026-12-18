@@ -24,6 +24,7 @@ test('G177 the daemon refuses project preview and add when Projects answers no r
     hooks: {} as never,
     kernel: {
       identity: { binaries: { client: 'fy' } },
+      lifecycle: { onStop: () => undefined },
       config: { collection: () => new Map() },
       roots: {
         root: () => {

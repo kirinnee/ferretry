@@ -11,6 +11,7 @@
  * optional `${secret?:NAME}` reference, written in each harness's own way — is the merged catalog's (`../launch-parts.ts`,
  * `../catalog/`), the same for every harness and only for a server the person approved.
  */
+import { posix } from 'node:path';
 import { parseMcpProjectSubject } from '../../../contract/index.ts';
 import type { McpOAuthServer, McpOAuthServers } from '../oauth/ports.ts';
 import { claudeServers, type McpDeclaration } from './declarations.ts';
@@ -39,6 +40,7 @@ export class ProjectMcpOAuthServers implements McpOAuthServers {
             url: declaration.url,
             auth: 'oauth',
             optional: true,
+            origin: { kind: 'repo', name: folder.name ?? posix.basename(folder.project.replace(/\/+$/u, '')) },
             ...(declaration.oauth === undefined ? {} : { client: declaration.oauth }),
           });
       }

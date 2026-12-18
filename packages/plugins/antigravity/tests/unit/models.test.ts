@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { antigravityModels, modelSlug } from '../../daemon/lib/models.ts';
+import { antigravityModels, modelChoice, modelSlug } from '../../daemon/lib/models.ts';
 
 /** The slugs `agy models` prints in the docs: the Gemini rows, one per effort. */
 async function documentedSlugs(): Promise<readonly string[]> {
@@ -29,5 +29,23 @@ describe('Antigravity models', () => {
     expect(modelSlug('gemini-3.1-pro', undefined)).toBe('gemini-3.1-pro-high');
     expect(modelSlug('gemini-pro-orchestrator', 'high')).toBe('gemini-pro-orchestrator');
     expect(modelSlug('gemini-3.8-flash-high', undefined)).toBe('gemini-3.8-flash-high');
+  });
+});
+
+describe('Antigravity ACP model choice', () => {
+  test('a choice and an effort become agy’s own `model` and `thought_level` options', () => {
+    expect(modelChoice('gemini-4-neon', 'xhigh')).toEqual({ model: 'gemini-4-neon', thought_level: 'xhigh' });
+    expect(modelChoice('gemini-4-argon', 'xhigh')).toEqual({ model: 'gemini-4-argon', thought_level: 'medium' });
+    expect(modelChoice('gemini-3.1-pro', undefined)).toEqual({ model: 'gemini-3.1-pro', thought_level: 'high' });
+  });
+  test('a model with no efforts, or one the table does not know, sets no thought level', () => {
+    expect(modelChoice('gemini-pro-orchestrator', 'high')).toEqual({ model: 'gemini-pro-orchestrator' });
+    expect(modelChoice('some-new-model', 'high')).toEqual({ model: 'some-new-model' });
+  });
+  test('a full slug a person typed is split into its model and effort', () => {
+    expect(modelChoice('gemini-3.8-flash-high', undefined)).toEqual({
+      model: 'gemini-3.8-flash',
+      thought_level: 'high',
+    });
   });
 });

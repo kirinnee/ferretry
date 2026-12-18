@@ -203,6 +203,73 @@ describe('changing a login from its page', () => {
     await view.unmount();
   });
 
+  it('writes the mark “Allow automatic moves” through one staged, applied change, and takes it away again', async () => {
+    let allowed = false;
+    const calls: Call[] = [];
+    const view = await openPage(
+      {
+        [LIST]: () => loginList(login(allowed ? { allowAutoMove: true } : {})),
+        [GRANTS]: OPEN,
+        [STAGE]: (call: Call) => staged(call.body),
+        [APPLY]: () => {
+          allowed = !allowed;
+          return { outcome: 'applied' };
+        },
+      },
+      calls,
+    );
+    const mark = () => view.container.querySelector('[data-login-auto-move]');
+    const toggle = () => view.container.querySelector<HTMLElement>('[data-login-auto-move] [role="switch"]');
+    expect(mark()?.getAttribute('data-login-auto-move')).toBe('off');
+    expect(toggle()?.getAttribute('aria-checked')).toBe('false');
+    expect(mark()?.textContent).toContain('Allow automatic moves');
+
+    await click(toggle(), 'the mark');
+    await until(() => mark()?.getAttribute('data-login-auto-move') === 'on', 'the mark to read on');
+    expect(calls.filter(call => call.route === STAGE).map(call => call.body)).toEqual([
+      { kind: 'login.auto-move', id: 'claude-you', allowed: true },
+    ]);
+    expect(toggle()?.getAttribute('aria-checked')).toBe('true');
+
+    await click(toggle(), 'the mark');
+    await until(() => mark()?.getAttribute('data-login-auto-move') === 'off', 'the mark to read off');
+    expect(calls.filter(call => call.route === STAGE)[1]?.body).toEqual({
+      kind: 'login.auto-move',
+      id: 'claude-you',
+      allowed: false,
+    });
+    await view.unmount();
+  });
+
+  it('says the mark is held for the owner when someone but the owner turned it on, and keeps it reading off', async () => {
+    const view = await openPage({
+      [LIST]: loginList(login()),
+      [GRANTS]: OPEN,
+      [STAGE]: (call: Call) => staged(call.body),
+      [APPLY]: { outcome: 'held', sentences: ['login "claude-you" is allowed for automatic moves'] },
+    });
+    await click(view.container.querySelector('[data-login-auto-move] [role="switch"]'), 'the mark');
+    await until(() => view.container.querySelector('[data-login-auto-move-note]') !== null, 'the hold');
+    expect(view.container.querySelector('[data-login-auto-move-note]')?.textContent).toContain(
+      'Waiting for your confirmation.',
+    );
+    expect(view.container.querySelector('[data-login-auto-move]')?.getAttribute('data-login-auto-move')).toBe('off');
+    await view.unmount();
+  });
+
+  it('locks the mark for a caller who may never change a login, and says why', async () => {
+    const view = await openPage({ [LIST]: loginList(login()), [GRANTS]: NOT_GRANTED });
+    await until(
+      () =>
+        view.container.querySelector<HTMLButtonElement>('[data-login-auto-move] [role="switch"]')?.disabled === true,
+      'the mark to lock',
+    );
+    expect(
+      view.container.querySelector('[data-login-auto-move] [role="switch"]')?.getAttribute('title'),
+    ).not.toBeNull();
+    await view.unmount();
+  });
+
   it('stages a removal first and shows the daemon’s consequences before it is confirmed', async () => {
     const calls: Call[] = [];
     const view = await openPage(

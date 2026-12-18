@@ -248,6 +248,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         'fy at the person terminal writes the signed catalog file to the path the person named, outside every declared root: create-exclusive, or a temp file renamed over, a symbolic link refused; the file holds only what the daemon signed (v4 FileCatalogWriter; same owner-ruled gap as the Browsers screenshot: the CLI half has no file-write port)',
     },
     {
+      pkg: 'tools',
+      folder: 'cli/adapters/disk-package-folder.ts',
+      reason:
+        'fy at the person terminal reads the package folder the person named (tool.yaml and its skill folder, a path outside every declared root) to send it to the daemon: lstat, a directory listing and text reads only; a link, a file past the skill size bounds or a depth past 8 is refused, nothing is written (Registry 4a; same owner-ruled gap as the Catalogs export: the CLI half has no directory-read port)',
+    },
+    {
       pkg: 'git-accounts',
       folder: 'cli/adapters/regular-file.ts',
       reason:
@@ -327,6 +333,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       folder: 'daemon/adapters/host-pipe.ts',
       reason:
         'reads (never closes: the child handle owns it) the raw descriptor the spawn port hands over as the frame pipe of a speech host (extraPipes): no kernel port reads a descriptor, and the frames must not share stdout with the output of a native library',
+    },
+    {
+      pkg: 'mcp',
+      folder: 'daemon/worker/mcp-wrapper.ts',
+      reason:
+        "the MCP wrapper is its own child process, outside the daemon's loop: it serves one signed-in server's address, calls that server (fetch) and reads the process's own clock and timers; it takes everything (the server, where to listen, the token) from its stdin and writes its two events to stdout, and the kernel's ports are the daemon's, not a child's",
     },
     {
       pkg: 'voice',

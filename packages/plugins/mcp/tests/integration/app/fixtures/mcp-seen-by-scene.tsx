@@ -5,6 +5,7 @@
  *   ?theme=<family>-<mode>
  *   ?data=healthy    one server that needs nothing (the Needs attention chip is empty)
  *   ?data=builtins   Claude's and Codex's built-in `ferretry` server side by side
+ *   ?data=parked    one signed-in server whose wrapper kept stopping, so it was parked ("Wrapper stopped")
  *   ?data=twins      one server seen by two look-alike runtimes on one profile (told apart by account)
  */
 import { McpInventorySchema } from '../../../../contract/index.ts';
@@ -24,6 +25,14 @@ import {
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+
+const PARKED = mcpConnection({
+  wrapper: {
+    state: 'parked',
+    reason:
+      'This server’s wrapper stopped 3 times in 10 minutes (last with exit code 1), so Ferretry stopped restarting it. Sign in to the server again to try once more.',
+  },
+});
 
 const inventory = () => {
   switch (params.get('data')) {
@@ -47,6 +56,17 @@ const inventory = () => {
           }),
         ],
       });
+    case 'parked':
+      return McpInventorySchema.parse({
+        problems: [],
+        servers: [
+          mcpServer({
+            name: 'linear',
+            signIn: { subject: 'linear', required: true },
+            connection: PARKED,
+          }),
+        ],
+      });
     case 'twins':
       return TWIN_MCP;
     default:
@@ -58,7 +78,7 @@ const client = scriptedClient({
   'GET /v1/mcp': inventory(),
   'GET /v1/runtimes': params.get('data') === 'twins' ? TWIN_RUNTIMES : RUNTIMES,
   'GET /v1/logins': params.get('data') === 'twins' ? TWIN_LOGINS : { logins: [] },
-  'GET /v1/mcp/auth': { connections: [mcpConnection()] },
+  'GET /v1/mcp/auth': { connections: [params.get('data') === 'parked' ? PARKED : mcpConnection()] },
   'GET /v1/grants': { capabilities: [{ capability: 'fleet', configure: true, configureRefusal: 'granted' }] },
 });
 

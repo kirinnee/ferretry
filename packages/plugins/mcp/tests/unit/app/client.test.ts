@@ -8,11 +8,21 @@ import {
   readFerrets,
   readMachineMcpServers,
   readMcpSignIns,
+  refreshMcpSignIn,
   signOutMcp,
   startMcpSignIn,
 } from '../../../app/lib/client.ts';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
-import { type Call, CALLBACK, completion, MCP, mcpConnection, mcpFlow, scriptedClient } from './mcp-fixtures.ts';
+import {
+  type Call,
+  CALLBACK,
+  completion,
+  MCP,
+  mcpConnection,
+  mcpFlow,
+  refreshed,
+  scriptedClient,
+} from './mcp-fixtures.ts';
 
 describe('the inventory reads', () => {
   it('read exactly this ferret’s servers, or the machine’s, parsed with the contract’s own schema', async () => {
@@ -102,6 +112,7 @@ describe('the MCP sign-in client', () => {
       'component',
       'expiresAt',
       'issuer',
+      'origin',
       'renewable',
       'secrets',
       'signedInAt',
@@ -160,5 +171,23 @@ describe('mcp#1 the ferret reads, through Ferrets’ own routes', () => {
   it('refuses an answer that is not a ferret', async () => {
     const client = scriptedClient({ 'GET /v1/ferrets/:ferretId': { id: 'f1', name: 'Marin', state: 'asleep' } });
     await expect(readFerret(client, 'f1')).rejects.toThrow();
+  });
+});
+
+describe('the MCP refresh client', () => {
+  it('renews one sign-in by name and reads the connection that comes back', async () => {
+    const calls: Call[] = [];
+    const client = scriptedClient(
+      { 'POST /v1/mcp/auth/:component/refresh': refreshed(mcpConnection({ lastRenewError: 'refused' }), 'failed') },
+      calls,
+    );
+
+    const answer = await refreshMcpSignIn(client, 'linear');
+
+    expect(answer.connection.lastRenewError).toBe('refused');
+    expect(answer.outcome).toBe('failed');
+    expect(calls).toEqual([
+      { route: 'POST /v1/mcp/auth/:component/refresh', params: { component: 'linear' }, body: undefined },
+    ]);
   });
 });

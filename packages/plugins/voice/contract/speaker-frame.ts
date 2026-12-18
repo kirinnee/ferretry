@@ -1,26 +1,48 @@
 import { SPEAK_FRAME_BYTES, StreamProtocolError } from './stream.ts';
-import { type SpeakerFrame, SpeakerFrameSchema } from './speaker.ts';
+import { type ClaimFrame, ClaimFrameSchema, type SpeakerFrame, SpeakerFrameSchema } from './speaker.ts';
 
-/** The speaker answer as a text frame (`speaker.ts` owns the schema; this file joins it to the stream's fixed frame size). */
+/** The speaker frames as text frames (`speaker.ts` owns the schemas; this file joins them to the stream's fixed frame size). */
 const encoder = new TextEncoder();
 
+const pad = (json: string): string => json + ' '.repeat(SPEAK_FRAME_BYTES - encoder.encode(json).byteLength);
+
 export function encodeSpeakerFrame(frame: SpeakerFrame): string {
-  const json = JSON.stringify(SpeakerFrameSchema.parse(frame));
-  return json + ' '.repeat(SPEAK_FRAME_BYTES - encoder.encode(json).byteLength);
+  return pad(JSON.stringify(SpeakerFrameSchema.parse(frame)));
 }
 
-/** A speaker frame, or `undefined` when the text frame is another kind (a line frame). A malformed speaker frame is a protocol error. */
-export function decodeSpeakerFrame(text: string): SpeakerFrame | undefined {
+/** The "That was me" frame, padded to the same fixed size as the speaker answer. */
+export function encodeClaimFrame(frame: ClaimFrame): string {
+  return pad(JSON.stringify(ClaimFrameSchema.parse(frame)));
+}
+
+/** The parsed JSON of a text frame whose `t` is `kind`, or `undefined` when it is another kind of frame. A wrong size is a protocol error. */
+function ofKind(text: string, kind: string, name: string): unknown {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     return undefined;
   }
-  if ((parsed as { t?: unknown } | null)?.t !== 'speaker') return undefined;
+  if ((parsed as { t?: unknown } | null)?.t !== kind) return undefined;
   if (encoder.encode(text).byteLength !== SPEAK_FRAME_BYTES)
-    throw new StreamProtocolError('a speaker frame is the wrong size');
+    throw new StreamProtocolError(`a ${name} frame is the wrong size`);
+  return parsed;
+}
+
+/** A speaker frame, or `undefined` when the text frame is another kind (a line frame). A malformed speaker frame is a protocol error. */
+export function decodeSpeakerFrame(text: string): SpeakerFrame | undefined {
+  const parsed = ofKind(text, 'speaker', 'speaker');
+  if (parsed === undefined) return undefined;
   const frame = SpeakerFrameSchema.safeParse(parsed);
   if (!frame.success) throw new StreamProtocolError('a speaker frame is not one the stream defines');
+  return frame.data;
+}
+
+/** A claim frame, or `undefined` when the text frame is another kind. A malformed claim frame is a protocol error. */
+export function decodeClaimFrame(text: string): ClaimFrame | undefined {
+  const parsed = ofKind(text, 'claim', 'claim');
+  if (parsed === undefined) return undefined;
+  const frame = ClaimFrameSchema.safeParse(parsed);
+  if (!frame.success) throw new StreamProtocolError('a claim frame is not one the stream defines');
   return frame.data;
 }

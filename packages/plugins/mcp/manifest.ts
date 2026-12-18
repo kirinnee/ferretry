@@ -1,7 +1,7 @@
 import { definePlugin, panel, route, settingsTab, refusedItemOptions, verb } from '@ferretry/kernel/manifest';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { ACTIONS_ROW_SLOT, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { ACTIONS_ROW_SLOT, FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { SealedDocumentsPort, VaultPort } from '@ferretry/core-vault/contract';
 import { CatalogItems } from '@ferretry/plugin-catalogs/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
@@ -25,6 +25,7 @@ import {
   MCP_OAUTH_STATE,
   MCP_PAYLOADS_STATE,
   MCP_READ_MODELS,
+  MCP_WRAPPER_CONFIG,
   MCP_WORDS,
   McpPort,
   McpServerAdded,
@@ -50,6 +51,10 @@ export default definePlugin({
   core: false,
   kinds: ['item', 'command', 'view'],
   words: MCP_WORDS,
+
+  // The wrapper (`mcp-wrapper`): one child process per signed-in remote server, started as `fyd --plugin-child mcp-wrapper`.
+  // `fyd --check` starts it, so a binary without it is seen at once.
+  workers: ['mcp-wrapper'],
 
   // `sealed`: the sign-in's own refresh tokens and client secrets (MCP_OAUTH_SECRETS), never another plugin's.
   needs: { ferrets: FerretsPort, vault: VaultPort, sealed: SealedDocumentsPort },
@@ -219,6 +224,16 @@ export default definePlugin({
         noStore: true,
         audit: audit(MCP_AUDIT.signOut),
         guard: { none: 'whether it was removed and revoked, no token' },
+      }),
+      route('POST /v1/mcp/auth/:component/refresh', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.refresh),
+        naturallyIdempotent:
+          'renews one sign-in; a repeat renews again, and a renewal already running is joined, not repeated',
+        guard: { none: 'the connection facts and why a renewal failed, in fixed words; no token' },
       }),
       route('POST /v1/mcp/auth/flows/:flowId', {
         minimum: 'operator',
@@ -409,6 +424,14 @@ export default definePlugin({
       panel(COMPONENT_MCP_SLOT, { id: 'component-status', order: 10 }),
     ],
     settings: [
+      // Where every remote server stands, with Refresh and Sign in (tool rows join in a later wave).
+      settingsTab('sign-ins', {
+        icon: 'key-round',
+        group: 'tools',
+        label: 'Sign-ins',
+        order: 51,
+        keywords: ['sign in', 'sign-ins', 'signin', 'login', 'oauth', 'refresh', 'renew', 'token', 'expires', 'mcp'],
+      }),
       settingsTab('mcp', {
         icon: 'plug-zap',
         group: 'tools',
@@ -433,9 +456,11 @@ export default definePlugin({
   },
   data: {
     state: [MCP_INVENTORY_STATE, MCP_CATALOG_STATE, MCP_OAUTH_STATE, MCP_OAUTH_SECRETS.state, MCP_PAYLOADS_STATE],
-    config: [MCP_CONFIG, MCP_TRUST_CONFIG],
+    config: [MCP_CONFIG, MCP_TRUST_CONFIG, MCP_WRAPPER_CONFIG],
     readModels: MCP_READ_MODELS,
     publishes: [McpSignInChanged, McpServerAdded],
+    // A ferret that ended no longer holds a wrapper credential.
+    subscribes: [FerretsChanged],
   },
 
   hooks: {
@@ -462,7 +487,7 @@ export default definePlugin({
     // `mcp-sign-in` resolver (`daemon/lib/reach.ts`). A check reaches the same hosts.
     network: [{ resolver: 'mcp-sign-in' }],
     // A check's stdio command: the one being checked, while it is checked (`mcp-check`).
-    spawn: [{ resolver: 'mcp-check' }, 'git'],
+    spawn: [{ resolver: 'mcp-check' }, 'git', '$daemon'],
     // A check starts a command for a runtime: the secrets that runtime's profile references may go into that one child
     // (`VaultApi.childEnvironmentForRuntime`), and nothing else beyond this plugin's own server entries.
     profileSecrets: true,

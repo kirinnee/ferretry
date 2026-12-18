@@ -1,9 +1,7 @@
 import { type MoveRefusal, MoveRefusedBodySchema } from '../../../contract/index.ts';
 import type { MoveCallFailure } from './call-failure.ts';
+import { EXTENDED_CONTEXT_WINDOW } from '../../../contract/context-window.ts';
 import { downgradeOf, downgradeSentence } from '../../lib/context-downgrade.ts';
-
-export const SMALL_CONTEXT_WINDOW = 200_000;
-export const LARGE_CONTEXT_WINDOW = 1_000_000;
 
 export interface MoveTarget {
   readonly agent: string;
@@ -23,6 +21,11 @@ export interface MoveContextDecision {
   readonly targetWindow?: number;
   readonly isDowngrade: boolean;
   readonly conversationTooLarge: boolean;
+  /**
+   * A DIFFERENT model was named and at least one side's window is not stated: the page says "unknown", never a guessed
+   * number. A model that stays the same keeps its window, so the note would only be noise there.
+   */
+  readonly windowUnknown: boolean;
 }
 
 type MoveFailureKind =
@@ -60,12 +63,13 @@ export const onlyAgentJobsBlock = (refusal: MoveRefusal | undefined): boolean =>
   return blockers.length > 0 && blockers.every(item => item.backgroundJob === true);
 };
 
-/** The daemon's convention: `[1m]` selects a million-token variant. */
-export const contextWindowForModel = (model: string): number | undefined => {
-  const normalized = model.trim().toLowerCase();
-  if (normalized === '') return undefined;
-  return normalized.includes('[1m]') ? LARGE_CONTEXT_WINDOW : SMALL_CONTEXT_WINDOW;
-};
+/**
+ * The window a model NAME states: only the `[1m]` selector does (a million tokens). Any other name states none, and the
+ * answer is UNKNOWN — the name carries no window, and a guessed 200,000 made a 1M model read five times too full. The
+ * daemon (`windowOf`) knows the real number and refuses a smaller window itself.
+ */
+export const contextWindowForModel = (model: string): number | undefined =>
+  model.trim().toLowerCase().includes('[1m]') ? EXTENDED_CONTEXT_WINDOW : undefined;
 
 export const oneMillionVariant = (model: string): string => {
   const value = model.trim();
@@ -106,6 +110,10 @@ export const moveContextDecision = ({
     isDowngrade:
       targetWindow !== undefined && resolvedCurrentWindow !== undefined && targetWindow < resolvedCurrentWindow,
     conversationTooLarge: targetWindow !== undefined && contextTokens !== undefined && contextTokens > targetWindow,
+    windowUnknown:
+      targetModel.trim() !== '' &&
+      targetModel.trim() !== currentModel.trim() &&
+      (targetWindow === undefined || resolvedCurrentWindow === undefined),
   };
 };
 
@@ -125,6 +133,8 @@ export const modelFromDowngradeError = (message: string): string | null => {
   const served = message.match(/\bserves\s+([^\s]+)\s+with a\s+[\d,]+-token window/iu)?.[1];
   return served === undefined ? null : oneMillionVariant(served);
 };
+
+const UNKNOWN_WINDOW_TITLE = 'The daemon couldn’t read the new context window';
 
 const FAILURE_COPY: Readonly<Record<MoveFailureKind, readonly [title: string, guidance: string]>> = {
   'context-downgrade': [
@@ -191,13 +201,16 @@ const kindForCode = (code: string | undefined): MoveFailureKind => {
 /** Classifies only typed daemon codes; transport and unexpected errors remain generic. */
 export const moveFailure = (error: MoveCallFailure): MoveFailure => {
   const kind = kindForCode(error.code);
-  const [title, guidance] = FAILURE_COPY[kind];
+  const [fixedTitle, guidance] = FAILURE_COPY[kind];
   const suggestedModel = kind === 'context-downgrade' ? modelFromDowngradeError(error.message) : null;
   const refused = kind === 'preflight-refused' ? MoveRefusedBodySchema.safeParse(error.body) : undefined;
   const inflight = refused?.success === true ? refused.data.inflight : undefined;
   // The daemon's sentence names an API field and a CLI flag, neither of which a person can use here, so a downgrade
   // is said from its numbers in plain words.
-  const shown = kind === 'context-downgrade' ? downgradeSentence(downgradeOf(error), 'Moving') : error.message;
+  const downgrade = kind === 'context-downgrade' ? downgradeOf(error) : null;
+  const shown = kind === 'context-downgrade' ? downgradeSentence(downgrade, 'Moving') : error.message;
+  // Without numbers the daemon could not read the new window, so "a smaller window" would claim more than is known.
+  const title = kind === 'context-downgrade' && downgrade === null ? UNKNOWN_WINDOW_TITLE : fixedTitle;
   return {
     kind,
     message: shown,

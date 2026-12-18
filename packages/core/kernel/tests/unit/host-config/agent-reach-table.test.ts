@@ -59,6 +59,10 @@ interface Row {
 }
 
 /** Today's 14 entries, in 5.0's files (docs/config-files.md, the agent's tools). */
+/** A models file whose one model lists a 200,000 window and carries the owner's own `ownContext`. */
+const modelsText = (own: number): string =>
+  `label: M\ndocs: https://example.com/models\nverified: "2026-01-01"\nclaude:\n  models:\n    - id: opus\n      label: Opus\n      tier: best\n      context: 200000\n      ownContext: ${String(own)}\n`;
+
 const ROWS: readonly Row[] = [
   {
     path: 'warden.yaml',
@@ -148,7 +152,10 @@ const ROWS: readonly Row[] = [
   },
   {
     path: 'models/m.yaml',
-    base: 'label: M\ndocs: https://example.com/models\nverified: "2026-01-01"\n',
+    base: modelsText(150_000),
+    // An own context window above what the list allows overrides what the harness measured: held. Lowering it applies at once.
+    loosening: { text: modelsText(900_000), sentence: 'own context window is 900000 tokens' },
+    neverLoosens: { text: modelsText(100_000), why: 'an own window lowered is a tighter claim' },
     secretAdded:
       'label: M\ndocs: https://example.com/models\nverified: "2026-01-01"\nunverified:\n  - ${secret:OWNER_KEY}\n',
   },
@@ -399,6 +406,18 @@ for (const row of ROWS)
         expect(answer.summary).toContain(`--confirms ${row.path}`);
         expect(inEffect(files, row.path)).toEqual(before);
         expect(files.status().held.map(held => held.path)).toEqual([row.path]);
+      });
+      test(`T-0034 ${row.path}: the OWNER's confirmed loosening is in effect, not held`, async () => {
+        const { agent, files } = world();
+        await files.reload();
+        await agent.run(call({ tool: 'config.write', path: row.path, text: row.base }), ferret);
+        const { plugin, def } = owning(row.path);
+        const name = def.shape === 'file' ? undefined : row.path.slice(def.collection.length + 1, -'.yaml'.length);
+        expect((await files.write(plugin, def, name, loosening.text, { confirmedLoosening: true })).kind).toBe(
+          'applied',
+        );
+        await files.reload();
+        expect(files.status().held).toEqual([]);
       });
     }
 

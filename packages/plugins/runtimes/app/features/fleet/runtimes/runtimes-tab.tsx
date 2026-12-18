@@ -55,6 +55,7 @@ import {
   runtimeDefaultModel,
   runtimeProfileLine,
 } from './runtimes-model.ts';
+import { RepliesSection } from './replies-section.tsx';
 import { SkippedLine } from './skipped-line.tsx';
 import { harnessName } from '../../../../contract/harness-words.ts';
 
@@ -346,6 +347,12 @@ function RuntimePage({
           {modelSetNote(runtime)}
         </p>
       </Section>
+
+      {runtime.channel === undefined ? null : (
+        <Section title="Replies">
+          <RepliesSection runtime={runtime} online={online} changes={changes} reload={reload} />
+        </Section>
+      )}
 
       {runtime.fixedLayer === undefined ? null : (
         <Section

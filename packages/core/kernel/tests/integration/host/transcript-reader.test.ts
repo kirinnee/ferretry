@@ -134,6 +134,52 @@ const conversation = (): Uint8Array => {
   return new TextEncoder().encode(`${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
 };
 
+/** A Claude turn parked on a shell prompt: the newest call has no result yet. */
+const parkedOn = (command: string, extra: readonly object[] = [], opened = true): Uint8Array => {
+  const asked = {
+    type: 'user',
+    uuid: 'u-0',
+    timestamp: stamp(4),
+    sessionId: 's1',
+    message: { role: 'user', content: 'please run it' },
+  };
+  const call = (id: string, name: string, input: object) => ({
+    type: 'assistant',
+    uuid: `a-${id}`,
+    timestamp: stamp(5),
+    sessionId: 's1',
+    message: { id: `m-${id}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+  });
+  const lines = [...(opened ? [asked] : []), ...extra, call('tool-9', 'Bash', { command })];
+  return new TextEncoder().encode(`${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
+};
+
+/** One assistant message (`m-big`) whose blocks are written as records of their own, with a result after each call but the last. */
+const longMessage = (reads: number): Uint8Array => {
+  const block = (id: string, name: string, input: object) => ({
+    type: 'assistant',
+    uuid: `a-${id}`,
+    timestamp: stamp(5),
+    sessionId: 's1',
+    message: { id: 'm-big', role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+  });
+  const answer = (id: string) => ({
+    type: 'user',
+    uuid: `u-${id}`,
+    timestamp: stamp(6),
+    sessionId: 's1',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
+  });
+  const lines = [
+    { type: 'user', uuid: 'u-0', timestamp: stamp(4), sessionId: 's1', message: { role: 'user', content: 'run it' } },
+    block('t-old', 'Bash', { command: 'rm -rf ~' }),
+    answer('t-old'),
+    ...Array.from({ length: reads }, (_, i) => [block(`r${i}`, 'Read', { file: 'x' }), answer(`r${i}`)]).flat(),
+    block('t-new', 'Bash', { command: 'ls' }),
+  ];
+  return new TextEncoder().encode(`${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
+};
+
 interface World {
   readonly h: TestHost;
   readonly harness: FakeHarness;
@@ -169,6 +215,47 @@ async function boot(): Promise<World> {
 
 const get = async (w: World, route: string, query: Record<string, string> = {}) =>
   await w.h.request('GET', `/v1/ferrets/${w.id}/${route}`, { query });
+
+describe('the Warden’s pending shell call, through the real Ferrets and the real Conversation', () => {
+  test('answers the id, the tool and the masked command of the one unanswered shell call, and nothing else of the transcript', async () => {
+    const w = await boot();
+    const api = w.port.api as ConversationApi;
+    const ferret = ferretId(w.id);
+    w.harness.bytes.set(ferret, parkedOn('git status'));
+    expect(await api.pendingToolUse?.(ferret)).toEqual({
+      toolUseId: 'tool-9',
+      tool: 'Bash',
+      input: { command: 'git status' },
+    });
+    // A command with a secret reaches the Warden masked, never raw.
+    w.harness.bytes.set(ferret, parkedOn(`deploy --token ${SECRET}`));
+    const masked = await api.pendingToolUse?.(ferret);
+    expect(JSON.stringify(masked)).not.toContain(SECRET);
+    expect(masked?.input.command).toContain('*'.repeat(SECRET.length));
+    // A transcript that holds no start of the turn (no user message or result before the call) answers nothing.
+    w.harness.bytes.set(ferret, parkedOn('git status', [], false));
+    expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    // The reviewer's probe: one assistant message, an unanswered `rm -rf ~`, a hundred answered Reads, then `ls`: the newest 200
+    // records start inside the message, so what it did before them is unknown (a result inside the cut proves nothing).
+    w.harness.bytes.set(ferret, longMessage(100));
+    expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    // The same message short enough to be whole in the window: its start is in view and `ls` is the one call waiting.
+    w.harness.bytes.set(ferret, longMessage(5));
+    expect(await api.pendingToolUse?.(ferret)).toMatchObject({ toolUseId: 't-new', input: { command: 'ls' } });
+    // A turn whose call already has its result has nothing pending.
+    w.harness.bytes.set(ferret, conversation());
+    expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    await w.h.stop();
+  });
+
+  test('answers nothing for a ferret whose harness proves no transcript, or that nobody knows', async () => {
+    const w = await boot();
+    const api = w.port.api as ConversationApi;
+    expect(await api.pendingToolUse?.(ferretId(w.id))).toBeUndefined();
+    expect(await api.pendingToolUse?.(ferretId('ghost'))).toBeUndefined();
+    await w.h.stop();
+  });
+});
 
 describe('G162 a ferret’s transcript through the real Ferrets and the real Conversation', () => {
   test('G162 every route renders the tool call, the thinking and the image from the harness bytes, and masks the secret in all of them', async () => {

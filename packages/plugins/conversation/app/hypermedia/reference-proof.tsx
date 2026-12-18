@@ -155,7 +155,11 @@ export function ReferenceProofProvider({ text, children }: { readonly text: stri
       trusted: { ...resolvers, file: path => (canonical.has(path) ? path : null) },
       hasOpener: openerOf(surface, agentPath as never),
       destination: target =>
-        target.kind === 'agent' ? (agentPath(target) ?? referenceHref(target)) : referenceHref(target),
+        target.kind === 'agent'
+          ? (agentPath(target) ?? referenceHref(target))
+          : target.kind === 'task'
+            ? (surface.taskHref?.(target.id) ?? referenceHref(target))
+            : referenceHref(target),
       open: (target, opener) => openReference(surface, agentPath, target, opener),
     };
   }, [paths, screenHref, surface]);

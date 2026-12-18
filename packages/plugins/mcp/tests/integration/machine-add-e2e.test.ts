@@ -33,7 +33,7 @@ function listen(fetch: (request: Request) => Promise<Response>): ReturnType<type
 beforeAll(async () => {
   let current: FakeProvider | undefined;
   server = listen(async request => await (current as FakeProvider).handle(request));
-  provider = new FakeProvider(`http://127.0.0.1:${String(server.port)}`, { expiresIn: 3600 });
+  provider = new FakeProvider(`http://127.0.0.1:${String(server.port)}`, { expiresIn: 3600, sse: true });
   current = provider;
   variable = mcpOAuthSecretNames('mobbin', provider.serverUrl).variable;
   daemon = await bootRealDaemon(

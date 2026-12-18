@@ -537,6 +537,12 @@ export interface FleetCredentialsServiceDeps {
   /** A login's spend budget and where it stands (docs/budgets.md), from the last check. Absent: none shown. */
   readonly budget?: { view(id: string): LoginBudget | undefined };
   /**
+   * Whether a login's file is in effect right now (it checks, or a held edit waits beside the version in effect). A file
+   * that does not check keeps its last good version in effect, which must never count as the owner's mark: the mark
+   * ("allowed for automatic moves") is shown only while this says yes. Absent: every file is taken as in effect.
+   */
+  readonly fileInEffect?: (id: string) => boolean;
+  /**
    * How long one list answers every caller that asks for the same view of the same catalogue. Absent, a
    * list is shared only by the callers that ask while it is being made.
    */
@@ -629,6 +635,8 @@ export class FleetCredentialsService {
         entry.credential.store === 'environment' ? (this.deps.providerQuota?.peek(entry.id) ?? null) : null,
       ),
       held === undefined ? null : [...held].sort(),
+      // A mark taken away, or a file that broke, changes what the Warden may do at once: never answered from a kept list.
+      catalog.entries.map(entry => this.#marked(entry.id, entry.credential)),
     ]);
     const kept = this.#lists.get(view);
     const cache = this.deps.listCache;
@@ -897,6 +905,11 @@ export class FleetCredentialsService {
     return await environment.secretNames();
   }
 
+  /** The owner's mark "allowed for automatic moves", only while the file that carries it is in effect. */
+  #marked(id: string, credential: Credential): boolean {
+    return credential.allowAutoMove === true && (this.deps.fileInEffect?.(id) ?? true);
+  }
+
   /** The presets every environment row needs, and the names {@link list} read, once per list. */
   async #environmentFacts(
     entries: readonly CredentialEntry[],
@@ -952,6 +965,7 @@ export class FleetCredentialsService {
       needsLabel: needsLabel(entry, email, emails, entries),
       ...disabledField(entry.credential.disabled, this.deps.listCache?.now() ?? 0),
       ...budgetField(this.deps.budget?.view(entry.id)),
+      ...(this.#marked(entry.id, entry.credential) ? { allowAutoMove: true as const } : {}),
       ...(entry.credential.clonedFrom === undefined ? {} : { clonedFrom: entry.credential.clonedFrom }),
       ...(entry.credential.clonedFromDaemon === undefined
         ? {}

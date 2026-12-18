@@ -377,6 +377,7 @@ function changeKind(change: Exclude<LoginChange, { kind: 'login.signout' }>) {
       return 'disabled' as const;
     case 'login.label':
     case 'login.env':
+    case 'login.auto-move':
       return 'edited' as const;
   }
 }

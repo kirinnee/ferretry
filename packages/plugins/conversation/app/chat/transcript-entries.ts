@@ -85,6 +85,11 @@ export interface TranscriptEntry {
   readonly images?: readonly TranscriptImageMarker[];
   /** A failure the reader must see. A notice without it is daemon bookkeeping and is never shown. */
   readonly alert?: boolean;
+  /**
+   * The row id of the growing reply draft this message replaced (`draft:<id>`, `reply-draft.ts`). Set on the message that
+   * covered a draft, so Voice reads the draft and this message as ONE reply and speaks nothing twice.
+   */
+  readonly speechId?: string;
 }
 
 /**
