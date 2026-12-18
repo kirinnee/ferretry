@@ -551,3 +551,6 @@ export {
   memberWalk,
   RELAY_MEMBER_DEADLINE_MS,
 } from './connect/member.ts';
+
+// ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
+export { PluginsSettings } from './loading/plugins-settings.tsx';
