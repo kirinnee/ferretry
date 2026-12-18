@@ -2,7 +2,7 @@ import { type ChangeAuthority, SetupNote, SetupSection, useSecretField } from '@
 import { SettingFieldset, SettingSaveBar } from '@ferretry/app';
 import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/core-vault/contract';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { BrowserProxySetting } from '../../../contract/index.ts';
+import { PROXY_SECRET_NAMES, type BrowserProxySetting } from '../../../contract/index.ts';
 import { type CallClient, listSecretNames, putSecret, reasonOf, removeSecret } from '../../lib/clients.ts';
 import { ChangeAuthorityNote, machineInSentence, mayChange, type SaveOutcome } from './browser-mode-section.tsx';
 import { testBrowserProxy } from './browser-proxy-api.ts';
@@ -171,10 +171,29 @@ export function BrowserProxySection({
     } catch {
       // The earlier list and the saved names stand.
     }
-    for (const [key, value, base] of boxes) {
-      if (value === '') continue;
+    // The name each value would be filed under, decided BEFORE anything is filed. Browsers reads only PROXY_USER and PROXY_PASSWORD
+    // for a proxy, so a value that would land under any other name (a stored one is never overwritten, so it goes to
+    // PROXY_PASSWORD_2) would be saved into a setting every launch and test then refuses. It is not filed, and the box says what to do.
+    const planned = boxes.flatMap(([key, value, base]) => {
+      if (value === '') return [];
       let name = base;
       for (let next = 2; taken.has(name); next += 1) name = `${base.slice(0, 60)}_${String(next)}`;
+      return [{ key, value, name }];
+    });
+    const unreadable = planned.filter(({ name }) => !(PROXY_SECRET_NAMES as readonly string[]).includes(name));
+    if (unreadable.length > 0) {
+      setProblems(current => ({
+        ...current,
+        ...Object.fromEntries(
+          unreadable.map(({ key, name }) => [
+            key,
+            `Browsers reads only ${PROXY_SECRET_NAMES.join(' and ')} for the proxy, and the stored one is not overwritten here. Replace it with \`fy secret set ${name.replace(/_\d+$/u, '')}\` on this machine.`,
+          ]),
+        ),
+      }));
+      return null;
+    }
+    for (const { key, value, name } of planned) {
       try {
         await putSecret(client, name, value);
       } catch (caught) {
@@ -273,6 +292,7 @@ export function BrowserProxySection({
           // A sign-in the saved settings do not name yet cannot be tried (the daemon would refuse to read it), so it is saved
           // FIRST: a new or changed one is held, the proxy in effect stays, and the filed values stay for the held setting to read.
           if (notInEffect(form).length > 0) {
+            forgetTest();
             const result = await save(toSave);
             if (result.kind === 'refused') await takeBack();
             else filedNow.current = [];

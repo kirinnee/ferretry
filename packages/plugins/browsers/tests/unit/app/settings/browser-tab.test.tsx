@@ -370,6 +370,24 @@ describe('the Browser tab', () => {
     await view.unmount();
   });
 
+  it('replacing a stored proxy password is refused before anything is filed or saved, saying what to do instead', async () => {
+    const { calls, view } = await tab({
+      text: 'mode: headless\nproxy:\n  url: socks5://proxy.example.test:1080\n  username: ${secret:PROXY_USER}\n  password: ${secret:PROXY_PASSWORD}\n',
+    });
+    await click(view.container.querySelector('[data-browser-proxy-credential-replace="password"]'), 'Replace');
+    await typeInto(
+      view.container.querySelector('[data-browser-proxy-credential-value="password"]'),
+      'synthetic-proxy-pass-0009',
+    );
+    await click(view.container.querySelector('[data-browser-proxy-save-panel] [data-change-submit]'), 'Save and test');
+    expect(calls.some(call => call.route === 'POST /v1/secrets')).toBe(false);
+    expect(calls.some(call => call.route === CONFIG_PUT)).toBe(false);
+    expect(calls.some(call => call.route === PROXY_TEST)).toBe(false);
+    expect(view.container.textContent).toContain('Browsers reads only PROXY_USER and PROXY_PASSWORD');
+    expect(view.container.textContent).toContain('fy secret set PROXY_PASSWORD');
+    await view.unmount();
+  });
+
   it('tries an edited address with the stored sign-in the saved settings already name', async () => {
     const { calls, view } = await tab({
       text: 'mode: headless\nproxy:\n  url: socks5://proxy.example.test:1080\n  username: ${secret:PROXY_USER}\n  password: ${secret:PROXY_PASSWORD}\n',
