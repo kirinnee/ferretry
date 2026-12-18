@@ -305,6 +305,92 @@ function accessFixture() {
 }
 
 describe('live host ownership (§7.1, §9.3)', () => {
+  for (const fault of ['info', 'readTail', 'structural'] as const) {
+    test(`host revalidation recovers a single ${fault} fault only when it is I/O damage`, async () => {
+      const w = await world();
+      const saved = defineState({ ...Policy, name: 'saved', path: 'state.json' });
+      const path = `${w.home}/state/warden/state.json`;
+      w.fs.seed(path, '{"format":1,"value":1}');
+      let state!: StatePort;
+      let runs = 0;
+      const warden = definePlugin({
+        ...base,
+        id: 'warden',
+        title: 'Warden',
+        data: { state: [saved] },
+        actions: { routes: [route('GET /v1/warden', scope)] },
+      });
+      const host = await w.boot(
+        [
+          gateHalf(),
+          implementDaemon(warden, {
+            build: ctx => {
+              state = ctx.kernel.state;
+              ctx.kernel.jobs.add({
+                id: 'tick',
+                schedule: { every: milliseconds(1000) },
+                run: async () => {
+                  runs++;
+                },
+              });
+              return { routes: { 'GET /v1/warden': async () => jsonResponse({ ok: true }) } };
+            },
+          }),
+        ],
+        { backgroundDelayMs: 0, adapters: { ...w.options.adapters, monoMs: () => 0 } },
+      );
+      await w.clock.advance(0);
+      await host.jobs.settle();
+      const before = runs;
+      if (fault === 'structural') w.fs.seed(path, '{ broken');
+      else {
+        let failed = false;
+        const failOnce = (file: string): void => {
+          if (file === path && !failed) {
+            failed = true;
+            throw new Error('one EIO');
+          }
+        };
+        if (fault === 'info') {
+          const original = w.fs.info.bind(w.fs);
+          w.fs.info = async file => {
+            failOnce(file);
+            return await original(file);
+          };
+        } else {
+          const original = w.fs.readTail.bind(w.fs);
+          w.fs.readTail = async (file, cap) => {
+            failOnce(file);
+            return await original(file, cap);
+          };
+        }
+      }
+      expect((await state.read(saved)).ok).toBe(false);
+      expect(host.plugins.get('warden')?.status).toBe('damaged');
+      expect((await host.dispatch(request('GET', '/v1/warden'))).status).toBe(503);
+      await w.clock.advance(1000);
+      await host.jobs.settle();
+      expect(runs).toBe(before);
+      // No plugin read or write can run: the kernel owns recovery while Warden is paused.
+      for (let tick = 0; tick < 10; tick++) {
+        await w.clock.advance(1000);
+        await host.jobs.settle();
+        await settle();
+      }
+      if (fault === 'structural') {
+        expect(host.plugins.get('warden')?.status).toBe('damaged');
+        await expect(state.write(saved, { value: 2 })).rejects.toThrow();
+        expect(w.fs.snapshot().get(path)).toBe('{ broken');
+      } else {
+        expect(host.plugins.get('warden')?.status).toBe('serving');
+        expect((await host.dispatch(request('GET', '/v1/warden'))).status).toBe(200);
+        await w.clock.advance(1000);
+        await host.jobs.settle();
+        expect(runs).toBeGreaterThan(before);
+      }
+    });
+  }
+
   test('damage while a session proof is in flight ends it before the cached mode can authenticate it', async () => {
     const w = await world();
     const fx = accessFixture();
@@ -367,7 +453,7 @@ describe('live host ownership (§7.1, §9.3)', () => {
     expect(signals[0]?.aborted).toBe(true);
     expect(host.sessionLayer.report().sessions).toBe(0);
     w.fs.seed(`${w.home}/state/connections/policy.json`, '{"format":1,"value":1}');
-    await state?.read(Policy);
+    await state?.write(Policy, { value: 1 });
     expect(signals).toHaveLength(2);
     expect(signals[1]?.aborted).toBe(false);
   });
@@ -437,7 +523,7 @@ describe('live host ownership (§7.1, §9.3)', () => {
     expect(fx.runs()).toBe(1);
     expect(await host.doctor()).toContainEqual(expect.objectContaining({ plugin: 'access', state: 'fail' }));
     w.fs.seed(`${w.home}/state/access/policy.json`, '{"format":1,"value":1}');
-    await fx.state().read(Policy);
+    await fx.state().write(Policy, { value: 1 });
     expect(host.plugins.get('access')?.status).toBe('serving');
     expect(host.plugins.get('board')?.status).toBe('serving');
     expect(host.plugins.get('agenda')?.status).toBe('serving');
@@ -468,7 +554,7 @@ describe('live host ownership (§7.1, §9.3)', () => {
     expect(JSON.parse(response.body).code).toBe('admission_unavailable');
     expect(host.sessionLayer.report().sessions).toBe(0);
     w.fs.seed(`${w.home}/state/gate/policy.json`, '{"format":1,"value":1}');
-    await state?.read(Policy);
+    await state?.write(Policy, { value: 1 });
     expect((await host.dispatch(request('GET', '/v1/board'))).status).toBe(200);
   });
 

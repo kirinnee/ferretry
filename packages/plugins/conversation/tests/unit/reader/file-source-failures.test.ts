@@ -142,6 +142,39 @@ function issuesOf(batches: readonly TranscriptBatch[]): readonly { code: string;
 }
 
 describe('ReturnType<typeof newSource> read when the file misbehaves', () => {
+  it('owes another step when final metadata sees an append beyond the bytes read', async () => {
+    const runtime = new MemoryRuntime();
+    runtime.set(userLine('clean prefix'));
+    const prefixBytes = runtime.content.byteLength;
+    runtime.onInfo = call => {
+      if (call === 2) runtime.append('{"type":"assistant"');
+      return 'real';
+    };
+    const window = sourceOver(runtime).window(FILE, { sessionId: 's', start: { at: 'beginning' } });
+    const first = await window.next();
+    should(first.batch?.cursor.byteOffset).equal(prefixBytes);
+    should(first.more).be.true();
+    should(first.batch?.issues.map(issue => issue.code)).containEql('source-truncated');
+    const second = await window.next();
+    should(second.batch?.cursor.pendingBytes).be.greaterThan(0);
+    should(second.batch?.issues.map(issue => issue.code)).containEql('incomplete-line');
+  });
+
+  it('does not owe an append beyond an explicitly bounded window end', async () => {
+    const runtime = new MemoryRuntime();
+    runtime.set(userLine('bounded prefix'));
+    const end = runtime.content.byteLength;
+    runtime.onInfo = call => {
+      if (call === 2) runtime.append('{"type":"assistant"');
+      return 'real';
+    };
+    const first = await sourceOver(runtime)
+      .window(FILE, { sessionId: 's', start: { at: 'beginning' }, end })
+      .next();
+    should(first.more).be.false();
+    should(first.batch?.issues).be.empty();
+  });
+
   it('should say the file is gone when it vanishes between its metadata and its bytes', async () => {
     // Arrange
     const runtime = new MemoryRuntime();

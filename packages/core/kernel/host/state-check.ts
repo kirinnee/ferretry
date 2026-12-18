@@ -1,3 +1,4 @@
+import { milliseconds } from '@ferretry/std';
 import type { JobsPort, Log } from '../contract/ports.ts';
 import { checkCursorAdvanced, type StateCheckCursor, type StateCheckPage } from './state/state-port.ts';
 
@@ -6,6 +7,7 @@ const STATE_CHECK_PAGE = 64;
 
 /** One plugin's side of the check: the handle's `checkPage`, named for the log. */
 export interface StateCheckTarget {
+  readonly revalidateIoDamage?: () => Promise<void>;
   readonly plugin: string;
   readonly checkPage: (cursor: StateCheckCursor | undefined, limit: number) => Promise<StateCheckPage>;
   /** How many members the walk will look at: asked once, before the first page, for the doctor's "N of M". */
@@ -92,7 +94,9 @@ export class StateCheck {
 
 /** The check's targets: every plugin whose state handle can walk its members, in start order. */
 export function stateCheckTargets(
-  handles: Iterable<readonly [string, Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers'>> | undefined]>,
+  handles: Iterable<
+    readonly [string, Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers' | 'revalidateIoDamage'>> | undefined]
+  >,
 ): StateCheckTarget[] {
   const targets: StateCheckTarget[] = [];
   for (const [plugin, handle] of handles) {
@@ -147,8 +151,23 @@ export function wireStateCheck(jobs: JobsPort, log: Log) {
   return {
     lines: () => stateCheckLines(run),
     start(handles: Parameters<typeof stateCheckTargets>[0]): void {
-      run = new StateCheck(stateCheckTargets(handles), log);
+      const all = [...handles];
+      run = new StateCheck(stateCheckTargets(all), log);
       addStateCheckJob(jobs, run);
+      const recover = all.flatMap(([, handle]) =>
+        handle?.revalidateIoDamage === undefined ? [] : [handle.revalidateIoDamage],
+      );
+      let at = 0;
+      // Kernel-owned: plugin jobs and routes are paused precisely when this recovery is needed.
+      // One plugin, one bounded document per tick; a standing fault never creates a busy loop.
+      jobs.add({
+        id: 'state-revalidate',
+        schedule: { every: milliseconds(1000) },
+        lane: 'worker',
+        run: async () => {
+          await recover[at++ % recover.length]?.();
+        },
+      });
     },
   };
 }

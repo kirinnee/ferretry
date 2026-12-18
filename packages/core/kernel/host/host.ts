@@ -215,7 +215,8 @@ import {
 } from './session/index.ts';
 
 /** What the store opens for one plugin (the store slice's `openPluginState`). */
-export interface PluginStateHandle extends Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers'>> {
+export interface PluginStateHandle
+  extends Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers' | 'revalidateIoDamage'>> {
   readonly port: StatePort;
   /** Checks every declared single file's format (§9.3; a collection's members are checked later, CORE-70); answers the damage found. */
   open(): Promise<readonly StateDamage[]>;

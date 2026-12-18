@@ -113,6 +113,8 @@ export interface PrivatePin {
 
 /** The contract's {@link StatePort} plus what only the host needs. */
 export interface HostStatePort extends StatePort {
+  /** Host-only recovery: strictly revalidate at most one single JSON file's current I/O marker. */
+  revalidateIoDamage(): Promise<void>;
   /** Files that are damaged but read as their narrower value (`onDamaged: { narrower }`): never the subsystem. */
   narrowed(): readonly StateDamage[];
   /** Where a DECLARED sqlite file lives, for a worker to open itself; anything else throws. */
@@ -237,6 +239,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   // Note memory is independent of write guards: successful reads reset reporting, never permission to overwrite.
   const noted = new Map([...damaged, ...narrowed]);
   const tracker = options.upgrade?.tracker ?? new UpgradeTracker();
+  let revalidationAt = 0;
 
   /**
    * A plain name, or, for an opaque NAMED TREE (a def whose path ends `/*`, today's Conversation files under
@@ -280,8 +283,10 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     const policy = def.onDamaged === 'subsystem' ? 'subsystem' : 'narrower';
     const guards = policy === 'subsystem' ? damaged : narrowed;
     const guarded = guards.get(damage.file);
-    guards.set(damage.file, damage);
-    if (policy === 'subsystem' && (guarded?.reason !== damage.reason || guarded.sentence !== damage.sentence))
+    // A later I/O fault cannot turn structural damage into an automatically recoverable marker.
+    const next = damage.reason === 'io' && guarded !== undefined && guarded.reason !== 'io' ? guarded : damage;
+    guards.set(damage.file, next);
+    if (policy === 'subsystem' && (guarded?.reason !== next.reason || guarded.sentence !== next.sentence))
       options.changed?.([...damaged.values()]);
     const known = noted.get(damage.file);
     if (known?.reason === damage.reason && known.sentence === damage.sentence) return;
@@ -470,6 +475,38 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   };
 
   const port: HostStatePort = {
+    async revalidateIoDamage() {
+      const candidates = options.files.filter(
+        def =>
+          def.store === 'json' && !def.path.includes('*') && damaged.get(locate(def, undefined).label)?.reason === 'io',
+      );
+      const def = candidates[revalidationAt++ % candidates.length];
+      if (def === undefined) return;
+      const at = locate(def, undefined);
+      const marker = damaged.get(at.label);
+      await serial.run(at.path, async () => {
+        if (damaged.get(at.label) !== marker) return;
+        try {
+          const before = await fs.info(at.path);
+          if (before?.regularFile !== true) return;
+          const result = await readJson(def, at);
+          if (!result.ok) {
+            if (damaged.get(at.label) === marker) note(def, result.error);
+            return;
+          }
+          const after = await fs.info(at.path);
+          // The same marker AND incarnation must still stand after the strict, bounded read.
+          if (
+            after?.regularFile === true &&
+            versionOf(before).etag === versionOf(after).etag &&
+            damaged.get(at.label) === marker
+          )
+            healthy(at.label);
+        } catch {
+          // A failed stat or an over-cap document keeps the guard; the kernel can retry later.
+        }
+      });
+    },
     async stat(def, name) {
       const at = locateTree(def, name);
       if (!(await treeParents(at.path, false))) return undefined;

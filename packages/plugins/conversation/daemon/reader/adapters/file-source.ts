@@ -653,7 +653,10 @@ async function reconcileFollow(
       }),
     );
   }
-  if (read.truncated) {
+  // Final metadata can see bytes appended after readFrom measured its read. They are still owed,
+  // except beyond a caller's explicit window end; a clean prefix alone is never complete evidence.
+  const more = read.truncated || byteOffset < Math.min(afterInfo.size, end ?? afterInfo.size);
+  if (more) {
     issues.push(
       sourceIssue(parser, file, 'source-truncated', 'transcript read stopped at the bounded read limit', {
         byteOffset,
@@ -668,7 +671,7 @@ async function reconcileFollow(
     ...(changed
       ? { batch: batchOf(parser, file, next, reset, parsed.events, issues, parsed.observedInputs, parsed.rawRecords) }
       : {}),
-    more: read.truncated,
+    more,
   };
 }
 

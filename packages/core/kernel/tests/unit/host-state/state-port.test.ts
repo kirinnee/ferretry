@@ -97,6 +97,113 @@ describe('StatePort: json files and the one-format rule', () => {
   });
 });
 
+describe('StatePort: host-owned strict I/O revalidation', () => {
+  const io = damageOf('state/demo/counter.json', 'io', 'one EIO');
+
+  test('validates a bounded JSON document and announces live recovery', async () => {
+    const changes: number[] = [];
+    const { port, fs, path } = memoryStore({ initialDamage: [io], changed: damage => changes.push(damage.length) });
+    fs.seed(path('counter.json'), '{"format":2,"count":1}');
+    await port.revalidateIoDamage();
+    expect(port.damaged()).toEqual([]);
+    expect(changes).toEqual([0]);
+  });
+
+  for (const fault of ['missing', 'info', 'readTail', 'oversize', 'structural', 'replacement', 'new-marker'] as const) {
+    test(`strict revalidation retains the guard on ${fault}`, async () => {
+      const { port, fs, path } = memoryStore({ initialDamage: [io] });
+      fs.seed(path('counter.json'), '{"format":2,"count":1}');
+      const info = fs.info.bind(fs);
+      const readTail = fs.readTail.bind(fs);
+      if (fault === 'missing') await fs.remove(path('counter.json'));
+      else if (fault === 'info')
+        fs.info = async () => {
+          throw new Error('EIO');
+        };
+      else if (fault === 'oversize')
+        fs.info = async p => {
+          const found = await info(p);
+          return found === undefined ? undefined : { ...found, size: 100_000_000 };
+        };
+      else if (fault === 'structural') fs.seed(path('counter.json'), '{ broken');
+      else
+        fs.readTail = async (...args) => {
+          if (fault === 'readTail') throw new Error('EIO');
+          const bytes = await readTail(...args);
+          if (fault === 'replacement') fs.seed(path('counter.json'), '{ broken');
+          if (fault === 'new-marker') {
+            fs.seed(path('counter.json'), '{ broken');
+            fs.readTail = readTail;
+            await port.read(counterFile);
+          }
+          return bytes;
+        };
+      await port.revalidateIoDamage();
+      expect(port.damaged()).toHaveLength(1);
+      if (fault === 'new-marker' || fault === 'structural') {
+        expect(port.damaged()[0]?.reason).toBe('unparsable');
+        await expect(port.write(counterFile, { count: 2 })).rejects.toBeInstanceOf(StoreDamagedError);
+      }
+    });
+  }
+
+  test('an intervening structural marker cannot be cleared by an older successful validation', async () => {
+    const { port, fs, path } = memoryStore({ initialDamage: [io] });
+    fs.seed(path('counter.json'), '{"format":2,"count":1}');
+    const info = fs.info.bind(fs);
+    const snapshot = await info(path('counter.json'));
+    let calls = 0;
+    fs.info = async p => {
+      calls++;
+      if (calls === 3) {
+        fs.seed(p, '{ broken');
+        await port.read(counterFile);
+      }
+      return snapshot;
+    };
+    await port.revalidateIoDamage();
+    expect(port.damaged().map(d => d.reason)).toEqual(['unparsable']);
+    await expect(port.write(counterFile, { count: 2 })).rejects.toBeInstanceOf(StoreDamagedError);
+  });
+
+  test('a newer identical I/O marker on the same incarnation survives an older validation', async () => {
+    const { port, fs, path } = memoryStore({ initialDamage: [io] });
+    fs.seed(path('counter.json'), '{"format":2,"count":1}');
+    const info = fs.info.bind(fs);
+    const readTail = fs.readTail.bind(fs);
+    let calls = 0;
+    fs.info = async p => {
+      if (++calls === 3) {
+        fs.readTail = async () => {
+          throw new Error('one EIO');
+        };
+        await port.read(counterFile);
+        fs.readTail = readTail;
+      }
+      return await info(p);
+    };
+    await port.revalidateIoDamage();
+    expect(port.damaged()).toHaveLength(1);
+    expect(port.damaged()[0]?.reason).toBe('io');
+    expect(port.damaged()[0]).not.toBe(io);
+    await port.revalidateIoDamage();
+    expect(port.damaged()).toEqual([]);
+  });
+
+  test('a subsequent I/O error never downgrades structural damage into a recoverable marker', async () => {
+    const { port, fs, path } = memoryStore();
+    fs.seed(path('counter.json'), '{ broken');
+    await port.read(counterFile);
+    fs.readTail = async () => {
+      throw new Error('EIO');
+    };
+    await port.read(counterFile);
+    expect(port.damaged().map(d => d.reason)).toEqual(['unparsable']);
+    await port.revalidateIoDamage();
+    expect(port.damaged().map(d => d.reason)).toEqual(['unparsable']);
+  });
+});
+
 describe('StatePort: narrower damaged policy', () => {
   test('a damaged file with a narrower policy reads as empty, and the subsystem stays up', async () => {
     const events: string[] = [];
