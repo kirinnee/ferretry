@@ -25,6 +25,9 @@ const record = (value: JsonValue): value is Record<string, JsonValue> =>
 /** Launch parts use the shared MCP shape; agy's profile names a remote server `serverUrl` and a local one `command`. */
 function mcpServer(value: JsonValue): JsonValue {
   if (!record(value)) throw new LaunchRefusal('Antigravity received an unsupported MCP server');
+  // Antigravity reads no Vault reference and expands no launch variable, so a `${secret:…}` must never be copied into its file: the launch is refused.
+  if (/\$\{secret\??:/u.test(JSON.stringify(value)))
+    throw new LaunchRefusal('A Antigravity MCP server names a Vault secret in a place Antigravity cannot read it from');
   const env = record(value.env ?? null) ? { env: value.env } : {};
   if (typeof value.url === 'string')
     return {

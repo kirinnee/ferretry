@@ -22,6 +22,7 @@ import {
   mcpTokenCommand,
 } from '../../contract/index.ts';
 import { isSseAddress } from './inventory/declarations.ts';
+import { FERRETRY_TOOLS_SERVER } from './inventory/service.ts';
 import type { LiveCatalog, McpCatalogSubject } from './catalog/service.ts';
 import { repoConfig, withDeclaredHeaders } from './catalog/repo-config.ts';
 
@@ -48,6 +49,9 @@ export function mcpParts(
   const parts: McpLaunchPart[] = [];
   for (const [name, item] of [...items].sort(([left], [right]) => left.localeCompare(right))) {
     if (item.harness !== undefined && item.harness !== harness) continue;
+    // `ferretry` is Ferretry's own tools server: the harness lane adds that entry to a launch, and this catalog never writes one
+    // of the same name beside it (a machine item called `ferretry` would replace it).
+    if (name === FERRETRY_TOOLS_SERVER) continue;
     if (item.env !== undefined && !McpEnvSchema.safeParse(item.env).success)
       throw new Error(
         `The MCP server environment is invalid. Store credentials with fy secret set NAME and use \${secret:NAME}.`,
@@ -227,14 +231,20 @@ export class McpLaunchParts implements LaunchPartSource {
         [...this.deps.items()].filter(([name, item]) => (everywhere && item.everywhere === true) || layered.has(name)),
       );
     const format = this.deps.mcpFormat(spec.harness);
-    // A harness whose MCP format this plugin does not write gets no servers from it: never another harness's. One that
-    // declares it reads `${VARIABLE}` in `env` (`HarnessFacts.mcp.envVariables`) is served too, its references as variables.
+    // EVERY harness that declares an MCP document (`HarnessFacts.mcp`) is served the catalog, whatever its harness: the two
+    // recorded ones, one that reads `${VARIABLE}` in `env` (`envVariables`: its references as variables), an ACP one, and any
+    // other whose home writer reads the `mcp` parts. One that declares none gets no servers: never another harness's.
     const envVariables = this.deps.mcpEnvVariables?.(spec.harness) === true;
     const acp = this.deps.mcpAcp?.(spec.harness) === true;
-    const servers =
-      isRecordedHarnessKey(spec.harness) || envVariables || acp ? mcpParts(items, spec.harness, format) : [];
+    const served = isRecordedHarnessKey(spec.harness) || format !== undefined || envVariables || acp;
     // An ACP-only harness is handed the plain server: a sign-in token is bound through a variable or header it cannot read, so none is written.
     const bindsSignIn = isRecordedHarnessKey(spec.harness) || envVariables;
+    // A harness that can bind no token (no variable, no header helper) carries a signed-in server only through its wrapper, which
+    // holds the token: one it cannot be wrapped (a legacy `/sse` address) is LEFT OUT, never written as an address that answers 401.
+    const servers = (served ? mcpParts(items, spec.harness, format) : []).filter(part => {
+      const item = items.get(part.name);
+      return !(item?.auth === 'oauth' && item.url !== undefined && !bindsSignIn && !acp && !this.wrapped(item.url));
+    });
     const signedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     const named = new Set<SecretName>();
     for (const part of servers) {
@@ -249,7 +259,7 @@ export class McpLaunchParts implements LaunchPartSource {
     }
     // A repository server reached at an address signs in under the subject its folder files it under (a token the person
     // signed in with, if any): renewed with the rest, bound only when the Vault holds it.
-    const repoServers = isRecordedHarnessKey(spec.harness) || envVariables || acp ? (live?.repo ?? []) : [];
+    const repoServers = served ? (live?.repo ?? []) : [];
     const repoSignedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;

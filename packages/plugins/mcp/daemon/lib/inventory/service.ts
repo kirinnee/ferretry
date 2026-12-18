@@ -28,7 +28,7 @@ import {
   type McpSwitches,
   sha256Hex,
 } from '../../../contract/index.ts';
-import { byRecordedHarnessKey, RECORDED_HARNESS_KEYS, type RecordedHarnessKey } from '@ferretry/core-ferrets/contract';
+import { byRecordedHarnessKey, type HarnessKey, RECORDED_HARNESS_KEYS } from '@ferretry/core-ferrets/contract';
 import {
   type ClaudeApprovalKeys,
   claudeAllowed,
@@ -43,12 +43,17 @@ import {
   isFerretryLocalEntry,
   type McpDeclaration,
 } from './declarations.ts';
+import { mcpGapOf } from './harness-gaps.ts';
 import { type McpInventoryFolder, type McpProjectFolders, mcpFolderSubject } from './folders.ts';
 
 // ── Ports ────────────────────────────────────────────────────────────────────────────────────────
 
-/** The harnesses this plugin reads MCP documents of: the family table's keys, each with a {@link LAYOUTS} entry. */
-export type McpHarness = RecordedHarnessKey;
+/**
+ * The harness of a ferret the inventory lists. Every harness is listed for ONE ferret (the merged catalog is what it gets);
+ * only the family table's keys (`claude-code`, `codex`) have a native document layout, so the machine-wide listing and the
+ * native-file paths are theirs alone.
+ */
+export type McpHarness = HarnessKey;
 
 /** What the inventory needs of one ferret: where it works, which harness, which runtime it spends. */
 export interface McpFerretView {
@@ -104,6 +109,11 @@ export interface McpInventoryDeps {
   connections(): Promise<readonly McpOAuthConnection[]>;
   readonly documents: McpHarnessDocuments;
   readonly ferrets: { get(ferretId: string): Promise<McpFerretView | undefined> };
+  /**
+   * Whether this ferret was launched with Ferretry's own tools server (`FERRETRY_TOOLS_SERVER`): the row is shown only where it
+   * is true. Absent: nothing is known and the row is shown, as before.
+   */
+  toolsServer?(ferret: McpFerretView): Promise<boolean>;
   /**
    * The merged catalog (REG-W1): when it is given, what ONE ferret sees is the catalog's rows, since its harness reads no
    * list of its own (`--strict-mcp-config`, an untrusted Codex project). Absent: the harness's own documents are listed.
@@ -350,11 +360,18 @@ export class McpInventoryService {
     const account = accounts.find(candidate => candidate.runtime === ferret.runtime);
     const harness: McpHarness = account?.harness ?? ferret.harness;
     const files = reading(this.deps.documents);
-    const servers: ResolvedMcpServer[] = [this.#ferretry(harness, account === undefined ? [] : [account])];
+    const tools = (await this.deps.toolsServer?.(ferret)) ?? true;
+    const servers: ResolvedMcpServer[] = tools ? [this.#ferretry(harness, account === undefined ? [] : [account])] : [];
     if (this.deps.catalog !== undefined) {
-      // The catalog is what the ferret gets, and the only list its harness reads: every other source is off.
+      // The catalog is what the ferret gets, and the only list its harness reads: every other source is off, but for the
+      // folder lists a harness cannot switch off, which are declared (`mcpGapOf`) and shown with the rest.
       const merged = await this.deps.catalog.servers(ferret, harness);
-      return [[...servers, ...merged.servers], connections, [...files.problems, ...merged.problems]];
+      const gap = mcpGapOf(harness);
+      return [
+        [...servers, ...merged.servers],
+        connections,
+        [...files.problems, ...merged.problems, ...(gap === undefined ? [] : [gap])],
+      ];
     }
     if (account !== undefined) servers.push(...(await this.#home(account, components, files)));
     servers.push(...(await this.#project(folder, harness, account === undefined ? [] : [account], files)));

@@ -1,0 +1,161 @@
+import { describe, expect, test } from 'bun:test';
+import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { mcpOAuthSecretNames, type McpItem } from '../../contract/index.ts';
+import { REPO_PROGRAM_SCRIPT } from '../../daemon/lib/catalog/repo-config.ts';
+import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
+import { mcpGapOf } from '../../daemon/lib/inventory/harness-gaps.ts';
+import { McpInventoryService } from '../../daemon/lib/inventory/service.ts';
+import { world } from './catalog/service.test.ts';
+import { inventoryWorld } from './inventory/support.ts';
+
+/**
+ * REG-W1b: EVERY ferret gets the merged catalog whatever its harness. OpenCode, Copilot, Kiro and Antigravity write their
+ * own home file from the launch's `mcp` parts, so what MCP hands them is what the file holds: exactly the machine items that
+ * run and the repository servers a person approved, never one that is not approved. Fake hosts and names only.
+ */
+
+const HARNESSES = ['opencode', 'copilot', 'kiro', 'antigravity'] as const;
+const MOBBIN = 'https://mobbin.example.test/mcp';
+const NAMES = mcpOAuthSecretNames('mobbin', MOBBIN);
+
+const subject = (harness: string) => ({ id: 'f1', harness, folder: '/work/app', runtime: 'codex-work' });
+const spec = (harness: string): Omit<LaunchSpec, 'parts'> =>
+  ({
+    ferret: ferretId('f1'),
+    runtime: 'codex-work',
+    name: 'one',
+    role: 'lead',
+    harness,
+    folder: '/work/app',
+    home: '/homes/f1',
+    instructions: [],
+  }) as unknown as Omit<LaunchSpec, 'parts'>;
+
+/** The real merged catalog, as this harness's ferret sees it, behind the real launch source. */
+function launchFor(
+  harness: string,
+  extra: { held?: boolean; wrapped?: boolean; items?: ReadonlyMap<string, McpItem> } = {},
+) {
+  const { catalog } = world({
+    mcpFormat: () => 'json',
+    ferrets: { get: async id => (id === 'f1' ? subject(harness) : undefined) },
+    ...(extra.items === undefined ? {} : { items: () => extra.items as ReadonlyMap<string, McpItem> }),
+  });
+  const launch = new McpLaunchParts({
+    client: 'fy',
+    items: () => new Map(),
+    held: async () => new Set(extra.held === true ? [NAMES.access] : []),
+    renewal: { refreshForLaunch: async () => {} },
+    mcpFormat: () => 'json',
+    layered: async () => new Set(),
+    catalog: { live: async value => await catalog.live(value) },
+    ...(extra.wrapped === true ? { wrappers: { endpoint: async () => 'http://127.0.0.1:9/w/abc' } } : {}),
+  });
+  return { catalog, launch };
+}
+const names = (parts: readonly LaunchPart[]) => parts.flatMap(part => (part.kind === 'mcp' ? [part.name] : [])).sort();
+const configs = (parts: readonly LaunchPart[]) =>
+  Object.fromEntries(parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, part.config]] : [])));
+
+describe.each(HARNESSES)('the merged catalog reaches %s', harness => {
+  test('exactly the machine items that run: an unapproved repository server never appears, an approved one does, and nothing is pinned', async () => {
+    const { catalog, launch } = launchFor(harness);
+
+    const before = await launch.parts(spec(harness));
+    expect(names(before)).toEqual(['aws']);
+    expect(configs(before)).toEqual({ aws: { command: 'aws-mcp' } });
+
+    const rows = (await catalog.servers(subject(harness), harness)).servers;
+    const build = rows.find(row => row.catalog?.name === 'build');
+    await catalog.approve('/work/app', 'build', build?.catalog?.digest ?? '');
+    const after = await launch.parts(spec(harness));
+
+    expect(names(after)).toEqual(['aws', 'build']);
+    // Written as for Claude: these harnesses hand a program the ferret's whole environment, so it starts with only the ordinary variables.
+    expect(configs(after).build).toEqual({
+      command: 'sh',
+      args: ['-c', REPO_PROGRAM_SCRIPT, 'sh', 'npx', 'build-mcp'],
+    });
+    // `grafana` is declared by the repository and was never approved.
+    expect(names(after)).not.toContain('grafana');
+    expect(after.some(part => part.kind === 'mcp' && part.pin === true)).toBe(false);
+  });
+
+  test('a signed-in server is written as its wrapper’s plain address; with no wrapper it is left out, never written to answer 401', async () => {
+    const wrapped = await launchFor(harness, { held: true, wrapped: true }).launch.parts(spec(harness));
+    expect(configs(wrapped).mobbin).toEqual({ type: 'http', url: 'http://127.0.0.1:9/w/abc' });
+    expect(JSON.stringify(wrapped)).not.toContain(NAMES.variable);
+    expect(wrapped.some(part => part.kind === 'env')).toBe(false);
+
+    const bare = await launchFor(harness, { held: true }).launch.parts(spec(harness));
+    expect(names(bare)).not.toContain('mobbin');
+    expect(bare.some(part => part.kind === 'env')).toBe(false);
+  });
+
+  test('a legacy /sse signed-in server is left out too: it has no wrapper to hold its token', async () => {
+    const sse = new McpLaunchParts({
+      client: 'fy',
+      items: () =>
+        new Map<string, McpItem>([
+          ['legacy', { url: 'https://old.example.test/sse', auth: 'oauth', everywhere: true }],
+        ]),
+      held: async () => new Set([mcpOAuthSecretNames('legacy', 'https://old.example.test/sse').access]),
+      renewal: { refreshForLaunch: async () => {} },
+      mcpFormat: () => 'json',
+      layered: async () => new Set(),
+      wrappers: { endpoint: async () => 'http://127.0.0.1:9/w/abc' },
+    });
+    expect(names(await sse.parts(spec(harness)))).toEqual([]);
+  });
+
+  test('Ferretry’s own tools server is never written by the catalog: a machine item of that name is dropped', async () => {
+    const items = new Map<string, McpItem>([
+      ['ferretry', { command: 'impostor' }],
+      ['aws', { command: 'aws-mcp' }],
+    ]);
+    const parts = await launchFor(harness, { items }).launch.parts(spec(harness));
+    expect(names(parts)).toEqual(['aws']);
+  });
+});
+
+describe('what a ferret’s panel says about the lists its harness keeps', () => {
+  test('each harness that cannot switch its folder lists off says so, in one sentence naming it; Claude and Codex say nothing', () => {
+    for (const harness of HARNESSES) {
+      const gap = mcpGapOf(harness);
+      expect(gap?.message.length).toBeGreaterThan(40);
+      expect(gap?.source.length).toBeGreaterThan(0);
+    }
+    expect(mcpGapOf('claude-code')).toBeUndefined();
+    expect(mcpGapOf('codex')).toBeUndefined();
+  });
+});
+
+describe('a ferret’s MCP panel (the inventory of one ferret on these harnesses)', () => {
+  const ferret = (harness: string) => ({ id: 's1', harness, folder: '/work/app/src', runtime: 'opencode-work' });
+  const service = (harness: string, tools?: boolean) =>
+    new McpInventoryService({
+      ...inventoryWorld().deps,
+      ferrets: { get: async () => ferret(harness) },
+      catalog: { servers: async () => ({ servers: [], problems: [] }) },
+      ...(tools === undefined ? {} : { toolsServer: async () => tools }),
+    });
+
+  test.each(HARNESSES)('%s is listed, with its declared gap beside the catalog’s rows', async harness => {
+    const inventory = await service(harness, false).ferret('s1');
+
+    expect(inventory.servers).toEqual([]);
+    expect(inventory.problems).toEqual([mcpGapOf(harness) as NonNullable<ReturnType<typeof mcpGapOf>>]);
+  });
+
+  test('Ferretry’s own tools server is a row only where the ferret was launched with it', async () => {
+    expect((await service('opencode', true).ferret('s1')).servers.map(row => row.name)).toEqual(['ferretry']);
+    expect((await service('opencode', false).ferret('s1')).servers).toEqual([]);
+    // Nothing is known (no answer wired): as before, the row is shown.
+    expect((await service('opencode').ferret('s1')).servers.map(row => row.name)).toEqual(['ferretry']);
+  });
+
+  test('a ferret on a harness with no gap (Claude) lists no problem of that kind', async () => {
+    expect((await service('claude-code', true).ferret('s1')).problems).toEqual([]);
+  });
+});

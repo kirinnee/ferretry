@@ -17,6 +17,9 @@ const record = (value: JsonValue): value is Record<string, JsonValue> =>
 /** Launch parts use the shared MCP shape; V2 reads mcp.servers and command arrays. */
 function mcpServer(value: JsonValue): JsonValue {
   if (!record(value)) throw new LaunchRefusal('OpenCode received an unsupported MCP server');
+  // OpenCode reads no Vault reference and expands no launch variable, so a `${secret:…}` must never be copied into its file: the launch is refused.
+  if (/\$\{secret\??:/u.test(JSON.stringify(value)))
+    throw new LaunchRefusal('A OpenCode MCP server names a Vault secret in a place OpenCode cannot read it from');
   if (typeof value.url === 'string')
     return {
       type: 'remote',

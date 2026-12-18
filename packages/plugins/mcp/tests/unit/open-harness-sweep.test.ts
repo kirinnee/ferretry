@@ -170,7 +170,7 @@ describe('the harness an MCP item may be pinned to', () => {
 });
 
 describe('the inventory wire', () => {
-  test('names a harness by the family table only', () => {
+  test('names a harness by its key: a well-formed key is listed (every harness is handed the catalog), a malformed one is not', () => {
     const row = {
       id: 'i1',
       name: 'n',
@@ -180,7 +180,10 @@ describe('the inventory wire', () => {
       runtimes: [],
     };
     expect(McpInventorySchema.safeParse({ servers: [{ ...row, harness: 'codex' }], problems: [] }).success).toBe(true);
-    expect(McpInventorySchema.safeParse({ servers: [{ ...row, harness: 'fake-third' }], problems: [] }).success).toBe(
+    expect(McpInventorySchema.safeParse({ servers: [{ ...row, harness: 'opencode' }], problems: [] }).success).toBe(
+      true,
+    );
+    expect(McpInventorySchema.safeParse({ servers: [{ ...row, harness: 'Not A Key' }], problems: [] }).success).toBe(
       false,
     );
   });

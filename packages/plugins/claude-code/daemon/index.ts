@@ -166,6 +166,7 @@ export default implementDaemon(manifest, {
             return read.ok ? read.value : undefined;
           },
           approvedProjectServers: async query => await approvals.approvedProjectServers(query),
+          toolsServerLoaded: async ferret => await approvals.toolsServerLoaded(ferret),
           approveProjectServer: async request => await projectSettings.approve(request),
         },
       },

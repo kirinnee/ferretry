@@ -17,6 +17,9 @@ const record = (value: JsonValue): value is Record<string, JsonValue> =>
 /** Launch parts use the shared MCP shape; Copilot's `mcp-config.json` names `local` and `http` servers and the tools each exposes. */
 function mcpServer(value: JsonValue): JsonValue {
   if (!record(value)) throw new LaunchRefusal('Copilot received an unsupported MCP server');
+  // Copilot reads no Vault reference and expands no launch variable, so a `${secret:…}` must never be copied into its file: the launch is refused.
+  if (/\$\{secret\??:/u.test(JSON.stringify(value)))
+    throw new LaunchRefusal('A Copilot MCP server names a Vault secret in a place Copilot cannot read it from');
   if (typeof value.url === 'string')
     return {
       type: 'http',
