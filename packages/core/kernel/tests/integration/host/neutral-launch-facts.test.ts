@@ -64,6 +64,36 @@ describe('the env the kernel finds', () => {
 });
 
 describe('the ordinary variables', () => {
+  test('ambient proxy credentials are never read into a host fact', async () => {
+    // Arrange: a synthetic authenticated proxy, made at run time; reading it is itself a failure.
+    const proxy = `http://${['fake-user', 'fake-password'].join(':')}@proxy.invalid:8080`;
+    const environment: Record<string, string | undefined> = { LANG: 'C.UTF-8' };
+    const names = [
+      'HTTP_PROXY',
+      'HTTPS_PROXY',
+      'ALL_PROXY',
+      'NO_PROXY',
+      'http_proxy',
+      'https_proxy',
+      'all_proxy',
+      'no_proxy',
+    ];
+    const read: string[] = [];
+    for (const name of names)
+      Object.defineProperty(environment, name, {
+        get: () => {
+          read.push(name);
+          return proxy;
+        },
+      });
+    // Act.
+    const actual = await neutralLaunchFactsFor({ environment, runnable: async () => true })();
+    // Assert: report booleans and names, never the synthetic credential itself.
+    expect(read).toEqual([]);
+    expect(JSON.stringify(actual).includes(proxy)).toBe(false);
+    expect(actual.ordinary).toEqual({ LANG: 'C.UTF-8' });
+  });
+
   test('only the named ones that are set and not empty, read each time, and nothing else of the environment', async () => {
     const environment: Record<string, string | undefined> = {
       LANG: 'C.UTF-8',

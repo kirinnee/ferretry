@@ -53,6 +53,17 @@ describe('the entry both harnesses are given', () => {
   const declaration = stdio('npx', ['-y', 'pkg@1.0.0'], { MODE: 'fast' });
   const LOADER = { LD_PRELOAD: '', LD_AUDIT: '', LD_LIBRARY_PATH: '' };
 
+  test.each(['json', 'toml'] as const)('%s never serializes ambient proxy values into config or argv', format => {
+    // Arrange: a synthetic authenticated proxy, assembled at run time.
+    const proxy = `http://${['fake-user', 'fake-password'].join(':')}@proxy.invalid:8080`;
+    const passed = { ...LAUNCH.passed, HTTP_PROXY: proxy, https_proxy: proxy, ALL_PROXY: proxy, no_proxy: proxy };
+    // Act.
+    const actual = neutralConfig(declaration, format, { ...LAUNCH, passed });
+    // Assert: keep credentials out of assertion output too.
+    expect(JSON.stringify(actual).includes(proxy)).toBe(false);
+    expect(actual).toEqual(neutralConfig(declaration, format, LAUNCH));
+  });
+
   test('Claude: the absolute env starts /bin/sh; passed variables, then the server’s own, then the launch’s HOME and PATH', () => {
     expect(neutralConfig(declaration, 'json', LAUNCH)).toEqual({
       command: '/usr/bin/env',

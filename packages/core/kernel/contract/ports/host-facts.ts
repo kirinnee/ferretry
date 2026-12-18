@@ -35,7 +35,7 @@ export interface HostLaunchGuard {
 /**
  * What the MCP neutral launch (docs/mcp-scopes.md › The neutral launch) takes from the daemon's own machine, decided by the
  * kernel so no plugin reads the environment or a file for it: the absolute `env` it started (never looked up on a PATH),
- * and the daemon's own value of each ordinary variable (user, locale, proxy and certificate settings) that is set.
+ * and the daemon's own value of each ordinary variable (user, locale and certificate settings) that is set. Never proxy values.
  */
 export interface HostNeutralLaunch {
   /** The absolute path of `env` (`/usr/bin/env`, else `/bin/env`); absent when the machine has neither. */

@@ -10,7 +10,7 @@
  * - the environment is `env -i` plus ONLY: the server's own approved variables, the person's real `HOME` (their `~/.npmrc`,
  *   `~/.config/uv` and the like are theirs and are read from there, never from the checkout), a `PATH` made from the
  *   daemon's own without an entry that is relative or inside the repository, and a short list of ordinary variables
- *   (locale, proxy and certificate settings) the harness passes on. Every other variable the harness holds — a code-path or
+ *   (locale and certificate settings). Ambient proxies are omitted: their values may contain credentials. Every other variable the harness holds — a code-path or
  *   config key a repository's `.claude/settings.json` could have set among them — is gone;
  * - the entry is the same for Claude (`--mcp-config`) and Codex (`config.toml`): the ABSOLUTE `env` the daemon found when it
  *   started runs `env -i <variables> /bin/sh -c 'cd "$1" || exit 1; shift; exec "$@"'`. Nothing in it is looked up on a PATH or
@@ -67,7 +67,7 @@ export interface NeutralLaunch {
   readonly home: string;
   /** The daemon's PATH, already cleaned by {@link neutralPath}. */
   readonly path: string;
-  /** The daemon's own value of each ordinary variable it has set (the kernel's `hostFacts.neutralLaunch()`: user, locale, proxy and certificate settings). */
+  /** The daemon's own ordinary variables (`hostFacts.neutralLaunch()`: user, locale and certificates, never proxies). */
   readonly passed: Readonly<Record<string, string>>;
   /** The platform (`kernel.hostFacts.platform`): which loader variables the entry clears. */
   readonly platform: string;
@@ -86,7 +86,9 @@ export function neutralConfig(
 ): JsonValue {
   const args = [
     '-i',
-    ...Object.entries(launch.passed).map(([key, value]) => `${key}=${value}`),
+    ...Object.entries(launch.passed)
+      .filter(([key]) => !/(?:^|_)proxy$/iu.test(key))
+      .map(([key, value]) => `${key}=${value}`),
     ...Object.entries(declaration.env).map(([key, value]) => `${key}=${value}`),
     `HOME=${launch.home}`,
     `PATH=${launch.path}`,

@@ -18,6 +18,8 @@
  *
  * A word that is not a path (`server`, `run`, `app:main`) rides: in the empty folder it names nothing, so it cannot run a
  * file of the checkout (it may fail, which is the server needing the checkout — said at the approval).
+ * Runner option values are extracted whole and percent-decoded first. Any local source argument, even an external file URL
+ * or path, is place-only; unknown encodings are refused rather than guessed.
  */
 import { posix } from 'node:path';
 import type { McpDeclaration } from '../inventory/declarations.ts';
@@ -66,29 +68,61 @@ export const inPlaces = (path: string, places: readonly string[]): boolean => {
   return places.some(place => target === place || target.startsWith(`${place}/`));
 };
 
-/** Whether one word names something of the repository: an absolute path into its places, or a relative path. */
-function namesRepository(word: string, places: readonly string[]): boolean {
+/** Extract one full option value before decoding: remaining combined short flags are judged with it, never as suffixes. */
+function optionValue(word: string): { readonly value: string; readonly attachedShort: boolean } {
+  if (!word.startsWith('-')) return { value: word, attachedShort: false };
+  const option = /^--?[A-Za-z0-9_-]+[=\s]([\s\S]*)$/u.exec(word);
+  if (option !== null) return { value: option[1] ?? '', attachedShort: false };
+  return { value: word.slice(2), attachedShort: !word.startsWith('--') };
+}
+
+/** Whether one full value names a local source (arguments), or a repository path (command/environment). */
+function namesRepository(word: string, places: readonly string[], localSource = false, attachedShort = false): boolean {
+  // Decode the whole value, including the scheme and path, before classifying it. Unreadable values fail closed.
+  try {
+    if (localSource || FILE_SCHEME.test(word)) word = decodeURIComponent(word);
+  } catch {
+    return true;
+  }
   if (word.includes('$')) return true;
   // A `file:` URL, however it is chained (`git+file:`), is a path; any other URL names a host and no folder.
-  const file = FILE_SCHEME.exec(word);
-  if (file === null && URL_SCHEME.test(word)) return false;
-  let text = file === null ? word : word.slice(file[0].length);
-  if (file !== null) {
-    // A tool reads the path percent-decoded: `/work/%69nfra` is `/work/infra`. One that cannot be read is not judged.
-    try {
-      text = decodeURIComponent(text);
-    } catch {
-      return true;
-    }
-    if (!text.startsWith('/')) return true;
+  const text = word.replace(/^[\s'"]+|[\s'"]+$/gu, '');
+  if (FILE_SCHEME.test(text)) return true;
+  // In an attached value the leading letters may be other combined flags (`-ypfile:x`).
+  if (attachedShort && /^[^/:\s]*file:/iu.test(text)) return true;
+  if (URL_SCHEME.test(text)) return false;
+  // npm and Python name their sources after @. Keep remote sources and scoped packages, refuse local sources.
+  const named =
+    /^(?:[A-Za-z]*@[A-Za-z0-9][A-Za-z0-9._~-]*\/[A-Za-z0-9][A-Za-z0-9._~-]*|[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9_,.-]+\])?)\s*@\s*(.*)$/u.exec(
+      text,
+    );
+  if (named !== null) {
+    const source = named[1] ?? '';
+    if (FILE_SCHEME.test(source) || FILE_LIKE.test(source)) return true;
+    if (URL_SCHEME.test(source)) return false;
   }
+  const sourceAt = text.lastIndexOf('@');
+  const source = text.slice(sourceAt + 1).trimStart();
+  if (sourceAt >= 0 && (FILE_SCHEME.test(source) || FILE_LIKE.test(source))) return true;
+  if (SCOPED_PACKAGE.test(text)) return false;
+  const at = text.indexOf('@');
+  if (attachedShort && at > 0 && /^[A-Za-z]+$/u.test(text.slice(0, at)) && SCOPED_PACKAGE.test(text.slice(at)))
+    return false;
+  if (attachedShort && /^(?:[^/:\s@]*~|[^/:\s@.]+\.{1,2}$)/u.test(text)) return true;
+  if (text.split(/[=,;\s'"]/u).some(value => FILE_SCHEME.test(value))) return true;
   return text
     .split(/[=:,;\s'"]/u)
     .filter(piece => piece !== '' && !piece.startsWith('-'))
     .some(piece => {
-      if (piece.startsWith('/')) return PROCESS_PATH.test(posix.normalize(piece)) || inPlaces(piece, places);
+      if (piece.startsWith('/'))
+        return localSource || PROCESS_PATH.test(posix.normalize(piece)) || inPlaces(piece, places);
       if (SCOPED_PACKAGE.test(piece)) return false;
-      return piece.startsWith('.') || piece.includes('/') || (piece === text && FILE_LIKE.test(piece));
+      return (
+        piece.startsWith('.') ||
+        piece.startsWith('~') ||
+        piece.includes('/') ||
+        (piece === text && FILE_LIKE.test(piece))
+      );
     });
 }
 
@@ -101,7 +135,13 @@ function ridesNeutral(
   // A command is a bare name (looked up on the host's PATH) or an absolute path outside the repository.
   if (declaration.command.includes('/') && !declaration.command.startsWith('/')) return false;
   if (namesRepository(declaration.command, places)) return false;
-  if (declaration.args.some(arg => namesRepository(arg, places))) return false;
+  if (
+    declaration.args.some(arg => {
+      const { value, attachedShort } = optionValue(arg);
+      return namesRepository(value, places, true, attachedShort);
+    })
+  )
+    return false;
   return Object.entries(declaration.env).every(
     ([key, value]) => ENV_NAME.test(key) && !LAUNCH_OWNED_ENV.test(key) && !namesRepository(value, places),
   );

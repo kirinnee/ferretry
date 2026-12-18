@@ -9,7 +9,7 @@ import type { HostNeutralLaunch } from '../../contract/ports.ts';
 /** Where `env` lives: `/usr/bin/env` is POSIX's own answer, `/bin/env` where a system keeps it there. Fixed, never a PATH search. */
 export const ENV_PROGRAMS: readonly string[] = ['/usr/bin/env', '/bin/env'];
 
-/** The ordinary variables a riding server may inherit (when set): who runs it, the locale, the network settings. Nothing else. */
+/** The ordinary variables a riding server may inherit: who runs it, locale and certificates. Proxies may hold credentials. */
 export const ORDINARY_VARIABLES: readonly string[] = [
   'USER',
   'LOGNAME',
@@ -22,12 +22,6 @@ export const ORDINARY_VARIABLES: readonly string[] = [
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
   'NODE_EXTRA_CA_CERTS',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'no_proxy',
 ];
 
 /** Whether a path is a file this process may run (links followed: `/usr/bin/env` is one on some systems). */

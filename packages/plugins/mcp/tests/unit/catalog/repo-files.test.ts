@@ -35,17 +35,81 @@ describe('a stdio server that names nothing of the repository rides (it is start
     ['an environment path that is relative (it resolves in the empty folder)', stdio('my-mcp', [], { LUA_PATH: '?' })],
     ['DENO_DIR and GCONV_PATH given a bare word', stdio('my-mcp', [], { DENO_DIR: 'dd', GCONV_PATH: 'g' })],
     ['an address inside an argument', stdio('my-mcp', ['--registry=https://registry.example.invalid/x/y'])],
-    ['an absolute path outside the repository', stdio('/usr/bin/my-mcp', ['--config', '/etc/my-mcp/config.json'])],
-    ['a chained file: address outside the repository', stdio('uvx', ['--from', 'git+file:///opt/tool/pkg', 'pkg'])],
     ['a git address over the network', stdio('uvx', ['--from', 'git+https://github.com/o/r.git', 'pkg'])],
-    ['a path that only starts like /proc', stdio('/opt/procure/mcp', ['/procure/x'])],
+    ['a host program whose path only starts like /proc', stdio('/opt/procure/mcp')],
+    ['an attached short option holding a remote URL', stdio('runner', ['-phttps://registry.example.invalid/pkg'])],
+    ['a combined short option holding a scoped package', stdio('runner', ['-yp@scope/pkg@1'])],
+    ['a short pinned package option', stdio('runner', ['-pserve@14.2.4'])],
+    ['a short dotted package option', stdio('runner', ['-psocket.io'])],
+    ['a combined dotted package option', stdio('runner', ['-ypsocket.io'])],
+    ['a combined pinned package option', stdio('runner', ['-ypserve@14.2.4'])],
+    ['an encoded attached remote source', stdio('runner', ['-yphttps%3A%2F%2Fexample.invalid%2Fpkg'])],
+    ['an encoded attached scoped package', stdio('runner', ['-yp%40scope%2Fpkg%401.2.3'])],
+    ['a named Python remote source', stdio('runner', ['--spec', 'pkg @ git+https://example.invalid/org/pkg.git'])],
+    [
+      'a named Python source with extras',
+      stdio('runner', ['--spec', 'pkg[extra,other] @ git+https://example.invalid/org/pkg.git']),
+    ],
+    ['a named npm remote source', stdio('runner', ['-p', 'pkg@https://example.invalid/pkg.tgz'])],
+    ['a combined named scoped remote source', stdio('runner', ['-yp@scope/pkg@https://example.invalid/pkg.tgz'])],
+    ['literal percent text in a non-argument environment value', stdio('runner', [], { PROGRESS: '100%' })],
   ])('%s', (_label, declaration) => {
     expect(isPlaceOnly(declaration, PLACES)).toBe(false);
   });
 });
 
 describe('a stdio server that needs the checkout is place-only', () => {
+  test.each([
+    'file:%2E%2E/pkg',
+    'file:x',
+    'git+file:x',
+    'pkg@file:pkg',
+    '@scope/pkg@file:pkg',
+    '@scope/pkg@git+file:pkg',
+    '@scope/pkg@file:name@local',
+    'pkg@source.tgz',
+    '@scope/pkg@source.tgz',
+    './pkg@https://example.invalid/pkg',
+    '/opt/pkg@https://example.invalid/pkg',
+    './pkg@scope/pkg@file:pkg',
+    'git%2Bfile:%2F%2F%2Fws%2Frepo',
+    'git+file:///ws/%72epo',
+    'file:///opt/tool/pkg',
+    'file:///opt/tool/pkg?key=remote',
+    'git+file:///ws/%72epo#egg=pkg',
+    '/ws/%72epo/run.js',
+    '%2Fproc/self/cwd/run.js',
+    '%7E/project/pkg',
+    '~person',
+    '%2E%2E/pkg',
+    'file:%E0%A4%A',
+  ])('extracts and decodes full local option values before classification: %s', value => {
+    // Arrange: equal, space, short, long and combined-short forms all carry the same full value.
+    const inputs = [
+      [`--from=${value}`],
+      ['--from', value],
+      [`-p=${value}`],
+      ['-p', value],
+      [`-p${value}`],
+      [`-yp${value}`],
+      [`-y1p${value}`],
+      [`-y?p${value}`],
+      [`-yp=${value}`],
+      ['-yp', value],
+      ['--spec', value],
+      [`--spec ${value}`],
+      [`--spec="${value}"`],
+    ];
+    // Act / Assert.
+    for (const args of inputs) expect(isPlaceOnly(stdio('runner', args), PLACES)).toBe(true);
+  });
+
   test.each<[string, McpDeclaration]>([
+    [
+      'an absolute path option outside the repository',
+      stdio('/usr/bin/my-mcp', ['--config', '/etc/my-mcp/config.json']),
+    ],
+    ['a chained file: address outside the repository', stdio('uvx', ['--from', 'git+file:///opt/tool/pkg', 'pkg'])],
     ['a relative program', stdio('./bin/mcp')],
     ['a relative program with a folder', stdio('bin/mcp')],
     ['a program that is a script file', stdio('server.js')],
@@ -55,6 +119,8 @@ describe('a stdio server that needs the checkout is place-only', () => {
     ['a parent-folder argument', stdio('npx', ['-y', '..'])],
     ['a hidden file', stdio('my-mcp', ['.env'])],
     ['a flag value that is a relative path', stdio('my-mcp', ['--config=conf/x'])],
+    ['a local source within a package specification', stdio('runner', ['--spec', 'pkg @ git+file:x'])],
+    ['an encoded option delimiter with a local source', stdio('runner', ['--from%3Dfile:x'])],
     ['a file: argument without a root', stdio('my-mcp', ['file:x'])],
     ['an absolute path in the repository', stdio('node', ['/ws/repo/server.js'])],
     ['an absolute path in a worktree of it', stdio('my-mcp', ['--config', '/ws/repo/.worktrees/a/x.json'])],

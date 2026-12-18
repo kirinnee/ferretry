@@ -123,7 +123,7 @@ repository's `.claude/settings.json` `enabledPlugins` (installed, disabled in th
 --output-format stream-json`, the init message's `mcp_servers`), so there is nothing to block. A marketplace a repository adds
 (`extraKnownMarketplaces`) installs nothing by itself in that run.
 
-**What an approved repository program is given.** Claude hands a stdio server the ferret's WHOLE environment, `FY_MCP_*` sign-in
+**What a place-only approved repository program is given.** (Riding programs use the neutral launch below.) Claude hands a stdio server the ferret's WHOLE environment, `FY_MCP_*` sign-in
 tokens included (measured: a program started by `claude -p --strict-mcp-config` saw `FY_MCP_*`, `FY_MCPENV_*` and the ferret's
 other variables). So an approved repository program is written for Claude as `sh -c '…' sh <its env as NAME=value> <command> <args>`,
 which starts it with `env -i` and only the ordinary variables (`PATH`, `HOME`, `USER`, locale, proxy and certificate settings, `XDG_*`;
@@ -221,13 +221,20 @@ rides is started so that no file of the checkout can change what runs:
 2. **Its environment is an allow-list** (`env -i`): the server's own approved variables; the person's **real `HOME`** (`kernel.paths.home()`:
    their own `~/.npmrc`, `~/.config/uv` and the like are read from there, never from the checkout); a `PATH` made from **the daemon's own**
    without an entry that is empty, relative, not in plain form, or inside the repository; and only the ordinary variables the **daemon**
-   holds — `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TZ`, the proxy variables, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+   holds — `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TZ`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
    `NODE_EXTRA_CA_CERTS`. **Every other variable is gone**: `NODE_OPTIONS`, `BUN_OPTIONS`, `YARN_*`, `PYTHONPATH`, `LUA_*`, `VIMINIT`,
    `GCONV_PATH`, `DENO_DIR`, `XDG_*` (a custom `XDG_CONFIG_HOME` is not followed: the person's config is under their home) and whatever a repository's
    `.claude/settings.json` `env` set in the harness. The launch's `HOME` and `PATH` come last, so a declared variable cannot replace them
    (a declaration that sets one is place-only anyway).
+   **Declared GAP — ambient proxies:** a stdio server started from the neutral folder gets no proxy settings; a server behind a
+   proxy needs its own config or an address (http) server. Proxy URLs can contain credentials, so the host fact never reads them
+   and the launch never writes them into a harness config or argv. The reviewed `env -i` wrapper also removes proxy variables
+   inherited by name from either harness, so forwarding through Codex `env_vars` or Claude `env` is unsupported for this launch.
 3. **No argument names a path of the repository** (the table above); the only way into the repository would be an absolute path, which
    is refused.
+   Full runner option values are extracted first (short/long, equals/space and attached or combined short options), then percent-decoded
+   before classification. Local source values (`file:`, chained `git+file:`, absolute or relative paths, `/proc` and `~`) are place-only,
+   including paths outside the repository. Unreadable encodings are place-only too.
 
 If this machine cannot make the folder, the launch is refused in words — it never falls back to the checkout.
 

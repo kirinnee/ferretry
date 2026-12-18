@@ -7,13 +7,23 @@
  * Tools a machine does not have (`npx`, `bun`, `vim`) skip their rows; the rows that run are the measurement.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { neutralConfig, neutralPath } from '../../daemon/lib/catalog/neutral-launch.ts';
 import { isPlaceOnly } from '../../daemon/lib/catalog/repo-files.ts';
 import type { McpDeclaration } from '../../daemon/lib/inventory/declarations.ts';
+import { neutralLaunchFactsFor } from '../../../../core/kernel/host/adapters/neutral-launch-facts.ts';
 
 const has = (tool: string): boolean => Bun.which(tool) !== null;
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'fy-neutral-')));
@@ -111,6 +121,64 @@ const clear = (): void => rmSync(marker, { force: true });
 const writesMarker = `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`;
 
 describe('the launch starts the program in the empty folder with a clean environment', () => {
+  test('daemon proxy credentials reach neither written harness config, argv nor the server environment', async () => {
+    // Arrange: synthetic credentials are assembled at run time and never printed, including on failure.
+    const proxy = `http://${['fake-user', 'fake-password'].join(':')}@proxy.invalid:8080`;
+    const names = [
+      'HTTP_PROXY',
+      'HTTPS_PROXY',
+      'ALL_PROXY',
+      'NO_PROXY',
+      'http_proxy',
+      'https_proxy',
+      'all_proxy',
+      'no_proxy',
+    ];
+    const environment = Object.fromEntries(names.map(name => [name, proxy]));
+    const facts = await neutralLaunchFactsFor({ environment, runnable: async path => path === envPath })();
+    const probe = stdio(process.execPath, [
+      '-e',
+      'console.log(Object.keys(process.env).some(key => /proxy$/i.test(key)))',
+    ]);
+    for (const format of ['json', 'toml'] as const) {
+      // Act: the real fact feeds the same entry written into both harness documents.
+      const entry = neutralConfig(probe, format, {
+        folder,
+        home,
+        env: envPath,
+        path: neutralPath(DAEMON_ENV.PATH, [checkout]),
+        passed: facts.ordinary,
+        platform: process.platform,
+      }) as { command: string; args: string[]; env: Record<string, string> };
+      const file = join(root, `proxy-config.${format}`);
+      // A fixture document needs no access to another plugin's private serializer.
+      const fields = Object.entries(entry).map(([key, value]) => {
+        const literal =
+          key === 'env'
+            ? `{${Object.entries(entry.env)
+                .map(([name, held]) => `${JSON.stringify(name)} = ${JSON.stringify(held)}`)
+                .join(', ')}}`
+            : JSON.stringify(value);
+        return `${key} = ${literal}`;
+      });
+      writeFileSync(
+        file,
+        format === 'json'
+          ? JSON.stringify({ mcpServers: { probe: entry } })
+          : `[mcp_servers.probe]\n${fields.join('\n')}\n`,
+      );
+      const actual = await run(entry.command, entry.args, { ...environment, ...entry.env }, checkout);
+      // Assert: booleans keep the credential out of test output even if this regresses.
+      const stored = readFileSync(file, 'utf8');
+      expect(stored.includes(proxy)).toBe(false);
+      if (format === 'toml') expect(Bun.TOML.parse(stored)).toEqual({ mcp_servers: { probe: entry } });
+      else expect(JSON.parse(stored)).toEqual({ mcpServers: { probe: entry } });
+      expect(entry.args.some(arg => arg.includes(proxy))).toBe(false);
+      expect(actual.code).toBe(0);
+      expect(actual.out.trim()).toBe('false');
+    }
+  });
+
   test('its folder, its HOME and its PATH are the launch’s; every poisoned key is gone', async () => {
     const probe = stdio(
       process.execPath,
