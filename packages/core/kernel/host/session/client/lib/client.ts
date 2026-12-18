@@ -55,6 +55,8 @@ export interface CarrierEnd {
  * a rendezvous both are one (§3); the client never learns which.
  */
 export interface ClientCarrier {
+  /** Assigned by the carrier ready frame before any handshake is sent. */
+  readonly sessionId?: SessionId;
   send(bytes: Uint8Array): void;
   onFrame(listener: (bytes: Uint8Array) => void): Cancel;
   /** Called once, whoever ended it. */
@@ -104,7 +106,7 @@ export class SessionClient {
   /** Open the session: say hello, check the daemon against the pin, key both directions. Once. */
   async handshake(): Promise<HandshakeOutcome> {
     const { crypto, carrier, daemonId } = this.deps;
-    const freshId = sessionIdFromBytes(crypto.randomBytes(16));
+    const freshId = carrier.sessionId ?? sessionIdFromBytes(crypto.randomBytes(16));
     // `randomBytes(16)` is sixteen bytes by contract; a port that broke it has no session to speak of.
     if (freshId === null) return { ok: false, reason: 'the crypto port gave no session id' };
     this.sessionId = freshId;
@@ -273,7 +275,7 @@ export class SessionClient {
         }
         this.queue.shift();
         this.queuedBytes -= plaintext.length;
-        this.channel = sealed.state;
+        this.channel = { ...this.channel, sendSequence: sealed.state.sendSequence };
         this.send_ = recordSent(this.send_);
         this.deps.carrier.send(encodeFrame(sealed.frame));
         for (const listener of [...this.drains]) listener();

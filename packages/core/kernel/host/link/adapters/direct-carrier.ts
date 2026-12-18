@@ -5,6 +5,14 @@
  *
  * The socket constructor is injected, so nothing here reaches a global: Bun's `WebSocket` in production, a loopback fake in a suite.
  */
+import { z } from 'zod';
+import {
+  decodeFrame,
+  FRAME_KINDS,
+  RELAY_PROTOCOL_ID,
+  SESSION_CLOSE_CODES,
+  utf8Text,
+} from '../../session/wire/index.ts';
 import type { Cancel } from '../../../contract/ports/clock.ts';
 import type { CarrierEnd, ClientCarrier } from '../../session/client/lib/client.ts';
 
@@ -28,6 +36,15 @@ export function directLinkUrl(address: string, daemonId: string): string {
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   return url.toString();
 }
+
+const Control = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('ready'), protocol: z.literal(RELAY_PROTOCOL_ID), limits: z.object({}).passthrough() }),
+  z.strictObject({
+    t: z.enum(['closed', 'error']),
+    code: z.number().int().min(4000).max(4999),
+    reason: z.string().max(200),
+  }),
+]);
 
 /** Open the socket; answers a carrier once it is open, or `undefined` when it could not be (the next carrier is tried). */
 export function dialDirect(
@@ -61,9 +78,11 @@ export function dialDirect(
       set.add(listener);
       return () => set.delete(listener);
     };
-    socket.onopen = () => {
+    socket.onopen = () => undefined;
+    const accept = (sessionId: NonNullable<ClientCarrier['sessionId']>): void => {
       opened = true;
       resolve({
+        sessionId,
         send: bytes => socket.send(bytes),
         onFrame: listener => add(frames, listener),
         onEnd: listener => add(ends, listener),
@@ -74,8 +93,35 @@ export function dialDirect(
       });
     };
     socket.onmessage = event => {
-      if (!(event.data instanceof ArrayBuffer)) return;
+      if (ended || !(event.data instanceof ArrayBuffer)) return;
       const bytes = new Uint8Array(event.data);
+      const decoded = decodeFrame(bytes);
+      if (decoded.ok && decoded.frame.kind === FRAME_KINDS.control) {
+        let control: z.infer<typeof Control> | undefined;
+        try {
+          const parsed = Control.safeParse(JSON.parse(utf8Text(decoded.frame.payload) ?? ''));
+          if (parsed.success) control = parsed.data;
+        } catch {
+          /* An unreadable control has no authority over a session. */
+        }
+        if (!opened && control?.t === 'ready' && decoded.frame.sequence === 0) {
+          accept(decoded.frame.sessionId);
+          return;
+        }
+        if (control?.t === 'closed' || control?.t === 'error') {
+          finish({ code: control.code, reason: control.reason });
+          socket.close(control.code, control.reason);
+          return;
+        }
+        socket.close(SESSION_CLOSE_CODES.protocolError, 'unreadable carrier control');
+        finish({ code: SESSION_CLOSE_CODES.protocolError, reason: 'unreadable carrier control' });
+        return;
+      }
+      if (!opened) {
+        socket.close(SESSION_CLOSE_CODES.protocolError, 'the carrier did not assign a session');
+        finish({ code: SESSION_CLOSE_CODES.protocolError, reason: 'the carrier did not assign a session' });
+        return;
+      }
       for (const listener of [...frames]) listener(bytes);
     };
     socket.onclose = event => {

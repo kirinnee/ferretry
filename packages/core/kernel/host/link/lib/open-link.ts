@@ -149,6 +149,7 @@ export async function openHostLink(client: LinkClient, signer: HostKeySigner, ap
         return 0;
       }
       const taken = bytes.subarray(0, MAX_DATA_BYTES);
+      if (taken.length < bytes.length) blocked = true;
       client.send(recordBytes({ t: 'data', bytes: toBase64Url(taken) }));
       return taken.length;
     },

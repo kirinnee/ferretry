@@ -1,23 +1,15 @@
 /**
  * The daemon's end of a sealed session: the kernel's session layer (§4.8, §4.13, §7.1, §7.3).
- *
- * Ported from today's `packages/daemon/src/lib/relay/link.ts`. What moved out: the rendezvous claim, the
- * `open`/`closed` control, heartbeats and the per-socket demultiplexing are the CARRIER's (Connections), so one
- * {@link CarrierLink} here is ONE session. What stayed, unchanged in behaviour: the handshake, sealing, the
- * strict credential union, the pre-credential limits, the credential deadline, the device proof and its
- * lease, request and stream dispatch, flow control, and the final check of every outbound record.
+ * The carrier owns control frames and socket demultiplexing. This layer owns the common handshake,
+ * proof, leases, flow control, dispatch and the final permit on every outbound record.
  *
  * WHAT THIS MODULE REFUSES TO DO, in every case where the alternative is a session that looks healthy and is not:
  *
- * - **It will not answer a hello addressed to another daemon.**
- * - **It will not accept any token.** A client authenticates by signing this session's transcript with the key
- *   its session mode answers for; there is no bearer value to present (R74).
+ * - **It will not accept any token.** Authentication signs this transcript with the modes key (R74).
  * - **It will not let a session's authority outlive its lease.** Fifteen minutes after the holder last proved
  *   its key the session ends `4441`, unless the holder signed the renewal challenge sent ahead of that moment,
  *   and every renewal re-asks the mode whether the holder is still accepted.
- * - **It will not repair a stream.** A bad tag, a sequence that is not the next one, a frame for another
- *   session: the session ends (R31, R85). There is no resume (R559).
- * - **It will not mark a call local.** Every request it builds is `arrival: carried` (G15, R625).
+ * - **It will not repair a stream.** A bad tag, sequence or session ends it (R31, R85, R559).
  * - **It will not send what changed.** A record's permit is asked inside `next()`, synchronously, after the
  *   seal and immediately before the carrier takes the bytes; a record whose permit changed is dropped, its
  *   sequence number never spent, and the session ends (§7.3).
@@ -28,7 +20,6 @@ import { SessionEnding } from './ending.ts';
 import { askHolder, instant, transcriptKey } from './credentials.ts';
 export { transcriptKey } from './credentials.ts';
 import type { CarrierKey, SessionId } from '../../contract/ids.ts';
-import type { Clock, Log } from '../../contract/ports.ts';
 import type {
   CarrierLink,
   CarrierPeer,
@@ -38,10 +29,6 @@ import type {
   SealedFrame,
   SealedOutbound,
   SessionEnd,
-  SessionLayer,
-  LinkDispatch,
-  LinkDownstream,
-  LinkEndpoint,
   SessionMode,
   SessionPrincipal,
 } from '../../contract/session.ts';
@@ -75,9 +62,7 @@ import {
   CREDIT_WINDOW_FRAMES,
   creditToReturn,
   type DaemonRecord,
-  type DaemonSigningKey,
   type DeviceAuthKind,
-  fromBase64Url,
   decodeClientHello,
   decodeClientRecord,
   decodeCreditPayload,
@@ -97,7 +82,6 @@ import {
   type JoinOutcomeContent,
   linkAuthMessage,
   linkRenewMessage,
-  MAX_DATA_BYTES,
   MAX_PLAINTEXT_BYTES,
   MAX_TUNNEL_BODY_BYTES,
   maySend,
@@ -122,7 +106,6 @@ import {
   type SendWindow,
   SESSION_CLOSE_CODES,
   SESSION_PROTOCOL_ID,
-  type SessionCrypto,
   type SessionFrame,
   type SessionId as WireSessionId,
   sealRecord,
@@ -137,7 +120,6 @@ import {
 import {
   ACCESS_LEASE_ENDED_REASON,
   DEFAULT_ACCESS_LEASE_POLICY,
-  LINK_MAX_BUFFERED_BYTES,
   MAX_CONCURRENT_REQUESTS,
   MAX_INCOMING_BODIES,
   MAX_PRE_CREDENTIAL_SESSIONS,
@@ -145,83 +127,22 @@ import {
   SESSION_STREAM_CLOSES,
   SESSION_STREAM_MAX_BUFFERED_BYTES,
   UNKNOWN_HOLDER_KEY,
-  type AccessLeasePolicy,
 } from './limits.ts';
 import { createIdentitySigner, signerFor } from './signer.ts';
 import * as refusal from './refusal-note.ts';
 import { answerWithMachineName } from './pair-name.ts';
+import { SessionHostLink } from './host-link.ts';
 import { CarriedRequests } from './carried-requests.ts';
 
-/** The kernel's route table, as the one function a session's request needs from it. */
-export type SessionDispatch = (request: ApiRequest) => Promise<ApiResponse>;
-
-/**
- * The kernel's SOCKET route table, as the two questions a stream session needs from it: the same routes, the
- * same admission, the same per-capability guard as a direct upgrade (R217, R539). `reauthorize` is that
- * boundary asked again about a stream already open, on every renewal and every grant change.
- */
-export interface StreamDispatch {
-  upgrade(request: ApiRequest): Promise<SocketUpgradeDecision>;
-  reauthorize(request: ApiRequest): boolean;
-}
-
-/** The session modes the layer may ask, read live: a mode that is off answers `undefined`. */
-export type ModeLookup = (mode: 'device' | 'pair' | 'member') => SessionMode | undefined;
-
-/**
- * What the session layer needs. Nothing here is a global: the clock and its timers, crypto and the identity
- * key are all injected, so a suite drives every deadline and lease by hand.
- */
-export interface SessionLayerDeps {
-  /** The crypto port (X25519, Ed25519 verify, HKDF, AES-256-GCM, randomness). */
-  readonly crypto: SessionCrypto;
-  /** The daemon identity key: public half, fingerprint and a signer (the kernel's identity-key store). */
-  readonly identity: DaemonSigningKey;
-  /** The session modes (`session.modes` hook), read on every credential and renewal. */
-  readonly modes: ModeLookup;
-  /**
-   * The `link` mode (§18), read live like `modes`. Its own dependency rather than a key of `modes` until the gate provides host keys
-   * through a hook of its own: absent or `undefined` is a mode that is off.
-   */
-  readonly linkMode?: () => SessionMode | undefined;
-  /** The kernel's dispatcher (admission, then the route). */
-  readonly dispatch: SessionDispatch;
-  /** The kernel's socket table, for stream sessions. */
-  readonly sockets: StreamDispatch;
-  /** What serves host links (§18). Absent: a `link` credential is refused like an unknown holder. */
-  readonly links?: LinkDispatch;
-  /** `nowMs` for lease arithmetic and `after` for the deadline, lease and renewal timers. */
-  readonly clock: Pick<Clock, 'nowMs' | 'after'>;
-  /** The lease and its cap. Absent means {@link DEFAULT_ACCESS_LEASE_POLICY}. */
-  readonly lease?: AccessLeasePolicy;
-  /**
-   * Keeps the name a person typed on the pair screen as this machine's name, when it has none of its owner's yet, and
-   * answers the name the machine goes by afterwards, whoever set it. Asked only after a code was accepted.
-   */
-  readonly nameMachine?: (name: string) => Promise<string>;
-  /**
-   * Where a session that ends on a record this daemon could not read says so (the kind and the shape of what was
-   * wrong, never a value). Absent means silence, as before.
-   */
-  readonly log?: Log;
-}
-
-/** What the layer is doing, for a surface that has to say whether this daemon is reachable at all. */
-export interface SessionLayerReport {
-  readonly sessions: number;
-  readonly preCredential: number;
-  /** The last refusal the layer made. Absent is "nothing has gone wrong yet". Never names a holder. */
-  readonly lastRefusal?: string;
-}
-
-/** The layer as the kernel holds it: the carrier side, plus a report, a mode shutdown and a full close. */
-export interface SessionLayerHost extends SessionLayer {
-  report(): SessionLayerReport;
-  /** A mode went away (turned off, failed): every session it verified ends with the one refusal (§4.13). */
-  endMode(mode: 'device' | 'pair' | 'member' | 'link'): void;
-  /** Release every session, sealing the shutdown verdict before carrier teardown. */
-  close(): Promise<void>;
-}
+import type { SessionLayerDeps, SessionLayerHost, SessionLayerReport } from './layer-ports.ts';
+export type {
+  SessionDispatch,
+  StreamDispatch,
+  ModeLookup,
+  SessionLayerDeps,
+  SessionLayerHost,
+  SessionLayerReport,
+} from './layer-ports.ts';
 
 interface ConnectionState {
   /** One link-wide seal queue (R555); credit and pending payload remain on each session. */
@@ -390,10 +311,21 @@ class SealedSession implements CarrierLink {
   readonly #plain: SealedFrame[] = [];
   #stream: SocketHandler | undefined;
   #streamRequest: ApiRequest | undefined;
-  /** The host link this session carries (§18), and who is waiting for it to take bytes again. */
-  #link: LinkEndpoint | undefined;
-  #linkBlocked = false;
-  readonly #linkWritable = new Set<() => void>();
+  readonly #hostLink = new SessionHostLink({
+    live: () => this.#live(),
+    buffered: () => this.#buffered(),
+    queue: plaintext => this.#sendEncodedRecord({ plaintext, payload: true }),
+    opened: () => {
+      this.#phase = 'linked';
+      this.#sendRecord({
+        t: 'link-opened',
+        protocol: SESSION_PROTOCOL_ID,
+        accessExpiresAt: instant(this.#leaseExpiresAtMs),
+      });
+    },
+    refuse: (reason, linkId) => this.#refuseHolder('link', reason, linkId),
+    end: (code, reason) => this.#endSession(code, reason),
+  });
   #release: (() => void) | undefined;
   #credentialDeadline: (() => void) | undefined;
   /** The session has an outcome and ends once that outcome has actually been handed over. */
@@ -506,7 +438,7 @@ class SealedSession implements CarrierLink {
       return this.#next();
     }
     if (this.#waiting[0] === sealed.pending) this.#waiting.shift();
-    this.#notifyLinkWritable();
+    this.#hostLink.handedOff();
     this.#channel =
       this.#channel === undefined ? undefined : { ...this.#channel, sendSequence: sealed.state.sendSequence };
     this.#send = recordSent(this.#send);
@@ -812,7 +744,8 @@ class SealedSession implements CarrierLink {
     };
     let release: (() => void) | undefined;
     try {
-      release = mode.watch === undefined ? () => {} : mode.watch(holder.holder, watch);
+      release =
+        mode.watch === undefined ? (modeKey === 'link' ? undefined : () => {}) : mode.watch(holder.holder, watch);
     } catch {
       release = undefined;
     }
@@ -1359,110 +1292,27 @@ class SealedSession implements CarrierLink {
     stream?.close();
   }
 
-  // ─── one host link (§18) ───────────────────────────────────────────────────────────────────
-
-  /**
-   * The credential record of a host link. The kernel checks the holder's key over this session's transcript like any
-   * other mode; what serves the bus on the other side is the `links` dependency. A mode that is off, a dependency that
-   * is absent or refuses, and a throw are all the one refusal every unknown holder gets.
-   */
   async #openLink(claim: ClientLinkRecord): Promise<void> {
     const proof: ModeProof = { mode: 'link', body: { linkId: claim.linkId, appSession: claim.appSession } };
-    const proved = await this.#prove('link', proof, claim.appSession, claim.proof, transcript =>
-      linkAuthMessage(transcript, claim.linkId, claim.appSession),
-    );
-    if (!proved) return;
-    const standing = this.#standing;
-    const links = this.deps.links;
-    if (standing === undefined || links === undefined) {
-      this.#refuseHolder('link', 'no host link is served on this daemon', claim.linkId);
+    if (
+      !(await this.#prove('link', proof, claim.appSession, claim.proof, transcript =>
+        linkAuthMessage(transcript, claim.linkId, claim.appSession),
+      ))
+    )
       return;
-    }
-    const endpoint = await links
-      .accept(
-        {
-          holder: standing.principal.holder,
-          linkId: claim.linkId,
-          session: standing.principal.session,
-          carrier: this.carrier,
-        },
-        this.#linkDownstream(),
-      )
-      .catch((): undefined => undefined);
-    if (!this.#live()) {
-      endpoint?.closed();
-      return;
-    }
-    if (endpoint === undefined) {
-      this.#refuseHolder('link', 'the link was not accepted', claim.linkId);
-      return;
-    }
-    this.#link = endpoint;
-    this.#phase = 'linked';
-    this.#sendRecord({
-      t: 'link-opened',
-      protocol: SESSION_PROTOCOL_ID,
-      accessExpiresAt: instant(this.#leaseExpiresAtMs),
+    const principal = this.#standing?.principal;
+    if (principal === undefined) return;
+    await this.#hostLink.open(this.deps.links, {
+      holder: principal.holder,
+      linkId: claim.linkId,
+      session: principal.session,
+      carrier: this.carrier,
     });
-    this.#notifyLinkWritable();
   }
 
   async #onLinkRecord(message: ClientRecord): Promise<void> {
-    if (message.t === 'renewed') {
-      await this.#renewed(message.proof);
-      return;
-    }
-    // The link carries bytes and nothing else: a text frame, a request or a second credential ends it.
-    const bytes = message.t === 'data' && 'bytes' in message ? fromBase64Url(message.bytes) : null;
-    if (bytes === null) {
-      this.#endSession(SESSION_CLOSE_CODES.protocolError, 'a host link carries bytes only');
-      return;
-    }
-    this.#link?.receive(bytes);
-  }
-
-  /** The link's bytes out. It takes what fits one record and never waits; a full buffer is told `0` and woken later. */
-  #linkDownstream(): LinkDownstream {
-    return {
-      write: bytes => this.#writeLink(bytes),
-      onWritable: listener => {
-        this.#linkWritable.add(listener);
-        return () => this.#linkWritable.delete(listener);
-      },
-      close: () => this.#endSession(RELAY_SESSION_CONCLUDED_CLOSE_CODE, RELAY_SESSION_CONCLUDED_CLOSE_REASON),
-    };
-  }
-
-  #writeLink(bytes: Uint8Array): number {
-    if (bytes.length === 0) return 0;
-    // Until the acceptance is sealed nothing may go out ahead of it: the writer is told "full" and woken when the link opens.
-    if (this.#phase === 'proving') {
-      this.#linkBlocked = true;
-      return 0;
-    }
-    if (this.#phase !== 'linked') return 0;
-    if (this.#buffered() >= LINK_MAX_BUFFERED_BYTES) {
-      this.#linkBlocked = true;
-      return 0;
-    }
-    const taken = bytes.subarray(0, MAX_DATA_BYTES);
-    this.#queue({ t: 'data', bytes: toBase64Url(taken) }, true);
-    return taken.length;
-  }
-
-  /** Wake the link's writer once the sealed backlog has room again (half the cap, so it does not flap). */
-  #notifyLinkWritable(): void {
-    if (!this.#linkBlocked || this.#buffered() >= LINK_MAX_BUFFERED_BYTES / 2) return;
-    this.#linkBlocked = false;
-    for (const listener of [...this.#linkWritable]) listener();
-  }
-
-  #releaseLink(): void {
-    const link = this.#link;
-    this.#link = undefined;
-    this.#linkBlocked = false;
-    this.#linkWritable.clear();
-    link?.closed();
+    if (message.t === 'renewed') await this.#renewed(message.proof);
+    else this.#hostLink.receive(message);
   }
 
   // ─── ending ─────────────────────────────────────────────────────────────────────────────────
@@ -1485,7 +1335,7 @@ class SealedSession implements CarrierLink {
     this.#sealed = undefined;
     this.#plain.length = 0;
     this.#releaseStream();
-    this.#releaseLink();
+    this.#hostLink.release();
     const release = this.#release;
     this.#release = undefined;
     release?.();
