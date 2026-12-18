@@ -621,6 +621,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       forget: async ferret => await kernel.state.remove(FerretLaunchSectionsFiles, ferret),
     },
     ready,
+    // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
+    projectSecureBrowser: async folder => await projectSecureBrowser(folder),
     wholeRoster: () => hydrated && !missingRecord,
     archived: archivedSummaryReader(kernel.state, registry),
     archivedAddress: reference => {
@@ -1121,7 +1123,6 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     body,
     stateHomeReach,
     knownLaunchRoots,
-    projectSecureBrowser,
     publishChanged,
     isArchived,
     reviveArchived,

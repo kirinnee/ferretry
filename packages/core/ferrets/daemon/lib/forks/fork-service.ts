@@ -21,6 +21,8 @@ export interface ForkSource {
   readonly runtime?: string;
   readonly login?: string;
   readonly folder: string;
+  /** The source was started with secure browsing: a fork of it is secure too (it reads the same conversation). */
+  readonly secureBrowser?: boolean;
   /** The task title it was given, when it has one. */
   readonly title?: string;
   /** Whether the ferret is writing its conversation right now (starting or working). */
@@ -151,7 +153,7 @@ export class ForkService {
           ...(source.login === undefined ? {} : { login: source.login }),
           folder,
           harnessConversation: plan.harnessConversation,
-          options: { title: forkTitle(source) },
+          options: { title: forkTitle(source), ...(source.secureBrowser === true ? { secureBrowser: true } : {}) },
           by: caller.kind === 'agent' ? 'ferret' : 'owner',
         },
         caller,

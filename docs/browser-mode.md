@@ -67,11 +67,15 @@ way to give a ferret none of that.** Start it with `fy start --secure-browser` (
   nothing remains; a later page starts clean.
 - **The login lock never applies.** `BrowsersApi.profiles.profileOf` answers `undefined` for an incognito page, so Accounts has
   no profile to lock or to take a saved login from.
-- **Helpers inherit it.** A ferret's helper starts secure whatever its start asks (the daemon reads the caller's own record,
-  never the request), so a secure ferret cannot hand browsing to a helper on the shared profile and read the result back.
+- **Helpers inherit it, for every way a ferret starts.** A ferret's helper starts secure whatever its start asks: the daemon
+  reads the parent's own record (the start's parent, or the agent that made the call), never the request. It is decided in
+  `FerretService.start`, the one admission every start passes, so a loop's rounds, a board Start, the Warden, the lessons
+  miner, a pack build and a relocate import get it with no code of their own, and a fork of a secure ferret is secure. A secure
+  ferret cannot hand browsing to a helper on the shared profile and read the result back.
 - **A project can make it the default.** `browser: { secure: true }` in `config/projects/<project-id>.yaml` starts every
-  ferret in that project's folders (any spelling, symlinks resolved) secure. An agent's start can never go below it; only the
-  owner's start can, by naming `secureBrowser: false`. Turning the default off is a loosening and waits for the owner's confirm.
+  ferret in that project's folders (any spelling, symlinks resolved) secure, whoever starts it (the app, the board's Start, the
+  Warden, a pack). A start's work folder counts too. An agent's start can never go below it; only the owner's start can, by
+  naming `secureBrowser: false`. A project that cannot be read refuses the start rather than guessing "not secure". Turning the default off is a loosening and waits for the owner's confirm.
 - **Kept for every relaunch.** The daemon decides the effective value at the start and records it with the start options, so a
   Restart or revive repeats it without asking the project again. Turning it on only narrows what the ferret can reach, so it
   never waits for the owner.

@@ -20,6 +20,11 @@ describe('the effective secure-browser value of a start', () => {
       expect(effectiveSecureBrowser({ ...base, requested, parentSecure: true, byAgent: true })).toBe(true);
   });
 
+  test('the owner takes a secure parent by default and may name false; an agent may not', () => {
+    expect(effectiveSecureBrowser({ ...base, parentSecure: true })).toBe(true);
+    expect(effectiveSecureBrowser({ ...base, parentSecure: true, requested: false })).toBe(false);
+  });
+
   test("a project's default turns it on for an ordinary start and an agent's, and an agent cannot start below it", () => {
     expect(effectiveSecureBrowser({ ...base, projectDefault: true })).toBe(true);
     for (const requested of [undefined, false] as const)

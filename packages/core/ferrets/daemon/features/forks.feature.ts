@@ -208,6 +208,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             folder: record.folder,
             ...(title === undefined ? {} : { title }),
             running: record.state === 'starting' || record.state === 'working',
+            ...(registry.detailsOf(ferret)?.options?.secureBrowser === true ? { secureBrowser: true } : {}),
           };
     },
     mayTouch: (caller, target) => registry.mayTouch(caller, target),
