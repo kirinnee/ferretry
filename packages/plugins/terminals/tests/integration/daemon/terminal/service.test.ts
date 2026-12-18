@@ -82,7 +82,11 @@ const sessions: TerminalSessionResolver = {
   resolve: async reference => (reference === 'missing' ? undefined : { id: 'session-a', cwd: '/tmp/worktree' }),
 };
 
-function subject(runtime = new FakeRuntime(), maximumPerSession = 2) {
+function subject(
+  runtime = new FakeRuntime(),
+  maximumPerSession = 2,
+  extra: ConstructorParameters<typeof ManagedTerminalService>[4] = {},
+) {
   return {
     runtime,
     service: new ManagedTerminalService(
@@ -90,7 +94,7 @@ function subject(runtime = new FakeRuntime(), maximumPerSession = 2) {
       sessions,
       { now: () => 2_000 },
       { next: () => 'abcdef012345' },
-      { maximumPerSession, maximumGlobal: 3, idleTimeoutMs: 500 },
+      { maximumPerSession, maximumGlobal: 3, idleTimeoutMs: 500, ...extra },
     ),
   };
 }
@@ -324,5 +328,208 @@ describe('ManagedTerminalService — one create at a time', () => {
     // Assert
     should(outcomes.map(outcome => outcome.status).toSorted()).deepEqual(['fulfilled', 'rejected']);
     should([...runtime.records.values()].filter(record => record.name === 'dev')).have.length(1);
+  });
+
+  it('should publish ended once when a terminal is closed through the service', async () => {
+    // Arrange
+    const ended: string[] = [];
+    const { service } = subject(new FakeRuntime(), 2, { onEnded: (owner, id) => ended.push(`${owner}:${id}`) });
+    const created = await service.create('session-a');
+
+    // Act
+    await service.close('session-a', created.id);
+    await service.list('session-a');
+
+    // Assert — the close announced it, and the listing that followed did not announce it again.
+    should(ended).deepEqual([`session-a:${created.id}`]);
+  });
+
+  it('should publish ended once when the shell exits behind the service', async () => {
+    // Arrange
+    const ended: string[] = [];
+    const runtime = new FakeRuntime();
+    const { service } = subject(runtime, 2, { onEnded: (owner, id) => ended.push(`${owner}:${id}`) });
+    const created = await service.create('session-a');
+
+    // Act — the shell exits: tmux no longer lists it.
+    runtime.records.clear();
+    const listed = await service.list('session-a');
+    await service.list('session-a');
+
+    // Assert
+    should(listed.terminals).have.length(0);
+    should(ended).deepEqual([`session-a:${created.id}`]);
+  });
+
+  it('should say a terminal ended only once it is really gone', async () => {
+    // Arrange
+    const runtime = new FakeRuntime();
+    const { service } = subject(runtime);
+    const created = await service.create('session-a');
+
+    // Act
+    const before = await service.ended('session-a', created.id);
+    runtime.records.clear();
+    const after = await service.ended('session-a', created.id);
+
+    // Assert
+    should(before).be.false();
+    should(after).be.true();
+  });
+
+  it('should count the viewers attached to a terminal and drop the idle clock while one is', async () => {
+    // Arrange
+    const { service } = subject();
+    const created = await service.create('session-a');
+
+    // Act
+    const detachOne = await service.attachViewer('session-a', created.id);
+    const detachTwo = await service.attachViewer('session-a', created.id);
+    const watched = await service.get('session-a', created.id);
+    detachOne();
+    detachOne();
+    const one = (await service.get('session-a', created.id)).viewers;
+    detachTwo();
+    const idle = await service.get('session-a', created.id);
+
+    // Assert
+    should(watched.viewers).equal(2);
+    should(watched).not.have.property('idleDeadline');
+    should(one).equal(1);
+    should(idle.viewers).equal(0);
+    should(idle).have.property('idleDeadline');
+  });
+
+  it('should count nothing for a session that is not there', async () => {
+    // Act
+    const detach = await subject().service.attachViewer('missing', '0123456789ab');
+
+    // Assert
+    should(detach()).be.undefined();
+  });
+
+  it('should mark a terminal in use by the ferret driving it, else by the job it runs', async () => {
+    // Arrange
+    const runtime = new FakeRuntime();
+    const { service } = subject(runtime, 2, {
+      driving: async owner => new Map(owner === 'session-a' ? [['aaaaaaaaaaaa', 'Kit']] : []),
+    });
+    runtime.records.set('aaaaaaaaaaaa', { ...base, id: 'aaaaaaaaaaaa', foreground: 'zsh' });
+    runtime.records.set('bbbbbbbbbbbb', { ...base, id: 'bbbbbbbbbbbb', foreground: 'bun' });
+    runtime.records.set('cccccccccccc', { ...base, id: 'cccccccccccc', foreground: '-bash' });
+
+    // Act
+    const listed = await service.list('session-a');
+    const byId = new Map(listed.terminals.map(view => [view.id, view.inUse]));
+
+    // Assert
+    should(byId.get('aaaaaaaaaaaa')).deepEqual({ by: 'ferret', name: 'Kit' });
+    should(byId.get('bbbbbbbbbbbb')).deepEqual({ by: 'job', name: 'bun' });
+    should(byId.get('cccccccccccc')).be.undefined();
+    should((await service.get('session-a', 'bbbbbbbbbbbb')).inUse).deepEqual({ by: 'job', name: 'bun' });
+  });
+
+  it('should list a terminal normally when the driving look fails', async () => {
+    // Arrange
+    const { service } = subject(new FakeRuntime(), 2, {
+      driving: async () => {
+        throw new Error('state unreadable');
+      },
+    });
+    await service.create('session-a');
+
+    // Act
+    const listed = await service.list('session-a');
+
+    // Assert
+    should(listed.terminals).have.length(1);
+  });
+});
+
+/** A runtime whose NEXT listing is taken at once but answers only when released: tmux's own round trip, held open. */
+class PausedListingRuntime extends FakeRuntime {
+  private pause: Promise<void> | undefined;
+  private resume: (() => void) | undefined;
+  /** The next `list` reads the terminals now and answers later. */
+  holdNextListing(): void {
+    this.pause = new Promise<void>(resolve => (this.resume = resolve));
+  }
+  releaseListing(): void {
+    this.resume?.();
+  }
+  override async list(): Promise<readonly TerminalRecord[]> {
+    const snapshot = await super.list();
+    const pause = this.pause;
+    this.pause = undefined;
+    if (pause !== undefined) await pause;
+    return snapshot;
+  }
+}
+
+describe('ManagedTerminalService — a listing that began before a lifecycle change', () => {
+  it('should not publish ended for, or forget the viewers of, a terminal opened while the listing was out', async () => {
+    // THE DEFECT: the listing was taken before the terminal existed; applied after it was recorded, it read as "the shell exited".
+    // Arrange
+    const ended: string[] = [];
+    const runtime = new PausedListingRuntime();
+    const { service } = subject(runtime, 2, { onEnded: (owner, id) => ended.push(`${owner}:${id}`) });
+    runtime.holdNextListing();
+    const stale = service.list('session-a');
+    await new Promise<void>(resolve => setImmediate(resolve));
+
+    // Act — the terminal opens and gains a viewer while that first listing is still out.
+    const created = await service.create('session-a');
+    const detach = await service.attachViewer('session-a', created.id);
+    runtime.releaseListing();
+    const seen = await stale;
+
+    // Assert
+    should(ended).deepEqual([]);
+    should(seen.terminals.map(view => view.id)).deepEqual([created.id]);
+    should(seen.terminals[0]?.viewers).equal(1);
+    detach();
+  });
+
+  it('should not bring back a terminal that was closed while the listing was out', async () => {
+    // Arrange
+    const ended: string[] = [];
+    const runtime = new PausedListingRuntime();
+    const { service } = subject(runtime, 2, { onEnded: (owner, id) => ended.push(`${owner}:${id}`) });
+    const created = await service.create('session-a');
+    runtime.holdNextListing();
+    const stale = service.list('session-a');
+    await new Promise<void>(resolve => setImmediate(resolve));
+
+    // Act — the listing already read the terminal; it is closed before that listing answers.
+    await service.close('session-a', created.id);
+    runtime.releaseListing();
+    const seen = await stale;
+
+    // Assert — gone, and announced once (by the close), never restored by the old listing.
+    should(seen.terminals).have.length(0);
+    should(ended).deepEqual([`session-a:${created.id}`]);
+    await should(service.get('session-a', created.id)).be.rejectedWith(/terminal not found/u);
+  });
+
+  it('should drop an older listing that answers after a newer one, so a gone terminal stays gone', async () => {
+    // Arrange
+    const ended: string[] = [];
+    const runtime = new PausedListingRuntime();
+    const { service } = subject(runtime, 2, { onEnded: (owner, id) => ended.push(`${owner}:${id}`) });
+    const created = await service.create('session-a');
+    runtime.holdNextListing();
+    const older = service.list('session-a');
+    await new Promise<void>(resolve => setImmediate(resolve));
+
+    // Act — the shell exits and a newer listing sees it, then the older one (which still saw it) answers.
+    runtime.records.clear();
+    const newer = await service.list('session-a');
+    runtime.releaseListing();
+    const seen = await older;
+
+    // Assert
+    should(newer.terminals).have.length(0);
+    should(seen.terminals).have.length(0);
+    should(ended).deepEqual([`session-a:${created.id}`]);
   });
 });
