@@ -110,7 +110,7 @@ export function dialDirect(
         }
         if (control?.t === 'closed' || control?.t === 'error') {
           finish({ code: control.code, reason: control.reason });
-          socket.close(control.code, control.reason);
+          socket.close(control.code);
           return;
         }
         socket.close(SESSION_CLOSE_CODES.protocolError, 'unreadable carrier control');

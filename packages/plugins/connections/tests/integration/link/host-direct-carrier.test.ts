@@ -365,3 +365,23 @@ describe('direct carrier control', () => {
     expect(await second.pending).toBeUndefined();
   });
 });
+
+test('carrier control can report a legal reason longer than a WebSocket close allows', async () => {
+  // Arrange
+  const subject = scripted();
+  const reasons: (string | undefined)[] = [];
+  subject.socket.close = (_code, reason) => {
+    reasons.push(reason);
+    if (new TextEncoder().encode(reason ?? '').length > 123) throw new Error('WebSocket close reason is too large');
+  };
+  subject.ready();
+  const carrier = await subject.pending;
+  const ended: string[] = [];
+  carrier?.onEnd(end => ended.push(end.reason));
+  const input = 'x'.repeat(200);
+  // Act
+  subject.say({ t: 'closed', code: 4440, reason: input });
+  // Assert
+  expect(ended).toEqual([input]);
+  expect(reasons).toEqual([undefined]);
+});
