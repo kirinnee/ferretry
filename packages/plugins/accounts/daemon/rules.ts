@@ -249,6 +249,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     schedule: { onceAfterStart: true },
     run: async () => phone.restore(),
   });
+  // A grant card left open before a restart can never be answered (grants are memory only): close it as source-gone.
+  kernel.jobs.add({
+    id: 'accounts.just-in-time-orphans',
+    schedule: { onceAfterStart: true },
+    run: async () => justInTime.closeOrphans(),
+  });
   kernel.jobs.add({
     id: 'accounts.sweep-stages',
     schedule: { every: SWEEP_EVERY },
@@ -264,7 +270,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
 
   const justInTime = new JustInTimeGrants({
     ledger: new JustInTimeLedger(),
-    asks: new JustInTimeGrantAsksAdapter(asks),
+    asks: new JustInTimeGrantAsksAdapter(asks, ctx.needs.asks),
     strength: core.signInApproval,
     nowMs: () => kernel.clock.nowMs(),
   });

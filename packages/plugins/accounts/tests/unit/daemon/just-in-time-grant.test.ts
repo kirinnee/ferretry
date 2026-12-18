@@ -50,11 +50,13 @@ function world(strength: SignInApprovalStrength = 'app') {
   const store = new StubAsksV2Store();
   const view = store.view('accounts');
   const closed: { id: string; reason: string }[] = [];
+  const notes: string[] = [];
   const asks = new SignInApprovalAsks({
     raise: view.raise.bind(view),
     find: view.find.bind(view),
     close: async (...args) => {
       closed.push({ id: args[0], reason: args[1].reason });
+      notes.push(args[1].note ?? '');
       await view.close(...args);
     },
   });
@@ -62,18 +64,23 @@ function world(strength: SignInApprovalStrength = 'app') {
   const ledger = new JustInTimeLedger();
   const grants = new JustInTimeGrants({
     ledger,
-    asks: new JustInTimeGrantAsksAdapter(asks),
+    asks: new JustInTimeGrantAsksAdapter(asks, view),
     strength: () => state.strength,
     nowMs: () => state.now,
   });
   const open = () => [...store.asks.values()].filter(ask => ask.full.state === 'open');
-  return { store, grants, ledger, state, closed, open };
+  return { store, grants, ledger, state, closed, notes, open };
 }
 
 const who = (root: string, ferret = 'f1', profile = 'work') => ({ ferret, profile, root });
+/** The card the owner last saw: what a test's yes answers (a stale view is built by hand). */
+let lastSeen: { ask: string; covers: readonly string[] } = { ask: '', covers: [] };
+const seen = () => lastSeen;
 const asked = (verdict: { kind: string }) => {
   if (verdict.kind !== 'asked') throw new Error(`expected a card, got ${verdict.kind}`);
-  return verdict as { kind: 'asked'; ask: string; covers: readonly string[] };
+  const card = verdict as { kind: 'asked'; ask: string; covers: readonly string[] };
+  lastSeen = { ask: card.ask, covers: card.covers };
+  return card;
 };
 
 describe('the just-in-time grant card', () => {
@@ -114,7 +121,7 @@ describe('the just-in-time grant card', () => {
   it('should bind a yes to the LISTED nodes only', async () => {
     const { grants, ledger, state } = world();
     asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
-    const answer = await grants.answer(who(GOOGLE), true, false);
+    const answer = await grants.answer(who(GOOGLE), seen(), true, false);
     should(answer.kind).equal('granted');
     for (const id of [GOOGLE, GITHUB]) should(ledger.covers('f1', 'work', id, state.now)).be.true();
     should(ledger.covers('f1', 'work', VERCEL, state.now)).be.false();
@@ -125,7 +132,7 @@ describe('the just-in-time grant card', () => {
   it('should not ask again while a grant covers the chain, and ask for a node it does not', async () => {
     const { grants } = world();
     asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
-    await grants.answer(who(GOOGLE), true, false);
+    await grants.answer(who(GOOGLE), seen(), true, false);
     should(await grants.need('f1', chain('work', GOOGLE, GITHUB))).eql({ kind: 'clear', because: 'granted' });
     const wider = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB, VERCEL)));
     should(wider.covers).eql([VERCEL]);
@@ -134,7 +141,7 @@ describe('the just-in-time grant card', () => {
   it('should raise a NEW card once the grant expired, and end the grant at the 8-hour cap', async () => {
     const { grants, ledger, state, closed, open } = world();
     const first = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
-    await grants.answer(who(GOOGLE), true, false);
+    await grants.answer(who(GOOGLE), seen(), true, false);
     should(closed.map(each => each.id)).eql([first.ask]);
     state.now += GRANT_CAP_MS - 1;
     should(ledger.covers('f1', 'work', GITHUB, state.now)).be.true();
@@ -149,7 +156,7 @@ describe('the just-in-time grant card', () => {
   it('should end a ferret’s grants and close its cards when the ferret stops', async () => {
     const { grants, ledger, state, open, closed } = world();
     asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
-    await grants.answer(who(GOOGLE), true, false);
+    await grants.answer(who(GOOGLE), seen(), true, false);
     const waiting = asked(await grants.need('f1', chain('work', FIGMA, VERCEL)));
     asked(await grants.need('f2', chain('work', GOOGLE, GITHUB)));
     await grants.ferretEnded('f1');
@@ -161,7 +168,7 @@ describe('the just-in-time grant card', () => {
   it('should let the owner revoke one profile’s grants and close a waiting card', async () => {
     const { grants, ledger, state } = world();
     asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
-    await grants.answer(who(GOOGLE), true, false);
+    await grants.answer(who(GOOGLE), seen(), true, false);
     should(await grants.revoke('f1', 'work')).equal(1);
     should(ledger.covers('f1', 'work', GITHUB, state.now)).be.false();
   });
@@ -169,11 +176,109 @@ describe('the just-in-time grant card', () => {
   it('should close the card on a no, grant nothing and raise a fresh card next time', async () => {
     const { grants, ledger, state, closed } = world();
     const first = asked(await grants.need('f1', chain('work', GOOGLE)));
-    should((await grants.answer(who(GOOGLE), false, false)).kind).equal('declined');
+    should((await grants.answer(who(GOOGLE), seen(), false, false)).kind).equal('declined');
     should(closed).eql([{ id: first.ask, reason: 'dismissed' }]);
     should(ledger.covers('f1', 'work', GOOGLE, state.now)).be.false();
     should(asked(await grants.need('f1', chain('work', GOOGLE))).ask).not.equal(first.ask);
-    should((await grants.answer(who(VERCEL), true, false)).kind).equal('no-card');
+    should((await grants.answer(who(VERCEL), seen(), true, false)).kind).equal('no-card');
+  });
+});
+
+describe('a yes is bound to the card the owner saw', () => {
+  it('should grant NOTHING for a yes on a card that was merged since, and keep the card open', async () => {
+    const { grants, ledger, state, open } = world();
+    const old = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    const merged = asked(await grants.need('f1', chain('work', GOOGLE, VERCEL)));
+    should(merged.ask).equal(old.ask);
+    const stale = await grants.answer(who(GOOGLE), { ask: old.ask, covers: old.covers }, true, false);
+    should(stale).eql({ kind: 'changed', ask: merged.ask, covers: merged.covers });
+    for (const id of [GOOGLE, GITHUB, VERCEL]) should(ledger.covers('f1', 'work', id, state.now)).be.false();
+    should(open()).have.length(1);
+    should((await grants.answer(who(GOOGLE), { ask: merged.ask, covers: merged.covers }, true, false)).kind).equal(
+      'granted',
+    );
+    should(ledger.covers('f1', 'work', VERCEL, state.now)).be.true();
+  });
+
+  it('should not apply an episode-1 yes to episode 2', async () => {
+    const { grants, ledger, state, open } = world();
+    const one = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    should((await grants.answer(who(GOOGLE), { ask: one.ask, covers: one.covers }, false, false)).kind).equal(
+      'declined',
+    );
+    const two = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    should(two.ask).not.equal(one.ask);
+    const late = await grants.answer(who(GOOGLE), { ask: one.ask, covers: one.covers }, true, false);
+    should(late).eql({ kind: 'changed', ask: two.ask, covers: two.covers });
+    should(ledger.covers('f1', 'work', GOOGLE, state.now)).be.false();
+    should(open()).have.length(1);
+  });
+
+  it('should merge two concurrent needs on one root into the union', async () => {
+    const { grants, open } = world();
+    const [a, b] = await Promise.all([
+      grants.need('f1', chain('work', GOOGLE, GITHUB)),
+      grants.need('f1', chain('work', GOOGLE, FIGMA)),
+    ]);
+    should(asked(a).ask).equal(asked(b).ask);
+    should(asked(b).covers).eql([GOOGLE, GITHUB, FIGMA]);
+    should(open()).have.length(1);
+    const text = JSON.stringify(open()[0]?.full);
+    for (const place of ['github.example', 'figma.example']) should(text).containEql(place);
+  });
+
+  it('should never grant on a card Asks closed some other way, and ask afresh next time', async () => {
+    const { grants, ledger, state, store, open } = world();
+    const first = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    await store.view('accounts').close(first.ask as never, { reason: 'dismissed' }, { requestId: 'owner-closed' });
+    should(await grants.answer(who(GOOGLE), { ask: first.ask, covers: first.covers }, true, false)).eql({
+      kind: 'no-card',
+    });
+    should(ledger.covers('f1', 'work', GOOGLE, state.now)).be.false();
+    const again = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    should(again.ask).not.equal(first.ask);
+    should(open()).have.length(1);
+  });
+
+  it('should not reuse a closed card on a repeat need, even with the same words', async () => {
+    const { grants, store } = world();
+    const first = asked(await grants.need('f1', chain('work', GOOGLE)));
+    await store.view('accounts').close(first.ask as never, { reason: 'dismissed' }, { requestId: 'owner-closed' });
+    const again = asked(await grants.need('f1', chain('work', GOOGLE)));
+    should(again.ask).not.equal(first.ask);
+  });
+
+  it('should close a card left open from before a restart as source-gone, and only grant cards', async () => {
+    const old = world();
+    asked(await old.grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    // A restart: a fresh service over the same Asks store, with no memory of the card.
+    const view = old.store.view('accounts');
+    const adapter = new JustInTimeGrantAsksAdapter(
+      new SignInApprovalAsks({
+        raise: view.raise.bind(view),
+        find: view.find.bind(view),
+        close: view.close.bind(view),
+      }),
+      view,
+    );
+    const restarted = new JustInTimeGrants({
+      ledger: new JustInTimeLedger(),
+      asks: adapter,
+      strength: () => 'app',
+      nowMs: () => old.state.now,
+    });
+    await restarted.closeOrphans();
+    should(old.open()).have.length(0);
+    should([...old.store.asks.values()].map(ask => (ask.full as { closeReason?: string }).closeReason)).eql([
+      'source-gone',
+    ]);
+  });
+
+  it('should close a yes with words that say it was answered', async () => {
+    const { grants, notes } = world();
+    asked(await grants.need('f1', chain('work', GOOGLE)));
+    await grants.answer(who(GOOGLE), seen(), true, false);
+    should(notes).eql(['Answered: you said yes.']);
   });
 });
 
@@ -181,10 +286,10 @@ describe('the strength of a yes', () => {
   it('should take a passkey proof at `passkey` strength and leave the card open without one', async () => {
     const { grants, ledger, state, open } = world('passkey');
     asked(await grants.need('f1', chain('work', GOOGLE)));
-    should((await grants.answer(who(GOOGLE), true, false)).kind).equal('passkey-needed');
+    should((await grants.answer(who(GOOGLE), seen(), true, false)).kind).equal('passkey-needed');
     should(open()).have.length(1);
     should(ledger.covers('f1', 'work', GOOGLE, state.now)).be.false();
-    should((await grants.answer(who(GOOGLE), true, true)).kind).equal('granted');
+    should((await grants.answer(who(GOOGLE), seen(), true, true)).kind).equal('granted');
   });
 
   it('should ask nothing when it is off, and ask at once when it is turned back on', async () => {
@@ -198,7 +303,7 @@ describe('the strength of a yes', () => {
   it('should take a plain yes at `app` strength', async () => {
     const { grants } = world('app');
     asked(await grants.need('f1', chain('work', GOOGLE)));
-    should((await grants.answer(who(GOOGLE), true, false)).kind).equal('granted');
+    should((await grants.answer(who(GOOGLE), seen(), true, false)).kind).equal('granted');
   });
 
   it('should need nothing for a chain already signed in', async () => {

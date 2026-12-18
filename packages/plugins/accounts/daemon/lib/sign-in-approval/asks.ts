@@ -111,7 +111,10 @@ export class SignInApprovalAsks {
 
 /** A just-in-time grant's card (W1-8): the daemon words it from ids and labels, and answering it is the owner route's. */
 export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
-  constructor(private readonly asks: SignInApprovalAsks) {}
+  constructor(
+    private readonly asks: SignInApprovalAsks,
+    private readonly reads: Pick<AsksApiV2, 'find' | 'show'>,
+  ) {}
 
   async raise(ferret: string, card: JustInTimeCard): Promise<Raised> {
     return await this.asks.raise(ferret, {
@@ -127,6 +130,33 @@ export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
 
   async close(id: string, reason: CloseReason, note: string): Promise<void> {
     await this.asks.close(id, reason, note);
+  }
+
+  async isOpen(id: string): Promise<boolean> {
+    const parsed = AskIdSchema.safeParse(id);
+    if (!parsed.success) return false;
+    return (await this.reads.show(parsed.data).catch(() => undefined))?.state === 'open';
+  }
+
+  /** The open grant cards (tasks under this namespace's key), paged like the phone cards: only this key prefix is read. */
+  async openCards(): Promise<readonly { readonly id: string }[]> {
+    const found: { id: string }[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
+      const page = await this.reads.find({
+        type: ['task'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) {
+        const full = await this.reads.show(row.id);
+        if (full?.raiseKey?.startsWith(JUST_IN_TIME_KEY_PREFIX) === true) found.push({ id: full.id });
+      }
+      if (page.next === null) break;
+      cursor = page.next;
+    }
+    return found;
   }
 }
 
@@ -212,6 +242,8 @@ const PHONE_CLOSE: Readonly<Record<PhoneApprovalClose, { readonly reason: CloseR
 const PHONE_APPROVAL_KEY_PREFIX = 'accounts.phone-approval:';
 /** A restart sweep reads at most this many pages of open notices (≤ 200 each): the owner's open notices are far fewer. */
 const MAX_OPEN_NOTICE_PAGES = 25;
+/** Where the just-in-time grant cards raised under this plugin's key namespace are found again. */
+const JUST_IN_TIME_KEY_PREFIX = 'accounts.sign-in-grant:';
 
 /**
  * An approve-on-phone card (docs/input-requests.md, "Approve on your phone"): a notice carrying the approval's key,

@@ -1699,6 +1699,11 @@ sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words
   **standing** ask (a task): while it is open a second site on the same root is **merged** into the request, which is re-worded in
   place to list every sign-in it covers, root first; once it closes, the next need raises a **new** request (so a root that expired,
   or a no, asks again). Every raise of a standing request carries the episode it opened in, so a new request is never a replay of the old.
+- **A yes binds the request the owner saw.** The answer names the request and the sign-ins it listed; if the request was merged and
+  re-worded since, or closed and a new one opened, the answer is `changed`: nothing is granted and the request stays open to be
+  read again. Needs on one root are taken one at a time, so a merge always builds on the last raise. A request Asks shows as closed
+  (dismissed in the agenda, retired) is never granted on and the next need raises a new one; a request left open by a restart is
+  closed as `source-gone` at boot.
 - **A yes binds the listed sign-ins only.** It covers THAT ferret in THAT profile, for those nodes, **until the ferret stops, or
   8 hours, whichever comes first** (a stopped or gone ferret ends its grants and closes its requests; a restart forgets every grant,
   so a ferret asks again, never the other way round). A node the request did not list asks again, on its own merged request. The owner

@@ -32,6 +32,10 @@ type JustInTimeRaised = { ok: true; id: string } | { ok: false; message: string 
 export interface JustInTimeAsksPort {
   raise(ferret: string, card: JustInTimeCard): Promise<JustInTimeRaised>;
   close(id: string, reason: CloseReason, note: string): Promise<void>;
+  /** Whether Asks still shows this card as open (a card the owner dismissed elsewhere, or retention closed, is not). Total: unknown is false. */
+  isOpen(id: string): Promise<boolean>;
+  /** The grant cards Asks still holds open, whoever raised them: after a restart none is answerable. */
+  openCards(): Promise<readonly { readonly id: string }[]>;
 }
 
 export interface JustInTimeDeps {
@@ -55,7 +59,21 @@ export type JustInTimeAnswer =
   | { readonly kind: 'declined' }
   /** `passkey` strength and no verified proof: nothing was granted and the card stays open. */
   | { readonly kind: 'passkey-needed' }
+  /**
+   * The card the owner answered is not the card that stands now (it was merged and re-worded, or it closed and a new
+   * one opened): NOTHING was granted and the card stays open. `ask` and `covers` are what stands, to show again.
+   */
+  | { readonly kind: 'changed'; readonly ask: string; readonly covers: readonly SignInId[] }
   | { readonly kind: 'no-card' };
+
+/** What the owner saw when they answered: the card's ask and the sign-ins it listed. A yes binds to exactly this. */
+export interface JustInTimeSeen {
+  readonly ask: string;
+  readonly covers: readonly SignInId[];
+}
+
+const sameCovers = (a: readonly SignInId[], b: readonly SignInId[]): boolean =>
+  a.length === b.length && a.every((id, index) => id === b[index]);
 
 interface Card {
   readonly ferret: string;
@@ -79,22 +97,34 @@ export class JustInTimeGrants {
   /** The open cards. Memory only: a restart forgets them with the grants, and a raise finds the standing ask again. */
   readonly #open = new Map<string, Card>();
   /** What each open card says of the nodes it lists, kept so a merge can re-word the whole card. */
+  readonly #nodes = new Map<string, readonly SignInTreeNode[]>();
   /** Cards opened so far, so two opened in the same millisecond are still two episodes. */
   #opened = 0;
-  readonly #nodes = new Map<string, readonly SignInTreeNode[]>();
+  /** The last `need` queued per card: one runs at a time, so a merge always builds on the card the last raise left. */
+  readonly #queue = new Map<string, Promise<unknown>>();
 
   constructor(private readonly deps: JustInTimeDeps) {}
 
   /** What `ferret` may do about signing in through `chain` (a W1-6 chain) right now. */
-  async need(ferret: string, chain: SignInChain): Promise<JustInTimeVerdict> {
+  need(ferret: string, chain: SignInChain): Promise<JustInTimeVerdict> {
+    const key = cardKey(ferret, chain.profile, chain.root);
+    const run = (this.#queue.get(key) ?? Promise.resolve()).then(async () => await this.#need(key, ferret, chain));
+    const tail = run.catch(() => undefined);
+    this.#queue.set(key, tail);
+    void tail.then(() => {
+      if (this.#queue.get(key) === tail) this.#queue.delete(key);
+    });
+    return run;
+  }
+
+  async #need(key: string, ferret: string, chain: SignInChain): Promise<JustInTimeVerdict> {
     const ask = chainAsk(chain);
     if (ask === undefined) return { kind: 'clear', because: 'signed-in' };
     if (this.deps.strength() === 'off') return { kind: 'clear', because: 'off' };
     const now = this.deps.nowMs();
     const uncovered = ask.covers.filter(id => !this.deps.ledger.covers(ferret, chain.profile, id, now));
     if (uncovered.length === 0) return { kind: 'clear', because: 'granted' };
-    const key = cardKey(ferret, chain.profile, chain.root);
-    const known = this.#open.get(key);
+    const known = await this.#standing(key);
     const episode = known?.episode ?? `${String(now)}-${String(this.#opened++)}`;
     const covers = [...(known?.covers ?? []), ...uncovered.filter(id => known?.covers.includes(id) !== true)];
     const nodes = [
@@ -116,20 +146,29 @@ export class JustInTimeGrants {
   }
 
   /**
-   * The owner's answer to one card. A yes grants EXACTLY the sign-ins the card lists; at `passkey` strength it needs
-   * `passkeyProven` (the route checks the proof, never this class).
+   * The owner's answer to the card they SAW (`saw`: its ask and the sign-ins it listed). A yes grants EXACTLY those
+   * sign-ins and only while that same card stands: another ask, or other covers, is `changed` and grants nothing. A
+   * card Asks shows as closed is never granted on. At `passkey` strength it needs `passkeyProven` (the route checks the
+   * proof, never this class).
    */
   async answer(
     who: { readonly ferret: string; readonly profile: string; readonly root: SignInId },
+    saw: JustInTimeSeen,
     yes: boolean,
     passkeyProven: boolean,
   ): Promise<JustInTimeAnswer> {
     const key = cardKey(who.ferret, who.profile, who.root);
-    const card = this.#open.get(key);
+    const card = await this.#standing(key);
     if (card === undefined) return { kind: 'no-card' };
+    if (card.ask !== saw.ask || !sameCovers(card.covers, saw.covers))
+      return { kind: 'changed', ask: card.ask, covers: card.covers };
     if (yes && this.deps.strength() === 'passkey' && !passkeyProven) return { kind: 'passkey-needed' };
     this.#forget(key);
-    await this.deps.asks.close(card.ask, yes ? 'withdrawn' : 'dismissed', yes ? 'Allowed.' : 'Not allowed.');
+    await this.deps.asks.close(
+      card.ask,
+      yes ? 'withdrawn' : 'dismissed',
+      yes ? 'Answered: you said yes.' : 'Answered: you said no.',
+    );
     if (!yes) return { kind: 'declined' };
     return { kind: 'granted', grant: this.deps.ledger.grant(who, card.covers, this.deps.nowMs()) };
   }
@@ -154,6 +193,23 @@ export class JustInTimeGrants {
   /** The grants that ran out their 8 hours are forgotten; the next sign-in asks again. */
   sweep(): readonly JustInTimeGrant[] {
     return this.deps.ledger.sweep(this.deps.nowMs());
+  }
+
+  /** Closes the cards Asks still holds open from before a restart: no one can answer them, so none may wait for ever. */
+  async closeOrphans(): Promise<void> {
+    for (const card of await this.deps.asks.openCards().catch(() => [])) {
+      if ([...this.#open.values()].some(held => held.ask === card.id)) continue;
+      await this.deps.asks.close(card.id, 'source-gone', 'The request did not survive a restart.');
+    }
+  }
+
+  /** The open card under `key`, or none: a card Asks shows as closed (answered elsewhere, dismissed, retired) is dropped. */
+  async #standing(key: string): Promise<Card | undefined> {
+    const card = this.#open.get(key);
+    if (card === undefined) return undefined;
+    if (await this.deps.asks.isOpen(card.ask).catch(() => false)) return card;
+    if (this.#open.get(key) === card) this.#forget(key);
+    return undefined;
   }
 
   #forget(key: string): void {
