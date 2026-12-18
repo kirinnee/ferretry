@@ -60,6 +60,16 @@ from a `acp.agentEngine` setting and the folder is trusted, Kiro's documented AC
 pinned 3.8.1. Without the opt-in Kiro stays a pane with no readable conversation, so it cannot stream; a pane draft for it would
 need a working Kiro TUI to fixture, which is out of scope.
 
+**OpenCode** (`opencode acp`, OpenCode 2.4.5) **streams: measured** against a fake OpenAI-compatible endpoint (a 3445-character reply as 138 chunks
+over 14.9 s, the first at 0.18 s), so it declares that as `HarnessFacts.protocol` (`streams: true`, with its pane to fall back to) and **the route
+is its runtime's `channel`**. A NEW ferret whose runtime resolves to the protocol (`default` while Live replies is on, or an explicit `protocol`)
+is created on the ACP runner, which runs `<opencode> acp` through the same wrapper, private home and child environment as the pane (the login's
+environment, a BYOK key included, reaches it the same way and is never copied or printed); a `typed` runtime keeps today's pane, argv unchanged.
+The choice is the record's own `runner`: a ferret never changes route when its runtime's channel changes later. Over ACP the transcript and
+usage are the runner's own `acp-v1` record and the reply draft is the runner's; a pane ferret keeps the session-export reader and has no draft.
+**Declared GAP:** an ACP OpenCode ferret has no Stop yet (a harness names Stop for every ferret, and OpenCode's pane has none today, so naming
+one would change the pane); OpenCode's ACP `session/resume` was not run live here.
+
 ## Live or Normal, per runtime
 
 **A runtime's `channel` says whether its ferrets are talked to over the harness's own streaming protocol (Live) or by typing into the pane (Normal).** It is one key in `config/runtimes/<name>.yaml`: `default` (left out), `typed` or `protocol`. The Replies control on Settings › Runtimes › the runtime writes it (`fy runtime set <name> --channel <way>` does the same).
@@ -75,13 +85,14 @@ Only a protocol that was **measured to stream** is ever offered. A harness decla
 | any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked |
 | any        | the protocol is its **only** route | any          | protocol, never typed                               |
 
-| Harness                              | Protocol            | Streams (measured 2026-12-17)                 | Control shown                                                    |
-| ------------------------------------ | ------------------- | --------------------------------------------- | ---------------------------------------------------------------- |
-| Codex                                | app-server          | yes: 628 deltas over 16.6 s, first at 126 ms  | Live (default) / Normal                                          |
-| Claude Code                          | none                | n/a                                           | one line: shows live text from its screen, nothing to switch     |
-| Ferretry harness                     | ACP, the only route | yes: 139 chunks over 14.7 s                   | one line: replies always stream live                             |
-| dsh                                  | ACP, the only route | **no**: one chunk, the whole reply at the end | one line: sends its reply when it is finished                    |
-| Antigravity, Kiro, OpenCode, Copilot | none declared yet   | not declared                                  | one line: has no live route in Ferretry yet, so it runs normally |
+| Harness                    | Protocol            | Streams (measured 2026-12-17)                 | Control shown                                                    |
+| -------------------------- | ------------------- | --------------------------------------------- | ---------------------------------------------------------------- |
+| Codex                      | app-server          | yes: 628 deltas over 16.6 s, first at 126 ms  | Live (default) / Normal                                          |
+| Claude Code                | none                | n/a                                           | one line: shows live text from its screen, nothing to switch     |
+| Ferretry harness           | ACP, the only route | yes: 139 chunks over 14.7 s                   | one line: replies always stream live                             |
+| dsh                        | ACP, the only route | **no**: one chunk, the whole reply at the end | one line: sends its reply when it is finished                    |
+| OpenCode                   | ACP                 | yes: 138 chunks over 14.9 s, first at 0.18 s  | Live (default) / Normal                                          |
+| Antigravity, Kiro, Copilot | none declared yet   | not declared                                  | one line: has no live route in Ferretry yet, so it runs normally |
 
 A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. With the machine's Live replies switch off, Live is held on a Codex runtime that follows the default (and says why); an explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
 

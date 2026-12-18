@@ -9,8 +9,13 @@ export default implementDaemon(manifest, {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(OPENCODE_CONFIG) ?? {});
     return {
       hooks: {
-        'harnesses:opencode': opencodeHarness(ctx.kernel, config, login =>
-          opencodeModels(ctx.uses.logins.current(), login, ctx.kernel.clock.nowMs()),
+        'harnesses:opencode': opencodeHarness(
+          ctx.kernel,
+          config,
+          login => opencodeModels(ctx.uses.logins.current(), login, ctx.kernel.clock.nowMs()),
+          undefined,
+          () => ctx.uses.acp.current(),
+          () => ctx.uses.runtimes.current(),
         ),
         'start.decide': async input => {
           if (input.harness !== 'opencode') return { allow: true };

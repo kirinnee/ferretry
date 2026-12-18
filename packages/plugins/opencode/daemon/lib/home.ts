@@ -1,15 +1,23 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
-import { LaunchRefusal, materializeSkills, type LaunchSpec } from '@ferretry/core-ferrets/contract';
+import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import { isolatedEnvironment } from './environment.ts';
 
-export const OPENCODE_FACTS = {
+export const OPENCODE_FACTS: HarnessFacts = {
   displayName: 'OpenCode',
   instructionFile: 'AGENTS.md',
   skillsDir: 'skills',
   mcp: { format: 'json' as const, file: 'opencode.json' },
   transcriptFormat: 'opencode-export',
   catalogHalf: 'opencode',
+  // MEASURED, not assumed: `opencode acp` delivered a 3445-character reply as 138 chunks over 14.9 s (OpenCode 2.4.5, a fake
+  // openai-compatible endpoint, docs/reply-streaming.md). OpenCode keeps its pane, so a person can always choose to use it normally.
+  protocol: {
+    kind: 'acp',
+    streams: true,
+    typedRoute: true,
+    evidence: 'OpenCode 2.4.5 acp: 138 chunks over 14.9 s, first 0.18 s (fake openai-compatible endpoint)',
+  },
 };
 const record = (value: JsonValue): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

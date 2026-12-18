@@ -11,9 +11,17 @@ import {
   type RunSpec,
   type HarnessRuntimeDescriptor,
 } from '@ferretry/core-ferrets/contract';
-import { err, ok, seconds } from '@ferretry/std';
+import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import { err, milliseconds, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
-import { isolatedCommand, isolatedEnvironment, OPENCODE_HOME_ENV } from './lib/environment.ts';
+import {
+  isolatedAcpCommand,
+  isolatedCommand,
+  isolatedEnvironment,
+  OPENCODE_HOME_ENV,
+  OPENCODE_SETTABLE_NAMES,
+} from './lib/environment.ts';
 import { OPENCODE_FACTS, opencodeHomes } from './lib/home.ts';
 import { sessionStore } from './adapters/session-store.ts';
 import { OPENCODE_PROGRAM, OPENCODE_VERSION } from './lib/release.ts';
@@ -27,13 +35,28 @@ const OPENCODE_SUBSCRIPTION_REFUSAL =
 const VERSION =
   /^(?:opencode\s+)?v?(2\.\d+\.\d+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?)\s*$/u;
 
+/** The longest `runnerFor` takes to answer: Ferrets holds the folder's launch lock while it asks, so a slow read must not stall it. */
+const RUNNER_FOR_DEADLINE = milliseconds(1_500);
+
+/** An OpenCode session id, as the pane names it and as `opencode acp` reports the one it made. */
+const SESSION = /^ses_[A-Za-z0-9_-]{1,160}$/u;
+
 export function opencodeHarness(
   kernel: KernelPorts,
   config: () => HarnessConfig,
   models: HarnessRuntimeDescriptor['models'],
   install: typeof installPinnedProgram = installPinnedProgram,
+  /** The ACP runner, when there is one. Without it every ferret is a pane, whatever its runtime says. */
+  acpOf?: () => AcpApi | undefined,
+  /** Runtimes' published list, each runtime carrying the channel it resolved to. */
+  runtimesOf?: () => RuntimesApi | undefined,
 ): Harness {
+  const acp = () => acpOf?.();
+  const runtimes = () => runtimesOf?.();
   const homes = opencodeHomes(kernel);
+  const acpReaders = acpHarnessReaders(kernel, acp);
+  /** The ferrets this process started on the ACP runner (a ferret the runner holds records for is one too, so a restart forgets nothing). */
+  const onAcp = new Set<string>();
   /** The version `binary --version` prints, or `undefined` when it is not a working OpenCode V2. */
   const versionOf = async (binary: string) => {
     const root = kernel.roots.root('agent-homes');
@@ -79,10 +102,50 @@ export function opencodeHarness(
     return discovered?.binary;
   };
   const sessions = sessionStore(kernel, homes.homeFor, locate);
+  /**
+   * A ferret created on the ACP runner (its record names `acp`; see `runnerFor`): OpenCode runs as `opencode acp` over stdio with no
+   * pane, through the same wrapper, private home and child environment as the pane. Its model, instructions and MCP servers come from the
+   * opencode.json `prepareHome` writes, so the launch block carries none; `session/resume` restores a recorded session without replaying it.
+   * `skip` takes the one-time allow for each permission request, `auto` holds each for a person. The conversation recorded is the ACP
+   * session id, which is the OpenCode session id.
+   */
+  const launchAcp = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
+    const port = acp();
+    if (port === undefined) throw new LaunchRefusal('The ACP runner is not available for OpenCode');
+    if (resume !== undefined && !SESSION.test(resume))
+      throw new LaunchRefusal('The OpenCode session to resume is not a valid session ID');
+    const installed = await probe();
+    if (installed === undefined) return err('unavailable' as const);
+    if (!installed.binary.startsWith('/'))
+      throw new LaunchRefusal('OpenCode needs an absolute program path to run over ACP');
+    discovered = installed;
+    port.trust([installed.binary]);
+    port.trustEnvironment(OPENCODE_SETTABLE_NAMES);
+    await homes.prepareHome(spec);
+    const run: RunSpec = {
+      ferret: spec.ferret,
+      command: isolatedAcpCommand(spec.home, installed.binary),
+      cwd: spec.folder,
+      env,
+      harness: 'opencode',
+      acp: {
+        mcpServers: [],
+        resume: 'session/resume',
+        permissions: config().permissionMode === 'skip' ? 'allow-once' : 'ask',
+      },
+    };
+    const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
+    if (!running.ok) return running;
+    onAcp.add(spec.ferret);
+    const harnessConversation = resume ?? (await port.session(spec.ferret));
+    return ok({ running: running.value, ...(harnessConversation === undefined ? {} : { harnessConversation }) });
+  };
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     if (spec.harness !== 'opencode') throw new LaunchRefusal('This launch is not for OpenCode');
     if (spec.credential !== undefined)
       throw new LaunchRefusal('OpenCode refuses subscription sign-ins; use an API key or endpoint');
+    // Which route a launch takes is the ferret's own: the runner its record names (chosen once, at creation), never the live setting.
+    if (runner.key === 'acp') return await launchAcp(spec, runner, env, resume);
     const installed = await probe();
     if (installed === undefined) return err('unavailable' as const);
     discovered = installed;
@@ -96,8 +159,7 @@ export function opencodeHarness(
       }
     }
     const session = resume ?? `ses_${kernel.ids.mint('opencode')}`;
-    if (!/^ses_[A-Za-z0-9_-]{1,160}$/u.test(session))
-      throw new LaunchRefusal('OpenCode could not name a private session');
+    if (!SESSION.test(session)) throw new LaunchRefusal('OpenCode could not name a private session');
     const args = ['--session', session, ...(config().permissionMode === 'skip' ? ['--auto'] : [])];
     const run: RunSpec = {
       ferret: spec.ferret,
@@ -118,8 +180,36 @@ export function opencodeHarness(
       ? { found: false as const, reason: 'Install OpenCode V2 (@opencode/cli); V1 is not supported' }
       : { found: true as const, ...discovered };
   };
+  /** Whether this ferret's conversation is the ACP runner's (`acp-v1` records) rather than the pane's session export. */
+  const runsOnAcp = async (ferret: string): Promise<boolean> =>
+    onAcp.has(ferret) || ((await acp()?.records(ferret, 1)) ?? []).length > 0;
+  const transcriptOf = async (ferret: string) =>
+    (await runsOnAcp(ferret)) ? acpReaders.transcript : sessions.transcript;
   return {
     key: 'opencode',
+    // A pane, unless the runtime's channel resolved to the protocol: then a NEW ferret's record names the ACP runner (asked once, at
+    // creation). Existing ferrets keep the runner their record names, and every member below follows that, never the runtime again.
+    // There is no static `runner`: a pane is the answer whenever this has none.
+    async runnerFor(runtime) {
+      const source = runtimes();
+      if (runtime === undefined || source === undefined || acp() === undefined) return undefined;
+      const timer: { cancel?: () => void } = {};
+      const late = new Promise<'late'>(resolve => {
+        timer.cancel = kernel.clock.after(RUNNER_FOR_DEADLINE, () => resolve('late'));
+      });
+      try {
+        // Runtimes' own answer (`resolveChannel` over the runtime's `channel`, this harness's `facts.protocol` and the Live replies
+        // switch), never a second copy of that table here. A runtime the list does not name has no answer, so it is a pane.
+        const views = await Promise.race([source.catalog(), late]);
+        // Ferrets catches a failed or late read and stamps a pane with its own fixed explanation: never a silent guess.
+        if (views === 'late') throw new Error('The runtime channel could not be read in time');
+        return views.find(candidate => candidate.name === runtime)?.channel?.resolved === 'protocol'
+          ? 'acp'
+          : undefined;
+      } finally {
+        timer.cancel?.();
+      }
+    },
     screenReader: opencodeScreen,
     facts: OPENCODE_FACTS,
     // Both of OpenCode's launch rules: prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
@@ -174,8 +264,22 @@ export function opencodeHarness(
         reason: 'OpenCode messages are sent through Conversation, which owns the send path',
       };
     },
-    transcript: sessions.transcript,
-    usage: sessions.usage,
+    // The reply being written exists only over ACP: the runner answers for a ferret it runs, so a pane ferret gets nothing.
+    async replyDraft(ferret) {
+      return acp()?.draft(ferret);
+    },
+    // Transcript and usage follow the route the ferret runs on: the runner's own record over ACP, the session export in a pane.
+    transcript: {
+      read: async (ferret, after, limit) => (await transcriptOf(ferret)).read(ferret, after, limit),
+      find: async (ferret, id) => (await transcriptOf(ferret)).find(ferret, id),
+      async *follow(ferret, signal) {
+        yield* (await transcriptOf(ferret)).follow(ferret, signal);
+      },
+    },
+    usage: {
+      turns: async (ferret, since) =>
+        (await runsOnAcp(ferret)) ? acpReaders.usage.turns(ferret, since) : sessions.usage.turns(ferret, since),
+    },
     conversations: sessions.conversations,
   };
 }
