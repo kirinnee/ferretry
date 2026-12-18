@@ -23,7 +23,7 @@
 import type { LivenessSample as PaneLivenessSample } from '@ferretry/plugin-terminals/contract';
 import { paneShowsActiveWork } from './pane-text.ts';
 import { ledgerAges } from './sus.ts';
-import { isoFromMs } from './time.ts';
+import { instantMs, isoFromMs } from './time.ts';
 import type { WardenLivenessLedger, WardenSessionState } from './types.ts';
 
 /** The counters a harness paints while it works. Undefined fields were not on screen. */
@@ -392,4 +392,49 @@ export function workCountersMoved(ledger: WardenLivenessLedger): boolean {
     ledger.lastTokenAdvanceAt !== undefined ||
     ledger.lastSubprocessAt !== undefined
   );
+}
+
+/** What step 3 of the stuck ladder types after it presses Escape. */
+export const INTERRUPT_MESSAGE = 'You looked stuck. Resume, or retry the last step.';
+
+/** How long a ferret has after the interrupt to show a strong life sign before step 4 stops it. */
+const INTERRUPT_ANSWER_SECONDS = 300;
+
+type InterruptLook = 'waiting' | 'answered' | 'unanswered';
+
+/**
+ * Seconds after an interrupt in which no life sign counts. The interrupt answers itself: the harness writes "[Request
+ * interrupted by user]" and the typed words into the transcript, and the pane repaints. That is the interrupt's own echo, not
+ * the ferret answering it.
+ */
+const INTERRUPT_SETTLE_SECONDS = 60;
+
+/**
+ * Where a ferret that was interrupted stands. A STRONG life sign (a transcript that grew, a counter or tokens that
+ * advanced, a command running — the screen excluded, as everywhere) stamped after the interrupt has settled is an answer;
+ * none for {@link INTERRUPT_ANSWER_SECONDS} is not. Read from the ledger's own stamps, never from the reflex's silence
+ * clock, which is floored at the anchor and reads a ferret just anchored as "a command ran a moment ago".
+ *
+ * Silence is counted from the LATER of the interrupt and the monitor's own anchor, because a daemon that restarted after
+ * the interrupt did not watch the minutes before it: a stop waits for five minutes it observed itself. An unreadable
+ * instant never stops anything.
+ */
+export function lookAfterInterrupt(
+  interruptedAt: string,
+  anchorAt: string,
+  ledger: WardenLivenessLedger,
+  nowMs: number,
+): InterruptLook {
+  const interruptedMs = Date.parse(interruptedAt);
+  const from = Math.max(interruptedMs, Date.parse(anchorAt));
+  if (!Number.isFinite(from)) return 'waiting';
+  const counted = Math.max(interruptedMs + INTERRUPT_SETTLE_SECONDS * 1000, Date.parse(anchorAt));
+  const answered = [
+    ledger.lastTranscriptAt,
+    ledger.lastTokenAdvanceAt,
+    ledger.lastCounterAdvanceAt,
+    ledger.lastSubprocessAt,
+  ].some(stamp => (instantMs(stamp) ?? Number.NEGATIVE_INFINITY) >= counted);
+  if (answered) return 'answered';
+  return (nowMs - from) / 1000 >= INTERRUPT_ANSWER_SECONDS ? 'unanswered' : 'waiting';
 }

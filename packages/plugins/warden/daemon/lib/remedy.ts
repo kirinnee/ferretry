@@ -58,6 +58,8 @@ export interface WardenRemedyPort {
   /** Relaunch a dead or frozen process with its conversation intact, even over a pane that looks alive. */
   restart(sessionId: string, message: string | undefined, origin: LaunchOrigin): Promise<void>;
   stop(sessionId: string, reason: string): Promise<void>;
+  /** Press the harness's stop key (Escape): the ferret's turn is cut short. The stuck ladder's third step. */
+  interrupt(sessionId: string): Promise<void>;
   /**
    * Close the browsers a ferret launched that still run under its pane — the ferret itself untouched.
    * The process tree is read again at the moment of closing, and each browser re-proved just before its signal;
@@ -71,7 +73,7 @@ export type WardenVerdictAct =
   | {
       readonly action: Exclude<
         WardenActionKind,
-        'bless' | 'failover' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command'
+        'bless' | 'failover' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command' | 'interrupt'
       >;
       readonly reason: string;
     }
@@ -79,7 +81,10 @@ export type WardenVerdictAct =
 
 const DEFAULT_REASONS: Readonly<
   Record<
-    Exclude<WardenActionKind, 'bless' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command'>,
+    Exclude<
+      WardenActionKind,
+      'bless' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command' | 'interrupt'
+    >,
     string
   >
 > = {

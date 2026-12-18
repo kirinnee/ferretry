@@ -96,6 +96,39 @@ describe('the Warden stops a ferret', () => {
   });
 });
 
+describe('the Warden interrupts a ferret', () => {
+  it('should press the harness stop key through Conversation and say it was done', async () => {
+    // Arrange
+    const { remedies, conversation, acted } = subject();
+    const pressed: string[] = [];
+    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async ferret => {
+      pressed.push(ferret);
+      return ok(undefined);
+    };
+
+    // Act
+    await remedies.interrupt('f1');
+
+    // Assert
+    should(pressed).eql(['f1']);
+    should(acted).eql(['f1 interrupt done']);
+  });
+
+  it('should throw, and say it failed, when Mailbox refuses the interrupt', async () => {
+    // Arrange
+    const { remedies, conversation, acted } = subject();
+    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async () =>
+      err({ code: 'unavailable', message: 'a question is open' } as never);
+
+    // Act
+    const refused = remedies.interrupt('f1');
+
+    // Assert
+    await should(refused).be.rejectedWith(/the interrupt was refused/u);
+    should(acted).eql(['f1 interrupt failed']);
+  });
+});
+
 describe('the Warden restarts a ferret (today’s authorizeResume under the automatic policy)', () => {
   it('should be ONE resume that replaces the live pane, with no stop of its own', async () => {
     // Arrange

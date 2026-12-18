@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { WardenRequestError } from '../../daemon/lib/index.ts';
+import { WardenRequestError, WardenStuckLadder } from '../../daemon/lib/index.ts';
 import {
   at,
   enabled,
@@ -579,7 +579,15 @@ describe('the liveness reflex', () => {
     const off = harness({ config: enabled({ enabled: false }), fleet: [session({ id: 's1' })] });
     const held = harness({
       config: enabled({
-        mayActAlone: { nudge: false, resume: true, restart: true, failover: true, stop: false, closeLeftovers: true },
+        mayActAlone: {
+          nudge: false,
+          resume: true,
+          restart: true,
+          failover: true,
+          stop: false,
+          closeLeftovers: true,
+          kill: true,
+        },
       }),
       fleet: [session({ id: 's1' })],
     });
@@ -604,6 +612,47 @@ describe('the liveness reflex', () => {
 
     // Assert
     should(subject.state().actions?.[0]).match({ outcome: 'failed', detail: 'The nudge did not take: nudge refused.' });
+  });
+
+  it('should hand the stuck ladder events to it, keep the state it writes and list its acts', async () => {
+    // Arrange
+    const done: string[] = [];
+    const ladder = new WardenStuckLadder({
+      remedies: {
+        interrupt: async id => void done.push(`interrupt ${id}`),
+        nudge: async (id, words) => void done.push(`say ${id} ${words}`),
+        stop: async () => undefined,
+      },
+      ownerHold: async () => undefined,
+      working: async () => true,
+      lead: async () => 'lead',
+      journal: { record: () => undefined },
+      nowMs: () => Date.parse('2026-12-18T18:00:00.000Z'),
+    });
+    const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })], ladder });
+
+    // Act
+    const actual = await subject.service.reflex([{ sessionId: 's1', kind: 'interrupt' }]);
+    const interrupted = await subject.service.interrupted();
+
+    // Assert
+    should(actual).deepEqual({ frozen: false });
+    should(done).deepEqual(['interrupt s1', 'say s1 You looked stuck. Resume, or retry the last step.']);
+    should([...interrupted]).deepEqual([['s1', '2026-12-18T18:00:00.000Z']]);
+    should(subject.state().actions?.[0]).match({ action: 'interrupt', outcome: 'done', by: 'warden', actor: 'auto' });
+  });
+
+  it('should leave the stuck ladder events alone when it has no ladder', async () => {
+    // Arrange
+    const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })] });
+
+    // Act
+    const actual = await subject.service.reflex([{ sessionId: 's1', kind: 'unanswered' }]);
+
+    // Assert
+    should(actual).deepEqual({ frozen: false });
+    should(subject.remedies).deepEqual([]);
+    should((await subject.service.interrupted()).size).equal(0);
   });
 
   it('should only journal a frozen ferret and say so, leaving the flag to the next sweep', async () => {

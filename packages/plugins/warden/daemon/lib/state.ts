@@ -359,6 +359,8 @@ export interface WardenRuntimeState {
    */
   readonly lastAnomalies?: readonly WardenAnomaly[];
   readonly blessings?: BlessingStore;
+  /** The stuck ladder's durable step 3: when each ferret was interrupted (`stuck-ladder.ts`). Forgotten when it answers. */
+  readonly interrupted?: Readonly<Record<string, { readonly at: string }>>;
   /** How many times in a row each flag on a ferret was cleared, so the next clear lasts longer. */
   readonly clearStreaks?: ClearStreakStore;
   /** The flags Jev passed on that still stand (`passedOnKey` in `triage.ts`), so it is not asked about them again. */
@@ -487,6 +489,7 @@ const RuntimeStateSchema = z.object({
   backoff: z.record(z.string(), BackoffSchema).optional(),
   assignedQueue: z.array(AnomalySchema).optional(),
   failover: FailoverStateSchema.optional(),
+  interrupted: z.record(z.string(), z.object({ at: Instant })).optional(),
   triageDay: TriageDaySchema.optional(),
   investigations: z.array(InvestigationRecordSchema).optional(),
   costAverage: CostAverageSchema.optional(),

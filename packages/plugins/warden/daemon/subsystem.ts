@@ -87,6 +87,8 @@ import {
   WardenSweepLoop,
   type StuckAskerPorts,
   WardenStuckAsker,
+  ACTIVE_MONITORED,
+  WardenStuckLadder,
   WardenSweepService,
   type WardenSpawner,
   type WardenReadScope,
@@ -391,6 +393,37 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return [];
     }
   };
+  // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
+  // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to act: the mover reads it, and so
+  // does the stuck ladder before it types Escape or stops a ferret (a screen a person holds is theirs).
+  // GAP(warden): a terminal or browser the ferret handed to the owner is not on any 5.0 port, so it is not checked.
+  const ownerHeld = async (sessionId: string): Promise<string | undefined> => {
+    const held = host.accounts?.()?.ownerHold?.(sessionId);
+    if (held === undefined)
+      return "whether something of the owner's is open on it could not be checked (Accounts did not answer)";
+    if (held)
+      return 'it has something of the owner open (an input, a sign-in approval on their phone, a plan or a secret it copied)';
+    return await ownerHoldReason(
+      {
+        inputCardOpen: () => false,
+        phoneApprovalOpen: () => false,
+        planAwaitingOwner: () => false,
+        heldSecrets: () => 0,
+        surfaceAsked: async () => false,
+        state: async id => {
+          const [summary, prompt] = await Promise.all([ferrets.get(id as FerretId), ferrets.prompt?.(id as FerretId)]);
+          if (summary === undefined || prompt === undefined) return undefined;
+          return {
+            status: statusOf(summary),
+            ...(prompt.permissionRequest === undefined ? {} : { permissionRequest: prompt.permissionRequest }),
+            ...(ownerFacingDialog(prompt.dialog) === undefined ? {} : { harnessDialog: prompt.dialog }),
+          };
+        },
+      },
+      sessionId,
+    );
+  };
+
   // The ferrets the mover could not move, as ONE machine item (`auto-move-failures.ts`), beside the stuck-input list below.
   // It lists a ferret where the failure is recorded, and drops it once the ferret is moved, stopped or gone.
   let autoMoveService: WardenAutoMoveService | undefined;
@@ -445,38 +478,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     movedByItself: async sessionId => await agenda.withdrawMoveProposals(sessionId),
     lead: async request => await leadTeller.tell(request),
     facts: async () => await facts.facts(),
-    // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
-    // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to move.
-    // GAP(warden): a terminal or browser the ferret handed to the owner is not on any 5.0 port, so it is not checked.
-    ownerHold: async sessionId => {
-      const held = host.accounts?.()?.ownerHold?.(sessionId);
-      if (held === undefined)
-        return "whether something of the owner's is open on it could not be checked (Accounts did not answer)";
-      if (held)
-        return 'it has something of the owner open (an input, a sign-in approval on their phone, a plan or a secret it copied)';
-      return await ownerHoldReason(
-        {
-          inputCardOpen: () => false,
-          phoneApprovalOpen: () => false,
-          planAwaitingOwner: () => false,
-          heldSecrets: () => 0,
-          surfaceAsked: async () => false,
-          state: async id => {
-            const [summary, prompt] = await Promise.all([
-              ferrets.get(id as FerretId),
-              ferrets.prompt?.(id as FerretId),
-            ]);
-            if (summary === undefined || prompt === undefined) return undefined;
-            return {
-              status: statusOf(summary),
-              ...(prompt.permissionRequest === undefined ? {} : { permissionRequest: prompt.permissionRequest }),
-              ...(ownerFacingDialog(prompt.dialog) === undefined ? {} : { harnessDialog: prompt.dialog }),
-            };
-          },
-        },
-        sessionId,
-      );
-    },
+    ownerHold: ownerHeld,
     // Ferrets reads no background job and its move refuses one in flight (never forced), so the mover sees none: a
     // ferret with jobs is refused by the move's own check and the owner is told, as a failed move. The ask-to-stop and
     // force-stop paths need a Ferrets read of the jobs that 5.0 does not publish yet (GAP).
@@ -554,6 +556,19 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     nowMs,
   };
   const stuckAsker = new WardenStuckAsker(stuckPorts);
+  // Steps 3 and 4 of the stuck ladder (`stuck-ladder.ts`): interrupt a ferret that did not answer the nudge, stop one that did not
+  // answer that, and tell its lead. A ferret counts as working while its status says so, or says the ladder interrupted it.
+  const stuckLadder = new WardenStuckLadder({
+    remedies,
+    ownerHold: ownerHeld,
+    working: async id => {
+      const status = (await fleetNow()).find(session => session.config.id === id)?.state.status;
+      return status !== undefined && (ACTIVE_MONITORED.includes(status) || status === 'interrupted');
+    },
+    lead: async request => await leadTeller.tell(request),
+    journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+    nowMs,
+  });
   const service = new WardenSweepService(
     {
       orphans: {
@@ -599,6 +614,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         // A monitor that has stopped seeing is ONE fault of this daemon, never one per ferret.
         monitorStalled: () => monitorOn() && liveness.stalled(),
       },
+      ladder: stuckLadder,
       spawner,
       artifacts: onceFiled(artifacts),
       state: stuckPorts.state,
@@ -810,7 +826,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
           const config = await service.currentConfig();
           // Not allowed to nudge: a frozen verdict does not wait for a nudge that will never come (`reflexAssess`).
           const nudgeAllowed = config.enabled && config.mayActAlone.nudge;
-          const events = await liveness.tick({ nudgeAllowed });
+          const events = await liveness.tick({ nudgeAllowed, interrupted: await service.interrupted() });
           const result = await loop.exclusive(async () => await service.reflex(events));
           if (result.frozen) loop.trigger();
         } catch (error) {

@@ -303,6 +303,7 @@ const WardenActionKindSchema = z.enum([
   'revive',
   'approve_command',
   'refuse_command',
+  'interrupt',
 ]);
 export type WardenActionKind = z.infer<typeof WardenActionKindSchema>;
 const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
@@ -413,6 +414,7 @@ export const WardenJevCheckSchema = z.object({
     'revive',
     'approve_command',
     'refuse_command',
+    'interrupt',
   ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),

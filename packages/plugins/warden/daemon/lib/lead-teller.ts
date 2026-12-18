@@ -193,6 +193,13 @@ export async function sendToLead(
   return typed;
 }
 
+/**
+ * Whether a cause is tracked until it is resolved (reconciliation reads a ferret that is no longer dead, or a login that moved, as
+ * resolved). A silent ferret is a plain notice: it is still running, so that reading would drop it before it was typed.
+ */
+const unresolvedCause = (cause: LeadCause): boolean =>
+  cause.kind === 'died' ? cause.outcome.status === 'left' : cause.kind !== 'unanswered';
+
 /** The id one incident is stored under for one lead: a restart or a replay finds the same receipt, never a second one. */
 const leadSendId = (key: string, lead: string): string =>
   'warden-lead-' +
@@ -297,11 +304,13 @@ export class WardenLeadTeller {
         sourceRef: 'warden-lead-report.' + request.cause.kind + '.' + wordOf(request.causeKey).slice(0, 40),
         ...(request.ownerItem === undefined ? {} : { ownerItem: request.ownerItem }),
         anomalyKind: 'lead_' + request.cause.kind,
-        unresolved: request.cause.kind !== 'died' || request.cause.outcome.status === 'left',
+        unresolved: unresolvedCause(request.cause),
         status: byId.get(request.sessionId)?.state.status,
         ...(request.cause.kind === 'died'
           ? { diedAt: request.cause.diedAt }
-          : { from: await this.ports.mask(request.cause.from) }),
+          : request.cause.kind === 'unanswered'
+            ? {}
+            : { from: await this.ports.mask(request.cause.from) }),
       };
     } catch {
       return this.unsent(request, 'redaction');

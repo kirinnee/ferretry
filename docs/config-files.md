@@ -714,6 +714,17 @@ of closing. No Jev, no investigation, nothing spent. It is `mayActAlone.closeLef
 with it off the Warden lists the recommendation once under Recent triggers instead. Every close is listed
 there too, and journalled as `fleet.warden_leftover_closed`.
 
+**A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
+life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses
+Escape through Mailbox and types "You looked stuck. Resume, or retry the last step.", writing `interruptedAt` to its
+state first, so a restart never presses it twice. Five minutes after that with still no strong life sign (the first minute
+is the interrupt's own echo and does not count; a restarted daemon counts five minutes it watched itself) the ferret is
+stopped as the Warden, with the reason "no answer after a nudge and an interrupt", and its lead is told once (the owner
+gets a quiet notice when it has none). A strong life sign at any point ends the ladder. It never enters a ferret the owner
+stopped, one waiting on its owner or on a declared wait, an interactive one, or one with something of the owner's open (an
+input, a prompt, a dialog): there Escape would be typing into their screen. The stop is `mayActAlone.kill` (default **on**;
+turning it back on from off is held for the owner); with it off the lead is only told, and the ferret keeps running.
+
 ### Moving a ferret that hit a limit
 
 > **5.0: the Warden proposes, you approve.** Every move this section describes goes to a different login, and the Warden

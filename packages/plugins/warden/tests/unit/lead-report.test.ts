@@ -331,6 +331,23 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
   });
 });
 
+describe('what a lead is told about a ferret that did not answer', () => {
+  it('should say the Warden stopped it, why, and offer to start it again', () => {
+    const report = buildLeadReport(WREN, { kind: 'unanswered', stopped: true });
+    should(report.happened).equal('wren did not answer a nudge or an interrupt, so the Warden stopped it.');
+    should(report.why).containEql('five minutes after an interrupt');
+    should(report.options.flatMap(option => option.commands)).containEql('fy resume wren-1');
+    should(leadMessage(report)).containEql('Warden notice about your ferret wren (wren-1)');
+  });
+
+  it('should say the Warden did not stop it when mayActAlone.kill is off, and offer the stop', () => {
+    const report = buildLeadReport(WREN, { kind: 'unanswered', stopped: false });
+    should(report.happened).containEql('The Warden did not stop it.');
+    should(report.why).containEql('mayActAlone.kill');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+});
+
 describe('what the owner reads when there is no lead', () => {
   it('should say investigations need approval even when both logins are allowed', () => {
     const report = buildLeadReport(WREN, {

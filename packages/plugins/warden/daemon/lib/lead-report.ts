@@ -96,6 +96,11 @@ export type LeadCause =
       readonly why: CannotMoveWhy;
       readonly resetAt?: number;
       readonly resumesItself?: boolean;
+    }
+  | {
+      /** The stuck ladder's end: the ferret answered neither a nudge nor an interrupt. `stopped`: the Warden stopped it. */
+      readonly kind: 'unanswered';
+      readonly stopped: boolean;
     };
 
 export type LeadCauseKind = LeadCause['kind'];
@@ -350,6 +355,33 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
   }
 }
 
+function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'unanswered' }>): LeadReport {
+  const silence =
+    'It showed no output, token or command progress after a nudge, and none for five minutes after an interrupt (Escape) that told it to resume or retry its last step.';
+  return cause.stopped
+    ? {
+        kind: 'unanswered',
+        ferret,
+        happened: `${ferret.name} did not answer a nudge or an interrupt, so the Warden stopped it.`,
+        why: silence,
+        options: [
+          { label: 'Start it again yourself', commands: [resume(ferret)] },
+          MOVE_TO_ANOTHER_FOR(ferret),
+          { label: 'Leave it stopped if its work is done', commands: [] },
+        ],
+      }
+    : {
+        kind: 'unanswered',
+        ferret,
+        happened: `${ferret.name} did not answer a nudge or an interrupt. The Warden did not stop it.`,
+        why: `${silence} warden.yaml does not let the Warden stop a ferret by itself (mayActAlone.kill).`,
+        options: [
+          { label: 'Stop it', commands: [stop(ferret)] },
+          { label: 'Leave it running if it is doing slow work you know about', commands: [] },
+        ],
+      };
+}
+
 /** The one message a cause makes: what happened, why, and what the lead can do about it. */
 export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadReport {
   switch (cause.kind) {
@@ -359,6 +391,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return moveRejectedReport(ferret, cause);
     case 'cannot_move':
       return cannotMoveReport(ferret, cause);
+    case 'unanswered':
+      return unansweredReport(ferret, cause);
   }
 }
 

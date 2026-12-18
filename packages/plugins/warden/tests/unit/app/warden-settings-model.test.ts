@@ -117,7 +117,15 @@ describe('wardenSummary', () => {
     // Arrange
     const config = llm({
       accounts: [{ agent: 'claude-default', model: 'claude-sonnet-5-5' }, { agent: 'claude-spare' }],
-      mayActAlone: { nudge: true, resume: false, restart: false, failover: false, stop: true, closeLeftovers: true },
+      mayActAlone: {
+        nudge: true,
+        resume: false,
+        restart: false,
+        failover: false,
+        stop: true,
+        closeLeftovers: true,
+        kill: true,
+      },
     });
 
     // Act
@@ -143,7 +151,15 @@ describe('wardenSummary', () => {
   it('should say every verdict waits when nothing may act alone', () => {
     // Arrange
     const config = llm({
-      mayActAlone: { nudge: false, resume: false, restart: false, failover: false, stop: false, closeLeftovers: true },
+      mayActAlone: {
+        nudge: false,
+        resume: false,
+        restart: false,
+        failover: false,
+        stop: false,
+        closeLeftovers: true,
+        kill: true,
+      },
     });
 
     // Act / Assert

@@ -184,7 +184,8 @@ import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
 import { sendToLead } from './lead-teller.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
-import type { ReflexEvent } from './liveness-monitor.ts';
+import { isLadderEvent, type LadderEvent, type ReflexEvent } from './liveness-monitor.ts';
+import type { WardenStuckLadder } from './stuck-ladder.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
 import {
   detectOrphanedTasks,
@@ -615,6 +616,8 @@ export interface WardenSweepPorts {
   readonly stuckInput?: WardenStuckInputPort;
   /** Ferrets whose messages wait in Ferretry's queue far past due. Absent: none is looked for. */
   readonly stuckInbox?: WardenStuckInboxPort;
+  /** Steps 3 and 4 of the stuck ladder (`stuck-ladder.ts`). Absent: a frozen ferret is only reported, as before. */
+  readonly ladder?: WardenStuckLadder;
   /** Jev's checks, one record each, kept beside the reports (`jev-checks.ts`). */
   readonly jevChecks: WardenJevCheckLog;
   /** Wall-clock milliseconds. */
@@ -1416,12 +1419,17 @@ export class WardenSweepService {
    * on here: it is journalled, and the next sweep raises it as a flag that goes through the layers like
    * any other. Answers whether anything froze, so the caller can bring that sweep forward.
    */
-  async reflex(events: readonly ReflexEvent[]): Promise<{ readonly frozen: boolean }> {
+  async reflex(events: readonly (ReflexEvent | LadderEvent)[]): Promise<{ readonly frozen: boolean }> {
     if (events.length === 0) return { frozen: false };
     const config = parseStoredWardenConfig(await this.ports.config.read()).config;
     let state = parseWardenRuntimeState(await this.ports.state.read());
     const at = new Date(this.ports.nowMs()).toISOString();
+    const ladderEvents: LadderEvent[] = [];
     for (const event of events) {
+      if (isLadderEvent(event)) {
+        ladderEvents.push(event);
+        continue;
+      }
       const quiet = Math.floor(event.assessment.quietSeconds / 60);
       if (event.kind === 'frozen') {
         this.ports.journal.record('fleet.warden_frozen', {
@@ -1454,8 +1462,24 @@ export class WardenSweepService {
         });
       }
     }
+    // Steps 3 and 4 of the stuck ladder: interrupt a ferret that did not answer the nudge, stop one that did not answer that.
+    if (this.ports.ladder !== undefined && ladderEvents.length > 0) {
+      const pass = await this.ports.ladder.run(
+        ladderEvents,
+        config,
+        state,
+        async next => await this.ports.state.write(next),
+      );
+      state = pass.acts.reduce((current, act) => this.recordAction(current, act), pass.state);
+    }
     await this.ports.state.write(state);
     return { frozen: events.some(event => event.kind === 'frozen') };
+  }
+
+  /** The ferrets the stuck ladder has interrupted (id → when): the monitor's next tick watches for their answer. */
+  async interrupted(): Promise<ReadonlyMap<string, string>> {
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    return new Map(Object.entries(state.interrupted ?? {}).map(([id, record]) => [id, record.at]));
   }
 
   /**

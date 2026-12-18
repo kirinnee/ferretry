@@ -31,6 +31,7 @@ import { ACTIVE_MONITORED } from './detect.ts';
 import {
   foldLivenessSample,
   type LivenessSample,
+  lookAfterInterrupt,
   type LivenessTrack,
   type ReflexAssessment,
   type ReflexStep,
@@ -86,6 +87,16 @@ export interface ReflexEvent {
   readonly assessment: ReflexAssessment;
 }
 
+/** What the stuck ladder (`stuck-ladder.ts`, steps 3 and 4) is told: a ferret to interrupt, one that did not answer, one that did. */
+export interface LadderEvent {
+  readonly sessionId: string;
+  readonly kind: 'interrupt' | 'unanswered' | 'answered';
+}
+
+/** Whether an event is the ladder's rather than the reflex's. */
+export const isLadderEvent = (event: ReflexEvent | LadderEvent): event is LadderEvent =>
+  event.kind === 'interrupt' || event.kind === 'unanswered' || event.kind === 'answered';
+
 /** A tick is late enough to discount when it ran this long after it was due. */
 const LIVENESS_LAG_MS = 30_000;
 
@@ -140,11 +151,26 @@ export class WardenLivenessMonitor {
    * One tick. A tick that runs well after it was due — the host was starved — moves every ferret's
    * anchor to now instead of judging it: the silence it would measure is partly the machine's.
    */
-  async tick(options: { readonly nudgeAllowed: boolean }): Promise<readonly ReflexEvent[]> {
+  tick(options: { readonly nudgeAllowed: boolean; readonly interrupted?: undefined }): Promise<readonly ReflexEvent[]>;
+  /** With the ferrets already interrupted (id → when, from the Warden's durable state) the monitor also tells the ladder. */
+  tick(options: {
+    readonly nudgeAllowed: boolean;
+    readonly interrupted?: ReadonlyMap<string, string>;
+  }): Promise<readonly (ReflexEvent | LadderEvent)[]>;
+  async tick(options: {
+    readonly nudgeAllowed: boolean;
+    readonly interrupted?: ReadonlyMap<string, string> | undefined;
+  }): Promise<readonly (ReflexEvent | LadderEvent)[]> {
+    const interrupted = options.interrupted;
     const nowMs = this.ports.nowMs();
     const late = this.lastTickMs !== undefined && nowMs - this.lastTickMs - this.tickSeconds * 1000 >= LIVENESS_LAG_MS;
     this.lastTickMs = nowMs;
-    const targets = (await this.ports.targets()).filter(target => ACTIVE_MONITORED.includes(target.status));
+    // An interrupted ferret stays watched while its status says so: the interrupt itself moves it there.
+    const targets = (await this.ports.targets()).filter(
+      target =>
+        ACTIVE_MONITORED.includes(target.status) ||
+        (target.status === 'interrupted' && interrupted?.has(target.id) === true),
+    );
     const present = new Set(targets.map(target => target.id));
     for (const id of new Set([
       ...this.tracks.keys(),
@@ -158,7 +184,7 @@ export class WardenLivenessMonitor {
       this.firstLookAt.delete(id);
       this.launchedAt.delete(id);
     }
-    const events: ReflexEvent[] = [];
+    const events: (ReflexEvent | LadderEvent)[] = [];
     const blind: string[] = [];
     for (const target of targets) {
       if (!this.firstLookAt.has(target.id)) this.firstLookAt.set(target.id, nowMs);
@@ -169,11 +195,13 @@ export class WardenLivenessMonitor {
       // A launch announced since the last look: the clock began then, not at this look.
       const folded = launchMs === undefined ? looked : { ...looked, anchorAt: new Date(launchMs).toISOString() };
       const anchored = late ? { ...folded, anchorAt: new Date(nowMs).toISOString(), frozenTicks: 0 } : folded;
+      // A ferret at its prompt or on a question is waiting on its owner: a nudge would only type into
+      // their conversation. (Its helpers used to look like a live subprocess and hid this.)
+      const handedBack = target.waiting || target.mode === 'interactive';
+      const suspended = late || handedBack || waitingOnOwner(target.turnState, false);
       const step = reflexStep(anchored, nowMs, reflexSettingsFor(target, this.tickSeconds), {
         nudgeAllowed: options.nudgeAllowed,
-        // A ferret at its prompt or on a question is waiting on its owner: a nudge would only type into
-        // their conversation. (Its helpers used to look like a live subprocess and hid this.)
-        suspended: late || target.waiting || target.mode === 'interactive' || waitingOnOwner(target.turnState, false),
+        suspended,
       });
       this.tracks.set(target.id, step.track);
       // Watched only when the look SAW something: a ferret whose screen and transcript both could not be
@@ -184,7 +212,31 @@ export class WardenLivenessMonitor {
       if (settled.track !== step.track) this.tracks.set(target.id, settled.track);
       if (settled.nudge) events.push({ sessionId: target.id, kind: 'nudge', assessment: settled.assessment });
       if (settled.frozen) events.push({ sessionId: target.id, kind: 'frozen', assessment: settled.assessment });
+      if (interrupted !== undefined) {
+        const interruptedAt = interrupted.get(target.id);
+        // Step 3 is for a ferret CONFIRMED frozen after a nudge and not suspended; an interrupted one is judged only on what it
+        // does next. Its status says it was interrupted, so a turn that is over is no reason to let it go: only a declared wait
+        // or an interactive pane (the owner's) is, and so is a relaunch since.
+        const left =
+          interruptedAt !== undefined &&
+          (handedBack ||
+            target.turnState === 'needs-input' ||
+            (launchMs !== undefined && launchMs > Date.parse(interruptedAt)));
+        const look =
+          interruptedAt === undefined || late
+            ? undefined
+            : left
+              ? 'answered'
+              : lookAfterInterrupt(interruptedAt, anchored.anchorAt, settled.track.ledger, nowMs);
+        if (interruptedAt === undefined && options.nudgeAllowed && !suspended && settled.track.frozenAt !== undefined)
+          events.push({ sessionId: target.id, kind: 'interrupt' });
+        else if (look !== undefined && look !== 'waiting') events.push({ sessionId: target.id, kind: look });
+      }
     }
+    // An interrupted ferret that is no longer there to watch — it answered and ended its turn, finished, or the owner stopped it.
+    if (interrupted !== undefined)
+      for (const id of interrupted.keys())
+        if (!targets.some(target => target.id === id)) events.push({ sessionId: id, kind: 'answered' });
     // A tick blind to EVERY ferret of several failed as a whole: the monitor's (or the host's) fault, not
     // any one ferret's — `stalled` says it once if it lasts. A tick that started late or ran long saw a
     // starved host, so its blind looks are counted against no ferret either.

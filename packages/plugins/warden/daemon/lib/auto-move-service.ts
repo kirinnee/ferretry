@@ -1117,7 +1117,10 @@ export class WardenAutoMoveService {
   ): Promise<import('./lead-teller.ts').LeadOutcome | undefined> {
     return await this.ports.lead?.({
       sessionId,
-      causeKey: causeKey + ':' + JSON.stringify(cause.kind === 'died' ? cause.outcome : cause.why),
+      causeKey:
+        causeKey +
+        ':' +
+        JSON.stringify(cause.kind === 'died' ? cause.outcome : cause.kind === 'unanswered' ? cause.stopped : cause.why),
       cause,
       ...(ownerItem === undefined ? {} : { ownerItem }),
       ...(supersedesOwnerItem === undefined ? {} : { supersedesOwnerItem }),

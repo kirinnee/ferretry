@@ -24,6 +24,7 @@ import {
   type WardenExchangeReader,
   type WardenLeftoverClose,
   type WardenStuckInboxPort,
+  type WardenStuckLadder,
   type WardenStuckInputPort,
   type WardenFleetSession,
   WardenReviveService,
@@ -278,6 +279,8 @@ export function harness(
       sessionId: string,
     ) => Promise<{ readonly recentTurns: readonly string[]; readonly paneTail?: string }>;
     readonly redact?: (text: string) => string;
+    /** The stuck ladder (steps 3 and 4), when a test is about one. */
+    readonly ladder?: WardenStuckLadder;
     /** Make one remedy throw. */
     readonly remedyFails?: string;
     /** What a leftover close does; one closed, none left alone, by default. */
@@ -368,6 +371,7 @@ export function harness(
       resume: async (sessionId, message) => remedy('resume', sessionId, message ?? ''),
       restart: async (sessionId, message) => remedy('restart', sessionId, message ?? ''),
       stop: async (sessionId, reason) => remedy('stop', sessionId, reason),
+      interrupt: async sessionId => remedy('interrupt', sessionId, ''),
       closeLeftoverBrowsers: async sessionId => {
         remedy('close_leftover', sessionId, '');
         return await (options.closeLeftoverBrowsers?.(sessionId) ?? Promise.resolve({ closed: 1, leftAlone: [] }));
@@ -524,6 +528,7 @@ export function harness(
           .slice(0, limit);
       },
     },
+    ...(options.ladder === undefined ? {} : { ladder: options.ladder }),
     nowMs: () => options.now?.() ?? NOW,
     capabilities: () => {
       capability += 1;
