@@ -1,5 +1,6 @@
 import { parseProcessFrame, parseHostFrame } from '../../../bus/lib/parse.ts';
 import { describe, expect, test } from 'bun:test';
+import { type ByteLink, FramedTransport } from '../../../bus/index.ts';
 import { BUS_ERROR_SENTENCES, type BusClosed } from '../../../contract/bus/index.ts';
 import {
   FORWARD_HELD_FRAMES,
@@ -685,5 +686,125 @@ describe('streams a link leaves open in the shared engine', () => {
     outer.drain();
     // Assert
     expect(outer.sent).toEqual([]);
+  });
+});
+
+describe('an outer transport that fires its drain listeners from inside send', () => {
+  const open = (stream: string): unknown => ({
+    t: 'stream-open',
+    stream,
+    caller: 'work',
+    topic: 'tail',
+    from: 'none',
+    window: 4,
+  });
+  const opens = (frames: unknown[]): string[] =>
+    frames.flatMap(frame => {
+      const f = frame as { t: string; stream: string };
+      return f.t === 'stream-open' ? [f.stream] : [];
+    });
+
+  /** A Port whose send, like a framed transport finishing a partial write, drains its listeners before it answers. */
+  class EagerPort extends Port {
+    eager = false;
+    override send(frame: unknown): 'sent' | 'full' | 'closed' {
+      const result = super.send(frame);
+      if (this.eager && result === 'sent') this.drain();
+      return result;
+    }
+  }
+
+  test('a drain fired inside send does not send the head frame twice or book the wrong frame', () => {
+    // Arrange
+    const inner = new Port();
+    const outer = new EagerPort();
+    new Forwarder('h1', inner, outer);
+    outer.answer = 'full';
+    inner.hear(open('s1'));
+    inner.hear(open('s2'));
+    outer.answer = 'sent';
+    outer.eager = true;
+    // Act
+    outer.drain();
+    // Assert: each open reached the engine once, in order, and the link settles both when it ends
+    expect(outer.sent).toHaveLength(2);
+    expect(new Set(opens(outer.sent)).size).toBe(2);
+    outer.sent.length = 0;
+    inner.close();
+    expect(outer.sent).toHaveLength(2);
+    expect(outer.sent.every(frame => (frame as { t: string }).t === 'stream-close')).toBe(true);
+  });
+
+  test('a drain fired inside send does not repeat a settling frame', () => {
+    // Arrange
+    const inner = new Port();
+    const outer = new EagerPort();
+    new Forwarder('h1', inner, outer);
+    inner.hear(open('s1'));
+    inner.hear(open('s2'));
+    outer.sent.length = 0;
+    outer.answer = 'full';
+    inner.close();
+    outer.answer = 'sent';
+    outer.eager = true;
+    // Act
+    outer.drain();
+    // Assert
+    expect(outer.sent).toHaveLength(2);
+    expect(new Set(outer.sent.map(frame => (frame as { stream: string }).stream)).size).toBe(2);
+  });
+
+  test('a real framed transport that finishes a partial write inside send stays in order, once each', () => {
+    // Arrange: a link that takes bytes only when told to, and a transport capped at 200 bytes
+    const written: number[] = [];
+    let budget = 0;
+    const writable = new Set<() => void>();
+    const link: ByteLink = {
+      write: bytes => {
+        const taken = Math.min(budget, bytes.length);
+        budget -= taken;
+        for (const byte of bytes.subarray(0, taken)) written.push(byte);
+        return taken;
+      },
+      onData: () => () => undefined,
+      onWritable: listener => {
+        writable.add(listener);
+        return () => writable.delete(listener);
+      },
+      onClose: () => () => undefined,
+      close: () => undefined,
+    };
+    const decode = (): string[] => {
+      const bytes = Uint8Array.from(written);
+      const out: string[] = [];
+      for (let at = 0; at + 4 <= bytes.length; ) {
+        const length = new DataView(bytes.buffer).getUint32(at);
+        if (at + 4 + length > bytes.length) break;
+        const frame = JSON.parse(new TextDecoder().decode(bytes.subarray(at + 4, at + 4 + length))) as {
+          t: string;
+          stream: string;
+        };
+        if (frame.t === 'stream-open') out.push(frame.stream);
+        at += 4 + length;
+      }
+      return out;
+    };
+    const outer = new FramedTransport<unknown>(link, 200);
+    const inner = new Port();
+    new Forwarder('h1', inner, outer);
+    for (let i = 1; i <= 4; i += 1) inner.hear(open(`s${i}`));
+    // Three opens queue (97 bytes each, the cap is 200) and the fourth is held; the link takes 150 bytes, a partial write
+    budget = 150;
+    for (const listener of [...writable]) listener();
+    // then everything: the held fourth is sent, the transport finishes its write inside that send and fires its drains
+    budget = Number.MAX_SAFE_INTEGER;
+    // Act: the link drains everything while the forwarder sends the held head, then a fifth open arrives
+    expect(() => inner.hear(open('s5'))).not.toThrow();
+    for (const listener of [...writable]) listener();
+    // Assert
+    const streams = decode();
+    expect(streams).toHaveLength(5);
+    expect(new Set(streams).size).toBe(5);
+    expect(streams.map(stream => stream.split('.').at(-1))).toEqual(['1', '2', '3', '4', '5']);
   });
 });

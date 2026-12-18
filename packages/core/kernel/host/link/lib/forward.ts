@@ -106,6 +106,8 @@ export class Forwarder {
   private minted = 0;
   private stops: Cancel[] = [];
   private done = false;
+  /** A direction being flushed: a transport may fire its drain listeners from inside `send`, and that must not re-enter. */
+  private readonly flushing = { inward: false, outward: false };
 
   constructor(
     readonly name: string,
@@ -203,11 +205,19 @@ export class Forwarder {
   private flush(direction: 'outward' | 'inward'): void {
     const to = direction === 'outward' ? this.outer : this.inner;
     const queue = this.held[direction];
-    while (!this.done && queue.length > 0) {
-      const result = to.send(queue[0]);
-      if (result === 'full') return;
-      if (result === 'sent' && direction === 'outward') this.delivered(queue[0]);
-      queue.shift();
+    // A nested call (a drain fired synchronously from inside `send`) returns: the outer loop below carries on with the queue.
+    if (this.flushing[direction]) return;
+    this.flushing[direction] = true;
+    try {
+      while (!this.done && queue.length > 0) {
+        const frame = queue[0];
+        const result = to.send(frame);
+        if (result === 'full') return;
+        if (result === 'sent' && direction === 'outward') this.delivered(frame);
+        queue.shift();
+      }
+    } finally {
+      this.flushing[direction] = false;
     }
   }
 
@@ -235,8 +245,15 @@ export class Forwarder {
     const release = (): void => {
       for (const stop of stops) stop();
     };
+    let draining = false;
     const drain = (): void => {
-      while (frames.length > 0 && this.outer.send(frames[0]) !== 'full') frames.shift();
+      if (draining) return;
+      draining = true;
+      try {
+        while (frames.length > 0 && this.outer.send(frames[0]) !== 'full') frames.shift();
+      } finally {
+        draining = false;
+      }
       if (frames.length === 0) release();
     };
     drain();
