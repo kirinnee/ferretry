@@ -19,6 +19,9 @@ const ID = /^[a-f0-9]{12}$/u;
  * wrapper in the pane (`output.log`, `exit.json`). The daemon reads those two files with plain reads: it never appends.
  */
 export class StateJobFiles implements JobFilesPort {
+  /** Per job, the stop request in flight: what makes `requestStop` check-then-write one caller at a time. */
+  private readonly stopLocks = new Map<string, Promise<void>>();
+
   constructor(
     private readonly state: Pick<
       StatePort,
@@ -97,9 +100,35 @@ export class StateJobFiles implements JobFilesPort {
     await this.state.write(this.tree, '' as never, this.name(owner, id, 'reported'));
   }
 
+  /**
+   * Create-if-absent, atomically as far as this daemon can tell: the check and the write run one after another per job (the
+   * daemon is the only writer of `stop`), so two overlapping stops can never both find it absent. The FIRST request stands:
+   * an existing marker, even an empty one (an earlier daemon wrote it bare, so it is a stop in flight no one is named for), is
+   * never rewritten.
+   */
   async requestStop(owner: string, id: string, stop: JobStop): Promise<void> {
-    if ((await this.readStop(owner, id)) !== undefined) return; // the first request stands
-    await this.state.write(this.tree, `${JSON.stringify(stop)}\n` as never, this.name(owner, id, 'stop'));
+    const key = this.name(owner, id);
+    const before = this.stopLocks.get(key) ?? Promise.resolve();
+    const mine = before.then(async () => {
+      if (await this.hasStopMarker(owner, id)) return;
+      await this.state.write(this.tree, `${JSON.stringify(stop)}\n` as never, this.name(owner, id, 'stop'));
+    });
+    const tail = mine.catch(() => undefined);
+    this.stopLocks.set(key, tail);
+    try {
+      await mine;
+    } finally {
+      if (this.stopLocks.get(key) === tail) this.stopLocks.delete(key);
+    }
+  }
+
+  private async hasStopMarker(owner: string, id: string): Promise<boolean> {
+    try {
+      await stat(this.path(owner, id, 'stop'));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async readStop(owner: string, id: string): Promise<JobStop | undefined> {
