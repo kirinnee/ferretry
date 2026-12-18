@@ -39,6 +39,23 @@ tile inherits them:
 
 A centred figure is centred with `margin-inline: auto`, not by hoping the column is as wide as the figure.
 
+## Full-screen dialogs
+
+The shared `Dialog` exported by `@ferretry/app/ui` accepts `variant="fullscreen"` (the default remains `centred`).
+It paints the whole visible viewport in the current panel tokens, in light or dark, with square screen edges and
+safe-area padding inside the panel. The header and footer stay outside its one scrolling body; the overlay follows
+the software keyboard's visible box. Entry motion runs only when reduced motion is not requested.
+
+Use `dismissible={false}` when a Request must be answered or explicitly dismissed. That blocks Escape, repeated
+platform/browser Back, scrim taps and the header close button. The caller supplies its own answer/dismiss actions in
+the body or footer and closes through `open`. Full-screen dialogs reserve one same-address history entry and remove
+it on close. All Dialogs make the background inert, lock document scrolling, trap focus, and restore the opener on
+close or unmount; nested Dialogs retain the background lock until the last one closes.
+
+This is the primitive only: the vault input/Requests migration is a separate change. The browser fixture is
+`packages/app/tests/integration/fixtures/fullscreen-dialog-scene.tsx`; `fullscreen-dialog.test.ts` checks phone and
+wide geometry, light/dark, safe areas, keyboard space, focus, inertness, scrolling and close rules.
+
 ## The gate
 
 [`tests/support/browser/round-safe.ts`](../../../packages/app/tests/support/browser/round-safe.ts) is geometric, not a human

@@ -1,5 +1,5 @@
 /* ═══ THE DIALOG (ui/dialog.tsx) ═══════════════════════════════════════════════════════════════
-   The app's ONE centred modal. The panel is the shared panel (`kt-panel`), so every style draws its
+   The app's modal, centred by default or full-screen. The shared panel (`kt-panel`) lets every style draw its
    own surface, edge and shadow; this file owns only the geometry:
 
      - centred on both axes inside the visible box (`kt-overlay` follows the keyboard), never wider
@@ -40,6 +40,22 @@
   font-family: var(--font-ui, inherit);
   /* A body that is a scroller must not chain to the page behind. */
   overscroll-behavior: contain;
+}
+/* A Request is the only surface on screen. Keep safe areas INSIDE the painted panel, with the
+   header/footer outside the one scrolling body. The overlay already follows the visual keyboard box. */
+.fy-dialog[data-variant='fullscreen'] {
+  box-sizing: border-box;
+  padding: 0;
+  /* Some panel styles are translucent. An opaque ground keeps the app behind out of view. */
+  background: var(--bg);
+}
+.fy-dialog[data-variant='fullscreen'] .fy-dialog__panel {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: var(--inset-top) var(--inset-right) var(--safe-bottom) var(--inset-left);
 }
 /* DARK: a dark panel on a near-black scrim has only its 1px edge to say where it ends, and the shared panel's decorative
    hairline (`--border`) read 1.1-2.1:1 against the scrim in six of the twelve dark palettes. The control edge
