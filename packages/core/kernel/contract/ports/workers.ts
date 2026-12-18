@@ -85,7 +85,23 @@ export interface WorkerLimits {
   readonly maxResultBytes?: number;
 }
 
+/** What a supervised database worker says of itself: the part the host's doctor reads. */
+export interface StoreHealth {
+  readonly state: 'up' | 'restarting' | 'down' | 'closed';
+  /** Times the worker was terminated and reopened. */
+  readonly restarts: number;
+  /** The last sentence the supervisor recorded: why it restarted, or why it stopped. */
+  readonly lastError?: string;
+}
+
 export interface WorkersPort {
   /** A Bun worker thread from the subsystem's own package (a module URL resolved from the half). */
   start(moduleUrl: URL, options?: WorkerStartOptions): WorkerHandle;
+  /**
+   * A database store tells the host it is supervised, so the doctor can name it when its worker keeps dying: `health`
+   * is read at each doctor run; the returned cancel is called when the store closes. Absent: nothing is told.
+   */
+  track?(store: string, health: () => StoreHealth): Cancel;
+  /** A sentence about a store's worker for the host's log (a restart, or the stop). Absent: nothing is logged. */
+  warn?(store: string, sentence: string): void;
 }

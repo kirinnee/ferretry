@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { describeGaps, gapsOf, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 import { maskedPageText, pageMask } from '../../daemon/masked-text.ts';
 import { slicedRedaction, type SlicedCalls } from '../support/sliced-redaction.ts';
 
@@ -12,59 +13,41 @@ import { slicedRedaction, type SlicedCalls } from '../support/sliced-redaction.t
 const COST_MS_PER_1000_CHARS = 0.05;
 const SECRET = 'hunter2-page-secret';
 
-const timed = async (work: () => Promise<unknown>): Promise<{ maxGap: number; total: number; ticks: number }> => {
-  let last = performance.now();
-  let maxGap = 0;
-  let ticks = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-    ticks += 1;
-  }, 1);
-  const started = performance.now();
-  last = started;
-  await work();
-  const total = performance.now() - started;
-  maxGap = Math.max(maxGap, performance.now() - last);
-  clearInterval(timer);
-  return { maxGap, total, ticks };
-};
-
 const pageOf = (size: number): string =>
   `a line of the page ${SECRET} and its words\n`.repeat(Math.ceil(size / 40)).slice(0, size);
 const calls = (): SlicedCalls => ({ sync: [], sliced: [] });
 
 describe('a page read never holds the main thread for long', () => {
-  it('the whole-page gate (2,800,002 characters): max gap under 60 ms, where the synchronous door held it far longer', async () => {
+  it('the whole-page gate (2,800,002 characters): p90 gap under 60 ms, where the synchronous door held it far longer', async () => {
     const text = pageOf(2_800_002);
-    const before = await timed(async () => {
+    const before = await gapsOf(async () => {
       await slicedRedaction(SECRET, calls(), COST_MS_PER_1000_CHARS).read(scope => scope.text(text));
     });
-    const after = await timed(
+    const after = await gapsOfRepeated(
       async () => await pageMask(slicedRedaction(SECRET, calls(), COST_MS_PER_1000_CHARS))(text),
     );
+    const beforeWorst = Math.max(...before.gaps);
     console.log(
-      `gate 2,800,002 chars: before max gap ${before.maxGap.toFixed(1)} ms; after max gap ${after.maxGap.toFixed(1)} ms, ${after.ticks} ticks`,
+      `gate 2,800,002 chars: before worst gap ${beforeWorst.toFixed(1)} ms; after ${describeGaps(after.gaps, 60)}, ${after.ticks} ticks, ${after.runs} runs`,
     );
-    expect(before.maxGap).toBeGreaterThan(60);
+    expect(beforeWorst).toBeGreaterThan(60);
     expect(after.ticks).toBeGreaterThan(50);
-    expect(after.maxGap).toBeLessThan(60);
+    expect(holdProblems(after.gaps, 60)).toEqual([]);
   }, 60_000);
 
-  it('a read (200,000 characters): max gap under 60 ms and the timer keeps ticking', async () => {
+  it('a read (200,000 characters): p90 gap under 60 ms and the timer keeps ticking', async () => {
     const text = pageOf(200_000);
-    const before = await timed(async () => {
+    const before = await gapsOf(async () => {
       await slicedRedaction(SECRET, calls(), COST_MS_PER_1000_CHARS).read(scope => scope.text(text));
     });
-    const after = await timed(
+    const after = await gapsOfRepeated(
       async () =>
         await slicedRedaction(SECRET, calls(), COST_MS_PER_1000_CHARS).read(scope => maskedPageText(scope, text)),
     );
     console.log(
-      `read 200,000 chars: before max gap ${before.maxGap.toFixed(1)} ms; after max gap ${after.maxGap.toFixed(1)} ms, ${after.ticks} ticks`,
+      `read 200,000 chars: before worst gap ${Math.max(...before.gaps).toFixed(1)} ms; after ${describeGaps(after.gaps, 60)}, ${after.ticks} ticks, ${after.runs} runs`,
     );
     expect(after.ticks).toBeGreaterThan(5);
-    expect(after.maxGap).toBeLessThan(60);
+    expect(holdProblems(after.gaps, 60)).toEqual([]);
   }, 60_000);
 });

@@ -31,3 +31,25 @@ run `generate` and commit the result.
 
 The fixtures `tests/fixtures/app-server-0.174.0/*.jsonl` are what the pinned binary wrote to a fake model; re-record them with
 `tests/realworld/record-app-server-fixtures.test.ts`.
+
+## The link (the impure half)
+
+`../../daemon/adapters/app-server-link.ts` is the one connection from the daemon to a ferret's own `codex app-server`, behind the
+`CodexLink` port in `../link.ts`. It spawns `codex app-server proxy --sock <path>` (a raw byte pipe to the server's unix socket;
+checked against the pinned 0.174.0 binary: the proxy takes the WebSocket upgrade `ws-frame.ts` builds), speaks WebSocket and
+JSON-RPC over its stdin and stdout, and turns what the server writes into `CodexEvent`s with the pure half. The rules it keeps:
+
+- **One thread, the launch's.** After `initialize` (with `experimentalApi`) and `initialized` it resumes the thread id it was given and
+  nothing else; it never asks `thread/loaded/list`. The server writes every thread's notifications to every client (measured), so
+  events of any other thread, such as the TUI's side threads, are dropped. A thread with no turn yet has no rollout and cannot be
+  resumed (measured: "no rollout found"), so a refused resume is retried like any other lost connection.
+- **It never answers a server request.** The TUI shares the server and the first answer wins, so even `-32601` for a request this
+  client does not read would pre-empt the TUI's approval. A request becomes an event (approvals) or is logged by method and id.
+- **A lost connection is replaced** after a capped, doubling wait; waiting requests fail with `link-down`, and the stream says
+  `reconnected` and then re-states the thread with a snapshot, so the view ends open drafts and re-learns the turn state.
+- **A request's deadline fails that request only**; a reply that comes after it is dropped and can never answer another request.
+- **`stop` closes our end only:** a close frame, then the proxy child. The server and the TUI are not touched and no request is made.
+- **The log holds method names, ids, counts and field paths** and no word the server or the thread said.
+
+Declared gaps: the link follows the one thread id it was given, so a TUI that moves the conversation to a NEW thread (for example
+`/new`) leaves it blind until the launch names the new id; sending, stopping and answering approvals are later changes that use this port.
