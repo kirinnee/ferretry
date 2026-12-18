@@ -11,8 +11,10 @@ export interface Merged {
   readonly sha?: string;
 }
 type Sent = Settled<Merged, PostRefusal>;
+/** A send that certainly sent nothing: the one shape every kind of write refuses with. */
+export type Refused = Extract<Settled<never, PostRefusal>, { readonly kind: 'refused' }>;
 
-const refuse = (status: number, code: string, message: string): Sent => ({
+const refuse = (status: number, code: string, message: string): Refused => ({
   kind: 'refused',
   refusal: { status, code, message },
 });
@@ -22,7 +24,7 @@ const messageOf = (body: unknown): string =>
   typeof (body as { message?: unknown } | null)?.message === 'string' ? (body as { message: string }).message : '';
 
 /** What a status that is not a merge says, in our own words. */
-function refusalOf(status: number, body: unknown): Sent {
+export function refusalOf(status: number, body: unknown): Refused {
   const said = messageOf(body);
   switch (status) {
     case 401:
@@ -38,7 +40,11 @@ function refusalOf(status: number, body: unknown): Sent {
       );
     case 405:
       if (/merge queue/iu.test(said))
-        return refuse(405, MERGE_CODES.useGitHub, 'This repository merges through a queue. Use GitHub to add it.');
+        return refuse(
+          405,
+          MERGE_CODES.useGitHub,
+          'This repository merges through GitHub’s queue. Reload the page: Merge will join it.',
+        );
       if (/review/iu.test(said))
         return refuse(405, MERGE_CODES.needsReviewer, 'It needs another reviewer: a required review is still missing.');
       if (/status check|checks? (?:are|is|have)|required status/iu.test(said))
