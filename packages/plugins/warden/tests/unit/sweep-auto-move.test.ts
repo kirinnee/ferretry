@@ -492,10 +492,14 @@ describe('a MOVE verdict, in the sweep', () => {
       await first.service.run({ force: false });
       await second.service.run({ force: false });
 
-      // Assert
-      should(proposed).have.length(2);
+      // Assert: ONE approval; the second verdict is a failed act that says the owner was already asked.
+      should(proposed).have.length(1);
       should(first.remedies).deepEqual([]);
       should(second.remedies).deepEqual([]);
+      should(second.state().actions?.[0]).match({
+        outcome: 'failed',
+        detail: /you were already asked about moving it off claude-a-wrapper/,
+      });
     });
   });
 

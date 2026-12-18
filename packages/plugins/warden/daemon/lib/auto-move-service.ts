@@ -53,6 +53,7 @@ import {
   movesInLastHour,
   moveTriggers,
   noFreshReading,
+  noStands,
   parseAutoMoveMemory,
   pickSpread,
   pruneAutoMoveMemory,
@@ -213,9 +214,18 @@ function episodeOf(subject: AutoMoveSubject, nowMs: number): string {
   return subject.resetAt === undefined ? `h${String(Math.floor(nowMs / HOUR_MS))}` : `r${String(subject.resetAt)}`;
 }
 
-/** The owner was asked about moving this ferret off this login (open or rejected): the Warden never moves it by itself. */
-const proposedFrom = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
-  sessionMemory(memory, subject.id).proposed?.from === subject.agent;
+/**
+ * The owner was asked about moving this ferret off this login (open or rejected): the Warden never moves it by itself, and
+ * never asks again. A verdict's question lapses after a day ({@link noStands}), so a No said once is not for ever.
+ */
+const proposedFrom = (
+  memory: AutoMoveMemory,
+  subject: Pick<AutoMoveSubject, 'id' | 'agent'>,
+  nowMs: number,
+): boolean => {
+  const asked = sessionMemory(memory, subject.id).proposed;
+  return asked !== undefined && asked.from === subject.agent && noStands(asked, nowMs);
+};
 
 const loginsOf = (fleet: readonly WardenSessionView[]): ReadonlyMap<string, string | undefined> =>
   new Map(fleet.map(view => [view.config.id, view.config.agent]));
@@ -250,7 +260,7 @@ export class WardenAutoMoveService {
       const ended = opened.wave === undefined ? [] : loginEndedSubjects(fleet, config, opened.wave.facts);
       const endedIds = new Set(ended.map(subject => subject.id));
       const subjects = [...ended, ...limited.filter(subject => !endedIds.has(subject.id))];
-      let memory = pruneAutoMoveMemory(this.settle(read, subjects, opened.unread, loginsOf(fleet)), live, nowMs);
+      let memory = pruneAutoMoveMemory(this.settle(read, subjects, opened.unread, loginsOf(fleet), nowMs), live, nowMs);
       if (opened.wave !== undefined) memory = await this.closeIntents(memory);
       if (!sameMemory(memory, read)) await this.ports.ledger.write(memory);
       const actions: WardenAction[] = [];
@@ -558,6 +568,11 @@ export class WardenAutoMoveService {
       const blocked = await this.holdNow(sessionId);
       if (blocked !== undefined) throw new Error(`not moved: ${blocked}`);
       const memory = await this.load();
+      // One approval per ferret and login: the owner was asked already (open, or said No), so a later verdict raises no second one.
+      if (proposedFrom(memory, { id: sessionId, agent: source.agent }, nowMs))
+        throw new Error(
+          `not moved: you were already asked about moving it off ${source.agent}, so it was not proposed again`,
+        );
       const moves = movesInLastHour(memory, sessionId, nowMs);
       if (moves >= config.autoMove.maxMovesPerHour)
         throw new Error(
@@ -662,6 +677,7 @@ export class WardenAutoMoveService {
     subjects: readonly AutoMoveSubject[],
     keepEnded: boolean,
     loginOf: ReadonlyMap<string, string | undefined>,
+    nowMs: number,
   ): AutoMoveMemory {
     const current = new Map(subjects.map(subject => [subject.id, subject]));
     let next = memory;
@@ -678,8 +694,10 @@ export class WardenAutoMoveService {
         session.proposed !== undefined &&
         ((keepEnded && session.proposed.trigger === 'login_ended') ||
           (subject !== undefined && session.proposed.from === subject.agent) ||
-          // A verdict is not tied to a limit, so it stands for as long as the ferret is on that login.
+          // A verdict is not tied to a limit, so it stands while the ferret is on that login — for a day, then it lapses.
           (session.proposed.trigger === 'verdict' && loginOf.get(id) === session.proposed.from));
+      // Whatever kept it, a question past its time is over.
+      const proposedHeld = proposedStill && session.proposed !== undefined && noStands(session.proposed, nowMs);
       // Its resume at that reset stands while it still sits on that same reset (a lagging read), and ends with it.
       const resumedStill =
         session.resumed !== undefined &&
@@ -693,7 +711,7 @@ export class WardenAutoMoveService {
       if (
         askedStill === (session.asked !== undefined) &&
         heldStill === (session.held !== undefined) &&
-        proposedStill === (session.proposed !== undefined) &&
+        proposedHeld === (session.proposed !== undefined) &&
         resumedStill === (session.resumed !== undefined) &&
         waitingStill === (session.waiting !== undefined)
       )
@@ -702,7 +720,7 @@ export class WardenAutoMoveService {
         moves: entry.moves,
         ...(askedStill && entry.asked !== undefined ? { asked: entry.asked } : {}),
         ...(heldStill && entry.held !== undefined ? { held: entry.held } : {}),
-        ...(proposedStill && entry.proposed !== undefined ? { proposed: entry.proposed } : {}),
+        ...(proposedHeld && entry.proposed !== undefined ? { proposed: entry.proposed } : {}),
         ...(resumedStill && entry.resumed !== undefined ? { resumed: entry.resumed } : {}),
         ...(waitingStill && entry.waiting !== undefined ? { waiting: entry.waiting } : {}),
       }));
@@ -805,7 +823,9 @@ export class WardenAutoMoveService {
     // marks never turn an open or rejected proposal into a move behind their back.
     // A target with no fresh usage reading is never moved to by itself either: it is proposed, with the reason.
     const allowed =
-      proposedFrom(memory, subject) || reading !== undefined ? undefined : allowedMove(facts, subject.agent, target);
+      proposedFrom(memory, subject, nowMs) || reading !== undefined
+        ? undefined
+        : allowedMove(facts, subject.agent, target);
     if (allowed === undefined) return await this.propose(subject, target, memory, nowMs, because, wave, reading);
     const result = await this.carryOut(subject, config, memory, nowMs, target, because, allowed);
     if (!result.moved) return result;
@@ -831,7 +851,7 @@ export class WardenAutoMoveService {
     reading?: string,
   ): Promise<Considered> {
     // Asked already for this ferret on this login, by whichever trigger saw it first: one approval, not two.
-    if (proposedFrom(memory, subject)) return { memory, moved: false };
+    if (proposedFrom(memory, subject, nowMs)) return { memory, moved: false };
     const proposal: MoveProposal = {
       sessionId: subject.id,
       from: subject.agent,

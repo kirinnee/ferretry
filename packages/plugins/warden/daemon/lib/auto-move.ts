@@ -25,7 +25,8 @@
  * - At most `maxMovesPerHour` moves of one ferret an hour ({@link movesInLastHour}).
  *
  * A verdict the LLM Warden wrote that NAMES a login is held to the same rules ({@link chooseFailoverTarget}): a named
- * login that is refused falls back to the best candidate, or is refused with the reason.
+ * login that is refused falls back to the best candidate, or is refused with the reason. A named login with no fresh usage
+ * reading gives way to a measured one with room, and is taken only when no measured login can take the ferret.
  *
  * A login with no FRESH usage reading (older than `staleAfterMs`, or never read) is UNKNOWN, and unknown is never guessed:
  * it is not "100% left" and not "0%". It ranks below every login with a measured reading ({@link headroomOrder},
@@ -277,6 +278,19 @@ export function chooseFailoverTarget(input: MoveTargetInput & { readonly named: 
           });
   if (why === undefined) {
     const reading = noFreshReading(runtime as FleetRuntimeView, rest.facts);
+    // A login with no fresh reading is not known to have room, so a measured one with room goes ahead of it — as it does
+    // for every other move ({@link headroomOrder}). The named one is taken only when nothing measured can take the ferret.
+    if (reading !== undefined && fallback.kind === 'chosen' && fallback.reading === undefined) {
+      const turnedDown = {
+        runtime: (runtime as FleetRuntimeView).name,
+        why: `${reading}, and a measured login with room was preferred`,
+      };
+      return {
+        ...fallback,
+        tried: [turnedDown, ...fallback.tried.filter(entry => entry.runtime !== turnedDown.runtime)],
+        refusedNamed: turnedDown,
+      };
+    }
     return {
       kind: 'chosen',
       runtime: runtime as FleetRuntimeView,
@@ -440,7 +454,9 @@ export interface AutoMoveSessionMemory {
   /**
    * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
    * because `held` is overwritten by any later hold and dropped when the trigger changes. Only the ferret leaving that
-   * login, or its limit episode ending, clears it; until then the Warden never moves it by itself, marks or no marks.
+   * login, or its limit episode ending, clears it; until then the Warden never moves it by itself, marks or no marks. A
+   * verdict's question is tied to no limit, so it would stand forever: it lapses after {@link VERDICT_NO_LASTS_MS}
+   * ({@link noStands}).
    */
   readonly proposed?: {
     readonly at: string;
@@ -525,6 +541,20 @@ export function recordMove(memory: AutoMoveMemory, sessionId: string, nowMs: num
   return withSession(memory, sessionId, session => ({
     moves: [...recent(session.moves, nowMs), new Date(nowMs).toISOString()],
   }));
+}
+
+/** How long the owner's No to an investigation's MOVE keeps the Warden from moving that ferret off that login by itself (a day). */
+const VERDICT_NO_LASTS_MS = 24 * HOUR_MS;
+
+/**
+ * Whether a recorded question still holds the ferret on its login. A limit's or a budget's question stands until its episode
+ * ends (the sweep clears it then); a verdict's has no episode, so it lapses after {@link VERDICT_NO_LASTS_MS}. A time that
+ * cannot be read is a question that stands: the owner's No is never dropped on a guess.
+ */
+export function noStands(proposed: NonNullable<AutoMoveSessionMemory['proposed']>, nowMs: number): boolean {
+  if (proposed.trigger !== 'verdict') return true;
+  const at = instantMs(proposed.at);
+  return at === undefined || nowMs - at < VERDICT_NO_LASTS_MS;
 }
 
 /** Forget ferrets that are gone and moves past the hour; an entry with nothing left in it goes too. */
