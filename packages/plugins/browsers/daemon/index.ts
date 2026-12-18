@@ -46,6 +46,7 @@ import { controlRoutes, refusing, toolHandlers } from './tools/index.ts';
 import { pageToolHost } from './tools/page-host.ts';
 import { agentControlPolicy } from './tools/agent-control.ts';
 import { LoginRecovery } from './tools/recovery.ts';
+import { settledWhen } from './tools/settle.ts';
 import { BrowserTools } from './tools/service.ts';
 import { SealedPages } from './sealed/page-guards.ts';
 import { SealedGate } from './sealed/gate.ts';
@@ -77,6 +78,10 @@ function isConfiguredIdentity(config: BrowsersConfig | undefined, identity: stri
 
 /** An identity's browser nobody watches or drives stops after this long, so a forgotten one does not hold its profile. */
 const BROWSER_IDLE_TIMEOUT_MS = 15 * 60_000;
+
+/** How often, and for how long at most (the profile lock's hold limit), an owner's sign-in card is checked for settling. */
+const INPUT_SETTLE_POLL_MS = 2_000;
+const INPUT_SETTLE_CAP_MS = 10 * 60_000;
 
 /** `surface.*` event types mapped onto the published `PageChanged` change (a wake-up; the port is the truth). */
 const PAGE_CHANGES: Readonly<
@@ -383,9 +388,18 @@ export function buildBrowsers(
     // The Vault's ordinary input card on the page: a standing rule types it, else it waits for the owner (never bypassed).
     raise: async (ferret, raise) => {
       const made = await vault.raiseInput(ferret as FerretId, raise);
-      if (!made.ok) return 'refused';
+      if (!made.ok) return { outcome: 'refused', settled: Promise.resolve() };
+      const open = (state: string | undefined): boolean => state === 'pending' || state === 'delivering';
       const state = await vault.inputState(made.value);
-      return state === 'delivered' ? 'filled' : state === 'pending' || state === 'delivering' ? 'asked' : 'refused';
+      if (!open(state)) return { outcome: state === 'delivered' ? 'filled' : 'refused', settled: Promise.resolve() };
+      // The sign-in turn on this profile is kept until the owner's card is delivered, refused, expired or cancelled.
+      const settled = settledWhen({
+        open: async () => open(await vault.inputState(made.value)),
+        sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+        pollMs: INPUT_SETTLE_POLL_MS,
+        capMs: INPUT_SETTLE_CAP_MS,
+      });
+      return { outcome: 'asked', settled };
     },
   });
   const tools = new BrowserTools({
