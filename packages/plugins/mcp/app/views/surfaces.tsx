@@ -3,7 +3,7 @@
  * servers of the ferret the panel sits beside) and the `mcp` Settings tab (the servers of the machine). Both read and act
  * through the half's own client by route key; no token, secret value or program argument reaches either (docs/mcp-oauth.md).
  */
-import type { AppComponent, PanelProps, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
+import type { AppComponent, PanelProps, PluginClient, RendererProps, SettingsProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { controlState, useViewPlace } from '@ferretry/app';
 import { ContextNote } from '@ferretry/app/ui';
@@ -13,6 +13,7 @@ import { createComponentStatusPanel } from './component-status.tsx';
 import { McpServersPanel } from './servers-panel.tsx';
 import { McpSettings } from './servers-settings.tsx';
 import { McpSignInsSettings } from './sign-ins-settings.tsx';
+import { EveningSignInsView } from './evening-sign-ins.tsx';
 
 /**
  * Whether "Add…" is offered: the view's place (shell contract S1) says what this device may do with the two routes
@@ -47,6 +48,7 @@ const mcpSignInsSettings = (client: PluginClient): AppComponent<SettingsProps> =
   };
 
 export interface McpSurfaces {
+  readonly renderers: { readonly 'ask:overnight-sign-ins': AppComponent<RendererProps> };
   readonly panels: {
     readonly 'mcp-servers': AppComponent<PanelProps>;
     readonly 'add-mcp-row': AppComponent<PanelProps>;
@@ -59,6 +61,7 @@ export interface McpSurfaces {
 }
 
 export const createSurfaces = (client: PluginClient): McpSurfaces => ({
+  renderers: { 'ask:overnight-sign-ins': EveningSignInsView },
   panels: {
     'mcp-servers': mcpServersPanel(client),
     'add-mcp-row': createAddMcpRowPanel(client),

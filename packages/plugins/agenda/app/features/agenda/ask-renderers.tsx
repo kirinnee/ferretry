@@ -12,6 +12,7 @@
  * - `accounts` → `ask:sign-in-approval` (its cards are read from the key by Accounts' own renderer).
  * - `vault` → `ask:input`: the owner of input requests draws the form; where Vault is not installed an input card shows its
  *   words and the answer row only.
+ * - `mcp` → `ask:overnight-sign-ins`: supplemental rows; Agenda keeps its ordinary Done, Skip and Snooze controls.
  *
  * An ask whose raiser draws nothing keeps the page's own words and buttons: nothing extra is drawn.
  */
@@ -31,9 +32,10 @@ const SIGN_IN_APPROVAL_RENDERER = 'ask:sign-in-approval';
 const INPUT_RENDERER = 'ask:input';
 
 /** Which renderer a raiser draws with, and where on the page. */
-const RENDERERS: Readonly<Record<string, { readonly key: string; readonly slot: 'plan' | 'input' }>> = {
+const RENDERERS: Readonly<Record<string, { readonly key: string; readonly slot: 'plan' | 'input' | 'details' }>> = {
   accounts: { key: SIGN_IN_APPROVAL_RENDERER, slot: 'plan' },
   vault: { key: INPUT_RENDERER, slot: 'input' },
+  mcp: { key: 'ask:overnight-sign-ins', slot: 'details' },
 };
 
 /** An input request's id: 32 hex digits, the id the input form routes by. */
@@ -84,7 +86,7 @@ export const askRendererFor = (
     readonly raiser?: string | undefined;
   },
   from: AskFrom,
-): { readonly key: string; readonly value: RendererValue; readonly slot: 'plan' | 'input' } | undefined => {
+): { readonly key: string; readonly value: RendererValue; readonly slot: 'plan' | 'input' | 'details' } | undefined => {
   const raiser = raiserOf(ask);
   const renderer = raiser === undefined ? undefined : RENDERERS[raiser];
   // An unknown raiser draws nothing, and so does a plugin's renderer for an ask of the wrong kind (only Vault's raise inputs).
@@ -107,16 +109,20 @@ export const askRendererFor = (
   };
 };
 
-/** The form an `input` ask is answered with, or the owner's card of a plan or approval; nothing for any other ask. */
+/** The owner's answer form, or supplemental details that retain Agenda's ordinary answer controls. */
 export const askFormFor = (
   daemon: string,
   ask: Pick<AskFull, 'id' | 'title' | 'why' | 'context' | 'type' | 'raiseKey'> & {
     readonly raiser?: string | undefined;
   },
   from: AskFrom,
-): { readonly inputForm?: ReactNode; readonly planForm?: ReactNode } => {
+): { readonly inputForm?: ReactNode; readonly planForm?: ReactNode; readonly details?: ReactNode } => {
   const owned = askRendererFor(ask, from);
   if (owned === undefined) return {};
-  const drawn = <RendererView daemon={daemon} rendererKey={owned.key} value={owned.value} />;
-  return owned.slot === 'input' ? { inputForm: drawn } : { planForm: drawn };
+  const drawn = <RendererView daemon={daemon} rendererKey={owned.key} value={{ ...owned.value, daemon }} />;
+  return owned.slot === 'input'
+    ? { inputForm: drawn }
+    : owned.slot === 'details'
+      ? { details: drawn }
+      : { planForm: drawn };
 };

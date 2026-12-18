@@ -1590,3 +1590,13 @@ already owns that place. A route declares exactly one capability, so each scope 
   naming the session and the server, never its command, address or environment. The previews are not.
 - No secret value crosses either route: a project file may reference `${NAME}`, a login may reference
   `${secret:NAME}`, and a value that looks like a raw key is refused by both ends.
+
+## Owner device time-zone report
+
+`POST /v1/usage/time-zone` is a person-only `fleet.use` route. The normal device grant and machine unlock apply;
+there is no configure gate or extra passkey act. The handler also requires the kernel-stamped `device` principal,
+so a member, connector, ferret or host/admin API call cannot claim an owner device’s location. Its strictly parsed
+body contains only an IANA `timeZone`; the checked config writer patches only that key in `usage.yaml`, retaining
+comments and unrelated held edits. The app reports on connection and reconnect from its background client, so a
+locked machine never prompts merely to save a device fact. By the owner’s 16 Dec ruling, a time-zone change never
+loosens authority, even though it moves the calendar boundary a budget follows.

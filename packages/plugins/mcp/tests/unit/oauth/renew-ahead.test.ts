@@ -59,6 +59,15 @@ describe('renewing a sign-in ahead of its expiry', () => {
     await w.service.renewAhead(NAMES.access);
     expect(w.provider.tokenRequests).toHaveLength(2);
     expect(await w.service.signInRequired(NAMES.access)).toBe('linear');
+    // Rejected refreshes still carry their expiry for the bedtime prompt; listing opens no token.
+    const requests = w.provider.tokenRequests.length;
+    const listed = await w.service.connections();
+    expect(listed.find(row => row.component === 'linear')).toMatchObject({
+      state: 'needs-sign-in',
+      renewable: false,
+      expiresAt: new Date(w.clock.at + 3_600_000).toISOString(),
+    });
+    expect(w.provider.tokenRequests).toHaveLength(requests);
   });
 
   test('a refresh that fails for any other reason leaves the old token and does not throw', async () => {

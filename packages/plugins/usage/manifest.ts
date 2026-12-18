@@ -5,6 +5,7 @@ import {
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { cap } from '@ferretry/core-gate/contract';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
 import {
   LOGIN_METER_SLOT,
@@ -64,6 +65,16 @@ export default definePlugin({
 
   actions: {
     routes: [
+      // A device fact, never a loosening: normal fleet.use/unlock only, no configure or per-act step-up.
+      route('POST /v1/usage/time-zone', {
+        naturallyIdempotent: 'sets only the device time zone; repeating the same report writes nothing',
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a device reports its own IANA time zone; grants and budget limits do not move' },
+        guard: none('an IANA time-zone name only'),
+      }),
       route('GET /usage', {
         minimum: 'none',
         caller: 'any',

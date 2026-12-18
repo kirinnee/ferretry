@@ -14,16 +14,11 @@ A day resets at local midnight and a week at Monday 00:00, in the owner's time z
 ## The file
 
 ```yaml
-# logins/claude-liftoff.yaml
-harness: claude
-store: ferretry
-budget:
-  daily: { trigger: 40, hard: 60 } # dollars; either level may be left out
-  weekly: { trigger: 150, hard: 200 } # either period may be left out
-```
-
-```yaml
-# machine.yaml
+# config/usage.yaml
+budgets:
+  claude-liftoff:
+    daily: { trigger: 40, hard: 60 } # dollars; either level may be left out
+    weekly: { trigger: 150, hard: 200 } # either period may be left out
 timeZone: America/Los_Angeles # IANA; absent: the host's own zone
 ```
 
@@ -32,9 +27,10 @@ positive, and a zone `Intl` does not know. A budget can sit on any login. On a s
 Max, Codex plans) the amount is what the same requests would cost at API prices, so it works as a usage
 throttle rather than a bill.
 
-The app writes `timeZone` the first time a budget is saved, from the zone the owner's device reports. Like any
-zone change it waits for the owner's confirmation (below). A box in the cloud usually runs in UTC, so set it
-when the host's zone is not yours.
+The app reports its device's IANA `timeZone` on connection and reconnection. The last owner device to connect
+sets `config/usage.yaml`'s zone, editing only that key and keeping comments. The normal `fleet.use` grant and
+machine unlock apply; no extra step-up is needed. A member, ferret or connector cannot report an owner zone.
+Changing the zone is never a loosening (owner ruling, 16 Dec).
 
 ### From a terminal
 
@@ -43,22 +39,21 @@ fy login budget <id>                                   # show it
 fy login budget <id> [--daily-trigger N] [--daily-hard N] [--weekly-trigger N] [--weekly-hard N]
 fy login budget <id> --daily-hard off                  # remove one level
 fy login budget <id> --clear                           # remove the whole budget
-fy login budget <id> --time-zone America/Los_Angeles   # machine.yaml timeZone
+fy login budget <id> --time-zone America/Los_Angeles   # usage.yaml timeZone
 ```
 
-It edits only the `budget` key of `logins/<id>.yaml` (and `timeZone` in `machine.yaml`), keeping every
+It edits only the login's entry in `usage.yaml`'s `budgets` map (and its `timeZone`), keeping every
 comment, through the daemon's checked config write. So it follows the file's rules below exactly, and says
 when an edit is held. `--dry-run` and `--json` work as usual.
 
 ### Who may change it
 
 Lowering or adding a limit **tightens** spending and applies at once. Raising a limit, removing one,
-removing a period or the whole `budget`, and **any** change to `timeZone` **loosen** it: the
+removing a period or the whole `budget` **loosen** it: the
 edit is held and the tighter version stays in effect until the owner confirms it (`fy config confirm`, a
 passkey in the app, or **Allow** on an agenda item), exactly like every other loosening
-([config-files.md](config-files.md#how-a-file-is-read)). A zone is held even when it is the first one set:
-moving the day boundary to a zone where the next day has already begun would reset a day that is over budget
-and lift its hold.
+([config-files.md](config-files.md#how-a-file-is-read)). The owner's zone follows their device without a hold,
+so the calendar boundaries of a budget move with the owner when they travel.
 
 A budget can also be taken away without touching `budget:`, so these are held as removals too:
 

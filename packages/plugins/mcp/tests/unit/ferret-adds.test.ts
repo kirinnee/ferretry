@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -74,7 +75,7 @@ async function world(options: Options = {}) {
   runtimes.setProfiles([{ name: 'work', layers: ['instructions/base'], etag: 'etag-1' }]);
   const h = await testHost({
     plugins: [mcp],
-    fakes: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+    fakes: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
     uses: {
       ...(options.projects === 'off' ? {} : { projects }),
       ...(options.runtimes === 'off' ? {} : { runtimes }),

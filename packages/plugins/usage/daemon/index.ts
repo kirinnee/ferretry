@@ -61,6 +61,7 @@ import {
   unattendedUsageFeed,
 } from './lib/usage/index.ts';
 import { performanceHandlers } from './routes/performance.ts';
+import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort } from './routes/insights.ts';
 
@@ -458,6 +459,7 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
+        'POST /v1/usage/time-zone': deviceTimeZoneHandler(kernel.config),
         'GET /usage': async call =>
           publicFeed()
             ? jsonResponse(
@@ -501,6 +503,7 @@ export default implementDaemon(manifest, {
       },
       provides: {
         usage: {
+          timeZone: () => kernel.config.file(USAGE_CONFIG)?.timeZone ?? hostTimeZone(),
           headroomPercent: async login => headroomOf((await feedView(feed)).accounts.find(row => row.agent === login)),
           feed: async read => await feedView(read.watched ? feed : scraped),
           paneLimits,

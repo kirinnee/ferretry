@@ -26,10 +26,10 @@ afterEach(async () => {
  * A shell in which Vault owns the renderer key `ask:input` and draws a probe: what `RendererView` finds when Vault is installed.
  * `drawn` collects the value each draw was handed.
  */
-const shellWithInputOwner = (drawn: Record<string, unknown>[]) =>
+const shellWithInputOwner = (drawn: Record<string, unknown>[], plugin = 'vault', key = 'ask:input') =>
   ({
     runtime: {
-      surfaces: [{ id: 'vault', manifest: { ui: { renderers: [{ key: 'ask:input' }] } } }],
+      surfaces: [{ id: plugin, manifest: { ui: { renderers: [{ key }] } } }],
       appHook: (): unknown => undefined,
       subscribe: () => () => undefined,
       version: () => 0,
@@ -42,7 +42,7 @@ const shellWithInputOwner = (drawn: Record<string, unknown>[]) =>
       half: () => ({
         kind: 'ready',
         renderers: {
-          'ask:input': (props: Record<string, unknown>): ReactNode => {
+          [key]: (props: Record<string, unknown>): ReactNode => {
             const value = props.value as Record<string, unknown>;
             drawn.push(value);
             return <div data-probe-input-form="" data-ferret={String(value.ferret)} />;
@@ -312,6 +312,36 @@ describe('answering an ask', () => {
     await click(root, { text: 'Done' });
     expect(table.world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask')).toHaveLength(2);
   });
+});
+
+it('mounts MCP’s before-bed rows on a machine ask without inventing a ferret sender', async () => {
+  const world = askWorld();
+  world.daemon.asks.A1 = full(1, {
+    type: 'task',
+    raiser: 'mcp',
+    from: undefined,
+    about: { kind: 'machine' },
+    raiseKey: 'mcp.evening:2026-12-17',
+    context: 'the expiry snapshot',
+  } as never);
+  const table = tableOf(world);
+  const drawn: Record<string, unknown>[] = [];
+  mounted = await mount(
+    <ShellContext.Provider value={shellWithInputOwner(drawn, 'mcp', 'ask:overnight-sign-ins')}>
+      <RouterProvider>
+        <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+      </RouterProvider>
+    </ShellContext.Provider>,
+  );
+  await spin();
+  expect(mounted.container.querySelector('[data-probe-input-form]')).not.toBeNull();
+  expect(labels(mounted.container)).toContain('Done');
+  expect(drawn.at(-1)).toMatchObject({
+    daemon: table.runtime.connection.daemonId,
+    context: 'the expiry snapshot',
+    ferret: '',
+  });
+  expect(mounted.container.querySelector('.fy-ask-page__meta')?.textContent).not.toContain('from');
 });
 
 describe('an input ask', () => {

@@ -9,8 +9,10 @@ import { randomBytes } from 'node:crypto';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import {
   MCP_CONFIG,
+  MCP_EVENING_STATE,
   MCP_WRAPPER_CONFIG,
   mcpOAuthSecretNames,
+  parseMcpProjectSubject,
   McpWrapperAddressSchema,
   type McpOAuthConnection,
   McpServerAdded,
@@ -55,6 +57,7 @@ import { tokenRoutes } from './features/token/routes.ts';
 import { hostImportPut, kernelConfigWrite } from './features/host-import/index.ts';
 import { mcpComponentSource } from './lib/profile-component-source.ts';
 import { McpOAuthService } from './lib/oauth/service.ts';
+import { EveningSignIns } from './lib/evening.ts';
 import { runtimesLoginTarget } from './lib/session/login-target.ts';
 import { HttpChallengeProbe } from './lib/probe-challenge.ts';
 import { SessionMcpService } from './lib/session/service.ts';
@@ -552,6 +555,33 @@ export default implementDaemon(manifest, {
       kernel.events.publish(McpSignInChanged, { component });
       void wrappers.signInChanged(component).catch(() => undefined);
     };
+
+    const evening = new EveningSignIns({
+      nowMs: () => kernel.clock.nowMs(),
+      timeZone: () => ctx.uses.usage.current()?.timeZone(),
+      credentials: async () =>
+        (await connections()).map(connection => ({
+          id: connection.component,
+          name: `${parseMcpProjectSubject(connection.component)?.name ?? connection.component}${connection.origin.kind === 'repo' ? ` · ${connection.origin.name ?? 'repo'}` : ''}`,
+          expiresAt: connection.expiresAt,
+          renewable: connection.renewable,
+        })),
+      // W4's tool-install store is not on this base. It joins EveningPorts.tools with expiry metadata only.
+      read: async () => {
+        const read = await kernel.state.read(MCP_EVENING_STATE);
+        if (!read.ok) throw new Error('The evening sign-in ledger could not be read; no new ask was raised.');
+        return read.value ?? { format: 1, nights: [] };
+      },
+      write: async state => {
+        await kernel.state.write(MCP_EVENING_STATE, state);
+      },
+      asks: ctx.needs.asks,
+    });
+    kernel.jobs.add({
+      id: 'evening-sign-ins',
+      schedule: { every: milliseconds(60_000) },
+      run: async () => evening.tick(),
+    });
 
     return {
       resolvers: {

@@ -9,6 +9,7 @@ import { usageCommands } from './command-bar.ts';
 import { browserLongTaskObserver, observeLongTasks } from './lib/performance/main-thread.ts';
 import { PerformanceRecorder } from './lib/performance/recorder.ts';
 import { recordingClient } from './lib/performance/recording-client.ts';
+import { DeviceTimeZone } from './features/device-time-zone.tsx';
 import { BudgetMeter } from './features/settings/budget-meter.tsx';
 import { forgetUsageOf, holdUsageStore } from './lib/forget-usage.ts';
 import { daemonUsagePort } from './lib/usage-store.ts';
@@ -77,4 +78,8 @@ const half = implementApp(manifest, {
 });
 
 // S12: an unpaired machine's cached usage leaves this browser with it.
-export default provideToShell(half, { commands: usageCommands, forget: forgetUsageOf });
+export default provideToShell(half, {
+  commands: usageCommands,
+  forget: forgetUsageOf,
+  background: { 'device-time-zone': DeviceTimeZone },
+});

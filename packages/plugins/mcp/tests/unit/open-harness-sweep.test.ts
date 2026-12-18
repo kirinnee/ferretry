@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
@@ -30,8 +31,9 @@ describe('the sessions MCP lists, over the mounted route', () => {
   const build = (ferrets: FakeFerrets) =>
     daemon.build?.({
       manifest,
-      needs: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+      needs: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       uses: {
+        usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
         logins: { current: () => undefined },
@@ -40,6 +42,7 @@ describe('the sessions MCP lists, over the mounted route', () => {
       },
       hooks: {} as never,
       kernel: {
+        jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => new Map() },
         clock: { nowMs: () => 0 },

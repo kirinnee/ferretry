@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
@@ -86,7 +87,7 @@ async function world() {
   );
   const h = await testHost({
     plugins: [mcp],
-    fakes: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+    fakes: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
     uses: { runtimes },
     config: { mcp: ITEMS },
   });
@@ -170,7 +171,7 @@ describe('MCP accounts and components, by runtime profile', () => {
     runtimes.setProfiles([], [{ runtime: CODEX, profile: 'full', mcp: ['docs'], skills: [] }]);
     const h = await testHost({
       plugins: [mcp],
-      fakes: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+      fakes: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       uses: { runtimes },
       config: { mcp: ITEMS },
     });
@@ -228,7 +229,7 @@ async function launchSource(): Promise<LaunchPartSource> {
   );
   const half = daemon.build?.({
     manifest,
-    needs: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+    needs: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
     uses: {
       claudeCode: { current: () => undefined },
       projects: { current: () => undefined },
@@ -236,6 +237,7 @@ async function launchSource(): Promise<LaunchPartSource> {
     },
     hooks: {} as never,
     kernel: {
+      jobs: { add: () => undefined },
       identity: { binaries: { client: 'fy' } },
       config: { collection: () => new Map(Object.entries(ITEMS)) },
       clock: { nowMs: () => 0 },

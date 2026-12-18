@@ -293,6 +293,8 @@ export class McpOAuthService {
         ...(record === undefined ? {} : { issuer: hostOf(record.issuer) }),
         renewable: false,
         origin,
+        // A refused refresh still expires: the evening prompt needs that fact, never the old credential.
+        ...(record?.expiresAt === undefined || moved ? {} : { expiresAt: record.expiresAt }),
         ...renewError,
         secrets,
       };

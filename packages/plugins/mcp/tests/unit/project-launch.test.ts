@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import type { LaunchPart, LaunchPartSource, LaunchSpec } from '@ferretry/core-ferrets/contract';
@@ -22,7 +23,7 @@ import daemon from '../../daemon/index.ts';
 import { definitionDigest } from '../../daemon/lib/catalog/digest.ts';
 import { claudeServers } from '../../daemon/lib/inventory/declarations.ts';
 import { mcpProjectKey } from '../../daemon/lib/inventory/folders.ts';
-import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
+import type { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import manifest from '../../manifest.ts';
 import { leaks, PWA_REDIRECT, world, type World } from './oauth/support.ts';
 
@@ -265,10 +266,11 @@ async function setup(
   const handle = <Api>(api: Api | undefined) => ({ current: () => api });
   const half = daemon.build?.({
     manifest,
-    needs: { ferrets, vault, sealed },
+    needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
     uses: { claudeCode: handle(undefined), projects: handle(uses.projects), runtimes: handle(undefined) },
     hooks: {} as never,
     kernel: {
+      jobs: { add: () => undefined },
       identity: { binaries: { client: 'fy' } },
       config: { collection: () => new Map() },
       clock: { nowMs: () => w.clock.at + 60_000 },

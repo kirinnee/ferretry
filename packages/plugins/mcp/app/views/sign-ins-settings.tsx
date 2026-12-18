@@ -8,7 +8,7 @@
  * model is generic (`lib/sign-ins-list-model.ts`); no token, secret value or address with a code ever reaches this view.
  */
 import { Badge, Button, changeRefusalExplanation, ContextNote, Loading, useChangeAuthority } from '@ferretry/app/ui';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { McpOAuthConnection, McpOAuthFlow, McpOAuthRefreshOutcome } from '../../contract/index.ts';
 import { type McpClient, refreshMcpSignIn, startMcpSignIn } from '../lib/client.ts';
 import { changeRefusalSentence } from '../lib/refusal.ts';
@@ -52,6 +52,11 @@ export function McpSignInsSettings({
   const [refused, setRefused] = useState<ReadonlyMap<string, string>>(new Map());
   const redirectUri = mcpRedirectUri(origin);
   const allowed = authority !== null && authority.kind !== 'refused';
+  useEffect(() => {
+    // A before-bed link can land before the asynchronous list has mounted.
+    if (read.kind !== 'ready' || !window.location.hash.startsWith('#sign-in-')) return;
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView?.({ block: 'center' });
+  }, [read]);
 
   const settle = (id: string, sentence: string | undefined, refusal: string | undefined): void => {
     setSaid(previous => withEntry(previous, id, sentence));
@@ -120,6 +125,7 @@ export function McpSignInsSettings({
           {rows.map(row => (
             <li
               key={row.id}
+              id={`sign-in-${encodeURIComponent(row.id)}`}
               className="flex min-w-0 flex-col gap-1 border-b border-border-soft py-xs"
               data-sign-in-row={row.name}
               data-sign-in-kind={row.kind}
