@@ -110,8 +110,9 @@ export const fieldAttributes = (sensitivity: Sensitivity, revealed: boolean): Fi
   if (sensitivity === 'secret') return { type: revealed ? 'text' : 'password', autoComplete: 'current-password' };
   if (sensitivity === 'private')
     return { type: revealed ? 'text' : 'password', autoComplete: 'one-time-code', inputMode: 'numeric' };
-  // A one-time code is not secret: it shows as it is typed, and may hold letters, so no numeric pad.
-  if (sensitivity === 'code') return { type: 'text', autoComplete: 'one-time-code' };
+  // A one-time code is not secret: it shows as it is typed. It asks for the number pad (most codes are digits and a
+  // phone's own keyboard then offers the code from an SMS); letters still go in by Paste or a full keyboard.
+  if (sensitivity === 'code') return { type: 'text', autoComplete: 'one-time-code', inputMode: 'numeric' };
   return { type: 'text', autoComplete: 'off' };
 };
 
@@ -548,3 +549,40 @@ export const inputFailure = (
 
 /** What the card says once a Send was answered. */
 export const sentWords = (request: InputRequest): string => `Sent to ${targetRef(request)}.`;
+
+// ─── the code card (docs/input-requests.md, "The code card") ───────────────────────────────────────────────────────────
+
+/** Whether this card asks for ONE one-time code and nothing else: it is drawn as the number pad, with nothing besides. */
+export const isCodeCard = (request: InputRequest): boolean =>
+  request.source === undefined && request.fields.length === 1 && request.fields.every(f => f.sensitivity === 'code');
+
+/** Where the code is wanted, as a person reads it: the page's host, else the target's own name (`%terminal:dev`). */
+const codeSite = (request: InputRequest): string => {
+  const seen = request.observed;
+  if (seen?.kind !== 'page') return targetRef(request);
+  try {
+    return new URL(seen.origin).host.toLowerCase();
+  } catch {
+    return seen.origin;
+  }
+};
+
+/** The account the code is for, when the daemon matched one: the one-tap choice, else the only match, else the sign-in. */
+const codeAccount = (request: InputRequest): string | undefined => {
+  const matched = savedChoices(request)?.matched ?? [];
+  const chosen = matched.find(offer => offer.primary === true) ?? (matched.length === 1 ? matched[0] : undefined);
+  return chosen === undefined ? request.saved?.signIn?.label : offerWords(chosen);
+};
+
+/** The parts of the code card's top line, in order: site, account (when known), ferret. The time left is drawn apart (it ticks). */
+export const codeLineParts = (request: InputRequest, ferret: string): readonly string[] =>
+  [codeSite(request), codeAccount(request), ferret].filter((part): part is string => part !== undefined && part !== '');
+
+/** What a Paste button puts in the code box: the clipboard text without spaces or line breaks ("123 456"), or `undefined` when empty. */
+export const pastedCode = (clipboard: string): string | undefined => {
+  const code = clipboard.replace(/\s+/g, '');
+  return code === '' ? undefined : code;
+};
+
+/** Said when the browser will not hand the clipboard over (no permission, or no support). */
+export const PASTE_UNAVAILABLE_WORDS = 'Paste is not available here. Press and hold the box to paste.';

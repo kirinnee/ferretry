@@ -88,6 +88,8 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
  * name), its words, and who it is from. A loose object, so the Agenda may add fields without breaking the card.
  */
 export const SignInApprovalOnScreenSchema = z.looseObject({
+  /** The ask's own id (machine-wide, `A3`): how the card opens the Requests modal on it. Absent from an older Agenda. */
+  ask: z.string().optional(),
   raiseKey: z.string(),
   subject: z.string(),
   why: z.string().optional(),
