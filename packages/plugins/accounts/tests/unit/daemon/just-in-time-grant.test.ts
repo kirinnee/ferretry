@@ -46,20 +46,30 @@ function chain(profile: string, ...ids: string[]): SignInChain {
   });
 }
 
+/** The Asks store of the world being tested, so a card can be read at the revision the owner saw. */
+let current: StubAsksV2Store;
+
 function world(strength: SignInApprovalStrength = 'app') {
   const store = new StubAsksV2Store();
   const view = store.view('accounts');
   const closed: { id: string; reason: string }[] = [];
   const notes: string[] = [];
   const asks = new SignInApprovalAsks({
-    raise: view.raise.bind(view),
-    find: view.find.bind(view),
+    // Late-bound, so a test can slow or fail one of the view's calls after the world is built.
+    raise: (...args) => view.raise(...args),
+    find: (...args) => view.find(...args),
     close: async (...args) => {
       closed.push({ id: args[0], reason: args[1].reason });
       notes.push(args[1].note ?? '');
       await view.close(...args);
     },
   });
+  const closeIfRevision = view.closeIfRevision.bind(view);
+  view.closeIfRevision = async (ref, revision, input, meta) => {
+    closed.push({ id: ref, reason: input.reason });
+    notes.push(input.note ?? '');
+    return await closeIfRevision(ref, revision, input, meta);
+  };
   const state = { now: 1_000_000, strength };
   const ledger = new JustInTimeLedger();
   const grants = new JustInTimeGrants({
@@ -68,19 +78,33 @@ function world(strength: SignInApprovalStrength = 'app') {
     strength: () => state.strength,
     nowMs: () => state.now,
   });
+  current = store;
   const open = () => [...store.asks.values()].filter(ask => ask.full.state === 'open');
   return { store, view, grants, ledger, state, closed, notes, open };
 }
 
 const who = (root: string, ferret = 'f1', profile = 'work') => ({ ferret, profile, root });
 /** The card the owner last saw: what a test's yes answers (a stale view is built by hand). */
-let lastSeen: { ask: string; covers: readonly string[] } = { ask: '', covers: [] };
+let lastSeen: { ask: string; revision: number; covers: readonly string[] } = { ask: '', revision: 0, covers: [] };
 const seen = () => lastSeen;
 const asked = (verdict: { kind: string }) => {
   if (verdict.kind !== 'asked') throw new Error(`expected a card, got ${verdict.kind}`);
-  const card = verdict as { kind: 'asked'; ask: string; covers: readonly string[] };
-  lastSeen = { ask: card.ask, covers: card.covers };
+  const raised = verdict as { kind: 'asked'; ask: string; covers: readonly string[] };
+  const card = { ...raised, revision: current.asks.get(raised.ask as never)?.full.version as number };
+  lastSeen = { ask: card.ask, revision: card.revision, covers: card.covers };
   return card;
+};
+/** What the owner saw of a card: its ask, the revision they read and the sign-ins it listed. */
+const saw = (card: { ask: string; revision: number; covers: readonly string[] }) => ({
+  ask: card.ask,
+  revision: card.revision,
+  covers: card.covers,
+});
+/** The owner edits the card's words in the agenda: the ask stays open and its revision moves. */
+const edit = (store: StubAsksV2Store, ask: string): void => {
+  const held = store.asks.get(ask as never);
+  if (held === undefined) throw new Error('no such ask');
+  store.asks.set(ask as never, { ...held, full: { ...held.full, version: held.full.version + 1 } });
 };
 
 describe('the just-in-time grant card', () => {
@@ -190,25 +214,21 @@ describe('a yes is bound to the card the owner saw', () => {
     const old = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
     const merged = asked(await grants.need('f1', chain('work', GOOGLE, VERCEL)));
     should(merged.ask).equal(old.ask);
-    const stale = await grants.answer(who(GOOGLE), { ask: old.ask, covers: old.covers }, true, false);
+    const stale = await grants.answer(who(GOOGLE), saw(old), true, false);
     should(stale).eql({ kind: 'changed', ask: merged.ask, covers: merged.covers });
     for (const id of [GOOGLE, GITHUB, VERCEL]) should(ledger.covers('f1', 'work', id, state.now)).be.false();
     should(open()).have.length(1);
-    should((await grants.answer(who(GOOGLE), { ask: merged.ask, covers: merged.covers }, true, false)).kind).equal(
-      'granted',
-    );
+    should((await grants.answer(who(GOOGLE), saw(merged), true, false)).kind).equal('granted');
     should(ledger.covers('f1', 'work', VERCEL, state.now)).be.true();
   });
 
   it('should not apply an episode-1 yes to episode 2', async () => {
     const { grants, ledger, state, open } = world();
     const one = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
-    should((await grants.answer(who(GOOGLE), { ask: one.ask, covers: one.covers }, false, false)).kind).equal(
-      'declined',
-    );
+    should((await grants.answer(who(GOOGLE), saw(one), false, false)).kind).equal('declined');
     const two = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
     should(two.ask).not.equal(one.ask);
-    const late = await grants.answer(who(GOOGLE), { ask: one.ask, covers: one.covers }, true, false);
+    const late = await grants.answer(who(GOOGLE), saw(one), true, false);
     should(late).eql({ kind: 'changed', ask: two.ask, covers: two.covers });
     should(ledger.covers('f1', 'work', GOOGLE, state.now)).be.false();
     should(open()).have.length(1);
@@ -231,7 +251,7 @@ describe('a yes is bound to the card the owner saw', () => {
     const { grants, ledger, state, store, open } = world();
     const first = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
     await store.view('accounts').close(first.ask as never, { reason: 'dismissed' }, { requestId: 'owner-closed' });
-    should(await grants.answer(who(GOOGLE), { ask: first.ask, covers: first.covers }, true, false)).eql({
+    should(await grants.answer(who(GOOGLE), saw(first), true, false)).eql({
       kind: 'no-card',
     });
     should(ledger.covers('f1', 'work', GOOGLE, state.now)).be.false();
@@ -289,14 +309,12 @@ describe('an answer is serialised and confirmed', () => {
     const card = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
     // The owner dismisses the card while the answer waits on Asks: the close that follows is a no-op.
     const view = w.view;
-    const real = view.close.bind(view);
-    view.close = async (ref, input, meta) => {
-      if (input.reason === 'withdrawn') await real(ref, { reason: 'dismissed' }, { requestId: 'owner-closed' });
-      await real(ref, input, meta);
+    const real = view.closeIfRevision.bind(view);
+    view.closeIfRevision = async (ref, revision, input, meta) => {
+      await view.close(ref, { reason: 'dismissed' }, { requestId: 'owner-closed' });
+      return await real(ref, revision, input, meta);
     };
-    should((await grants.answer(who(GOOGLE), { ask: card.ask, covers: card.covers }, true, false)).kind).equal(
-      'no-card',
-    );
+    should((await grants.answer(who(GOOGLE), saw(card), true, false)).kind).equal('no-card');
     should(ledger.covers('f1', 'work', GOOGLE, state.now)).be.false();
     should(open()).have.length(0);
   });
@@ -306,7 +324,7 @@ describe('an answer is serialised and confirmed', () => {
     const old = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
     const [merged, answer] = await Promise.all([
       grants.need('f1', chain('work', GOOGLE, FIGMA)),
-      grants.answer(who(GOOGLE), { ask: old.ask, covers: old.covers }, true, false),
+      grants.answer(who(GOOGLE), saw(old), true, false),
     ]);
     should(answer.kind).equal('changed');
     should(asked(merged).covers).eql([GOOGLE, GITHUB, FIGMA]);
@@ -316,7 +334,7 @@ describe('an answer is serialised and confirmed', () => {
 
   const slowClose = (world_: ReturnType<typeof world>) => {
     const view = world_.view;
-    const real = view.close.bind(view);
+    const real = view.closeIfRevision.bind(view);
     let release: () => void = () => undefined;
     const gate = new Promise<void>(resolve => {
       release = resolve;
@@ -325,12 +343,10 @@ describe('an answer is serialised and confirmed', () => {
     const inClose = new Promise<void>(resolve => {
       entered = resolve;
     });
-    view.close = async (ref, input, meta) => {
-      if (input.reason === 'withdrawn' && input.note?.startsWith('Answered')) {
-        entered();
-        await gate;
-      }
-      await real(ref, input, meta);
+    view.closeIfRevision = async (ref, revision, input, meta) => {
+      entered();
+      await gate;
+      return await real(ref, revision, input, meta);
     };
     return { release, inClose };
   };
@@ -339,7 +355,7 @@ describe('an answer is serialised and confirmed', () => {
     const w = world();
     const card = asked(await w.grants.need('f1', chain('work', GOOGLE, GITHUB)));
     const slow = slowClose(w);
-    const pending = w.grants.answer(who(GOOGLE), { ask: card.ask, covers: card.covers }, true, false);
+    const pending = w.grants.answer(who(GOOGLE), saw(card), true, false);
     await slow.inClose;
     const ended = w.grants.ferretEnded('f1');
     slow.release();
@@ -353,7 +369,7 @@ describe('an answer is serialised and confirmed', () => {
     const w = world();
     const card = asked(await w.grants.need('f1', chain('work', GOOGLE, GITHUB)));
     const slow = slowClose(w);
-    const pending = w.grants.answer(who(GOOGLE), { ask: card.ask, covers: card.covers }, true, false);
+    const pending = w.grants.answer(who(GOOGLE), saw(card), true, false);
     await slow.inClose;
     const revoked = w.grants.revoke('f1', 'work');
     slow.release();
@@ -463,3 +479,172 @@ describe('the grant card key', () => {
     should(signInApprovalRefOfKey('accounts.sign-in-grant:f1:work')).be.undefined();
   });
 });
+
+describe('an answer consumes exactly the revision the owner saw', () => {
+  it('should grant nothing and keep the card open when the owner edits it in the agenda between seeing and yes', async () => {
+    const { grants, ledger, state, store, open } = world();
+    const card = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    edit(store, card.ask);
+    const answer = await grants.answer(who(GOOGLE), saw(card), true, false);
+    should(answer).eql({ kind: 'changed', ask: card.ask, covers: card.covers });
+    for (const id of [GOOGLE, GITHUB]) should(ledger.covers('f1', 'work', id, state.now)).be.false();
+    should(open()).have.length(1);
+    // Reading the card again (its new revision) and saying yes is what grants.
+    const again = { ...card, revision: card.revision + 1 };
+    should((await grants.answer(who(GOOGLE), saw(again), true, false)).kind).equal('granted');
+    should(open()).have.length(0);
+  });
+
+  it('should grant nothing when the edit lands after the answer read the card but before Asks closes it', async () => {
+    const w = world();
+    const card = asked(await w.grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    const real = w.view.closeIfRevision.bind(w.view);
+    w.view.closeIfRevision = async (ref, revision, input, meta) => {
+      edit(w.store, card.ask);
+      return await real(ref, revision, input, meta);
+    };
+    should((await w.grants.answer(who(GOOGLE), saw(card), true, false)).kind).equal('changed');
+    should(w.ledger.covers('f1', 'work', GOOGLE, w.state.now)).be.false();
+    should(w.open()).have.length(1);
+  });
+
+  it('should not read a refusal from Asks as a grant', async () => {
+    const w = world();
+    const card = asked(await w.grants.need('f1', chain('work', GOOGLE)));
+    w.view.closeIfRevision = () => Promise.reject(new Error('asks is down'));
+    should((await w.grants.answer(who(GOOGLE), saw(card), true, false)).kind).equal('changed');
+    should(w.ledger.covers('f1', 'work', GOOGLE, w.state.now)).be.false();
+  });
+});
+
+describe('a stop or a revoke wins over everything that began before it', () => {
+  /** A close that waits for the test to let it through, for the reason it names. */
+  const holdClose = (w: ReturnType<typeof world>, reason: string) => {
+    const real = w.view.close.bind(w.view);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let entered: () => void = () => undefined;
+    const inClose = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    let held = false;
+    w.view.close = async (ref, input, meta) => {
+      if (input.reason === reason && !held) {
+        held = true;
+        entered();
+        await gate;
+      }
+      await real(ref, input, meta);
+    };
+    return { release, inClose };
+  };
+
+  it('should grant nothing on a second root while the stop is still closing the first', async () => {
+    const w = world();
+    const one = asked(await w.grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    const two = asked(await w.grants.need('f1', chain('work', FIGMA, VERCEL)));
+    const hold = holdClose(w, 'source-gone');
+    const ended = w.grants.ferretEnded('f1');
+    await hold.inClose;
+    // The first close is pending; the owner answers the second root now, and one answer was already waiting before the stop.
+    should((await w.grants.answer(who(FIGMA), saw(two), true, false)).kind).equal('no-card');
+    should((await w.grants.answer(who(GOOGLE), saw(one), true, false)).kind).equal('no-card');
+    hold.release();
+    await ended;
+    should(w.ledger.list(w.state.now)).have.length(0);
+    should(w.open()).have.length(0);
+  });
+
+  it('should grant nothing on a second root while a profile revoke is still closing the first', async () => {
+    const w = world();
+    asked(await w.grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    const two = asked(await w.grants.need('f1', chain('work', FIGMA, VERCEL)));
+    const hold = holdClose(w, 'withdrawn');
+    const revoked = w.grants.revoke('f1', 'work');
+    await hold.inClose;
+    should((await w.grants.answer(who(FIGMA), saw(two), true, false)).kind).equal('no-card');
+    hold.release();
+    await revoked;
+    should(w.ledger.list(w.state.now)).have.length(0);
+    should(w.open()).have.length(0);
+  });
+
+  it('should leave a card on another profile alone when one profile is revoked', async () => {
+    const w = world();
+    const other = asked(await w.grants.need('f1', chain('play', GOOGLE, GITHUB)));
+    await w.grants.revoke('f1', 'work');
+    should((await w.grants.answer(who(GOOGLE, 'f1', 'play'), saw(other), true, false)).kind).equal('granted');
+  });
+
+  it('should publish no answerable card when a raise is in flight across a stop', async () => {
+    const w = world();
+    const real = w.view.raise.bind(w.view);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let entered: () => void = () => undefined;
+    const inRaise = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    w.view.raise = async (input, meta) => {
+      const ref = await real(input, meta);
+      entered();
+      await gate;
+      return ref;
+    };
+    const pending = w.grants.need('f1', chain('work', GOOGLE, GITHUB));
+    await inRaise;
+    const ended = w.grants.ferretEnded('f1');
+    release();
+    should((await pending).kind).equal('unavailable');
+    await ended;
+    should(w.open()).have.length(0);
+    const only = [...w.store.asks.values()][0]?.full as { id: string; closeReason?: string };
+    should(only.closeReason).equal('source-gone');
+    // A yes for the card it raised can never grant.
+    const ask = only.id;
+    should(
+      (await w.grants.answer(who(GOOGLE), { ask, revision: 1, covers: [GOOGLE, GITHUB] }, true, false)).kind,
+    ).equal('no-card');
+    should(w.ledger.list(w.state.now)).have.length(0);
+  });
+
+  it('should publish no card for a need that was called before a stop but only ran after it', async () => {
+    const w = world();
+    asked(await w.grants.need('f1', chain('work', GOOGLE)));
+    const slow = slowOpenCheck(w);
+    const queued = w.grants.need('f1', chain('work', GOOGLE, GITHUB));
+    await slow.entered;
+    const ended = w.grants.ferretEnded('f1');
+    slow.release();
+    should((await queued).kind).equal('unavailable');
+    await ended;
+    should(w.open()).have.length(0);
+  });
+});
+
+/** Holds the card's open check (the first thing a need does with a standing card) until released. */
+function slowOpenCheck(w: ReturnType<typeof world>) {
+  const real = w.view.show.bind(w.view);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let enter: () => void = () => undefined;
+  const entered = new Promise<void>(resolve => {
+    enter = resolve;
+  });
+  let once = false;
+  w.view.show = async ref => {
+    if (!once) {
+      once = true;
+      enter();
+      await gate;
+    }
+    return await real(ref);
+  };
+  return { release, entered };
+}

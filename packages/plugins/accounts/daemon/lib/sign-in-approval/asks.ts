@@ -113,7 +113,7 @@ export class SignInApprovalAsks {
 export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
   constructor(
     private readonly asks: SignInApprovalAsks,
-    private readonly reads: Pick<AsksApiV2, 'find' | 'show'>,
+    private readonly reads: Pick<AsksApiV2, 'find' | 'show' | 'closeIfRevision'>,
   ) {}
 
   async raise(ferret: string, card: JustInTimeCard): Promise<Raised> {
@@ -132,15 +132,21 @@ export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
     await this.asks.close(id, reason, note);
   }
 
-  async closeIfOpen(id: string, reason: CloseReason, note: string): Promise<boolean> {
-    if (!(await this.isOpen(id))) return false;
-    await this.asks.close(id, reason, note);
-    // A close of an already-closed ask is a no-op, so read it back: consumed only if it now stands closed with OUR reason
-    // (an owner's dismissal in between reads `dismissed`, a retention close `expired`).
+  async closeIfRevision(id: string, revision: number, reason: CloseReason, note: string): Promise<boolean> {
     const parsed = AskIdSchema.safeParse(id);
     if (!parsed.success) return false;
-    const after = await this.reads.show(parsed.data).catch(() => undefined);
-    return after !== undefined && after.state !== 'open' && after.closeReason === reason;
+    // Asks decides, atomically, whether THIS call closed the open ask at that revision; any failure is "not consumed".
+    return await this.reads
+      .closeIfRevision(
+        parsed.data,
+        revision,
+        { reason, note },
+        { requestId: `accounts.close-if:${parsed.data}:${String(revision)}:${reason}` },
+      )
+      .then(
+        result => result.consumed,
+        () => false,
+      );
   }
 
   async isOpen(id: string): Promise<boolean> {

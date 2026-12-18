@@ -1704,11 +1704,17 @@ sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words
   read again. Needs on one root are taken one at a time, so a merge always builds on the last raise. A request Asks shows as closed
   (dismissed in the agenda, retired) is never granted on and the next need raises a new one; a request left open by a restart is
   closed as `source-gone` at boot.
-- **An answer is taken in the same line as the needs, and it grants only once its close is confirmed.** An answer waits its turn
-  behind any need on the same root, so it never closes a request a need is re-wording. It then closes the request only if Asks
-  still shows it open, reads it back, and grants only if the request now stands closed **with this answer's own reason**: a request
-  the owner dismissed in the meantime grants nothing (the answer reads as gone). A **stop or a revoke while that close is in flight wins**:
-  nothing is granted.
+- **An answer is taken in the same line as the needs, and it grants only when Asks says THIS call consumed the revision the owner saw.**
+  An answer waits its turn behind any need on the same root, so it never closes a request a need is re-wording. The owner's answer
+  carries the revision (Asks' `version`) they read, and Asks closes the request in **one step** only if it is open at exactly that
+  revision (`closeIfRevision`, the check and the close in one decision on the ask's own queue), answering whether THIS call did it. An
+  edit in the agenda since the owner read the request moves its revision, so the close is refused, nothing is granted and the request
+  stays open to be read again (`changed`); a request the owner dismissed meanwhile grants nothing either (the answer reads as gone).
+- **A stop or a revoke wins over everything that began before it.** A ferret's stop and a profile or chain revoke move a generation
+  (per ferret, per profile and per request) and drop EVERY affected request **before any close is awaited**; they close them after.
+  A need or an answer takes the generations when it is called and may publish a request or grant only while they still hold, checked
+  again after each wait on Asks: an answer on any root from before the stop (or arriving while the first close is still pending)
+  grants nothing, and a raise in flight across a stop closes the request it raised and publishes no answerable one.
 - **A yes binds the listed sign-ins only.** It covers THAT ferret in THAT profile, for those nodes, **until the ferret stops, or
   8 hours, whichever comes first** (a stopped or gone ferret ends its grants and closes its requests; a restart forgets every grant,
   so a ferret asks again, never the other way round). A node the request did not list asks again, on its own merged request; **a second yes on the same root never shortens an earlier one**: the sign-ins it already covered keep their original expiry, and only the newly approved ones get the new 8 hours. The owner
