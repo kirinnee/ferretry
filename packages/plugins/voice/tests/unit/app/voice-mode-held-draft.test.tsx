@@ -242,3 +242,31 @@ describe('round 2: the held words are tracked by state, never by comparing text,
     expect(state.drafts).toEqual([{ turn: 3, text: 'okay so', final: false, held: true }]);
   });
 });
+
+describe('round 3: a lead the daemon already expired is never restored as a live hold', () => {
+  test("the caller's Stop over the reply: the expired held words stay ONE greyed claimable bubble, not a phantom 'Not sent yet'", () => {
+    let state = held(NO_DRAFTS, 3, 'okay so');
+    state = draftOnSnapshot(state, hearing(4));
+    state = draftOnWords(state, { turn: 4, text: 'Stop.', final: false });
+    state = draftOnSnapshot(state, snap({ state: 'working', turn: 4 }));
+    // The daemon expires the held words the moment the lock vouches for the stop, then settles the stop turn.
+    state = draftOnSnapshot(
+      state,
+      snap({ state: 'working', turn: 4, last: { turn: 3, outcome: 'dropped', code: 'speaker_unsure' } }),
+    );
+    state = draftOnWords(state, { turn: 3, text: 'okay so', final: true });
+    state = draftOnSnapshot(state, listening(4, { last: { turn: 4, outcome: 'dropped', code: 'stop_word' } }));
+    expect(state.drafts).toEqual([{ turn: 3, text: 'okay so', final: true, notSent: 'speaker_unsure' }]);
+  });
+
+  test("another voice's turn in between raises `ended`, and a valid restore (the daemon still holds the lead) still happens", () => {
+    let state = held(NO_DRAFTS, 3, 'okay so');
+    state = draftOnSnapshot(state, hearing(4));
+    state = draftOnSnapshot(state, listening(4, { last: { turn: 4, outcome: 'dropped', code: 'other_speaker' } }));
+    state = draftOnSnapshot(state, hearing(5));
+    state = draftOnWords(state, { turn: 5, text: 'we ship', final: false });
+    state = draftOnSnapshot(state, listening(5, { last: { turn: 5, outcome: 'failed', code: 'engine_behind' } }));
+    expect(state.drafts).toContainEqual({ turn: 3, text: 'okay so', final: false, held: true });
+    expect(state.drafts.filter(draft => draft.held === true)).toHaveLength(1);
+  });
+});

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { encodeSpeakFrame } from '../../../contract/index.ts';
+import { encodeSpeakFrame, WordsAssembler } from '../../../contract/index.ts';
+import { type DraftState, draftOnSnapshot, draftOnWords, NO_DRAFTS } from '../../../app/lib/voice-mode/draft.ts';
 import { CALLER, chat, rig, spoken, turn, FakeEmbedder } from '../../support/daemon/speaker-rig.ts';
 
 /**
@@ -69,5 +70,35 @@ describe('the caller\'s own "Stop." after held words (over the reply): one stop-
     await r.talk(8_000);
     expect(r.sent.filter(each => each.includes(STOPS))).toHaveLength(1);
     expect(r.sent.some(each => each.includes('okay so'))).toBe(false);
+  });
+});
+
+/** Every frame the daemon sent, folded the way the app folds it: the snapshot first, then the words it carries. */
+function fold(r: Awaited<ReturnType<typeof locked>>['r']): DraftState {
+  let state = NO_DRAFTS;
+  const assembler = new WordsAssembler();
+  for (const snapshot of r.snapshots()) {
+    state = draftOnSnapshot(state, snapshot);
+    const whole = snapshot.words === undefined ? undefined : assembler.accept(snapshot.words);
+    if (whole !== undefined) state = draftOnWords(state, { turn: whole.turn, text: whole.text, final: whole.final });
+  }
+  return state;
+}
+
+describe('round 3: what the page shows after the caller\'s own "Stop." over the reply', () => {
+  test('the expired held words stay ONE greyed claimable bubble, never a live "Not sent yet" again', async () => {
+    const { r, say } = await locked(true);
+    await say(CALLERISH, 'okay so', 600);
+    await r.talk(1_200);
+    await say(CALLER, 'Stop.', 600);
+    await r.talk(4_000);
+    await r.talk(8_000);
+    const drafts = fold(r).drafts;
+    expect(drafts.filter(draft => draft.held === true)).toEqual([]);
+    expect(drafts.find(draft => draft.text === 'okay so')).toMatchObject({ final: true, notSent: 'speaker_unsure' });
+    // The page still hears the stop turn's own words (interim: they drive the barge and the machine arms the stop). KNOWN GAP, declared:
+    // `expireShort(false)` overwrites the pending words with the held turn's, so the stop turn's FINAL words never reach the page.
+    const heard = r.snapshots().flatMap(snapshot => (snapshot.words === undefined ? [] : [snapshot.words.text]));
+    expect(heard).toContain('Stop.');
   });
 });

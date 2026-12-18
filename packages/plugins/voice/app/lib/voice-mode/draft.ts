@@ -195,7 +195,11 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
       // The machine still holds the lead unless the turn's words were already final: then the whole joined transcript went to delivery
       // (cancelled or failed after it) and is the machine's, kept words included, never a live hold again.
       const delivered = mine?.final === true && last.outcome !== 'dropped';
-      if (mine?.lead !== undefined && !delivered)
+      // ...and only while it still holds it: when the daemon already expired the held words (the caller's Stop over the reply drops them
+      // before it settles the stop turn), their draft is greyed and claimable, and a live hold would overwrite it with a phantom.
+      const expired = (lead: number): boolean =>
+        drafts.some(draft => draft.turn === lead && draft.notSent !== undefined);
+      if (mine?.lead !== undefined && !delivered && !expired(mine.lead.turn))
         drafts = withDraft(drafts, { turn: mine.lead.turn, text: mine.lead.text, final: false, held: true });
     }
     ended = Math.max(ended, last.turn);
