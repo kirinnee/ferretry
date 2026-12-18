@@ -39,7 +39,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   reference (in the TV-first case they are the person's own, so a bar over them would never let the person in), and a window
   turned away only for being quiet never counts. With none of the thrown voice in that span there is no bar, so a person at
   the TV's own level is learned; a person over a TV that goes on talking must be louder than it. The snapshot carries `speaker: {lock, verdict?, ask?}` only to a page that sent `speaker` in its start record;
-  `verdict` is the label of the first full window while the turn is open, and final when it ends. `speaker: 'off'`, or a
+  `verdict` is the label of the first full window while the turn is open, moves from `other` to `me` only where a later window of the same turn labelled `me` overlaps, by at least 200 ms, the audio where a stop word was said (the engine's word times when it gives them, else the audio of the decode that first held the word: `TurnDecode`), so the page cuts the reply audio at once for the stop word the turn held, however soon after the other voice opened the turn the caller says it; a window of the caller anywhere else moves nothing (unless a TV stop word falls inside her ~1.5 s window: audio only); never back inside the turn, and is final when it ends. No field is added: the key's size is unchanged. `speaker: 'off'`, or a
   machine with no embedder, hears every voice as before (`lock: 'off'` / `'unavailable'`). The matcher and every threshold are
   `daemon/lib/speaker/` (`thresholds.ts`); the stream's end of it is `daemon/lib/stream/speaker-gate.ts`. A dropped turn never
   joins or releases held words: they are sent at their own deadline. The wire is `contract/speaker.ts`.

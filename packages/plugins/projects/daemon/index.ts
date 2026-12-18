@@ -1,7 +1,6 @@
 import { type FerretId, projectGroup } from '@ferretry/core-ferrets/contract';
 import path from 'node:path';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
-import type { RouteHandler } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
   mergeConsentOf,
@@ -29,9 +28,10 @@ import type { ProjectFolders } from './lib/ports.ts';
 import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
 import { archivedStartDecision } from './features/archive/start.ts';
-import { archiveRoute, folderRoute, goneGuard, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
+import { archiveRoute, folderRoute, goneRoutes, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
+import { settingsCopyFeature } from './features/settings-copy/index.ts';
 
 /**
  * Projects' daemon half: the registry of folders Ferretry knows by name (`state/projects/projects.json`), the three
@@ -92,11 +92,6 @@ export const implementProjects = (
         const summary = await ferretsPort()?.get(ferret as FerretId);
         return summary?.folder;
       });
-      // One answer for every route about a project: a deleted one is "gone" (410), not "not found" (404).
-      const gone = <Routes extends Readonly<Record<string, RouteHandler>>>(routes: Routes): Routes =>
-        Object.fromEntries(
-          Object.entries(routes).map(([key, handler]) => [key, goneGuard(registry, handler)]),
-        ) as unknown as Routes;
       const audited = {
         record: () => {
           const gate = uses.gate.current();
@@ -104,8 +99,10 @@ export const implementProjects = (
         },
         log: kernel.log,
       };
+      const settingsCopy = settingsCopyFeature(kernel, registry, audited);
       return {
-        routes: gone({
+        // One answer for every route about a project: a deleted one is "gone" (410), not "not found" (404).
+        routes: goneRoutes(registry, {
           'GET /v1/projects': listRoute(registry),
           'POST /v1/projects': registerRoute(registry, jobs, {
             home: () => machine.home(),
@@ -133,6 +130,7 @@ export const implementProjects = (
           'PUT /v1/projects/:id/repo-order': repoOrderRoute(registry, (id, repos) =>
             kernel.config.write(PROJECT_SETTINGS_CONFIG, id, { patch: { repos } }),
           ),
+          ...settingsCopy.routes,
           ...suggested.routes,
           ...files.routes,
         }),
@@ -143,9 +141,10 @@ export const implementProjects = (
             kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
             files.refresh.registered((payload as { id: string }).id);
           },
-          'projects.removed': payload => {
+          'projects.removed': async payload => {
             kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
             files.refresh.removed((payload as { id: string }).id);
+            await settingsCopy.onRemoved((payload as { id: string }).id as ProjectId);
           },
         },
         // The folders a governed device may start a ferret in as an ordinary act (Ferrets reads this, never the registry).

@@ -4,6 +4,7 @@
  * One answer for the three readers: the LAUNCH (what to write for the harness), the INVENTORY (the rows a person sees) and
  * the two acts (approve a repository server, switch a row).
  */
+import { LaunchPartsRefusal } from '@ferretry/core-ferrets/contract';
 import {
   type McpApproval,
   type McpInventoryProblem,
@@ -58,14 +59,6 @@ export interface McpCatalogDeps {
    * the folder is taken as it is.
    */
   physical?(folder: string): Promise<string>;
-}
-
-/** A launch the catalog refuses: the sentence says what to change. */
-class McpCatalogRefusal extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'McpCatalogRefusal';
-  }
 }
 
 /** One repository server a launch writes: under the name the ferret sees, with the sign-in subject it would be filed under. */
@@ -206,7 +199,8 @@ export class McpCatalog {
   /** What a launch carries: the machine items that run and the repository servers that run, each under its final name. */
   async live(subject: McpCatalogSubject): Promise<LiveCatalog> {
     const { entries, codexNames, refusals } = await this.#resolve(subject);
-    if (refusals.length > 0) throw new McpCatalogRefusal(refusals.join(' '));
+    // A refusal the catalog makes is a `LaunchPartsRefusal`: Ferrets refuses the launch with this sentence (the launch source is required).
+    if (refusals.length > 0) throw new LaunchPartsRefusal(refusals.join(' '));
     const items = new Map<string, McpItem>();
     const repo: LiveRepoServer[] = [];
     const carried = new Set(entries.filter(entry => entry.state === 'live').map(entry => entry.name));

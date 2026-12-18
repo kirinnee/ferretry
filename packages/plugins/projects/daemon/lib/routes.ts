@@ -218,3 +218,12 @@ export const goneGuard =
       throw tombstone === undefined ? error : goneError(tombstone.name);
     }
   };
+
+/** Every route about a project, each behind {@link goneGuard}: a deleted project is "gone" (410), not "not found" (404). */
+export const goneRoutes = <Routes extends Readonly<Record<string, RouteHandler>>>(
+  registry: Pick<ProjectRegistry, 'tombstone'>,
+  routes: Routes,
+): Routes =>
+  Object.fromEntries(
+    Object.entries(routes).map(([key, handler]) => [key, goneGuard(registry, handler)]),
+  ) as unknown as Routes;

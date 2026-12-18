@@ -107,7 +107,9 @@ export function FerretListBody({
   const onNavigate = router === null ? undefined : (to: string) => router.navigate(to);
   const navigation = onNavigate === undefined ? {} : { onNavigate };
 
-  if (read.kind === 'loading') return <Loading kind="bar" label="Reading ferrets…" />;
+  // A VISIBLE wait, not the thin top bar: the list is drawn in the phone's overlay drawer, where the bar can be covered (the test
+  // instance banner, the scrim), and an empty drawer reads as "no ferrets" (owner, OB-S2). The loader keeps the one 300 ms gate.
+  if (read.kind === 'loading') return <Loading kind="page" compact label="Reading ferrets…" />;
   if (read.kind === 'failed')
     return (
       <div className="fy-sbar__empty" role="alert">
