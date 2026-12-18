@@ -43,7 +43,7 @@ export class SignalSessionController {
     if (kind !== 'working' && (flags.for !== undefined || flags.why !== undefined)) {
       throw new SessionCommandError('--for/--why apply to `signal working`');
     }
-    if (kind === 'working' && flags.why !== undefined && flags.for === undefined) {
+    if (kind === 'working' && optionalText(flags.why) !== undefined && optionalText(flags.for) === undefined) {
       throw new SessionCommandError('--why goes with --for: say how long the work will take');
     }
 
@@ -58,7 +58,7 @@ export class SignalSessionController {
     if (kind === 'waiting' && answer.waiting === undefined) {
       throw new Error('daemon accepted waiting but returned no declared-wait state');
     }
-    if (kind === 'working' && flags.for !== undefined && answer.working === undefined) {
+    if (kind === 'working' && optionalText(flags.for) !== undefined && answer.working === undefined) {
       throw new Error('daemon accepted working --for but returned no declared long work');
     }
     if (flags.json === true) {
