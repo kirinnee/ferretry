@@ -1650,8 +1650,35 @@ so use another profile for this site). A sign-in held only in **another** profil
 `elsewhere` as information, and a provider that is not needed (the next node down is live) is not touched at all.
 
 **Honest limits.** "Signed in" is what Accounts last saw, not a live check of the browser, so a session that ended unseen shows as
-signed in until a page says otherwise. Nothing raises this ask yet: the just-in-time grant (W1-8) is what calls `chainAsk` and
-answers it.
+signed in until a page says otherwise. The chain's own ask (`sign-in-chain`) is not raised by anything: the just-in-time grant below
+reads the chain's root and nodes from `chainAsk` and raises its own request, which adds the ferret to the key.
+
+### The just-in-time grant
+
+Design: [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/) (owner ruling 17 Dec 2026). Before a ferret signs in through
+a chain in a browser profile it needs **one yes for that chain**. The yes is a plain yes or no in the Requests modal: **no passkey by
+default**, the unlocked phone is the check. (The modal's request view is a later piece; this is the daemon half, `daemon/lib/just-in-time/`.)
+
+- **One request per ferret, profile and chain root**, raised by the daemon under `accounts.sign-in-grant:<ferret>:<profile>:<root
+sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words name the sites, never an account). It is a
+  **standing** ask (a task): while it is open a second site on the same root is **merged** into the request, which is re-worded in
+  place to list every sign-in it covers, root first; once it closes, the next need raises a **new** request (so a root that expired,
+  or a no, asks again). Every raise of a standing request carries the episode it opened in, so a new request is never a replay of the old.
+- **A yes binds the listed sign-ins only.** It covers THAT ferret in THAT profile, for those nodes, **until the ferret stops, or
+  8 hours, whichever comes first** (a stopped or gone ferret ends its grants and closes its requests; a restart forgets every grant,
+  so a ferret asks again, never the other way round). A node the request did not list asks again, on its own merged request. The owner
+  can take a grant back at any time (`revoke`: one chain's, or every grant of a ferret in a profile).
+- **The grant gates the PROFILE.** While it stands the ferret can use **every site already signed in there**, not only the ones the
+  request named. The owner accepted this on 17 Dec; the answer to wanting less is secure mode (a fresh, empty profile).
+- **Strength** is one line in `accounts.yaml`, `signInApproval`: `app` (the default, a plain yes), `passkey` (a yes, then the
+  owner's passkey: an answer without a verified proof grants nothing and leaves the request open) or `off` (no request; an **Ask first**
+  account is used with no ask). **Use automatically** accounts never ask and **Never** accounts never fill, whatever it says.
+  Turning it **up** is free; turning it **down** (`passkey`→`app`, anything→`off`, or removing a `passkey` line) is a loosening,
+  so it is in effect at once only for somebody at the machine or a device that proved a passkey for the act, and held for the owner
+  otherwise ([config-files.md](config-files.md)). The acts that **outlast one login** (Use automatically, a code seed, In every
+  terminal, reveal or export, a plugin install) always take a passkey, whatever this says.
+- **Asks approves nothing.** The owner's yes or no reaches `JustInTimeGrants.answer`, never Asks' generic answer; the route that calls
+  it (and checks the passkey proof at `passkey` strength) comes with the modal request.
 
 ## Who reads the terminal
 

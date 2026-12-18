@@ -30,6 +30,7 @@ import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
 import { maskedText } from './lib/masked-text.ts';
 import { IdentityRelink } from './lib/identity-relink.ts';
+import { type SignInApprovalStrength, signInApprovalStrength } from '../contract/sign-in-strength.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
@@ -59,6 +60,8 @@ export interface AccountsCore {
   readonly identities: IdentityObserver;
   /** Who is asking, for the order of a sign-in card (`input.saved`). */
   readonly choice: SessionSignInContext;
+  /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
+  readonly signInApproval: () => SignInApprovalStrength;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -260,6 +263,7 @@ export function buildAccounts(
     links,
     relink,
     identities,
+    signInApproval: () => signInApprovalStrength(inEffect()),
     ...(vault === undefined ? {} : { vault }),
   };
   return {

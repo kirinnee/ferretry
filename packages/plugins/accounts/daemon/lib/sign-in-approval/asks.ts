@@ -21,6 +21,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { LoginRecipeProposalIdSchema, PhoneApprovalIdSchema, SignInIdSchema } from '../../../contract/routes/index.ts';
+import type { JustInTimeAsksPort, JustInTimeCard } from '../just-in-time/service.ts';
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
 import type { SignInRuleSuggestionAgendaPort, SignInRuleSuggestionCard } from '../sign-in-rules/suggestions.ts';
@@ -35,14 +36,21 @@ interface Raise {
   readonly why?: string;
   readonly context: string;
   readonly howToResolve: string;
+  /**
+   * Keep ONE ask current under the key: while it is open a raise re-words it in place, and once it closed a raise makes a
+   * NEW ask (a task, as Asks allows only a notice or a task to stand). Without it the key names its ask for life.
+   */
+  readonly standing?: true;
+  /** When the standing ask was first opened, so a card raised after its predecessor closed is a NEW request, never a replay. */
+  readonly episode?: string;
 }
 
 /** Asks' refusals come back as words, never thrown into the service. `ferret` is the one the ask is about (ids are machine-wide, so closing never needs it). */
 type Raised = { ok: true; id: string; ferret: string } | { ok: false; message: string };
 
 /** The id of one raise: a retry (a restart, a second look) is the same request, however long its key. */
-const raiseRequestId = (key: string): string =>
-  `accounts.raise:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+const raiseRequestId = (key: string, wording = ''): string =>
+  `accounts.raise:${createHash('sha256').update(key).update('\0').update(wording).digest('hex').slice(0, 24)}`;
 
 /** The raise and close every adapter below shares. */
 export class SignInApprovalAsks {
@@ -63,7 +71,15 @@ export class SignInApprovalAsks {
           from: ferret,
           raisedBy: 'daemon',
         },
-        { requestId: raiseRequestId(key.data), raiseKey: key.data },
+        {
+          // A standing re-raise IS a new request when its words changed, so the wording rides in the id.
+          requestId: raiseRequestId(
+            key.data,
+            raise.standing === true ? `${raise.episode ?? ''}\0${raise.subject}\0${raise.context}` : '',
+          ),
+          raiseKey: key.data,
+          ...(raise.standing === true ? { mode: 'standing' as const } : {}),
+        },
       );
       return { ok: true, id, ferret };
     } catch (error) {
@@ -90,6 +106,27 @@ export class SignInApprovalAsks {
         { requestId: `accounts.close:${parsed.data}:${reason}` },
       )
       .catch(() => undefined);
+  }
+}
+
+/** A just-in-time grant's card (W1-8): the daemon words it from ids and labels, and answering it is the owner route's. */
+export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
+  constructor(private readonly asks: SignInApprovalAsks) {}
+
+  async raise(ferret: string, card: JustInTimeCard): Promise<Raised> {
+    return await this.asks.raise(ferret, {
+      key: signInApprovalKey({ kind: 'sign-in-grant', ferret, profile: card.profile, root: card.root }),
+      kind: 'task',
+      standing: true,
+      episode: card.episode,
+      subject: card.subject,
+      context: card.context,
+      howToResolve: card.howToResolve,
+    });
+  }
+
+  async close(id: string, reason: CloseReason, note: string): Promise<void> {
+    await this.asks.close(id, reason, note);
   }
 }
 
