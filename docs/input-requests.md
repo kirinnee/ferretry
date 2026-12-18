@@ -1704,9 +1704,14 @@ sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words
   read again. Needs on one root are taken one at a time, so a merge always builds on the last raise. A request Asks shows as closed
   (dismissed in the agenda, retired) is never granted on and the next need raises a new one; a request left open by a restart is
   closed as `source-gone` at boot.
+- **An answer is taken in the same line as the needs, and it grants only once its close is confirmed.** An answer waits its turn
+  behind any need on the same root, so it never closes a request a need is re-wording. It then closes the request only if Asks
+  still shows it open, reads it back, and grants only if the request now stands closed **with this answer's own reason**: a request
+  the owner dismissed in the meantime grants nothing (the answer reads as gone). A **stop or a revoke while that close is in flight wins**:
+  nothing is granted.
 - **A yes binds the listed sign-ins only.** It covers THAT ferret in THAT profile, for those nodes, **until the ferret stops, or
   8 hours, whichever comes first** (a stopped or gone ferret ends its grants and closes its requests; a restart forgets every grant,
-  so a ferret asks again, never the other way round). A node the request did not list asks again, on its own merged request. The owner
+  so a ferret asks again, never the other way round). A node the request did not list asks again, on its own merged request; **a second yes on the same root never shortens an earlier one**: the sign-ins it already covered keep their original expiry, and only the newly approved ones get the new 8 hours. The owner
   can take a grant back at any time (`revoke`: one chain's, or every grant of a ferret in a profile).
 - **The grant gates the PROFILE.** While it stands the ferret can use **every site already signed in there**, not only the ones the
   request named. The owner accepted this on 17 Dec; the answer to wanting less is secure mode (a fresh, empty profile).

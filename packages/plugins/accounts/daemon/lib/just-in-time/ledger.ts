@@ -26,16 +26,21 @@ export interface JustInTimeGrant {
 const keyOf = (ferret: string, profile: string, root: SignInId): string => JSON.stringify([ferret, profile, root]);
 
 export class JustInTimeLedger {
-  readonly #grants = new Map<string, JustInTimeGrant>();
+  /** One record per yes: the sign-ins that yes ADDED, with its own expiry. A later yes never changes an earlier record. */
+  #grants: JustInTimeGrant[] = [];
 
-  /** Records a yes to `covers` for the chain under `root`. A later yes for the same chain replaces the earlier one. */
+  /**
+   * Records a yes to `covers` for the chain under `root`. Sign-ins an earlier live yes still covers keep THAT yes's
+   * expiry; only the newly approved ones get this yes's. Answers the record written (no covers when nothing was new).
+   */
   grant(
     who: Pick<JustInTimeGrant, 'ferret' | 'profile' | 'root'>,
     covers: readonly SignInId[],
     now: number,
   ): JustInTimeGrant {
-    const grant: JustInTimeGrant = { ...who, covers: [...covers], grantedAt: now, expiresAt: now + GRANT_CAP_MS };
-    this.#grants.set(keyOf(who.ferret, who.profile, who.root), grant);
+    const fresh = covers.filter(id => !this.covers(who.ferret, who.profile, id, now));
+    const grant: JustInTimeGrant = { ...who, covers: fresh, grantedAt: now, expiresAt: now + GRANT_CAP_MS };
+    if (fresh.length > 0) this.#grants.push(grant);
     return grant;
   }
 
@@ -48,7 +53,7 @@ export class JustInTimeLedger {
 
   /** The grants still standing, soonest granted first. */
   list(now: number): readonly JustInTimeGrant[] {
-    return [...this.#grants.values()]
+    return this.#grants
       .filter(grant => grant.expiresAt > now)
       .toSorted(
         (a, b) =>
@@ -75,8 +80,8 @@ export class JustInTimeLedger {
   }
 
   #drop(match: (grant: JustInTimeGrant) => boolean): readonly JustInTimeGrant[] {
-    const gone = [...this.#grants.entries()].filter(([, grant]) => match(grant));
-    for (const [key] of gone) this.#grants.delete(key);
-    return gone.map(([, grant]) => grant);
+    const gone = this.#grants.filter(match);
+    this.#grants = this.#grants.filter(grant => !match(grant));
+    return gone;
   }
 }

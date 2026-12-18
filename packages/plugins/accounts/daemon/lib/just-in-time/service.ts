@@ -32,6 +32,12 @@ type JustInTimeRaised = { ok: true; id: string } | { ok: false; message: string 
 export interface JustInTimeAsksPort {
   raise(ferret: string, card: JustInTimeCard): Promise<JustInTimeRaised>;
   close(id: string, reason: CloseReason, note: string): Promise<void>;
+  /**
+   * Closes the card ONLY IF it is still open, and says whether THIS close consumed it: false when Asks already showed it
+   * closed (the owner dismissed it, retention closed it) or it did not end as this close left it. Total: unknown is false.
+   * An answer grants only when this is true.
+   */
+  closeIfOpen(id: string, reason: CloseReason, note: string): Promise<boolean>;
   /** Whether Asks still shows this card as open (a card the owner dismissed elsewhere, or retention closed, is not). Total: unknown is false. */
   isOpen(id: string): Promise<boolean>;
   /** The grant cards Asks still holds open, whoever raised them: after a restart none is answerable. */
@@ -100,15 +106,27 @@ export class JustInTimeGrants {
   readonly #nodes = new Map<string, readonly SignInTreeNode[]>();
   /** Cards opened so far, so two opened in the same millisecond are still two episodes. */
   #opened = 0;
-  /** The last `need` queued per card: one runs at a time, so a merge always builds on the card the last raise left. */
+  /** The last `need` or answer queued per card: one runs at a time, so a merge or an answer always sees the card the last one left. */
   readonly #queue = new Map<string, Promise<unknown>>();
+  /** Answers waiting on Asks' close. A stop or a revoke marks the ones it covers, and a marked answer grants nothing. */
+  readonly #answering = new Set<{
+    readonly ferret: string;
+    readonly profile: string;
+    readonly root: SignInId;
+    ended: boolean;
+  }>();
 
   constructor(private readonly deps: JustInTimeDeps) {}
 
   /** What `ferret` may do about signing in through `chain` (a W1-6 chain) right now. */
   need(ferret: string, chain: SignInChain): Promise<JustInTimeVerdict> {
     const key = cardKey(ferret, chain.profile, chain.root);
-    const run = (this.#queue.get(key) ?? Promise.resolve()).then(async () => await this.#need(key, ferret, chain));
+    return this.#serial(key, async () => await this.#need(key, ferret, chain));
+  }
+
+  /** Runs `work` after the earlier work on this card: raises and answers never interleave on one key. */
+  #serial<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const run = (this.#queue.get(key) ?? Promise.resolve()).then(work);
     const tail = run.catch(() => undefined);
     this.#queue.set(key, tail);
     void tail.then(() => {
@@ -150,25 +168,48 @@ export class JustInTimeGrants {
    * sign-ins and only while that same card stands: another ask, or other covers, is `changed` and grants nothing. A
    * card Asks shows as closed is never granted on. At `passkey` strength it needs `passkeyProven` (the route checks the
    * proof, never this class).
+   *
+   * An answer runs in the card's own queue, so it never overlaps a raise, and it grants only after Asks' close CONFIRMS
+   * this answer consumed the open card ({@link JustInTimeAsksPort.closeIfOpen}): a card dismissed in between grants
+   * nothing. A stop or a revoke while the close is in flight wins: nothing is granted.
    */
-  async answer(
+  answer(
     who: { readonly ferret: string; readonly profile: string; readonly root: SignInId },
     saw: JustInTimeSeen,
     yes: boolean,
     passkeyProven: boolean,
   ): Promise<JustInTimeAnswer> {
     const key = cardKey(who.ferret, who.profile, who.root);
+    return this.#serial(key, async () => await this.#answer(key, who, saw, yes, passkeyProven));
+  }
+
+  async #answer(
+    key: string,
+    who: { readonly ferret: string; readonly profile: string; readonly root: SignInId },
+    saw: JustInTimeSeen,
+    yes: boolean,
+    passkeyProven: boolean,
+  ): Promise<JustInTimeAnswer> {
     const card = await this.#standing(key);
-    if (card === undefined) return { kind: 'no-card' };
+    // A stop or a revoke during the read above took the card away: it is not ours to grant on.
+    if (card === undefined || this.#open.get(key) !== card) return { kind: 'no-card' };
     if (card.ask !== saw.ask || !sameCovers(card.covers, saw.covers))
       return { kind: 'changed', ask: card.ask, covers: card.covers };
     if (yes && this.deps.strength() === 'passkey' && !passkeyProven) return { kind: 'passkey-needed' };
     this.#forget(key);
-    await this.deps.asks.close(
-      card.ask,
-      yes ? 'withdrawn' : 'dismissed',
-      yes ? 'Answered: you said yes.' : 'Answered: you said no.',
-    );
+    const inFlight = { ferret: who.ferret, profile: who.profile, root: who.root, ended: false };
+    this.#answering.add(inFlight);
+    try {
+      const consumed = await this.deps.asks.closeIfOpen(
+        card.ask,
+        yes ? 'withdrawn' : 'dismissed',
+        yes ? 'Answered: you said yes.' : 'Answered: you said no.',
+      );
+      // Someone else closed the card first, or the ferret stopped / the owner took it back while we waited: no grant.
+      if (!consumed || inFlight.ended) return { kind: 'no-card' };
+    } finally {
+      this.#answering.delete(inFlight);
+    }
     if (!yes) return { kind: 'declined' };
     return { kind: 'granted', grant: this.deps.ledger.grant(who, card.covers, this.deps.nowMs()) };
   }
@@ -176,6 +217,9 @@ export class JustInTimeGrants {
   /** The owner took a grant back (and withdraws a card waiting for the same chain). */
   async revoke(ferret: string, profile: string, root?: SignInId): Promise<number> {
     const gone = this.deps.ledger.revoke(ferret, profile, root);
+    this.#endInFlight(
+      held => held.ferret === ferret && held.profile === profile && (root === undefined || held.root === root),
+    );
     await this.#closeCards(
       card => card.ferret === ferret && card.profile === profile && (root === undefined || card.root === root),
       'withdrawn',
@@ -187,6 +231,7 @@ export class JustInTimeGrants {
   /** The ferret stopped or is gone: its grants end and its cards close. */
   async ferretEnded(ferret: string): Promise<void> {
     this.deps.ledger.ferretEnded(ferret);
+    this.#endInFlight(held => held.ferret === ferret);
     await this.#closeCards(card => card.ferret === ferret, 'source-gone', 'The ferret stopped.');
   }
 
@@ -210,6 +255,12 @@ export class JustInTimeGrants {
     if (await this.deps.asks.isOpen(card.ask).catch(() => false)) return card;
     if (this.#open.get(key) === card) this.#forget(key);
     return undefined;
+  }
+
+  #endInFlight(
+    match: (held: { readonly ferret: string; readonly profile: string; readonly root: SignInId }) => boolean,
+  ): void {
+    for (const held of this.#answering) if (match(held)) held.ended = true;
   }
 
   #forget(key: string): void {

@@ -69,7 +69,7 @@ function world(strength: SignInApprovalStrength = 'app') {
     nowMs: () => state.now,
   });
   const open = () => [...store.asks.values()].filter(ask => ask.full.state === 'open');
-  return { store, grants, ledger, state, closed, notes, open };
+  return { store, view, grants, ledger, state, closed, notes, open };
 }
 
 const who = (root: string, ferret = 'f1', profile = 'work') => ({ ferret, profile, root });
@@ -279,6 +279,122 @@ describe('a yes is bound to the card the owner saw', () => {
     asked(await grants.need('f1', chain('work', GOOGLE)));
     await grants.answer(who(GOOGLE), seen(), true, false);
     should(notes).eql(['Answered: you said yes.']);
+  });
+});
+
+describe('an answer is serialised and confirmed', () => {
+  it('should grant nothing when the card was dismissed between the open check and the close', async () => {
+    const w = world();
+    const { grants, ledger, state, open } = w;
+    const card = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    // The owner dismisses the card while the answer waits on Asks: the close that follows is a no-op.
+    const view = w.view;
+    const real = view.close.bind(view);
+    view.close = async (ref, input, meta) => {
+      if (input.reason === 'withdrawn') await real(ref, { reason: 'dismissed' }, { requestId: 'owner-closed' });
+      await real(ref, input, meta);
+    };
+    should((await grants.answer(who(GOOGLE), { ask: card.ask, covers: card.covers }, true, false)).kind).equal(
+      'no-card',
+    );
+    should(ledger.covers('f1', 'work', GOOGLE, state.now)).be.false();
+    should(open()).have.length(0);
+  });
+
+  it('should run an answer after a concurrent need, so the yes sees the re-worded card and is refused as changed', async () => {
+    const { grants, ledger, state, open } = world();
+    const old = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    const [merged, answer] = await Promise.all([
+      grants.need('f1', chain('work', GOOGLE, FIGMA)),
+      grants.answer(who(GOOGLE), { ask: old.ask, covers: old.covers }, true, false),
+    ]);
+    should(answer.kind).equal('changed');
+    should(asked(merged).covers).eql([GOOGLE, GITHUB, FIGMA]);
+    for (const id of [GOOGLE, GITHUB, FIGMA]) should(ledger.covers('f1', 'work', id, state.now)).be.false();
+    should(open()).have.length(1);
+  });
+
+  const slowClose = (world_: ReturnType<typeof world>) => {
+    const view = world_.view;
+    const real = view.close.bind(view);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let entered: () => void = () => undefined;
+    const inClose = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    view.close = async (ref, input, meta) => {
+      if (input.reason === 'withdrawn' && input.note?.startsWith('Answered')) {
+        entered();
+        await gate;
+      }
+      await real(ref, input, meta);
+    };
+    return { release, inClose };
+  };
+
+  it('should grant nothing when the ferret stops while the yes is closing the card', async () => {
+    const w = world();
+    const card = asked(await w.grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    const slow = slowClose(w);
+    const pending = w.grants.answer(who(GOOGLE), { ask: card.ask, covers: card.covers }, true, false);
+    await slow.inClose;
+    const ended = w.grants.ferretEnded('f1');
+    slow.release();
+    should((await pending).kind).equal('no-card');
+    await ended;
+    should(w.ledger.covers('f1', 'work', GOOGLE, w.state.now)).be.false();
+    should(w.ledger.list(w.state.now)).have.length(0);
+  });
+
+  it('should grant nothing when the owner revokes while the yes is closing the card', async () => {
+    const w = world();
+    const card = asked(await w.grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    const slow = slowClose(w);
+    const pending = w.grants.answer(who(GOOGLE), { ask: card.ask, covers: card.covers }, true, false);
+    await slow.inClose;
+    const revoked = w.grants.revoke('f1', 'work');
+    slow.release();
+    should((await pending).kind).equal('no-card');
+    await revoked;
+    should(w.ledger.covers('f1', 'work', GITHUB, w.state.now)).be.false();
+  });
+});
+
+describe('a second yes on the same root', () => {
+  it('should keep the earlier sign-ins at their ORIGINAL expiry and give only the new ones the new expiry', async () => {
+    const { grants, ledger, state } = world();
+    asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    await grants.answer(who(GOOGLE), seen(), true, false);
+    const firstAt = state.now;
+    state.now += 3_600_000;
+    asked(await grants.need('f1', chain('work', GOOGLE, FIGMA)));
+    const second = await grants.answer(who(GOOGLE), seen(), true, false);
+    should(second.kind).equal('granted');
+    // Only FIGMA is newly approved: it expires 8 h after the second yes.
+    if (second.kind !== 'granted') throw new Error('expected a grant');
+    should(second.grant.covers).eql([FIGMA]);
+    state.now = firstAt + GRANT_CAP_MS - 1;
+    for (const id of [GOOGLE, GITHUB, FIGMA]) should(ledger.covers('f1', 'work', id, state.now)).be.true();
+    state.now = firstAt + GRANT_CAP_MS;
+    should(ledger.covers('f1', 'work', GOOGLE, state.now)).be.false();
+    should(ledger.covers('f1', 'work', GITHUB, state.now)).be.false();
+    should(ledger.covers('f1', 'work', FIGMA, state.now)).be.true();
+    state.now = firstAt + 3_600_000 + GRANT_CAP_MS;
+    should(ledger.covers('f1', 'work', FIGMA, state.now)).be.false();
+  });
+
+  it('should not ask again for the earlier sign-ins while they stand', async () => {
+    const { grants, state } = world();
+    asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    await grants.answer(who(GOOGLE), seen(), true, false);
+    state.now += 1_000;
+    const sibling = asked(await grants.need('f1', chain('work', GOOGLE, FIGMA)));
+    should(sibling.covers).eql([FIGMA]);
+    await grants.answer(who(GOOGLE), seen(), true, false);
+    should(await grants.need('f1', chain('work', GOOGLE, GITHUB))).eql({ kind: 'clear', because: 'granted' });
   });
 });
 

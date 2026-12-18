@@ -132,6 +132,17 @@ export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
     await this.asks.close(id, reason, note);
   }
 
+  async closeIfOpen(id: string, reason: CloseReason, note: string): Promise<boolean> {
+    if (!(await this.isOpen(id))) return false;
+    await this.asks.close(id, reason, note);
+    // A close of an already-closed ask is a no-op, so read it back: consumed only if it now stands closed with OUR reason
+    // (an owner's dismissal in between reads `dismissed`, a retention close `expired`).
+    const parsed = AskIdSchema.safeParse(id);
+    if (!parsed.success) return false;
+    const after = await this.reads.show(parsed.data).catch(() => undefined);
+    return after !== undefined && after.state !== 'open' && after.closeReason === reason;
+  }
+
   async isOpen(id: string): Promise<boolean> {
     const parsed = AskIdSchema.safeParse(id);
     if (!parsed.success) return false;
