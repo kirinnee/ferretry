@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createReader } from '../../../../../voice/contract/index.ts';
 import { isCutOnlyTurn, splitVoice } from '../../../../contract/index.ts';
 import { drawConversation, emptyDrawMemory } from '../../../../app/chat/conversation-draw.ts';
-import type { HeldDraft } from '../../../../app/chat/reply-draft.ts';
+import { type HeldDraft, withDraft } from '../../../../app/chat/reply-draft.ts';
 import { readSendAnchors, writeSendAnchors } from '../../../../app/chat/send-anchors.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
@@ -587,5 +587,12 @@ describe('a held spoken turn remembers the turn it was held in', () => {
     subject.draw(rows, [held()]);
     const got = subject.draw(rows, [held()], { id: 'A2:0', turn: 'A2', text: 'Task A, second try.' });
     expect(ids(got).slice(-2)).toEqual(['draft:A2:0', ledgerId]);
+  });
+
+  test('a send the chat never saw pending has no held-in turn: no draft takes it up', () => {
+    const subject = scenario();
+    const rows = subject.draw([old, userA, toolA1], [held()]);
+    const drawn = withDraft(rows, { id: 'B:0', turn: 'B', text: 'Checking the logs.' }, new Map(), T0, new Map());
+    expect(ids(drawn.entries).slice(-2)).toEqual(['draft:B:0', ledgerId]);
   });
 });
