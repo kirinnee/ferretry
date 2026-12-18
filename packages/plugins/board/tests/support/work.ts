@@ -29,6 +29,8 @@ export const workWorld = (
     readonly helpers?: HelperDirectory;
     readonly lanes?: FakeLanes;
     readonly moving?: BoardServiceDependencies['moving'];
+    /** The archived boards (name of an archived project's board, else `undefined`): the board and Work both ask it. */
+    readonly archived?: BoardServiceDependencies['archived'];
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -37,6 +39,7 @@ export const workWorld = (
     ...ports,
     ...(options.helpers === undefined ? {} : { helpers: options.helpers }),
     ...(options.moving === undefined ? {} : { moving: options.moving }),
+    ...(options.archived === undefined ? {} : { archived: options.archived }),
   });
   const work = new WorkService(
     {
@@ -47,6 +50,7 @@ export const workWorld = (
       machineId: ports.machineId,
       ...(options.helpers === undefined ? {} : { helpers: options.helpers }),
       serial: ports.serial,
+      ...(options.archived === undefined ? {} : { archived: options.archived }),
       valid: requireValidTask,
       actorOf: caller => actorOf(caller, ports.names),
     },

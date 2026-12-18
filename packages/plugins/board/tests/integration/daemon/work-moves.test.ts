@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { fakeProjects } from '@ferretry/plugin-projects/contract/testing';
 import { as, boot, makeTask } from './harness.ts';
 
 const CLEAR = {
@@ -401,5 +402,117 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
 
     expect((await post(kid.id, 'stage', { stage: 'done' })).status).toBe(200);
     expect((await post(made.id, 'stage', clear)).status).toBe(200);
+  });
+});
+
+// 3492 round 5
+describe('board daemon half: archived boards and waits that are already there (Work E2, round 5)', () => {
+  const folder = '/work/badge';
+
+  /** A registered project on the PR flow with its lanes confirmed, whose archive the test can switch on and off. */
+  const onProject = async () => {
+    const real = fakeProjects({ folders: [folder] } as never);
+    const state = { archived: false };
+    const projects = {
+      ...real,
+      find: async (id: Parameters<typeof real.find>[0]) => {
+        const found = await real.find(id);
+        return found === undefined || !state.archived ? found : { ...found, archivedAt: '2026-12-18T09:00:00.000Z' };
+      },
+    } as typeof real;
+    const world = await boot({ uses: { projects } });
+    const registered = await real.register({ kind: 'existing-folder', path: folder });
+    if (!registered.ok) throw new Error(registered.error.message);
+    const projectId = registered.value.id;
+    for (const [action, extra, key] of [
+      ['propose', { template: 'pr', renames: {} }, 'lanes-propose'],
+      ['confirm', { version: 1 }, 'lanes-confirm'],
+    ] as const) {
+      await world.host.request('POST', `/v1/board/projects/${projectId}/lanes`, {
+        body: { action, ...extra } as never,
+        headers: { ...as('owner'), 'x-fy-request-id': key },
+      });
+      await world.host.settle();
+    }
+    return { ...world, projectId, state };
+  };
+
+  test('an archived project refuses a triage that would make a child and a stage move, and makes no child (403)', async () => {
+    const { host, store, projectId, state } = await onProject();
+    const first = await makeTask(host, { projectId, title: 'First' });
+    const second = await makeTask(host, { projectId, title: 'Second' });
+    expect(
+      (await host.request('POST', `/v1/board/tasks/${second.id}/triage`, { body: { triage: CLEAR }, ...owner })).status,
+    ).toBe(200);
+    const note = (id: string) =>
+      host.request('POST', `/v1/board/tasks/${id}`, { body: { action: 'note', text: 'hello' } as never, ...owner });
+    state.archived = true;
+
+    const ordinary = await note(first.id);
+    const emergency = await host.request('POST', `/v1/board/tasks/${first.id}/triage`, {
+      body: { triage: { ...CLEAR, emergency: true } },
+      ...owner,
+    });
+    const moved = await host.request('POST', `/v1/board/tasks/${second.id}/stage`, {
+      body: { stage: 'spec' },
+      ...owner,
+    });
+
+    expect(ordinary.status).toBe(403);
+    expect(emergency.status).toBe(403);
+    expect(emergency.json<{ error: string }>().error).toContain('is archived');
+    expect(moved.status).toBe(403);
+    expect((await store.childrenOf([first.id as never])).length).toBe(0);
+    expect((await store.get(first.id as never))?.work).toBeUndefined();
+    expect((await store.get(second.id as never))?.work?.stage).toBe('triage');
+    state.archived = false;
+    expect(
+      (await host.request('POST', `/v1/board/tasks/${second.id}/stage`, { body: { stage: 'spec' }, ...owner })).status,
+    ).toBe(200);
+  });
+
+  test('a fan-out behind an owner-overridden spec-after wait is refused and records nothing; blockedBy and the stored task agree', async () => {
+    const { host, store } = await boot();
+    const made = await makeTask(host);
+    const kid = await makeTask(host, { title: 'Add logging', parent: { id: made.id } });
+    const partly = {
+      ...CLEAR,
+      clarity: {
+        ...CLEAR.clarity,
+        answers: { ...CLEAR.clarity.answers, approachKnown: false, noBlockingUnknowns: false },
+      },
+      assumptions: [{ text: 'the queue is the cause', blocking: true }],
+      discovery: ['investigation'],
+    };
+    const post = (path: string, body: unknown) =>
+      host.request('POST', `/v1/board/tasks/${made.id}/${path}`, { body: body as never, ...owner });
+    await post('triage', { triage: partly });
+    await post('stage', { stage: 'discovery' });
+    const depended = await host.request('POST', `/v1/board/tasks/${made.id}`, {
+      body: { action: 'depend', task: { id: kid.id }, until: 'spec-after', override: { reason: 'go ahead' } } as never,
+      ...owner,
+    });
+    expect(depended.status).toBe(200);
+
+    const fanned = await post('stage', {
+      stage: 'discovery',
+      discovery: { outcome: { outcome: 'fanned-out', children: [kid.id] } },
+    });
+    const view = await host.request('GET', `/v1/board/tasks/${made.id}`, owner);
+    const stored = await store.get(made.id as never);
+    const clear = await post('stage', {
+      stage: 'discovery',
+      discovery: { outcome: { outcome: 'clear' }, settle: ['the queue is the cause'] },
+    });
+
+    expect(fanned.status).toBe(400);
+    expect(fanned.json<{ error: string }>().error).toContain(
+      `already waits on &${kid.id} (spec-after, overridden by the owner)`,
+    );
+    expect(stored?.work?.discovery?.outcome).toBeNull();
+    expect(stored?.dependsOn).toMatchObject([{ task: { id: kid.id }, until: 'spec-after' }]);
+    expect(view.json<{ task: { blockedBy: unknown[] } }>().task.blockedBy).toEqual([]);
+    // Nothing was recorded, so a clear is not held by a fan-out nobody can see: the board and the record agree.
+    expect(clear.status).toBe(200);
   });
 });

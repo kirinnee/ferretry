@@ -92,7 +92,32 @@ describe('asksMergedGreen', () => {
     should(asksMergedGreen(section('not merged green'))).equal(false);
     should(asksMergedGreen(section('The change is merged green.'))).equal(false);
     should(asksMergedGreen(section('```\nmerged green\n```'))).equal(false);
+    should(asksMergedGreen(section('merged green.'))).equal(true);
+    should(asksMergedGreen(section('Merged Green.'))).equal(true);
+    should(asksMergedGreen(section('merged green..'))).equal(false);
+    should(asksMergedGreen(section('merged green\n\n```sh\nbun test\n```'))).equal(true);
     should(asksMergedGreen(SPEC.replace('## Built check', '## Something else'))).equal(false);
+  });
+});
+
+describe('asksMergedGreen: an example in a code block is not the criterion', () => {
+  const only = (words: string): string =>
+    `## Goal\n\nShip it.\n\n## Built check\n\n${words}\n\n## Rollback\nRevert the change.`;
+
+  it('should not ask for the merge when the phrase sits in indented code (four spaces or a tab)', () => {
+    should(asksMergedGreen(only('    merged green'))).equal(false);
+    should(asksMergedGreen(only('\tmerged green'))).equal(false);
+    should(asksMergedGreen(only('        merged green.'))).equal(false);
+  });
+
+  it('should not ask for the merge when the phrase sits in a fence, and not for the negation of round 1', () => {
+    should(asksMergedGreen(only('```\nmerged green\n```'))).equal(false);
+    should(asksMergedGreen(only('~~~\nmerged green\n~~~'))).equal(false);
+    should(asksMergedGreen(only('Do not mark built when merged green. Run the local smoke test first.'))).equal(false);
+  });
+
+  it('should ask when the phrase is said in the open and the example is the code beside it', () => {
+    should(asksMergedGreen(only('merged green\n\n    bun test'))).equal(true);
   });
 });
 

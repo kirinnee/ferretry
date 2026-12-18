@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   WORK_KINDS,
   requiredSections,
-  sectionText,
+  plainLines,
   specSection,
   specSectionList,
   specTemplate,
@@ -211,28 +211,52 @@ describe('validateSpec', () => {
   });
 });
 
-describe('sectionText', () => {
-  test('is what the spec says under one heading: comments out, trimmed, the name read without case', () => {
+describe('plainLines', () => {
+  test('is the lines the spec says in the open under one heading: comments out, trimmed, the name read without case', () => {
     const spec = '# T\n## Goal\nx\n## Built check\n<!-- hint -->\n  merged green  \n\n## Rollback\nundo\n';
-    expect(sectionText(spec, 'Built check')).toBe('merged green');
-    expect(sectionText(spec, 'built CHECK')).toBe('merged green');
-    expect(sectionText(spec, 'Rollback')).toBe('undo');
+    expect(plainLines(spec, 'Built check')).toEqual(['merged green']);
+    expect(plainLines(spec, 'built CHECK')).toEqual(['merged green']);
+    expect(plainLines(spec, 'Rollback')).toEqual(['undo']);
   });
 
   test('is undefined for a section the spec has not got, and empty for a heading with nothing under it', () => {
-    expect(sectionText('## Goal\nx\n', 'Built check')).toBeUndefined();
-    expect(sectionText('## Built check\n<!-- only a hint -->\n## Goal\nx\n', 'Built check')).toBe('');
+    expect(plainLines('## Goal\nx\n', 'Built check')).toBeUndefined();
+    expect(plainLines('## Built check\n<!-- only a hint -->\n## Goal\nx\n', 'Built check')).toEqual([]);
   });
 
-  test('keeps a fence and its lines in the text, and never reads a heading inside a fence as a heading', () => {
+  test('leaves out a fence (its delimiters and lines), and never reads a heading inside a fence as a heading', () => {
     const spec = `## Built check\n${bt(3)}\n## Goal\nmerged green\n${bt(3)}\n`;
-    expect(sectionText(spec, 'Built check')).toBe(`${bt(3)}\n## Goal\nmerged green\n${bt(3)}`);
-    expect(sectionText(spec, 'Goal')).toBeUndefined();
+    expect(plainLines(spec, 'Built check')).toEqual([]);
+    expect(plainLines(spec, 'Goal')).toBeUndefined();
+    expect(plainLines(`## Built check\nmerged green\n${bt(3)}sh\nrun it\n${bt(3)}\n`, 'Built check')).toEqual([
+      'merged green',
+    ]);
+  });
+
+  test('leaves out indented code (four columns or a tab, outside a fence) and keeps a line with less indent', () => {
+    expect(plainLines('## Built check\n\n    merged green\n\n## Rollback\nx\n', 'Built check')).toEqual([]);
+    expect(plainLines('## Built check\n\n\tmerged green\n', 'Built check')).toEqual([]);
+    expect(plainLines('## Built check\n\n  \t merged green\n', 'Built check')).toEqual([]);
+    expect(plainLines('## Built check\n\n   merged green\n', 'Built check')).toEqual(['merged green']);
+    expect(plainLines('## Built check\n\n    \n', 'Built check')).toEqual([]);
   });
 
   test('joins a heading written twice, and stops at a title or a section of the same level', () => {
     const spec = '## Built check\none\n# Next title\nnot here\n## Built check\ntwo\n';
-    expect(sectionText(spec, 'Built check')).toBe('one\ntwo');
+    expect(plainLines(spec, 'Built check')).toEqual(['one', 'two']);
+  });
+
+  test('leaves what the list and words readers read unchanged: an indented line is still a detail and still words', () => {
+    const spec = '## Done when\n\n- G1: a\n    - nested\n    more\n';
+    expect(specSectionList(spec, 'Done when')).toEqual({
+      items: [
+        { text: 'G1: a', top: true },
+        { text: 'nested', top: false },
+      ],
+      details: ['more'],
+      prose: [],
+    });
+    expect(specSection(spec, 'Done when')).toBe('- G1: a\n    - nested\n    more');
   });
 });
 

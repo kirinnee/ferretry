@@ -104,6 +104,7 @@ import {
   type GateCheckItem,
   type TranscriptEvent,
 } from './lib/board/index.ts';
+import type { ArchivedBoards } from './lib/board/archived.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { writeStamp } from './lib/board/working-index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
@@ -323,6 +324,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(obligations, asks), diagnostics);
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
   const names = new FerretsNames(ferrets);
+  // An archived project's board is read-only (Projects, "Archived"): the project record says so. The board and Work both ask it.
+  const archived: ArchivedBoards = async projectId => {
+    const found = await needs.projects()?.find(projectId as unknown as ProjectId);
+    return found?.archivedAt === undefined ? undefined : found.name;
+  };
   const service = new BoardService({
     store,
     lanes,
@@ -352,11 +358,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     gates: { written: async id => await gateItems?.written(id) },
     moving: needs.moving,
     moved: needs.moved,
-    // An archived project's board is read-only (Projects, "Archived"): the project record says so.
-    archived: async projectId => {
-      const found = await needs.projects()?.find(projectId as unknown as ProjectId);
-      return found?.archivedAt === undefined ? undefined : found.name;
-    },
+    archived,
   });
   board = service;
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
@@ -369,6 +371,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       machineId,
       helpers,
       serial,
+      archived,
       valid: requireValidTask,
       actorOf: caller => actorOf(caller, names),
     },

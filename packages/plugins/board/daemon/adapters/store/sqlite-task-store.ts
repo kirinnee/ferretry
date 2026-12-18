@@ -426,25 +426,6 @@ export class SqliteTaskStore implements BoardStore {
     });
   }
 
-  /** Keeps the response of a stamped write beside its request row, so a replay answers what the write answered. */
-  async remember(stamp: WriteStamp, response: unknown): Promise<void> {
-    const seen = await this.replayOf(stamp);
-    if (seen === undefined) return;
-    const answer = typeof seen.answer === 'object' && seen.answer !== null ? seen.answer : {};
-    this.unwrap(
-      await this.db.mutate({
-        request: self(`remember:${stamp.caller}:${stamp.requestId}`),
-        statements: [
-          {
-            sql: 'UPDATE requests SET result = json_set(result, ?, json(?)) WHERE caller = ? AND request_id = ? AND digest = ?',
-            params: ['$.answer', JSON.stringify({ ...answer, response }), stamp.caller, stamp.requestId, stamp.digest],
-            expectChanges: 1,
-          },
-        ],
-      }),
-    );
-  }
-
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   // the outbox: effects written with a change, leased to a drainer
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────

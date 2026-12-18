@@ -1530,8 +1530,10 @@ export class BoardService {
     return new Map(found.filter((entry): entry is readonly [BoardProjectId, LaneSet] => entry[1] !== null));
   }
 
-  async view(id: TaskId): Promise<TaskResponse> {
-    const around = await this.ports.store.neighbourhood(id, { tail: VIEW_EVENTS });
+  async view(id: TaskId, after: readonly Task[] = []): Promise<TaskResponse> {
+    // `after` is what a write in flight will store: the view reads those tasks, not the rows they will replace.
+    const stored = await this.ports.store.neighbourhood(id, { tail: VIEW_EVENTS });
+    const around = [...stored.filter(task => !after.some(next => next.id === task.id)), ...after];
     const task = around.find(candidate => candidate.id === id);
     if (task === undefined) throw new BoardError('not-found', `there is no task &${id} on this machine`);
     const laneSets = await this.laneSetsOf(around.map(entry => entry.projectId));

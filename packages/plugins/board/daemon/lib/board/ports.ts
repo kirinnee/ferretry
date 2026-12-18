@@ -182,8 +182,6 @@ export interface BoardStore {
   answered(stamp: WriteStamp): Promise<TaskId | undefined>;
   /** What the write under this stamp stored as its answer (`BoardWrite.answer`); `undefined` when the stamp never answered. */
   replayed(stamp: WriteStamp): Promise<{ readonly answer: unknown } | undefined>;
-  /** Keeps the response a stamped write gave beside its stored answer, so a replay of the request returns it unchanged. */
-  remember(stamp: WriteStamp, response: unknown): Promise<void>;
   /** The card (with its newest `tail` events, default 5) and the cards its view derives from. */
   neighbourhood(id: TaskId, options?: { readonly tail?: number }): Promise<readonly Task[]>;
   /** A card's history, newest first, `before` a `seq` when given: the child page behind a view's window. */

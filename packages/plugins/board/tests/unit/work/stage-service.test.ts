@@ -7,7 +7,14 @@ import {
   type WorkBlock,
   type WorkStageRequest,
 } from '../../../contract/index.ts';
-import { type BoardCaller, BoardError, BoardIndex, blockedBy, danglingBy } from '../../../daemon/lib/board/index.ts';
+import {
+  type BoardCaller,
+  BoardError,
+  BoardIndex,
+  BoardUnavailableError,
+  blockedBy,
+  danglingBy,
+} from '../../../daemon/lib/board/index.ts';
 import { boardTask, DIRECTORY, FakeLanes, lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
@@ -470,6 +477,97 @@ describe('WorkService.move', () => {
     should(stored(world, F1).dependsOn.length).equal(1);
     should(dropped.message).containEql('&F5 is dropped');
     should(looped.message).containEql('close a loop');
+  });
+
+  describe('a wait the task already holds on a named child (round 5)', () => {
+    const until = (task: Task, id: string, wait: Partial<Task['dependsOn'][number]>): Task => ({
+      ...task,
+      dependsOn: [{ task: { id }, since: NOW, ...wait } as Task['dependsOn'][number]],
+    });
+    const overridden = { by: 'owner', reason: 'go ahead', at: NOW } as const;
+
+    it('should refuse a fan-out behind an owner-overridden spec-after wait and record nothing (GPT 4)', async () => {
+      // Arrange: F1 in discovery with an overridden spec-after on its live child F2
+      const held = until(at('discovery', partly), 'F2', { until: 'spec-after', override: overridden });
+      const world = workWorld([held, own('F2')]);
+
+      // Act
+      const error = await refusal(world.work.move(F1, fan(['F2']), OWNER));
+
+      // Assert: the refusal names the existing wait; the task is exactly as it was (no outcome, no event, the one old edge)
+      should(error.code).equal('invalid');
+      should(error.message).containEql(
+        '&F1 already waits on &F2 (spec-after, overridden by the owner): unblock it first',
+      );
+      should(stored(world, F1)).equal(held);
+      const view = await world.board.view(F1);
+      should(view.card.blockedBy).deepEqual([]);
+      should(stored(world, F1).work?.discovery?.outcome).equal(null);
+    });
+
+    it('should refuse a fan-out behind any other wait on the child: another kind, an override, or another freeing event', async () => {
+      // Arrange
+      const cases: readonly Partial<Task['dependsOn'][number]>[] = [
+        { until: 'spec-after' },
+        { until: 'build-after' },
+        { until: 'done-after', override: overridden },
+        { until: 'done-after', freedBy: 'built' },
+      ];
+
+      for (const wait of cases) {
+        const held = until(at('discovery', partly), 'F2', wait);
+        const world = workWorld([held, own('F2')]);
+
+        // Act
+        const error = await refusal(world.work.move(F1, fan(['F2']), OWNER));
+
+        // Assert
+        should(error.message).containEql('&F1 already waits on &F2');
+        should(stored(world, F1)).equal(held);
+      }
+    });
+
+    it('should refuse the whole fan-out when one of two children is behind a clashing wait, and write nothing', async () => {
+      // Arrange
+      const held = until(at('discovery', partly), 'F2', { until: 'spec-after' });
+      const world = workWorld([held, own('F2'), own('F3')]);
+
+      // Act
+      const error = await refusal(world.work.move(F1, fan(['F3', 'F2']), OWNER));
+
+      // Assert
+      should(error.message).containEql('&F2');
+      should(error.message).not.containEql('&F3 (');
+      should(stored(world, F1)).equal(held);
+    });
+
+    it('should still reuse an equivalent done-after wait: no second edge and no second depended event', async () => {
+      // Arrange
+      const same = until(at('discovery', partly), 'F2', { until: 'done-after' });
+      const world = workWorld([same, own('F2')]);
+
+      // Act
+      await world.work.move(F1, fan(['F2']), OWNER);
+
+      // Assert: the move wrote its staged event only; the one edge stays
+      should(stored(world, F1).dependsOn.length).equal(1);
+      should(stored(world, F1).history.filter(event => event.type === 'depended').length).equal(0);
+    });
+
+    it('should write a new wait in the place of a freed history entry', async () => {
+      // Arrange
+      const freed = until(at('discovery', partly), 'F2', { until: 'shipped', freedAt: NOW });
+      const world = workWorld([freed, own('F2'), own('F3')]);
+
+      // Act
+      await world.work.move(F1, fan(['F2', 'F3']), OWNER);
+
+      // Assert
+      should(stored(world, F1).dependsOn.map(wait => [wait.task.id, wait.until, wait.freedAt])).deepEqual([
+        ['F2', 'done-after', undefined],
+        ['F3', 'done-after', undefined],
+      ]);
+    });
   });
 
   it('should refuse a fan-out that would pass the dependency limit, and write nothing', async () => {
@@ -1243,23 +1341,40 @@ describe('WorkService: a replay returns the stored response (G7)', () => {
     should(again.made).deepEqual([{ id: 'F2' }]);
   });
 
-  it('should answer from the small stored answer when the response was never kept', async () => {
-    // Arrange: the request row holds the route and the made ids only
+  it('should never rebuild an answer from the task as it stands: a row with no readable response is unavailable', async () => {
+    // Arrange: the request row holds no response (a small answer, or none)
     const world = workWorld([boardTask()]);
     await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD, 'S');
-    world.store.remember = async () => undefined;
     const real = world.store.replayed.bind(world.store);
+    let answer: unknown;
     world.store.replayed = async stamp => {
       const seen = await real(stamp);
-      return seen === undefined ? undefined : { answer: { ...(seen.answer as object), response: undefined } };
+      return seen === undefined ? undefined : { answer };
+    };
+
+    // Act / Assert: no matter what the row holds instead of the response, the task as it stands is not read to make one up
+    for (answer of [{ route: 'mitigate-first', made: ['F2'] }, undefined, { response: { card: 'no' } }]) {
+      const error = await refusalOrError(world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD, 'S'));
+      should(error).be.instanceOf(BoardUnavailableError);
+    }
+  });
+
+  it('should store the response INSIDE the write: the request row holds exactly what the first request was given', async () => {
+    // Arrange
+    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }]);
+    const stamped: unknown[] = [];
+    const real = world.store.write.bind(world.store);
+    world.store.write = async (id, decide, stamp, options) => {
+      const done = await real(id, decide, stamp, options);
+      if (stamp !== undefined) stamped.push((await world.store.replayed(stamp))?.answer);
+      return done;
     };
 
     // Act
-    const again = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD, 'S');
+    const first = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
 
-    // Assert
-    should(again.route).equal('mitigate-first');
-    should(again.made).deepEqual([{ id: 'F2' }]);
+    // Assert: the row was complete the moment the write returned, with no step after it
+    should(stamped).deepEqual([{ response: JSON.parse(JSON.stringify(first)) }]);
   });
 
   it('should answer a twin that commits between the replay probe and the checks, not refuse it', async () => {
@@ -1289,6 +1404,145 @@ describe('WorkService: a replay returns the stored response (G7)', () => {
 
     // Assert
     should(error.code).equal('forbidden');
+  });
+});
+
+describe('WorkService: every answer is the response the write stored, whatever happens after the commit (round 5)', () => {
+  /** Holds the FIRST `afterWrite` (what follows a commit, before the original answers) until `release` is called. */
+  const pausedAfterCommit = (world: ReturnType<typeof workWorld>) => {
+    const real = world.board.afterWrite.bind(world.board);
+    let release = (): void => undefined;
+    let reached = (): void => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const arrived = new Promise<void>(resolve => (reached = resolve));
+    let first = true;
+    world.board.afterWrite = async (...args) => {
+      if (first) {
+        first = false;
+        reached();
+        await held;
+      }
+      return await real(...args);
+    };
+    return { arrived, release };
+  };
+
+  it('should answer spec to the original AND to a concurrent replay while another request moves the task to work (paused at the commit)', async () => {
+    // Arrange
+    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }]);
+    const pause = pausedAfterCommit(world);
+    const original = world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
+    await pause.arrived;
+
+    // Act: A is committed and not yet answered; the task moves on; A is asked again, and then the original is let go
+    await world.work.move(F1, { stage: 'work' }, OWNER, 'B');
+    const replay = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
+    pause.release();
+    const answered = await original;
+
+    // Assert
+    should(replay.card.work?.stage).equal('spec');
+    should(answered.card.work?.stage).equal('spec');
+    should(JSON.parse(JSON.stringify(replay))).deepEqual(JSON.parse(JSON.stringify(answered)));
+    should(stored(world, F1).work?.stage).equal('work');
+  });
+
+  it('should answer the emergency triage the same way: the original, a concurrent replay and a later replay all give its own card and child', async () => {
+    // Arrange
+    const world = workWorld([boardTask({ title: 'Login is down' })]);
+    const pause = pausedAfterCommit(world);
+    const request = { triage: triage({ emergency: true }) };
+    const original = world.work.triage(F1, request, LEAD, 'T');
+    await pause.arrived;
+
+    // Act: the task is renamed and its mitigation finished; the same request comes again, then the original answers
+    world.store.cards.set(F1, { ...stored(world, F1), title: 'Changed later' });
+    world.store.cards.set(F2, { ...stored(world, F2), title: 'Changed too' });
+    const replay = await world.work.triage(F1, request, LEAD, 'T');
+    pause.release();
+    const answered = await original;
+    const later = await world.work.triage(F1, request, LEAD, 'T');
+
+    // Assert
+    for (const answer of [replay, answered, later]) {
+      should(answer.card.title).equal('Login is down');
+      should(answer.route).equal('mitigate-first');
+      should(answer.made).deepEqual([{ id: 'F2' }]);
+    }
+    should(JSON.parse(JSON.stringify(replay))).deepEqual(JSON.parse(JSON.stringify(answered)));
+  });
+
+  it('should answer the stage a replay asked for after a SEQUENTIAL later move too (round 2 probe)', async () => {
+    // Arrange
+    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }]);
+    const first = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
+    await world.work.move(F1, { stage: 'work' }, OWNER);
+
+    // Act
+    const again = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
+
+    // Assert
+    should(JSON.parse(JSON.stringify(again))).deepEqual(JSON.parse(JSON.stringify(first)));
+  });
+});
+
+describe('WorkService: an archived project takes no Work write (round 5)', () => {
+  const NAME = 'Old project';
+  const archived = (): Promise<string | undefined> => Promise.resolve(NAME);
+
+  it('should refuse an emergency triage on an archived board and make no child', async () => {
+    // Arrange
+    const world = workWorld([boardTask()], { archived });
+
+    // Act
+    const error = await refusal(world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD));
+
+    // Assert
+    should(error.code).equal('forbidden');
+    should(error.message).containEql('Old project is archived');
+    should([...world.store.cards.keys()]).deepEqual(['F1']);
+    should(stored(world, F1).work).equal(undefined);
+  });
+
+  it('should refuse a stage move, a fan-out and a replayed request on an archived board', async () => {
+    // Arrange
+    const world = workWorld(
+      [
+        { ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } },
+        boardTask({ id: 'F3', parent: { id: F1 } }),
+      ],
+      { archived },
+    );
+
+    // Act
+    const moved = await refusal(world.work.move(F1, { stage: 'spec' }, OWNER));
+    const fanned = await refusal(
+      world.work.move(
+        F1,
+        {
+          stage: 'discovery',
+          discovery: { outcome: { outcome: 'fanned-out', children: ['F3'] }, settle: [], add: [] },
+        },
+        OWNER,
+      ),
+    );
+
+    // Assert
+    should(moved.code).equal('forbidden');
+    should(fanned.code).equal('forbidden');
+    should(stored(world, F1).work?.stage).equal('triage');
+    should(stored(world, F1).dependsOn).deepEqual([]);
+  });
+
+  it('should write on a board that is not archived', async () => {
+    // Arrange
+    const world = workWorld([boardTask()], { archived: () => Promise.resolve(undefined) });
+
+    // Act
+    const answer = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
+
+    // Assert
+    should(answer.made).deepEqual([{ id: 'F2' }]);
   });
 });
 

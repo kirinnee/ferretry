@@ -8,25 +8,28 @@
  * dependency rule the stage service applies (`waitingOn`, asked here of the task the write holds): a refusal there (the
  * task is not where this expects it, or it still waits on something) leaves the outcome as it was.
  */
-import { sectionText, type Task, workLaneOfTask } from '../../../contract/index.ts';
+import { plainLines, type Task, workLaneOfTask } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
 import { stagedWork } from './stage-rules.ts';
 
-/** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else. */
-const MERGED_GREEN = 'merged green';
+/** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed). */
+const MERGED_GREEN = /^merged green\.?$/i;
 
 /** The spec section the criterion is read from. */
 const BUILT_CHECK = 'Built check';
 
 /**
- * Whether the spec's built check asks for nothing but a green merge: the section, read by the spec contract (comments out,
- * trimmed), is exactly the phrase in any case. Any other words (a second check, a negation, punctuation a person may have
- * meant otherwise) leave the move to a person.
+ * Whether the spec's built check asks for nothing but a green merge: the section, read by the spec contract outside comments
+ * and outside ANY code block (a fence or an indented example is shown, never asked), has exactly one non-blank line and it is
+ * the phrase in any case. Any other words (a second check, a negation, punctuation a person may have meant otherwise) leave
+ * the move to a person.
  */
-export const asksMergedGreen = (markdown: string | undefined): boolean =>
-  markdown !== undefined && sectionText(markdown, BUILT_CHECK)?.toLowerCase() === MERGED_GREEN;
+export const asksMergedGreen = (markdown: string | undefined): boolean => {
+  const lines = markdown === undefined ? undefined : plainLines(markdown, BUILT_CHECK);
+  return lines?.length === 1 && MERGED_GREEN.test(lines[0] ?? '');
+};
 
 /**
  * Every PR the task still has (a PR closed without merging is let go) is merged with its checks passing ON ITS HEAD, and there

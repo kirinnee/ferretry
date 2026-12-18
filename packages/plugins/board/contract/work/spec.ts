@@ -127,6 +127,19 @@ export const specTemplate = (kind: WorkKind, depth: SpecDepth = 'full', options:
   return [`# ${TITLES[kind]}\n`, ...sections].join('\n');
 };
 
+const LEADING_SPACE = /^[ \t]*/;
+const TAB_WIDTH = 4;
+
+/** The column a line's words start in (a tab runs to the next multiple of four). */
+const indentOf = (line: string): number =>
+  [...(LEADING_SPACE.exec(line)?.[0] ?? '')].reduce(
+    (column, char) => (char === '\t' ? column + TAB_WIDTH - (column % TAB_WIDTH) : column + 1),
+    0,
+  );
+
+/** The indent (in columns) at which CommonMark reads a line as code. */
+const CODE_INDENT = 4;
+
 const COMMENT_OPEN = '<!--';
 const COMMENT_CLOSE = '-->';
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -135,13 +148,16 @@ const ANY_HEADING = /^ {0,3}#{1,2}(?:[ \t]|$)/;
 const CLOSING_HASHES = /[ \t]+#+$/;
 
 /**
- * One line of a section: whether it sat inside a code fence, and whether it IS a fence's own opening or closing line (a
- * delimiter is fenced too). The list and the words readers skip delimiters; `sectionText` keeps them.
+ * One line of a section: whether it sat inside a code fence, whether it IS a fence's own opening or closing line (a
+ * delimiter is fenced too) and whether it is INDENTED CODE (CommonMark: four columns or a tab of indent, outside a fence).
+ * The list and the words readers skip delimiters and read an indented line as the list detail it also is; `plainLines`
+ * keeps neither a fenced nor an indented line, for a criterion that must be said in the open.
  */
 interface SpecLine {
   readonly text: string;
   readonly fenced: boolean;
   readonly delimiter: boolean;
+  readonly indented: boolean;
 }
 
 interface Fence {
@@ -192,7 +208,8 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
   let fence: Fence | null = null;
   let inComment = false;
   const put = (text: string, fenced: boolean, delimiter: boolean): void => {
-    if (current !== null) sections.get(current)?.push({ text, fenced, delimiter });
+    const indented = !fenced && text.trim() !== '' && indentOf(text) >= CODE_INDENT;
+    if (current !== null) sections.get(current)?.push({ text, fenced, delimiter, indented });
   };
   for (const raw of markdown.split(/\r?\n/)) {
     if (fence !== null) {
@@ -248,19 +265,16 @@ export const specSection = (markdown: string, name: string): string | undefined 
 };
 
 /**
- * The words under one `## Section` of a spec (its name read without case), outside comments, trimmed: what the spec
- * SAYS there, for a rule that must read a criterion and not just see that one exists. `undefined` when the spec has no
- * such section. A fence's delimiter lines stay in the text, so a criterion shown in a code block is not the bare phrase.
+ * The non-blank lines under one `## Section` of a spec (its name read without case), trimmed, outside comments and outside
+ * ANY code block: what the spec SAYS there in the open, for a rule that must read a criterion and not just see that one
+ * exists. A line inside a fence (its delimiters too) or indented as code (four columns, or a tab) is an example, never a
+ * criterion, and is not returned. `undefined` when the spec has no such section.
  */
-export const sectionText = (markdown: string, name: string): string | undefined => {
-  const lines = readSectionEntries(markdown).get(name.toLowerCase());
-  return lines === undefined
-    ? undefined
-    : lines
-        .map(line => line.text)
-        .join('\n')
-        .trim();
-};
+export const plainLines = (markdown: string, name: string): readonly string[] | undefined =>
+  readSectionEntries(markdown)
+    .get(name.toLowerCase())
+    ?.filter(line => !line.fenced && !line.indented && line.text.trim() !== '')
+    .map(line => line.text.trim());
 
 /**
  * The required sections this spec lacks, in template order; empty means it passes. A heading with nothing under it
@@ -293,16 +307,6 @@ export interface SpecList {
 }
 
 const LIST_ITEM = /^([ \t]*)([-*+]|[0-9]{1,9}[.)])(?:[ \t]+(.*?))?[ \t]*$/;
-const LEADING_SPACE = /^[ \t]*/;
-const TAB_WIDTH = 4;
-
-/** The column a line's words start in (a tab runs to the next multiple of four). */
-const indentOf = (line: string): number =>
-  [...(LEADING_SPACE.exec(line)?.[0] ?? '')].reduce(
-    (column, char) => (char === '\t' ? column + TAB_WIDTH - (column % TAB_WIDTH) : column + 1),
-    0,
-  );
-
 /**
  * One section of a spec read as a LIST, the one list reader every consumer of a spec's items goes through (the round
  * runner's `Done when` goals and `Built check` commands both do), or `undefined` when the heading is not there. An item

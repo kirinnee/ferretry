@@ -1582,11 +1582,13 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   rule (`daemon/lib/work/dependencies.ts`), asked inside the write of the task the write holds, shared by this move and the
   GitHub move. A tracked list that was never written starts from triage's assumptions, and a move never drops one; a stored
   list that lacks one triage raised, or tracks one with another `blocking` flag than triage raised it with, is refused with a sentence.
-- **Replay is bound to the stamped write.** A retried request id is answered BEFORE any check that can change after the commit
-  (standing, dependencies, children) with the response the first write gave, stored beside its request row (`BoardStore.remember`),
-  never a fresh read of a task a later write has moved; a twin that commits between the probe and the checks is answered by
-  probing again. Gap: a crash between the commit and the keeping of the response leaves only the small answer (a triage's
-  route and children), and the replay then reads the task as it stands. Another body under the same id is refused.
+- **Replay is bound to the stamped write.** The write builds its response INSIDE itself (the task as the view reads it with the
+  write's own tasks in place, the route and the tasks it made) and stores it in the request's row in the SAME transaction as the
+  mutation (`BoardWrite.answer`); there is no later step that keeps it. Every answer is that stored response: the first
+  request's own, a sequential replay's and a concurrent one's, never a read of a task a later write has moved. A retried
+  request id is answered BEFORE any check that can change after the commit (standing, dependencies, children); a twin that
+  commits between the probe and the checks is answered by probing again. A row whose answer holds no readable response is
+  `unavailable`, never rebuilt from the task as it stands. Another body under the same id is refused.
 - **Discovery is recorded through the same call.** While a task stands in `discovery`, `fy task stage <id> discovery --clear
 --settle "<assumption>"` (or `--discovery-file`) settles assumptions by their exact text, adds ones it found and records how
   it ended (`clear`, `inconclusive` with what was learned and the options, or `fanned-out` into tasks that exist). `clear` is
@@ -1600,8 +1602,9 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   `staged` event (from, to, why, lane). They are their own events because `moved` is a lane move and refuses one that changes
   no lane, while two stages share a lane. Both set the task's landing fact like any move.
 - **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
-  (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` section (read by the spec contract: `sectionText`) is **exactly**
-  "merged green" (trimmed, any case) and every pull request the task still has (one closed without merging is let go) is
+  (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` section (read by the spec contract: `plainLines`, outside comments and outside ANY code
+  block, fenced or indented four columns or a tab) has **exactly one** non-blank line and it is "merged green" (any case, an optional final
+  full stop). A phrase shown in a code block is an example, never the criterion. And every pull request the task still has (one closed without merging is let go) is
   merged with its checks passing **on the head** (the checks rollup is of the PR's head commit, carried as `checksRevision`; a rollup of
   another commit, or none, is not green), and the task waits on nothing (the shared dependency rule). Any other words, a second check or
   a negation leave the move to a person. The watcher judges a Work task at `work` on a stable cache too, and keeps polling a
