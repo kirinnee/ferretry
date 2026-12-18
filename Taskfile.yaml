@@ -49,6 +49,21 @@ tasks:
     cmds:
       - bun scripts/train/train.ts status {{.CLI_ARGS}}
 
+  ci:prove:
+    desc: Prove the head commit locally (hooks + the scoped unit set) and record a Local-Proof trailer in it
+    cmds:
+      - ./scripts/ci/local-proof.sh
+
+  pr:ready:
+    desc: 'Mark a pull request ready for the merge train (needs a local proof): task pr:ready -- <number>'
+    cmds:
+      - ./scripts/local/pr-label.sh ready {{.PR | default .CLI_ARGS}}
+
+  pr:reviewing:
+    desc: 'Mark a review round started on a pull request: task pr:reviewing -- <number>'
+    cmds:
+      - ./scripts/local/pr-label.sh reviewing {{.PR | default .CLI_ARGS}}
+
   setup:
     desc: Install locked workspace dependencies
     cmds:
