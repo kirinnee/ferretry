@@ -5,7 +5,8 @@
  * `./rules.ts`, built after this one and handed {@link AccountsCore}.
  */
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
-import { ApiError, type ConfigFileDef, type StateFileDef } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import { ApiError, type ConfigFileDef, type FerretId, type StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import { type AccountsApi, type AccountsConfig, AccountsConfigSchema, type PlaceKey } from '../contract/index.ts';
@@ -32,6 +33,7 @@ import { maskedText } from './lib/masked-text.ts';
 import { IdentityRelink } from './lib/identity-relink.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
+import { ProfileLoginLock } from './lib/profile-login-lock.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
 import { AUDIT } from '../contract/policy.ts';
 import { LoginDirectory } from './lib/logins.ts';
@@ -239,6 +241,13 @@ export function buildAccounts(
     links,
     accounts,
     providerHosts: PROVIDER_LOGIN_HOSTS,
+    loginLock: new ProfileLoginLock({
+      profileOf: async (ferret, page) =>
+        await ctx.uses.browsers.current()?.profiles?.profileOf(ferret as FerretId, page),
+      after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+      waitMs: 120_000,
+      holdMs: 600_000,
+    }),
     audit: async press =>
       await ctx.needs.gate.audit({
         event: AUDIT.signInRecovered,

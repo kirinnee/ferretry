@@ -111,6 +111,23 @@ export class LoginRecovery {
   async recover(ask: LoginRecoveryAsk, control: RecoveryControl): Promise<string | undefined> {
     const guide = this.ports.guide();
     if (guide === undefined) return undefined;
+    // One login at a time per profile: this one starts when its turn comes, or says why it did not.
+    const turn = (await guide.beginSignIn?.({ ferret: ask.sessionId, page: ask.page }).catch(() => undefined)) ?? {
+      release: () => undefined,
+    };
+    if ('refused' in turn) return turn.refused;
+    try {
+      return await this.signBackIn(guide, ask, control);
+    } finally {
+      turn.release();
+    }
+  }
+
+  private async signBackIn(
+    guide: BrowserIdentityGuide,
+    ask: LoginRecoveryAsk,
+    control: RecoveryControl,
+  ): Promise<string | undefined> {
     const seen = new Set<string>();
     const names = await guide.names({ identity: ask.identity, from: ask.from }).catch(() => []);
     const page = new RecoveryPage(this.ports.browser, this.ports.act, ask, control);

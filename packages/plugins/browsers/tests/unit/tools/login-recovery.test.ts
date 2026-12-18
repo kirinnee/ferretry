@@ -417,3 +417,58 @@ describe('what a page shows of its login (recogniseLogin)', () => {
     should(loginEvidenceSource(['Gee "G"'])).containEql('["gee \\"g\\""]');
   });
 });
+
+describe('one login at a time per profile, in the recovery loop', () => {
+  const lease = (log: string[], refused?: string) => async () => {
+    log.push('begin');
+    return refused === undefined ? { release: () => void log.push('release') } : { refused };
+  };
+
+  it('should wait for its turn before reading the page, and release it when the recovery ends', async () => {
+    const { ports, control, reads } = world([facts('site.example')], [{ do: 'none' }]);
+    const log: string[] = [];
+    const base = ports(async () => 'refused');
+    const guide = { ...base.guide(), beginSignIn: lease(log) } as BrowserIdentityGuide;
+
+    await new LoginRecovery({ ...base, guide: () => guide }).recover(asked, control);
+
+    should(log).eql(['begin', 'release']);
+    should(reads()).equal(1);
+  });
+
+  it('should release the turn when the recovery throws', async () => {
+    const { ports, control } = world([facts('site.example')], [{ do: 'none' }]);
+    const log: string[] = [];
+    const base = ports(async () => 'refused');
+    const guide = {
+      ...base.guide(),
+      beginSignIn: lease(log),
+      names: async () => {
+        throw new Error('x');
+      },
+    } as BrowserIdentityGuide;
+    const failing = {
+      ...base,
+      guide: () => guide,
+      browser: { ...base.browser, status: async () => Promise.reject(new Error('gone')) },
+    };
+
+    await new LoginRecovery(failing as LoginRecoveryPorts).recover(asked, control).catch(() => undefined);
+
+    should(log).eql(['begin', 'release']);
+  });
+
+  it('should type and press nothing, and tell why, when the turn is refused', async () => {
+    const { ports, control, reads, raised } = world([facts('site.example')], [{ do: 'raise', signIn: 'si_1' }]);
+    const log: string[] = [];
+    const base = ports(async () => 'filled');
+    const guide = { ...base.guide(), beginSignIn: lease(log, 'Another sign-in is running.') } as BrowserIdentityGuide;
+
+    const said = await new LoginRecovery({ ...base, guide: () => guide }).recover(asked, control);
+
+    should(said).equal('Another sign-in is running.');
+    should(reads()).equal(0);
+    should(raised).have.length(0);
+    should(log).eql(['begin']);
+  });
+});

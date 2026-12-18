@@ -191,7 +191,18 @@ export interface BrowserIdentityGuide {
     readonly from: string;
     readonly facts: BrowserLoginFacts;
   }): Promise<BrowserRecoveryAct>;
+  /**
+   * Asked once before a page is signed back in, and answered when this sign-in's turn on the page's browser profile comes
+   * (it waits, bounded, behind one already running there). Optional: absent, there is no turn to wait for.
+   */
+  beginSignIn?(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease>;
 }
+
+/**
+ * One sign-in's turn on its browser profile: Accounts runs ONE login at a time per profile. `refused` is the sentence to tell
+ * the ferret (nothing was started); otherwise `release` is called once when the sign-in ends, whatever way it ends.
+ */
+export type BrowserSignInLease = { readonly release: () => void } | { readonly refused: string };
 
 /** Where Accounts hands Browsers its guide. */
 export interface BrowsersIdentities {

@@ -3,6 +3,7 @@ import type {
   BrowserIdentityGuide,
   BrowserLoginFacts,
   BrowserRecoveryAct,
+  BrowserSignInLease,
 } from '@ferretry/plugin-browsers/contract';
 import { type AccountList, type IdentityLink, placeHosts, type SignInSummary } from '../../contract/routes/index.ts';
 import { resolveIdentity, recoveryPlan } from './identity-graph.ts';
@@ -37,6 +38,8 @@ export interface RecoveryDeps {
   }) => Promise<void>;
   /** The login hosts each provider kind's button leads to. The product's table, or a test's. */
   readonly providerHosts: ProviderHosts;
+  /** One login at a time per browser profile (`profile-login-lock.ts`); absent, a sign-in never waits. */
+  readonly loginLock?: { begin(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease> };
 }
 
 const lower = (text: string): string => text.toLowerCase();
@@ -50,6 +53,11 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     if ('none' in found) return { none: true };
     if ('ambiguous' in found) return { ambiguous: found.ambiguous };
     return { identity: found.identity };
+  }
+
+  /** This sign-in's turn on its browser profile: waits (bounded) behind one already running there. */
+  async beginSignIn(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease> {
+    return (await this.deps.loginLock?.begin(ask)) ?? { release: () => undefined };
   }
 
   /** The provider account's name a chooser shows (asked about in the page, never answered back): none when there is no provider. */

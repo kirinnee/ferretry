@@ -198,6 +198,31 @@ not listed as running or openable, until it is confirmed. An identity with no pr
 (see [browser-proxy.md](browser-proxy.md)). No identity's profile folder is ever deleted by this view: a name that leaves the
 file stops being openable, and its folder stays on disk.
 
+## One login at a time, and no sign-outs
+
+A browser profile is shared: every ferret in it gets its own pages and uses the same logins (owner ruling, 17 Dec; the
+design is the sign-in page of the Secrets plan). Two rules keep that safe.
+
+- **One login at a time per profile.** When Accounts signs a page back in (a login wall on a site it holds), that sign-in
+  takes the profile's turn first. A second sign-in on the same profile **waits**, in order, then reads its page again
+  and finds the profile signed in. The turn is keyed by the profile Browsers reports for the ferret's own page
+  (`BrowserProfileScopePort.profileOf`); an incognito or throwaway page has none, so it takes no turn and never waits.
+  The wait is bounded (2 minutes): past it the second sign-in is refused with a sentence naming the cause, and nothing is typed.
+  A holder that never finishes is dropped after 10 minutes so one stuck sign-in cannot lock a profile for good. The queue is in
+  memory only; a restart ends every sign-in.
+- **No ferret signs out.** Ferretry's own tools never press a sign-out, and the browser itself refuses each site's **known
+  sign-out addresses** in every page a ferret holds (`daemon/pages/sign-out-urls.ts`: a small table, one row per site, GitHub,
+  GitLab, Google, Microsoft, Atlassian, Amazon, Facebook, LinkedIn, X, Reddit and Dropbox to start). A typed address, a link, a
+  redirect and a form post are all refused by DevTools before anything is sent; `browser_navigate` says so in a sentence
+  naming the site. The owner's sign-in window is a different Chrome and is never blocked.
+
+**Declared gaps.** The block is an address list, not a guarantee. A sign-out done by page script (an API call to an address
+that is not listed, storage or cookies cleared by the page), "sign out everywhere" in a site's settings, and any site not in
+the table are not stopped; a sign-out that gets through is healed at the login wall (a later piece, W1-4). A person driving a
+ferret's page by hand through its screen meets the same block: they sign out in the sign-in window. The block is set on a
+page a moment after Chrome opens it, so a request fired in that first instant is not covered; a direct `navigate` is checked
+before it is sent and is not subject to that.
+
 ## Stealth
 
 `config/browsers.yaml` has **one** stealth switch:

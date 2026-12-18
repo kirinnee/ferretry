@@ -274,3 +274,36 @@ describe('the next step of a login page', () => {
     should(presses).eql([]);
   });
 });
+
+describe('the sign-in turn Accounts gives Browsers', () => {
+  it('should ask the profile lock when one is held, and hand back its lease', async () => {
+    const asked: unknown[] = [];
+    const lease = { release: () => undefined };
+    const recovery = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+      loginLock: {
+        begin: async ask => {
+          asked.push(ask);
+          return lease;
+        },
+      },
+    });
+
+    should(await recovery.beginSignIn({ ferret: 'f1', page: 'site' })).equal(lease);
+    should(asked).eql([{ ferret: 'f1', page: 'site' }]);
+  });
+
+  it('should give a turn at once when no lock is held', async () => {
+    const recovery = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+    });
+
+    should(await recovery.beginSignIn({ ferret: 'f1', page: 'site' })).have.property('release');
+  });
+});
