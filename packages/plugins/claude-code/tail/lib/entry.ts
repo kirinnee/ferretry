@@ -68,8 +68,13 @@ function unwrapChannel(text: string): Unwrapped {
  */
 const proofKey = (sendId: string | undefined, base: string): string => sendId ?? base;
 
-/** The tags Claude writes around a local slash command (`/cost`, `/model`) and its output in the user channel. */
-const LOCAL_COMMAND = /^\s*<(?:command-name|command-message|command-args|local-command-stdout)>/u;
+/**
+ * The tags Claude writes around a local slash command (`/cost`, `/model`) and its output (stdout, or stderr when it
+ * failed) in the user channel. The WHOLE content must be such tag pairs: a person's message that merely starts with a
+ * tag is still the person's.
+ */
+const LOCAL_COMMAND =
+  /^\s*(?:<(command-name|command-message|command-args|local-command-stdout|local-command-stderr)>[\s\S]*?<\/\1>\s*)+$/u;
 
 /** The text blocks of a content value (a string, or a list of blocks), joined; `undefined` when there is none. */
 function textOf(content: unknown): string | undefined {
@@ -85,11 +90,17 @@ function textOf(content: unknown): string | undefined {
 const blocksOf = (content: unknown): readonly Json[] =>
   Array.isArray(content) ? content.map(asObject).filter((block): block is Json => block !== undefined) : [];
 
+/** Whether an origin is Ferretry's own channel: only the harness writes it, so only it may carry a `send_id` proof. */
+function isFerretryChannel(origin: unknown): boolean {
+  const object = asObject(origin);
+  return object?.kind === 'channel' && object.server === FERRETRY_CHANNEL_SERVER;
+}
+
 /** Whether a user line is the person's (or Ferretry's channel's) words, not the harness writing into the user channel. */
 function isPersonsWords(record: Json): boolean {
   const origin = asObject(record.origin);
   // Ferretry's own channel is written as a meta record but carries a ferret's or the daemon's words: checked first.
-  if (origin?.kind === 'channel' && origin.server === FERRETRY_CHANNEL_SERVER) return true;
+  if (isFerretryChannel(origin)) return true;
   if (record.isMeta === true || record.isVisibleInTranscriptOnly === true || record.isCompactSummary === true)
     return false;
   const kind = asString(origin?.kind);
@@ -133,7 +144,10 @@ function userRecords(
   }
   if (words !== undefined) {
     const recordId = idOf(records.length);
-    const { text, sendId } = unwrapChannel(words);
+    // Only a line the harness wrote as Ferretry's channel is unwrapped: a person's typed wrapper text is just words.
+    const { text, sendId } = isFerretryChannel(record.origin)
+      ? unwrapChannel(words)
+      : { text: words, sendId: undefined };
     records.push({ recordId, kind: 'user', text, ...(at === undefined ? {} : { at }) });
     proofs.push({ key: proofKey(sendId, base), recordId, via: 'transcript' });
   }
@@ -225,7 +239,9 @@ export function interpretLine(record: Json, offset: number): Interpreted | undef
     const prompt = fromPerson ? textOf(attachment.prompt) : undefined;
     if (prompt === undefined) return undefined;
     const recordId = base;
-    const { text, sendId } = unwrapChannel(prompt);
+    const { text, sendId } = isFerretryChannel(attachment?.origin)
+      ? unwrapChannel(prompt)
+      : { text: prompt, sendId: undefined };
     return {
       records: [{ recordId, kind: 'user', text, ...(at === undefined ? {} : { at }) }],
       proofs: [{ key: proofKey(sendId, base), recordId, via: 'transcript' }],
