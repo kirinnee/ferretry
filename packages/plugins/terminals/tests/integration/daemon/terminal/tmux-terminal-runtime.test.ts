@@ -637,6 +637,43 @@ describe('TmuxTerminalRuntime start directory', () => {
   });
 });
 
+describe('TmuxTerminalRuntime listing a dead pane', () => {
+  it('should kill a dead terminal session it lists, and keep listing the live ones', async () => {
+    // Arrange
+    const row = (session: string, id: string, dead: string) =>
+      [
+        session,
+        terminal.ownerId,
+        id,
+        terminal.title,
+        '1970-01-01T00:00:01.000Z',
+        terminal.root,
+        '',
+        '',
+        '2',
+        '100',
+        '30',
+        '%1',
+        '4242',
+        'sh',
+        dead,
+      ].join('\t');
+    const deadSession = 'fy-webterm-session-a-deadbeef-aaaaaaaaaaaa';
+    const fake = new FakeTmux([
+      ok(`${row(deadSession, 'aaaaaaaaaaaa', '1')}\n${row(terminal.tmuxSession, terminal.id, '0')}\n`),
+    ]);
+    const subject = new TmuxTerminalRuntime(fake, () => 9_000, plainShell);
+
+    // Act
+    const found = await subject.list();
+
+    // Assert
+    should(found.map(record => record.id)).deepEqual([terminal.id]);
+    should(fake.received[1]).deepEqual(['kill-session', '-t', deadSession]);
+    should(fake.received).have.length(2);
+  });
+});
+
 describe('TmuxTerminalRuntime when tmux keeps the pane of a shell that exited', () => {
   it('should report the terminal ended: gone from the listing, refused by a capture, and a stream closed with 4001', async () => {
     // THE DEFECT: with `remain-on-exit` the pane stays (`pane_dead=1`) and still captures, so the terminal read as running.
@@ -679,11 +716,14 @@ describe('TmuxTerminalRuntime when tmux keeps the pane of a shell that exited', 
         const raw = await tmux.execute(['list-sessions', '-F', '#{pane_dead}']);
         return raw.stdout.trim() === '1' ? true : undefined;
       }, 'tmux to keep a dead pane');
+      // The pane still captures; it is the dead flag, not a missing session, that refuses it.
+      await should(runtime.capture(live, 10)).be.rejectedWith(/terminal no longer exists/u);
       await bridge.open();
 
       // Assert
       should(await runtime.list()).have.length(0);
-      await should(runtime.capture(live, 10)).be.rejectedWith(/terminal no longer exists/u);
+      // And tmux no longer holds the dead session: it is killed where it is first noticed, never left behind.
+      should((await tmux.execute(['list-sessions', '-F', '#{session_name}'])).stdout.trim()).equal('');
       should(closed).deepEqual([[4001, 'terminal ended']]);
       should(ended).deepEqual([`${terminal.ownerId}:${created.id}`]);
     } finally {
