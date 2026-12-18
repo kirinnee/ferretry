@@ -2,25 +2,33 @@
  * The one way a perf test measures "how long does this work hold the event loop": every gap between two 1 ms timer
  * ticks while the work runs is kept (not just the longest), and the test judges the DISTRIBUTION. Owner rule: a perf
  * test never asserts a max alone, because one interruption (a neighbouring process, a GC slice, a runner stealing the
- * CPU) is not a regression - the four receipts-caps reds were one 224-545 ms slice out of ~28k. A real regression (the
- * work holds the loop for a long time, over and over) still shows in the p99, and a lone stall that is truly a bug
- * (one ~1 s slice) still fails the loose ceiling.
+ * CPU) is not a regression - the four receipts-caps reds were one 224-545 ms slice out of ~28k.
  *
- * The verdict (`holdProblems`) has three parts, all of which must hold:
- *   1. **at least 101 gaps**: `sorted[floor(n * 0.99)]` is the max at n <= 100 and drops one slow gap only from n = 101,
- *      so fewer gaps is not a percentile. `gapsOfRepeated` repeats the work until there are enough.
- *   2. **the p99 gap is under the budget** (the test's own, unchanged).
- *   3. **at most 2 gaps over the budget, and none over 10x the budget** (the approved loose ceiling).
+ * WHAT BLOCKS (owner, 2026-12-17/18; the rule is owned by docs/standards/testing/index.md, "What blocks, on a train" -
+ * this comment says where it is computed, not what it is for). Every verdict in this file - `holdProblems`,
+ * `GapTally.problems`, `callProblems` - is the same two-part rule, so the ~80 perf files follow it from one place:
+ *   1. **p90 is at or under the budget** (the test's own, unchanged), judged on at least 11 samples (`sorted[floor(n *
+ *      0.9)]` is the max at n <= 10 and drops one slow sample from n = 11);
+ *   2. **no sample reaches 10x the budget** (the loose ceiling: a real ~1 s stall still fails whatever the percentile says).
+ * **p99 is reported, never blocking**: when it is over the budget, one `perf-warn:` line says so (with the p90, how
+ * many samples were over, and the sample count), for CI to grep and trend. The old "at most 2 over budget" is not a
+ * blocker any more; the count rides on the same line.
  */
 
-/** A p99 needs this many samples before it ignores even one slow one. */
-export const MIN_GAPS_FOR_P99 = 101;
-/** Gaps a test may spend over its budget (an interruption), not counting the 10x ceiling. */
-export const GAPS_OVER_BUDGET_ALLOWED = 2;
-/** No gap may reach this many times the budget: a real stall is caught here whatever the p99 says. */
+/** A p90 needs this many samples before it ignores even one slow one (the calls that make a blocking p90). */
+export const P90_CALLS = 11;
+/** A p99 needs this many samples before it ignores even one slow one (below it the p99 IS the max). */
+export const P99_CALLS = 101;
+/** The statistic that blocks. */
+const BLOCKING_QUANTILE = 0.9;
+/** The statistic that is only reported. */
+const REPORTED_QUANTILE = 0.99;
+/** No sample may reach this many times the budget: a real stall is caught here whatever the p90 says. */
 export const CEILING_TIMES_BUDGET = 10;
 /** A run that cannot reach the gaps it needs in this many repeats is reported by `holdProblems`, never looped on. */
 const DEFAULT_MAX_RUNS = 120;
+/** The gaps `gapsOfRepeated` collects by default: 101, so the p99 it reports is a real p99 and not the max. */
+const DEFAULT_GAPS = P99_CALLS;
 
 /** What one measured stretch of work saw. `gaps` includes the final gap between the last tick and the end. */
 export interface GapRun {
@@ -57,7 +65,7 @@ export const gapsOf = async (work: () => Promise<unknown>): Promise<GapRun> => {
 
 /** Options for `gapsOfRepeated`. */
 export interface RepeatOptions {
-  /** Gaps to collect before stopping (default 101: a p99). */
+  /** Gaps to collect before stopping (default 101: enough for the reported p99). */
   readonly minGaps?: number;
   /** The most times the work may run (default 120). */
   readonly maxRuns?: number;
@@ -65,7 +73,7 @@ export interface RepeatOptions {
 
 /** `gapsOf`, repeated until `minGaps` gaps are in hand (or `maxRuns` is reached): the samples a percentile needs. */
 export const gapsOfRepeated = async (work: () => Promise<unknown>, options: RepeatOptions = {}): Promise<GapRun> => {
-  const minGaps = options.minGaps ?? MIN_GAPS_FOR_P99;
+  const minGaps = options.minGaps ?? DEFAULT_GAPS;
   const maxRuns = options.maxRuns ?? DEFAULT_MAX_RUNS;
   const gaps: number[] = [];
   let total = 0;
@@ -88,17 +96,43 @@ export const percentileOf = (values: readonly number[], q: number): number => {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] as number;
 };
 
+/** What a verdict can say about the samples it was handed (a gap is a tick-to-tick time, a call is one timed call). */
+type Unit = 'gap' | 'call';
+
+/** Where a `perf-warn` line goes. The default prints it, which is how CI greps it. */
+export type Warn = (line: string) => void;
+
+const printWarning: Warn = line => {
+  console.warn(line);
+};
+
+/** The test file and line that asked for the verdict (the first stack frame outside this file), repo-relative. */
+const askedFrom = (): string => {
+  const frames = (new Error().stack ?? '').split('\n').slice(1);
+  for (const frame of frames) {
+    const found = /\(?((?:file:\/\/)?[^\s()]+):(\d+):\d+\)?\s*$/.exec(frame);
+    if (found === null || found[1]?.endsWith('testing/gaps.ts') === true) continue;
+    const file = (found[1] ?? '').replace(/^file:\/\//, '');
+    const root = `${process.cwd()}/`;
+    return `${file.startsWith(root) ? file.slice(root.length) : file}:${found[2] ?? '?'}`;
+  }
+  return 'unknown-test';
+};
+
 /**
  * Samples that arrive by the million (a loop-turn sampler spins ~500k turns a second) cannot all be kept. A tally keeps
  * the ones at or over `floorMs` exactly and only COUNTS the faster ones, which is enough for every question the verdict
- * asks as long as the floor is under the budget: the p99 is found by rank (a rank inside the counted ones reads as
+ * asks as long as the floor is under the budget: a percentile is found by rank (a rank inside the counted ones reads as
  * under the floor), the over-budget count and the worst are among the kept ones.
  */
 export class GapTally {
   private readonly kept: number[] = [];
   private fast = 0;
 
-  constructor(private readonly floorMs: number) {}
+  constructor(
+    private readonly floorMs: number,
+    private readonly unit: Unit = 'gap',
+  ) {}
 
   /** Records one sample. */
   add(ms: number): void {
@@ -120,7 +154,7 @@ export class GapTally {
     return [...this.kept].sort((a, b) => a - b)[rank - this.fast] as number;
   }
 
-  /** The gaps at or over `ms`: exact, as long as `ms` is not under the floor. */
+  /** The samples at or over `ms`: exact, as long as `ms` is not under the floor. */
   overCount(ms: number): number {
     return this.kept.filter(gap => gap >= ms).length;
   }
@@ -130,60 +164,74 @@ export class GapTally {
     return this.kept.reduce((most, gap) => Math.max(most, gap), 0);
   }
 
-  /** What is wrong against `budgetMs` (see `holdProblems`); an empty list means it holds. */
-  problems(budgetMs: number, minGaps: number = MIN_GAPS_FOR_P99): string[] {
+  /**
+   * What BLOCKS against `budgetMs`: an empty list means it holds. Two parts, nothing else: the p90 is at or under the
+   * budget, and no sample reaches 10x it. A p99 over the budget does not block; it prints one `perf-warn:` line through
+   * `warn` (see `warning`), so a trend is visible without a flake.
+   */
+  problems(budgetMs: number, minSamples: number = P90_CALLS, warn: Warn = printWarning): string[] {
+    const unit = this.unit;
     const problems: string[] = [];
-    if (this.count < minGaps) {
-      problems.push(`only ${this.count} gaps, a p99 needs ${minGaps}: repeat the work until there are enough`);
+    if (this.count < minSamples) {
+      problems.push(
+        `only ${this.count} ${unit}s, a p90 needs ${minSamples}: repeat the ${unit === 'gap' ? 'work' : 'call'} until there are enough`,
+      );
     }
-    const p99 = this.percentile(0.99);
-    if (!(p99 < budgetMs)) problems.push(`p99 gap ${p99.toFixed(1)} ms is not under ${budgetMs} ms`);
-    const over = this.overCount(budgetMs);
-    if (over > GAPS_OVER_BUDGET_ALLOWED) {
-      problems.push(`${over} gaps are over ${budgetMs} ms, at most ${GAPS_OVER_BUDGET_ALLOWED} may be`);
-    }
+    const p90 = this.percentile(BLOCKING_QUANTILE);
+    if (!(p90 <= budgetMs)) problems.push(`p90 ${unit} ${p90.toFixed(1)} ms is over ${budgetMs} ms`);
     const ceiling = budgetMs * CEILING_TIMES_BUDGET;
     const worst = this.worst();
     if (worst >= ceiling) {
-      problems.push(`the worst gap ${worst.toFixed(1)} ms reaches ${ceiling} ms (${CEILING_TIMES_BUDGET}x the budget)`);
+      const word = unit === 'gap' ? 'worst gap' : 'slowest call';
+      problems.push(`the ${word} ${worst.toFixed(1)} ms reaches ${ceiling} ms (${CEILING_TIMES_BUDGET}x the budget)`);
     }
+    const line = this.warning(budgetMs);
+    if (line !== undefined) warn(line);
     return problems;
+  }
+
+  /**
+   * The report-only line: `perf-warn: <test file>:<line>: p99 X ms over budget Y ms (...)`, or nothing when the p99 is
+   * within the budget. Below 101 samples a p99 is the max, and the line says so, so it is read for what it is.
+   */
+  warning(budgetMs: number, where?: string): string | undefined {
+    const p99 = this.percentile(REPORTED_QUANTILE);
+    if (!(p99 > budgetMs)) return undefined;
+    const meaning = this.count >= P99_CALLS ? `n=${this.count}` : `n=${this.count}, so the p99 is the max`;
+    return `perf-warn: ${where ?? askedFrom()}: p99 ${p99.toFixed(1)} ms over budget ${budgetMs} ms (${meaning}; p90 ${this.percentile(BLOCKING_QUANTILE).toFixed(1)} ms, ${this.overCount(budgetMs)} ${this.unit}s over)`;
   }
 
   /** A readable summary for the test's log line. */
   describe(budgetMs: number): string {
-    return `${this.count} gaps, p99 ${this.percentile(0.99).toFixed(1)} ms, ${this.overCount(budgetMs)} over ${budgetMs} ms, worst ${this.worst().toFixed(1)} ms`;
+    const slowest = this.unit === 'gap' ? 'worst' : 'slowest';
+    return `${this.count} ${this.unit}s, p90 ${this.percentile(BLOCKING_QUANTILE).toFixed(1)} ms, p99 ${this.percentile(REPORTED_QUANTILE).toFixed(1)} ms, ${this.overCount(budgetMs)} over ${budgetMs} ms, ${slowest} ${this.worst().toFixed(1)} ms`;
   }
 }
+
+const tallyOf = (samples: readonly number[], unit: Unit): GapTally => {
+  const tally = new GapTally(0, unit);
+  for (const sample of samples) tally.add(sample);
+  return tally;
+};
 
 /** What is wrong with a set of gaps against a budget: an empty list means it holds. Each problem is a sentence. */
 export const holdProblems = (
   gaps: readonly number[],
   budgetMs: number,
-  minGaps: number = MIN_GAPS_FOR_P99,
-): string[] => {
-  const tally = new GapTally(0);
-  for (const gap of gaps) tally.add(gap);
-  return tally.problems(budgetMs, minGaps);
-};
+  minGaps: number = P90_CALLS,
+  warn: Warn = printWarning,
+): string[] => tallyOf(gaps, 'gap').problems(budgetMs, minGaps, warn);
 
 /** A readable summary for the test's log line. */
-export const describeGaps = (gaps: readonly number[], budgetMs: number): string => {
-  const tally = new GapTally(0);
-  for (const gap of gaps) tally.add(gap);
-  return tally.describe(budgetMs);
-};
+export const describeGaps = (gaps: readonly number[], budgetMs: number): string =>
+  tallyOf(gaps, 'gap').describe(budgetMs);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // ONE-SAMPLE TESTS. A perf test that times one call against a budget is a max of one sample. The same rule applies:
-// time the call many times and judge the distribution. 101 calls make a real p99 (the repo's percentile is the max at
-// n <= 100); where one call is slow, 11 calls make a p90 (`sorted[floor(11 * 0.9)]` drops the worst one). The verdict is
-// the gap verdict's: percentile under the budget, at most 2 calls over it, none over 10x it. Budgets are the tests' own.
-
-/** The calls that make a p99. */
-export const P99_CALLS = 101;
-/** The calls that make a p90, for a call too slow to run 101 times. */
-export const P90_CALLS = 11;
+// time the call many times and judge the distribution. The verdict is the gap verdict's (a p90 under the budget, none
+// over 10x it, a p99 only reported). A p90 is real from 11 calls (`sorted[floor(11 * 0.9)]` drops the worst one); the
+// reported p99 is real from 101, so a call under about 30 ms runs 101 times and a slower one 11 to 31. Budgets are the
+// tests' own.
 
 /** What a series of timed calls saw, and the last answer, so the test can still check the answer. */
 export interface TimedCalls<T> {
@@ -220,38 +268,10 @@ export const timeCallsSync = <T>(call: (index: number) => T, calls: number = P99
   return { durations, last: last as T };
 };
 
-/** The statistic a series of this many calls earns: a p99 from 101, a p90 from 11, none below. */
-export const quantileForCalls = (calls: number): number | undefined =>
-  calls >= P99_CALLS ? 0.99 : calls >= P90_CALLS ? 0.9 : undefined;
-
 /** What is wrong with timed calls against a budget: an empty list means it holds. Each problem is a sentence. */
-export const callProblems = (durations: readonly number[], budgetMs: number): string[] => {
-  const quantile = quantileForCalls(durations.length);
-  if (quantile === undefined) {
-    return [`only ${durations.length} calls, a p90 needs ${P90_CALLS} and a p99 needs ${P99_CALLS}`];
-  }
-  const label = quantile === 0.99 ? 'p99' : 'p90';
-  const problems: string[] = [];
-  const at = percentileOf(durations, quantile);
-  if (!(at < budgetMs)) problems.push(`${label} call ${at.toFixed(1)} ms is not under ${budgetMs} ms`);
-  const over = durations.filter(ms => ms >= budgetMs).length;
-  if (over > GAPS_OVER_BUDGET_ALLOWED) {
-    problems.push(`${over} calls are over ${budgetMs} ms, at most ${GAPS_OVER_BUDGET_ALLOWED} may be`);
-  }
-  const ceiling = budgetMs * CEILING_TIMES_BUDGET;
-  const worst = Math.max(...durations);
-  if (worst >= ceiling) {
-    problems.push(
-      `the slowest call ${worst.toFixed(1)} ms reaches ${ceiling} ms (${CEILING_TIMES_BUDGET}x the budget)`,
-    );
-  }
-  return problems;
-};
+export const callProblems = (durations: readonly number[], budgetMs: number, warn: Warn = printWarning): string[] =>
+  tallyOf(durations, 'call').problems(budgetMs, P90_CALLS, warn);
 
 /** A readable summary of timed calls for the test's log line. */
-export const describeCalls = (durations: readonly number[], budgetMs: number): string => {
-  const quantile = quantileForCalls(durations.length) ?? 0.99;
-  const label = quantile === 0.99 ? 'p99' : 'p90';
-  const over = durations.filter(ms => ms >= budgetMs).length;
-  return `${durations.length} calls, ${label} ${percentileOf(durations, quantile).toFixed(1)} ms, ${over} over ${budgetMs} ms, slowest ${Math.max(...durations).toFixed(1)} ms`;
-};
+export const describeCalls = (durations: readonly number[], budgetMs: number): string =>
+  tallyOf(durations, 'call').describe(budgetMs);

@@ -4,6 +4,7 @@ import { ONCE_CAPS } from '../../../contract/once.ts';
 import { localArrival } from '../../../host/listener.ts';
 import { ExactlyOnce } from '../../../host/receipts/exactly-once.ts';
 import { requestDigest, type WorkerDb } from '../../../worker-db/index.ts';
+import { holdProblems } from '@ferretry/std/testing/gaps';
 import { type Rig, rig } from './fixtures/worker-db-rig.ts';
 
 const rigs: Rig[] = [];
@@ -66,11 +67,11 @@ describe('per-caller caps on a real worker thread', () => {
     );
     // WHY 5 ms (G): this proves "the main thread never waits on the worker". A main thread that blocked on the worker
     // would show slices of a worker round trip (tens of ms and up, bounded only by the 2,000 ms deadline), which the
-    // 50 ms max below still catches. A post or a decode is a µs-scale slice, but a shared CI runner can steal the core
-    // for a millisecond at a time (p99.9 read 1.0158 ms on a GitHub runner, run 48555533769), so a 1 ms real-time bound
-    // was a flake by design. 5 ms keeps the p99.9 a small multiple of a post and far below a blocked wait.
-    expect(quantile(slices, 0.999)).toBeLessThanOrEqual(5);
-    expect(Math.max(...slices)).toBeLessThanOrEqual(50);
+    // shared verdict's 10x ceiling (50 ms) still catches. A post or a decode is a µs-scale slice, but a shared CI runner
+    // can steal the core for a millisecond at a time (p99.9 read 1.0158 ms on a GitHub runner, run 48555533769), so a
+    // 1 ms real-time bound was a flake by design. The p90 of the slices must be within 5 ms and none may reach 50 ms; a
+    // p99 over 5 ms only warns (`@ferretry/std/testing/gaps`).
+    expect(holdProblems(slices, 5)).toEqual([]);
   }, 120_000);
 });
 

@@ -1,52 +1,60 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  callProblems,
-  describeCalls,
-  P90_CALLS,
-  P99_CALLS,
-  quantileForCalls,
-  timeCalls,
-  timeCallsSync,
-} from '../../testing/gaps.ts';
+import { callProblems, describeCalls, P90_CALLS, P99_CALLS, timeCalls, timeCallsSync } from '../../testing/gaps.ts';
 
-/** The perf tier's one verdict on a one-sample test: a p99 of 101 calls (a p90 of 11 where a call is slow), plus the loose ceiling. */
+/** The perf tier's one verdict on a one-sample test: a p90 at or under the budget, nothing at 10x it, a p99 only reported. */
 describe('callProblems', () => {
   const quick = (n: number): number[] => Array.from({ length: n }, () => 2);
+  const quiet = (): void => undefined;
 
-  it('should hold when 101 calls are quick', () => {
-    expect(callProblems(quick(101), 100)).toEqual([]);
+  it('should hold when 101 calls are quick, and print nothing', () => {
+    const seen: string[] = [];
+    expect(callProblems(quick(101), 100, line => seen.push(line))).toEqual([]);
+    expect(seen).toEqual([]);
   });
 
-  it('should ignore ONE slow call among 101 (a p99 drops it) and among 11 (a p90 drops it)', () => {
-    expect(callProblems([...quick(100), 300], 100)).toEqual([]);
-    expect(callProblems([...quick(10), 300], 100)).toEqual([]);
+  it('should pass a p90 exactly AT the budget', () => {
+    expect(callProblems([...quick(9), 100, 100], 100, quiet)).toEqual([]);
   });
 
-  it('should fail a call at ten times the budget whatever the percentile says', () => {
-    expect(callProblems([...quick(100), 1000], 100)).toEqual([
+  it('should fail a p90 over the budget', () => {
+    expect(callProblems([...quick(9), 150, 160], 100, quiet)).toEqual(['p90 call 150.0 ms is over 100 ms']);
+  });
+
+  it('should ignore ONE slow call among 101 and among 11 (a p90 drops it) while it is under the ceiling', () => {
+    expect(callProblems([...quick(100), 300], 100, quiet)).toEqual([]);
+    expect(callProblems([...quick(10), 300], 100, quiet)).toEqual([]);
+  });
+
+  it('should fail ONE call at ten times the budget whatever the percentile says', () => {
+    expect(callProblems([...quick(100), 1000], 100, quiet)).toEqual([
       'the slowest call 1000.0 ms reaches 1000 ms (10x the budget)',
     ]);
   });
 
-  it('should allow two calls over the budget and fail the third', () => {
-    expect(callProblems([...quick(400), 120, 130], 100)).toEqual([]);
-    expect(callProblems([...quick(400), 120, 130, 140], 100)).toEqual(['3 calls are over 100 ms, at most 2 may be']);
+  it('should only WARN when the p99 is over the budget (and the p90 is not), never block', () => {
+    const calls = [...quick(196), 120, 130, 140, 150];
+    const seen: string[] = [];
+    expect(callProblems(calls, 100, line => seen.push(line))).toEqual([]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatch(
+      /^perf-warn: .*call-judging\.test\.ts:\d+: p99 140\.0 ms over budget 100 ms \(n=200; p90 2\.0 ms, 4 calls over\)$/,
+    );
   });
 
-  it('should fail a percentile over the budget', () => {
-    expect(callProblems([...quick(9), 150, 160], 100)).toEqual(['p90 call 150.0 ms is not under 100 ms']);
+  it('should not count calls over the budget as a blocker any more', () => {
+    expect(callProblems([...quick(400), 120, 130, 140], 100, quiet)).toEqual([]);
   });
 
-  it('should say fewer than 11 calls is not a percentile, and 11 to 100 is a p90', () => {
-    expect(callProblems(quick(10), 100)).toEqual(['only 10 calls, a p90 needs 11 and a p99 needs 101']);
-    expect(quantileForCalls(P90_CALLS)).toBe(0.9);
-    expect(quantileForCalls(100)).toBe(0.9);
-    expect(quantileForCalls(P99_CALLS)).toBe(0.99);
-    expect(quantileForCalls(10)).toBeUndefined();
+  it('should say fewer than 11 calls is not a p90', () => {
+    expect(callProblems(quick(10), 100, quiet)).toEqual([
+      'only 10 calls, a p90 needs 11: repeat the call until there are enough',
+    ]);
   });
 
   it('should describe the calls for the log line', () => {
-    expect(describeCalls([...quick(100), 300], 100)).toBe('101 calls, p99 2.0 ms, 1 over 100 ms, slowest 300.0 ms');
+    expect(describeCalls([...quick(100), 300], 100)).toBe(
+      '101 calls, p90 2.0 ms, p99 2.0 ms, 1 over 100 ms, slowest 300.0 ms',
+    );
   });
 });
 
