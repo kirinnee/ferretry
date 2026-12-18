@@ -2,10 +2,11 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:tes
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { VoiceHost, voiceHostCommand } from '../../../daemon/adapters/voice-host-client.ts';
-import { BULK_CHUNK_BYTES } from '../../../daemon/lib/host/protocol.ts';
+import { BULK_CHUNK_BYTES, PUT_WINDOW_CHUNKS } from '../../../daemon/lib/host/protocol.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { processSpawn } from '../../support/daemon/process-spawn.ts';
 
@@ -140,6 +141,34 @@ describe('an open download keeps the host alive (M3)', () => {
     release();
     await done;
     expect((await stat(join(root, 'speech/model'))).size).toBe(size);
+    await host.terminate();
+  }, 60_000);
+});
+
+describe('a download is sent with a bounded window (backpressure)', () => {
+  test('a slow host is never given more than PUT_WINDOW_CHUNKS unanswered chunks, and the sender waits for its answers', async () => {
+    const report = join(root, 'most-unanswered');
+    const slowHost = fileURLToPath(new URL('../../support/daemon/slow-bulk-host.ts', import.meta.url));
+    const host = new VoiceHost({
+      spawn: spawns,
+      clock: fixedClock(),
+      command: { program: process.execPath, args: [slowHost, '10', report] },
+    });
+    const chunkCount = PUT_WINDOW_CHUNKS * 6;
+    const block = new Uint8Array(BULK_CHUNK_BYTES);
+    let pulled = 0;
+    const chunks = (async function* () {
+      for (let at = 0; at < chunkCount; at += 1) {
+        pulled += 1;
+        yield block;
+      }
+    })();
+    await host.bulk.put({ dir: root, name: 'speech/model', bytes: chunkCount * BULK_CHUNK_BYTES, sha256: 'x' }, chunks);
+    const most = Number((await readFile(report, 'utf8')).trim());
+    expect(pulled).toBe(chunkCount);
+    // The host held several at once (the window is used) and never more than the window (the sender waited for answers).
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(PUT_WINDOW_CHUNKS);
     await host.terminate();
   }, 60_000);
 });

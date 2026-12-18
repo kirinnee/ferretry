@@ -10,7 +10,7 @@ import {
   type HostProgram,
   PUT_WINDOW_CHUNKS,
 } from '../lib/host/protocol.ts';
-import { encodeFrame, FrameError, FrameReader } from '../lib/native/frames.ts';
+import { encodeFrameParts, FrameError, FrameReader } from '../lib/native/frames.ts';
 import { ChildStopped } from '../lib/native/stopped.ts';
 import { hostDiagnostics, type DiagnosticLog } from './host-diagnostics.ts';
 import { exitGrace, readHostPipe } from './host-pipe.ts';
@@ -135,7 +135,11 @@ export interface VoiceHostParts {
 export interface BulkPort {
   /** Whether the file is exactly its pin, and (when it is) which file was hashed: a link at the name is refused, never followed. */
   hash(file: BulkFile): Promise<{ readonly matches: boolean; readonly identity?: BulkIdentity }>;
-  /** Writes `chunks` as the file (verified against its pin, atomically); says which file now holds the name. Rejects when it is not the pin. */
+  /**
+   * Writes `chunks` as the file (verified against its pin, atomically); says which file now holds the name. Rejects when it is not the pin.
+   * A chunk is written to the host as the caller yielded it, not copied: do not change its bytes after yielding it (a download body's
+   * chunks are fresh each time). At most PUT_WINDOW_CHUNKS of 64 KiB are on the way unanswered, so the memory held is bounded.
+   */
   put(file: BulkFile, chunks: AsyncIterable<Uint8Array>): Promise<BulkIdentity>;
 }
 
@@ -277,9 +281,9 @@ class HostProcess {
         return;
       }
       const id = this.next++;
-      let frame: Uint8Array;
+      let frame: Uint8Array[];
       try {
-        frame = encodeFrame({ ...request, id, ...(channel === BULK ? {} : { ch: channel }) });
+        frame = encodeFrameParts({ ...request, id, ...(channel === BULK ? {} : { ch: channel }) });
       } catch (error) {
         reject(error instanceof Error ? error : new Error(String(error)));
         return;
@@ -299,7 +303,7 @@ class HostProcess {
       });
       this.waiting.set(id, { channel, resolve: resolve as (reply: never) => void, reject, cancel });
       try {
-        this.child.write(frame);
+        for (const piece of frame) this.child.write(piece);
       } catch {
         this.fail('it could not be written to');
       }
