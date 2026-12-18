@@ -248,24 +248,40 @@ export function scrubValues(opened: () => OpenedMasks): Scrub {
       );
     return value;
   };
-  /** {@link data} walking the same shapes, every string masked by the sliced cover, and a turn handed back wherever the walk has held the thread for a slice. */
+  /**
+   * {@link data} walking the same shapes, every string masked by the sliced cover, and a turn handed back wherever the walk
+   * has held the thread for a slice. The walk is paced by WORK: a string, a key and every other node (a number, a null, a
+   * list's item) each count, so a value of a million numbers or an object of a hundred thousand keys is not one long run.
+   */
   const dataAsync = async (value: unknown, found: Masks, pace: Pace): Promise<unknown> => {
     if (typeof value === 'string') {
       const masked = await redactOutputAsync(value, found, false);
-      await pace();
+      await pace(STRING_UNITS);
       return masked;
     }
     if (Array.isArray(value)) {
       const items: unknown[] = [];
-      for (const item of value) items.push(await dataAsync(item, found, pace));
+      for (const item of value) {
+        // A leaf that is not text (a number, a boolean, null) is itself, with no call of its own.
+        items.push(isLeaf(item) ? item : await dataAsync(item, found, pace));
+        await pace(NODE_UNITS);
+      }
       return items;
     }
     if (value !== null && typeof value === 'object') {
-      const entries: [string, unknown][] = [];
-      for (const [key, item] of Object.entries(value))
-        entries.push([await redactOutputAsync(key, found, false), await dataAsync(item, found, pace)]);
-      await pace();
-      return Object.fromEntries(entries);
+      // Built key by key (what `Object.fromEntries` does in one step): a key named `__proto__` stays an own property.
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value)) {
+        const masked = await redactOutputAsync(key, found, false);
+        Object.defineProperty(out, masked, {
+          value: await dataAsync(item, found, pace),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+        await pace(STRING_UNITS);
+      }
+      return out;
     }
     return value;
   };
@@ -389,11 +405,25 @@ async function matchesAsync(text: string, masks: Masks, cut: boolean, minimumVal
 /** Milliseconds the walk of a large value holds the thread before it hands the event loop a turn (a macrotask: `Bun.sleep(0)`, never `setImmediate`). */
 const SLICE_MS = 8;
 
-/** `await pace()` hands the event loop a turn once the caller has held the thread for {@link SLICE_MS}. */
-type Pace = () => Promise<void>;
+/** A value the walk returns as it is: neither text, a list nor an object. */
+const isLeaf = (value: unknown): boolean => typeof value !== 'string' && (value === null || typeof value !== 'object');
+
+/**
+ * `await pace(units)` hands the event loop a turn once the caller has held the thread for {@link SLICE_MS}. The clock is
+ * read only after {@link LOOK_UNITS} of work have been reported (a clock read per number would cost more than the number):
+ * a string or a key is a whole look, a plain node a small part of one.
+ */
+type Pace = (units: number) => Promise<void>;
+const LOOK_UNITS = 256;
+const STRING_UNITS = LOOK_UNITS;
+const NODE_UNITS = 1;
 function pacer(): Pace {
   let turn = performance.now();
-  return async () => {
+  let owed = 0;
+  return async units => {
+    owed += units;
+    if (owed < LOOK_UNITS) return;
+    owed = 0;
     if (performance.now() - turn < SLICE_MS) return;
     await Bun.sleep(0);
     turn = performance.now();
