@@ -41,7 +41,7 @@ import { CLOSE_FOR, codeOf, sentenceOf } from './refusals.ts';
 import { ReplyOut } from './reply-out.ts';
 import { SpeakerGate } from './speaker-gate.ts';
 import { HeldWords, TURN_MAX_SAMPLES, startsAfter } from './turn-end.ts';
-import { startTailSpeak } from './tail-speak.ts';
+import { followTail } from './tail-speak.ts';
 import type { CodecPort, StreamCodec } from './opus.ts';
 import { CaptureClock, saidOverReply } from './capture.ts';
 import { LEAD_IN, SampleBuffer, SECOND } from './samples.ts';
@@ -298,16 +298,9 @@ export class VoiceStream implements SocketHandler {
     this.ferretId = id;
     this.begin('chat');
     this.speaker.probe();
-    this.followTail(id);
+    const stopTail = followTail(this.parts, this.start, id, this.replyOut);
+    if (stopTail !== undefined) this.cancels.push(stopTail);
     this.announcer.begin(id, session);
-  }
-
-  /** A machine-voice chat stream speaks what its ferret's tail says (V-3); the following ends with the stream. */
-  private followTail(ferretId: string): void {
-    const tail = this.parts.tail;
-    if (tail === undefined || this.start?.reply !== 'machine') return;
-    const { clock, streamId, log } = this.parts;
-    this.cancels.push(startTailSpeak({ tail, ferretId, out: this.replyOut, clock, streamId, log }));
   }
 
   private begin(purpose: string): void {
@@ -555,7 +548,6 @@ export class VoiceStream implements SocketHandler {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: other });
     }
-    if (this.replyOut.stopsIdle(text, this.start?.purpose, onset)) this.deliverer.bareStopped(turn, false, true); // nothing to cut: stop and wait
     // Words held from the turn before are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message.
     const words = this.held.join(text);
     if (this.start?.purpose === 'chat' && this.held.holds(words, heardLength, ending)) {
@@ -585,6 +577,9 @@ export class VoiceStream implements SocketHandler {
     const start = this.start;
     if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
       return this.settle({ turn, outcome: 'heard' });
+    // A bare stop with nothing to cut is the person stopping the ferret: it goes as stop and wait. Marked only now, when the words go: a held one is not over.
+    const began = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
+    if (this.replyOut.stopsIdle(text, start.purpose, began)) this.deliverer.bareStopped(turn, false, true);
     // Until the phone proves itself the words are still unsent: a close or End now keeps them (once, from `finish`).
     this.held.prove(text, turn);
     // The final words go down at once, with no reply sound: if that closes the stream (a backlog), the kept words above are what is left.

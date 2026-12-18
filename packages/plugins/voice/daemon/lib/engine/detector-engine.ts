@@ -1,4 +1,4 @@
-import { seconds } from '@ferretry/std';
+import { seconds, type Duration } from '@ferretry/std';
 import type { Clock } from '@ferretry/kernel/contract';
 import type { VoiceSpan } from '../../../contract/index.ts';
 import { reasonOf } from '../native/install.ts';
@@ -8,6 +8,12 @@ import type { NativeLoadRole, PinnedFile } from './protocol.ts';
 
 /** How long the thread is given to let go of what it holds before it is ended regardless. */
 const RELEASE_WAIT = seconds(2);
+
+/**
+ * How long a pause check waits for the detector's answer. A channel that is alive but stuck (not crashed, not refusing) would
+ * otherwise hold every pause check, and the turn would never end; past this the call counts as a strike and the engine's own thread answers.
+ */
+const DETECT_DEADLINE = seconds(1);
 
 /** Detects refused in a row by a loaded thread before it is given up (the engine's own thread answers instead). */
 const MAX_CALL_FAILURES = 3;
@@ -32,7 +38,7 @@ export interface DetectorEngineParts {
  * It is the keyword spotter's shape (`keyword-engine.ts`): a thread of its own, loaded in the background at the first use, ended with the speech
  * engine (which calls {@link unload}), with its native handles let go first.
  *
- * NEVER WORSE THAN TODAY, and it never throws at a stream: a thread that will not start or load, a call it refuses, or a host that
+ * NEVER WORSE THAN TODAY, and it never throws at a stream: a thread that will not start or load, a call it refuses or never answers, or a host that
  * keeps stopping makes {@link detect} answer `undefined`, and the speech engine detects on its own thread as it did before.
  */
 export class DetectorEngine {
@@ -62,7 +68,7 @@ export class DetectorEngine {
     const generation = this.generation;
     const copy = samples.slice();
     try {
-      const reply = await thread.call({ kind: 'detect', samples: copy }, [copy.buffer]);
+      const reply = await this.within(DETECT_DEADLINE, thread.call({ kind: 'detect', samples: copy }, [copy.buffer]));
       if (reply.kind !== 'detect') throw new Error('unexpected reply');
       this.refused = 0;
       this.stops.clear();
@@ -74,6 +80,20 @@ export class DetectorEngine {
       this.refused += 1;
       if (this.refused >= MAX_CALL_FAILURES) this.giveUp(`it refused ${String(MAX_CALL_FAILURES)} calls in a row`);
       return undefined;
+    }
+  }
+
+  /** `call`'s answer, or a refusal once `deadline` passes: a late answer is dropped, and a late refusal is not an unhandled one. */
+  private async within<T>(deadline: Duration, call: Promise<T>): Promise<T> {
+    call.catch(() => undefined);
+    let cancel: (() => void) | undefined;
+    const late = new Promise<never>((_, reject) => {
+      cancel = this.parts.clock.after(deadline, () => reject(new Error('no answer within the deadline')));
+    });
+    try {
+      return await Promise.race([call, late]);
+    } finally {
+      cancel?.();
     }
   }
 
