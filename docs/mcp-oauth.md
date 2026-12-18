@@ -617,6 +617,7 @@ a retry reuses the same request and raise key. Answers, snoozes, ignored asks an
 second ask for that date. Calendar arithmetic preserves the 09:00 cutoff through DST. A timezone change moves the
 window without repeating a calendar date already checked. The ledger retains the most recent 32 checks.
 
-The zone is read live from Usage’s `config/usage.yaml`, which follows the last connected owner device. With Usage
+The reminder zone is read live from Usage’s `config/usage.yaml` `reminderTimeZone`, which follows the last connected
+owner device. The budget's `timeZone` is separate, owner-confirmed and never changed by a device report. With Usage
 disabled the evening job does nothing. Tool installs are not on this Registry base yet: `EveningPorts.tools` is the
 metadata-only seam for their expiry source, and contributes to the same snapshot and ask when bound.

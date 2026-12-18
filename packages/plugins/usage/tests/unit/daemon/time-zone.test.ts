@@ -16,7 +16,12 @@ function world(kind: 'device' | 'member' | undefined = 'device') {
     },
   } as unknown as CallContext;
   const config = {
-    file: () => ({ timeZone: zone, publicFeed: false, budgets: { work: { daily: { hard: 10 } } } }),
+    file: () => ({
+      timeZone: 'UTC',
+      reminderTimeZone: zone,
+      publicFeed: false,
+      budgets: { work: { daily: { hard: 10 } } },
+    }),
     write: async (...args: unknown[]) => {
       writes.push(args);
       return outcome;
@@ -47,10 +52,10 @@ test('the report is a person fleet.use route, with no additional step-up or conf
   });
 });
 
-test('changes exactly the timeZone key through the standard checked patch, preserving budget/feed and held edits', async () => {
+test('changes exactly reminderTimeZone through the checked patch, preserving the budget zone/feed and held edits', async () => {
   const w = world();
   expect((await w.run()).status).toBe(200);
-  expect(w.writes).toEqual([[USAGE_CONFIG, undefined, { patch: { timeZone: 'America/Los_Angeles' } }]]);
+  expect(w.writes).toEqual([[USAGE_CONFIG, undefined, { patch: { reminderTimeZone: 'America/Los_Angeles' } }]]);
   w.setZone('America/Los_Angeles');
   expect((await w.run()).status).toBe(200);
   expect(w.writes).toHaveLength(1);

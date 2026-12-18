@@ -35,7 +35,7 @@ export const withLoginBudget = (text: string, login: string, limits: BudgetLimit
   return editKey(text, 'budgets', Object.keys(next).length === 0 ? undefined : next);
 };
 
-/** `usage.yaml` with `timeZone` set to the owner's device zone; this fact is never a loosening (docs/budgets.md). */
+/** `usage.yaml` with `timeZone` set to `zone`. Like any zone change it is held for the owner (docs/budgets.md). */
 export const withMachineTimeZone = (text: string, zone: string): string | null => editKey(text, 'timeZone', zone);
 
 /**

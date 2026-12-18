@@ -42,8 +42,8 @@ export interface PaneLimitView {
  * catalog. Nothing returns a token: a provider is asked inside Usage and only the reading comes out.
  */
 export interface UsageApi {
-  /** The owner's current IANA zone, falling back to this host until an owner device connects. */
-  timeZone(): string;
+  /** The owner's current reminder zone; budgets keep their separately approved timeZone. Host zone until reported. */
+  reminderTimeZone(): string;
   /** Percent of the 5-hour/weekly quota left for a login (the tighter of the two), or `undefined` when unknown. */
   headroomPercent(login: string): Promise<number | undefined>;
   /** The account-health feed: one cached reading per daemon, shared by every reader. */
@@ -79,7 +79,7 @@ export const UsagePort = definePort<UsageApi>('usage');
 
 /** The read models others and the app may call (`manifest.data.readModels`). */
 export const USAGE_READ_MODELS = [
-  'timeZone',
+  'reminderTimeZone',
   'feed',
   'pauses',
   'paneLimits',

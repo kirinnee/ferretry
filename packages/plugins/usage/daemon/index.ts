@@ -503,7 +503,7 @@ export default implementDaemon(manifest, {
       },
       provides: {
         usage: {
-          timeZone: () => kernel.config.file(USAGE_CONFIG)?.timeZone ?? hostTimeZone(),
+          reminderTimeZone: () => kernel.config.file(USAGE_CONFIG)?.reminderTimeZone ?? hostTimeZone(),
           headroomPercent: async login => headroomOf((await feedView(feed)).accounts.find(row => row.agent === login)),
           feed: async read => await feedView(read.watched ? feed : scraped),
           paneLimits,

@@ -9,7 +9,7 @@ A login can carry a **daily and/or weekly budget in US dollars**, each with two 
   on it**: each is interrupted, then stopped with its turn saved, so it can be resumed after the reset or
   moved to another login. The owner gets **one** notification with a ping, per login per period.
 
-A day resets at local midnight and a week at Monday 00:00, in the owner's time zone.
+A day resets at local midnight and a week at Monday 00:00, in the budget's owner-approved time zone.
 
 ## The file
 
@@ -20,6 +20,7 @@ budgets:
     daily: { trigger: 40, hard: 60 } # dollars; either level may be left out
     weekly: { trigger: 150, hard: 200 } # either period may be left out
 timeZone: America/Los_Angeles # IANA; absent: the host's own zone
+reminderTimeZone: Asia/Tokyo # device-reported; reminders only, never a budget boundary
 ```
 
 `fy config check` refuses a period with neither level, a hard limit below its trigger, an amount that is not
@@ -27,10 +28,13 @@ positive, and a zone `Intl` does not know. A budget can sit on any login. On a s
 Max, Codex plans) the amount is what the same requests would cost at API prices, so it works as a usage
 throttle rather than a bill.
 
-The app reports its device's IANA `timeZone` on connection and reconnection. The last owner device to connect
-sets `config/usage.yaml`'s zone, editing only that key and keeping comments. The normal `fleet.use` grant and
-machine unlock apply; no extra step-up is needed. A member, ferret or connector cannot report an owner zone.
-Changing the zone is never a loosening (owner ruling, 16 Dec).
+The app reports its device's IANA zone on connection and reconnection. It edits only `reminderTimeZone` in
+`config/usage.yaml`, keeping comments. This separate fact schedules reminders such as the evening sign-in ask;
+no budget reads it. The normal `fleet.use` grant and machine unlock apply, without an extra step-up. A member,
+ferret or connector cannot report an owner zone. Changing this reminder fact never loosens spend authority.
+
+The budget's `timeZone` is separate and remains where the owner approved it. Travel never moves a budget's
+daily or weekly boundaries or lifts a spend hold. A change to the budget zone requires owner confirmation.
 
 ### From a terminal
 
@@ -49,11 +53,12 @@ when an edit is held. `--dry-run` and `--json` work as usual.
 ### Who may change it
 
 Lowering or adding a limit **tightens** spending and applies at once. Raising a limit, removing one,
-removing a period or the whole `budget` **loosen** it: the
+removing a period or the whole `budget`, and **any** change to the budget's `timeZone` **loosen** it: the
 edit is held and the tighter version stays in effect until the owner confirms it (`fy config confirm`, a
 passkey in the app, or **Allow** on an agenda item), exactly like every other loosening
-([config-files.md](config-files.md#how-a-file-is-read)). The owner's zone follows their device without a hold,
-so the calendar boundaries of a budget move with the owner when they travel.
+([config-files.md](config-files.md#how-a-file-is-read)). The first budget zone set, one changed and one removed
+are all held: moving a reset boundary could otherwise lift an over-budget day's hold. A device report changes
+only `reminderTimeZone` and cannot do that.
 
 A budget can also be taken away without touching `budget:`, so these are held as removals too:
 

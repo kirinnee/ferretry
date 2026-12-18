@@ -558,7 +558,7 @@ export default implementDaemon(manifest, {
 
     const evening = new EveningSignIns({
       nowMs: () => kernel.clock.nowMs(),
-      timeZone: () => ctx.uses.usage.current()?.timeZone(),
+      timeZone: () => ctx.uses.usage.current()?.reminderTimeZone(),
       credentials: async () =>
         (await connections()).map(connection => ({
           id: connection.component,

@@ -1596,7 +1596,8 @@ already owns that place. A route declares exactly one capability, so each scope 
 `POST /v1/usage/time-zone` is a person-only `fleet.use` route. The normal device grant and machine unlock apply;
 there is no configure gate or extra passkey act. The handler also requires the kernel-stamped `device` principal,
 so a member, connector, ferret or host/admin API call cannot claim an owner device’s location. Its strictly parsed
-body contains only an IANA `timeZone`; the checked config writer patches only that key in `usage.yaml`, retaining
+body contains only an IANA `timeZone`; the checked config writer patches only `reminderTimeZone` in `usage.yaml`, retaining
 comments and unrelated held edits. The app reports on connection and reconnect from its background client, so a
-locked machine never prompts merely to save a device fact. By the owner’s 16 Dec ruling, a time-zone change never
-loosens authority, even though it moves the calendar boundary a budget follows.
+locked machine never prompts merely to save a reminder fact. No budget reads this field. The budget's separate
+`timeZone` keeps its existing loosening hold for every set, change or removal, so a device holding only `fleet.use`
+cannot move budget day/week boundaries or lift a spend hold.

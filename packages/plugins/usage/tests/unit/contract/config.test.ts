@@ -40,11 +40,17 @@ describe('usageLoosens', () => {
     ).toEqual([]);
   });
 
-  it('follows the owner device zone without holding the first zone, travel, or removal', () => {
-    expect(usageLoosens(undefined, { timeZone: 'America/Los_Angeles' })).toEqual([]);
-    expect(usageLoosens({}, { timeZone: 'Pacific/Kiritimati' })).toEqual([]);
-    expect(usageLoosens({ timeZone: 'UTC' }, { timeZone: 'Asia/Singapore' })).toEqual([]);
-    expect(usageLoosens({ timeZone: 'UTC' }, {})).toEqual([]);
+  it('holds EVERY time-zone change as v4 does: the first zone set, one changed and one removed', () => {
+    expect(usageLoosens(undefined, { timeZone: 'America/Los_Angeles' })).toEqual([
+      "budgets now reset in America/Los_Angeles instead of the host's time zone",
+    ]);
+    expect(usageLoosens({}, { timeZone: 'Pacific/Kiritimati' })).toEqual([
+      "budgets now reset in Pacific/Kiritimati instead of the host's time zone",
+    ]);
+    expect(usageLoosens({ timeZone: 'UTC' }, { timeZone: 'Asia/Singapore' })).toEqual([
+      'budgets now reset in Asia/Singapore instead of UTC',
+    ]);
+    expect(usageLoosens({ timeZone: 'UTC' }, {})).toEqual(["budgets now reset in the host's time zone instead of UTC"]);
   });
 
   it('holds nothing when the zone is unchanged or absent on both sides, whatever else moves', () => {
@@ -57,5 +63,15 @@ describe('usageLoosens', () => {
 
   it('is the loosens function the declared config carries', () => {
     expect(USAGE_CONFIG.loosens).toBe(usageLoosens);
+  });
+
+  it('never holds reminder-zone facts, while keeping the budget zone and its limits separate', () => {
+    const budget = { timeZone: 'UTC', budgets: { work: { daily: { hard: 10 } } } };
+    expect(usageLoosens(budget, { ...budget, reminderTimeZone: 'America/Los_Angeles' })).toEqual([]);
+    expect(usageLoosens({ ...budget, reminderTimeZone: 'UTC' }, { ...budget, reminderTimeZone: 'Asia/Tokyo' })).toEqual(
+      [],
+    );
+    expect(usageLoosens({ ...budget, reminderTimeZone: 'UTC' }, budget)).toEqual([]);
+    expect(usageLoosens(undefined, { reminderTimeZone: 'Asia/Tokyo' })).toEqual([]);
   });
 });

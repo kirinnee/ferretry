@@ -65,9 +65,9 @@ export default definePlugin({
 
   actions: {
     routes: [
-      // A device fact, never a loosening: normal fleet.use/unlock only, no configure or per-act step-up.
+      // A reminder fact only: budget timeZone never moves. Normal fleet.use/unlock, no extra step-up.
       route('POST /v1/usage/time-zone', {
-        naturallyIdempotent: 'sets only the device time zone; repeating the same report writes nothing',
+        naturallyIdempotent: 'sets only reminderTimeZone; repeating the same device report writes nothing',
         minimum: 'operator',
         caller: 'person',
         capability: cap('fleet', 'use'),
