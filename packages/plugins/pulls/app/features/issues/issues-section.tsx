@@ -26,6 +26,7 @@ import {
   isOld,
   MORE_ON_GITHUB,
   NO_ISSUES,
+  notListedWords,
 } from './model.ts';
 import { useIssues } from './use-issues.ts';
 
@@ -180,6 +181,11 @@ export function IssuesSection({ client, ...shared }: IssuesSectionProps) {
           <RepoIssues entry={entry} key={nameOf(entry.repo)} shared={shared} />
         ))}
       </ul>
+      {reading.answer.notListed !== undefined && (
+        <p className="m-0 text-meta text-muted" data-issues-not-listed="">
+          {notListedWords(reading.answer.notListed)}
+        </p>
+      )}
     </section>
   );
 }

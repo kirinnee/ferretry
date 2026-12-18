@@ -69,6 +69,8 @@ export type IssueRepoEntry = z.infer<typeof IssueRepoEntrySchema>;
 export const IssuesAnswerSchema = z.strictObject({
   project: z.string().min(1).max(128),
   repos: z.array(IssueRepoEntrySchema).max(MAX_ISSUE_REPOS),
+  /** How many of the project's repositories came after the 50th and were not read; absent when all were. */
+  notListed: z.number().int().positive().optional(),
 });
 export type IssuesAnswer = z.infer<typeof IssuesAnswerSchema>;
 

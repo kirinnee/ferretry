@@ -41,6 +41,13 @@ const clip = (text: string, max: number): string => (text.length > max ? text.sl
 export const issueUrl = (repo: Pick<RepoRef, 'owner' | 'name'>, number: number): string =>
   `https://github.com/${repo.owner}/${repo.name}/issues/${String(number)}`;
 
+/**
+ * The key an issue's card is looked up by: its address, lower-cased. GitHub's owner and repository names are
+ * case-insensitive, and the address a card was linked under (the project's own spelling) can differ from the one built
+ * from a path or a GitHub answer, so every writer and reader of the index goes through this one function.
+ */
+export const cardKey = (address: string): string => address.toLowerCase();
+
 function labelsOf(raw: readonly unknown[]): IssueLabel[] {
   const out: IssueLabel[] = [];
   for (const item of raw) {
@@ -69,7 +76,7 @@ export function mapSummary(raw: unknown, repo: RepoRef, cards: ReadonlyMap<strin
   if (!parsed.success || parsed.data.pull_request !== undefined) return undefined;
   const issue = parsed.data;
   const url = issueUrl(repo, issue.number);
-  const card = cards.get(url);
+  const card = cards.get(cardKey(url));
   return {
     repo,
     number: issue.number,

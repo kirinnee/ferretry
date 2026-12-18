@@ -135,6 +135,21 @@ describe('the Issues section', () => {
     expect(q('[data-issues-checked]').textContent).toBe('checked 40 s ago');
   });
 
+  it('says how many repositories were left out of the list, and nothing when none were', async () => {
+    await loaded({ ...answerOf(read([issue(2)])), notListed: 3 });
+    expect(q('[data-issues-not-listed]').textContent).toBe('3 more repositories are not listed here.');
+  });
+
+  it('says it in the singular for one left out', async () => {
+    await loaded({ ...answerOf(read([issue(2)])), notListed: 1 });
+    expect(q('[data-issues-not-listed]').textContent).toBe('1 more repository is not listed here.');
+  });
+
+  it('says nothing about left-out repositories when all are listed', async () => {
+    await loaded(answerOf(read([issue(2)])));
+    expect(all('[data-issues-not-listed]')).toHaveLength(0);
+  });
+
   it('a row opens the issue’s page in the app and has a second link to GitHub', async () => {
     const opened: string[] = [];
     await loaded(answerOf(read([issue(2)])), opened);

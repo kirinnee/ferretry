@@ -15,6 +15,7 @@ import {
   ISSUE_AUDIT,
   ISSUE_CARD_CODES,
   IssuePageAnswerSchema,
+  MAX_ISSUE_REPOS,
   IssuesAnswerSchema,
   MadeCardAnswerSchema,
   MakeCardRequestSchema,
@@ -28,7 +29,7 @@ import { actorOf, addressOf } from '../post/index.ts';
 import { reposOf } from '../watch/repos.ts';
 import { resolveRepo } from '../detail/resolve.ts';
 import { type BoardReader, cardIndex, cardRequest, type HolderFerrets, holderOf } from './card.ts';
-import { issueUrl } from './map.ts';
+import { cardKey, issueUrl } from './map.ts';
 import { readIssue, readIssuePage, readIssues, type IssueScope } from './read.ts';
 
 export interface IssuesDeps {
@@ -91,7 +92,10 @@ export function issuesRoutes(deps: IssuesDeps) {
       if (!id.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_project_id');
       const project = await deps.projects.find(id.data);
       if (project === undefined) throw new ApiError(404, 'Ferretry has no project with that id', PULLS_CODES.notFound);
-      const refs = reposOf(project, await deps.accounts.list());
+      const all = reposOf(project, await deps.accounts.list());
+      // More than the answer may hold are not read, and the answer says how many were left out.
+      const refs = all.slice(0, MAX_ISSUE_REPOS);
+      const notListed = all.length - refs.length;
       const cards = await cardIndex(deps.board(), project.id).catch(() => new Map<string, string>());
       const scopes: IssueScope[] = [];
       const slots: (IssueRepoEntry | undefined)[] = [];
@@ -105,7 +109,9 @@ export function issuesRoutes(deps: IssuesDeps) {
       }
       const read = [...(await readIssues(deps.github, scopes, cards, deps.nowMs))];
       const repos = slots.map(slot => slot ?? (read.shift() as IssueRepoEntry));
-      return jsonResponse(IssuesAnswerSchema.parse({ project: project.id, repos }));
+      return jsonResponse(
+        IssuesAnswerSchema.parse({ project: project.id, repos, ...(notListed > 0 ? { notListed } : {}) }),
+      );
     }) satisfies RouteHandler,
 
     'GET /v1/pulls/:project/:repo/issues/:number': (async call => {
@@ -194,13 +200,16 @@ export function issuesRoutes(deps: IssuesDeps) {
           throw new NoEffectError(STATUS[issue.error.code], issue.error.message, issue.error.code);
         }
         // The issue's address is the card's link: an issue that has a card is answered with it, nothing new is made.
-        const has = (await cardIndex(board, target.project)).get(url);
+        const has = (await cardIndex(board, target.project)).get(cardKey(url));
         if (has !== undefined)
           return jsonResponse(
             MadeCardAnswerSchema.parse({ kind: 'card', id: has, existing: true, replayed: false }),
             200,
           );
-        const holder = await holderOf(deps.ferrets(), (await deps.projects.find(target.project as never)) as never);
+        const project = await deps.projects.find(target.project as never);
+        if (project === undefined)
+          throw new NoEffectError(404, 'Ferretry has no project with that id', PULLS_CODES.notFound);
+        const holder = await holderOf(deps.ferrets(), project);
         if (holder === undefined) {
           await audit('refused', { reason: 'no-holder' });
           throw new NoEffectError(

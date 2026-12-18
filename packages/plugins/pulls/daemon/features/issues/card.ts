@@ -7,6 +7,7 @@ import { CardCreateRequestSchema, MAX_BOARD_PAGE, MAX_TASK_SUMMARY_LENGTH } from
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { IssueDetail } from '../../../contract/index.ts';
+import { cardKey, issueUrl } from './map.ts';
 import type { CardIndex } from './read.ts';
 
 export type BoardReader = Pick<BoardApi, 'cardsPage' | 'create'>;
@@ -29,7 +30,7 @@ export async function cardIndex(board: Pick<BoardApi, 'cardsPage'> | undefined, 
     });
     for (const card of read.cards) {
       if (card.dropped !== null) continue;
-      for (const link of card.links.docs) if (!found.has(link)) found.set(link, card.id);
+      for (const link of card.links.docs) if (!found.has(cardKey(link))) found.set(cardKey(link), card.id);
     }
     if (read.nextCursor === null) break;
     cursor = read.nextCursor;
@@ -81,7 +82,8 @@ export function cardRequest(issue: IssueDetail, project: string, holder: Holder)
     context: `Made from the GitHub issue ${issue.url} (${issue.comments} comments).`,
     projectId: project,
     assignee: holder.id,
-    docs: [issue.url],
+    // The key every lookup builds (the repository as the path names it), never GitHub's own spelling of the address.
+    docs: [issueUrl(issue.repo, issue.number)],
     visibility: 'public',
   });
 }

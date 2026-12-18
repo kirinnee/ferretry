@@ -7,7 +7,7 @@ test('every post route (a comment, a reply, a line comment, a review, a resolve,
   const posts = routes.filter(
     route => route.method === 'POST' && route.path !== '/v1/pulls/poke' && route.door !== 'public',
   );
-  expect(posts.length).toBe(7);
+  expect(posts.length).toBe(8);
   for (const post of posts) {
     const reconcile = post.idempotent?.reconcile;
     expect(reconcile).toBeDefined();

@@ -52,6 +52,8 @@ export const CODE_WORDS: Readonly<Record<PullsCode, string>> = {
 };
 
 export const NO_ISSUES = 'No open issues.';
+export const notListedWords = (count: number): string =>
+  `${String(count)} more ${count === 1 ? 'repository is' : 'repositories are'} not listed here.`;
 export const MORE_ON_GITHUB = 'More open issues are on GitHub.';
 
 /** What each phase of "Make a task" says. Nothing claims a card exists until the daemon says so. */

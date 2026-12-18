@@ -17,7 +17,7 @@ import {
 import { GithubClient } from '../../daemon/adapters/github/client.ts';
 import daemon from '../../daemon/index.ts';
 import { cardIndex, cardRequest, cardTitle, holderOf } from '../../daemon/features/issues/card.ts';
-import { issueUrl, mapDetail, mapSummary } from '../../daemon/features/issues/map.ts';
+import { cardKey, issueUrl, mapDetail, mapSummary } from '../../daemon/features/issues/map.ts';
 import { readIssues } from '../../daemon/features/issues/read.ts';
 import { PullsCache } from '../../daemon/lib/cache/store.ts';
 import { FAKE_ACCOUNT, FakeGithub } from '../fixtures/fake-github/index.ts';
@@ -96,6 +96,12 @@ describe('mapping GitHub issues', () => {
       url: 'https://github.com/octo/demo/issues/6',
       card: 'F12',
     });
+  });
+
+  test('a card is found whatever the case of the owner and name in the address (GitHub does not mind)', () => {
+    const cards = new Map([[cardKey('https://github.com/Octo/DEMO/issues/6'), 'F12']]);
+    expect(mapSummary(raw(6), repo, cards)?.card).toBe('F12');
+    expect(cardKey('https://github.com/Octo/Demo/issues/7')).toBe('https://github.com/octo/demo/issues/7');
   });
 
   test('labels and assignees are bounded and a long title is cut', () => {
@@ -219,6 +225,13 @@ describe('what a card carries', () => {
     expect(request.ask.text).toContain('octo/demo#12');
   });
 
+  test('the link is the address the lookups build, not the spelling GitHub answers with', () => {
+    const cased = mapDetail(raw(14, { html_url: 'https://github.com/Octo/Demo/issues/14' }), repoOf('demo'), new Map());
+    expect(cased?.url).toBe('https://github.com/Octo/Demo/issues/14');
+    const request = cardRequest(cased as NonNullable<typeof cased>, P1, { id: 'f', name: 'n' });
+    expect(request.docs).toEqual(['https://github.com/octo/demo/issues/14']);
+  });
+
   test('a feature unless GitHub labels it a bug; an empty title reads Issue #n', () => {
     const plain = mapDetail(raw(13, { title: '  ' }), repoOf('demo'), new Map());
     expect(cardTitle(plain as NonNullable<typeof plain>)).toBe('Issue #13');
@@ -252,6 +265,14 @@ describe('finding the cards of a project', () => {
     ]);
     expect(seen[0]).toMatchObject({ project: P1, state: 'all' });
     expect(seen[1]).toMatchObject({ cursor: 'c1' });
+  });
+
+  test('a link is kept lower-cased, so a card is found whatever case its address was written in', async () => {
+    const board = {
+      cardsPage: async () =>
+        ({ cards: [task('F4', ['https://github.com/Octo/Demo/issues/4'])], nextCursor: null }) as never,
+    };
+    expect([...(await cardIndex(board, P1))]).toEqual([['https://github.com/octo/demo/issues/4', 'F4']]);
   });
 
   test('no board finds none, and a board that never ends is read a few pages only', async () => {
@@ -349,6 +370,8 @@ function boardFake(cards: unknown[] = [], refuse?: string): BoardFake {
 async function boot(
   options: {
     found?: ProjectInfo | null;
+    /** The project answers this many finds and is gone after (removed in the middle of a request). */
+    vanishAfter?: number;
     board?: BoardFake | null;
     ferrets?: unknown;
     gate?: FakeGate | null;
@@ -360,6 +383,7 @@ async function boot(
   const gate = options.gate === undefined ? new FakeGate() : options.gate;
   const found = options.found === undefined ? project() : options.found;
   let standing: CallStanding = ownerStanding();
+  let finds = 0;
   const ferrets = options.ferrets ?? {
     list: async () => [{ id: 'ferret-1', name: 'lead', projectId: P1 }],
     workFolder: async () => undefined,
@@ -373,7 +397,13 @@ async function boot(
         run: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
         recordKeys: async () => undefined,
       },
-      projects: { list: async () => (found === null ? [] : [found]), find: async () => found ?? undefined },
+      projects: {
+        list: async () => (found === null ? [] : [found]),
+        find: async () => {
+          finds += 1;
+          return options.vanishAfter !== undefined && finds > options.vanishAfter ? undefined : (found ?? undefined);
+        },
+      },
     },
     uses: {
       ...(gate === null ? {} : { gate }),
@@ -428,6 +458,33 @@ describe('GET /v1/pulls/:project/issues', () => {
     ]);
     expect(github.seen.every(seen => seen.account === FAKE_ACCOUNT)).toBe(true);
     expect(JSON.stringify(response.json())).not.toMatch(NO_SECRET_FIELDS);
+  });
+
+  test('a project of more than fifty repositories reads fifty and says how many were left out', async () => {
+    const repos = Array.from({ length: 53 }, (_, at) => ({
+      path: `r${at}`,
+      remote: `https://github.com/octo/r${at}`,
+      provider: 'github',
+    }));
+    const w = await boot({ found: project({ repos: repos as unknown as ProjectInfo['repos'] }) });
+    const response = await w.host.request('GET', `/v1/pulls/${P1}/issues`);
+    expect(response.status).toBe(200);
+    const answer = IssuesAnswerSchema.parse(response.json());
+    expect(answer.repos).toHaveLength(50);
+    expect(answer.repos[49]?.repo.name).toBe('r49');
+    expect(answer.notListed).toBe(3);
+    const small = IssuesAnswerSchema.parse((await (await boot()).host.request('GET', `/v1/pulls/${P1}/issues`)).json());
+    expect(small.notListed).toBeUndefined();
+  });
+
+  test('a card whose address is spelled in another case is still named on its issue', async () => {
+    const github = new FakeGithub();
+    github.set(LIST('demo'), [raw(7)]);
+    const board = boardFake([task('F9', ['https://github.com/Octo/Demo/issues/7'])]);
+    const w = await boot({ github, board });
+    const answer = IssuesAnswerSchema.parse((await w.host.request('GET', `/v1/pulls/${P1}/issues`)).json());
+    const demo = answer.repos[0] as Extract<IssueRepoEntry, { state: 'read' }>;
+    expect(demo.issues[0]?.card).toBe('F9');
   });
 
   test('without Board (or when it fails) issues are still read, with no card named', async () => {
@@ -573,6 +630,45 @@ describe('POST …/issues/:number/task', () => {
       replayed: false,
     });
     expect(w.board?.created).toHaveLength(1);
+  });
+
+  test('a repository spelled differently by the project, the path and GitHub still gets one card, shown on its issue', async () => {
+    const github = new FakeGithub();
+    const answered = { html_url: 'https://github.com/Octo/Demo/issues/7' };
+    serveIssue(github, 7, answered);
+    github.set('/repos/Octo/Demo/issues?state=open&sort=updated&direction=desc&per_page=100', [raw(7, answered)]);
+    const w = await boot({
+      github,
+      found: project({ repos: [{ path: '.', remote: 'https://github.com/Octo/Demo', provider: 'github' }] as never }),
+    });
+    expect((await w.card('req-gggggggggggggggg')).status).toBe(201);
+    const again = await w.card('req-hhhhhhhhhhhhhhhh');
+    expect(again.status).toBe(200);
+    expect(MadeCardAnswerSchema.parse(again.json())).toMatchObject({ id: 'F101', existing: true });
+    expect(w.board?.created).toHaveLength(1);
+    const listed = IssuesAnswerSchema.parse((await w.host.request('GET', `/v1/pulls/${P1}/issues`)).json());
+    const entry = listed.repos[0] as Extract<IssueRepoEntry, { state: 'read' }>;
+    expect(entry.issues[0]?.card).toBe('F101');
+  });
+
+  test('a card already linked under GitHub’s own spelling is found: no second card', async () => {
+    const github = new FakeGithub();
+    serveIssue(github, 7, { html_url: 'https://github.com/Octo/Demo/issues/7' });
+    const w = await boot({ github, board: boardFake([task('F5', ['https://github.com/Octo/Demo/issues/7'])]) });
+    const response = await w.card();
+    expect(response.status).toBe(200);
+    expect(MadeCardAnswerSchema.parse(response.json())).toMatchObject({ id: 'F5', existing: true });
+    expect(w.board?.created).toHaveLength(0);
+  });
+
+  test('a project removed in the middle of the request is 404 and makes no card', async () => {
+    const github = new FakeGithub();
+    serveIssue(github);
+    const w = await boot({ github, vanishAfter: 1 });
+    const response = await w.card();
+    expect(response.status).toBe(404);
+    expect((response.json() as { code: string }).code).toBe(PULLS_CODES.notFound);
+    expect(w.board?.created).toHaveLength(0);
   });
 
   test('two request ids at the same moment make one card', async () => {
