@@ -31,6 +31,8 @@ import { archivedStartDecision } from './features/archive/start.ts';
 import { archiveRoute, folderRoute, goneRoutes, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
+import { proposalClearRoute, proposalPutRoute, proposalReadRoute } from './features/settings-copy/routes.ts';
+import { SettingsProposals } from './features/settings-copy/service.ts';
 
 /**
  * Projects' daemon half: the registry of folders Ferretry knows by name (`state/projects/projects.json`), the three
@@ -84,6 +86,8 @@ export const implementProjects = (
       );
       // Deleting a project takes its worktrees first and the record last, so the pair of routes share one service.
       const removal = new ProjectRemoval({ registry, ferrets: () => ferretsPort() });
+      // Settings another machine proposed for a project are held here until the owner applies or discards them.
+      const proposals = new SettingsProposals({ state: kernel.state, now: () => kernel.clock.now() });
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
         // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
@@ -128,6 +132,9 @@ export const implementProjects = (
           'PUT /v1/projects/:id/repo-order': repoOrderRoute(registry, (id, repos) =>
             kernel.config.write(PROJECT_SETTINGS_CONFIG, id, { patch: { repos } }),
           ),
+          'GET /v1/projects/:id/settings-proposal': proposalReadRoute(registry, proposals),
+          'PUT /v1/projects/:id/settings-proposal': proposalPutRoute(registry, proposals, audited),
+          'DELETE /v1/projects/:id/settings-proposal': proposalClearRoute(registry, proposals, audited),
           ...suggested.routes,
           ...files.routes,
         }),
@@ -138,9 +145,11 @@ export const implementProjects = (
             kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
             files.refresh.registered((payload as { id: string }).id);
           },
-          'projects.removed': payload => {
+          'projects.removed': async payload => {
             kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
             files.refresh.removed((payload as { id: string }).id);
+            // Settings waiting for a project that is gone have nobody to confirm them.
+            await proposals.clear((payload as { id: string }).id as ProjectId).catch(() => undefined);
           },
         },
         // The folders a governed device may start a ferret in as an ordinary act (Ferrets reads this, never the registry).

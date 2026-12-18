@@ -46,6 +46,7 @@ import { activeProjectFerrets, type FerretRow, projectFerrets } from '../lib/fer
 import { archivedCount, inView, type ProjectsView } from '../features/archive/archive-model.ts';
 import { BringBackOffer } from '../features/archive/bring-back-offer.tsx';
 import { AddProjectForm } from './add-project-form.tsx';
+import { CopySettingsHost, offersCopy } from '../features/settings-copy/copy-section.tsx';
 import { ProjectCard } from './project-card.tsx';
 import { ProjectSuggestions } from './project-suggestions.tsx';
 
@@ -213,6 +214,8 @@ export function ProjectsHub({
   // the steps open at Repos for it (B5-19 S11). `confirmed` is the folder just sent; the registered status names the record.
   const [confirmed, setConfirmed] = useState<string | null>(null);
   const [finishing, setFinishing] = useState<ProjectRegistration | null>(null);
+  // The row whose "Copy settings to…" is open.
+  const [copying, setCopying] = useState<ProjectGroup | null>(null);
   useEffect(() => {
     if (confirmed === null || status?.phase !== 'registered') return;
     if (status.request.kind !== 'confirmed-discovery' || status.request.path !== confirmed) return;
@@ -413,12 +416,21 @@ export function ProjectsHub({
                     project={project}
                     group={group}
                     now={now}
+                    onCopySettings={
+                      client !== undefined && offersCopy(group, daemon) && group !== undefined
+                        ? () => setCopying(group)
+                        : undefined
+                    }
                   />
                 ))}
               </ul>
             )}
           </section>
         )}
+
+        {copying !== null && client !== undefined && daemon !== undefined ? (
+          <CopySettingsHost group={copying} daemon={daemon} client={client} onClose={() => setCopying(null)} />
+        ) : null}
 
         {/* Below the registry, so it is drawn only once the registry is: a block already on screen under a loader would be carried
             up or down by the registry's own late answer. Drawn last, nothing is under it for ITS late answer to move. */}

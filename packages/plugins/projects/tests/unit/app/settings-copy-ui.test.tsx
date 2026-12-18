@@ -1,0 +1,364 @@
+import { describe, expect, test } from 'bun:test';
+import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
+import type { DaemonReach } from '@ferretry/app';
+import { type ProjectInfo, ProjectInfoSchema, type SettingsProposal } from '../../../contract/index.ts';
+import { CopySettingsDialog, UNLOCK_DISMISSED } from '../../../app/features/settings-copy/copy-dialog.tsx';
+import { type CopyEnd, copyEndsOf } from '../../../app/features/settings-copy/copy-ends.ts';
+import {
+  CopySettingsSection,
+  NO_OTHER_MACHINE,
+  offersCopy,
+} from '../../../app/features/settings-copy/copy-section.tsx';
+import { HELD_HERE, ProposalCard, resultLine } from '../../../app/features/settings-copy/proposal-card.tsx';
+import { ProjectCard } from '../../../app/views/project-card.tsx';
+import type { MachineChip, ProjectGroup } from '../../../app/lib/machine-groups.ts';
+import { type Call, clickEvent, refusal, scripted } from './support/client.ts';
+
+const READ = 'GET /v1/config/file';
+const WRITE = 'PUT /v1/config/file';
+const SEND = 'PUT /v1/projects/:id/settings-proposal';
+const HELD = 'GET /v1/projects/:id/settings-proposal';
+const CLEAR = 'DELETE /v1/projects/:id/settings-proposal';
+const MINE = '11111111-1111-4111-8111-111111111111';
+const THEIRS = '22222222-2222-4222-8222-222222222222';
+
+const info = (id: string): ProjectInfo =>
+  ProjectInfoSchema.parse({
+    id,
+    name: 'site',
+    path: '/work/site',
+    source: 'existing-folder',
+    createdAt: '2026-08-01T10:00:00.000Z',
+  });
+const chip = (daemon: string, id: string, over: Partial<MachineChip> = {}): MachineChip => ({
+  daemon,
+  machine: daemon,
+  project: info(id),
+  reachable: true,
+  lastSeenAt: 1,
+  here: daemon === 'laptop',
+  ...over,
+});
+const press = (selector: string) =>
+  interact(() => must(document.querySelector(selector), selector).dispatchEvent(clickEvent()));
+const text = (selector: string) => document.querySelector(selector)?.textContent ?? '';
+const has = (selector: string) => document.querySelector(selector) !== null;
+
+const PROPOSAL: SettingsProposal = {
+  from: 'laptop',
+  receivedAt: '2026-12-18T10:00:00.000Z' as SettingsProposal['receivedAt'],
+  files: [{ collection: 'projects', text: 'consent:\n  merge: always\n' }],
+};
+
+const sourceClient = (files: Record<string, unknown> = {}, calls: Call[] = []) =>
+  scripted(
+    {
+      [READ]: (call: Call) => files[String(call.query?.path)] ?? { exists: false, text: '', etag: 'absent' },
+    },
+    calls,
+  );
+
+const end = (c: MachineChip, client = scripted({}), press: CopyEnd['press'] = async act => await act()): CopyEnd => ({
+  chip: c,
+  client,
+  press,
+});
+
+describe('CopySettingsDialog', () => {
+  test('reads what would go, sends it to the chosen machine, and says it waits there for confirmation', async () => {
+    const sent: Call[] = [];
+    const target = end(chip('box', THEIRS), scripted({ [SEND]: { proposal: PROPOSAL } }, sent));
+    const source = end(
+      chip('laptop', MINE),
+      sourceClient({ [`projects/${MINE}.yaml`]: { exists: true, text: 'consent:\n  merge: ask\n', etag: 'e' } }),
+    );
+    const mounted = await mount(
+      <CopySettingsDialog open onClose={() => undefined} source={source} targets={[target]} />,
+    );
+    await settleUntil(() => has('[data-copy-settings-file]'), 'the plan', interact);
+    expect(text('[data-copy-settings-file]')).toBe('Project settings');
+    expect(text('[data-copy-settings-sheet]')).toContain('The GitHub account is not copied');
+    // One machine takes the copy: it is already chosen.
+    expect((must(document.querySelector('[data-copy-settings-send]'), 'send') as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    await press('[data-copy-settings-send]');
+    await settleUntil(() => has('[data-copy-settings-sent]'), 'the sent line', interact);
+    expect(text('[data-copy-settings-sent]')).toContain('Sent to box. It waits there for you to confirm.');
+    expect(sent.map(call => [call.params, call.body])).toEqual([
+      [{ id: THEIRS }, { from: 'laptop', files: [{ collection: 'projects', text: 'consent:\n  merge: ask\n' }] }],
+    ]);
+    await mounted.unmount();
+  });
+
+  test('waits for a choice among several machines, and offers none that cannot take it, with the reason', async () => {
+    const box = end(chip('box', THEIRS), scripted({ [SEND]: { proposal: PROPOSAL } }));
+    const away = end(chip('phone', THEIRS, { reachable: false }));
+    const desk = end(chip('desk', THEIRS), scripted({ [SEND]: { proposal: PROPOSAL } }));
+    const source = end(
+      chip('laptop', MINE),
+      sourceClient({ [`projects/${MINE}.yaml`]: { exists: true, text: 'a: 1\n', etag: 'e' } }),
+    );
+    const mounted = await mount(
+      <CopySettingsDialog open onClose={() => undefined} source={source} targets={[box, away, desk]} />,
+    );
+    await settleUntil(() => has('[data-copy-settings-file]'), 'the plan', interact);
+    expect(text('[data-copy-settings-target="phone"]')).toContain('phone is not answering');
+    const sendButton = () => must(document.querySelector('[data-copy-settings-send]'), 'send') as HTMLButtonElement;
+    expect(sendButton().disabled).toBe(true);
+    await interact(() =>
+      must(document.querySelector('[data-copy-settings-target="box"] input'), 'radio').dispatchEvent(clickEvent()),
+    );
+    expect(sendButton().disabled).toBe(false);
+    await mounted.unmount();
+  });
+
+  test('says what was left out and why, and says so when there is nothing to copy', async () => {
+    const leaky = end(
+      chip('laptop', MINE),
+      sourceClient({
+        [`loop-projects/${MINE}.yaml`]: {
+          exists: true,
+          text: 'review:\n  token: ghp_0123456789abcdef0123456789abcdef0123\n',
+          etag: 'e',
+        },
+      }),
+    );
+    const target = end(chip('box', THEIRS));
+    const first = await mount(<CopySettingsDialog open onClose={() => undefined} source={leaky} targets={[target]} />);
+    await settleUntil(() => has('[data-copy-settings-left-out]'), 'the left-out line', interact);
+    expect(text('[data-copy-settings-left-out]')).toContain('Loop and review rules');
+    expect(document.body.textContent).not.toContain('ghp_');
+    expect((must(document.querySelector('[data-copy-settings-send]'), 'send') as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    await first.unmount();
+
+    const none = await mount(
+      <CopySettingsDialog
+        open
+        onClose={() => undefined}
+        source={end(chip('laptop', MINE), sourceClient())}
+        targets={[target]}
+      />,
+    );
+    await settleUntil(() => has('[data-copy-settings-empty]'), 'the empty line', interact);
+    await none.unmount();
+  });
+
+  test('quotes a refusal, and says when the unlock was dismissed', async () => {
+    const files = { [`projects/${MINE}.yaml`]: { exists: true, text: 'a: 1\n', etag: 'e' } };
+    const refused = end(chip('box', THEIRS), scripted({ [SEND]: refusal(403, 'unlock the machine first') }));
+    const first = await mount(
+      <CopySettingsDialog
+        open
+        onClose={() => undefined}
+        source={end(chip('laptop', MINE), sourceClient(files))}
+        targets={[refused]}
+      />,
+    );
+    await settleUntil(() => has('[data-copy-settings-file]'), 'the plan', interact);
+    await press('[data-copy-settings-send]');
+    await settleUntil(() => has('[data-copy-settings-error]'), 'the refusal', interact);
+    expect(text('[data-copy-settings-error]')).toContain('unlock the machine first');
+    await first.unmount();
+
+    const dismissed = end(chip('box', THEIRS), scripted({}), async () => undefined);
+    const second = await mount(
+      <CopySettingsDialog
+        open
+        onClose={() => undefined}
+        source={end(chip('laptop', MINE), sourceClient(files))}
+        targets={[dismissed]}
+      />,
+    );
+    await settleUntil(() => has('[data-copy-settings-file]'), 'the plan', interact);
+    await press('[data-copy-settings-send]');
+    await settleUntil(() => has('[data-copy-settings-error]'), 'the dismissal', interact);
+    expect(text('[data-copy-settings-error]')).toBe(UNLOCK_DISMISSED);
+    await second.unmount();
+  });
+
+  test('leaves out a file this machine could not read and says so, and Cancel closes', async () => {
+    let closed = 0;
+    const broken = end(chip('laptop', MINE), scripted({ [READ]: { nonsense: 1 } }));
+    const mounted = await mount(
+      <CopySettingsDialog open onClose={() => (closed += 1)} source={broken} targets={[end(chip('box', THEIRS))]} />,
+    );
+    await settleUntil(() => has('[data-copy-settings-left-out]'), 'the left-out line', interact);
+    expect(text('[data-copy-settings-left-out]')).toContain('could not be read');
+    await press('[data-copy-settings-close]');
+    expect(closed).toBe(1);
+    await mounted.unmount();
+  });
+});
+
+describe('ProposalCard', () => {
+  const held = (calls: Call[] = [], over: Record<string, unknown> = {}) =>
+    scripted(
+      {
+        [HELD]: { proposal: PROPOSAL },
+        [READ]: { exists: true, text: 'consent:\n  merge: ask\n', etag: 'e1' },
+        [WRITE]: { outcome: 'applied' },
+        [CLEAR]: { proposal: null },
+        ...over,
+      },
+      calls,
+    );
+
+  test('draws nothing when nothing is waiting, or when this machine cannot say', async () => {
+    const none = await mount(<ProposalCard client={scripted({ [HELD]: { proposal: null } })} projectId={MINE} />);
+    await interact(async () => await Promise.resolve());
+    expect(none.container.querySelector('[data-settings-proposal]')).toBeNull();
+    await none.unmount();
+    const unreadable = await mount(<ProposalCard client={scripted({ [HELD]: refusal(500, 'no') })} projectId={MINE} />);
+    await interact(async () => await Promise.resolve());
+    expect(unreadable.container.querySelector('[data-settings-proposal]')).toBeNull();
+    await unreadable.unmount();
+  });
+
+  test('shows who it is from and the changes line by line, and changes nothing until Apply', async () => {
+    const calls: Call[] = [];
+    const mounted = await mount(<ProposalCard client={held(calls)} projectId={MINE} />);
+    await settleUntil(() => has('[data-settings-proposal]'), 'the card', interact);
+    expect(text('[data-settings-proposal] h2')).toBe('Settings from laptop, waiting for you');
+    expect(
+      [...document.querySelectorAll('[data-diff]')].map(
+        line => `${line.getAttribute('data-diff')}:${line.textContent}`,
+      ),
+    ).toEqual(['same:  consent:', 'del:-   merge: ask', 'add:+   merge: always']);
+    expect(calls.some(call => call.route === WRITE)).toBe(false);
+    await mounted.unmount();
+  });
+
+  test('Apply writes through the config route, discards the proposal, and tells the screen', async () => {
+    const calls: Call[] = [];
+    let applied = 0;
+    const mounted = await mount(
+      <ProposalCard client={held(calls)} projectId={MINE} onApplied={() => (applied += 1)} />,
+    );
+    await settleUntil(() => has('[data-settings-proposal-apply]'), 'apply', interact);
+    await press('[data-settings-proposal-apply]');
+    await settleUntil(() => has('[data-settings-proposal="finished"]'), 'the result', interact);
+    expect(text('[data-settings-proposal="finished"]')).toContain('Project settings: applied.');
+    expect(calls.map(call => call.route).filter(route => route === WRITE || route === CLEAR)).toEqual([WRITE, CLEAR]);
+    expect(applied).toBe(1);
+    await mounted.unmount();
+  });
+
+  test('says a widening rule was held for the owner, and keeps the proposal when a file was refused', async () => {
+    const heldFirst = await mount(
+      <ProposalCard client={held([], { [WRITE]: { outcome: 'pending' } })} projectId={MINE} />,
+    );
+    await settleUntil(() => has('[data-settings-proposal-apply]'), 'apply', interact);
+    await press('[data-settings-proposal-apply]');
+    await settleUntil(() => has('[data-settings-proposal="finished"]'), 'the result', interact);
+    expect(text('[data-settings-proposal="finished"]')).toContain(HELD_HERE);
+    await heldFirst.unmount();
+
+    const calls: Call[] = [];
+    const refused = await mount(
+      <ProposalCard client={held(calls, { [WRITE]: refusal(409, 'the file changed') })} projectId={MINE} />,
+    );
+    await settleUntil(() => has('[data-settings-proposal-apply]'), 'apply', interact);
+    await press('[data-settings-proposal-apply]');
+    await settleUntil(() => text('[data-settings-proposal]').includes('not applied'), 'the refusal', interact);
+    expect(text('[data-settings-proposal]')).toContain('the file changed');
+    expect(calls.some(call => call.route === CLEAR)).toBe(false);
+    expect(has('[data-settings-proposal-apply]')).toBe(true);
+    await refused.unmount();
+  });
+
+  test('Discard drops the proposal and says nothing changed; a failed discard quotes the refusal', async () => {
+    const calls: Call[] = [];
+    const mounted = await mount(<ProposalCard client={held(calls)} projectId={MINE} />);
+    await settleUntil(() => has('[data-settings-proposal-discard]'), 'discard', interact);
+    await press('[data-settings-proposal-discard]');
+    await settleUntil(() => text('[data-settings-proposal="finished"]').includes('Discarded'), 'the line', interact);
+    expect(calls.some(call => call.route === WRITE)).toBe(false);
+    await mounted.unmount();
+
+    const failing = await mount(
+      <ProposalCard client={held([], { [CLEAR]: refusal(403, 'unlock first') })} projectId={MINE} />,
+    );
+    await settleUntil(() => has('[data-settings-proposal-discard]'), 'discard', interact);
+    await press('[data-settings-proposal-discard]');
+    await settleUntil(() => has('[data-settings-proposal-error]'), 'the refusal', interact);
+    expect(text('[data-settings-proposal-error]')).toContain('unlock first');
+    await failing.unmount();
+  });
+
+  test('a failed clean-up after applying quotes the refusal and leaves the proposal there', async () => {
+    const mounted = await mount(
+      <ProposalCard client={held([], { [CLEAR]: refusal(500, 'could not clear') })} projectId={MINE} />,
+    );
+    await settleUntil(() => has('[data-settings-proposal-apply]'), 'apply', interact);
+    await press('[data-settings-proposal-apply]');
+    await settleUntil(() => has('[data-settings-proposal-error]'), 'the refusal', interact);
+    expect(text('[data-settings-proposal-error]')).toContain('could not clear');
+    await mounted.unmount();
+  });
+
+  test('resultLine says each outcome in a sentence', () => {
+    expect(resultLine({ collection: 'loop-projects', outcome: 'applied' })).toBe('Loop and review rules: applied.');
+    expect(resultLine({ collection: 'projects', outcome: 'held' })).toBe(`Project settings: ${HELD_HERE}`);
+    expect(resultLine({ collection: 'projects', outcome: 'refused', message: 'no' })).toBe(
+      'Project settings: not applied. no',
+    );
+  });
+});
+
+describe('where a copy may start', () => {
+  const here = chip('laptop', MINE);
+  const box = chip('box', THEIRS);
+  const group: ProjectGroup = { key: 'k', chips: [here, box], primary: here };
+  const reach = (daemon: string, client = scripted({})): DaemonReach =>
+    ({
+      daemon,
+      machine: daemon,
+      online: true,
+      client,
+      press: async (act: () => Promise<unknown>) => await act(),
+    }) as unknown as DaemonReach;
+
+  test('offersCopy: only where this machine and another both hold the project', () => {
+    expect(offersCopy(group, 'laptop')).toBe(true);
+    expect(offersCopy({ key: 'k', chips: [here], primary: here }, 'laptop')).toBe(false);
+    expect(offersCopy(group, 'phone')).toBe(false);
+    expect(offersCopy(undefined, 'laptop')).toBe(false);
+    expect(offersCopy(group, undefined)).toBe(false);
+  });
+
+  test('copyEndsOf: each end from the shell’s rows, this page’s own client for its machine, and none for a machine with no client', () => {
+    const own = scripted({});
+    const viaRows = copyEndsOf(group, 'laptop', 'laptop', own, [reach('laptop'), reach('box')]);
+    expect([viaRows.source?.chip.daemon, viaRows.targets.map(target => target.chip.daemon)]).toEqual([
+      'laptop',
+      ['box'],
+    ]);
+    const alone = copyEndsOf(group, 'laptop', 'laptop', own, []);
+    expect(alone.source?.client).toBe(own);
+    expect(alone.targets).toEqual([]);
+    expect(copyEndsOf(group, 'laptop', 'laptop', undefined, []).source).toBeUndefined();
+    expect(copyEndsOf(undefined, 'laptop', 'laptop', own, []).source).toBeUndefined();
+  });
+
+  test('the section says the project is on no other machine when the shell holds none', async () => {
+    const mounted = await mount(<CopySettingsSection client={scripted({})} daemon="laptop" project={info(MINE)} />);
+    expect(mounted.container.querySelector('[data-copy-settings-none]')?.textContent).toBe(NO_OTHER_MACHINE);
+    await mounted.unmount();
+  });
+
+  test('a row offers the button only when the caller says it may, and pressing it calls back', async () => {
+    let pressed = 0;
+    const withButton = await mount(
+      <ProjectCard project={info(MINE)} activeFerrets={0} group={group} onCopySettings={() => (pressed += 1)} />,
+    );
+    await press('[data-copy-settings-row]');
+    expect(pressed).toBe(1);
+    await withButton.unmount();
+    const without = await mount(<ProjectCard project={info(MINE)} activeFerrets={0} group={group} />);
+    expect(without.container.querySelector('[data-copy-settings-row]')).toBeNull();
+    await without.unmount();
+  });
+});
