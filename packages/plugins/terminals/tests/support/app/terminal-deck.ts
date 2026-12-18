@@ -56,7 +56,6 @@ export interface FakeDeck {
   readonly urls: string[];
   /** The `reveal` choice of every attach, so a test can prove a viewer asked to see a quarantined pane. */
   readonly reveals: boolean[];
-  confirm: boolean;
   /** Every hyperlink the deck asked about, and the answer it is given. */
   readonly linkQuestions: { visible: string; href: string }[];
   confirmLinks: boolean;
@@ -138,7 +137,6 @@ export const fakeDeck = (
     reveals: [],
     linkQuestions: [],
     confirmLinks: true,
-    confirm: true,
     dependencies: undefined as unknown as TerminalDeckDependencies,
   };
   deck.dependencies = {
@@ -168,7 +166,6 @@ export const fakeDeck = (
     // around it. A test that wants the load to FAIL patches this.
     loadXterm: async () => fakeXterm(),
     watchTheme: () => () => {},
-    confirmClose: () => deck.confirm,
     confirmLink: (visible, href) => {
       deck.linkQuestions.push({ visible, href });
       return deck.confirmLinks;

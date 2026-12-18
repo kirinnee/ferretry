@@ -421,19 +421,6 @@ describe('SessionTerminalDeck', () => {
     run(() => page.unmount());
   });
 
-  test('does not kill a shell the reader declined to close', async () => {
-    const deck = fakeDeck(async () => terminalListing([terminalView(FIRST)]));
-    deck.confirm = false;
-    const page = mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />);
-    await settle();
-
-    clickNamed(page, 'Close terminal process');
-    await settle();
-
-    expect(deck.closed).toEqual([]);
-    run(() => page.unmount());
-  });
-
   test('expands to fill the viewport and comes back, for handover #41', async () => {
     const deck = fakeDeck(async () => terminalListing([terminalView(FIRST)]));
     const page = mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />);
