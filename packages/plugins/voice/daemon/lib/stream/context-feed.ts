@@ -4,7 +4,7 @@
  * A turn never fetches: it asks `terms(ferretId)` and gets, at once, the newest snapshot that is READY (or nothing yet). The
  * first ask for a ferret, and every ask once the snapshot is older than `ttlMs`, starts ONE background read of the ferret's
  * last messages; a read that fails or finds nothing keeps what was known and is tried again after the same wait. Words stay in
- * memory only: nothing here is stored or logged, and an old ferret leaves when 16 newer ones have been asked about.
+ * memory only: nothing here is stored or logged. At most 16 ferrets are kept; an active read keeps its slot until it finishes.
  */
 import type { Clock } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
@@ -39,14 +39,16 @@ export class ContextFeed {
     if (!this.parts.enabled()) return undefined;
     const now = this.parts.clock.nowMs();
     const known = this.entries.get(ferretId);
+    // Do not evict an active read: asking for it again would start a second refresh of the same ferret.
+    if (known === undefined && this.entries.size >= MAX_FERRETS) {
+      const idle = [...this.entries].find(([, entry]) => !entry.reading)?.[0];
+      if (idle === undefined) return undefined;
+      this.entries.delete(idle);
+    }
     const entry = known ?? { terms: undefined, askedAt: Number.NEGATIVE_INFINITY, reading: false };
     // Newest asked last, so the map's first key is the one asked longest ago.
     this.entries.delete(ferretId);
     this.entries.set(ferretId, entry);
-    for (const old of this.entries.keys()) {
-      if (this.entries.size <= MAX_FERRETS) break;
-      this.entries.delete(old);
-    }
     if (!entry.reading && now - entry.askedAt >= (this.parts.ttlMs ?? FRESH_MS)) this.refresh(ferretId, entry, now);
     return entry.terms;
   }
@@ -58,7 +60,7 @@ export class ContextFeed {
   private refresh(ferretId: string, entry: Entry, now: number): void {
     entry.reading = true;
     entry.askedAt = now;
-    void (async () => {
+    queueMicrotask(async () => {
       try {
         const messages = await this.parts.read(ferretId);
         if (messages !== undefined) entry.terms = extractTerms(messages);
@@ -67,7 +69,7 @@ export class ContextFeed {
       } finally {
         entry.reading = false;
       }
-    })();
+    });
   }
 }
 

@@ -13,10 +13,11 @@
  *  - a heard everyday word on its own is NEVER rewritten, whatever it is near ("machine" stays next to "Machina");
  *  - a near miss is a few letters of SOUND ("cocoro" and "kokoro" sound alike), at most a quarter of the word, and a run of
  *    several words must also have the same consonants ("cocoa row" has Kokoro's k-k-r; "coke of" does not);
+ *  - a compound identifier heard as several words needs a code cue ("class", a spoken mark or code punctuation);
  *  - a term that is nothing but everyday words ("user_id") is never a target, and a term the glossary would change is never one;
- *  - a word that already IS a term is left as it is, so applying the repair twice is applying it once;
+ *  - a word that already IS a term is left as it is; a finalized turn is repaired once, then sent and displayed unchanged;
  *  - a term that is not in the conversation can never appear: the words come from the messages, nowhere else.
- * Bounded: at most 8 messages, 2000 characters, 64 terms, 600 heard words, runs of at most 8 words.
+ * Bounded: at most 8 messages, 2000 characters, 64 terms of 120 characters, 600 heard words, runs of at most 8 words.
  */
 import { COMMON_WORDS, STOPWORDS } from '../../../contract/common-words.ts';
 import { parseFerretryNotice, parseHandoffPointer, parsePeerEnvelope } from '../../../contract/cleanup/plumbing.ts';
@@ -30,6 +31,7 @@ const everyday = (word: string): boolean => COMMON_WORDS.has(word) || STOPWORDS.
 const MAX_TERMS = 64;
 /** A term shorter than this (letters and digits) is never a target: too little sound to tell a near miss from another word. */
 const MIN_TERM = 5;
+const MAX_CANDIDATE_CHARS = 120;
 const MAX_HEARD_WORDS = 600;
 const MAX_RUN = 8;
 /** How far a run's letters may be from a term's, longer or shorter. */
@@ -45,8 +47,8 @@ interface Term {
   readonly sound: string;
   /** `sound` without its vowels: the consonants, in order. */
   readonly skeleton: string;
-  /** All lower-case words joined by marks ("speaker_gate"): said as plain words it is everyday speech, so a mark must be heard. */
-  readonly plain: boolean;
+  /** Words joined by case or marks ("ReplyOut", "speaker_gate"): several heard words need a code cue. */
+  readonly compound: boolean;
 }
 
 /** What a turn reads: the terms, ready to match. Immutable; built once per conversation snapshot. */
@@ -80,31 +82,36 @@ const skeletonOf = (sound: string): string => sound.replace(/[aeiouywh]/gu, '');
 const termOf = (text: string): Term => {
   const norm = letters(text);
   const sound = soundOf(norm);
-  return { text, norm, sound, skeleton: skeletonOf(sound), plain: /^\p{Ll}+(?:[-_./\\]\p{Ll}+)+$/u.test(text) };
+  return { text, norm, sound, skeleton: skeletonOf(sound), compound: text.split(PARTS).length > 1 };
 };
 
 /** Edits a near miss may have: none under 6 sounds, then a quarter, never more than 3. */
 const allowedEdits = (length: number): number => (length < 6 ? 0 : Math.min(3, Math.floor(length / 4)));
 
-/** Levenshtein, stopping once the answer must exceed `limit`. */
+/** Levenshtein inside the allowed-edit band. The caller already rejects lengths outside it; at most seven cells per row. */
 const distance = (a: string, b: string, limit: number): number => {
-  if (Math.abs(a.length - b.length) > limit) return limit + 1;
-  let previous = Array.from({ length: b.length + 1 }, (_, at) => at);
+  const outside = limit + 1;
+  let previous = new Array<number>(b.length + 1).fill(outside);
+  let current = new Array<number>(b.length + 1).fill(outside);
+  for (let at = 0; at <= Math.min(b.length, limit); at += 1) previous[at] = at;
   for (let row = 1; row <= a.length; row += 1) {
-    const current = [row];
-    let best = row;
-    for (let column = 1; column <= b.length; column += 1) {
+    const start = Math.max(1, row - limit);
+    const end = Math.min(b.length, row + limit);
+    current[start - 1] = row <= limit ? row : outside;
+    current[end + 1] = outside;
+    let best = outside;
+    for (let column = start; column <= end; column += 1) {
       const cost = a[row - 1] === b[column - 1] ? 0 : 1;
       const value = Math.min(
-        (previous[column] ?? 0) + 1,
-        (current[column - 1] ?? 0) + 1,
-        (previous[column - 1] ?? 0) + cost,
+        (previous[column] ?? outside) + 1,
+        (current[column - 1] ?? outside) + 1,
+        (previous[column - 1] ?? outside) + cost,
       );
-      current.push(value);
+      current[column] = value;
       if (value < best) best = value;
     }
     if (best > limit) return limit + 1;
-    previous = current;
+    [previous, current] = [current, previous];
   }
   return previous[b.length] ?? limit + 1;
 };
@@ -134,6 +141,7 @@ const startsSentence = (text: string, at: number): boolean => {
 };
 
 const isTermLike = (token: string, code: boolean, sentenceStart: boolean): boolean => {
+  if (token.length > MAX_CANDIDATE_CHARS) return false;
   if (letters(token).length < MIN_TERM || !/\p{L}/u.test(token)) return false;
   if (/^\p{Lu}+$/u.test(token)) return false;
   const structured =
@@ -155,8 +163,8 @@ export function extractTerms(messages: readonly string[]): ContextTerms {
     .slice(-CONTEXT_MAX_CHARS);
   const found = new Map<string, { term: Term; at: number }>();
   const note = (token: string, at: number, code: boolean): void => {
-    if (!isTermLike(token, code, startsSentence(text, at))) return;
     for (const spelled of basenameToo(token)) {
+      if (!isTermLike(spelled, code, startsSentence(text, at))) continue;
       const term = termOf(spelled);
       // The glossary would change it: it must never be a term, or the glossary and the repair would fight.
       if (term.norm.length < MIN_TERM || applyGlossary(spelled) !== spelled || !spelled.split(PARTS).some(rarePart))
@@ -201,6 +209,19 @@ const indexOf = (terms: readonly Term[]): ContextTerms => {
 
 /** Words people say for a mark in a name: they take no letters in it. */
 const SPOKEN_MARKS = new Set(['dot', 'dash', 'hyphen', 'slash', 'underscore']);
+const CODE_CUES = new Set([
+  'class',
+  'function',
+  'method',
+  'helper',
+  'identifier',
+  'variable',
+  'constant',
+  'property',
+  'file',
+  'module',
+  'branch',
+]);
 
 interface Heard {
   readonly start: number;
@@ -210,6 +231,7 @@ interface Heard {
   readonly trail: string;
   readonly norm: string;
   readonly mark: boolean;
+  readonly codeCue: boolean;
 }
 
 const heardWords = (text: string): readonly Heard[] => {
@@ -222,14 +244,20 @@ const heardWords = (text: string): readonly Heard[] => {
     const trail = /[^\p{L}\p{N}_]*$/u.exec(rest)?.[0] ?? '';
     const core = rest.slice(0, rest.length - trail.length);
     const start = match.index ?? 0;
+    const previous = words.at(-1);
     words.push({
       start,
       end: start + raw.length,
       lead,
       core,
       trail,
-      norm: letters(core),
+      norm: core.length > MAX_CANDIDATE_CHARS ? '' : letters(core),
       mark: SPOKEN_MARKS.has(core.toLowerCase()),
+      codeCue:
+        previous !== undefined &&
+        previous.trail === '' &&
+        CODE_CUES.has(previous.norm) &&
+        /^[ \t]+$/u.test(text.slice(previous.end, start)),
     });
   }
   return words;
@@ -253,21 +281,28 @@ const matchAt = (words: readonly Heard[], from: number, context: ContextTerms): 
   let spoken = 0;
   for (let size = 1; size <= MAX_RUN && from + size <= words.length; size += 1) {
     const word = words[from + size - 1];
-    if (word === undefined) break;
+    if (word === undefined || word.norm === '') break;
     // A run is one stretch of speech: no punctuation between its words.
     if (size > 1 && (words[from + size - 2]?.trail !== '' || word.lead !== '' || word.core === '')) break;
     if (!word.mark) {
       spoken += 1;
       norm += word.norm;
     }
+    if (norm.length > MAX_CANDIDATE_CHARS) break;
     if (word.mark || norm.length < 4 || norm.length > context.longest + LENGTH_SLACK) continue;
-    const found = nearest(words.slice(from, from + size), norm, spoken, context);
+    const found = nearest(words.slice(from, from + size), norm, spoken, context, first.codeCue);
     if (found !== undefined) best = better(best, found);
   }
   return best;
 };
 
-const nearest = (run: readonly Heard[], norm: string, spoken: number, context: ContextTerms): Pick | undefined => {
+const nearest = (
+  run: readonly Heard[],
+  norm: string,
+  spoken: number,
+  context: ContextTerms,
+  codeCue: boolean,
+): Pick | undefined => {
   const sound = soundOf(norm);
   const bucket = context.bySound.get(sound.charAt(0));
   if (bucket === undefined) return undefined;
@@ -283,13 +318,19 @@ const nearest = (run: readonly Heard[], norm: string, spoken: number, context: C
     if (edits > allowedEdits(Math.max(term.sound.length, sound.length))) continue;
     // Several words must keep the term's consonants: "cocoa row" is Kokoro's k-k-r, "coke of" is not.
     if (spoken > 1 && skeleton !== term.skeleton) continue;
-    if (term.plain && spoken > 1 && !run.some(word => word.mark || /[-_./\\]/u.test(word.core))) continue;
+    if (
+      term.compound &&
+      spoken > 1 &&
+      !codeCue &&
+      !run.some(word => word.mark || /[-_./\\]/u.test(word.core) || word.lead.includes('`'))
+    )
+      continue;
     best = better(best, { term, edits, size: run.length });
   }
   return best;
 };
 
-/** The text with every near miss of a conversation term put right; how many were. Pure, idempotent, bounded. */
+/** The text with every near miss of a conversation term put right; how many were. One pure, bounded repair pass. */
 export function repairWithTerms(
   text: string,
   context: ContextTerms | undefined,

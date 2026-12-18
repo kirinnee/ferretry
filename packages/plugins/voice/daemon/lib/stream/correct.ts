@@ -1,5 +1,6 @@
 import { applyGlossary } from './glossary.ts';
 import { type ContextTerms, repairWithTerms } from './context-terms.ts';
+import { hasStopWord, isStopWordOnly, wordsOf } from '../../../contract/backchannel.ts';
 import type { StreamParts } from './session.ts';
 
 /** What a stream needs to repair a turn from the conversation: a ready snapshot of the ferret's terms (never fetched here). */
@@ -30,6 +31,8 @@ export class Corrector {
   }
 
   private run(text: string, turn: number | undefined): string {
+    // These words control playback. A nearby name must never turn a cut into a message.
+    if (isStopWordOnly(text) || (wordsOf(text).length === 1 && hasStopWord(text))) return text;
     const parts = this.host.parts();
     const glossed = applyGlossary(text);
     const ferretId = this.host.ferretId();

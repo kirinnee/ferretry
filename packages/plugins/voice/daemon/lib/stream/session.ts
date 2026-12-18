@@ -488,7 +488,7 @@ export class VoiceStream implements SocketHandler {
     const heard = await (await this.stream()).push(piece);
     this.pushedTo = upTo;
     if (this.phase === 'hearing' && heard !== undefined)
-      this.setWords(this.keywords?.withKeyword(heard) ?? heard, false);
+      this.setWords(this.fixer.fix(this.keywords?.withKeyword(heard) ?? heard), false);
   }
 
   /** This turn's stream, opened at the first audio (it may wait for another chat's turn to end: the engine holds one at a time). */
@@ -661,7 +661,8 @@ export class VoiceStream implements SocketHandler {
   }
 
   private setWords(text: string, final: boolean): void {
-    this.words = newWords(this.words, this.turn, this.fixer.fix(text), final);
+    // Final and held words are already repaired; display exactly what is sent.
+    this.words = newWords(this.words, this.turn, text, final);
   }
 
   /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits (`() => undefined`: no reply sound, a unit between ticks). */

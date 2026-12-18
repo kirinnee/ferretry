@@ -52,3 +52,13 @@ test('a huge turn is read only to the cap and never takes a quarter of a second'
   repairWithTerms(huge, terms);
   expect(performance.now() - start).toBeLessThan(250);
 });
+
+test('the 1,150-character path near-match stays under 5 ms (median of 60)', () => {
+  const part = 'transcript/context-correction/'.repeat(38);
+  const said = `please open ${part}snapshat.ts`;
+  const terms = extractTerms([`I opened ${part}snapshot.ts recently.`]);
+  // Oversize paths are left alone; their bounded basename remains usable on its own.
+  expect(repairWithTerms(said, terms).text).toBe(said);
+  expect(repairWithTerms('please open snapshat.ts', terms).text).toBe('please open snapshot.ts');
+  expect(median(() => repairWithTerms(said, terms))).toBeLessThan(5);
+});

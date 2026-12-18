@@ -4,7 +4,7 @@ import type { SocketDownstream } from '@ferretry/kernel/contract';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { extractTerms } from '../../../daemon/lib/stream/context-terms.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
-import { decodeDownlinkUnit, type VoiceSpan } from '../../../contract/index.ts';
+import { decodeDownlinkUnit, encodeSpeakFrame, type VoiceSpan } from '../../../contract/index.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { turnsOver } from '../../support/daemon/turns.ts';
 
@@ -25,7 +25,7 @@ const settle = async (): Promise<void> => {
 const HEARD = 'please open parakeet session dot ts and ask the cocoa row voice about it';
 const CONVERSATION = extractTerms(['Look at parakeet-session.ts and tell me how Kokoro speaks the reply.']);
 
-async function turn(terms: StreamParts['terms']) {
+async function turn(terms: StreamParts['terms'], heard = HEARD, playback = false) {
   const clock = fixedClock();
   const frames: Uint8Array[] = [];
   const sent: string[] = [];
@@ -44,7 +44,13 @@ async function turn(terms: StreamParts['terms']) {
     codecs: fakeCodecs(),
     engine: {
       detectSpeech: async samples => fakeSpans(samples),
-      openTurn: turnsOver(async () => ({ text: HEARD, decodeMs: 10, realTimeFactor: 0.1 })),
+      openTurn: turnsOver(async () => ({ text: heard, decodeMs: 10, realTimeFactor: 0.1 })),
+    },
+    reply: {
+      view: async () => ({ state: 'ready' }) as never,
+      warm: async () => undefined,
+      hold: () => () => undefined,
+      speak: async text => ({ samples: new Float32Array(text.length * 1_600).fill(0.5), speakMs: 10 }),
     },
     clock,
     downstream,
@@ -79,6 +85,7 @@ async function turn(terms: StreamParts['terms']) {
       purpose: 'chat',
       ferretId: 'fer-1',
       session: 'vm-test-session',
+      ...(playback ? { reply: 'machine' } : {}),
     }),
   );
   let echo: string | undefined;
@@ -92,12 +99,40 @@ async function turn(terms: StreamParts['terms']) {
     }
     await settle();
   };
+  if (playback) {
+    await talk(600, false);
+    stream.fromClient(
+      encodeSpeakFrame({
+        t: 'speak',
+        id: 0,
+        text: 'A long reply keeps playing while the person asks the machine to stop speaking.',
+      }),
+    );
+    await talk(1_000, false);
+  }
   await talk(1_500, true);
   await talk(2_500, false);
-  return { sent, logged, asked };
+  const snapshots = frames.map(frame => decodeDownlinkUnit('clean', frame).snapshot);
+  stream.fromClient(JSON.stringify({ t: 'end' }));
+  return { sent, logged, asked, snapshots };
 }
 
 describe('a voice turn is repaired from the conversation snapshot', () => {
+  test('Cancel remains a bare cut during playback despite the nearby name Kansell', async () => {
+    const terms = extractTerms(['I checked with Kansell this morning.']);
+    const run = await turn(() => terms, 'Cancel.', true);
+    expect(run.snapshots.some(snapshot => snapshot.last?.code === 'stop_word')).toBe(true);
+    expect(run.snapshots.filter(snapshot => snapshot.words?.final).at(-1)?.words?.text).toBe('Cancel.');
+    expect(run.sent.some(text => text.includes('Kansell'))).toBe(false);
+  });
+
+  test.each(['open', 'class'])('the sender and final display use the same single repair pass (%s)', async cue => {
+    const terms = extractTerms(['I checked Kokoro and KokoroClient.']);
+    const run = await turn(() => terms, `${cue} kokono client`);
+    expect(run.sent).toEqual([`${cue} Kokoro client`]);
+    expect(run.snapshots.filter(snapshot => snapshot.words?.final).at(-1)?.words?.text).toBe(run.sent[0]);
+  });
+
   test('with a snapshot the misheard file and name are put right before the message is sent', async () => {
     const run = await turn(() => CONVERSATION);
     expect(run.sent).toEqual(['please open parakeet-session.ts and ask the Kokoro voice about it']);

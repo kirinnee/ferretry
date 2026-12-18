@@ -156,14 +156,17 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   and names capitalised mid-sentence — never an everyday word (`contract/common-words.ts`, the list dictation reads too).
   "parakeet session dot ts" becomes `parakeet-session.ts` and "cocoa row" becomes `Kokoro` when they were just discussed.
   **No model, no network, no fetch in the turn:** `context-feed.ts` keeps one snapshot per ferret (the Conversation port's
-  `transcript`, newest 8, read in the background on the first ask and again once the snapshot is 8 s old; a failed read keeps
-  the old snapshot; memory only, 16 ferrets), and `context-terms.ts` does pure, idempotent, bounded work on it (≤ 600 heard
-  words, runs of ≤ 8, ≤ 64 terms; about 1 ms for a 60-word turn). **The rule is the glossary's: a wrong rewrite of everyday
+  `transcript`, newest 8, scheduled after the first lookup returns and again once the snapshot is 8 s old; a failed read keeps
+  the old snapshot; memory only, 16 ferrets, one active refresh per ferret). `context-terms.ts` does pure, bounded work on it
+  (≤ 600 heard words, runs of ≤ 8, ≤ 64 terms, candidates of ≤ 120 characters, banded edit distance; design target < 5 ms).
+  Finalized words are repaired once, then sent and displayed unchanged. Bare cut commands are protected before repair.
+  **The rule is the glossary's: a wrong rewrite of everyday
   speech is worse than a mishearing left alone.** A heard everyday word on its own is never rewritten; a near miss is a few
   letters of \_sound* (at most a quarter of the word, none under 6 sounds), a run of several words must also keep the term's
-  consonants ("cocoa row" is Kokoro's k-k-r, "coke of" is not), a term made only of everyday words is never a target, an
-  all-lower-case kebab / snake name ("speaker_gate") is only written when a mark was spoken or typed ("speaker underscore
-  gate"), and a word that already is a term is left alone. Off with `voice.yaml` › `contextTerms: false` (default `true`);
+  consonants ("cocoa row" is Kokoro's k-k-r, "coke of" is not), and a term made only of everyday words is never a target.
+  A compound identifier heard as several words needs an explicit code cue: a preceding "class" / "function" / "file", a
+  spoken mark, or code punctuation. "Read that reply out loud" stays as heard; "class reply out" can become `ReplyOut`.
+  A word that already is a term is left alone. Off with `voice.yaml` › `contextTerms: false` (default `true`);
   off is the glossary alone, exactly. The per-turn log line `voice.stream.context` carries NUMBERS only (`terms`, `repairs`,
   `ms`), never a word.
 - **Never stored.** Audio lives in the stream's memory for the turn and is dropped when the turn ends.

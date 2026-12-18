@@ -13,6 +13,26 @@ const feedOver = (read: (ferretId: string) => Promise<readonly string[] | undefi
 };
 
 describe('the conversation snapshot a turn reads (never fetched in the turn path)', () => {
+  test('even an async reader with synchronous work starts only after terms returns', async () => {
+    let invoked = false;
+    let reads = 0;
+    const feed = new ContextFeed({
+      clock: { nowMs: () => 0 },
+      enabled: () => true,
+      read: async () => {
+        invoked = true;
+        reads += 1;
+        return [];
+      },
+    });
+    expect(feed.terms('review-ferret')).toBeUndefined();
+    expect(invoked).toBe(false);
+    feed.terms('review-ferret');
+    await settle();
+    expect(invoked).toBe(true);
+    expect(reads).toBe(1);
+  });
+
   test('the first read is nothing, at once, while the conversation is fetched in the background', async () => {
     let release: (messages: readonly string[]) => void = () => undefined;
     const pending = new Promise<readonly string[]>(resolve => (release = resolve));
@@ -23,6 +43,8 @@ describe('the conversation snapshot a turn reads (never fetched in the turn path
     });
     expect(feed.terms('fer-1')).toBeUndefined();
     expect(feed.terms('fer-1')).toBeUndefined();
+    expect(reads).toBe(0);
+    await settle();
     expect(reads).toBe(1);
     release(['We asked Kokoro about parakeet-session.ts.']);
     await settle();
@@ -101,6 +123,31 @@ describe('the conversation snapshot a turn reads (never fetched in the turn path
     for (let at = 0; at < 40; at += 1) feed.terms(`fer-${String(at)}`);
     await settle();
     expect(feed.size()).toBeLessThanOrEqual(16);
+  });
+
+  test('a pending refresh is not evicted into a second read of the same ferret', async () => {
+    let release: () => void = () => undefined;
+    const pending = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const asked: string[] = [];
+    const { feed } = feedOver(async id => {
+      asked.push(id);
+      await pending;
+      return ['We asked Kokoro about it.'];
+    });
+    feed.terms('review-ferret');
+    await settle();
+    for (let at = 0; at < 40; at += 1) feed.terms(`fer-${String(at)}`);
+    feed.terms('review-ferret');
+    await settle();
+    expect(asked.filter(id => id === 'review-ferret')).toHaveLength(1);
+    release();
+    await settle();
+    expect(feed.terms('review-ferret')?.terms.map(term => term.text)).toEqual(['Kokoro']);
+    feed.terms('new-ferret');
+    await settle();
+    expect(asked).toContain('new-ferret');
   });
 });
 

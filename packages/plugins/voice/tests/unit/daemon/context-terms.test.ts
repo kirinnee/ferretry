@@ -74,6 +74,8 @@ describe('context terms: what is picked out of the conversation', () => {
   test('a term the glossary would itself change is never a term (the glossary and the repair never fight)', () => {
     for (const term of termsOf(['Ask the demon-runner and furry-tri_helper about it.']))
       expect(applyGlossary(term)).toBe(term);
+    expect(applyGlossary('furry-tri.ts')).toBe('Ferretry.ts');
+    expect(termsOf(['We opened furry-tri.ts.'])).toEqual([]);
   });
 
   test('the same word in two messages is one term, spelled as it was said last', () => {
@@ -99,8 +101,16 @@ describe('context terms: what is repaired in a turn', () => {
     expect(repair('switch to Cocoro, then stop')).toBe('switch to Kokoro, then stop');
   });
 
+  test('near-name substitutions, insertions and deletions stay within the allowed edit band', () => {
+    const messages = ['We asked Zarbelmon about it.'];
+    for (const said of ['zarbevmon', 'zarbelnmon', 'zabelmon', 'zavbevmon'])
+      expect(repair(said, messages)).toBe('Zarbelmon');
+    expect(repair('zavbevnon', messages)).toBe('zavbevnon');
+    expect(repair('... [Zarbelmon] ???', messages)).toBe('... [Zarbelmon] ???');
+  });
+
   test('a class and a helper heard as words are put back', () => {
-    expect(repair('what does reply out do')).toBe('what does ReplyOut do');
+    expect(repair('what does the class reply out do')).toBe('what does the class ReplyOut do');
     expect(repair('call speaker underscore gate first')).toBe('call speaker_gate first');
     // Said as plain words it is everyday speech: only a spoken mark (or a mark in the word) says it is the helper.
     expect(repair('call speaker gate first')).toBe('call speaker gate first');
@@ -108,6 +118,20 @@ describe('context terms: what is repaired in a turn', () => {
 
   test('a branch is put back whole', () => {
     expect(repair('push to feat slash voice dash context dash terms')).toBe('push to feat/voice-context-terms');
+  });
+
+  test('an ambiguous identifier needs an explicit code cue, not everyday prose', () => {
+    const messages = ['I changed the ReplyOut class.'];
+    for (const said of [
+      'please read that reply out loud',
+      'what does reply out do',
+      'I went to class. reply out loud',
+      'I left class, reply out loud',
+      'class\nreply out loud',
+    ])
+      expect(repair(said, messages)).toBe(said);
+    expect(repair('please check the class reply out', messages)).toBe('please check the class ReplyOut');
+    expect(repair('please check reply underscore out', messages)).toBe('please check ReplyOut');
   });
 
   test('everyday speech is NEVER rewritten, even with Kokoro in the conversation', () => {
@@ -170,6 +194,19 @@ describe('context terms: what is repaired in a turn', () => {
 });
 
 describe('context terms: bounded', () => {
+  test('an oversize path stays untouched, while its basename can still be said on its own', () => {
+    const part = 'transcript/context-correction/'.repeat(38);
+    const messages = [`I opened ${part}snapshot.ts recently.`];
+    const said = `please open ${part}snapshat.ts`;
+    expect(repair(said, messages)).toBe(said);
+    expect(repair('please open snapshat.ts', messages)).toBe('please open snapshot.ts');
+  });
+
+  test('a run of long unrelated words stays as heard', () => {
+    const said = 'pneumonoultramicroscopicsilicovolcanoconiosis '.repeat(4);
+    expect(repair(said)).toBe(said);
+  });
+
   test('a huge turn is read only as far as the cap: the words beyond it are kept exactly as heard', () => {
     const terms = extractTerms(CONVERSATION);
     const huge = 'the cocoa row voice and some more everyday words '.repeat(2_000);
