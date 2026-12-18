@@ -7,7 +7,7 @@ import type { PageFieldFacts } from './targets.ts';
  *
  * 1. its purpose: `autocomplete="one-time-code"`;
  * 2. its role: the word its label, `name` or `id` says (code, otp, verification …), or the same label, `name` or `id` as the
- *    box the owner was shown;
+ *    box the owner was shown (the shown box itself must be a code box, `isCodeBox`: purpose or a code word, never just a name);
  * 3. its attributes: a numeric `inputmode` and a code-sized `maxlength`, the same as the shown box's;
  * 4. its form: the same action as the shown box's form.
  *
@@ -19,9 +19,12 @@ export type PageFieldAttributes = PageFieldFacts['field'];
 /** The score of one candidate against the box shown: one number per tier above, strongest first. */
 export type CodeBoxScore = readonly [purpose: number, role: number, attributes: number, form: number];
 
-/** A word that says "this asks for a code": not a post or zip code, a promo or an invite code. */
+/**
+ * A word that says "this asks for a code": not a post, postal, zip or area code, a promo, coupon, invite or referral code, written
+ * as one word (`zipcode`) or separated (`zip_code`, `promo-code`, `postal code`). A bare `token` is no such word (`csrf_token`).
+ */
 const CODE_WORD =
-  /otp|2fa|mfa|passcode|verif|one.?time|authenticat|token|(?<!post|zip|area|country|promo|coupon|invite|referral)code/iu;
+  /otp|2fa|mfa|passcode|verif|one.?time|authenticat|(?<!(?:post|postal|zip|area|country|promo|coupon|invite|referral)[_\-\s]?)code/iu;
 
 const said = (attributes: PageFieldAttributes): readonly (string | undefined)[] => [
   attributes.label,
@@ -54,9 +57,16 @@ export function codeBoxScore(shown: PageFieldAttributes, candidate: PageFieldAtt
   return [purpose, role, attributes, form];
 }
 
-/** Whether `attributes` describe a code box at all: one that scores against itself. */
+/**
+ * Whether `attributes` describe a code box by what it is FOR: an `input` that is not a password field and that is either
+ * `autocomplete="one-time-code"` or says a code word in its label, `name` or `id`. It is never "the same as itself": an
+ * `email` or `csrf_token` field is not a code box.
+ */
 export const isCodeBox = (attributes: PageFieldAttributes): boolean =>
-  codeBoxScore(attributes, attributes) !== undefined;
+  attributes.tag === 'input' &&
+  attributes.type !== 'password' &&
+  (attributes.autocomplete === 'one-time-code' ||
+    said(attributes).some(word => word !== undefined && CODE_WORD.test(word)));
 
 const compare = (left: CodeBoxScore, right: CodeBoxScore): number => {
   for (let tier = 0; tier < left.length; tier += 1) {

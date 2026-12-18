@@ -1672,6 +1672,41 @@ describe('refindInputFields (#B100)', () => {
     });
   });
 
+  describe('what counts as a code box to re-find (W0-7b)', () => {
+    it('should answer missing for a field that is not a code box, however many inputs look alike by name', async () => {
+      const world = new FakeWorld();
+      const email = world.element('aria-ref=e7', 21, ['type', 'text', 'name', 'email']);
+      const before = await observeInputFields(world.subject, [pointer]);
+      if (!before.ok) throw new Error('not observed');
+      world.rerender(email, 77, { attributes: ['type', 'text', 'name', 'email2'] });
+      world.extra(78, ['type', 'text', 'name', 'csrf_token']);
+      world.extra(79, ['type', 'text', 'name', 'postal_code', 'inputmode', 'numeric', 'maxlength', '5']);
+
+      should(await refindInputFields(world.subject, before.facts, [pointer])).eql({ ok: false, missing: 'code' });
+    });
+
+    it('should not count hidden inputs against the candidate cap', async () => {
+      const { world, code } = codeWorld();
+      const before = await look(world);
+      world.rerender(code, 77, { attributes: ['type', 'text', 'name', 'x9', 'autocomplete', 'one-time-code'] });
+      for (let n = 0; n < INPUT_REFIND_MAX_CANDIDATES + 2; n += 1)
+        world.extra(100 + n, ['type', 'hidden', 'name', `csrf${n}`]);
+
+      should(shown(await refindInputFields(world.subject, before, [pointer]))).eql([77, false]);
+    });
+
+    it('should never pick a separated postal, zip or promo code box', async () => {
+      const { world, code } = codeWorld();
+      const before = await look(world);
+      world.rerender(code, 77, { attributes: ['type', 'text', 'name', 'plain'] });
+      world.extra(78, ['type', 'text', 'name', 'postal_code', 'inputmode', 'numeric', 'maxlength', '5']);
+      world.extra(79, ['type', 'text', 'name', 'zip-code', 'inputmode', 'numeric', 'maxlength', '5']);
+      world.extra(80, ['type', 'text', 'name', 'promo_code', 'inputmode', 'numeric', 'maxlength', '6']);
+
+      should(await refindInputFields(world.subject, before, [pointer])).eql({ ok: false, missing: 'code' });
+    });
+  });
+
   it('should keep the node the owner approved while it is still there, whatever the pointer now names', async () => {
     const world = new FakeWorld();
     world.element('#otp', 21, ['type', 'text', 'name', 'otp']);

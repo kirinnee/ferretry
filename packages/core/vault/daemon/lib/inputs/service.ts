@@ -2623,7 +2623,7 @@ export class InputRequestService {
     // A page that re-rendered the field as the owner read the card: the ONE element PROVED the same (its label, form, frame and
     // document included) is typed into at once. A fact that differs is another kind of field maybe (a label that became a card's),
     // so the card is redrawn and classified again from what is seen now (`rebind`), and the owner approves what it says.
-    // A code box is found again by what it is FOR, in the same sign-in only the site moved (`sameSignIn`); any other field is
+    // A code box is found again by what it is FOR, in the same sign-in the site moved, or the page did not (`sameSignIn`); any other field is
     // proved by being the very same one, nearly where it was (`replacedAsShown`).
     if (!underGrant && alone && this.provedSame(held, again.facts)) return again;
     if (underGrant) throw new GrantUnchecked();
