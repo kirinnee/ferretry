@@ -13,7 +13,7 @@ const OWNER_ROWS = 66_000;
 const PAGE_CALLS = P90_CALLS;
 
 /** An index whose table holds `rows` synthetic rows, written by SQL (the updater's own reading is measured elsewhere). */
-const synthetic = async (rows = ROWS) => {
+const synthetic = async (rows = ROWS, wideBytes = 0) => {
   const sqlite = memorySqlite();
   const index = new ConversationIndex({
     sqlite: () => sqlite,
@@ -23,6 +23,9 @@ const synthetic = async (rows = ROWS) => {
     nowMs: () => 0,
   });
   await index.refresh();
+  // The padding makes each row as wide as a real conversation's (its search text is the whole of what was said), so a read that
+  // visits a row to test one column costs what it costs on the owner's store.
+  const wide = 'x'.repeat(wideBytes);
   const kinds = ['computer', 'ferret-home', 'pool'] as const;
   sqlite.transaction(() => {
     for (let i = 0; i < rows; i += 1) {
@@ -44,13 +47,19 @@ const synthetic = async (rows = ROWS) => {
           preview,
           1_770_000_000_000 + i * 60_000,
           1_770_000_000_000 + i * 60_000,
-          `\n\n${preview}\n\n${project}`.toLowerCase(),
+          `\n\n${preview}\n\n${project}`.toLowerCase() + wide,
         ],
       );
     }
   });
   return index;
 };
+
+/** A third of the fixture's rows are `codex`'s, the rest `claude-code`'s. */
+const HARNESS_ROWS = { codex: OWNER_ROWS / 3, 'claude-code': (OWNER_ROWS * 2) / 3 } as const;
+
+/** How wide the rows are in the owner's store, in bytes of search text (a conversation is about 4 KB; half is enough to read them). */
+const WIDE_ROW_BYTES = 2_000;
 
 const median = (samples: number[]): number =>
   [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)] as number;
@@ -112,6 +121,35 @@ describe('querying a big index', () => {
     };
     for (const [page, durations] of Object.entries(timings)) console.info(`${page}: ${describeCalls(durations, 50)}`);
     // Named with their problems, so a failure says which page was slow and by how much.
+    expect(
+      Object.entries(timings).flatMap(([page, durations]) =>
+        callProblems(durations, 50).map(problem => `${page}: ${problem}`),
+      ),
+    ).toEqual([]);
+  });
+
+  test(`on ${OWNER_ROWS} wide rows a listing of one harness (its count, its first page, its cursor page) and a lookup by id alone take under 50 ms`, async () => {
+    const index = await synthetic(OWNER_ROWS, WIDE_ROW_BYTES);
+    const calls = (read: () => unknown): readonly number[] => {
+      read(); // warm the statement cache
+      return timeCallsSync(read, PAGE_CALLS).durations;
+    };
+    const timings: Record<string, readonly number[]> = {};
+    for (const harness of ['codex', 'claude-code'] as const) {
+      // The first page counts every row of the harness; it is the page that read each one to test the harness.
+      const first = index.query({ limit: 50, harness });
+      expect(first.matched).toBe(HARNESS_ROWS[harness]);
+      expect(first.conversations).toHaveLength(50);
+      expect(first.conversations.every(each => each.row.harness === harness)).toBe(true);
+      const cursor = first.next ?? '';
+      expect(cursor).not.toBe('');
+      timings[`first(${harness})`] = calls(() => index.query({ limit: 50, harness }));
+      timings[`afterCursor(${harness})`] = calls(() => index.query({ limit: 50, harness, cursor }));
+    }
+    // A conversation by its id, whichever harness wrote it (no harness to seek by).
+    expect(index.get(undefined, 'id-1001')?.row.id).toBe('id-1001');
+    timings['get(no harness)'] = calls(() => index.get(undefined, 'id-1001'));
+    for (const [page, durations] of Object.entries(timings)) console.info(`${page}: ${describeCalls(durations, 50)}`);
     expect(
       Object.entries(timings).flatMap(([page, durations]) =>
         callProblems(durations, 50).map(problem => `${page}: ${problem}`),

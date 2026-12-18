@@ -423,15 +423,23 @@ export class ConversationIndex {
       win INTEGER NOT NULL DEFAULT 1, written INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (harness, kind, label, path)
     )`);
-    db.run('CREATE INDEX IF NOT EXISTS conv_by_id ON conv (harness, id)');
+    // By id first: a lookup by (harness, id) uses both columns either way, and a lookup by id alone (no harness) is a seek
+    // too, not a scan of `conv_by_last` (~65 ms on 66,000). A new name, because `IF NOT EXISTS` would keep the old
+    // (harness, id) index under its own; the one it replaces goes.
+    db.run('DROP INDEX IF EXISTS conv_by_id');
+    db.run('CREATE INDEX IF NOT EXISTS conv_by_id_harness ON conv (id, harness)');
     db.run('CREATE INDEX IF NOT EXISTS conv_by_last ON conv (last_at DESC)');
     // The two reads a page always makes are answered from an index alone, never by reading the wide rows: the count of the
     // listed rows (`win = 1 AND ok = 1`, then newest first) and the count of the skipped ones (`ok = 0`, by harness and
-    // kind; a partial index, so it is tiny and the planner never prefers it to `conv_by_id` for the `ok = 1` lookups). Without
+    // kind; a partial index, so it is tiny and the planner never prefers it to `conv_by_id_harness` for the `ok = 1` lookups). Without
     // `ok` in the first and with no index for the second, each was a scan of every row (~22 ms on 66,000). Both are new names, because `IF NOT EXISTS` would keep an older index of the same name; the one they replace goes.
     db.run('DROP INDEX IF EXISTS conv_by_win');
     db.run('CREATE INDEX IF NOT EXISTS conv_by_win_ok ON conv (win, ok, last_at DESC)');
     db.run('CREATE INDEX IF NOT EXISTS conv_skipped ON conv (harness, kind) WHERE ok = 0');
+    // A listing filtered to one harness reads its count and its page from the same place: the listed rows of that harness,
+    // newest first. Without `harness` in an index each listed row was read to test it (~65 ms on 66,000). It is a second
+    // index beside `conv_by_win_ok`, which stays: with no harness the page is ordered by that one alone.
+    db.run('CREATE INDEX IF NOT EXISTS conv_by_win_ok_harness ON conv (win, ok, harness, last_at DESC)');
     // The search table and the fill it is owed: see `openSearchTable`; where it cannot be made the index runs without it.
     const search = openSearchTable(db, this.needs.warn);
     this.#searchTable = search.available;

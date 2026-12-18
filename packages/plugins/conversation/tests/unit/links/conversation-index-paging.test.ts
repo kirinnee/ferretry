@@ -218,7 +218,71 @@ describe('the reads every page makes never scan the wide rows', () => {
         sqlite,
         "SELECT 1 FROM conv e WHERE e.harness = 'claude-code' AND e.id = 'x' AND e.kind = 'computer' AND e.ok = 1",
       ),
-    ).toContain('conv_by_id');
+    ).toContain('conv_by_id_harness');
+  });
+
+  test('a listing of one harness counts and pages from an index alone, and a lookup by id alone seeks', async () => {
+    const { sources } = store(8);
+    const { index, sqlite } = indexOver(sources);
+    await index.refresh();
+    const count = plan(sqlite, "SELECT count(*) AS n FROM conv c WHERE c.ok = 1 AND c.harness = 'codex' AND c.win = 1");
+    expect(count).toContain('COVERING INDEX conv_by_win_ok_harness');
+    const page = plan(
+      sqlite,
+      "SELECT c.* FROM conv c WHERE c.ok = 1 AND c.harness = 'codex' AND c.win = 1 ORDER BY c.last_at DESC, c.rowid LIMIT 51",
+    );
+    expect(page).toContain('conv_by_win_ok_harness');
+    // Already in order: nothing is sorted after the seek.
+    expect(page).not.toContain('TEMP B-TREE');
+    // With no harness the page is ordered by the index without it, and that is still the pick.
+    const open = plan(
+      sqlite,
+      'SELECT c.* FROM conv c WHERE c.ok = 1 AND c.win = 1 ORDER BY c.last_at DESC, c.rowid LIMIT 51',
+    );
+    expect(open).toContain('conv_by_win_ok');
+    expect(open).not.toContain('conv_by_win_ok_harness');
+    expect(open).not.toContain('TEMP B-TREE');
+    expect(
+      plan(sqlite, "SELECT c.* FROM conv c WHERE c.id = 'x' AND c.ok = 1 ORDER BY c.last_at DESC, c.rowid LIMIT 1"),
+    ).toContain('conv_by_id_harness');
+  });
+
+  test('the same rows, order, counts and cursors come back with and without the harness indexes', async () => {
+    const { sources } = store(40);
+    const { index, sqlite } = indexOver(sources);
+    await index.refresh();
+    // Two harnesses: every third row is codex's.
+    sqlite.run("UPDATE conv SET harness = 'codex' WHERE rowid % 3 = 0");
+    const reads = () => {
+      const pages = (harness: string | undefined) => {
+        const out: unknown[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = index.query({
+            limit: 7,
+            ...(harness === undefined ? {} : { harness }),
+            ...(cursor === undefined ? {} : { cursor }),
+          });
+          out.push(page);
+          cursor = page.next;
+        } while (cursor !== undefined);
+        return out;
+      };
+      return JSON.stringify([
+        pages('codex'),
+        pages('claude-code'),
+        pages(undefined),
+        index.get(undefined, idOf(5)),
+        index.get('claude-code', idOf(5)),
+        index.get('codex', idOf(6)),
+      ]);
+    };
+    const withIndexes = reads();
+    expect(JSON.parse(withIndexes)[0]).toHaveLength(2); // 13 codex rows over pages of 7
+    sqlite.run('DROP INDEX conv_by_win_ok_harness');
+    sqlite.run('DROP INDEX conv_by_id_harness');
+    sqlite.run('CREATE INDEX conv_by_id ON conv (harness, id)');
+    expect(reads()).toBe(withIndexes);
   });
 
   test('an index built before these indexes existed gains them and drops the one they replace', async () => {
@@ -228,6 +292,9 @@ describe('the reads every page makes never scan the wide rows', () => {
     sqlite.run('DROP INDEX conv_by_win_ok');
     sqlite.run('DROP INDEX conv_skipped');
     sqlite.run('CREATE INDEX conv_by_win ON conv (win, last_at DESC)');
+    sqlite.run('DROP INDEX conv_by_win_ok_harness');
+    sqlite.run('DROP INDEX conv_by_id_harness');
+    sqlite.run('CREATE INDEX conv_by_id ON conv (harness, id)');
     const { index: reopened } = indexOver(sources, sqlite);
     expect(reopened.query({ limit: 50 }).matched).toBe(8);
     const names = sqlite
@@ -235,7 +302,10 @@ describe('the reads every page makes never scan the wide rows', () => {
       .map(row => row.name);
     expect(names).toContain('conv_by_win_ok');
     expect(names).toContain('conv_skipped');
+    expect(names).toContain('conv_by_win_ok_harness');
+    expect(names).toContain('conv_by_id_harness');
     expect(names).not.toContain('conv_by_win');
+    expect(names).not.toContain('conv_by_id');
   });
 });
 
