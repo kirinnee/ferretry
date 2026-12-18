@@ -75,6 +75,8 @@ export interface OpenWorkerDbOptions {
   readonly maxAttempts?: number;
   /** Told how long each post and each reply took on this thread (the never-block measure). */
   readonly observe?: (slice: MainSlice) => void;
+  /** Clock for observed slices only (default wall time); does not stamp rows or drive deadlines. */
+  readonly sliceNowMs?: () => number;
 }
 
 export interface CallOptions {
@@ -171,6 +173,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       `worker-db needs a \`store: 'sqlite'\` file, not '${options.def.store}': a cache file is wiped on a format change, which would lose the request log and the outbox`,
     );
   const { clock, observe } = options;
+  const sliceNowMs = options.sliceNowMs ?? (() => performance.now());
   const deadlineMs = options.deadlineMs ?? DB_LIMITS.deadlineMs;
   const tailDeadlineMs = options.tailDeadlineMs ?? DB_LIMITS.tailDeadlineMs;
   const queueMax = options.queueMax ?? DB_LIMITS.queueMax;
@@ -308,7 +311,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     running.cancels.push(
       handle.onMessage(message => {
         if (mine !== generation) return;
-        const started = performance.now();
+        const started = sliceNowMs();
         const reply = message as WireReply;
         if (reply.kind === 'ready') onReady?.(reply);
         else if (reply.kind === 'answer') {
@@ -320,7 +323,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
           }
           arm(); // progress: the head's clock starts again
         }
-        observe?.({ phase: 'reply', ms: performance.now() - started });
+        observe?.({ phase: 'reply', ms: sliceNowMs() - started });
       }),
       handle.onExit(exit => {
         if (mine !== generation || state !== 'up') return; // an open that failed reports itself
@@ -494,7 +497,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
   }
 
   function post(wait: Waiting): void {
-    const started = performance.now();
+    const started = sliceNowMs();
     const id = ++sequence;
     waiting.set(id, wait);
     current?.handle.post({
@@ -505,7 +508,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       deadlineMs: wait.deadlineMs,
     });
     if (waiting.size === 1) arm();
-    observe?.({ phase: 'post', ms: performance.now() - started });
+    observe?.({ phase: 'post', ms: sliceNowMs() - started });
   }
 
   const first = await launch();

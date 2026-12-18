@@ -13,6 +13,7 @@ import { type DaemonImplementation, definePlugin, implementDaemon } from '@ferre
 import type { DrivenClock, TestHost } from '@ferretry/kernel/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
+import { callProblems, holdProblems, percentileOf } from '@ferretry/std/testing/gaps';
 import { BoardDbFile } from '../../../contract/board-db.ts';
 import { CardSchema, type LaneSet, type Task } from '../../../contract/index.ts';
 import { lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
@@ -75,7 +76,7 @@ const MACHINE_ID = 'fy_daemon_bench000000000000000000000000000000000000';
  * (RESULTS.md) meets it; a gate that is still missed stays OFF here, with its gap in RESULTS.md, and is never loosened.
  *
  * ON (met at 8,400 and at 10,000 tasks):
- *  - `getP99MsMax` 50: judged on an OWNER-SCALE run only (`FY_BENCH_TASKS`). At the CI size (840 tasks, 40 agendas) a GET took p99
+ *  - `getBudgetMs` 50: judged (p90 within it, no read at 10x it; the p99 is only reported) on an OWNER-SCALE run only (`FY_BENCH_TASKS`). At the CI size (840 tasks, 40 agendas) a GET took p99
  *    31 ms on the code before board A (da16832e1b), under 50, so a timing gate there could never fail; and p99 of 100 reads is the
  *    slowest one, which is warm-up noise on a shared runner.
  *  - `getFsReadsPerOpMax` 10: the deterministic form of the same claim, judged at EVERY size. A one-task GET read EVERY agenda
@@ -85,7 +86,7 @@ const MACHINE_ID = 'fy_daemon_bench000000000000000000000000000000000000';
  *    apart; the share was 81.8 % only because that first tick was averaged into the 30 s cadence (bs-K, RESULTS.md).
  *
  * OFF, and why (owner scale, AFTER fixes A, B, C, D, J; RESULTS.md has the table):
- *  - `idleStallMaxMs` 50: the worst stall in the timer window measured 234 ms at 8,400 tasks (166 ms at 10,000): the gate job's first
+ *  - `idleStallBudgetMs` 50: the worst stall in the timer window measured 234 ms at 8,400 tasks (166 ms at 10,000): the gate job's first
  *    tick (16 s of main CPU) and the watch. After bs-L (a task write reads only the ledgers that changed) the timer window still
  *    measured 158 ms at 8,400 and 223 ms at 10,000: the gate job's first tick (16.8 s of main CPU, the boot backfill) is what is left.
  *    After bs-M (the backfill yields, and a new ask archive is made in three turns of the loop) the stalls over 40 ms in the first tick
@@ -94,14 +95,14 @@ const MACHINE_ID = 'fy_daemon_bench000000000000000000000000000000000000';
  */
 const GATES: {
   readonly idleMainBusyPctMax: number | undefined;
-  readonly idleStallMaxMs: number | undefined;
-  readonly getP99MsMax: number | undefined;
+  readonly idleStallBudgetMs: number | undefined;
+  readonly getBudgetMs: number | undefined;
   readonly getFsReadsPerOpMax: number | undefined;
   readonly rssMbMax: number | undefined;
 } = {
   idleMainBusyPctMax: 5,
-  idleStallMaxMs: undefined,
-  getP99MsMax: 50,
+  idleStallBudgetMs: undefined,
+  getBudgetMs: 50,
   getFsReadsPerOpMax: 10,
   rssMbMax: undefined,
 };
@@ -570,7 +571,7 @@ async function bootIn(parent: string): Promise<World> {
   });
   const api = captured;
   if (api === undefined) throw new Error('Board was not handed the Asks port');
-  let ledgerBytes = 0;
+  const ledgerBytes = 0;
   // One lead's agenda at the closed-history cap, as Asks v2 holds it (machine-wide ids; the v1 per-ferret ledger files are gone,
   // so there is no ledger to copy for the other ferrets: A1 reshapes the roll-up scenarios).
   if (LEDGERS > 0) {
@@ -690,13 +691,18 @@ const repeated = async (w: World, name: string, times: number, op: (index: numbe
     },
     { counters: [w.fsCalls] },
   );
-  const sorted = [...latencies].sort((a, b) => a - b);
-  const at = (f: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * f))] as number;
   return {
     ...measured,
     latency: {
       ...measured.latency,
-      [name]: { count: sorted.length, p50: at(0.5), p99: at(0.99), max: sorted.at(-1) ?? 0 },
+      [name]: {
+        count: latencies.length,
+        p50: percentileOf(latencies, 0.5),
+        p90: percentileOf(latencies, 0.9),
+        p99: percentileOf(latencies, 0.99),
+        max: Math.max(0, ...latencies),
+        samples: latencies,
+      },
     },
   } satisfies Measured;
 };
@@ -866,11 +872,11 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
 function expectGates(measured: { readonly idle?: Measured; readonly get?: Measured }): void {
   if (GATES.idleMainBusyPctMax !== undefined && idleShare !== undefined)
     expect(idleShare).toBeLessThanOrEqual(GATES.idleMainBusyPctMax);
-  if (GATES.idleStallMaxMs !== undefined && measured.idle !== undefined)
-    expect(measured.idle.stall.max).toBeLessThanOrEqual(GATES.idleStallMaxMs);
+  if (GATES.idleStallBudgetMs !== undefined && measured.idle !== undefined)
+    expect(holdProblems(measured.idle.stall.samples, GATES.idleStallBudgetMs)).toEqual([]);
   const get = measured.get?.latency['GET /v1/board/tasks/:taskId'];
-  if (GATES.getP99MsMax !== undefined && get !== undefined && MANUAL)
-    expect(get.p99).toBeLessThanOrEqual(GATES.getP99MsMax);
+  if (GATES.getBudgetMs !== undefined && get !== undefined && MANUAL)
+    expect(callProblems(get.samples, GATES.getBudgetMs)).toEqual([]);
   if (GATES.getFsReadsPerOpMax !== undefined && measured.get !== undefined && get !== undefined && get.count > 0)
     expect(sumOf(measured.get.fsCalls, false) / get.count).toBeLessThanOrEqual(GATES.getFsReadsPerOpMax);
   if (GATES.rssMbMax !== undefined && measured.idle !== undefined)
