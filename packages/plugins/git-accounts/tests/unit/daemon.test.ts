@@ -440,6 +440,7 @@ describe('listing, removing and the port', () => {
     expect(Object.keys(port).sort()).toEqual([
       'agentSocket',
       'api',
+      'enqueuePull',
       'jobLog',
       'knownHostsFile',
       'list',
