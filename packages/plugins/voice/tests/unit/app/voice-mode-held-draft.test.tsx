@@ -65,6 +65,8 @@ describe('V3: held words are one "not sent yet" message that grows', () => {
     state = draftOnSnapshot(state, hearing(4));
     expect(state.drafts).toHaveLength(1); // the next turn begins: still one bubble, with what was held in it
     expect(state.drafts[0]?.text).toBe('Our budget for dinner is');
+    state = draftOnWords(state, { turn: 4, text: '', final: false });
+    expect(state.drafts.map(draft => draft.text)).toEqual(['Our budget for dinner is']);
     state = draftOnWords(state, { turn: 4, text: 'thirty', final: false });
     expect(state.drafts.map(draft => draft.text)).toEqual(['Our budget for dinner is thirty']);
     state = draftOnWords(state, { turn: 4, text: 'thirty dollars', final: false });
