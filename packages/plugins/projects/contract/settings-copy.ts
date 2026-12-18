@@ -94,6 +94,7 @@ export const PROJECT_SETTINGS_PROPOSAL_CLEARED_AUDIT = policyRef('audit', 'proje
 export const COPY_REFUSED_UNREADABLE = 'it is not a settings file this machine can read, so it is not sent';
 export const COPY_REFUSED_CREDENTIAL =
   'it may hold a credential (a key or token), so it is not sent. Use a ${secret:NAME} pointer instead';
+export const COPY_REFUSED_SETUP = 'its YAML anchors prevent keeping setup on its own machine, so it is not sent';
 
 /**
  * Whether a settings text is one a copy may carry: `undefined` when it is, else the sentence saying why not. A text that
@@ -105,13 +106,19 @@ export const copyRefusal = (text: string): string | undefined => {
   const read = readConfigText(text);
   if (!read.ok) return COPY_REFUSED_UNREADABLE;
   const mayHold = valueMayHoldCredential(read.read.value) || rawTextMayHold(text);
-  return mayHold ? COPY_REFUSED_CREDENTIAL : undefined;
+  if (mayHold) return COPY_REFUSED_CREDENTIAL;
+  try {
+    carriedText(text);
+    return undefined;
+  } catch {
+    return COPY_REFUSED_SETUP;
+  }
 };
 
 /**
  * A file as a copy carries it. The project's `setup` (when its setup was finished) stays on the machine that finished it:
- * the other machine still has to pick its own GitHub account, so it must keep asking. Every other key, and every comment, is
- * as it was. A text that is not a mapping, or has no `setup`, is returned unchanged.
+ * the receiving machine keeps its own setup. Every other key, and every comment, is as it was. A text that is not a mapping,
+ * or has no `setup`, is returned unchanged. Call `copyRefusal` first: removing a referenced anchor is refused there.
  */
 export const carriedText = (text: string): string => {
   const read = readConfigText(text);

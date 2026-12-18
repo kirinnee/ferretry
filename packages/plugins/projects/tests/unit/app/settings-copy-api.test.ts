@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { readConfigText } from '@ferretry/std/yaml';
 import type { SettingsProposal } from '../../../contract/index.ts';
 import {
   applyProposal,
@@ -108,6 +109,41 @@ const SEEN = {
 };
 
 describe('applyProposal', () => {
+  it('writes the copied runtime with the target’s own setup, and keeps an absent setup absent', async () => {
+    const proposal: SettingsProposal = {
+      ...PROPOSAL,
+      files: [{ collection: 'projects', text: 'defaults:\n  runtime: new\nsetup:\n  completedAt: sender\n' }],
+    };
+    for (const setup of ['setup:\n  completedAt: target\n', '']) {
+      const calls: Call[] = [];
+      const client = scripted({ [WRITE]: { outcome: 'applied' } }, calls);
+      expect(await applyProposal(client, ID, proposal, { ...SEEN, projects: { text: setup, etag: 'seen' } })).toEqual([
+        { collection: 'projects', outcome: 'applied' },
+      ]);
+      const body = calls[0]?.body as { text: string; etag: string };
+      const read = readConfigText(body.text);
+      expect(read.ok && read.read.value).toEqual({
+        defaults: { runtime: 'new' },
+        ...(setup === '' ? {} : { setup: { completedAt: 'target' } }),
+      });
+      expect(body.etag).toBe('seen');
+    }
+  });
+
+  it('does not write when this machine’s setup cannot be read', async () => {
+    const calls: Call[] = [];
+    const result = await applyProposal(
+      scripted({}, calls),
+      ID,
+      { ...PROPOSAL, files: [{ collection: 'projects', text: 'defaults:\n  runtime: new\n' }] },
+      {
+        ...SEEN,
+        projects: { text: 'setup: [unclosed', etag: 'seen' },
+      },
+    );
+    expect(result[0]?.outcome).toBe('refused');
+    expect(calls).toEqual([]);
+  });
   it('writes each file against the etag read when the diff was shown, and reads nothing again, and says which were applied and which held for the owner', async () => {
     const calls: Call[] = [];
     const client = scripted(

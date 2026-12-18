@@ -13,7 +13,7 @@ import {
   SettingsProposalAnswerSchema,
 } from '../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from './client.ts';
-import type { ReadCopyFile } from './settings-copy.ts';
+import { proposedText, type ReadCopyFile } from './settings-copy.ts';
 
 const FileViewSchema = z.looseObject({
   exists: z.boolean(),
@@ -118,7 +118,7 @@ export const applyProposal = async (
     try {
       const put = PutResultSchema.parse(
         await client.call('PUT /v1/config/file', {
-          body: { path, text: file.text, etag: current[file.collection].etag },
+          body: { path, text: proposedText(file, current[file.collection].text), etag: current[file.collection].etag },
         }),
       );
       done.push({ collection: file.collection, outcome: put.outcome === 'pending' ? 'held' : 'applied' });

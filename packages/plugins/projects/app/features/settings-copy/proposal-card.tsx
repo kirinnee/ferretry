@@ -10,7 +10,14 @@ import { Check, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { SettingsProposal } from '../../../contract/index.ts';
 import { reasonOf, type ProjectsClient } from '../../lib/client.ts';
-import { changes, COLLECTION_LABELS, type DiffLine, diffSummary, lineDiff } from '../../lib/settings-copy.ts';
+import {
+  changes,
+  COLLECTION_LABELS,
+  type DiffLine,
+  diffSummary,
+  lineDiff,
+  proposedText,
+} from '../../lib/settings-copy.ts';
 import {
   type AppliedFile,
   applyProposal,
@@ -63,7 +70,10 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
       proposal,
       current,
       diffs: Object.fromEntries(
-        proposal.files.map(file => [file.collection, lineDiff(current[file.collection].text, file.text)]),
+        proposal.files.map(file => [
+          file.collection,
+          lineDiff(current[file.collection].text, proposedText(file, current[file.collection].text)),
+        ]),
       ),
     });
   }, [client, projectId]);
@@ -103,6 +113,15 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
     }
   };
   const working = act.phase === 'working';
+  const readAgain = async (): Promise<void> => {
+    setAct({ phase: 'working' });
+    try {
+      await load();
+      setAct({ phase: 'idle' });
+    } catch (cause) {
+      setAct({ phase: 'failed', message: reasonOf(cause) });
+    }
+  };
 
   if (waiting === null)
     return (
@@ -178,6 +197,17 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
         </p>
       ) : null}
       <div className="flex flex-wrap gap-sm">
+        {(act.phase === 'done' && act.results.some(result => result.outcome === 'refused')) ||
+        act.phase === 'failed' ? (
+          <Button
+            variant="outline"
+            className="min-h-control"
+            onClick={() => void readAgain()}
+            data-settings-proposal-read-again=""
+          >
+            Read again
+          </Button>
+        ) : null}
         <Button
           variant="primary"
           className="min-h-control"

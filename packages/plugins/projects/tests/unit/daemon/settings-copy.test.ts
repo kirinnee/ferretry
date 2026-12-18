@@ -4,6 +4,7 @@ import type { CallContext, StatePort } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import {
   MAX_PENDING_COPIES,
+  COPY_REFUSED_SETUP,
   type ProjectId,
   type SettingsProposalsFile,
   ProjectIdSchema,
@@ -73,6 +74,22 @@ const setup = async (damaged = false) => {
 };
 
 describe('SettingsProposals', () => {
+  test('refuses a setup anchor used elsewhere with a plain 422 and keeps no proposal', async () => {
+    const { proposals, id, memory, registry, deps } = await setup();
+    const body = request({
+      files: [{ collection: 'projects', text: 'setup: &empty {}\nrepos: *empty\ndefaults:\n  runtime: main\n' }],
+    });
+    const result = await proposals.hold(id, body as never);
+    expect(result).toEqual({
+      ok: false,
+      error: { status: 422, code: 'settings_copy_refused', message: `projects: ${COPY_REFUSED_SETUP}` },
+    });
+    const route = proposalPutRoute(registry, proposals, deps);
+    const error = await failure(() => route(callWith(body, { id })));
+    expect(error.status).toBe(422);
+    expect(error.message).toBe(`projects: ${COPY_REFUSED_SETUP}`);
+    expect(memory.file()).toBeUndefined();
+  });
   test('holds a proposal, stamps when it arrived, and gives it back', async () => {
     const { proposals, id } = await setup();
     expect(await proposals.get(id)).toBeUndefined();

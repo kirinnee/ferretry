@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { DaemonReach } from '@ferretry/app';
-import { type ProjectInfo, ProjectInfoSchema, type SettingsProposal } from '../../../contract/index.ts';
+import {
+  COPY_REFUSED_SETUP,
+  type ProjectInfo,
+  ProjectInfoSchema,
+  type SettingsProposal,
+} from '../../../contract/index.ts';
+import { readConfigText } from '@ferretry/std/yaml';
 import { CopySettingsDialog, UNLOCK_DISMISSED } from '../../../app/features/settings-copy/copy-dialog.tsx';
 import { type CopyEnd, copyEndsOf } from '../../../app/features/settings-copy/copy-ends.ts';
 import {
@@ -65,6 +71,36 @@ const end = (c: MachineChip, client = scripted({}), press: CopyEnd['press'] = as
 });
 
 describe('CopySettingsDialog', () => {
+  test('shows a plain alias-file refusal, finishes reading, and still sends the other file', async () => {
+    const calls: Call[] = [];
+    const source = end(
+      chip('laptop', MINE),
+      sourceClient({
+        [`projects/${MINE}.yaml`]: {
+          exists: true,
+          text: 'setup: &empty {}\nrepos: *empty\ndefaults:\n  runtime: main\n',
+          etag: 'e',
+        },
+        [`loop-projects/${MINE}.yaml`]: { exists: true, text: 'review:\n  rounds: 2\n', etag: 'e' },
+      }),
+    );
+    const target = end(chip('box', THEIRS), scripted({ [SEND]: { proposal: PROPOSAL } }, calls));
+    const mounted = await mount(
+      <CopySettingsDialog open onClose={() => undefined} source={source} targets={[target]} />,
+    );
+    await settleUntil(() => has('[data-copy-settings-left-out]'), 'the file refusal', interact);
+    expect(text('[data-copy-settings-left-out]')).toContain(COPY_REFUSED_SETUP);
+    expect(text('[data-copy-settings-sheet]')).not.toContain('Reading');
+    expect((must(document.querySelector('[data-copy-settings-send]'), 'send') as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    await press('[data-copy-settings-send]');
+    await settleUntil(() => has('[data-copy-settings-sent]'), 'sent', interact);
+    expect((calls[0]?.body as { files: unknown } | undefined)?.files).toEqual([
+      { collection: 'loop-projects', text: 'review:\n  rounds: 2\n' },
+    ]);
+    await mounted.unmount();
+  });
   test('reads what would go, sends it to the chosen machine, and says it waits there for confirmation', async () => {
     const sent: Call[] = [];
     const target = end(chip('box', THEIRS), scripted({ [SEND]: { proposal: PROPOSAL } }, sent));
@@ -231,6 +267,30 @@ describe('ProposalCard', () => {
     await mounted.unmount();
   });
 
+  test('shows and writes the same text with the target’s completed setup kept', async () => {
+    const calls: Call[] = [];
+    const client = held(calls, {
+      [HELD]: { proposal: { ...PROPOSAL, files: [{ collection: 'projects', text: 'defaults:\n  runtime: new\n' }] } },
+      [READ]: { exists: true, text: 'defaults:\n  runtime: old\nsetup:\n  completedAt: target\n', etag: 'target-etag' },
+    });
+    const mounted = await mount(<ProposalCard client={client} projectId={MINE} />);
+    await settleUntil(() => has('[data-settings-proposal-apply]'), 'apply', interact);
+    const shown = [...document.querySelectorAll('[data-diff]')]
+      .filter(line => line.getAttribute('data-diff') !== 'del')
+      .map(line => line.textContent?.slice(2))
+      .join('\n');
+    expect(shown).toContain('completedAt: target');
+    expect(document.querySelector('[data-diff="del"]')?.textContent).not.toContain('setup');
+    await press('[data-settings-proposal-apply]');
+    await settleUntil(() => has('[data-settings-proposal="finished"]'), 'applied', interact);
+    const body = calls.find(call => call.route === WRITE)?.body as { text: string; etag: string };
+    const read = readConfigText(body.text);
+    expect(read.ok && read.read.value).toEqual({ defaults: { runtime: 'new' }, setup: { completedAt: 'target' } });
+    expect(body.text.trim()).toBe(shown);
+    expect(body.etag).toBe('target-etag');
+    await mounted.unmount();
+  });
+
   test('Apply writes through the config route, discards the proposal, and tells the screen', async () => {
     const calls: Call[] = [];
     let applied = 0;
@@ -252,7 +312,11 @@ describe('ProposalCard', () => {
     const client = held(calls, {
       [READ]: () => {
         reads += 1;
-        return { exists: true, text: 'consent:\n  merge: ask\n', etag: `etag-${String(reads)}` };
+        return {
+          exists: true,
+          text: reads === 1 ? 'consent:\n  merge: ask\n' : 'consent:\n  merge: never\n',
+          etag: `etag-${String(reads)}`,
+        };
       },
       [WRITE]: (call: Call) =>
         (call.body as { etag: string }).etag === 'etag-1'
@@ -269,6 +333,16 @@ describe('ProposalCard', () => {
     expect(calls.filter(call => call.route === READ)).toHaveLength(1);
     expect(text('[data-settings-proposal]')).toContain('the file changed since it was read');
     expect(calls.some(call => call.route === CLEAR)).toBe(false);
+    await press('[data-settings-proposal-read-again]');
+    await settleUntil(() => calls.filter(call => call.route === READ).length === 2, 'fresh diff', interact);
+    expect(text('[data-settings-proposal]')).not.toContain('not applied');
+    expect(text('[data-diff="del"]')).toContain('merge: never');
+    await press('[data-settings-proposal-apply]');
+    await settleUntil(() => has('[data-settings-proposal="finished"]'), 'applied after refresh', interact);
+    expect(calls.filter(call => call.route === WRITE).map(call => (call.body as { etag: string }).etag)).toEqual([
+      'etag-1',
+      'etag-2',
+    ]);
     await mounted.unmount();
   });
 

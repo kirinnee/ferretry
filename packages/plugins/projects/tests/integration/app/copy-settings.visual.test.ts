@@ -78,6 +78,37 @@ const STATES: readonly {
   check: (page: Page) => Promise<void>;
 }[] = [
   {
+    name: 'alias',
+    query: 'view=alias',
+    act: async page => {
+      await page.waitForSelector('[data-copy-settings-left-out]');
+      await page.click('[data-copy-settings-target="box"] input');
+    },
+    waitFor: '[data-copy-settings-left-out]',
+    check: async page => {
+      expect(await page.locator('[data-copy-settings-left-out]').innerText()).toContain('YAML anchors');
+      expect(await page.locator('[data-copy-settings-file]').innerText()).toBe('Loop and review rules');
+      expect(await page.locator('[data-copy-settings-send]').isDisabled()).toBe(false);
+      expect(await page.locator('[data-copy-settings-sheet]').innerText()).not.toContain('Reading');
+    },
+  },
+  {
+    name: 'refused',
+    query: 'view=refused',
+    act: async page => {
+      await page.waitForSelector('[data-settings-proposal-apply]');
+      await page.click('[data-settings-proposal-apply]');
+    },
+    waitFor: '[data-settings-proposal-read-again]',
+    check: async page => {
+      expect(await page.locator('[data-settings-proposal]').innerText()).toContain(
+        'The file changed since it was read.',
+      );
+      expect(await page.locator('[data-settings-proposal-read-again]').innerText()).toBe('Read again');
+      expect(await page.locator('[data-diff="del"]').allTextContents()).not.toContain('- setup:');
+    },
+  },
+  {
     name: 'dialog',
     query: 'view=dialog',
     waitFor: '[data-copy-settings-left-out]',

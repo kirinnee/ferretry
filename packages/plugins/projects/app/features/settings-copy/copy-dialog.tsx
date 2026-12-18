@@ -49,10 +49,20 @@ export function CopySettingsDialog({ open, onClose, source, targets }: CopySetti
     let alive = true;
     setReading({ phase: 'reading' });
     setSending({ phase: 'idle' });
-    // A read that fails is a file marked failed, which the plan leaves out and says so: this never rejects.
-    void readCopyFiles(source.client, source.chip.project.id).then(files => {
-      if (alive) setReading({ phase: 'ready', plan: planCopy(files) });
-    });
+    void readCopyFiles(source.client, source.chip.project.id)
+      .then(files => {
+        if (alive) setReading({ phase: 'ready', plan: planCopy(files) });
+      })
+      .catch(() => {
+        if (alive)
+          setReading({
+            phase: 'ready',
+            plan: planCopy([
+              { collection: 'projects', exists: false, text: '', issues: 0, failed: true },
+              { collection: 'loop-projects', exists: false, text: '', issues: 0, failed: true },
+            ]),
+          });
+      });
     return () => {
       alive = false;
     };

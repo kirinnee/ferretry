@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import type { MachineChip, ProjectGroup } from '../../../app/lib/machine-groups.ts';
-import { carriedText, carriesNothing } from '../../../contract/index.ts';
+import { carriedText, carriesNothing, COPY_REFUSED_SETUP } from '../../../contract/index.ts';
+import { readConfigText } from '@ferretry/std/yaml';
 import {
   canReceive,
   cannotReceiveWhy,
@@ -12,6 +13,7 @@ import {
   LEFT_OUT_READ_FAILED,
   lineDiff,
   planCopy,
+  proposedText,
   type ReadCopyFile,
 } from '../../../app/lib/settings-copy.ts';
 
@@ -67,6 +69,14 @@ describe('planCopy', () => {
 });
 
 describe('planCopy and the setup', () => {
+  it('leaves out a setup anchor used elsewhere and still sends the other file', () => {
+    const plan = planCopy([
+      file({ collection: 'projects', text: 'setup: &empty {}\nrepos: *empty\ndefaults:\n  runtime: main\n' }),
+      file({ collection: 'loop-projects', text: 'review:\n  rounds: 2\n' }),
+    ]);
+    expect(plan.leftOut).toEqual([{ collection: 'projects', reason: COPY_REFUSED_SETUP }]);
+    expect(plan.send).toEqual([{ collection: 'loop-projects', text: 'review:\n  rounds: 2\n' }]);
+  });
   it('does not carry when the setup was finished: the other machine still asks for its own account, and the rest stays', () => {
     const text =
       '# keep me\ndefaults:\n  runtime: main\nsetup:\n  completedAt: 2026-12-01T10:00:00.000Z\nconsent:\n  merge: ask\n';
@@ -81,6 +91,35 @@ describe('planCopy and the setup', () => {
   it('sends nothing for a file that held only the setup', () => {
     const text = 'setup:\n  completedAt: 2026-12-01T10:00:00.000Z\n';
     expect(planCopy([file({ collection: 'projects', text })])).toEqual({ send: [], leftOut: [] });
+  });
+});
+
+describe('proposedText', () => {
+  const proposed = {
+    collection: 'projects' as const,
+    text: 'defaults:\n  runtime: new\nsetup:\n  completedAt: sender\n',
+  };
+
+  it('keeps the receiving machine’s completed setup and takes the sender’s runtime', () => {
+    const result = proposedText(proposed, 'setup:\n  completedAt: target\ndefaults:\n  runtime: old\n');
+    const read = readConfigText(result);
+    expect(read.ok && read.read.value).toEqual({ defaults: { runtime: 'new' }, setup: { completedAt: 'target' } });
+  });
+
+  it('keeps missing setup missing for an absent file and non-mapping current values', () => {
+    for (const current of ['', '{}\n', 'null\n', '- a\n', 'hello\n'])
+      expect(proposedText(proposed, current)).toBe('defaults:\n  runtime: new\n');
+    expect(proposedText({ collection: 'loop-projects', text: 'review: {}\n' }, '')).toBe('review: {}\n');
+  });
+
+  it('reads the target setup value through its anchor without changing any of it', () => {
+    const current = 'setup: &empty {}\nrepos: *empty\n';
+    const read = readConfigText(proposedText(proposed, current));
+    expect(read.ok && read.read.value).toEqual({ defaults: { runtime: 'new' }, setup: {} });
+  });
+
+  it('refuses unreadable current settings rather than guessing the target setup', () => {
+    expect(() => proposedText(proposed, 'setup: [unclosed')).toThrow('Read again');
   });
 });
 

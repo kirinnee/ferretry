@@ -43,7 +43,7 @@ const chip = (daemon: string, index: number, over: Partial<MachineChip> = {}): M
 const FILES: Record<string, string> = {
   [`projects/${id(1)}.yaml`]: 'consent:\n  merge: ask\ndefaults:\n  runtime: fake-runtime\n',
   [`loop-projects/${id(1)}.yaml`]: 'review:\n  rounds: 2\n  token: ghp_0123456789abcdef0123456789abcdef0123\n',
-  [`projects/${id(2)}.yaml`]: 'consent:\n  merge: ask\n',
+  [`projects/${id(2)}.yaml`]: 'consent:\n  merge: ask\nsetup:\n  completedAt: 2026-08-01T10:00:00.000Z\n',
   [`loop-projects/${id(2)}.yaml`]: '',
 };
 const client = (answer: (route: string, query?: Record<string, string>) => unknown): ProjectsClient =>
@@ -55,6 +55,14 @@ const source: CopyEnd = {
   chip: chip('laptop', 1),
   press: async act => await act(),
   client: client((_route, query) => {
+    if (view === 'alias')
+      return {
+        exists: true,
+        text: query?.path?.startsWith('projects/')
+          ? 'setup: &empty {}\nrepos: *empty\ndefaults:\n  runtime: fake-runtime\n'
+          : 'review:\n  rounds: 2\n',
+        etag: 'e',
+      };
     const text = FILES[query?.path ?? ''];
     return text === undefined || text === ''
       ? { exists: false, text: '', etag: 'absent' }
@@ -82,6 +90,8 @@ const targets: readonly CopyEnd[] = [
 
 const waitingClient = client((route, query) => {
   if (route === 'GET /v1/projects/:id/settings-proposal') return { proposal };
+  if (route === 'PUT /v1/config/file')
+    throw Object.assign(new Error('The file changed since it was read.'), { status: 409 });
   const text = FILES[query?.path ?? ''];
   return text === undefined || text === ''
     ? { exists: false, text: '', etag: 'absent' }
@@ -95,7 +105,7 @@ const group: ProjectGroup = {
 };
 
 const App = () => {
-  if (view === 'waiting')
+  if (view === 'waiting' || view === 'refused')
     return (
       <main className="grid gap-panel p-panel" data-scene-main="">
         <ProposalCard client={waitingClient} projectId={id(2)} />
