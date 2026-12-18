@@ -1308,11 +1308,12 @@ export class ConversationIndex {
     // refresh in progress: a row just written has not been compared with its copies yet), when it is compared in the query
     // like among some kinds only.
     // Among some kinds a row that wins among all of them (`win = 1`) wins among those too, so only the few that lose are compared
-    // with their copies, and the index above (named, because the planner would prefer the primary key's (harness, kind) and read and
-    // sort every row of them) walks the rows newest first. A search that the search table answers drives from its rowids instead.
+    // with their copies. For one harness, name the index above: the planner would prefer the primary key's (harness, kind) and
+    // sort every row. Across harnesses, conv_by_last keeps timestamp ties in rowid order without sorting them. A search that the
+    // search table answers drives from its rowids instead.
     const settled = !this.#changed;
     const some = kinds.length > 0 && settled;
-    const named = some && indexed.length === 0 ? ' INDEXED BY conv_by_last_kind' : '';
+    const named = some && query.harness !== undefined && indexed.length === 0 ? ' INDEXED BY conv_by_last_kind' : '';
     const flag = kinds.length === 0 && settled ? 'c.win = 1' : some ? `(c.win = 1 OR ${winner})` : winner;
     const filter = `FROM conv c${named} WHERE ${where.join(' AND ')} AND ${flag}`;
     const filterParams = [...params, ...kinds];

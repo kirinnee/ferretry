@@ -464,6 +464,36 @@ describe('a listing of some kinds', () => {
     );
   });
 
+  test('a source-only cursor page stays in timestamp and row order across all harnesses without sorting either term', async () => {
+    const { sqlite } = await settledAndUnsettled();
+    const plans: string[] = [];
+    const { index } = indexOver([], {
+      ...sqlite,
+      query: <Row>(sql: string, params: readonly unknown[] = []): readonly Row[] => {
+        // Explain the page the caller actually runs, including its cursor and any index hint.
+        if (sql.startsWith('SELECT c.*'))
+          plans.push(
+            sqlite
+              .query<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params)
+              .map(row => row.detail)
+              .join(' | '),
+          );
+        return sqlite.query<Row>(sql, params);
+      },
+    });
+    // Both source filters omit a harness; use the route's default 50-row page on copies across harnesses and timestamp ties.
+    for (const kinds of [['computer'], ['ferret-home', 'pool']] as const) {
+      const first = index.query({ kinds, limit: 50 });
+      expect(first.conversations).toHaveLength(50);
+      expect(first.next).toBeDefined();
+      plans.length = 0;
+      expect(index.query({ kinds, limit: 50, cursor: first.next }).conversations.length).toBeGreaterThan(0);
+      expect(plans).toHaveLength(1);
+      // A sort of just the last order term also reads the whole timestamp group before returning the page.
+      expect(plans[0]).not.toContain('TEMP B-TREE');
+    }
+  });
+
   test('a listing of some kinds is read from an index in order, from the flag, and the lookups of a winner stay on (harness, id)', async () => {
     const { sqlite } = await settledAndUnsettled();
     const some =
