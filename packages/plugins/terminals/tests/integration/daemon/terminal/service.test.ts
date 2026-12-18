@@ -377,6 +377,26 @@ describe('ManagedTerminalService — one create at a time', () => {
     should(after).be.true();
   });
 
+  it('should not take a terminal to have ended when the listing fails or the session is unknown', async () => {
+    // A failed question says nothing about the answer: calling the terminal "ended" there would close a live tab.
+    // Arrange
+    const runtime = new FakeRuntime();
+    const { service } = subject(runtime);
+    const created = await service.create('session-a');
+    runtime.list = async () => {
+      throw new Error('tmux is not answering');
+    };
+
+    // Act
+    const listingFailed = await service.ended('session-a', created.id);
+    const unknownSession = await service.ended('missing', created.id);
+
+    // Assert
+    should(listingFailed).be.false();
+    should(unknownSession).be.false();
+    should(runtime.records.has(created.id)).be.true();
+  });
+
   it('should count the viewers attached to a terminal and drop the idle clock while one is', async () => {
     // Arrange
     const { service } = subject();
