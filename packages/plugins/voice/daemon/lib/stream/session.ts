@@ -34,7 +34,7 @@ import { onClaimFrame } from './claim.ts';
 import { Deliverer, type SendMessage, type TurnMarks } from './deliver.ts';
 import { decodeWithin } from './decode-within.ts';
 import { dictationDone, isDictation } from './dictate.ts';
-import { applyGlossary } from './glossary.ts';
+import { type ContextPart, Corrector } from './correct.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
 import { logStreamEnd } from './end-log.ts';
 import { CLOSE_FOR, codeOf, sentenceOf } from './refusals.ts';
@@ -49,7 +49,7 @@ import { Uplink } from './uplink.ts';
 import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
 
 /** What the stream needs from the rest of the daemon. Everything outside the audio is a port, so each is faked in tests. */
-export interface StreamParts {
+export interface StreamParts extends ContextPart {
   /** The sound codec of a stream (Opus, in the voice host): opened at the start record, closed when the stream ends. */
   readonly codecs: CodecPort;
   /** The engine's PUBLIC API only: it loads on first use and unloads itself when idle. */
@@ -132,6 +132,7 @@ export class VoiceStream implements SocketHandler {
   private readonly replyOut: ReplyOut;
   private readonly announcer: Announcer;
   private readonly speaker: SpeakerGate;
+  private readonly fixer = new Corrector({ parts: () => this.parts, ferretId: () => this.ferretId });
 
   private start: StreamStart | undefined;
   private releaseFerret: (() => void) | undefined;
@@ -536,13 +537,13 @@ export class VoiceStream implements SocketHandler {
     if (this.ended) return;
     // Only the caller's words (another voice in the same turn is cut by its word times); noise written as punctuation is not words.
     const mine = this.speaker.mine(heard).trim();
-    const text = applyGlossary(this.keywords?.withKeyword(mine, true) ?? mine).slice(0, WORDS_MAX_CHARS);
+    const text = this.fixer.final(this.keywords?.withKeyword(mine, true) ?? mine, turn).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // Over the reply, "mm-hm", a bare "Stop." (the cut itself) and the reply's own words coming back are no message; once it is over, sent.
     const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
     const drop = this.replyOut.dropOver(
       { text, purpose: this.start?.purpose, over: this.overReply, onset, turn },
-      applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS),
+      this.fixer.fix(heard.text.trim()).slice(0, WORDS_MAX_CHARS),
     );
     if (drop === 'stop_word') this.setWords(text, true); // the page judges the person's "Stop." on these FINAL words (`bareStopped`)
     if (drop === 'stop_word') this.deliverer.bareStopped(turn, this.speaker.callersStop() && !this.replyOut.sameStop);
@@ -660,7 +661,7 @@ export class VoiceStream implements SocketHandler {
   }
 
   private setWords(text: string, final: boolean): void {
-    this.words = newWords(this.words, this.turn, applyGlossary(text), final);
+    this.words = newWords(this.words, this.turn, this.fixer.fix(text), final);
   }
 
   /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits (`() => undefined`: no reply sound, a unit between ticks). */

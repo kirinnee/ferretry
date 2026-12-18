@@ -18,6 +18,8 @@ export interface VoiceStreamDeps {
   readonly tail?: StreamParts['tail'];
   /** The machine's speaker embedder (speaker lock), when it has one. */
   readonly speaker?: StreamParts['speaker'];
+  /** The ferret's conversation terms, ready now (a snapshot, never fetched in a turn); absent in a suite. */
+  readonly terms?: StreamParts['terms'];
   /** The machine's keyword spotter, per stream (`undefined`: the setting is off, or this machine has none). */
   readonly spotter?: StreamParts['spotter'];
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
@@ -133,6 +135,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         tail: deps.tail,
         speaker: deps.speaker,
         spotter: deps.spotter,
+        terms: deps.terms,
         clock: deps.clock,
         downstream,
         streamId,

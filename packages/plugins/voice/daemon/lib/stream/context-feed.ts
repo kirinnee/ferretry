@@ -1,0 +1,84 @@
+/**
+ * THE CONVERSATION SNAPSHOT A VOICE TURN READS.
+ *
+ * A turn never fetches: it asks `terms(ferretId)` and gets, at once, the newest snapshot that is READY (or nothing yet). The
+ * first ask for a ferret, and every ask once the snapshot is older than `ttlMs`, starts ONE background read of the ferret's
+ * last messages; a read that fails or finds nothing keeps what was known and is tried again after the same wait. Words stay in
+ * memory only: nothing here is stored or logged, and an old ferret leaves when 16 newer ones have been asked about.
+ */
+import type { Clock } from '@ferretry/kernel/contract';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import { CONTEXT_MAX_MESSAGES, type ContextTerms, extractTerms } from './context-terms.ts';
+
+const FRESH_MS = 8_000;
+const MAX_FERRETS = 16;
+
+export interface ContextFeedParts {
+  /** A ferret's newest messages, oldest first; `undefined` when they cannot be read now. */
+  readonly read: (ferretId: string) => Promise<readonly string[] | undefined>;
+  readonly clock: Pick<Clock, 'nowMs'>;
+  readonly ttlMs?: number;
+  /** The person's switch (`voice.yaml` › `contextTerms`), read at each ask. */
+  readonly enabled: () => boolean;
+}
+
+interface Entry {
+  terms: ContextTerms | undefined;
+  /** When the newest read was STARTED (success or not): the next one waits a full window from it. */
+  askedAt: number;
+  reading: boolean;
+}
+
+export class ContextFeed {
+  private readonly entries = new Map<string, Entry>();
+
+  constructor(private readonly parts: ContextFeedParts) {}
+
+  /** The ready snapshot for this ferret, or nothing. Synchronous, and never waits for a read. */
+  terms(ferretId: string): ContextTerms | undefined {
+    if (!this.parts.enabled()) return undefined;
+    const now = this.parts.clock.nowMs();
+    const known = this.entries.get(ferretId);
+    const entry = known ?? { terms: undefined, askedAt: Number.NEGATIVE_INFINITY, reading: false };
+    // Newest asked last, so the map's first key is the one asked longest ago.
+    this.entries.delete(ferretId);
+    this.entries.set(ferretId, entry);
+    for (const old of this.entries.keys()) {
+      if (this.entries.size <= MAX_FERRETS) break;
+      this.entries.delete(old);
+    }
+    if (!entry.reading && now - entry.askedAt >= (this.parts.ttlMs ?? FRESH_MS)) this.refresh(ferretId, entry, now);
+    return entry.terms;
+  }
+
+  size(): number {
+    return this.entries.size;
+  }
+
+  private refresh(ferretId: string, entry: Entry, now: number): void {
+    entry.reading = true;
+    entry.askedAt = now;
+    void (async () => {
+      try {
+        const messages = await this.parts.read(ferretId);
+        if (messages !== undefined) entry.terms = extractTerms(messages);
+      } catch {
+        // Keep what was known; the next window tries again.
+      } finally {
+        entry.reading = false;
+      }
+    })();
+  }
+}
+
+/** How the daemon reads a ferret's last messages: the Conversation port's transcript tail, what the owner and the ferret said. */
+export const recentMessages =
+  (conversation: Pick<ConversationApi, 'transcript'> | undefined) =>
+  async (ferretId: string): Promise<readonly string[] | undefined> => {
+    if (conversation === undefined) return undefined;
+    const page = await conversation.transcript(ferretId as Parameters<typeof conversation.transcript>[0], {
+      limit: CONTEXT_MAX_MESSAGES,
+    });
+    if (!page.ok) return undefined;
+    return page.value.messages.filter(m => m.role === 'user' || m.role === 'assistant').map(m => m.text);
+  };
