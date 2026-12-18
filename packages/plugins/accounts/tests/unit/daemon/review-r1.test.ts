@@ -183,7 +183,7 @@ function configWorld() {
   };
 }
 
-it('S79 holds raw disk additions, changes, removals and deletion of account defaults', async () => {
+it('S79 holds raw disk additions and changes of account defaults, and takes a removal or the file’s deletion into effect', async () => {
   const w = configWorld();
   await w.files.reload();
   w.fs.seed(w.path, 'sites:\n  example.com: REVIEW\n');
@@ -193,16 +193,15 @@ it('S79 holds raw disk additions, changes, removals and deletion of account defa
   w.confirm(true);
   expect((await w.port.write(configDef, undefined, 'sites:\n  example.com: ORIGINAL\n')).kind).toBe('written');
   w.confirm(false);
-  for (const edit of ['sites:\n  example.com: CHANGED\n', '{}\n']) {
-    w.fs.seed(w.path, edit);
-    await w.files.reload();
-    expect(w.port.file(configDef)?.sites).toEqual({ 'example.com': 'ORIGINAL' });
-    expect(w.port.fileState(configDef).state).toBe('held');
-  }
-  await w.fs.remove(w.path);
+  w.fs.seed(w.path, 'sites:\n  example.com: CHANGED\n');
   await w.files.reload();
   expect(w.port.file(configDef)?.sites).toEqual({ 'example.com': 'ORIGINAL' });
   expect(w.port.fileState(configDef).state).toBe('held');
+  // Taking a default away only narrows (owner ruling 2026-12-17): it is never held.
+  w.fs.seed(w.path, '{}\n');
+  await w.files.reload();
+  expect(w.port.file(configDef)?.sites ?? {}).toEqual({});
+  expect(w.port.fileState(configDef).state).not.toBe('held');
 });
 
 it('S79 holds unconfirmed writer edits in every scope and leaves the confirmed defaults effective', async () => {
@@ -219,8 +218,10 @@ it('S79 holds unconfirmed writer edits in every scope and leaves the confirmed d
   w.confirm(true);
   await w.port.write(configDef, undefined, 'sites:\n  example.com: REVIEW\n');
   w.confirm(false);
-  expect((await w.port.write(configDef, undefined, '{}\n')).kind).toBe('held');
+  expect((await w.port.write(configDef, undefined, 'sites:\n  example.com: OTHER\n')).kind).toBe('held');
   expect(w.port.file(configDef)?.sites).toEqual({ 'example.com': 'REVIEW' });
+  expect((await w.port.write(configDef, undefined, '{}\n')).kind).toBe('written');
+  expect(w.port.file(configDef)?.sites ?? {}).toEqual({});
 });
 
 it('S79 the owner removal-only route needs no passkey while adding a default from that device still does', async () => {
