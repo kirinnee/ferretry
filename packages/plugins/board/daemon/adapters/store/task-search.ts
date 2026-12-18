@@ -191,7 +191,7 @@ interface Ranked {
 
 type Read<T> = { readonly ok: true; readonly value: readonly T[] } | { readonly ok: false; readonly kind: string };
 
-/** How long after a job failed a search starts it again (a failing job is not retried by every search). */
+/** How long after a job failed it starts again by itself (a failing job is not restarted by every write or search). */
 const RETRY_JOB_MS = 30_000;
 
 export interface TaskSearchOptions {
@@ -213,8 +213,11 @@ interface IndexState {
 export class TaskSearch {
   /** The job in flight: one at a time, however many searches find the index behind. */
   #job: Promise<void> | undefined;
-  /** When a failed job may be started again. */
-  #retryAt = 0;
+  /** True while a failed job waits for its one retry (the back-off): its end is a timer, and a kick only leaves a note. */
+  #retry: AbortController | undefined;
+  /** A kick that arrived while a job ran or backed off: the job that ends (or the retry) starts again, so no write is left unindexed. */
+  #pending = false;
+  #closed = false;
 
   constructor(
     private readonly db: Pick<BoardDb, 'page' | 'mutate'>,
@@ -240,6 +243,8 @@ export class TaskSearch {
     if (at === undefined) return { rows: [], more: false, partial: true };
     if (at.fp === null || at.stale === 1 || at.fp !== version) return this.#building();
     // A task written a moment ago is masked by the job, started now, and keeps its last masked text meanwhile.
+    // While a job runs or backs off it cannot be trusted to have this task yet: the answer says `partial`, never a definitive miss.
+    const behind = at.dirty === 1 && this.#behind();
     if (at.dirty === 1) this.kick();
     const plans = taskSearchPlans(request, match);
     const [page, named] = await Promise.all([
@@ -271,7 +276,7 @@ export class TaskSearch {
         ? []
         : [{ ...candidate, relevance: Math.max(0, -rank), ...(namedIds.has(id) ? { named: true as const } : {}) }];
     });
-    return { rows, more: more && rows.length > 0, partial: late || read.late };
+    return { rows, more: more && rows.length > 0, partial: late || read.late || behind };
   }
 
   /**
@@ -309,27 +314,69 @@ export class TaskSearch {
 
   /** Waits for the job in flight, if one is. For an orderly shutdown and for tests. */
   async settled(): Promise<void> {
-    await this.#job;
+    while (this.#job !== undefined) await this.#job;
+  }
+
+  /** Stops the retry timer and starts nothing more; the job in flight is waited for. For an orderly shutdown. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    this.#retry?.abort();
+    this.#retry = undefined;
+    await this.settled();
+  }
+
+  #behind(): boolean {
+    return this.#job !== undefined || this.#retry !== undefined;
   }
 
   /**
-   * Starts the index job unless one runs or one failed a moment ago (never waited for). A job never rejects: a failure is said and
-   * retried later. Called by a search that finds the index behind, by the board after every write that landed (its change
-   * publication, a ferret's archive and a task's archive), and once when the plugin starts for the marks a restart left.
+   * Starts the index job (never waited for). A kick that arrives while a job runs or during the back-off is NOT dropped: it is
+   * remembered, and the job that ends starts again (a failed one is retried once, `RETRY_JOB_MS` later, by a timer of its own). A job
+   * never rejects: a failure is said and retried by that timer. Called by a search that finds the index behind, by the board after every
+   * write that landed (its change publication, a ferret's archive and a task's archive), and once when the plugin starts for the marks
+   * a restart left.
    */
   kick(): void {
-    const now = this.options.clock.nowMs();
-    if (this.#job !== undefined || now < this.#retryAt) return;
+    if (this.#closed) return;
+    if (this.#behind()) {
+      this.#pending = true;
+      return;
+    }
+    this.#start();
+  }
+
+  #start(): void {
+    this.#pending = false;
     this.#job = this.#run()
-      .catch((error: unknown) => {
-        this.#retryAt = this.options.clock.nowMs() + RETRY_JOB_MS;
-        this.options.warn?.(
-          `the task search index could not be kept current: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      })
-      .finally(() => {
+      .then(
+        () => true,
+        (error: unknown) => {
+          this.options.warn?.(
+            `the task search index could not be kept current: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return false;
+        },
+      )
+      .then(ok => {
         this.#job = undefined;
+        if (this.#closed) return;
+        if (!ok) this.#backOff();
+        else if (this.#pending) this.#start();
       });
+  }
+
+  /** The one retry of a failed job: the clock's sleep, cancelled by `close`; nothing else starts the job during it. */
+  #backOff(): void {
+    const stop = new AbortController();
+    this.#retry = stop;
+    void this.options.clock.sleep(milliseconds(RETRY_JOB_MS), stop.signal).then(
+      () => {
+        if (this.#retry !== stop) return;
+        this.#retry = undefined;
+        this.#start();
+      },
+      () => undefined,
+    );
   }
 
   /**

@@ -141,6 +141,7 @@ export default implementDaemon(manifest, {
       },
     });
     // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
+    kernel.lifecycle.onStop(async () => await world.closeSearchIndex());
     kernel.jobs.add({
       id: 'board-search-index',
       schedule: { onceAfterStart: true },

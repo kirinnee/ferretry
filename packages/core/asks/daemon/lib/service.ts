@@ -191,6 +191,11 @@ export class AsksService {
     this.#search.kick();
   }
 
+  /** Stops the search index job (its retry timer) and waits for the one in flight, on shutdown. */
+  async closeSearchIndex(): Promise<void> {
+    await this.#search.close();
+  }
+
   /** Waits for this service's index job before shutdown or a fixture starts measuring ready searches. */
   async settled(): Promise<void> {
     await this.#search.settled();

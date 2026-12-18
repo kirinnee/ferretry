@@ -283,6 +283,11 @@ export class AskSearch {
     await this.#job.settled();
   }
 
+  /** Stops the index job's retry timer and waits for the job in flight. For an orderly shutdown. */
+  async close(): Promise<void> {
+    await this.#job.close();
+  }
+
   /** Starts the index job unless one runs (never waited for): after a write, and when a search finds the index behind. */
   kick(): void {
     this.#job.kick();
@@ -299,15 +304,15 @@ export class AskSearch {
     if (state === undefined) return { hits: [], more: true, partial: true };
     if (state.fp === null || state.stale === 1 || state.fp !== version) return this.#building();
     // An ask written a moment ago is masked by the job, started now, and keeps its last masked text meanwhile.
-    if (state.dirty === 1) {
-      this.#job.kick();
-    }
+    // While the job runs or backs off it cannot be trusted to have this ask yet: the answer says `partial`, never a definitive miss.
+    const behind = state.dirty === 1 && this.#job.behind;
+    if (state.dirty === 1) this.#job.kick();
     let late = false;
     let audience: Audience | undefined;
     if (query.caller !== undefined) {
       const reached = await this.#audience(query.caller, query, deadline);
       late = reached.late;
-      if (reached.audience.boards.length === 0) return late ? { hits: [], more: true, partial: true } : NONE;
+      if (reached.audience.boards.length === 0) return late || behind ? { hits: [], more: true, partial: true } : NONE;
       audience = reached.audience;
     }
     const plans = searchPlans(query, terms, audience, query.excerpts === undefined ? undefined : query.excerpts.length);
@@ -336,7 +341,7 @@ export class AskSearch {
     return {
       hits: kept.slice(0, query.limit),
       more: kept.length > query.limit || (window.matches.length > query.limit && kept.length > 0) || late,
-      partial: late,
+      partial: late || behind,
     };
   }
 

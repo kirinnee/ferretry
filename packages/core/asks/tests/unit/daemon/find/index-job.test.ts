@@ -5,6 +5,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { AskUnavailableError } from '../../../../daemon/lib/store/ports.ts';
 import { AskSearch } from '../../../../daemon/find/search.ts';
+import { ASK_DIRTY_PAGE } from '../../../../daemon/lib/store/search-schema.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { write } from '../../../support/daemon/find-rig.ts';
 import { vaultLikeRedaction } from '../../../support/daemon/vault-like-scope.ts';
@@ -140,34 +141,169 @@ describe('the index job', () => {
           : Reflect.get(target, key, receiver),
     }) as never;
 
-  test('says why it failed, once, and tries again only after a pause; a failure that is not an Error is said too', async () => {
+  /** A clock whose timers fire only when the test says so: what a failed job waits on is visible, and nothing real is left running. */
+  const timers = () => {
+    const pending: { at: number; fn: () => void; live: boolean }[] = [];
     let now = 1_000_000;
+    return {
+      clock: {
+        now: () => '2030-01-01T00:00:00.000Z',
+        nowMs: () => now,
+        after: (ms: number, fn: () => void) => {
+          // The job's own turn between batches is a zero delay: it fires at once, as the real timer's next turn would.
+          if (ms === 0) {
+            setTimeout(fn, 0);
+            return () => undefined;
+          }
+          const entry = { at: now + ms, fn, live: true };
+          pending.push(entry);
+          return () => {
+            entry.live = false;
+          };
+        },
+      },
+      live: () => pending.filter(entry => entry.live).length,
+      advance: (ms: number) => {
+        now += ms;
+        for (const entry of pending)
+          if (entry.live && entry.at <= now) {
+            entry.live = false;
+            entry.fn();
+          }
+      },
+    };
+  };
+  /** The store, failing the job's own state read `times` times (a worker timeout under load); a search's reads are the same SQL family and untouched. */
+  const flaky = (times: number, error: unknown = new AskUnavailableError({ kind: 'timeout' })) => {
+    let left = times;
+    return new Proxy(rig.store(), {
+      get: (target, key, receiver) =>
+        key === 'rows'
+          ? async (query: { sql: string }) => {
+              if (left > 0 && query.sql.startsWith('SELECT value FROM asks_fts_state')) {
+                left -= 1;
+                throw error;
+              }
+              return await target.rows(query as never);
+            }
+          : Reflect.get(target, key, receiver),
+    }) as never;
+  };
+
+  test('says why it failed, once, and tries again by itself after a pause, never sooner; a failure that is not an Error is said too', async () => {
     const said: string[] = [];
-    const search = make({
-      store: failing(new Error('disk')),
-      clock: { ...clock, nowMs: () => now },
-      warn: m => said.push(m),
-    });
+    const t = timers();
+    const search = make({ store: failing(new Error('disk')), clock: t.clock, warn: m => said.push(m) });
     search.kick();
     await search.settled();
     expect(said).toEqual(['the agenda search index could not be kept current: disk']);
-    // Within the pause nothing starts.
+    expect(t.live()).toBe(1);
+    // Within the pause nothing starts; the kick is only remembered.
     search.kick();
     await search.settled();
     expect(said).toHaveLength(1);
-    now += 31_000;
-    search.kick();
+    t.advance(29_000);
+    await search.settled();
+    expect(said).toHaveLength(1);
+    // The pause ends: the one retry starts with no caller, and its own failure is said and retried the same way.
+    t.advance(2_000);
     await search.settled();
     expect(said).toHaveLength(2);
-    const odd = make({ store: failing('plain words'), warn: m => said.push(m) });
+    expect(t.live()).toBe(1);
+    await search.close();
+    expect(t.live()).toBe(0);
+    const odd = make({ store: failing('plain words'), clock: t.clock, warn: m => said.push(m) });
     odd.kick();
     await odd.settled();
     expect(said.at(-1)).toBe('the agenda search index could not be kept current: plain words');
+    await odd.close();
     // A store that cannot answer in time is not an error of the index's own.
-    const slow = make({ store: failing(new AskUnavailableError({ kind: 'timeout' })), warn: m => said.push(m) });
+    const slow = make({
+      store: failing(new AskUnavailableError({ kind: 'timeout' })),
+      clock: t.clock,
+      warn: m => said.push(m),
+    });
     slow.kick();
     await slow.settled();
     expect(said.at(-1)).toContain('did not answer');
+    await slow.close();
+  });
+
+  test('a write that lands inside the back-off of a failed job is found once the pause is over, with only settled() awaited', async () => {
+    const t = timers();
+    const said: string[] = [];
+    const search = make({ store: flaky(0), clock: t.clock });
+    await insert('Dugong plan');
+    search.kick();
+    await search.settled();
+    expect(titles(await search.search({ q: 'dugong' }))).toEqual(['Dugong plan']);
+    const failing = make({ store: flaky(1), clock: t.clock, warn: m => said.push(m) });
+    await insert('Dhole plan');
+    failing.kick();
+    await failing.settled();
+    expect(said).toHaveLength(1);
+    // A write inside the pause calls kick() exactly as the service does after every write: remembered, not dropped.
+    t.advance(1_000);
+    await insert('Bilby plan');
+    failing.kick();
+    await failing.settled();
+    // Nothing is indexed yet, and the answer SAYS so: never a definitive empty for a task that exists.
+    const during = await failing.search({ q: 'bilby' });
+    expect(during).toMatchObject({ hits: [], partial: true });
+    t.advance(31_000);
+    await failing.settled();
+    const after = await failing.search({ q: 'bilby' });
+    expect(titles(after)).toEqual(['Bilby plan']);
+    expect(after.partial).toBe(false);
+    expect(titles(await failing.search({ q: 'dhole' }))).toEqual(['Dhole plan']);
+    await failing.close();
+  });
+
+  test('a kick that arrives while the job runs is not lost: the job starts again for it', async () => {
+    const store = rig.store();
+    let held: (() => void) | undefined;
+    let reading: (() => void) | undefined;
+    const reachedPage = new Promise<void>(resolve => (reading = resolve));
+    let first = true;
+    const gated = new Proxy(store, {
+      get: (target, key, receiver) =>
+        key === 'rows'
+          ? async (query: { sql: string }) => {
+              const rows = await target.rows(query as never);
+              // The job's first look at the marks comes back empty and is held: a write that lands now is not in what it read.
+              if (first && query.sql === ASK_DIRTY_PAGE) {
+                first = false;
+                reading?.();
+                await new Promise<void>(resolve => (held = resolve));
+                return [] as never;
+              }
+              return rows;
+            }
+          : Reflect.get(target, key, receiver),
+    }) as never;
+    const search = make({ store: gated, clock: timers().clock });
+    await insert('Gerenuk old');
+    search.kick();
+    await reachedPage;
+    await insert('Gerenuk new');
+    search.kick();
+    held?.();
+    await search.settled();
+    expect(titles(await search.search({ q: 'gerenuk' }))).toEqual(['Gerenuk new', 'Gerenuk old']);
+  });
+
+  test('once closed a kick starts nothing, and a close with nothing in flight is quiet', async () => {
+    const t = timers();
+    const search = make({ store: flaky(1), clock: t.clock, warn: () => undefined });
+    search.kick();
+    await search.settled();
+    expect(t.live()).toBe(1);
+    await search.close();
+    expect(t.live()).toBe(0);
+    search.kick();
+    await search.settled();
+    await search.close();
+    expect(t.live()).toBe(0);
   });
 
   test('one job at a time, however many writes kick it, and a kick with a warn-less search is quiet', async () => {

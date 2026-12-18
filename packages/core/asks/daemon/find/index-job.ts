@@ -13,7 +13,7 @@ import {
   askVersionStatement,
 } from '../lib/store/search-schema.ts';
 
-/** How long after a job failed a search starts it again (a failing job is not retried by every search). */
+/** How long after a job failed it starts again by itself (a failing job is not restarted by every write or search). */
 const RETRY_JOB_MS = 30_000;
 
 /** What the job needs of its host. */
@@ -41,29 +41,68 @@ export interface AskIndexJobDeps {
 export class AskIndexJob {
   /** The job in flight: one at a time, however many searches find the index behind. */
   #job: Promise<void> | undefined;
-  /** When a failed job may be started again. */
-  #retryAt = 0;
+  /** The cancel of the timer a failed job waits on for its one retry (the back-off); while it is set a kick only leaves a note. */
+  #retry: (() => void) | undefined;
+  /** A kick that arrived while a job ran or backed off: the job that ends (or the retry) starts again, so no write is left unindexed. */
+  #pending = false;
+  #closed = false;
 
   constructor(private readonly deps: AskIndexJobDeps) {}
 
-  /** Starts the job unless one runs or one failed a moment ago (never waited for). A job never rejects: a failure is said and retried later. */
+  /** True while a job runs or a failed one waits for its retry: what a search finds in the index may not be the whole of it yet. */
+  get behind(): boolean {
+    return this.#job !== undefined || this.#retry !== undefined;
+  }
+
+  /**
+   * Starts the job (never waited for). A kick that arrives while a job runs or during the back-off is NOT dropped: it is remembered, and
+   * the job that ends starts again (a failed one is retried once, `RETRY_JOB_MS` later, by a timer of its own). A job never rejects: a
+   * failure is said and retried by that timer.
+   */
   kick(): void {
-    if (this.#job !== undefined || this.deps.clock.nowMs() < this.#retryAt) return;
+    if (this.#closed) return;
+    if (this.behind) {
+      this.#pending = true;
+      return;
+    }
+    this.#start();
+  }
+
+  #start(): void {
+    this.#pending = false;
     this.#job = this.#run()
-      .catch((error: unknown) => {
-        this.#retryAt = this.deps.clock.nowMs() + RETRY_JOB_MS;
-        this.deps.warn?.(
-          `the agenda search index could not be kept current: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      })
-      .finally(() => {
+      .then(
+        () => true,
+        (error: unknown) => {
+          this.deps.warn?.(
+            `the agenda search index could not be kept current: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return false;
+        },
+      )
+      .then(ok => {
         this.#job = undefined;
+        if (this.#closed) return;
+        if (!ok)
+          this.#retry = this.deps.clock.after(RETRY_JOB_MS, () => {
+            this.#retry = undefined;
+            this.#start();
+          });
+        else if (this.#pending) this.#start();
       });
   }
 
-  /** Waits for the job in flight, if one is. For an orderly shutdown and for tests. */
+  /** Waits for the job in flight, if one is (and for the one it started again). For an orderly shutdown and for tests. */
   async settled(): Promise<void> {
-    await this.#job;
+    while (this.#job !== undefined) await this.#job;
+  }
+
+  /** Cancels the retry timer and starts nothing more; the job in flight is waited for. For an orderly shutdown. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    this.#retry?.();
+    this.#retry = undefined;
+    await this.settled();
   }
 
   async #run(): Promise<void> {

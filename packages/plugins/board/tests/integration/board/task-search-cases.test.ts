@@ -72,12 +72,39 @@ interface Hooks {
   readonly secrets?: string[];
   /** Runs at the turn the job gives the worker back between two batches. */
   readonly pause?: () => Promise<void>;
+  /** The retry timers of a failed job: they fire only when the test says so. */
+  readonly timers?: Timers;
+}
+/** The clock's sleeps of a delay: held until `fire`, rejected when their signal aborts (what the real clock does), never real time. */
+class Timers {
+  #waiting: { resolve: () => void; live: boolean }[] = [];
+  sleep(signal?: AbortSignal): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const entry = { resolve, live: true };
+      this.#waiting.push(entry);
+      signal?.addEventListener('abort', () => {
+        entry.live = false;
+        reject(signal.reason);
+      });
+    });
+  }
+  /** How many are waiting. */
+  get live(): number {
+    return this.#waiting.filter(entry => entry.live).length;
+  }
+  /** Ends every waiting sleep, then gives the turns their sleepers' continuations need (the job starts in one of them). */
+  async fire(): Promise<void> {
+    for (const entry of this.#waiting.splice(0)) if (entry.live) entry.resolve();
+    await Bun.sleep(0);
+  }
 }
 /** The search's own options: a clock whose `sleep` is the test's pause, the vault, and the warning sink. */
 const optionsOf = (hooks: Hooks = {}): ConstructorParameters<typeof RealTaskSearch>[1] => ({
   clock: {
     nowMs: hooks.nowMs ?? (() => 0),
-    sleep: async () => await (hooks.pause ?? nowhere)(),
+    // A delay of nothing is the job giving the worker back between batches; any other is the pause of a failed job.
+    sleep: async (delay: number, signal?: AbortSignal) =>
+      delay === 0 ? await (hooks.pause ?? nowhere)() : await (hooks.timers ?? new Timers()).sleep(signal),
   },
   mask: vault(hooks.secrets),
   ...(hooks.warn === undefined ? {} : { warn: hooks.warn }),
@@ -495,7 +522,7 @@ describe('a file that already holds tasks when the index is added', () => {
   it('should say building, never throw, and start again later where it stopped, when a batch fails', async () => {
     const { db } = legacyTasks(450);
     const warnings: string[] = [];
-    let clock = 1_000;
+    const timers = new Timers();
     let writes = 0;
     const flaky = new RealTaskSearch(
       {
@@ -506,7 +533,7 @@ describe('a file that already holds tasks when the index is added', () => {
           return writes === 6 ? err({ kind: 'failed', message: 'disk full' }) : await portOf(db).mutate(mutation);
         }) as never,
       },
-      optionsOf({ nowMs: () => clock, warn: message => void warnings.push(message) }),
+      optionsOf({ timers, warn: message => void warnings.push(message) }),
     );
     expect(await flaky.find(request('plain'))).toEqual(BUILDING);
     await flaky.settled();
@@ -514,14 +541,15 @@ describe('a file that already holds tasks when the index is added', () => {
       'the task search index could not be kept current: a batch of the task search index failed: failed',
     ]);
     expect(indexed(db)).toBe(200);
-    // Within the retry delay a search starts nothing; after it the job goes on from the 200th task, not from the first.
+    // Within the retry delay a search starts nothing; at its end the job goes on by itself from the 200th task, not from the first.
     expect(await flaky.find(request('plain'))).toEqual(BUILDING);
     await flaky.settled();
     expect(writes).toBe(6);
-    clock += 31_000;
-    expect(await flaky.find(request('plain'))).toEqual(BUILDING);
+    expect(timers.live).toBe(1);
+    await timers.fire();
     await flaky.settled();
     expect(indexed(db)).toBe(450);
+    expect(timers.live).toBe(0);
     expect((await flaky.find(request('plain'))).rows).toHaveLength(20);
   });
 
@@ -1284,5 +1312,111 @@ describe('the job reads a page of the dirty set in the order of an index, never 
     expect(db.query('SELECT value FROM tasks_fts_state').all()).toEqual([]);
     db.run(versionStatement('v1').sql, versionStatement('v1').params as never);
     expect(db.query('SELECT value FROM tasks_fts_state').all()).toEqual([{ value: 'v1' }]);
+  });
+});
+
+describe('a kick is never lost: a write that lands while a job runs or backs off is indexed with no caller', () => {
+  /** The port, its state read failing `times` times (a worker timeout under load) and the job's page of marks held once, empty, until released. */
+  const rig = (db: Database, times: number) => {
+    let left = times;
+    let release: (() => void) | undefined;
+    let looking: (() => void) | undefined;
+    const looked = new Promise<void>(resolve => (looking = resolve));
+    let hold = false;
+    const port = portOf(db);
+    return {
+      looked,
+      hold: () => (hold = true),
+      release: () => release?.(),
+      port: {
+        mutate: port.mutate,
+        page: async (sql: string, params?: readonly unknown[]) => {
+          if (left > 0 && sql.startsWith('SELECT value FROM tasks_fts_state')) {
+            left -= 1;
+            return err({ kind: 'timeout' } as never);
+          }
+          const rows = await port.page(sql, params);
+          if (hold && sql === dirtyPage().sql) {
+            hold = false;
+            looking?.();
+            await new Promise<void>(resolve => (release = resolve));
+            return ok([] as never);
+          }
+          return rows;
+        },
+      },
+    };
+  };
+
+  it('should index a write that lands inside the back-off once its pause is over, answering partial, never a definitive miss, until then', async () => {
+    const db = open();
+    const timers = new Timers();
+    const said: string[] = [];
+    const flaky = rig(db, 0);
+    const search = new RealTaskSearch(flaky.port as never, optionsOf({ timers, warn: m => void said.push(m) }));
+    put(db, boardTask({ id: 'F1', title: 'Marigold plan' }));
+    search.kick();
+    await search.settled();
+    const failing = rig(db, 1);
+    const backing = new RealTaskSearch(failing.port as never, optionsOf({ timers, warn: m => void said.push(m) }));
+    put(db, boardTask({ id: 'F2', title: 'Wombat plan' }));
+    backing.kick();
+    await backing.settled();
+    expect(said).toEqual([
+      'the task search index could not be kept current: the task search index could not be read: timeout',
+    ]);
+    put(db, boardTask({ id: 'F3', title: 'Quokka plan' }));
+    backing.kick();
+    await backing.settled();
+    expect(indexed(db)).toBe(1);
+    const during = await backing.find(request('quokka'));
+    expect(during).toEqual({ rows: [], more: false, partial: true });
+    await timers.fire();
+    await backing.settled();
+    const after = await backing.find(request('quokka'));
+    expect(after.rows.map(row => row.id)).toEqual(['F3']);
+    expect(after.partial).toBe(false);
+    expect((await backing.find(request('wombat'))).rows.map(row => row.id)).toEqual(['F2']);
+    await backing.close();
+  });
+
+  it('should not lose a kick that arrives while the job runs: the job that ends starts again for it', async () => {
+    const db = open();
+    const timers = new Timers();
+    const held = rig(db, 0);
+    const search = new RealTaskSearch(held.port as never, optionsOf({ timers }));
+    put(db, boardTask({ id: 'F1', title: 'Gerenuk old' }));
+    search.kick();
+    await search.settled();
+    held.hold();
+    put(db, boardTask({ id: 'F2', title: 'Gerenuk first' }));
+    search.kick();
+    await held.looked;
+    // The job's look at the marks is over and empty: this write is not in it, and its kick arrives while the job still runs.
+    put(db, boardTask({ id: 'F3', title: 'Gerenuk second' }));
+    search.kick();
+    held.release();
+    await search.settled();
+    expect((await search.find(request('gerenuk'))).rows.map(row => row.id).sort()).toEqual(['F1', 'F2', 'F3']);
+    await search.close();
+  });
+
+  it('should cancel the retry on close and start nothing after it', async () => {
+    const db = open();
+    const timers = new Timers();
+    const failing = rig(db, 1);
+    const search = new RealTaskSearch(failing.port as never, optionsOf({ timers, warn: () => undefined }));
+    put(db, boardTask({ id: 'F1', title: 'Marigold plan' }));
+    search.kick();
+    await search.settled();
+    expect(timers.live).toBe(1);
+    await search.close();
+    expect(timers.live).toBe(0);
+    await timers.fire();
+    await search.settled();
+    search.kick();
+    await search.settled();
+    await search.close();
+    expect(indexed(db)).toBe(0);
   });
 });

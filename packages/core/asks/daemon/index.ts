@@ -80,6 +80,7 @@ export default implementDaemon(manifest, {
         v2.kickSearchIndex();
       },
     });
+    kernel.lifecycle.onStop(async () => await v2.closeSearchIndex());
     kernel.jobs.add({
       id: 'asks-drain',
       schedule: { every: milliseconds(OUTBOX_DRAIN_MS) },

@@ -158,6 +158,8 @@ export interface BoardWorld {
   readonly workSource: BoardWorkSource;
   /** Starts the task index job (never waited for): once when the plugin starts, so marks left from before a restart are taken with no write and no search. */
   readonly kickSearchIndex: () => void;
+  /** Stops the search index job's retry timer and waits for the job in flight, on shutdown. */
+  readonly closeSearchIndex: () => Promise<void>;
   readonly lanes: LaneSetService;
   readonly switches: BoardSwitchService;
   readonly gates: GateItems;
@@ -814,6 +816,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     find,
     counts,
     kickSearchIndex: indexed,
+    closeSearchIndex: async () => await taskSearch.close(),
     workSource: new BoardWorkSource(service, {
       settled: async () => await taskSearch.settled(),
       find: async request => await taskSearch.find(request),
