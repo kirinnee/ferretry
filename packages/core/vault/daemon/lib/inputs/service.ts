@@ -99,7 +99,7 @@ import type {
   TypeResult,
 } from './ports.ts';
 import type { QuarantineHold, QuarantineRegistry } from './quarantine.ts';
-import { actionOriginsOf, bindingOf, mayRebind, replacedAsShown } from './rebind.ts';
+import { actionOriginsOf, bindingOf, mayRebind, replacedAsShown, sameSignIn } from './rebind.ts';
 import {
   codeCardKeys,
   type SavedListing,
@@ -2623,13 +2623,9 @@ export class InputRequestService {
     // A page that re-rendered the field as the owner read the card: the ONE element PROVED the same (its label, form, frame and
     // document included) is typed into at once. A fact that differs is another kind of field maybe (a label that became a card's),
     // so the card is redrawn and classified again from what is seen now (`rebind`), and the owner approves what it says.
-    if (
-      !underGrant &&
-      alone &&
-      held.binding !== undefined &&
-      replacedAsShown(held.binding, held.request.observed, again.facts)
-    )
-      return again;
+    // A code box is found again by what it is FOR, in the same sign-in only the site moved (`sameSignIn`); any other field is
+    // proved by being the very same one, nearly where it was (`replacedAsShown`).
+    if (!underGrant && alone && this.provedSame(held, again.facts)) return again;
     if (underGrant) throw new GrantUnchecked();
     return await this.redrawOrRefuse(held, again, looked.ok ? 'target_changed' : 'target_gone');
   }
@@ -2745,6 +2741,25 @@ export class InputRequestService {
       observer?.pageSteer !== undefined &&
       observer.pageSteer(request.sessionId, page, Number.NEGATIVE_INFINITY) === undefined;
     held.movedBy = unsteered ? 'site' : 'ferret';
+  }
+
+  /**
+   * Whether what a re-find saw is the field the card showed, typed into on the same approval: a code card's box by what it is for
+   * in the same sign-in ({@link sameSignIn}, once who moved the page is filed), any other field by being provably the same one.
+   */
+  private provedSame(held: Held, now: InputTargetFacts): boolean {
+    const shown = held.request.observed;
+    if (!held.request.fields.every(field => field.sensitivity === 'code'))
+      return held.binding !== undefined && replacedAsShown(held.binding, shown, now);
+    if (now.kind === 'page' && held.raisedOn !== undefined && now.navigationId !== held.raisedOn)
+      this.noteMove(held, now);
+    // The page's own word for the field may have changed what it is (a label that became a card number): that is a redraw.
+    return (
+      sameSignIn(shown, now, { movedBy: held.movedBy }) &&
+      observedAs(held.request.fields, now, new Set(held.upgraded), held.request.prompt, false).every(
+        field => field.sensitivity === 'code',
+      )
+    );
   }
 
   /**

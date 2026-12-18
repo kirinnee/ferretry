@@ -309,7 +309,23 @@ What it finds is then compared on its **binding**, the part of the facts that na
 | a secret   | its name                                                                                                                        | whether it already holds a value                    |
 
 - **The same target, exactly as shown**: it is typed into (a stale ref that finds the same node, say).
-- **A page field re-rendered as ONE element that is provably the same field** is typed into **at once**, with no
+- **A one-time-code box the site redrew is found again by what it is FOR** and typed into **on the same Send**: the
+  owner is never asked two, three, four times for one code. It is the rule for an input whose every field is a `code`
+  (`sameSignIn` in `rebind.ts`; the scoring is `codeBoxScore` in the Vault contract, shared with Browsers). It drops
+  "the same document" and "within 32 px": the box may be a new node, in a new document, anywhere on the page, with other
+  attributes. What it keeps is **the same sign-in**: the same tab, the **exact same origin** (a look-alike host, another
+  subdomain or another port is another site), https, and a form that sends what is typed to the same origin as when the
+  owner was asked; **the same step**: every field is, by what it is for, a code box (never a password or an ordinary
+  field), in the page's own frame (the same DevTools frame as shown), visible, uncovered and fully read, with no new
+  challenge; and **only the site moved the page** (`InputRequestService.pageMovedBy`, [No hold on a page](#no-hold-on-a-page)):
+  a move the ferret made, or that cannot be told from one, is never re-found by itself.
+  Browsers finds the box when no look-alike is left, by scoring every visible input of the page's own frame, strongest
+  reason first: (1) `autocomplete="one-time-code"`; (2) its role: a label, `name` or `id` that says code, OTP or
+  verification, or is the one shown (not a post, zip or promo code); (3) its attributes: a numeric `inputmode`, a
+  `maxlength` of 4 to 8, the same as shown; (4) the form's action. A box with neither a purpose nor a role is no
+  candidate. **Two equally good boxes are ambiguous**: the page is shown and nothing is typed. A different host is a
+  failed check, counted as before: nothing is typed and the owner is told.
+- **Any other page field re-rendered as ONE element that is provably the same field** is typed into **at once**, with no
   second Send: a React-style page swaps its input while the owner reads the input, often with the old text still in
   it. The proof is strict (`replacedAsShown` in `rebind.ts`) and **a wrong recipient is a leak**, so anything it cannot
   prove is the owner's again, never typed and never counted. Every one of these must be the same:

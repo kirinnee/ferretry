@@ -4,7 +4,7 @@ import type { InputRaise, InputTargetFacts } from '../../../../contract/index.ts
 import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
 import { InputHoldsOverService } from '../../../../daemon/adapters/inputs/holds.ts';
 import { page, pageField, SESSION } from './grant-fixtures.ts';
-import { OWNER, refusal, world, type WorldOptions } from './world.ts';
+import { OWNER, world, type WorldOptions } from './world.ts';
 
 /**
  * WHO MOVED THE PAGE a code card waits on (docs/input-requests.md, "Who moved the page"), and the freeze the card puts
@@ -25,25 +25,33 @@ const NOW = Date.parse('2026-12-18T12:00:00.000Z');
 const facts = (navigationId: string): InputTargetFacts =>
   page({ navigationId }, [pageField('code', { backendNodeId: 7, ...PROVED }, ATTRS)]);
 
-/** A page card raised on document `n1`; every look after `move()` shows `n2` (a redraw of the same field). */
+/**
+ * A page card raised on document `n1`; every look after `move()` shows `n2` (a redraw of the same field). The site's own
+ * redraw is typed into on the same Send; `move(true)` leaves two equally good boxes, which are shown and never typed into.
+ */
 async function raised(options: Pick<WorldOptions, 'pageSteer' | 'withObserver'> = {}) {
   let shown = facts('n1');
+  let ambiguous = false;
   const w = world({
     ...options,
     observe: () => ({ ok: true, facts: shown, names: ['page-1'] }),
-    refind: () => ({ ok: true, facts: shown, names: ['page-1'] }),
+    refind: () => ({ ok: true, facts: shown, names: ['page-1'], ...(ambiguous ? { ambiguous: true as const } : {}) }),
   });
   await w.service.raise(SESSION, RAISE);
   const request = await w.pending();
   const send = async () => {
     const body = { ...w.send(request), padded: padInputValue('123456') };
-    return await refusal(w.service.deliver(SESSION, request.id, body, OWNER));
+    return await w.service.deliver(SESSION, request.id, body, OWNER).then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
   };
   return {
     w,
     request,
-    move: () => {
+    move: (several = false) => {
       shown = facts('n2');
+      ambiguous = several;
     },
     send,
   };
@@ -56,8 +64,9 @@ describe('who moved the page a code card waits on', () => {
   });
 
   it('should say the site did when the page redrew and the ferret never acted on it', async () => {
+    // Two equally good boxes keep the card open, so the record can still be asked for.
     const { w, request, move, send } = await raised({ pageSteer: () => undefined });
-    move();
+    move(true);
     await send();
     should(w.service.pageMovedBy(request.id)).equal('site');
   });
@@ -108,7 +117,7 @@ describe('who moved the page a code card waits on', () => {
 
   it('should answer nothing once the request has ended', async () => {
     const { w, request, move, send } = await raised({ pageSteer: () => undefined });
-    move();
+    move(true);
     await send();
     await w.service.cancel(SESSION, request.id, OWNER);
     should(w.service.pageMovedBy(request.id)).equal(undefined);
