@@ -94,12 +94,15 @@ test('R2.1: a prefix dispatch interrupted after GitHub accepted it resumes the p
   expect(w.writes.filter(write => write.startsWith('git.probe'))).toHaveLength(1);
 });
 
-test('R2.2: a shard timeout and dependent judges rerun once; an independent integration judge failure stays unknown', async () => {
+test('R2.2: a shard timeout and dependent judges rerun once; an independent judge or guarantee failure stays unknown', async () => {
   const { w, ports, cfg } = setup();
-  let independent = false;
+  // lost: shard (a) timed out and its coverage is missing. independent: the judge's ledger fails on its own account.
+  // green: every part passed, so a ledger and guarantee miss is real. wrongPart: the missing coverage is not the lost part's.
+  let mode: 'lost' | 'independent' | 'green' | 'wrongPart' = 'lost';
   const gh = adapter({
     async run(command) {
       const endpoint = command.find(arg => arg.startsWith('repos/')) ?? '';
+      const logOf = /jobs\/(\d+)\/logs$/u.exec(endpoint)?.[1];
       const body = endpoint.endsWith('/logs')
         ? undefined
         : endpoint.includes('/jobs?')
@@ -108,9 +111,9 @@ test('R2.2: a shard timeout and dependent judges rerun once; an independent inte
                 {
                   id: 1,
                   name: 'Integration Shards (a)',
-                  conclusion: 'timed_out',
+                  conclusion: mode === 'green' ? 'success' : 'timed_out',
                   labels: [],
-                  steps: [{ conclusion: 'timed_out' }],
+                  steps: [{ conclusion: mode === 'green' ? 'success' : 'timed_out' }],
                 },
                 {
                   id: 2,
@@ -120,10 +123,17 @@ test('R2.2: a shard timeout and dependent judges rerun once; an independent inte
                   steps: [
                     {
                       name: 'Judge every group (ledger, guarantees, parity ticks)',
-                      conclusion: independent ? 'failure' : 'success',
+                      conclusion: 'failure',
                     },
-                    { name: 'Fail when a part failed', conclusion: 'failure' },
+                    { name: 'Fail when a part failed', conclusion: mode === 'green' ? 'success' : 'failure' },
                   ],
+                },
+                {
+                  id: 4,
+                  name: 'Strict Guarantees',
+                  conclusion: 'failure',
+                  labels: [],
+                  steps: [{ name: 'Count the strict guarantees', conclusion: 'failure' }],
                 },
                 { id: 3, name: 'Full CI', conclusion: 'failure', labels: [], steps: [{ conclusion: 'failure' }] },
               ],
@@ -141,7 +151,15 @@ test('R2.2: a shard timeout and dependent judges rerun once; an independent inte
         stderr: '',
         stdout:
           body === undefined
-            ? '❌ an integration part ended failure; its shards say which file'
+            ? [
+                mode === 'lost' && '❌ No coverage artifact found at coverage/int/groups/shard-1/lcov.info',
+                mode === 'wrongPart' && '❌ No coverage artifact found at coverage/int/groups/shard-2/lcov.info',
+                mode === 'independent' && '❌ coverage/int/groups/shard-3 is below 100%',
+                mode === 'green' && '❌ adapters/x.ts is below 100%',
+                mode !== 'green' && `❌ an integration part ended failure; its shards say which file (job ${logOf})`,
+              ]
+                .filter(Boolean)
+                .join('\n')
             : `HTTP/2.0 200 OK\n\n${JSON.stringify(body)}`,
       };
     },
@@ -161,9 +179,11 @@ test('R2.2: a shard timeout and dependent judges rerun once; an independent inte
   await cutter.tick();
   expect(w.rerun).toEqual([42]);
   expect(w.state.current?.infraReruns).toBe(1);
-  independent = true;
-  const independentReport = await gh.failureReport(w.train!.headSha, verdict);
-  expect(independentReport && classify(independentReport).kind).toBe('unknown');
+  for (const other of ['independent', 'green', 'wrongPart'] as const) {
+    mode = other;
+    const report = await gh.failureReport(w.train!.headSha, verdict);
+    expect(report && classify(report).kind).toBe('unknown');
+  }
 });
 
 test.each(['before-create', 'after-create', 'after-create-unlisted'])(
@@ -316,5 +336,5 @@ test('R2.6: a plugin-only train uses one train/* opening and only the inert trai
   expect(opened).toEqual(['train/1']);
   expect(labels).toEqual(['train']);
   expect(w.writes.filter(write => write === 'git.publish train/1')).toHaveLength(1);
-  // Ready CI (PR 4) must force the full perf tier from this head ref at opening time, before labels exist.
+  // Perf on a train head is report-only in PR 4 (Ready CI), so opening needs no perf label or switch here.
 });

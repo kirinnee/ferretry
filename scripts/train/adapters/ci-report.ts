@@ -6,6 +6,7 @@
  * two shapes the logs have: `parallel.sh`'s live `❌ <part> <secs>s … <file>` line, and Bun's own file header followed by
  * a `(fail)` line.
  */
+import groupsConfig from '../../../config/test-groups.json' with { type: 'json' };
 import type { FailedJob, FailureReport, JobConclusion } from '../lib/attribution.ts';
 
 export interface RawJob {
@@ -80,12 +81,60 @@ export function vcpuMinutes(jobs: readonly RawJob[]): number {
   }, 0);
 }
 
+const LEDGER_STEP = 'Judge every group (ledger, guarantees, parity ticks)';
+const VERDICT_STEP = 'Fail when a part failed';
+const MISSING_ARTIFACT = /No coverage artifact found at \S*?([^/\s]+)\/lcov\.info/u;
+
+/** The integration part (a, b) each integration group runs in: `config/test-groups.json`, the one owner of the split. */
+const partOf = new Map<string, string>(groupsConfig.int.map(group => [group.name, group.job]));
+
+/**
+ * Whether a failed job is only a consequence of a lost shard. The Integration Tests judge qualifies when its only failed
+ * steps are the dependency verdict and a ledger step whose log reports nothing but missing coverage of groups from a lost
+ * part; Strict Guarantees qualifies because it reads the same missing coverage. A real ledger or guarantee miss with
+ * every part green never reaches here (no lost shard), so it stays independent.
+ */
+function isSecondaryOfLostShard(
+  job: RawJob,
+  log: string,
+  failedSteps: readonly { readonly name?: string }[],
+  lostParts: ReadonlySet<string | undefined>,
+): boolean {
+  if (job.name === 'Strict Guarantees') return true;
+  if (job.name !== 'Integration Tests' || failedSteps.length === 0) return false;
+  if (!failedSteps.every(step => step.name === VERDICT_STEP || step.name === LEDGER_STEP)) return false;
+  if (!failedSteps.some(step => step.name === LEDGER_STEP)) return true;
+  const missing = [...log.split(/\r?\n/u)]
+    .filter(line => line.includes('❌'))
+    .map(line => line.replace(ANSI, ''))
+    .filter(line => !line.includes('an integration part ended'));
+  return (
+    missing.length > 0 &&
+    missing.every(line => {
+      const group = MISSING_ARTIFACT.exec(line)?.[1];
+      return group !== undefined && lostParts.has(partOf.get(group));
+    })
+  );
+}
+
 export function failureReport(
   run: { readonly id: number; readonly url: string },
   jobs: readonly RawJob[],
   logs: ReadonlyMap<number, string>,
 ): FailureReport {
   const failed: FailedJob[] = [];
+  // A shard that timed out, was cancelled or lost its runner while no job names a failing file: the jobs that read its
+  // missing output fail as a consequence, not on their own account.
+  const lostShards = jobs.filter(
+    job =>
+      /^Integration Shards\b/u.test(job.name) &&
+      (job.conclusion === 'timed_out' || job.conclusion === 'cancelled' || runnerLost(job)),
+  );
+  const lostParts = new Set(
+    lostShards.map(job => /\(([^)]+)\)/u.exec(job.name)?.[1]).filter(part => part !== undefined),
+  );
+  const anyFile = jobs.some(job => failedTestFiles(logs.get(job.id) ?? '').length > 0);
+  const shardLostWithoutFiles = lostShards.length > 0 && !anyFile;
   for (const job of jobs) {
     // Verdicts deliberately fail after a dependency times out. They supply no independent failure evidence.
     if (/^(?:Full|Train|Ready) CI(?: Pending)?$/iu.test(job.name)) continue;
@@ -93,16 +142,18 @@ export function failureReport(
     const kind = jobKind(job.name);
     const log = logs.get(job.id) ?? '';
     const failedSteps = job.steps.filter(step => step.conclusion === 'failure');
-    // The integration judge also runs real ledger/guarantee checks. Only its explicit dependency-verdict step may
-    // be discounted, and only when a shard actually failed. A ledger/setup failure remains independent evidence.
-    const secondary =
+    // The integration judge also runs real ledger/guarantee checks. Its explicit dependency-verdict step alone may be
+    // discounted, and only when a shard actually failed. A ledger/setup failure remains independent evidence.
+    const verdictOnly =
       job.name === 'Integration Tests' &&
       failedTestFiles(log).length === 0 &&
       jobs.some(
         upstream => /^Integration Shards\b/u.test(upstream.name) && CONCLUSIONS.has(upstream.conclusion ?? ''),
       ) &&
       failedSteps.length > 0 &&
-      failedSteps.every(step => step.name === 'Fail when a part failed');
+      failedSteps.every(step => step.name === VERDICT_STEP);
+    const secondary =
+      verdictOnly || (shardLostWithoutFiles && isSecondaryOfLostShard(job, log, failedSteps, lostParts));
     failed.push({
       name: job.name,
       conclusion: job.conclusion as JobConclusion,
