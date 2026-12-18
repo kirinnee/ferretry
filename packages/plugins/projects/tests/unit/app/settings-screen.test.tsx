@@ -663,6 +663,58 @@ describe('ProjectSettings: archive (P3)', () => {
     await mounted.unmount();
   });
 
+  it('says how many ferrets are still running in the project, counting only the active ones in its folder', async () => {
+    const ferret = (id: string, folder: string, state: string) => ({
+      id,
+      name: id,
+      harness: 'claude-code',
+      folder,
+      state,
+      stateAt: '2026-12-17T10:00:00.000Z',
+    });
+    const { client } = archiving({
+      'GET /v1/ferrets': [
+        ferret('a', PROJECT.path, 'working'),
+        ferret('b', PROJECT.path, 'idle'),
+        ferret('c', PROJECT.path, 'stopped'),
+        ferret('d', '/elsewhere', 'working'),
+      ],
+    });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-running]') !== null, 'the warning', interact);
+    expect(c.querySelector('[data-archive-running]')?.textContent).toContain('2 ferrets are still running');
+    await mounted.unmount();
+  });
+
+  it('says nothing about ferrets when none run here, or when the daemon cannot list them', async () => {
+    const none = archiving({ 'GET /v1/ferrets': [] });
+    const first = await mount(screen(none.client));
+    await settleUntil(() => first.container.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(first.container.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => first.container.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(first.container.querySelector('[data-archive-running]')).toBeNull();
+    await first.unmount();
+
+    const refused = archiving({ 'GET /v1/ferrets': refusal(503, 'Ferrets is off.') });
+    const second = await mount(screen(refused.client));
+    await settleUntil(() => second.container.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(second.container.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => second.container.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(second.container.querySelector('[data-archive-running]')).toBeNull();
+    await second.unmount();
+  });
+
   it('a refused archive stays on the screen with the daemon’s sentence, and so does a refused unarchive', async () => {
     const { client } = archiving({ [ARCHIVE]: refusal(403, 'Archiving needs the passkey.') });
     const mounted = await mount(screen(client));

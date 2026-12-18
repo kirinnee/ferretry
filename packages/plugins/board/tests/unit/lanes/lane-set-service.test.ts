@@ -21,6 +21,7 @@ import {
 } from '../../../daemon/lib/lanes/index.ts';
 import { templateLanes } from './support.ts';
 import { DOCS_ID, FERRETRY_ID, project } from './support.ts';
+import type { ArchivedBoards } from '../../../daemon/lib/board/archived.ts';
 
 const OWNER: LaneActor = { kind: 'owner' };
 const FERRET: LaneActor = { kind: 'ferret', name: 'koen', ferretId: 'ms8-abcd1234' };
@@ -70,7 +71,7 @@ class Relocator implements TaskRelocator {
 /** `lead` started `ms8-abcd1234` (koen); `ms8-other001` is nobody's. */
 const PARENTS: Readonly<Record<string, string>> = { 'ms8-abcd1234': 'lead' };
 
-function world(parents: boolean = true) {
+function world(parents: boolean = true, archived?: ArchivedBoards) {
   const store = new MemoryStore();
   const agenda = new Agenda();
   const relocator = new Relocator();
@@ -84,11 +85,48 @@ function world(parents: boolean = true) {
     agenda,
     relocator,
     parents ? { parentOf: async ferretId => PARENTS[ferretId] } : undefined,
+    archived,
   );
   return { store, agenda, relocator, service };
 }
 
 const propose = (): LaneSetActionRequest => ({ action: 'propose', template: 'quick', renames: {} });
+
+describe('archived lane sets', () => {
+  it.each(['propose', 'edit', 'confirm', 'agenda'] as const)(
+    'refuses %s before storing, asking or relocating',
+    async action => {
+      // Arrange: a proposal predates archiving.
+      let archived = false;
+      const { service, store, agenda, relocator } = world(true, async () => (archived ? 'ferretry' : undefined));
+      await service.apply(FERRETRY_ID, propose(), FERRET);
+      const before = store.sets.get(FERRETRY_ID);
+      const asks = agenda.raised.length;
+      archived = true;
+      // Act / Assert
+      const write =
+        action === 'agenda'
+          ? service.acceptProposal(FERRETRY_ID, 1)
+          : service.apply(
+              FERRETRY_ID,
+              action === 'propose'
+                ? propose()
+                : action === 'confirm'
+                  ? { action: 'confirm', version: 1 }
+                  : { action: 'edit', version: 1, layout: LANE_TEMPLATES.quick, relocate: {} },
+              OWNER,
+            );
+      await should(write).be.rejectedWith(/ferretry is archived.*Unarchive/u);
+      should(store.sets.get(FERRETRY_ID)).equal(before);
+      should(agenda.raised).have.length(asks);
+      should(agenda.withdrawn).be.empty();
+      should(relocator.moves).be.empty();
+      // Unarchiving permits the same outstanding Agenda confirmation.
+      archived = false;
+      should(await service.acceptProposal(FERRETRY_ID, 1)).be.true();
+    },
+  );
+});
 
 const withoutDoing = (): LaneLayoutValue => ({
   lanes: LANE_TEMPLATES.quick.lanes.filter(lane => lane.id !== 'doing'),
