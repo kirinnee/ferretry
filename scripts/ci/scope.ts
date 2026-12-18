@@ -35,7 +35,7 @@
  */
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { changedFiles } from './changed-files.ts';
+import { changedFiles, git } from './changed-files.ts';
 import { importsAndOpaqueOf, resolveSpecifier } from '../gen/lib/imports.ts';
 import type { Workspace } from '../gen/lib/workspace.ts';
 import { declarationOf, readersOf, repoFiles, resolveDeclaration } from './scope-readers.ts';
@@ -488,8 +488,11 @@ const parseLabels = (raw: string | undefined): string[] => {
   return value;
 };
 
-/** Reads the CI environment, decides, prints the decision and writes it to `out`. Never throws: a failure is FULL. */
-export async function decide(root: string, env: Record<string, string | undefined>, out: string): Promise<Decision> {
+/** Reads the CI environment and decides. Never throws: a failure is FULL. */
+export async function computeDecision(
+  root: string,
+  env: Record<string, string | undefined>,
+): Promise<{ readonly decision: Decision; readonly pluginCount: number }> {
   let decision: Decision;
   let pluginCount = 0;
   try {
@@ -518,6 +521,12 @@ export async function decide(root: string, env: Record<string, string | undefine
   } catch (error) {
     decision = full(`the scope could not be computed (${error instanceof Error ? error.message : String(error)})`);
   }
+  return { decision, pluginCount };
+}
+
+/** Reads the CI environment, decides, prints the decision and writes it to `out`. Never throws: a failure is FULL. */
+export async function decide(root: string, env: Record<string, string | undefined>, out: string): Promise<Decision> {
+  const { decision, pluginCount } = await computeDecision(root, env);
   const lines = describe(decision, pluginCount);
   for (const line of lines) console.log(line);
   appendFileSync(env.GITHUB_STEP_SUMMARY ?? '/dev/null', `\n### Quick scope\n\n\`\`\`\n${lines.join('\n')}\n\`\`\`\n`);
@@ -535,10 +544,52 @@ export function filterFiles(decision: Decision, files: readonly string[]): strin
   );
 }
 
+/** The unit tier's test files, repo-relative and sorted: the files `group-files.sh unit` would deal out, across every group. */
+export function unitTestFiles(root: string): string[] {
+  return repoFiles(root)
+    .filter(
+      file =>
+        file.startsWith('packages/') &&
+        /\.test\.tsx?$/.test(file) &&
+        !/(^|\/)node_modules\//.test(file) &&
+        !/\/tests\/(integration|sit|realworld|perf)\//.test(file),
+    )
+    .sort();
+}
+
+/**
+ * `scope.ts --list`: the unit test files a pull request into `rebuild/5.0-after` with these two commits would run, one per
+ * line, sorted (a FULL decision lists every unit file). The base is an ARGUMENT, so a local run and CI that name the same
+ * base and head print the same list: that list's digest is what the Local-Proof trailer records (local-proof-check.ts).
+ */
+export async function listScoped(root: string, baseRef: string, headRef: string): Promise<string[]> {
+  const sha = (ref: string): string => {
+    const run = git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+    return run.ok ? run.out.trim() : '';
+  };
+  const { decision } = await computeDecision(root, {
+    FY_SCOPE_EVENT: 'pull_request',
+    FY_SCOPE_BASE_REF: SCOPED_BASE_REF,
+    FY_SCOPE_LABELS: '[]',
+    FY_SCOPE_BASE_SHA: sha(baseRef),
+    FY_SCOPE_HEAD_SHA: sha(headRef),
+  });
+  return filterFiles(decision, unitTestFiles(root));
+}
+
 if (import.meta.main) {
   const [command, file] = process.argv.slice(2);
   const root = process.cwd();
-  if (command === 'check') {
+  if (command === '--list') {
+    // `--list [--base <ref>] [--head <ref>]`: defaults origin/${SCOPED_BASE_REF} and HEAD.
+    const args = process.argv.slice(3);
+    const option = (name: string, fallback: string): string => {
+      const at = args.indexOf(name);
+      return at >= 0 ? (args[at + 1] ?? fallback) : fallback;
+    };
+    for (const line of await listScoped(root, option('--base', `origin/${SCOPED_BASE_REF}`), option('--head', 'HEAD')))
+      console.log(line);
+  } else if (command === 'check') {
     const problems = await checkDeclarations(root);
     for (const problem of problems) console.error(`❌ ${problem}`);
     if (problems.length > 0) process.exit(1);
@@ -550,7 +601,9 @@ if (import.meta.main) {
     const files = (await Bun.stdin.text()).split('\n').filter(line => line !== '');
     for (const kept of filterFiles(decision, files)) console.log(kept);
   } else {
-    console.error('usage: scope.ts check | scope.ts decide [<out.json>] | scope.ts filter <scope.json> < files');
+    console.error(
+      'usage: scope.ts check | scope.ts decide [<out.json>] | scope.ts filter <scope.json> < files | scope.ts --list [--base <ref>] [--head <ref>]',
+    );
     process.exit(2);
   }
 }
