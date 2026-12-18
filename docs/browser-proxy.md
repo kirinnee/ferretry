@@ -103,7 +103,11 @@ page with an error rather than a direct connection.
     identity's proxy are `${secret:NAME}` references written in the file; the form does not take them.
     A running identity's **Now** label comes from its launch proxy. When that differs from the configured setting,
     **Next launch** shows the new setting separately, including a switch to or from direct traffic.
-  - **GAP: a credentialed proxy still refuses to launch** for either, until Browsers has a Vault read path for its credentials.
+  - **A credentialed proxy launches** for either: the daemon reads the proxy's `${secret:NAME}` references through the kernel's own-secret
+    rule at the moment the browser starts, uses the values only to answer the proxy's sign-in, and they never reach a ferret, a page,
+    a log or a transcript. **Only `PROXY_USER` and `PROXY_PASSWORD` can be named** (the two Browsers declares, and the ones the app
+    stores under): any other name refuses the launch with a sentence naming it and those two, never a value. **GAP:** per-proxy names
+    need a kernel permission that matches a name pattern, which belongs to the proxy pool work, not here.
 
 ## Test proxy
 
