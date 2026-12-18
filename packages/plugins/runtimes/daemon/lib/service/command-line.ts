@@ -29,6 +29,7 @@ import {
   shownWord,
   shownWords,
 } from '@ferretry/std/credential-words';
+import { answeredOnce } from './answered-once.ts';
 import { sha256Hex } from '../foreign.ts';
 
 export { type ShownWord, shownWords } from '@ferretry/std/credential-words';
@@ -280,12 +281,14 @@ function cutsAValue(text: string, before?: string): boolean {
  */
 export const commandWithheld = (command: string): boolean => {
   const words = commandWordsOf(command);
+  // A word is judged with the one before it, and the same pair comes again and again (a flag repeated): read once.
+  const wordCuts = answeredOnce((word, before) => cutsAValue(word, before));
   return (
     valueRefused('command', command) ||
     refusedIndexes(words.map(word => ({ text: word, hidden: false }))).size > 0 ||
     cutsAValue(command) ||
     // Read word by word too, as a list of arguments is: each word with the one before it.
-    words.some((word, index) => cutsAValue(word, words[index - 1])) ||
+    words.some((word, index) => wordCuts(word, words[index - 1])) ||
     // And a JSON document as ONE piece, from the word that starts it: it holds blanks, so word by word never reads it
     // whole (`--settings {"API_KEY": "v"}`), as the args form, where it is one argument, does.
     documentsWithheld(command)

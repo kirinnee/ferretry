@@ -43,6 +43,7 @@ import {
   SECRET_TOKEN_SOURCE,
   unnamedSecretRanges,
 } from '@ferretry/std/credential-words';
+import { answeredOnce } from './answered-once.ts';
 import { hooksDocumentRefusedLines } from './hooks-document-net.ts';
 import { displayNameOf, supportedKinds } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
@@ -951,7 +952,11 @@ function netTextLines(text: string, mode: TextMode): { readonly text: string; re
   const document = mode === 'hooks' ? hooksDocumentRefusedLines(text) : undefined;
   // An instructions text is also a VALUE (held in the component YAML): the write rule's flag test reads a string with
   // blanks as words, and a flag may end one line while its value starts the next.
-  const flagged = (line: string): boolean => mode === 'instructions' && findFlagSecrets({ text: line }).length > 0;
+  const flagged = answeredOnce(
+    (line: string): boolean => mode === 'instructions' && findFlagSecrets({ text: line }).length > 0,
+  );
+  // A line is judged by what it says, and a text repeats its lines: each distinct line (and pair) is read once.
+  const refusedText = answeredOnce(rawTextHoldsSecret);
   // The last word of the last line that held one: a flag, then blank lines, then its value is still a flag and its value.
   let before = '';
   const lines = text.split('\n').map((unit, index) => {
@@ -965,11 +970,11 @@ function netTextLines(text: string, mode: TextMode): { readonly text: string; re
     }
     // A lone `\r` is a line break to a reader, not to the write rule: the unit is refused whole, or by a part, and
     // each part it holds a secret in (all of them, when the whole is refused) is replaced, so the breaks stay.
-    const whole = rawTextHoldsSecret(line) || flagged(line) || (last !== '' && flagged(`${last}\n${line}`));
+    const whole = refusedText(line) || flagged(line) || (last !== '' && flagged(`${last}\n${line}`));
     const parts = line.split('\r');
-    if (!whole && (parts.length === 1 || !parts.some(part => rawTextHoldsSecret(part)))) return unit;
+    if (!whole && (parts.length === 1 || !parts.some(part => refusedText(part)))) return unit;
     withheld = true;
-    return `${parts.map(part => (whole || rawTextHoldsSecret(part) ? WITHHELD_LINE : part)).join('\r')}${carriage}`;
+    return `${parts.map(part => (whole || refusedText(part) ? WITHHELD_LINE : part)).join('\r')}${carriage}`;
   });
   return { text: lines.join('\n'), withheld };
 }
