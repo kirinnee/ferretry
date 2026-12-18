@@ -50,7 +50,10 @@ export interface RecoveryDeps {
     readonly page: string;
     readonly identity: string;
     readonly host: string;
+    readonly since: number;
   }) => Promise<boolean>;
+  /** The page showed a login wall: the identity observer forgets its earlier "signed in" proof for it (`IdentityObserver.walled`). */
+  readonly walled?: (ask: { readonly page: string; readonly identity: string; readonly host: string }) => Promise<void>;
 }
 
 /** The chain a provider press would start: the relying site's sign-in and the provider's, in one profile. */
@@ -92,6 +95,11 @@ export class IdentityRecovery implements BrowserIdentityGuide {
   /** Whether the identity observer saw this page signed in at the site: the one proof a sign-back-in is logged on. */
   async signedIn(ask: Parameters<NonNullable<BrowserIdentityGuide['signedIn']>>[0]): Promise<boolean> {
     return (await this.deps.signedIn?.({ ...ask, host: lower(ask.host) }).catch(() => false)) === true;
+  }
+
+  /** A login wall was seen on this page: whatever "signed in" proof it had from before is void. */
+  async walled(ask: Parameters<NonNullable<BrowserIdentityGuide['walled']>>[0]): Promise<void> {
+    await this.deps.walled?.({ ...ask, host: lower(ask.host) });
   }
 
   /** The canonical sign-in root of a site in an identity (see {@link BrowserIdentityGuide.root}). */

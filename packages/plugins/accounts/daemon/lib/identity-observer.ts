@@ -81,14 +81,27 @@ export class IdentityObserver {
    * Whether this page was seen SIGNED IN at `host`: a saved login was delivered into it and the page then moved on there,
    * recently, in this identity. A page that merely shows no login control is not proof. Hosts and keys only.
    */
-  signedIn(ask: { readonly page: string; readonly identity: string; readonly host: string }): boolean {
+  signedIn(ask: {
+    readonly page: string;
+    readonly identity: string;
+    readonly host: string;
+    /** Only a mark made at or after this instant (ms) counts: proof from before the asker began is no proof. */
+    readonly since: number;
+  }): boolean {
     const seen = this.#signedIn.get(ask.page);
     return (
       seen !== undefined &&
       seen.identity === ask.identity &&
       seen.host === ask.host &&
+      seen.at >= ask.since &&
       this.deps.nowMs() - seen.at <= NOTICE_WINDOW_MS
     );
+  }
+
+  /** A login wall showed on this page at this site: it is signed out, so an earlier "signed in" mark is forgotten. */
+  walled(ask: { readonly page: string; readonly identity: string; readonly host: string }): void {
+    const seen = this.#signedIn.get(ask.page);
+    if (seen?.identity === ask.identity && seen.host === ask.host) this.#signedIn.delete(ask.page);
   }
 
   async noticed(report: unknown): Promise<void> {

@@ -44,6 +44,11 @@ function world(
     readonly roots?: Readonly<Record<string, string>>;
     /** Whether the profile's turn is still ours, read at each question. */
     readonly live?: () => boolean;
+    /**
+     * A real "signed in" mark instead of the `signedIn` stub: made at this instant (ms) before the recovery began, cleared by
+     * `walled`, honoured by `since` like the identity observer does. `noSince`/`noWalled` switch one guard off.
+     */
+    readonly mark?: { readonly at: number; readonly noSince?: boolean; readonly noWalled?: boolean };
   } = {},
 ) {
   const seen: string[] = [];
@@ -52,6 +57,9 @@ function world(
   let at = 0;
   const raised: unknown[] = [];
   const handed: string[] = [];
+  const walled: string[] = [];
+  const since: number[] = [];
+  let marked = options.mark !== undefined;
   const lifetime = new PageLifetime();
   let reads = 0;
   const guide: BrowserIdentityGuide = {
@@ -62,7 +70,20 @@ function world(
       return { release: () => void turns.push('release'), live: options.live ?? (() => true) };
     },
     root: async ask => options.roots?.[ask.from],
-    signedIn: async () => options.signedIn !== false,
+    signedIn: async ask => {
+      since.push(ask.since);
+      return options.mark === undefined
+        ? options.signedIn !== false
+        : marked && (options.mark.noSince === true || options.mark.at >= ask.since);
+    },
+    ...(options.mark?.noWalled === true
+      ? {}
+      : {
+          walled: async (ask: { readonly page: string }) => {
+            walled.push(ask.page);
+            marked = false;
+          },
+        }),
     signedBack: async ask => void logged.push(ask.host),
     next: async ask => {
       const act = script[Math.min(at, script.length - 1)] as BrowserRecoveryAct;
@@ -108,10 +129,13 @@ function world(
       return typeof out === 'string' ? { outcome: out, settled: Promise.resolve('refused' as const) } : out;
     },
     sleep: async () => undefined,
+    nowMs: () => 1000,
     profileOf: async () => profile ?? undefined,
   });
   return {
     ports,
+    walled,
+    since,
     turns,
     logged,
     advance: () => {
@@ -729,6 +753,7 @@ describe('which identity a site is opened in, as the tools ask', () => {
       },
       raise: async () => ({ outcome: 'refused', settled: Promise.resolve('refused' as const) }),
       sleep: async () => undefined,
+      nowMs: () => 1000,
       profileOf: async () => undefined,
     });
 
@@ -1113,5 +1138,37 @@ describe('the owner’s outcome is carried into the resumption', () => {
 
     should(said).containEql('could not confirm');
     should(logged).eql([]);
+  });
+});
+
+describe('a "signed in" mark from before the sign-out cannot vouch for the sign-back-in', () => {
+  // The mark was made at 500; this recovery began at 1000 (the `nowMs` of `world`). The owner hands the page back on a
+  // clear page without ever signing in: nothing must be logged.
+  const handBack = async (options: NonNullable<Parameters<typeof world>[4]>) => {
+    const back = deferred();
+    const w = world([wall(), facts('site.example')], [{ do: 'hand-over' }, { do: 'none' }], 0, 'work', options);
+    const recovery = new LoginRecovery(w.ports(async () => 'filled'));
+    await recovery.recover(asked, { ...w.control, handOver: async () => ({ handedBack: back.promise }) });
+    w.advance();
+    back.open();
+    await later();
+    return w;
+  };
+
+  it('should log nothing when the wall cleared the mark and the owner hands back to a clear page', async () => {
+    const { logged, walled } = await handBack({ mark: { at: 500, noSince: true } });
+    should(walled).eql(['site']);
+    should(logged).eql([]);
+  });
+
+  it('should log nothing when only the recovery start guards it (a mark older than the recovery)', async () => {
+    const { logged, since } = await handBack({ mark: { at: 500, noWalled: true } });
+    should(since).containEql(1000);
+    should(logged).eql([]);
+  });
+
+  it('should still log a mark this recovery produced', async () => {
+    const { logged } = await handBack({ mark: { at: 1000, noWalled: true } });
+    should(logged).eql(['site.example']);
   });
 });

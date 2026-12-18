@@ -395,20 +395,41 @@ describe('whether a page was seen signed in', () => {
   it('should ask the observer with the host in lower case, and say what it says', async () => {
     const { guide, asked } = dep(true);
 
-    should(await guide.signedIn({ page: 'work-pg-1', identity: 'work', host: 'Code.Example' })).equal(true);
-    should(asked).eql([{ page: 'work-pg-1', identity: 'work', host: 'code.example' }]);
+    should(await guide.signedIn({ page: 'work-pg-1', identity: 'work', host: 'Code.Example', since: 7 })).equal(true);
+    should(asked).eql([{ page: 'work-pg-1', identity: 'work', host: 'code.example', since: 7 }]);
   });
 
   it('should say no when the observer says no, fails, or is absent', async () => {
-    should(await dep(false).guide.signedIn({ page: 'p', identity: 'work', host: 'a.example' })).equal(false);
-    should(await dep('throws').guide.signedIn({ page: 'p', identity: 'work', host: 'a.example' })).equal(false);
+    should(await dep(false).guide.signedIn({ page: 'p', identity: 'work', host: 'a.example', since: 0 })).equal(false);
+    should(await dep('throws').guide.signedIn({ page: 'p', identity: 'work', host: 'a.example', since: 0 })).equal(
+      false,
+    );
     const bare = new IdentityRecovery({
       links: { links: async () => [] },
       accounts: { list: async () => WORLD },
       audit: async () => undefined,
       providerHosts: {},
     });
-    should(await bare.signedIn({ page: 'p', identity: 'work', host: 'a.example' })).equal(false);
+    should(await bare.signedIn({ page: 'p', identity: 'work', host: 'a.example', since: 0 })).equal(false);
+  });
+
+  it('should tell the observer a wall showed, with the host in lower case, and do nothing when it is absent', async () => {
+    const told: unknown[] = [];
+    const guide = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+      walled: async each => void told.push(each),
+    });
+    await guide.walled({ page: 'p', identity: 'work', host: 'A.Example' });
+    should(told).eql([{ page: 'p', identity: 'work', host: 'a.example' }]);
+    await new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+    }).walled({ page: 'p', identity: 'work', host: 'a.example' });
   });
 });
 

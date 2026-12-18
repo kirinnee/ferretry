@@ -377,6 +377,7 @@ export function buildBrowsers(
     browser: pages,
     act: kernel.act,
     sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
+    nowMs: () => kernel.clock.nowMs(),
     profileOf: async (ferret, page) => await pages.profileOf(ferret, page),
     // The Vault's ordinary input card on the page: a standing rule types it, else it waits for the owner (never bypassed).
     raise: async (ferret, raise) => {

@@ -246,6 +246,7 @@ export function buildAccounts(
     accounts,
     chainCovered: async ask => await chain.covers(ask),
     signedIn: async ask => identities.signedIn(ask),
+    walled: async ask => identities.walled(ask),
     providerHosts: PROVIDER_LOGIN_HOSTS,
     loginLock: new ProfileLoginLock({
       profileOf: async (ferret, page) =>

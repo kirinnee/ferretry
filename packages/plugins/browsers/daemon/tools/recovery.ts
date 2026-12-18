@@ -76,6 +76,8 @@ export interface LoginRecoveryPorts {
   readonly act: ActRunner;
   readonly raise: (ferret: string, raise: InputRaise) => Promise<RecoveryRaised>;
   readonly sleep: (ms: number) => Promise<void>;
+  /** The daemon clock, in ms: when a recovery began, so only proof it produced counts. */
+  readonly nowMs: () => number;
   /** The live shared profile of the ferret's page (`BrowserProfileScopePort.profileOf`); `undefined`: incognito, throwaway, closed or foreign. */
   readonly profileOf: (ferret: string, page: string) => Promise<string | undefined>;
 }
@@ -145,6 +147,8 @@ interface Run {
   destination?: Extract<BrowserRecoveryAct, { do: 'click' }>;
   did: number;
   step: number;
+  /** When this recovery began (ms): a "signed in" mark older than this proves nothing about it. */
+  readonly startedAt: number;
 }
 
 /** What one stretch of a recovery came to: the line for the ferret, and what the owner must settle before it goes on. */
@@ -245,6 +249,7 @@ export class LoginRecovery {
         seen: new Set(),
         did: 0,
         step: 0,
+        startedAt: this.ports.nowMs(),
       };
       const first = await this.drive(guide, ask, run);
       if (first.until === undefined) {
@@ -342,8 +347,10 @@ export class LoginRecovery {
           say: 'Sign-in recovery stopped: the provider click landed outside the authorized sign-in destination. Read the page.',
         };
       const act = await guide.next({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, facts });
-      if (act.do === 'none') return { say: run.did === 0 ? undefined : await this.ended(guide, ask, facts) };
+      if (act.do === 'none') return { say: run.did === 0 ? undefined : await this.ended(guide, ask, facts, run) };
       if (lost(run)) return { say: TURN_ENDED };
+      // A login wall is showing: the page is signed out, so any earlier "signed in" proof for it is void.
+      await guide.walled?.({ page: ask.page, identity: ask.identity, host: ask.from }).catch(() => undefined);
       const key = JSON.stringify([act, shape(facts)]);
       if (seen.has(key))
         return { say: `Sign-in recovery stopped at ${facts.host}: the page did not change. Read the page.` };
@@ -368,6 +375,7 @@ export class LoginRecovery {
         continue;
       }
       await page.check(snapshot);
+      if (lost(run)) return { say: TURN_ENDED };
       if (run.carded) {
         // The owner already has this recovery's request. A second card would be an unlinked one (the Vault's chain needs the
         // first card's agenda id, which Browsers is not given), so the page goes to the owner instead, once.
@@ -395,7 +403,12 @@ export class LoginRecovery {
     return { say: `Sign-in recovery stopped after ${String(MAX_STEPS)} steps. Read the page.` };
   }
 
-  private async ended(guide: BrowserIdentityGuide, ask: LoginRecoveryAsk, facts: BrowserLoginFacts): Promise<string> {
+  private async ended(
+    guide: BrowserIdentityGuide,
+    ask: LoginRecoveryAsk,
+    facts: BrowserLoginFacts,
+    run: Run,
+  ): Promise<string> {
     // VERIFIED only: the live page is the site again with nothing left to do, AND the identity observer saw this page signed
     // in there. A same-site wall with no field and no recognised next action is still a wall; a page with no login control
     // is not proof either. Neither is ever logged as a success.
@@ -406,7 +419,7 @@ export class LoginRecovery {
       !facts.chooser &&
       !facts.passwordForm &&
       !facts.verify;
-    if (clear && !(await this.verified(guide, ask)))
+    if (clear && !(await this.verified(guide, ask, run)))
       return `Sign-in recovery stopped at ${facts.host}: no login is showing, but Ferretry could not confirm you are signed in, so nothing was logged. Read the page.`;
     const back = clear;
     // Never silent: Accounts puts the sign-back-in on the security log (names only). A log that cannot take it is said so.
@@ -423,10 +436,14 @@ export class LoginRecovery {
   }
 
   /** The identity observer's word that this page is signed in at the site, asked a few times: its notice may land just after the page. */
-  private async verified(guide: BrowserIdentityGuide, ask: LoginRecoveryAsk): Promise<boolean> {
+  private async verified(guide: BrowserIdentityGuide, ask: LoginRecoveryAsk, run: Run): Promise<boolean> {
     if (guide.signedIn === undefined) return false;
     for (let attempt = 0; attempt < VERIFY_TRIES; attempt += 1) {
-      if (await guide.signedIn({ page: ask.page, identity: ask.identity, host: ask.from }).catch(() => false))
+      if (
+        await guide
+          .signedIn({ page: ask.page, identity: ask.identity, host: ask.from, since: run.startedAt })
+          .catch(() => false)
+      )
         return true;
       await this.ports.sleep(SETTLE_MS);
     }

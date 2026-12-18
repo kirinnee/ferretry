@@ -255,7 +255,9 @@ original site from a provider and that return is accepted; the first landing on 
 to the act says so ("`<site>` had logged out; it is signed back in"), and **it is never silent but never premature**: the
 security log gets `accounts.sign-in-recovered` with `step: signed-back-in` (the ferret, the identity, the site; names only,
 [audit.md](audit.md)) only when the live page shows the wall gone **and the identity observer saw the page signed in there**
-(a saved login was delivered into it and it moved on to the site), including after the owner's own step. A page that merely shows
+(a saved login was delivered into it and it moved on to the site), including after the owner's own step. **Only proof this
+recovery produced counts**: the observer forgets a page's mark whenever a login wall shows on it, and is asked only for a mark made
+at or after the recovery began, so a sign-in from before the sign-out can never vouch for the sign-back-in. A page that merely shows
 no login control, a same-site wall with no recognised next action and a recovery the owner refused are never logged as success. A
 page in another identity, a site the graph does not hold and a person's own act never heal.
 **Declared gaps:** the heal runs when the ferret next acts on the page, not the instant a script signs it out; a site that

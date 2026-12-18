@@ -215,10 +215,21 @@ export interface BrowserIdentityGuide {
   signedBack?(ask: { readonly ferret: string; readonly identity: string; readonly host: string }): Promise<void>;
   /**
    * Whether the identity observer saw this page SIGNED IN at `host`: a saved login was delivered into the page and the page
-   * moved on to the site. Browsers logs a sign-back-in only on a yes; a page that merely shows no login control is not proof.
+   * moved on to the site, at or after `since` (ms, the recovery's start): an earlier mark proves nothing. Browsers logs a sign-back-in
+   * only on a yes; a page that merely shows no login control is not proof.
    * Optional: absent, nothing is verified and nothing is logged.
    */
-  signedIn?(ask: { readonly page: string; readonly identity: string; readonly host: string }): Promise<boolean>;
+  signedIn?(ask: {
+    readonly page: string;
+    readonly identity: string;
+    readonly host: string;
+    readonly since: number;
+  }): Promise<boolean>;
+  /**
+   * Told when a page shows a login wall at `host`: Accounts forgets any earlier "signed in" proof for that page, so a mark from
+   * before the sign-out can never vouch for the sign-back-in. Optional: absent, nothing is forgotten (`since` still guards).
+   */
+  walled?(ask: { readonly page: string; readonly identity: string; readonly host: string }): Promise<void>;
 }
 
 /**
