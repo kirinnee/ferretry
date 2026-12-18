@@ -7,8 +7,12 @@
 import type { RequestCard } from '@ferretry/app';
 import { AgendaIdSchema } from '../../../contract/v2/index.ts';
 
-/** How long a tapped card is waited for (its kind may register late, or be slow) before the queue order takes over. Tests shorten it. */
-export const TAP_WAIT = { ms: 5_000 };
+/**
+ * How long a tapped card is waited for (its kind may register late, or be slow) before the queue order takes over: `ms`
+ * for a tap made while the app runs, `boot` for the tap the app was opened with (the kinds may not all be registered yet).
+ * Tests shorten them.
+ */
+export const TAP_WAIT = { ms: 5_000, boot: 10_000 };
 
 const raised = (card: RequestCard): number => {
   const at = Date.parse(card.raisedAt);
@@ -45,7 +49,7 @@ export function askFromUrl(url: string): string | undefined {
  * - The card a tap named, when a kind lists it: the owner asked for exactly that one.
  * - A tap no kind has listed yet is HELD: the card on screen stays (if any) and nothing else is chosen, so the wrong card is
  *   never shown while the tapped one's kind is still registering or reading. The host gives the tap up (a read of every kind
- *   that did not list it, or {@link TAP_WAIT}'s deadline), which is what lets the queue order take over.
+ *   that did not list it, for a tap made while the app runs, or {@link TAP_WAIT}'s deadline), which is what lets the queue order take over.
  * - Otherwise the card on screen stays (so a Send in flight is never swapped out) while it is still listed, or while it
  *   has settled and is saying what happened.
  * - Otherwise the first of {@link orderCards} the owner has not put off.

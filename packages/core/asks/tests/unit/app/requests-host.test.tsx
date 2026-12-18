@@ -60,12 +60,23 @@ const code = (key: string, patch: Partial<RequestCard> = {}): RequestCard => car
 function rig(initial: readonly RequestCard[]) {
   let open = [...initial];
   let changed: (() => void) | undefined;
-  const state = { lists: 0, fail: false, hang: false };
+  const state = { lists: 0, active: 0, maxActive: 0, delay: 0, fail: false, hang: false };
   const kind: RequestKind = {
     list: () => {
       state.lists += 1;
       if (state.hang) return new Promise(() => undefined);
-      return state.fail ? Promise.reject(new Error('could not reach this machine')) : Promise.resolve(open);
+      if (state.fail) return Promise.reject(new Error('could not reach this machine'));
+      if (state.delay === 0) return Promise.resolve(open);
+      // A slow read answers with what the machine held when the read BEGAN.
+      const answer = open;
+      state.active += 1;
+      state.maxActive = Math.max(state.maxActive, state.active);
+      return new Promise(resolve => {
+        setTimeout(() => {
+          state.active -= 1;
+          resolve(answer);
+        }, state.delay);
+      });
     },
     subscribe: listener => {
       changed = listener;
@@ -79,6 +90,11 @@ function rig(initial: readonly RequestCard[]) {
     state,
     raise: (next: RequestCard) => {
       open = [...open, next];
+      changed?.();
+    },
+    /** One change: the card with this key becomes `next` (the daemon swaps it in one step). */
+    replace: (key: string, next: RequestCard) => {
+      open = open.map(each => (each.key === key ? next : each));
       changed?.();
     },
     drop: (key: string) => {
@@ -182,8 +198,7 @@ describe('the Requests modal', () => {
     try {
       await settle();
       expect(shown()).toBe('a');
-      world.drop('a');
-      world.raise(card('a', { pending: false }));
+      world.replace('a', card('a', { pending: false }));
       await settle();
       expect(shown()).toBe('a');
     } finally {
@@ -605,7 +620,7 @@ describe('a kind that registers after the modal has mounted', () => {
   it('shows nothing else while a registered kind has not yet listed the tapped card, then opens it when its kind does', async () => {
     const first = rig([code('c')]);
     const second = rig([card('a')]);
-    second.state.hang = true;
+    second.state.delay = 80;
     const mounted = await mount(
       <>
         <RequestsHost client={{} as never} daemon="m" />
@@ -620,9 +635,9 @@ describe('a kind that registers after the modal has mounted', () => {
       await settle();
       // The code stays on screen (never swapped for another card) while the tapped card's own kind is still slow.
       expect(shown()).toBe('c');
-      second.state.hang = false;
-      await interact(() => second.raise(card('b')));
-      await settle();
+      await interact(async () => {
+        await new Promise(resolve => setTimeout(resolve, 200));
+      });
       expect(shown()).toBe('a');
     } finally {
       await mounted.unmount();
@@ -721,6 +736,150 @@ describe('each kind on its own', () => {
       await settle();
       expect(shown()).toBe('c');
       expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('2 more waiting');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the read model, kind by kind (round 2)', () => {
+  const wait = (ms: number): Promise<void> =>
+    interact(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms));
+    });
+
+  it('keeps a cold tap pinned while unrelated kinds register and list other cards, then opens the tapped one', async () => {
+    window.history.replaceState(null, '', '/d/m/ferrets/f/chat?ask=A1');
+    forgetColdAsk();
+    const host = await mount(<RequestsHost client={{} as never} daemon="m" />);
+    const unrelated = rig([code('c')]);
+    const target = rig([card('a')]);
+    try {
+      await settle();
+      const first = await mount(<Registrar daemon="m" id="unrelated" kind={unrelated.kind} />);
+      try {
+        await settle();
+        // A kind has listed (A3), but not the tapped A1's kind: nothing opens, least of all A3.
+        expect(shown()).toBeNull();
+        expect(dialogs()).toBe(0);
+        const second = await mount(<Registrar daemon="m" id="target" kind={target.kind} />);
+        try {
+          await settle();
+          expect(shown()).toBe('a');
+        } finally {
+          await second.unmount();
+        }
+      } finally {
+        await first.unmount();
+      }
+    } finally {
+      await host.unmount();
+    }
+  });
+
+  it('gives a cold tap up only at its deadline, then shows the queue order', async () => {
+    const before = TAP_WAIT.boot;
+    TAP_WAIT.boot = 60;
+    window.history.replaceState(null, '', '/d/m/ferrets/f/chat?ask=A99');
+    forgetColdAsk();
+    const world = rig([code('c')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      // Every registered kind has listed and none had A99, yet the app cannot know the kinds are all registered.
+      expect(shown()).toBeNull();
+      await wait(150);
+      expect(shown()).toBe('c');
+    } finally {
+      TAP_WAIT.boot = before;
+      await mounted.unmount();
+    }
+  });
+
+  it('takes a removed kind’s card and the modal seat at once, even when it was the last kind', async () => {
+    const world = rig([card('a')]);
+    const host = await mount(<RequestsHost client={{} as never} daemon="m" />);
+    const vault = await mount(<Registrar daemon="m" id="vault" kind={world.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBe('a');
+      expect(dialogs()).toBe(1);
+      await vault.unmount();
+      await settle();
+      expect(shown()).toBeNull();
+      expect(document.body.querySelector('[data-requests-modal]')).toBeNull();
+      expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+    } finally {
+      await host.unmount();
+    }
+  });
+
+  it('drops a removed kind’s cards while a sibling that is still loading holds nothing back', async () => {
+    const gone = rig([code('c')]);
+    const loading = rig([card('a')]);
+    const host = await mount(<RequestsHost client={{} as never} daemon="m" />);
+    const one = await mount(<Registrar daemon="m" id="gone" kind={gone.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBe('c');
+      loading.state.hang = true;
+      const two = await mount(<Registrar daemon="m" id="loading" kind={loading.kind} />);
+      try {
+        await one.unmount();
+        await settle();
+        expect(shown()).toBeNull();
+      } finally {
+        await two.unmount();
+      }
+    } finally {
+      await host.unmount();
+    }
+  });
+
+  it('shows a slow kind’s answer while another kind keeps announcing changes', async () => {
+    const busy = rig([]);
+    const slow = rig([card('a')]);
+    slow.state.delay = 40;
+    const mounted = await mount(
+      <>
+        <RequestsHost client={{} as never} daemon="m" />
+        <Registrar daemon="m" id="busy" kind={busy.kind} />
+        <Registrar daemon="m" id="slow" kind={slow.kind} />
+      </>,
+    );
+    try {
+      // Fifteen changes of the busy kind, 10 ms apart: each used to start a new read of the slow kind too.
+      for (let i = 0; i < 15; i += 1) {
+        await interact(() => busy.raise(card(String.fromCharCode(98 + i), { pending: false })));
+        await wait(10);
+        // The slow kind's answer shows while the busy kind is STILL announcing, not only after it goes quiet.
+        if (i === 12) expect(shown()).toBe('a');
+      }
+      expect(shown()).toBe('a');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('reads a kind once at a time, and once more when it changed meanwhile', async () => {
+    const world = rig([]);
+    world.state.delay = 40;
+    const mounted = await mount(
+      <>
+        <RequestsHost client={{} as never} daemon="m" />
+        <Registrar daemon="m" id="one" kind={world.kind} />
+      </>,
+    );
+    try {
+      // The first read (on registering) is out: five changes arrive during it.
+      for (let i = 0; i < 5; i += 1)
+        await interact(() => world.raise(card(String.fromCharCode(98 + i), { pending: false })));
+      await interact(() => world.raise(card('a')));
+      await wait(200);
+      expect(world.state.maxActive).toBe(1);
+      // The read in flight, then ONE more for every change that came during it: the card raised last is shown.
+      expect(world.state.lists).toBe(2);
+      expect(shown()).toBe('a');
     } finally {
       await mounted.unmount();
     }

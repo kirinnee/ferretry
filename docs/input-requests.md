@@ -82,12 +82,15 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
 - **A tap names a Request.** `?ask=A3` on a notification's routed address (`notificationOpened`), an app opened cold by that
   address, and `openRequest({ daemon, ask })` all open exactly that Request. `openRequest` is on the shell's public
   API (`@ferretry/app`, beside `useRegisterRequestKind`), so any plugin's app half can call it; the modal consumes the same
-  dispatch. The tap stays pending until a kind lists that Request: a kind that registers late (Vault, a moment after Asks) is
-  waited for, nothing else is shown meanwhile, and it is given up once every registered kind has listed without it or after
-  a few seconds (then the queue order takes over). A machine with no such Request opens nothing; a locked machine says so,
+  dispatch. The tap stays pending until a kind lists that Request and nothing else is opened meanwhile. A tap the app was
+  opened with (cold, or made before the modal mounted) cannot know every kind has registered (Vault registers a moment after
+  Asks), so only a 10 s deadline gives it up; a tap made while the app runs is also given up once every registered kind has
+  listed since it without the Request, or after 5 s (then the queue order takes over). A machine with no such Request opens nothing; a locked machine says so,
   with the Unlock.
-- **Each kind is read on its own.** A kind that is slow shows nothing of its own yet and holds no other kind's Requests back; a
-  kind that cannot be read right now keeps showing what it last listed.
+- **Each kind is read on its own.** A kind keeps its own last list, at most one read in flight, and a dirty mark: its change
+  event re-reads that kind only (once, when the read in flight finishes), so a finished read is never discarded for a newer
+  one. A kind that is slow shows nothing of its own yet and holds no other kind's Requests back; a kind that cannot be read
+  right now keeps showing what it last listed; a kind that leaves (even the last) takes its Requests and the seat at once.
 - **A Request older than a minute** is observed by its kind the moment it opens (`observe`), and the list is read again.
 - **Agendas are unchanged**: an agenda item is still answered on its own page; the modal is only for a Request that needs a
   typed or tapped answer now. `<html data-fy-input-modal="open">` is the one plain signal that the modal is up.
