@@ -152,6 +152,11 @@ export interface WalkObserver {
     readonly reason: string;
     readonly identityReplaced?: true;
   };
+  /**
+   * The session ended, however it did: after a commit, after exhaustion, or undecided (the shell closed it mid-walk, a
+   * republish withdrew its socket, a refusal ended it). It runs once, last, so what waits on this walk's answer can go on.
+   */
+  ended?(): void;
   /** A request on an accepted session was lost because its carrier ended under this browser: it stopped carrying. */
   lost?(method: ConnectionMethod): void;
   /** An accepted session's carrier ended under this browser (not a close this side made). */
@@ -1025,6 +1030,7 @@ class WalkingSocket implements ScopedSocket {
     const onEnded = this.#onEnded;
     this.#onEnded = undefined;
     onEnded?.();
+    this.walk.observer.ended?.();
     this.events.onClose(code, reason, identityReplaced, localFence);
   }
 }

@@ -126,11 +126,6 @@ const CONTROL_PATHS: readonly string[] = Object.freeze(['/v1/tunnel', '/v1/webrt
  * same question of the same machine at the same moment; one answer is shared for this long.
  */
 export const TUNNEL_LOOKUP_REUSE_MS = 30_000;
-/**
- * How long a walk waits on another walk's race for the same machine before it races for itself: longer than a race
- * can take (the head start, then a carrier's own deadline), so it only ever fires for a walk that was abandoned.
- */
-export const RACE_JOIN_CAP_MS = 20_000;
 /** How long a tunnel lookup may wait for the introducer's answer: a lookup that hangs is a lookup that found nothing. */
 const TUNNEL_LOOKUP_TIMEOUT_MS = 10_000;
 /**
@@ -283,6 +278,16 @@ export const raceHeadStartMs = (lastRtt: number | undefined): number =>
   lastRtt === undefined
     ? RACE_HEAD_START_UNKNOWN_MS
     : Math.min(RACE_HEAD_START_CAP_MS, Math.max(RACE_HEAD_START_FLOOR_MS, 4 * lastRtt));
+
+/**
+ * How long a walk waits on another walk's race for the same machine before it races for itself. It exceeds the longest
+ * race there is — the longest head start, then the relay leg's own deadline (the follower is dialled after the head
+ * start and may run its whole deadline), plus one more head start for the follower to be found and dialled — so it only
+ * ever fires for a walk that was abandoned without its race ending; a slow but live relay is waited on, never raced
+ * again (which would re-dial the tunnel and flip the page). A race that ends undecided settles at once instead
+ * ({@link CarrierRouter}'s `ended` hook), so this is the last resort, not the usual wait.
+ */
+export const RACE_JOIN_CAP_MS = RACE_HEAD_START_CAP_MS + RELAY_SESSION_DEADLINE_MS + RACE_HEAD_START_CAP_MS;
 
 const untriedProbe = (method: ConnectionMethod, detail: string): ConnectionProbe => ({
   method,
@@ -1139,6 +1144,9 @@ export class CarrierRouter {
         // lane (or stream) ends, because the connection is not fully back on the relay.
         return () => this.#sessionEnded(daemonId, walked.generation, entry.live, session);
       },
+      // The session ended without a decision (closed mid-race, its socket withdrawn, refused): the walks waiting on its
+      // race go on at once rather than waiting out the cap. After a commit or exhaustion the flight is already settled.
+      ended: () => plan.leads?.settle(),
       exhausted: (failures: readonly LegFailure[]) => {
         plan.leads?.settle();
         if (!decides) {

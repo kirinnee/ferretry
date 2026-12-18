@@ -12,7 +12,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ActiveCarrierCard } from '../../../app/features/carrier/active-carrier-card.tsx';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
-import { RACE_JOIN_CAP_MS } from '../../../app/carriers/router.ts';
+import { RELAY_SESSION_DEADLINE_MS } from '../../../app/carriers/carrier-socket.ts';
+import { RACE_JOIN_CAP_MS, raceHeadStartMs } from '../../../app/carriers/router.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
@@ -143,6 +144,7 @@ describe('the first race decides, and every later walk on the page uses that win
 
     expect(await second).toBe(200);
     expect(carriedOver(r.fx)).toEqual(['/v1/carriers tunnel', '/v1/carriers tunnel']);
+    console.log('after first', hostsOf(r.network.dialled));
     expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, TUNNEL_HOST]);
     expect(r.network.sent.get(RELAY_HOST) ?? []).toEqual([]);
     r.fx.layer.close();
@@ -424,5 +426,38 @@ describe('choices that have nothing to race are unchanged', () => {
     expect(await relayOnly.ask()).toBe(200);
     expect(hostsOf(relayOnly.r.network.dialled)).toEqual([RELAY_HOST, RELAY_HOST]);
     relayOnly.r.fx.layer.close();
+  });
+});
+
+describe('a race that ends undecided lets the walks behind it go at once', () => {
+  test('the lead session is closed mid-race: the waiting walk races now, not after the join cap', async () => {
+    const { r } = await page({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
+    const streams = await r.connect();
+    const requests = await r.connect();
+    // The first walk is a stream (a terminal, a feed); the shell leaves it before the race has an answer.
+    const lead = streams?.socket('/v1/carriers/stream', { onFrame: () => undefined, onClose: () => undefined });
+    await pause();
+    const second = requests?.request(request).then(
+      answer => answer.status,
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    await pause();
+    // One race is running; the second walk waits on it.
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST]);
+    expect(r.timers.pending.map(timer => timer.ms)).toContain(RACE_JOIN_CAP_MS);
+
+    lead?.close();
+    await pause();
+    // The walk behind it did not wait out the cap: it is the race now, on its own tunnel dial.
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, TUNNEL_HOST]);
+    r.timers.fireExactly(HEAD_START_MS);
+    expect(await second).toBe(200);
+    r.fx.layer.close();
+  });
+});
+
+describe('the join cap outlasts the longest race', () => {
+  test('is longer than the longest head start plus the relay leg’s own deadline', () => {
+    expect(RACE_JOIN_CAP_MS).toBeGreaterThan(raceHeadStartMs(Number.MAX_SAFE_INTEGER) + RELAY_SESSION_DEADLINE_MS);
   });
 });
