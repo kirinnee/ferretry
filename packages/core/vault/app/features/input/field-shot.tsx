@@ -10,6 +10,7 @@
  * card goes away or moves to another request.
  */
 import { useEffect, useState } from 'react';
+import { Button } from '@ferretry/app/ui';
 import type { InputRequest, InputShot } from '../../../contract/index.ts';
 import { readInputShot } from '../../lib/input-api.ts';
 import { shotBoxes } from '../../lib/field-shot.ts';
@@ -62,5 +63,30 @@ export function FieldShot({
         />
       ))}
     </figure>
+  );
+}
+
+/**
+ * THE SAME PICTURE, FOLDED AWAY (the code card): nothing is read until the owner taps "Show page", so the card is the
+ * number pad and nothing else. Folding it again drops the bytes, like leaving the card does.
+ */
+export function FoldedFieldShot(props: {
+  readonly client: VaultClient;
+  readonly request: InputRequest;
+  readonly fields: readonly InputCardField[];
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-input-show-page="">
+      <Button
+        aria-expanded={open}
+        className="min-h-[44px] justify-center"
+        onClick={() => setOpen(current => !current)}
+        type="button"
+      >
+        {open ? 'Hide page' : 'Show page'}
+      </Button>
+      {open ? <FieldShot {...props} /> : null}
+    </div>
   );
 }
