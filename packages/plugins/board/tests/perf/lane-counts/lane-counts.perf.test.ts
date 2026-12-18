@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { percentileOf } from '@ferretry/std/testing/gaps';
 import { LANE_COUNTS_SQL } from '../../../daemon/adapters/store/sqlite-task-store.ts';
 import { PROJECT } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -16,7 +17,8 @@ import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 const LIVE = 100_000;
 const ARCHIVED = 1_000_000;
 const LANES = ['plan', 'todo', 'implement', 'review', 'test', 'merged', 'released', 'closed'] as const;
-const SAMPLES = 40;
+/** A p99 needs 101 samples before it ignores one slow one (at 100 or fewer it is the max). */
+const SAMPLES = 101;
 const P99_MS = 50;
 
 const find = (dir: string): string | undefined => {
@@ -98,8 +100,8 @@ describe('lane counts at scale', () => {
 
     // Assert
     expect(counts).toEqual(expected());
-    times.sort((a, b) => a - b);
-    const p99 = times[Math.min(times.length - 1, Math.ceil(times.length * 0.99) - 1)] ?? Infinity;
+    expect(times).toHaveLength(SAMPLES);
+    const p99 = percentileOf(times, 0.99);
     expect(p99).toBeLessThanOrEqual(P99_MS);
     if (!plan.ok) throw new Error(JSON.stringify(plan.error));
     const text = plan.value.map(row => row.detail).join('\n');

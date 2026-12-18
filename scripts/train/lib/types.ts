@@ -44,6 +44,7 @@ export interface PrInfo {
 }
 
 export interface TrainPrInfo extends PrInfo {
+  readonly headRepository: string;
   readonly fullCi: CiStatus;
   readonly trainCi: CiStatus;
   /** The message of the head commit: the manifest, when the cutter's own commit is last. */
@@ -157,6 +158,8 @@ export interface TrainRecord {
   /** Each member's fix rounds used (fix-hold). */
   readonly rounds: Readonly<Record<string, number>>;
   readonly lastRunReadAt?: string;
+  /** An infra rerun is not evidence until this run has completed a newer attempt. */
+  readonly awaitingRun?: { readonly id: number; readonly attempt: number };
 }
 
 export interface LandedRecord {

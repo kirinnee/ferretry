@@ -62,7 +62,7 @@ describe('when it cuts', () => {
     await tick();
     expect(members(w)).toEqual([4, 3, 2, 1].sort((a, b) => a - b).length === 4 ? members(w) : []);
     expect(members(w).sort()).toEqual([1, 2, 3, 4]);
-    expect(w.train?.labels).toEqual(new Set(['full-ci', 'train']));
+    expect(w.train?.labels).toEqual(new Set(['train']));
   });
 
   test('the oldest eligible PR waiting 2 hours cuts a train of one', async () => {
@@ -134,10 +134,13 @@ describe('when it cuts', () => {
     expect(w.state.namespaceBusySince).toBeUndefined();
   });
 
-  test('train-now cuts what is ready at once, ignoring thresholds and busy runners, and the label is spent', async () => {
+  test('train-now ignores thresholds but waits for busy runners; the label is spent after cutting', async () => {
     const { w, tick } = setup();
     w.ready(1).labels.add('train-now');
     w.queuedMinutes = 30;
+    await tick();
+    expect(w.train).toBeUndefined();
+    w.queuedMinutes = 0;
     await tick();
     expect(members(w)).toEqual([1]);
     expect(w.prs.get(1)?.labels.has('train-now')).toBe(false);
@@ -473,6 +476,8 @@ describe('a red train', () => {
     w.advance(10);
     await tick();
     expect(w.rerun).toHaveLength(0);
+    expect(w.prs.get(2)?.labels.has('train-ejected')).toBe(false);
+    await settle(env, () => w.prs.get(2)?.labels.has('train-ejected') === true);
     expect(w.prs.get(2)?.labels.has('train-ejected')).toBe(true);
   });
 
@@ -511,7 +516,7 @@ describe('a red train', () => {
     w.finish();
     w.advance(10);
     await tick();
-    expect(w.state.current?.phase).toBe('fixing');
+    await settle(env, () => w.state.current?.phase === 'fixing');
     expect(w.prs.get(3)?.labels.has('ready')).toBe(true); // not ejected: held for its fix
     expect(w.comments.get(3)?.at(-1)).toContain('One fix round');
     // A fix that does not fix it: pushed, re-readied, Ready CI green, still breaks.
@@ -537,7 +542,7 @@ describe('a red train', () => {
     w.finish();
     w.advance(10);
     await tick();
-    expect(w.state.current?.phase).toBe('fixing');
+    await settle(env, () => w.state.current?.phase === 'fixing');
     w.advance(125);
     await tick();
     expect(w.prs.get(3)?.labels.has('train-ejected')).toBe(true);

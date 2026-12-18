@@ -28,7 +28,7 @@ const GATE_FILE = /((?:packages|scripts|config|\.github|docs)\/[\w./@-]+\.[\w]+)
 
 export function jobKind(name: string): FailedJob['kind'] {
   if (/integration/iu.test(name)) return 'int';
-  if (/unit/iu.test(name)) return 'unit';
+  if (/unit|quick checks/iu.test(name)) return 'unit';
   if (/static|format|typecheck|lint|gate/iu.test(name)) return 'gate';
   return 'other';
 }
@@ -87,6 +87,8 @@ export function failureReport(
 ): FailureReport {
   const failed: FailedJob[] = [];
   for (const job of jobs) {
+    // Verdicts deliberately fail after a dependency times out. They supply no independent failure evidence.
+    if (/^(?:Full|Train|Ready) CI(?: Pending)?$/iu.test(job.name)) continue;
     if (job.conclusion === null || !CONCLUSIONS.has(job.conclusion)) continue;
     const kind = jobKind(job.name);
     const log = logs.get(job.id) ?? '';

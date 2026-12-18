@@ -101,7 +101,8 @@ export class GhApi {
 
   /** The text of something that is not JSON (a job log). */
   async getText(path: string): Promise<string> {
-    const result = await this.runner.run(['gh', 'api', path]);
+    // CI logs contain ANSI colours. Read them as data for ci-report.ts, which strips the escapes before parsing.
+    const result = await this.runner.run(['gh', 'api', '--allow-escape-sequences', path]);
     if (result.status !== 0) throw new GhError(result.status, `GET ${path}: ${result.stderr.trim()}`);
     return result.stdout;
   }

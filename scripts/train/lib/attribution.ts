@@ -24,6 +24,7 @@ export interface FailedJob {
 
 export interface FailureReport {
   readonly runId: number;
+  readonly attempt?: number;
   readonly url: string;
   readonly jobs: readonly FailedJob[];
   /** vCPU-minutes the run spent (for "the CI minutes thrown away"). */

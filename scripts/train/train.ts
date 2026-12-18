@@ -87,14 +87,15 @@ function loadConfig(): TrainConfig {
   return parsed.value;
 }
 
-function build(config: TrainConfig, dir: string, log: (line: string) => void): Ports {
-  const api = new GhApi(config, bunRunner, sleeper, new FileEtags(join(dir, 'etags.json')));
+function build(config: TrainConfig, dir: string, log: (line: string) => void, readOnly: boolean): Ports {
+  const api = new GhApi(config, bunRunner, sleeper, new FileEtags(join(dir, 'etags.json'), readOnly));
   const buildTree = process.env.FY_TRAIN_BUILD ?? join(repoRoot, '..', 'train-build');
   return {
     git: new GitAdapter(
       { build: buildTree, cutter: repoRoot, remote: 'origin', base: config.base },
       bunRunner,
       scopeReader,
+      readOnly,
     ),
     gh: new GhAdapter(config, api, bunRunner, sleeper),
     fy: new FyAdapter(bunRunner),
@@ -128,9 +129,10 @@ async function main(): Promise<number> {
     return underLock(dir, process.argv.slice(2), args.verb === 'tick');
 
   const day = new Date().toISOString().slice(0, 10);
-  mkdirSync(join(dir, 'logs'), { recursive: true, mode: 0o700 });
+  if (!args.dryRun) mkdirSync(join(dir, 'logs'), { recursive: true, mode: 0o700 });
   const log = (line: string): void => {
     console.log(line);
+    if (args.dryRun) return;
     try {
       appendFileSync(join(dir, 'logs', `${day}.log`), `${new Date().toISOString()} ${line}\n`);
     } catch {
@@ -140,7 +142,7 @@ async function main(): Promise<number> {
 
   try {
     const config = loadConfig();
-    const real = build(config, dir, log);
+    const real = build(config, dir, log, args.dryRun);
     const cutter = new Cutter(config, args.dryRun ? dryRun(real) : real);
     switch (args.verb) {
       case 'tick':

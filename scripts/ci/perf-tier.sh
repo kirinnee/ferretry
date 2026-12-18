@@ -34,12 +34,31 @@ say() { printf '%s\n' "$*" | tee -a "${summary}"; }
 rm -rf "${out}"
 echo "🧪 Running ${#files[@]} perf test files in ${processes} process(es)..."
 pids=()
+# THE SPLIT is by measured seconds (scripts/ci/perf-split.ts, weights in config/perf-seconds.tsv), so the processes end
+# together: by file count it was 708 s against 354 s on a real run. A split that fails or loses a file is never used (a
+# file dropped from the split would pass by omission): every file is assigned exactly once or the split is round-robin.
+for ((index = 0; index < processes; index++)); do
+  mkdir -p "${out}/attempt-1/process-${index}"
+  : >"${out}/attempt-1/process-${index}/files.txt"
+done
+assigned=0
+if split="$(bun scripts/ci/perf-split.ts split "${processes}" "${FY_PERF_WEIGHTS:-config/perf-seconds.tsv}" "${files[@]}")"; then
+  while IFS=$'\t' read -r index file; do
+    [[ ${index} =~ ^[0-9]+$ && ${index} -lt ${processes} ]] || continue
+    printf './%s\n' "${file}" >>"${out}/attempt-1/process-${index}/files.txt"
+    assigned=$((assigned + 1))
+  done <<<"${split}"
+fi
+if [[ ${assigned} -ne ${#files[@]} ]]; then
+  echo "⚠ perf: the split by seconds did not assign all ${#files[@]} files (${assigned}); splitting round-robin" >&2
+  for ((index = 0; index < processes; index++)); do : >"${out}/attempt-1/process-${index}/files.txt"; done
+  for ((file = 0; file < ${#files[@]}; file++)); do
+    printf './%s\n' "${files[file]}" >>"${out}/attempt-1/process-$((file % processes))/files.txt"
+  done
+fi
 for ((index = 0; index < processes; index++)); do
   dir="${out}/attempt-1/process-${index}"
-  mkdir -p "${dir}"
-  share=()
-  for ((file = index; file < ${#files[@]}; file += processes)); do share+=("./${files[file]}"); done
-  printf '%s\n' "${share[@]}" >"${dir}/files.txt"
+  mapfile -t share <"${dir}/files.txt"
   (
     set +e
     "${runner}" "${dir}" "${share[@]}"

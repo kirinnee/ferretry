@@ -428,6 +428,9 @@ describe('board and report', () => {
 describe('what a probe run says (result.json, not the conclusion)', () => {
   const done = (conclusion: string | null) => ({ status: 'completed', conclusion });
   const result = (files: [string, FileStatus][], over: Partial<ProbeResult> = {}): ProbeResult => ({
+    schemaVersion: 1,
+    tier: 'unit',
+    outcome: files.some(([, status]) => status === 'fail') ? 'fail' : 'pass',
     sha: 'abc123',
     processStatus: 0,
     files: files.map(([path, status]) => ({ path, status })),
@@ -477,6 +480,7 @@ describe('what a probe run says (result.json, not the conclusion)', () => {
   });
   test('result.json is read tolerantly (extra fields), and refused when it is not that shape', () => {
     const text = JSON.stringify({
+      schemaVersion: 1,
       tier: 'unit',
       sha: 'abc',
       outcome: 'pass',
@@ -490,9 +494,16 @@ describe('what a probe run says (result.json, not the conclusion)', () => {
     expect(parseProbeResult(JSON.stringify({ sha: 'x' }))).toBeUndefined();
   });
   test('a label names one dispatch, and is found only between its delimiters', () => {
-    const label = probeLabel(12, 1, 'unit', 1);
-    expect(label).toBe('train-12-p1-unit-a1');
+    const label = probeLabel(12, 'head', 'sha', ['f'], 1, 'unit', 1);
+    expect(label).toMatch(/^train-12-[a-f0-9]+-p1-unit-a1$/);
+    expect(probeLabel(12, 'head', 'sha', ['f'], 1, 'unit', 1)).toBe(label);
+    expect(probeLabel(12, 'new-head', 'sha', ['f'], 1, 'unit', 1)).not.toBe(label);
+    expect(probeLabel(12, 'head', 'new-sha', ['f'], 1, 'unit', 1)).not.toBe(label);
+    expect(probeLabel(12, 'head', 'sha', ['g'], 1, 'unit', 1)).not.toBe(label);
+    expect(probeLabel(12, 'head', 'sha', ['f'], 1, 'unit', 2)).not.toBe(label);
     expect(runNameHasLabel(`Train bisect unit ${label} @ deadbeef`, label)).toBe(true);
-    expect(runNameHasLabel(`Train bisect unit ${probeLabel(12, 10, 'unit', 1)} @ deadbeef`, label)).toBe(false);
+    expect(
+      runNameHasLabel(`Train bisect unit ${probeLabel(12, 'head', 'sha', ['f'], 10, 'unit', 1)} @ deadbeef`, label),
+    ).toBe(false);
   });
 });

@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../tests/world.ts';
@@ -19,6 +28,7 @@ import {
 import { FyAdapter } from './fy.ts';
 import { GhAdapter } from './gh.ts';
 import { GitAdapter } from './git.ts';
+import { NamespaceAdapter } from './namespace.ts';
 import { type Runner, type RunResult, bunRunner } from './runner.ts';
 import { FileEtags, FileState } from './state.ts';
 
@@ -78,6 +88,15 @@ const memoryEtags = (): EtagCache & { map: Map<string, { etag: string; body: unk
 };
 
 describe('GhApi', () => {
+  test('2: coloured CI logs are read as data even when gh defaults to refusing terminal escapes', async () => {
+    const log = '\u001b[31mpackages/plugins/a/tests/unit/x.test.ts:\u001b[0m\n(fail) regression';
+    const runner = script([{ status: 0, stdout: log, stderr: '' }]);
+    const api = new GhApi(config, runner, clock().sleeper, memoryEtags());
+    expect(failedTestFiles(await api.getText('repos/x/actions/jobs/1/logs'))).toEqual([
+      'packages/plugins/a/tests/unit/x.test.ts',
+    ]);
+    expect(runner.calls[0]).toContain('--allow-escape-sequences');
+  });
   test('a response is split into status, headers and body', () => {
     const parsed = parseResponse('HTTP/2.0 304 Not Modified\nEtag: "abc"\nRetry-After: 7\n\n');
     expect(parsed.status).toBe(304);
@@ -138,6 +157,7 @@ describe('GhAdapter.snapshot', () => {
     createdAt: '2026-12-18T10:00:00Z',
     headRefName: `feat/${number}`,
     headRefOid: `abc${number}`,
+    headRepository: { nameWithOwner: 'kirinnee/ferretry' },
     baseRefName: 'rebuild/5.0-after',
     labels: { nodes: [{ name: 'ready' }] },
     timelineItems: {
@@ -230,6 +250,112 @@ describe('GhAdapter.snapshot', () => {
       ).snapshot(),
     ).rejects.toThrow('bad');
   });
+
+  test('7: train candidates must target the configured base and have a same-repository head', async () => {
+    const runner = script([
+      page(
+        [
+          node(1, { headRefName: 'train/1', baseRefName: 'main' }),
+          node(2, { headRefName: 'train/2', headRepository: { nameWithOwner: 'fork/ferretry' } }),
+          node(3, { headRefName: 'train/3' }),
+        ],
+        false,
+      ),
+    ]);
+    const snap = await new GhAdapter(
+      config,
+      new GhApi(config, runner, clock().sleeper, memoryEtags()),
+      runner,
+      clock().sleeper,
+    ).snapshot();
+    expect(snap.trains.map(pr => pr.number)).toEqual([3]);
+  });
+});
+
+describe('2: the report belongs to the run behind the current Train CI status', () => {
+  const verdict = { state: 'failure' as const, url: 'https://github.com/kirinnee/ferretry/actions/runs/42' };
+  const run = (attempt = 1, over: object = {}) =>
+    response(
+      200,
+      {},
+      JSON.stringify({
+        id: 42,
+        run_attempt: attempt,
+        head_sha: 'sha',
+        status: 'completed',
+        conclusion: 'failure',
+        html_url: verdict.url,
+        ...over,
+      }),
+    );
+  const adapter = (runner: Runner) =>
+    new GhAdapter(config, new GhApi(config, runner, clock().sleeper, memoryEtags()), runner, clock().sleeper);
+
+  test('Quick Checks logs supply unit failures, and aggregate Full CI does not mask infrastructure', async () => {
+    const jobs = (quick: string) =>
+      response(
+        200,
+        {},
+        JSON.stringify({
+          jobs: [
+            { id: 7, name: 'Quick Checks', conclusion: quick, labels: [], steps: [{ conclusion: 'failure' }] },
+            { id: 8, name: 'Full CI', conclusion: 'failure', labels: [], steps: [{ conclusion: 'failure' }] },
+          ],
+        }),
+      );
+    const runner = script([
+      run(),
+      jobs('failure'),
+      { status: 0, stdout: 'packages/plugins/a/tests/unit/x.test.ts:\n(fail) regression', stderr: '' },
+    ]);
+    const report = await adapter(runner).failureReport('sha', verdict);
+    expect(report?.jobs).toHaveLength(1);
+    expect(report?.jobs[0]?.files).toEqual(['packages/plugins/a/tests/unit/x.test.ts']);
+    expect(runner.calls[0]?.join(' ')).toContain('actions/runs/42');
+    expect(runner.calls.some(call => call.join(' ').includes('head_sha='))).toBe(false);
+    const infra = await adapter(script([run(), jobs('timed_out')])).failureReport('sha', verdict);
+    expect(infra?.jobs.map(job => [job.name, job.conclusion])).toEqual([['Quick Checks', 'timed_out']]);
+  });
+
+  test('an infra rerun waits for its next completed attempt and rejects an unrelated head', async () => {
+    const runner = script([run(), run(2, { status: 'in_progress' }), run(2), response(200, {}, '{"jobs":[]}')]);
+    const gh = adapter(runner);
+    expect(await gh.failureReport('sha', verdict, { id: 42, attempt: 1 })).toBeUndefined();
+    expect(await gh.failureReport('sha', verdict, { id: 42, attempt: 1 })).toBeUndefined();
+    expect((await gh.failureReport('sha', verdict, { id: 42, attempt: 1 }))?.attempt).toBe(2);
+    expect(runner.calls.at(-1)?.join(' ')).toContain('/42/attempts/2/jobs');
+    expect(await adapter(script([run(1, { head_sha: 'other' })])).failureReport('sha', verdict)).toBeUndefined();
+    expect(
+      await adapter(script([])).failureReport('sha', {
+        state: 'failure',
+        url: 'https://github.com/other/repo/actions/runs/42',
+      }),
+    ).toBeUndefined();
+  });
+});
+
+test('8: an in-progress workflow can still have a queued Namespace job', async () => {
+  const runner = script([
+    response(200, {}, '{"workflow_runs":[]}'),
+    response(200, {}, '{"workflow_runs":[{"id":42}]}'),
+    response(
+      200,
+      {},
+      JSON.stringify({
+        jobs: [
+          { status: 'completed', labels: [], created_at: '2026-12-18T10:00:00Z' },
+          { status: 'queued', labels: ['nscloud-ubuntu-24.04-amd64-8x16'], created_at: '2026-12-18T10:05:00Z' },
+        ],
+      }),
+    ),
+  ]);
+  const ns = new NamespaceAdapter(
+    config.repo,
+    new GhApi(config, runner, clock().sleeper, memoryEtags()),
+    () => new Date('2026-12-18T10:10:00Z'),
+  );
+  expect(await ns.oldestQueuedMinutes()).toBe(5);
+  expect(runner.calls[1]?.join(' ')).toContain('status=in_progress');
 });
 
 describe('CI report parsing', () => {
@@ -366,6 +492,10 @@ describe('GitAdapter against real git', () => {
     mkdirSync(seed);
     await git(root, 'init', '--bare', '--initial-branch=base', origin);
     await git(seed, 'init', '--initial-branch=base');
+    // The adapter invokes git itself; CI has no global identity. Linked worktrees share these fixture-local settings.
+    await git(seed, 'config', 'user.name', 'train-test');
+    await git(seed, 'config', 'user.email', 'train-test@example.invalid');
+    await git(seed, 'config', 'commit.gpgsign', 'false');
     writeFileSync(join(seed, 'a.txt'), 'one\n');
     writeFileSync(join(seed, 'c.txt'), 'c\n');
     await git(seed, 'add', '.');
@@ -385,8 +515,17 @@ describe('GitAdapter against real git', () => {
     const c = await branch('pr-c', 'c.txt', 'C\n');
     const build = join(root, 'build');
     const cutter = join(root, 'cutter');
-    await git(root, 'clone', origin, build);
-    await git(root, 'clone', origin, cutter);
+    await git(seed, 'fetch', 'origin');
+    await git(seed, 'worktree', 'add', '--detach', build, 'origin/base');
+    await git(seed, 'worktree', 'add', '--detach', cutter, 'origin/base');
+    for (const [path, role] of [
+      [build, 'build'],
+      [cutter, 'cutter'],
+    ])
+      writeFileSync(
+        join(await git(path as string, 'rev-parse', '--absolute-git-dir'), 'fy-train-role'),
+        role as string,
+      );
     const adapter = new GitAdapter({ build, cutter, remote: 'origin', base: 'base' }, bunRunner, {
       reach: async () => ({ full: false, plugins: new Set(), changed: [] }),
       packages: async () => [],
@@ -490,6 +629,111 @@ describe('GitAdapter against real git', () => {
     expect(await r.adapter.fixTrailer(r.a)).toBeUndefined();
     expect(existsSync(r.build)).toBe(true);
   });
+
+  test('9: an unrelated or unreserved build checkout is refused before any reset', async () => {
+    const r = await repo();
+    const foreign = join(tmp(), 'foreign');
+    await git(r.seed, 'clone', r.origin, foreign);
+    writeFileSync(join(foreign, 'keep.txt'), 'human edits');
+    const adapter = new GitAdapter({ build: foreign, cutter: r.cutter, remote: 'origin', base: 'base' }, bunRunner, {
+      reach: async () => ({ full: false, plugins: new Set(), changed: [] }),
+      packages: async () => [],
+    });
+    await expect(adapter.build({ n: 1, baseSha: r.baseSha, members: [], fixes: [] })).rejects.toThrow(
+      'linked worktree',
+    );
+    expect(readFileSync(join(foreign, 'keep.txt'), 'utf8')).toBe('human edits');
+    rmSync(join(await git(r.build, 'rev-parse', '--absolute-git-dir'), 'fy-train-role'));
+    await expect(r.adapter.build({ n: 1, baseSha: r.baseSha, members: [], fixes: [] })).rejects.toThrow();
+  });
+
+  test('9: install provisions reserved code and build worktrees; development edits cannot change the timer code', async () => {
+    const r = await repo();
+    await git(r.seed, 'switch', 'base');
+    mkdirSync(join(r.seed, 'config'));
+    mkdirSync(join(r.seed, 'scripts/train/systemd'), { recursive: true });
+    writeFileSync(join(r.seed, '.gitignore'), '.worktrees/\n');
+    writeFileSync(join(r.seed, 'config/train.yaml'), 'base: base\n');
+    writeFileSync(join(r.seed, 'scripts/train/train.ts'), '// proved cutter\n');
+    for (const unit of ['fy-train.service', 'fy-train-alarm.service', 'fy-train.timer'])
+      writeFileSync(
+        join(r.seed, 'scripts/train/systemd', unit),
+        readFileSync(join(import.meta.dir, '../systemd', unit), 'utf8'),
+      );
+    await git(r.seed, 'add', '.');
+    await git(r.seed, 'commit', '-m', 'cutter on base');
+    await git(r.seed, 'push', 'origin', 'base');
+    const bin = tmp();
+    const home = tmp();
+    const calls = join(bin, 'systemctl-calls');
+    writeFileSync(join(bin, 'systemctl'), '#!/bin/sh\nprintf "%s\\n" "$*" >>"$TRAIN_INSTALL_CALLS"\n');
+    writeFileSync(join(bin, 'direnv'), '#!/bin/sh\nexit 0\n');
+    for (const name of ['systemctl', 'direnv']) chmodSync(join(bin, name), 0o755);
+    const install = async () => {
+      const child = Bun.spawn(['bash', join(import.meta.dir, '../install.sh')], {
+        cwd: r.seed,
+        env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, TRAIN_INSTALL_CALLS: calls },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [status, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      return { status, stderr };
+    };
+    expect((await install()).status).toBe(0);
+    const dedicated = join(r.seed, '.worktrees/train-cutter');
+    const build = join(r.seed, '.worktrees/train-build');
+    expect(readFileSync(join(home, '.config/systemd/user/fy-train.service'), 'utf8')).toContain(
+      `WorkingDirectory=${dedicated}`,
+    );
+    expect(await git(dedicated, 'rev-parse', '--git-common-dir')).toBe(
+      await git(build, 'rev-parse', '--git-common-dir'),
+    );
+    writeFileSync(join(r.seed, 'scripts/train/train.ts'), '// unproved development edit\n');
+    expect(readFileSync(join(dedicated, 'scripts/train/train.ts'), 'utf8')).toBe('// proved cutter\n');
+    expect(readFileSync(calls, 'utf8')).toContain('enable --now fy-train.timer');
+
+    // A pre-existing sibling is never silently adopted or reset; failure happens before enabling the timer.
+    await git(r.seed, 'worktree', 'remove', build);
+    mkdirSync(build);
+    writeFileSync(join(build, 'keep.txt'), 'unrelated directory');
+    rmSync(calls);
+    expect((await install()).status).not.toBe(0);
+    expect(existsSync(calls)).toBe(false);
+    expect(readFileSync(join(build, 'keep.txt'), 'utf8')).toBe('unrelated directory');
+  });
+});
+
+test('7: merge revalidates the live base and the last manifest, even after a green snapshot', async () => {
+  const manifest = { n: 1, baseSha: 'ba5e0001', members: [{ pr: 1, sha: 'ab1c0de1' }] };
+  const input = { matchHead: 'head', matchBase: manifest.baseSha, manifest, subject: 'land' };
+  const live = {
+    state: 'open',
+    base: { ref: config.base, sha: manifest.baseSha },
+    head: { ref: 'train/1', sha: 'head', repo: { full_name: config.repo } },
+  };
+  const run = (answers: RunResult[]) => {
+    const runner = script(answers);
+    return {
+      runner,
+      gh: new GhAdapter(config, new GhApi(config, runner, clock().sleeper, memoryEtags()), runner, clock().sleeper),
+    };
+  };
+  const retarget = run([response(200, {}, JSON.stringify({ ...live, base: { ...live.base, ref: 'main' } }))]);
+  await expect(retarget.gh.mergePr(1, input)).rejects.toThrow('target or head changed');
+  expect(retarget.runner.calls).toHaveLength(1);
+  const changed = run([
+    response(200, {}, JSON.stringify(live)),
+    response(200, {}, JSON.stringify({ message: 'not the manifest' })),
+  ]);
+  await expect(changed.gh.mergePr(1, input)).rejects.toThrow('manifest changed');
+  expect(changed.runner.calls.every(call => call.includes('GET'))).toBe(true);
+  const valid = run([
+    response(200, {}, JSON.stringify(live)),
+    response(200, {}, JSON.stringify({ message: formatManifest(manifest) })),
+    response(200, {}, '{}'),
+  ]);
+  await valid.gh.mergePr(1, input);
+  expect(valid.runner.calls.at(-1)).toContain('PUT');
 });
 
 describe('train.ts arguments', () => {
@@ -567,7 +811,15 @@ describe('bisect dispatch: each probe is bound to its own run', () => {
 
 describe('bisect result: result.json is read, the conclusion is not the answer', () => {
   const resultJson = (files: { path: string; status: string }[], over: object = {}): string =>
-    JSON.stringify({ tier: 'unit', sha: 'deadbeef', outcome: 'fail', processStatus: 0, files, ...over });
+    JSON.stringify({
+      schemaVersion: 1,
+      tier: 'unit',
+      sha: 'deadbeef',
+      outcome: 'fail',
+      processStatus: 0,
+      files,
+      ...over,
+    });
 
   /** A runner that answers the run, its artifact list, and writes `result.json` where `gh run download` is told to. */
   function fake(conclusion: string, json: string | undefined, hasArtifact = true): Runner & { calls: string[][] } {

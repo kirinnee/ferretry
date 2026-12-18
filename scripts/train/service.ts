@@ -7,7 +7,7 @@
  * Every write goes through a port, so `--dry-run` (the decorators in `dry-run.ts`) prints the plan and writes nothing.
  */
 import { type Breach, dueAlarms } from './lib/alarms.ts';
-import { attribute, classify, type FailureReport, type MemberReach } from './lib/attribution.ts';
+import { attribute, classify, type MemberReach } from './lib/attribution.ts';
 import * as bisect from './lib/bisect.ts';
 import { etaMinutes, idleLine, landedLine, trainLine } from './lib/board.ts';
 import * as say from './lib/comments.ts';
@@ -325,12 +325,42 @@ class Run {
     const open = this.snap.trains;
     const current = this.st.current;
     if (current !== undefined) {
-      if (open.some(pr => pr.number === current.prNumber)) return;
+      const live = open.find(pr => pr.number === current.prNumber);
+      if (live !== undefined) {
+        const manifest = parseManifest(live.headMessage);
+        if (!this.validTrain(live) || manifest === undefined || manifest.n !== current.n)
+          throw new Error(`train ${current.n}: target or manifest is invalid; refusing to act`);
+        if (
+          live.headSha !== current.headSha ||
+          manifest.baseSha !== current.baseSha ||
+          JSON.stringify(manifest.members) !== JSON.stringify(current.members)
+        ) {
+          this.log(`train ${current.n}: refreshed the cache from the live manifest`);
+          this.patchTrain({
+            headSha: live.headSha,
+            baseSha: manifest.baseSha,
+            members: manifest.members,
+            pushedAt: live.headAt,
+            phase: 'testing',
+            infraReruns: 0,
+            bisect: undefined,
+            fix: undefined,
+            failing: undefined,
+            runUrl: undefined,
+            redAt: undefined,
+            greenAt: undefined,
+            lastRunReadAt: undefined,
+            awaitingRun: undefined,
+          });
+        }
+        return;
+      }
       const [info] = await this.p.gh.prStates([current.prNumber]);
       if (info?.state === 'MERGED') {
         this.recordLanded(current, info.mergedAt ?? this.now.toISOString());
         return;
       }
+      if (info?.state === 'OPEN') throw new Error(`train ${current.n}: open PR has an invalid landing target`);
       this.log(`train ${current.n}'s PR is closed and not merged: treating it as aborted`);
       this.endTrain(current, 'aborted');
       await this.notify(
@@ -341,10 +371,20 @@ class Run {
     if (this.st.current === undefined && open.length > 0) await this.recover(open);
   }
 
+  private validTrain(pr: TrainPrInfo): boolean {
+    const manifest = parseManifest(pr.headMessage);
+    return (
+      pr.baseRef === this.cfg.base &&
+      pr.headRepository === this.cfg.repo &&
+      manifest !== undefined &&
+      manifest.n === trainNumberOf(pr.headRef)
+    );
+  }
+
   private async recover(open: readonly TrainPrInfo[]): Promise<void> {
     const found = open
       .map(pr => ({ pr, manifest: parseManifest(pr.headMessage), n: trainNumberOf(pr.headRef) }))
-      .filter(entry => entry.manifest !== undefined && entry.n !== undefined)
+      .filter(entry => this.validTrain(entry.pr) && entry.manifest !== undefined && entry.n !== undefined)
       .sort((a, b) => (b.n as number) - (a.n as number))[0];
     if (open.length > 1)
       await this.notifyOnce(
@@ -453,9 +493,25 @@ class Run {
     if (train === undefined || pr === undefined) return this.log('no train is open');
     if (pr.trainCi.state !== 'success' || pr.headSha !== train.headSha)
       return this.log(`train ${train.n} is not green on its current head: not merging`);
+    const manifest = parseManifest(pr.headMessage);
+    if (
+      !this.validTrain(pr) ||
+      manifest === undefined ||
+      manifest.baseSha !== train.baseSha ||
+      JSON.stringify(manifest.members) !== JSON.stringify(train.members)
+    )
+      return this.log(`train ${train.n}: target or manifest changed: not merging`);
+    await this.p.git.fetch();
+    if ((await this.p.git.baseSha()) !== train.baseSha)
+      return this.log(`train ${train.n}: the base moved since the cut: not merging`);
     if ((await this.pendingMoved(train)) || (await this.memberDrift(train)))
       return this.log(`train ${train.n}: a member moved since the cut: not merging`);
-    await this.p.gh.mergePr(train.prNumber, { matchHead: train.headSha, subject: landSubject(train.n, train.members) });
+    await this.p.gh.mergePr(train.prNumber, {
+      matchHead: train.headSha,
+      matchBase: train.baseSha,
+      manifest,
+      subject: landSubject(train.n, train.members),
+    });
     this.recordLanded({ ...train, greenAt: train.greenAt ?? this.now.toISOString() }, this.now.toISOString());
     this.log(`merged train ${train.n} (#${train.prNumber})`);
     await this.board();
@@ -470,13 +526,23 @@ class Run {
   }
 
   async drive(train: TrainRecord): Promise<void> {
+    const trainPr = this.trainPr(train);
+    // A failed label write leaves the opened PR and its branch intact. The next tick finishes it without another cut.
+    if (!trainPr.labels.includes(LABEL.train)) await this.p.gh.addLabels(train.prNumber, [LABEL.train]);
     // A hotfix does not wait for a running train: abort it (naming the CI it throws away) and cut the express train.
-    const hot = classifyPrs(this.snap.prs, this.cfg.base, this.st, new Set()).eligible.filter(pr =>
-      hasLabel(pr, LABEL.hotfix),
-    );
+    const hot = this.snap.prs.some(pr => hasLabel(pr, LABEL.hotfix) && hasLabel(pr, LABEL.ready))
+      ? expressMembers((await this.plan(true)).ordered, this.cfg.base, this.snap.prs, this.cfg.maxSize)
+      : [];
     if (hot.length > 0 && train.kind !== 'express' && !this.hold) {
+      if (!(await this.runnersAvailable())) return;
       await this.abort(train, `hotfix ${hot.map(pr => `#${pr.number}`).join(' ')} is ready`);
-      return this.consider();
+      return this.cutTrain({
+        cut: true,
+        kind: 'express',
+        members: hot,
+        why: 'a dependency-closed hotfix is ready',
+        clearReviewHold: true,
+      });
     }
     if (await this.reconcileMembers(train)) return;
     let live = this.st.current;
@@ -625,9 +691,10 @@ class Run {
       minutesBetween(new Date(live.lastRunReadAt), this.now) < this.cfg.api.runPollMinutes
     )
       return;
-    const report = await this.p.gh.failureReport(pr.headSha);
+    const report = await this.p.gh.failureReport(pr.headSha, pr.trainCi, live.awaitingRun);
     live = this.patchTrain({ lastRunReadAt: this.now.toISOString() });
     if (report === undefined) return this.log(`train ${live.n} is red but its run cannot be read yet`);
+    this.patchTrain({ awaitingRun: undefined });
     const result = classify(report);
 
     if (result.kind === 'infra') {
@@ -635,7 +702,10 @@ class Run {
         await this.p.gh.rerunFailedJobs(report.runId);
         this.setPhase('rerun-flake');
         this.setPhase('testing');
-        this.patchTrain({ infraReruns: live.infraReruns + 1 });
+        this.patchTrain({
+          infraReruns: live.infraReruns + 1,
+          awaitingRun: { id: report.runId, attempt: report.attempt ?? 1 },
+        });
         this.log(`train ${live.n}: infra failure (${result.jobs.join(', ')}); reran the failed jobs once`);
         return;
       }
@@ -650,22 +720,32 @@ class Run {
     const files = [...result.tests.unit, ...result.tests.int, ...result.gates];
     this.patchTrain({ failing: files, runUrl: report.url });
     this.setPhase('attributing');
-    const reach = await Promise.all(live.members.map(member => this.reach(member, live.baseSha)));
-    const found = attribute(
-      [...result.tests.unit, ...result.tests.int],
-      result.gates,
-      reach,
-      await this.p.git.packages(),
-    );
+    // Every test red first runs the same files on the bare base, even when scope appears to name one owner.
+    if (result.tests.unit.length + result.tests.int.length > 0)
+      return this.startBisect(this.st.current as TrainRecord, result.tests);
+    await this.attributeFailure(this.st.current as TrainRecord, [], result.gates);
+  }
 
-    if (found.suspects.length > 0 && found.unresolvedTests.length === 0 && found.unresolvedGates.length === 0)
-      return this.blame(this.st.current as TrainRecord, found.suspects, report);
-    if (found.unresolvedTests.length > 0) return this.startBisect(this.st.current as TrainRecord, result.tests);
-    this.setPhase('red');
-    return this.unattributed(
+  /** Returns true once attribution handled the red; false asks the caller to continue the prefix search. */
+  private async attributeFailure(
+    live: TrainRecord,
+    tests: readonly string[],
+    gates: readonly string[],
+  ): Promise<boolean> {
+    const reach = await Promise.all(live.members.map(member => this.reach(member, live.baseSha)));
+    const found = attribute(tests, gates, reach, await this.p.git.packages());
+
+    if (found.suspects.length > 0 && found.unresolvedTests.length === 0 && found.unresolvedGates.length === 0) {
+      await this.blame(this.st.current as TrainRecord, found.suspects, live.runUrl ?? live.prUrl);
+      return true;
+    }
+    if (found.unresolvedTests.length > 0) return false;
+    await this.unattributed(
       this.st.current as TrainRecord,
       `gate failure(s) no single member changed (${found.unresolvedGates.join(', ')})`,
     );
+    this.setPhase(live.phase === 'bisecting' ? 'inconclusive' : 'red');
+    return true;
   }
 
   private async unattributed(train: TrainRecord, why: string): Promise<void> {
@@ -680,7 +760,7 @@ class Run {
   private async blame(
     train: TrainRecord,
     suspects: readonly { readonly pr: number; readonly files: readonly string[] }[],
-    report: FailureReport,
+    runUrl: string,
   ): Promise<void> {
     const byPr = new Map(suspects.map(s => [s.pr, s.files] as const));
     if (this.cfg.onRed.mode === 'eject-first')
@@ -689,9 +769,9 @@ class Run {
         suspects.map(s => s.pr),
         byPr,
         'its change reaches the failing files',
-        report.url,
+        runUrl,
       );
-    return this.holdForFix(train, suspects[0] as { pr: number; files: readonly string[] }, report.url);
+    return this.holdForFix(train, suspects[0] as { pr: number; files: readonly string[] }, runUrl);
   }
 
   /** fix-hold: one fix round for the suspect; the train stays open and red until the fix or the deadline. */
@@ -790,7 +870,15 @@ class Run {
                     ref: last.sha,
                     files: state.files[run.tier],
                     tier: run.tier,
-                    label: probeLabel(train.n, last.k, run.tier, attempts + 1),
+                    label: probeLabel(
+                      train.n,
+                      train.headSha,
+                      last.sha,
+                      state.files[run.tier],
+                      last.k,
+                      run.tier,
+                      attempts + 1,
+                    ),
                   }),
                 }
               : run,
@@ -810,6 +898,16 @@ class Run {
       this.patchTrain({ bisect: state });
     }
     const step = bisect.next(state);
+    if (
+      state.baseChecked &&
+      !bisect.baseRed(state) &&
+      state.probes.length === 1 &&
+      state.probes[0]?.result === 'green'
+    ) {
+      const tests = [...state.files.unit, ...state.files.int];
+      const gates = (train.failing ?? []).filter(file => !tests.includes(file));
+      if (await this.attributeFailure(this.st.current as TrainRecord, tests, gates)) return;
+    }
     if (step.kind === 'base-red') {
       this.setPhase('base-red');
       await this.cleanProbes(this.st.current as TrainRecord);
@@ -852,7 +950,7 @@ class Run {
             ref: probe.sha,
             files,
             tier,
-            label: probeLabel(train.n, k, tier, 1),
+            label: probeLabel(train.n, train.headSha, probe.sha, files, k, tier, 1),
           }),
         });
     }
@@ -940,6 +1038,9 @@ class Run {
       bisect: undefined,
       fix: undefined,
       redAt: undefined,
+      greenAt: undefined,
+      lastRunReadAt: undefined,
+      awaitingRun: undefined,
     });
     const next = this.st.current as TrainRecord;
     await this.p.gh.editPr(next.prNumber, {
@@ -1094,19 +1195,13 @@ class Run {
       ejected: [],
       rounds: {},
     };
-    let opened: { number: number; url: string };
-    try {
-      opened = await this.p.gh.openTrainPr({
-        branch: trainBranch(n),
-        base: this.cfg.base,
-        title: trainTitle(n, members),
-        body: this.bodyOf({ ...record, prNumber: 0, prUrl: '' }, decision.members, built.left, 'running'),
-        labels: [LABEL.fullCi, LABEL.train],
-      });
-    } catch (error) {
-      await this.p.git.deleteBranches([trainBranch(n)]);
-      throw error;
-    }
+    // An uncertain create may already exist on GitHub: keep its branch so the next snapshot can recover it.
+    const opened = await this.p.gh.openTrainPr({
+      branch: trainBranch(n),
+      base: this.cfg.base,
+      title: trainTitle(n, members),
+      body: this.bodyOf({ ...record, prNumber: 0, prUrl: '' }, decision.members, built.left, 'running'),
+    });
     this.patch({
       lastN: n,
       current: { ...record, prNumber: opened.number, prUrl: opened.url },
@@ -1114,6 +1209,7 @@ class Run {
       followOn: ['night', 'follow-on'].includes(decision.kind) ? this.st.followOn : false,
       ...(decision.nightKey === undefined ? {} : { lastNightKey: decision.nightKey }),
     });
+    await this.p.gh.addLabels(opened.number, [LABEL.train]);
     this.log(
       `cut train ${n} (${decision.kind}: ${decision.why}): ${members.map(m => `#${m.pr}`).join(' ')} → ${opened.url}`,
     );
@@ -1131,6 +1227,7 @@ class Run {
     if (this.st.landing !== undefined) return this.log('the last train is still being checked as landed');
     const plan = await this.plan();
     if (plan.ordered.length === 0) return this.log('nothing is eligible');
+    if (this.hold || !(await this.runnersAvailable())) return this.log('cut waits for the hold file or busy runners');
     await this.cutTrain({
       cut: true,
       kind: 'manual',
@@ -1143,14 +1240,14 @@ class Run {
 
   // ───────────────────────── no train: should one be cut ─────────────────────────
 
-  private async plan(): Promise<{
+  private async plan(includeCurrent = false): Promise<{
     readonly ordered: readonly PrInfo[];
     readonly blocked: number;
     readonly waiting: readonly { readonly pr: number; readonly reason: string; readonly on: readonly number[] }[];
     readonly why: ReadonlyMap<number, string>;
     readonly needsRetarget: readonly { readonly pr: PrInfo; readonly parent: number }[];
   }> {
-    const inTrain = new Set(this.st.current?.members.map(m => m.pr) ?? []);
+    const inTrain = new Set(includeCurrent ? [] : (this.st.current?.members.map(m => m.pr) ?? []));
     const classified = classifyPrs(this.snap.prs, this.cfg.base, this.st, inTrain);
     const outside = [
       ...new Set(
@@ -1179,7 +1276,7 @@ class Run {
     const plan = await this.plan();
     const reviewing = this.snap.prs.filter(pr => pr.baseRef === this.cfg.base && hasLabel(pr, LABEL.reviewing)).length;
     const express = plan.ordered.some(pr => hasLabel(pr, LABEL.hotfix))
-      ? expressMembers(plan.ordered, this.cfg.base, this.snap.prs)
+      ? expressMembers(plan.ordered, this.cfg.base, this.snap.prs, this.cfg.maxSize)
       : [];
     let decision = decideCut({
       config: this.cfg,
@@ -1191,7 +1288,7 @@ class Run {
       state: this.st,
       express,
     });
-    if (decision.cut && decision.kind !== 'express' && decision.kind !== 'now') {
+    if (decision.cut) {
       const queued = await this.p.namespace.oldestQueuedMinutes();
       decision = afterBusyCheck(decision, queued, this.cfg);
       this.patch({
@@ -1200,10 +1297,17 @@ class Run {
             ? (this.st.namespaceBusySince ?? this.now.toISOString())
             : undefined,
       });
-    } else if (decision.cut) this.patch({ namespaceBusySince: undefined });
+    }
 
     this.waiting = { decision, ordered: plan.ordered, why: plan.why };
     return { plan, decision };
+  }
+
+  private async runnersAvailable(): Promise<boolean> {
+    const queued = await this.p.namespace.oldestQueuedMinutes();
+    const busy = queued > this.cfg.busy.namespaceQueuedMinutes;
+    this.patch({ namespaceBusySince: busy ? (this.st.namespaceBusySince ?? this.now.toISOString()) : undefined });
+    return !busy;
   }
 
   async consider(): Promise<void> {

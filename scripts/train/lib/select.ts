@@ -66,17 +66,25 @@ export function classify(
 }
 
 /** The members of an express train: the hotfix PRs plus whatever they depend on, in train order. */
-export function expressMembers(ordered: readonly PrInfo[], base: string, all: readonly PrInfo[]): readonly PrInfo[] {
-  const want = new Set(ordered.filter(pr => hasLabel(pr, LABEL.hotfix)).map(pr => pr.number));
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const pr of ordered)
-      if (want.has(pr.number))
-        for (const dep of dependenciesOf(pr, base, all))
-          if (!want.has(dep) && ordered.some(o => o.number === dep)) {
-            want.add(dep);
-            changed = true;
-          }
+export function expressMembers(
+  ordered: readonly PrInfo[],
+  base: string,
+  all: readonly PrInfo[],
+  maxSize = Infinity,
+): readonly PrInfo[] {
+  const want = new Set<number>();
+  for (const hotfix of ordered.filter(pr => hasLabel(pr, LABEL.hotfix))) {
+    const closure = new Set(want);
+    const add = (pr: PrInfo): void => {
+      if (closure.has(pr.number)) return;
+      closure.add(pr.number);
+      for (const dep of dependenciesOf(pr, base, all)) {
+        const parent = ordered.find(o => o.number === dep);
+        if (parent !== undefined) add(parent);
+      }
+    };
+    add(hotfix);
+    if (closure.size <= maxSize) for (const pr of closure) want.add(pr);
   }
   return ordered.filter(pr => want.has(pr.number));
 }
@@ -217,9 +225,9 @@ export function decideCut(input: CutInput): CutDecision {
   });
 }
 
-/** After the runner check: a cut that is not express waits while the paid runners are full. */
+/** Every cut waits while the paid runners are full, including express and train-now cuts. */
 export function afterBusyCheck(decision: CutDecision, queuedMinutes: number, config: TrainConfig): CutDecision {
-  if (!decision.cut || decision.kind === 'express' || decision.kind === 'now') return decision;
+  if (!decision.cut) return decision;
   if (queuedMinutes <= config.busy.namespaceQueuedMinutes) return decision;
   return {
     cut: false,

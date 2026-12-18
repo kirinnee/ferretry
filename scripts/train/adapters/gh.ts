@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Sleeper } from './api.ts';
 import type { Runner } from './runner.ts';
-import { failureReport, type RawJob, vcpuMinutes } from './ci-report.ts';
+import { failureReport, jobKind, type RawJob, vcpuMinutes } from './ci-report.ts';
 import type { FailureReport } from '../lib/attribution.ts';
 import type { TrainConfig } from '../lib/config.ts';
 import { type ProbeResult, type ProbeVerdict, parseProbeResult, readProbe, runNameHasLabel } from '../lib/probe.ts';
-import { trainNumberOf } from '../lib/manifest.ts';
+import { type Manifest, trainNumberOf } from '../lib/manifest.ts';
 import type { ReportInput, RunRecord } from '../lib/report.ts';
 import { parseManifest } from '../lib/manifest.ts';
 import {
@@ -33,7 +33,7 @@ query($owner: String!, $name: String!, $after: String) {
     pullRequests(states: OPEN, first: ${PAGE}, after: $after, orderBy: { field: CREATED_AT, direction: ASC }) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title body url isDraft createdAt headRefName headRefOid baseRefName
+        number title body url isDraft createdAt headRefName headRefOid baseRefName headRepository { nameWithOwner }
         labels(first: 30) { nodes { name } }
         timelineItems(itemTypes: [LABELED_EVENT], last: 40) { nodes { ... on LabeledEvent { createdAt label { name } } } }
         commits(last: 1) { nodes { commit { oid message committedDate status { contexts { context state createdAt targetUrl } } } } }
@@ -52,6 +52,7 @@ interface GqlPr {
   headRefName: string;
   headRefOid: string;
   baseRefName: string;
+  headRepository: { nameWithOwner: string } | null;
   labels: { nodes: { name: string }[] };
   timelineItems: { nodes: { createdAt?: string; label?: { name: string } }[] };
   commits: {
@@ -131,10 +132,11 @@ export class GhAdapter implements GhPort {
       for (const pr of data.repository.pullRequests.nodes) {
         const info = toInfo(pr);
         if (trainNumberOf(pr.headRefName) === undefined) prs.push(info);
-        else {
+        else if (pr.baseRefName === this.config.base && pr.headRepository?.nameWithOwner === this.config.repo) {
           const commit = pr.commits.nodes[0]?.commit;
           trains.push({
             ...info,
+            headRepository: pr.headRepository.nameWithOwner,
             fullCi: statusOf(pr, CONTEXT.full),
             trainCi: statusOf(pr, CONTEXT.train),
             headMessage: commit?.message ?? '',
@@ -212,8 +214,10 @@ export class GhAdapter implements GhPort {
     return data.workflow_runs;
   }
 
-  private async jobsOf(runId: number): Promise<RawJob[]> {
-    const data = (await this.api.get(this.path(`actions/runs/${runId}/jobs?filter=latest&per_page=100`))) as {
+  private async jobsOf(runId: number, attempt?: number): Promise<RawJob[]> {
+    const suffix =
+      attempt === undefined ? '/jobs?filter=latest&per_page=100' : `/attempts/${attempt}/jobs?per_page=100`;
+    const data = (await this.api.get(this.path(`actions/runs/${runId}${suffix}`))) as {
       jobs: {
         id: number;
         name: string;
@@ -235,15 +239,32 @@ export class GhAdapter implements GhPort {
     }));
   }
 
-  async failureReport(headSha: string): Promise<FailureReport | undefined> {
-    const run = (await this.runsFor(headSha)).find(r => r.status === 'completed' && r.conclusion === 'failure');
-    if (run === undefined) return undefined;
-    const jobs = await this.jobsOf(run.id);
+  async failureReport(
+    headSha: string,
+    verdict: CiStatus,
+    after?: { readonly id: number; readonly attempt: number },
+  ): Promise<FailureReport | undefined> {
+    // A SHA can have several failed workflows and repeated full runs. Only the run that posted Train CI is evidence.
+    const prefix = `https://github.com/${this.config.repo}/actions/runs/`;
+    if (verdict.url === undefined || !verdict.url.startsWith(prefix)) return undefined;
+    const id = /^(\d+)(?:\/attempts\/\d+)?\/?$/u.exec(verdict.url.slice(prefix.length))?.[1];
+    if (id === undefined) return undefined;
+    const run = (await this.api.get(this.path(`actions/runs/${id}`), { conditional: true })) as {
+      id: number;
+      html_url: string;
+      head_sha: string;
+      status: string;
+      conclusion: string | null;
+      run_attempt: number;
+    };
+    if (run.head_sha !== headSha || run.status !== 'completed' || run.conclusion !== 'failure') return undefined;
+    if (after !== undefined && run.id === after.id && run.run_attempt <= after.attempt) return undefined;
+    const jobs = await this.jobsOf(run.id, run.run_attempt);
     const logs = new Map<number, string>();
     for (const job of jobs)
-      if (job.conclusion === 'failure' && /unit|integration|static|format|typecheck/iu.test(job.name))
+      if (job.conclusion === 'failure' && jobKind(job.name) !== 'other')
         logs.set(job.id, await this.api.getText(this.path(`actions/jobs/${job.id}/logs`)));
-    return failureReport({ id: run.id, url: run.html_url }, jobs, logs);
+    return { ...failureReport({ id: run.id, url: run.html_url }, jobs, logs), attempt: run.run_attempt };
   }
 
   async vcpuMinutes(headSha: string): Promise<number | undefined> {
@@ -336,7 +357,7 @@ export class GhAdapter implements GhPort {
       base: input.base,
       body: input.body,
     })) as { number: number; html_url: string };
-    await this.api.write('POST', this.path(`issues/${pr.number}/labels`), { labels: input.labels });
+    // Labeling is a separate recoverable step after the caller records the PR. Opening train/* starts full CI once.
     return { number: pr.number, url: pr.html_url };
   }
 
@@ -364,7 +385,32 @@ export class GhAdapter implements GhPort {
       await this.api.write('DELETE', this.path(`issues/${number}/labels/${encodeURIComponent(label)}`));
   }
 
-  async mergePr(number: number, input: { readonly matchHead: string; readonly subject: string }): Promise<void> {
+  async mergePr(
+    number: number,
+    input: {
+      readonly matchHead: string;
+      readonly matchBase: string;
+      readonly manifest: Manifest;
+      readonly subject: string;
+    },
+  ): Promise<void> {
+    const pr = (await this.api.get(this.path(`pulls/${number}`))) as {
+      state: string;
+      base: { ref: string; sha: string };
+      head: { ref: string; sha: string; repo: { full_name: string } | null };
+    };
+    if (
+      pr.state !== 'open' ||
+      pr.base.ref !== this.config.base ||
+      pr.base.sha !== input.matchBase ||
+      pr.head.sha !== input.matchHead ||
+      pr.head.repo?.full_name !== this.config.repo ||
+      trainNumberOf(pr.head.ref) !== input.manifest.n
+    )
+      throw new Error('train target or head changed: refusing to merge');
+    const commit = (await this.api.get(this.path(`git/commits/${input.matchHead}`))) as { message: string };
+    if (JSON.stringify(parseManifest(commit.message)) !== JSON.stringify(input.manifest))
+      throw new Error('train manifest changed: refusing to merge');
     await this.api.write('PUT', this.path(`pulls/${number}/merge`), {
       merge_method: 'merge',
       sha: input.matchHead,

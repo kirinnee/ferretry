@@ -76,6 +76,9 @@ interface FakeTrain {
   createdAt: string;
   title: string;
   body: string;
+  baseRef: string;
+  headRepository: string;
+  attempt: number;
 }
 
 interface FakeRun {
@@ -191,14 +194,21 @@ export class World {
     train.ci = 'failure';
     const files = [...new Set(bad.map(b => b.file))];
     const jobs: FailedJob[] = [{ name: 'Unit Tests', conclusion: 'failure', kind: 'unit', files, runnerLost: false }];
-    train.failure = { runId: 500 + train.number, url: `https://runs/${train.number}`, jobs, vcpuMinutes: 240 };
+    train.failure = {
+      runId: 500 + train.number,
+      attempt: train.attempt,
+      url: `https://runs/${train.number}`,
+      jobs,
+      vcpuMinutes: 240,
+    };
   }
 
   /** The verdict of a train run that died on infrastructure. */
   finishInfra(train: FakeTrain = this.train as FakeTrain): void {
     train.ci = 'failure';
     train.failure = {
-      runId: 600 + train.number,
+      runId: 500 + train.number,
+      attempt: train.attempt,
       url: `https://runs/${train.number}`,
       jobs: [{ name: 'Integration Tests', conclusion: 'cancelled', kind: 'int', files: [], runnerLost: true }],
       vcpuMinutes: 100,
@@ -229,7 +239,14 @@ export class World {
         return { path, status };
       });
       const failed = files.some(file => file.status === 'fail');
-      run.probe = { sha: run.ref, processStatus: failed ? 1 : 0, files };
+      run.probe = {
+        schemaVersion: 1,
+        tier: run.tier,
+        outcome: failed ? 'fail' : 'pass',
+        sha: run.ref,
+        processStatus: failed ? 1 : 0,
+        files,
+      };
       // The workflow exits 3 (a failed run) when nothing it was asked about exists: the conclusion is not the answer.
       run.conclusion = failed || files.every(file => file.status === 'absent') ? 'failure' : 'success';
       run.result = readProbe({ status: 'completed', conclusion: run.conclusion }, run.probe, run.files, run.ref);
@@ -263,7 +280,8 @@ export class World {
       body: t.body,
       headRef: t.branch,
       headSha: t.headSha,
-      baseRef: 'rebuild/5.0-after',
+      baseRef: t.baseRef,
+      headRepository: t.headRepository,
       labels: [...t.labels],
       draft: false,
       createdAt: t.createdAt,
@@ -391,13 +409,20 @@ export class World {
             return p === undefined ? { number, state: 'CLOSED' } : { number, state: p.state };
           }),
         highestTrainNumber: async () => Math.max(0, ...[...w.trains.values()].map(t => Number(t.branch.split('/')[1]))),
-        failureReport: async sha => [...w.trains.values()].find(t => t.headSha === sha)?.failure,
+        failureReport: async (sha, _verdict, after) => {
+          const report = [...w.trains.values()].find(t => t.headSha === sha)?.failure;
+          return report !== undefined &&
+            (after === undefined || (report.runId === after.id && (report.attempt ?? 1) > after.attempt))
+            ? report
+            : undefined;
+        },
         vcpuMinutes: async () => 240,
         rerunFailedJobs: async runId => {
           w.write(`gh.rerun ${runId}`);
           w.rerun.push(runId);
           const t = [...w.trains.values()].find(x => x.failure?.runId === runId);
           if (t !== undefined) {
+            t.attempt++;
             t.ci = 'pending';
             t.failure = undefined;
           }
@@ -421,7 +446,10 @@ export class World {
             branch: input.branch,
             headSha: built.sha as string,
             headMessage: built.message as string,
-            labels: new Set(input.labels),
+            labels: new Set(),
+            baseRef: input.base,
+            headRepository: 'kirinnee/ferretry',
+            attempt: 1,
             state: 'OPEN',
             ci: 'pending',
             failure: undefined,
@@ -459,6 +487,7 @@ export class World {
         addLabels: async (number, labels) => {
           w.write(`gh.label+ ${number}`);
           for (const l of labels) w.prs.get(number)?.labels.add(l);
+          for (const l of labels) w.trains.get(number)?.labels.add(l);
         },
         removeLabels: async (number, labels) => {
           w.write(`gh.label- ${number}`);

@@ -69,6 +69,7 @@ const train = obj({
   fix: optional(obj({ pr: num({ int: true }), round: num({ int: true }), deadline: str(), files: list(str()) })),
   rounds: dict(num({ int: true })),
   lastRunReadAt: optional(str()),
+  awaitingRun: optional(obj({ id: num({ int: true }), attempt: num({ int: true }) })),
 });
 
 const stateReader: Reader<unknown> = obj({
@@ -148,7 +149,10 @@ export class FileState implements StatePort {
 export class FileEtags implements EtagCache {
   private entries: Record<string, { etag: string; body: unknown }>;
 
-  constructor(private readonly path: string) {
+  constructor(
+    private readonly path: string,
+    private readonly readOnly = false,
+  ) {
     try {
       this.entries = existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as typeof this.entries) : {};
     } catch {
@@ -163,6 +167,7 @@ export class FileEtags implements EtagCache {
   set(path: string, etag: string, body: unknown): void {
     const keep = Object.entries({ ...this.entries, [path]: { etag, body } }).slice(-40);
     this.entries = Object.fromEntries(keep);
+    if (this.readOnly) return;
     mkdirSync(join(this.path, '..'), { recursive: true, mode: 0o700 });
     writeFileSync(this.path, JSON.stringify(this.entries), { mode: 0o600 });
   }

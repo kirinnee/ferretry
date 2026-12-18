@@ -5,6 +5,8 @@
  *                change cannot run before it is proved.
  * The manifest commit is made with `commit-tree` (plumbing: no hook runs for a commit no person wrote).
  */
+import { readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import type { BuildPlan, BuildResult, GitPort, ReachOf } from '../ports.ts';
 import type { Runner } from './runner.ts';
 
@@ -25,7 +27,33 @@ export class GitAdapter implements GitPort {
     private readonly paths: GitPaths,
     private readonly runner: Runner,
     private readonly scope: ScopeReader,
+    private readonly readOnly = false,
   ) {}
+
+  /** The installer reserves linked worktrees with a role marker in their own git dirs. Never reset another checkout. */
+  private async validateTrees(): Promise<void> {
+    const cutter = realpathSync(this.paths.cutter);
+    const build = realpathSync(this.paths.build);
+    if (cutter === build) throw new Error('cutter and build must be separate reserved worktrees');
+    let common: string | undefined;
+    for (const [path, role] of [
+      [cutter, 'cutter'],
+      [build, 'build'],
+    ] as const) {
+      const top = realpathSync(await this.git(path, 'rev-parse', '--show-toplevel'));
+      const gitDir = await this.git(path, 'rev-parse', '--absolute-git-dir');
+      const repo = realpathSync(await this.git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
+      if (top !== path || realpathSync(gitDir) === repo || (common !== undefined && repo !== common))
+        throw new Error(`${role} is not a linked worktree of the cutter repository`);
+      if (readFileSync(join(gitDir, 'fy-train-role'), 'utf8').trim() !== role)
+        throw new Error(`${role} worktree is not reserved for the train`);
+      common = repo;
+    }
+    if ((await this.tryGit(cutter, 'symbolic-ref', '-q', 'HEAD')).ok)
+      throw new Error('the reserved cutter worktree must be detached');
+    if ((await this.git(cutter, 'status', '--porcelain')) !== '')
+      throw new Error('the reserved cutter worktree has local edits');
+  }
 
   private async git(cwd: string, ...args: string[]): Promise<string> {
     const result = await this.runner.run(['git', ...args], { cwd });
@@ -39,6 +67,7 @@ export class GitAdapter implements GitPort {
   }
 
   async fetch(): Promise<void> {
+    await this.validateTrees();
     await this.git(
       this.paths.build,
       'fetch',
@@ -53,6 +82,7 @@ export class GitAdapter implements GitPort {
   }
 
   async build(plan: BuildPlan): Promise<BuildResult> {
+    await this.validateTrees();
     const cwd = this.paths.build;
     await this.tryGit(cwd, 'merge', '--abort');
     await this.tryGit(cwd, 'cherry-pick', '--abort');
@@ -93,6 +123,7 @@ export class GitAdapter implements GitPort {
   }
 
   async commitManifest(message: string): Promise<string> {
+    await this.validateTrees();
     const cwd = this.paths.build;
     const tree = await this.git(cwd, 'rev-parse', 'HEAD^{tree}');
     const parent = await this.git(cwd, 'rev-parse', 'HEAD');
@@ -102,11 +133,13 @@ export class GitAdapter implements GitPort {
   }
 
   async publish(branch: string, leaseSha: string | undefined): Promise<void> {
+    await this.validateTrees();
     const lease = leaseSha === undefined ? `--force-with-lease=${branch}:` : `--force-with-lease=${branch}:${leaseSha}`;
     await this.git(this.paths.build, 'push', lease, this.paths.remote, `HEAD:refs/heads/${branch}`);
   }
 
   async buildProbe(plan: BuildPlan & { readonly k: number }): Promise<{ readonly ref: string; readonly sha: string }> {
+    await this.validateTrees();
     const cwd = this.paths.build;
     const ref = `train-probe/${plan.n}-${plan.k}`;
     await this.tryGit(cwd, 'merge', '--abort');
@@ -129,11 +162,15 @@ export class GitAdapter implements GitPort {
   }
 
   async deleteBranches(refs: readonly string[]): Promise<void> {
+    await this.validateTrees();
     for (const ref of refs) await this.tryGit(this.paths.build, 'push', this.paths.remote, '--delete', ref);
   }
 
   async reachOf(baseSha: string, headSha: string): Promise<ReachOf> {
-    await this.git(this.paths.build, 'fetch', this.paths.remote, headSha);
+    if (!this.readOnly) {
+      await this.validateTrees();
+      await this.git(this.paths.build, 'fetch', this.paths.remote, headSha);
+    }
     return this.scope.reach(this.paths.build, baseSha, headSha);
   }
 
@@ -150,6 +187,7 @@ export class GitAdapter implements GitPort {
   }
 
   async fastForwardCutter(): Promise<'moved' | 'unchanged' | 'refused'> {
+    await this.validateTrees();
     const cwd = this.paths.cutter;
     await this.git(cwd, 'fetch', this.paths.remote, this.paths.base);
     const before = await this.git(cwd, 'rev-parse', 'HEAD');

@@ -53,7 +53,6 @@ export interface OpenTrainPr {
   readonly base: string;
   readonly title: string;
   readonly body: string;
-  readonly labels: readonly string[];
 }
 
 export interface GhPort {
@@ -62,8 +61,12 @@ export interface GhPort {
   prStates(numbers: readonly number[]): Promise<readonly PrStateInfo[]>;
   /** The highest `train/<n>` number ever opened (open or closed). */
   highestTrainNumber(): Promise<number>;
-  /** The failed full run of a head, read for its failing files; undefined while it cannot be read yet. */
-  failureReport(headSha: string): Promise<FailureReport | undefined>;
+  /** The failed run behind the current Train CI verdict, after a newer completed attempt when an infra rerun is pending. */
+  failureReport(
+    headSha: string,
+    verdict: import('./lib/types.ts').CiStatus,
+    after?: { readonly id: number; readonly attempt: number },
+  ): Promise<FailureReport | undefined>;
   /** vCPU-minutes the head's runs spent so far. */
   vcpuMinutes(headSha: string): Promise<number | undefined>;
   rerunFailedJobs(runId: number): Promise<void>;
@@ -89,7 +92,15 @@ export interface GhPort {
   addLabels(number: number, labels: readonly string[]): Promise<void>;
   removeLabels(number: number, labels: readonly string[]): Promise<void>;
   /** A merge commit, refused when the head moved (`--match-head-commit`). */
-  mergePr(number: number, input: { readonly matchHead: string; readonly subject: string }): Promise<void>;
+  mergePr(
+    number: number,
+    input: {
+      readonly matchHead: string;
+      readonly matchBase: string;
+      readonly manifest: import('./lib/manifest.ts').Manifest;
+      readonly subject: string;
+    },
+  ): Promise<void>;
   reportData(days: number): Promise<ReportInput>;
 }
 
