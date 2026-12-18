@@ -40,6 +40,19 @@ import { type BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.
 import { queueBoard } from './queue-view.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 
+/** Each project's repo order (`mergeGateOf`'s `repoOrders`), read only for the projects with a card that links more than one PR. */
+export const repoOrdersOf = async (
+  cards: readonly Task[],
+  repoOrder: (project: Task['projectId']) => Promise<readonly string[]>,
+): Promise<ReadonlyMap<string, readonly string[]>> =>
+  new Map(
+    await Promise.all(
+      [...new Set(cards.filter(task => task.links.prs.length > 1).map(task => task.projectId))].map(
+        async project => [project, await repoOrder(project)] as const,
+      ),
+    ),
+  );
+
 /** Whether a PR link names this PR: the same repository (any case) and number. */
 const samePr =
   (pr: { readonly repo: string; readonly number: number }) =>

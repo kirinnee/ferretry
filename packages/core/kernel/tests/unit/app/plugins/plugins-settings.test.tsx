@@ -104,7 +104,8 @@ describe('the view', () => {
     expect(markup).toContain('Live replies');
     expect(markup).toContain('Replies appear as they are written.');
     expect(markup).toContain('Needed by: Speaker');
-    expect(markup).toContain('Always on');
+    expect(markup).toContain('Built in');
+    expect(markup).toContain('Required');
     expect(markup).toContain('This machine does not report it.');
     expect(markup.match(/role="switch"/gu)).toHaveLength(2);
     expect(markup).not.toContain('data-plugins-banner');

@@ -245,7 +245,13 @@ const board = () => {
   const moves: Array<Readonly<Record<string, string>>> = [];
   const service = new LaneSetService(
     new LaneSetFiles(files),
-    new UsedProjects(() => ({ list: async () => [project(FERRETRY_ID, '/work/ferretry')] }) as unknown as ProjectsApi),
+    new UsedProjects(
+      () =>
+        ({
+          list: async () => [project(FERRETRY_ID, '/work/ferretry')],
+          find: async () => undefined,
+        }) as unknown as ProjectsApi,
+    ),
     { projectOf: async () => FERRETRY_ID },
     new AsksLaneProposals(asks),
     {

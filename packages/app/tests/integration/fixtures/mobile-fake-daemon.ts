@@ -1705,6 +1705,7 @@ const WARDEN_CONFIG = {
   maxAssignedWardens: 1,
   assignedCooldownMinutes: 30,
   blessMinutes: 15,
+  staleAfterMs: 30_000,
 };
 const WARDEN_CONFIG_VIEW = {
   config: WARDEN_CONFIG,
