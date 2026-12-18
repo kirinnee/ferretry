@@ -32,16 +32,15 @@ const plain = (argv: readonly string[]) => ({
 });
 
 describe('the real spawn', () => {
-  for (const stream of ['stdin', 'stdout', 'stderr'] as const) {
+  for (const stream of ['stdin', 'stdout'] as const) {
     test(`a ${stream} failure closes the child link once, even before spawn or after teardown`, async () => {
       // Arrange: a fake child supplies erroring streams through the real spawn adapter's constructor seam.
       const input = Object.assign(new EventEmitter(), {
         stdin: new PassThrough(),
         stdout: new PassThrough(),
-        stderr: new PassThrough(),
         kill: () => true,
       });
-      for (const pipe of [input.stdin, input.stdout, input.stderr]) pipe.on('error', () => undefined);
+      for (const pipe of [input.stdin, input.stdout]) pipe.on('error', () => undefined);
       const startProcess = (() => input) as unknown as typeof spawn;
       const starting = nodeHostedSpawn(startProcess).start(plain(['/nonexistent/fake-child']));
       input[stream].emit('error', new Error('early stream failure'));
@@ -55,7 +54,7 @@ describe('the real spawn', () => {
 
       // Act
       await until('the early stream error closes the child link', () => closed === 1);
-      for (const pipe of [input.stdin, input.stdout, input.stderr]) pipe.emit('error', new Error('late failure'));
+      for (const pipe of [input.stdin, input.stdout]) pipe.emit('error', new Error('late failure'));
       input.emit('error', new Error('late process failure'));
       input.emit('error', new Error('another process failure'));
       input.emit('exit', null, null);
@@ -65,6 +64,43 @@ describe('the real spawn', () => {
       expect(await subject.exited).toBe('unknown');
     });
   }
+
+  for (const missing of ['stdin', 'stdout'] as const) {
+    test(`a runtime that returns no ${missing} (descriptors exhausted) rejects cleanly and survives the process error`, async () => {
+      // Arrange: Bun hands back undefined pipes when it is out of descriptors, then emits `error` on the child.
+      const pipes = { stdin: new PassThrough(), stdout: new PassThrough() };
+      const killed: (string | number | undefined)[] = [];
+      const input = Object.assign(new EventEmitter(), {
+        ...pipes,
+        [missing]: undefined,
+        kill: (signal?: string | number) => {
+          killed.push(signal);
+          return true;
+        },
+      });
+      const startProcess = (() => input) as unknown as typeof spawn;
+
+      // Act: an EventEmitter with no `error` listener throws on emit, which is the uncaught exit of the whole daemon.
+      const starting = nodeHostedSpawn(startProcess).start(plain(['/nonexistent/fake-child']));
+      const failure = Object.assign(new Error('EMFILE: too many open files, socketpair'), { code: 'EMFILE' });
+
+      // Assert
+      await expect(starting).rejects.toThrow('could not open its pipes');
+      expect(() => input.emit('error', failure)).not.toThrow();
+      expect(killed).toEqual(['SIGKILL']);
+    });
+  }
+
+  test('the child’s stderr is not piped, so the host never reads a chatty process', async () => {
+    const seen: unknown[] = [];
+    const startProcess = ((...args: Parameters<typeof spawn>) => {
+      seen.push(args[2]?.stdio);
+      return spawn(...args);
+    }) as typeof spawn;
+    const child = await nodeHostedSpawn(startProcess).start(plain(['sh', '-c', 'exit 0']));
+    expect(await child.exited).toBe(0);
+    expect(seen).toEqual([['pipe', 'pipe', 'ignore']]);
+  });
 
   test('a child that exits mid-write reports one close and keeps EPIPE handled through teardown', async () => {
     // Arrange: block in read until the parent has a write in flight, then exit without consuming the pipe.

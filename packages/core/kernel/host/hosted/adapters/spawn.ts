@@ -3,37 +3,58 @@ import { stdioLink } from '../../../bus/index.ts';
 import type { HostedChild, HostedSpawn } from '../lib/supervisor.ts';
 import { ExecutableBuildCheck } from './build.ts';
 
-/** One cached fingerprint of the running daemon, before an installed pathname can be replaced. */
-const daemonBuild = new ExecutableBuildCheck({
-  executable: process.platform === 'linux' ? '/proc/self/exe' : process.execPath,
-  source: !Bun.main.startsWith('/$bunfs/'),
-});
+let cachedBuild: ExecutableBuildCheck | undefined;
+
+/**
+ * One fingerprint of the running daemon, taken the first time a hosted spawn is built (never at module load, so a
+ * process that merely imports this file does not read its own executable), then shared by every later spawn.
+ */
+function daemonBuild(): ExecutableBuildCheck {
+  cachedBuild ??= new ExecutableBuildCheck({
+    executable: process.platform === 'linux' ? '/proc/self/exe' : process.execPath,
+    source: !Bun.main.startsWith('/$bunfs/'),
+  });
+  return cachedBuild;
+}
 
 /**
  * Starts a hosted process with stdin/stdout as the bus, dropping stderr without reading its words (rule 5).
- * Every pipe has an error handler before the child starts; a late flush error remains handled after teardown.
+ * The process's own `error` listener is attached before anything else can throw, so a failed start (no file
+ * descriptors left, no such program) is a rejection and never an uncaught event. Every pipe has an error handler
+ * before the child starts; a late flush error remains handled after teardown.
  * A program that cannot start rejects, which the supervisor counts as a crash.
  */
 export function nodeHostedSpawn(startProcess: typeof spawn = spawn): HostedSpawn {
+  const build = daemonBuild();
   return {
-    verify: plan => daemonBuild.verify(plan),
+    verify: plan => build.verify(plan),
     start: plan =>
       new Promise<HostedChild>((resolve, reject) => {
         const [program, ...args] = plan.argv;
-        const child = startProcess(program as string, args, { env: { ...plan.env }, stdio: ['pipe', 'pipe', 'pipe'] });
-        const link = stdioLink(child.stdout, child.stdin);
-        child.stderr.on('error', () => link.close());
-        child.stderr.resume();
+        const child = startProcess(program as string, args, {
+          env: { ...plan.env },
+          stdio: ['pipe', 'pipe', 'ignore'],
+        });
+        let link: ReturnType<typeof stdioLink> | undefined;
+        child.on('error', error => {
+          link?.close();
+          reject(error);
+        });
+        const { stdout, stdin } = child;
+        if (!stdout || !stdin) {
+          // Out of descriptors: the runtime hands back no pipes, and the real cause arrives as the `error` above.
+          child.kill('SIGKILL');
+          reject(new Error('the hosted process could not open its pipes'));
+          return;
+        }
+        const bus = stdioLink(stdout, stdin);
+        link = bus;
         const exited = new Promise<number | string>(done => {
           child.once('exit', (code, signal) => done(code ?? signal ?? 'unknown'));
         });
-        child.on('error', error => {
-          link.close();
-          reject(error);
-        });
         child.once('spawn', () =>
           resolve({
-            link,
+            link: bus,
             exited,
             kill: () => {
               child.kill('SIGKILL');
