@@ -1,7 +1,7 @@
 import { applyGlossary } from './glossary.ts';
 import { type ContextTerms, repairWithTerms } from './context-terms.ts';
 import { hasStopWord, isStopWordOnly, wordsOf } from '../../../contract/backchannel.ts';
-import type { StreamParts } from './session.ts';
+import type { StreamParts } from './parts.ts';
 
 /** What a stream needs to repair a turn from the conversation: a ready snapshot of the ferret's terms (never fetched here). */
 export interface ContextPart {

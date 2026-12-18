@@ -119,7 +119,24 @@ const ENDINGS = new Set([
   ...['', 'e', 's', 'es', 'd', 'ed', 'r', 'er', 'ers', 'or', 'ors', 'ing', 'ings', 'y', 'ly', 'ies', 'ied', 'ier'],
   ...['ion', 'ions', 'ation', 'ations', 'ition', 'itions', 'ive', 'ives', 'ively', 'ator', 'ators', 'ate', 'ates'],
   ...['ated', 'ating', 'ment', 'ments', 'ness', 'able', 'ible', 'ably', 'al', 'ally', 'ful', 'less', 'ity', 'ize'],
-  ...['ized', 'izes', 'izing', 'ise', 'ised', 'ish', 'ous', 'ure', 'ures', 'ence', 'ance', 'ant', 'ants', 'ent'],
+  ...[
+    'ized',
+    'izes',
+    'izing',
+    'ise',
+    'ised',
+    'ish',
+    'ous',
+    'ure',
+    'ures',
+    'ence',
+    'ance',
+    'ency',
+    'ancy',
+    'ant',
+    'ants',
+    'ent',
+  ],
   ...['en', 'n', 'ten', 'est', 'ist', 'ists', 'ism', 'ic', 'ical', 'ify', 'ee', 'eer', 'age', 'ages', 'ship', 'hood'],
 ]);
 
@@ -137,8 +154,12 @@ const inflected = (heard: string, term: string): boolean => {
   if (heard === term) return false;
   let shared = 0;
   while (shared < heard.length && shared < term.length && heard[shared] === term[shared]) shared += 1;
-  const last = heard[shared - 1] ?? '';
-  return shared >= 3 && isEnding(heard.slice(shared), last) && isEnding(term.slice(shared), last);
+  // Try every stem down to three letters: "consistent" / "Consistency" share "consisten" but split cleanly at "consist".
+  for (let stem = shared; stem >= 3; stem -= 1) {
+    const last = heard[stem - 1] ?? '';
+    if (isEnding(heard.slice(stem), last) && isEnding(term.slice(stem), last)) return true;
+  }
+  return false;
 };
 
 /** What is left of a turn's work budget. */
