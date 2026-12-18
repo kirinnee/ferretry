@@ -5,11 +5,12 @@ title: Merge Train
 
 # Merge Train
 
-Work lands on `rebuild/5.0-after` in **trains**: a timer on the owner's machine merges up to ten reviewed pull
+Work lands on `rebuild/5.0-after` in **trains**: a timer on the owner's machine merges up to fifteen reviewed pull
 requests into one `train/<n>` branch, runs the full CI set on it **once**, and a lead merges the train when it is
 green. A pull request in progress gets no paid CI at all; a reviewed one gets one cheap run. Owner decision
 2026-12-18 (A730). `main` is not on a train and keeps the rules in [CI/CD Workflows](./index.md). The evidence behind
-every number is [Merge Train Evidence](./merge-train-evidence.md).
+every number is [Merge Train Evidence](./merge-train-evidence.md). Settled 2026-12-18 by delorise, delegated by the
+owner on !A778: eject a culprit at once, trains of up to 15, the ruleset on at go-live, no separate diagram page.
 
 ---
 
@@ -22,7 +23,7 @@ every number is [Merge Train Evidence](./merge-train-evidence.md).
 | Local proof (`task ci:prove`, `Local-Proof:` trailer)             | not started (PR 3)                                           |
 | Ready CI and no CI while in progress (`ci.yaml`)                  | not started (PR 4)                                           |
 | `task pr:ready` / `pr:reviewing`, `train.ts status --pr`          | not started (PR 3 / PR 6)                                    |
-| Ruleset: a green train is the only way onto the base              | off until the cutter is live (owner turns it on)             |
+| Ruleset: a green train is the only way onto the base              | decided: on at the cutter's go-live                          |
 | Targeted re-run of failing files (bisect step)                    | not started (PR 5)                                           |
 | The cutter (`scripts/train/`, `config/train.yaml`, systemd timer) | not started (PR 6)                                           |
 | int-after reuses a green train's proof                            | not started (PR 7)                                           |
@@ -34,7 +35,7 @@ Until a row says built, the rule it describes is the target, and [CI/CD Workflow
 Measured on 2026-12-17: a full CI run costs ~690 vCPU-minutes, and a pull request cost **~1,770 vCPU-minutes
 (~$2.66) to land**, ~800 of it CI on pushes nobody had asked to prove. That demand kept the 64-vCPU Namespace cap
 **88% busy**, so a full run took **~4.4 h start to verdict** for ~32 min of work. A simulation of this policy on 14
-days of real merges, with the proposed cap of 15 and eject at once (below), gives **~362 vCPU-minutes (~$0.54) per PR, −80%**, runners **18% busy**, and a clean PR merged
+days of real merges, with trains of up to 15 and eject at once (below), gives **~362 vCPU-minutes (~$0.54) per PR, −80%**, runners **18% busy**, and a clean PR merged
 in **3.0 h p50 / 5.6 h p90** against 4.8 / 6.3 today. Sources, guesses and limits: [Merge Train Evidence](./merge-train-evidence.md).
 
 A green train also proves something per-PR runs never did: **the pull requests together**, on the exact tree that
@@ -92,7 +93,7 @@ A repository ruleset on `rebuild/5.0-after`, with an **empty bypass list**:
 
 A member PR is still marked merged when its train lands: the ruleset governs the update of the base (the train
 PR's merge), not which commits arrive with it. Since 2026-12-15, 97 of 98 landings were already PRs and no workflow
-pushes to the base, so the rule blocks nothing in use. **Turn it on when the cutter is live**, check it once with a
+pushes to the base, so the rule blocks nothing in use. **It goes on at the cutter's go-live** (decided 2026-12-18, owner-delegated), check it once with a
 throwaway PR (a direct `gh pr merge` must be refused), and turn it off only for an emergency the express train
 cannot carry.
 
@@ -127,7 +128,7 @@ one `Pr: #<n> <sha>` each) hold the members; `~/.local/share/fy-train/state.json
 | ------------------------------ | --------------------------------------------------------------------------- |
 | Day, 08:00–23:00               | ≥ 4 eligible, or the oldest eligible waited 2 h                             |
 |                                | but hold up to 30 min, once, while ≥ 2 open PRs carry `reviewing`           |
-| Night                          | at 03:00, everything eligible, at most 10                                   |
+| Night                          | at 03:00, everything eligible, at most 15                                   |
 |                                | after a train lands, the next is cut at once while eligible PRs remain      |
 | Any time                       | `train-now` label: cut now; `hotfix` label: express train (see the runbook) |
 
@@ -150,9 +151,7 @@ stateDiagram-v2
   red --> testing: infra failure, rerun once
   red --> baseRed: same files red on the bare base
   baseRed --> waiting: base fixed
-  red --> fixing: culprit found
-  fixing --> testing: fix pushed, re-cut
-  fixing --> testing: no fix or red again, eject and re-cut
+  red --> testing: culprit found, ejected, re-cut without it
   green --> landed: a lead merges
   landed --> waiting
   testing --> aborted: hotfix or manual abort
@@ -172,18 +171,20 @@ stateDiagram-v2
 4. **Otherwise bisect by cumulative prefixes**: targeted runs of only the failing files on the base plus the first
    k members in train order (never a half on its own: two halves can each pass and fail together), `ceil(log2 N)`
    steps. It finds one boundary; an interaction between two members shows up as the later one.
-5. **One fix round.** The suspect's own lane fixes **its own branch**, re-runs `task ci:prove`, and a lead re-adds
-   `ready`; the cutter re-cuts. Only a clash between two members may be fixed on the train, as a commit handed to
-   the cutter (`train.ts fix <sha>`, trailer `Train-Fix-For: #a #b`) — only the cutter pushes `train/<n>`.
-6. **Eject.** Still red, or no fix within 2 h: the train is **rebuilt from the base without it** — never reverted,
-   because a revert leaves the PR's head in the base and GitHub would mark it merged. It loses `ready`, gains
-   `train-ejected`, and gets a comment with the files and runs. Its dependants leave with it.
+5. **Eject at once** (`onRed.mode: eject-first`). As soon as step 3 or 4 names it, the train is **rebuilt from the
+   base without it** and the rest rerun — never reverted, because a revert leaves the PR's head in the base and
+   GitHub would mark it merged. It loses `ready`, gains `train-ejected`, and gets a comment with the files, the runs
+   and the one command to run. Its dependants leave with it. A clash between two members ejects the later one.
+6. **The fix rides the next train.** The ejected PR's own lane fixes **its own branch**, re-runs `task ci:prove`,
+   and a lead runs `task pr:ready`; it rejoins the queue like any READY PR, oldest first. Only the cutter ever
+   pushes `train/<n>`.
 
-**Proposed: eject at once** (`onRed.mode: eject-first`, owner decision pending). Steps 5 and 6 collapse: the suspect
-is ejected as soon as step 3 or 4 names it, the rest rerun at once, and the fix rides the next train. Holding a whole
-train for one fix is the policy's bottleneck: in the simulation it cuts the worst p90 from ~18 h to ~7 h for
-~$1.33 a day, at the price of ~5.5 ejections a day instead of ~1.8
-([evidence](./merge-train-evidence.md#what-the-policy-choices-cost)).
+**Why eject at once, not hold the train for a fix** (decided 2026-12-18 by delorise, delegated by the owner on
+!A778): with one train at a time, a held train makes every member wait for the slowest fix. In the simulation,
+ejecting at once cuts the worst p90 from ~18 h to ~7 h for ~$1.33 a day, at ~5.5 ejections a day instead of ~1.8
+([evidence](./merge-train-evidence.md#what-the-policy-choices-cost)). `onRed.mode: fix-hold` still exists (one fix
+round, `onRed.fixWaitMinutes`, clash fixes handed to the cutter as `train.ts fix <sha>` with a `Train-Fix-For:`
+trailer) for when week-one numbers say otherwise.
 
 ## Landing
 
@@ -202,37 +203,37 @@ MERGED**; one that does not within 15 minutes gets a comment and a lead alarm. O
 One file, in the repository, parsed with zod; an unknown key fails the tick. There is no host override: a change is
 a reviewed pull request ([Fact Ownership](../fact-ownership/index.md)).
 
-| Key                              | Default               | Meaning                                                        |
-| -------------------------------- | --------------------- | -------------------------------------------------------------- |
-| `base`                           | `rebuild/5.0-after`   | the branch trains land on                                      |
-| `timeZone`                       | `America/Los_Angeles` | every time below is local to it (IANA, DST-safe)               |
-| `day.from` / `day.to`            | `08:00` / `23:00`     | the day window                                                 |
-| `day.minReady`                   | 4                     | cut at this many eligible                                      |
-| `day.maxWaitMinutes`             | 120                   | or when the oldest eligible waited this long                   |
-| `day.reviewHold.minReviewing`    | 2                     | hold while this many PRs carry `reviewing`                     |
-| `day.reviewHold.maxMinutes`      | 30                    | at most this long, once per cut                                |
-| `night.cutAt`                    | `03:00`               | the night cut                                                  |
-| `night.followOn`                 | true                  | cut the next train as soon as one lands                        |
-| `maxSize`                        | 10                    | members per train (proposed: 15, owner decision pending)       |
-| `onRed.infraReruns`              | 1                     | re-runs of failed jobs for an infra failure                    |
-| `onRed.mode`                     | `fix-hold`            | `fix-hold` or `eject-first` (proposed, owner decision pending) |
-| `onRed.fixRounds`                | 1                     | `fix-hold`: fix rounds before eject                            |
-| `onRed.fixWaitMinutes`           | 120                   | `fix-hold`: time for that fix                                  |
-| `busy.namespaceQueuedMinutes`    | 3                     | a job queued longer than this means the runners are full       |
-| `notify.leads`                   | `[lizzette, joslynn]` | `fy send` to the first that accepts                            |
-| `board.card`                     | the Merge Train card  | the card whose status line the cutter writes                   |
-| `land.auto`                      | false                 | the cutter merges a green train itself                         |
-| `alarms.staleReadyMinutes`       | 180                   | an eligible PR waited this long with no train open             |
-| `alarms.trainRunningMinutes`     | 180                   | a train has been open this long                                |
-| `alarms.namespaceBusyMinutes`    | 120                   | the cutter has waited for runners this long                    |
-| `alarms.checksNotStartedMinutes` | 15                    | a train PR has no run started this long after a push           |
-| `alarms.greenUnmergedMinutes`    | 60                    | a green train has waited for a lead this long                  |
-| `github.account`                 | `kirinnee`            | the only `gh` account the cutter will act as                   |
+| Key                              | Default               | Meaning                                                  |
+| -------------------------------- | --------------------- | -------------------------------------------------------- |
+| `base`                           | `rebuild/5.0-after`   | the branch trains land on                                |
+| `timeZone`                       | `America/Los_Angeles` | every time below is local to it (IANA, DST-safe)         |
+| `day.from` / `day.to`            | `08:00` / `23:00`     | the day window                                           |
+| `day.minReady`                   | 4                     | cut at this many eligible                                |
+| `day.maxWaitMinutes`             | 120                   | or when the oldest eligible waited this long             |
+| `day.reviewHold.minReviewing`    | 2                     | hold while this many PRs carry `reviewing`               |
+| `day.reviewHold.maxMinutes`      | 30                    | at most this long, once per cut                          |
+| `night.cutAt`                    | `03:00`               | the night cut                                            |
+| `night.followOn`                 | true                  | cut the next train as soon as one lands                  |
+| `maxSize`                        | 15                    | members per train                                        |
+| `onRed.infraReruns`              | 1                     | re-runs of failed jobs for an infra failure              |
+| `onRed.mode`                     | `eject-first`         | `eject-first`, or `fix-hold` (see step 6)                |
+| `onRed.fixRounds`                | 1                     | `fix-hold`: fix rounds before eject                      |
+| `onRed.fixWaitMinutes`           | 120                   | `fix-hold`: time for that fix                            |
+| `busy.namespaceQueuedMinutes`    | 3                     | a job queued longer than this means the runners are full |
+| `notify.leads`                   | `[lizzette, joslynn]` | `fy send` to the first that accepts                      |
+| `board.card`                     | the Merge Train card  | the card whose status line the cutter writes             |
+| `land.auto`                      | false                 | the cutter merges a green train itself                   |
+| `alarms.staleReadyMinutes`       | 180                   | an eligible PR waited this long with no train open       |
+| `alarms.trainRunningMinutes`     | 180                   | a train has been open this long                          |
+| `alarms.namespaceBusyMinutes`    | 120                   | the cutter has waited for runners this long              |
+| `alarms.checksNotStartedMinutes` | 15                    | a train PR has no run started this long after a push     |
+| `alarms.greenUnmergedMinutes`    | 60                    | a green train has waited for a lead this long            |
+| `github.account`                 | `kirinnee`            | the only `gh` account the cutter will act as             |
 
 ## What people see
 
 - **The owner:** one board card, **Merge Train**, whose status line the cutter rewrites on every change, in PT:
-  `train 12: 6 PRs, testing, ETA 4:40 PM`, `train 12: red, waiting for fix #3601 until 6:10 PM`,
+  `train 12: 6 PRs, testing, ETA 4:40 PM`, `train 12: red, ejected #3601, rerunning 5 PRs`,
   `no train; 2 ready, next cut 3:00 AM`. The train PR is linked to it. ETA = cut time + the median of the last ten
   green trains (40 min until there are three). Progress never goes on the agenda.
 - **Leads:** `fy send` — `blocker` on red (the suspect, its files, the run), `action` on green (the merge command).
@@ -240,7 +241,7 @@ a reviewed pull request ([Fact Ownership](../fact-ownership/index.md)).
 
 **Alarms** go to the leads as `blocker`, **one per breach** (repeated only if it is still breached a full threshold
 later). Waiting and stuck are separate clocks: a stale eligible PR, a run that never started, a train open too long,
-a fix deadline passed, a green train nobody merged, runners full too long, a member not marked merged, and three
+a fix deadline passed (`fix-hold`), a green train nobody merged, runners full too long, a member not marked merged, and three
 failed ticks in a row (systemd `OnFailure=`). **Only owner action reaches the owner** (one agenda item): `gh` logged
 out or the wrong account active, or every lead unreachable.
 
