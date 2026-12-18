@@ -376,3 +376,49 @@ describe('round 4: the held lead the daemon expires is greyed whatever else happ
     expect(state.drafts.find(draft => draft.turn === 1)).toBeUndefined();
   });
 });
+
+describe('round 5: the not-sent drafts kept are the latest OUTCOMES, not the highest turn numbers', () => {
+  const rejected = (state: DraftState, turn: number, text: string): DraftState => {
+    let next = draftOnSnapshot(state, hearing(turn));
+    next = draftOnWords(next, { turn, text, final: false });
+    return draftOnSnapshot(next, listening(turn, { last: { turn, outcome: 'dropped', code: 'other_speaker' } }));
+  };
+  const expire = (state: DraftState, turn: number, over: number): DraftState =>
+    draftOnSnapshot(
+      state,
+      snap({ state: 'working', turn: over, last: { turn, outcome: 'dropped', code: 'speaker_unsure' } }),
+    );
+  /** Turn 2's words are held; another voice is rejected twice (turns 3, 4); then the daemon expires the held words. */
+  const expiredAfterTwoRejections = (): DraftState => {
+    let state = rejected(rejected(held(NO_DRAFTS, 2, 'okay so'), 3, 'buy now'), 4, 'sale today');
+    state = expire(state, 2, 4);
+    return draftOnWords(state, { turn: 2, text: 'okay so', final: true });
+  };
+
+  test('held words, two rejected other-voice phrases, then the expiry: the greyed bubble still has "That was me"', async () => {
+    const state = expiredAfterTwoRejections();
+    expect(state.drafts.find(draft => draft.turn === 2)).toMatchObject({
+      text: 'okay so',
+      notSent: 'speaker_unsure',
+    });
+    expect(state.drafts.filter(draft => draft.notSent !== undefined)).toHaveLength(2);
+    const shown = await draw(state);
+    expect(
+      shown.nodes.find(node => node.textContent?.includes('okay so'))?.querySelector('[data-live-draft-claim="2"]')
+        ?.textContent,
+    ).toBe('That was me');
+  });
+
+  test('the oldest outcome goes, whatever its turn number, and the screen order stays by turn', () => {
+    const state = expiredAfterTwoRejections();
+    expect(state.drafts.map(draft => draft.turn)).toEqual([2, 4]);
+  });
+
+  test('a fresh caller utterance after it stays clean: no lead, no greyed words, nothing held', () => {
+    let state = draftOnSnapshot(expiredAfterTwoRejections(), hearing(5));
+    state = draftOnWords(state, { turn: 5, text: 'we ship friday', final: false });
+    const fresh = state.drafts.find(draft => draft.turn === 5);
+    expect(fresh).toEqual({ turn: 5, text: 'we ship friday', final: false });
+    expect(state.drafts.filter(draft => draft.held === true)).toEqual([]);
+  });
+});

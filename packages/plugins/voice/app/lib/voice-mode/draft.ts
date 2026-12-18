@@ -59,6 +59,8 @@ export interface DraftState {
   readonly listening?: number;
   /** The turns the machine held with the words of earlier turns joined into them (state, not text): a drop of one of these is the hold running out, which takes the joined words with it. */
   readonly heldTurns?: readonly number[];
+  /** The turns of the not-sent drafts in the order their OUTCOMES arrived, oldest first: the cap evicts by this, never by turn number (drafts stay in turn order for the screen). */
+  readonly notSentOrder?: readonly number[];
 }
 
 export const NO_DRAFTS: DraftState = { drafts: [], ended: -1 };
@@ -72,11 +74,28 @@ export const MAX_NOT_SENT = 2;
 const isSpeakerDrop = (code: string | undefined): code is SpeakerDropCode =>
   code === SPEAKER_DROP_CODES.other || code === SPEAKER_DROP_CODES.unsure;
 
-/** Keeps only the newest {@link MAX_NOT_SENT} not-sent drafts. */
-const capNotSent = (drafts: readonly LiveDraft[]): readonly LiveDraft[] => {
-  const extra = drafts.filter(draft => draft.notSent !== undefined).slice(0, -MAX_NOT_SENT);
-  return extra.length === 0 ? drafts : drafts.filter(draft => !extra.includes(draft));
-};
+/**
+ * Keeps only the {@link MAX_NOT_SENT} not-sent drafts whose outcomes arrived LAST. The held words the daemon expires after two other
+ * voices were rejected have the lowest turn number and the newest outcome: they are the ones the person can still claim.
+ */
+function capNotSent(previous: DraftState, next: DraftState): DraftState {
+  const now = next.drafts.filter(draft => draft.notSent !== undefined).map(draft => draft.turn);
+  const before = (previous.notSentOrder ?? []).filter(turn => now.includes(turn));
+  const arrived = [...before, ...now.filter(turn => !before.includes(turn))];
+  const keep = arrived.slice(-MAX_NOT_SENT);
+  const drafts =
+    arrived.length <= MAX_NOT_SENT
+      ? next.drafts
+      : next.drafts.filter(draft => draft.notSent === undefined || keep.includes(draft.turn));
+  const { notSentOrder: _order, ...rest } = next;
+  const same =
+    keep.length === (previous.notSentOrder ?? []).length &&
+    keep.every((turn, at) => turn === previous.notSentOrder?.[at]);
+  const order = same ? previous.notSentOrder : keep;
+  return drafts === next.drafts && order === next.notSentOrder
+    ? next
+    : { ...rest, drafts, ...(order === undefined || order.length === 0 ? {} : { notSentOrder: order }) };
+}
 
 /** A draft that is a message (or greyed) is no longer held, and has taken what it joined into its text. */
 const settled = ({ held: _held, lead: _lead, own: _own, ...rest }: LiveDraft): LiveDraft => rest;
@@ -174,11 +193,14 @@ const withHeldTurn = (turns: readonly number[] | undefined, turn: number | undef
 
 const withDraft = (drafts: readonly LiveDraft[], next: LiveDraft): readonly LiveDraft[] => {
   const rest = drafts.filter(draft => draft.turn !== next.turn);
-  return capNotSent([...rest, next].sort((a, b) => a.turn - b.turn).slice(-MAX_DRAFTS));
+  return [...rest, next].sort((a, b) => a.turn - b.turn).slice(-MAX_DRAFTS);
 };
 
 /** What a snapshot says: a turn is being heard, or the last turn ended. */
-export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): DraftState {
+export const draftOnSnapshot = (state: DraftState, snapshot: StreamSnapshot): DraftState =>
+  capNotSent(state, snapshotDrafts(state, snapshot));
+
+function snapshotDrafts(state: DraftState, snapshot: StreamSnapshot): DraftState {
   let { drafts, ended } = state;
   const last = snapshot.last;
   if (last !== undefined) {
@@ -248,7 +270,12 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
  * a frame with the last one, so the final text arrives after the ack and must win over the interim words the bubble shows. Until the
  * chat row with the send id lands (the bubble is removed only then), the final is applied once; an interim one never.
  */
-export function draftOnWords(
+export const draftOnWords = (
+  state: DraftState,
+  words: { readonly turn: number; readonly text: string; readonly final: boolean },
+): DraftState => capNotSent(state, wordsDrafts(state, words));
+
+function wordsDrafts(
   state: DraftState,
   words: { readonly turn: number; readonly text: string; readonly final: boolean },
 ): DraftState {

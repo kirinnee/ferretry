@@ -10,10 +10,8 @@ import {
   StreamProtocolError,
   type ReplySpeakerApi,
   type SpeakerEmbedder,
-  type StreamSnapshot,
   type StreamStart,
   StreamStartSchema,
-  type StreamState,
   TICK_MS,
   TURN_MAX_MS,
   type TurnOutcome,
@@ -43,6 +41,7 @@ import { CLOSE_FOR, codeOf, sentenceOf } from './refusals.ts';
 import { ReplyOut } from './reply-out.ts';
 import { SHORT_HOLD } from '../speaker/held-short.ts';
 import { SpeakerGate } from './speaker-gate.ts';
+import { type Phase, snapshotOf, stateOf } from './snapshot.ts';
 import { HeldWords, TURN_MAX_SAMPLES, startsAfter } from './turn-end.ts';
 import { startTailSpeak } from './tail-speak.ts';
 import type { CodecPort, StreamCodec } from './opus.ts';
@@ -103,8 +102,6 @@ const NO_START_MS = 5_000;
 const OVERLOAD_AFTER = 3;
 /** The most audio ever held: a whole turn plus the backlog; a stuck engine call cannot grow it further. */
 const SAMPLES_CAP = Math.round((TURN_MAX_MS / 1000) * SECOND) + BACKLOG_KEEP;
-
-type Phase = 'loading' | 'idle' | 'hearing' | 'working';
 
 /**
  * One open voice stream: audio in, snapshots out, and the machine deciding when a turn ends and whether to send it.
@@ -670,12 +667,6 @@ export class VoiceStream implements SocketHandler {
 
   // ─── downlink ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private state(): StreamState {
-    if (this.phase === 'loading') return 'loading';
-    if (this.uplink.muted) return 'muted';
-    return this.phase === 'idle' ? 'listening' : this.phase;
-  }
-
   /** The spotter heard a stop word: inside a turn it is that turn's words now; with none open it is a bare stop of its own. */
   private keyword(words: string, onsetUnit: number): void {
     const bare = this.phase === 'idle';
@@ -703,18 +694,17 @@ export class VoiceStream implements SocketHandler {
     }
     const nonce = this.parts.nonce();
     this.nonces.issue(nonce);
-    const base: StreamSnapshot = {
-      v: 2,
-      state: this.state(),
+    const base = snapshotOf({
+      state: stateOf(this.phase, this.uplink.muted),
       nonce,
       turn: this.turn,
-      // Only a device on the audio timeline reads `began`: an older page refuses a snapshot key it does not know (review 3361).
-      ...(this.turnBegan === undefined || this.start?.timeline !== 1 ? {} : { began: this.turnBegan }),
-      ...(this.last === undefined ? {} : { last: this.last }),
+      began: this.turnBegan,
+      timeline: this.start?.timeline,
+      last: this.last,
       scanned: this.unitsScanned,
-      ...this.speaker.key(this.turn),
-      ...(this.fatal === undefined ? {} : { error: this.fatal }),
-    };
+      speaker: this.speaker.key(this.turn),
+      fatal: this.fatal,
+    });
     const reply = this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: nextSound() } : undefined;
     const kept =
       this.ferretId === undefined || this.parts.kept === undefined
