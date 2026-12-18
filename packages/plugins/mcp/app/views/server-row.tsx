@@ -74,6 +74,8 @@ export interface McpServerActions {
   readonly canSwitch: boolean;
   /** Turns one row on or off for this ferret or for its whole project; the list is read again after. */
   readonly switchRow: (server: McpInventoryServer, scope: 'ferret' | 'project', on: boolean) => Promise<void>;
+  /** The row switch being turned (`<server id>:<scope>`), while it is. */
+  readonly switching?: string | null;
   readonly checks: ReadonlyMap<string, McpCheckState>;
   readonly check: (server: McpInventoryServer) => Promise<void>;
   readonly signIn: (server: McpInventoryServer) => Promise<void>;
@@ -103,6 +105,7 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
   const [checks, setChecks] = useState<ReadonlyMap<string, McpCheckState>>(new Map());
   const [refusals, setRefusals] = useState<ReadonlyMap<string, PlainFailure>>(new Map());
   const [starting, setStarting] = useState<string | null>(null);
+  const [switching, setSwitching] = useState<string | null>(null);
   const [approvals, setApprovals] = useState<ReadonlyMap<string, McpApproveState>>(new Map());
   const [flow, setFlow] = useState<McpOAuthFlow | null>(null);
   const client = host?.client;
@@ -202,11 +205,14 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
   const switchRow = useCallback(
     async (server: McpInventoryServer, scope: 'ferret' | 'project', on: boolean): Promise<void> => {
       if (client === undefined || ferretId === undefined) return;
+      setSwitching(`${server.id}:${scope}`);
       try {
         await switchMcpServer(client, ferretId, server.id, scope, on);
         onSignedIn();
       } catch (error) {
         fail(server, error, 'switch');
+      } finally {
+        setSwitching(null);
       }
     },
     [client, ferretId, fail, onSignedIn],
@@ -269,6 +275,7 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
     canApprove: client !== undefined && ferretId !== undefined,
     canSwitch: client !== undefined && ferretId !== undefined,
     switchRow,
+    switching,
     approvals,
     askApprove,
     approve,
@@ -513,6 +520,8 @@ export function McpServerRow({
                   aria-pressed={on}
                   disabled={!online}
                   onClick={() => void actions.switchRow(server, scope, !on)}
+                  busy={actions.switching === `${server.id}:${scope}`}
+                  busyLabel="Switching…"
                   data-mcp-switch={scope}
                 >
                   {`${scope === 'ferret' ? 'This ferret' : 'Project'}: ${on ? 'on' : 'off'}`}

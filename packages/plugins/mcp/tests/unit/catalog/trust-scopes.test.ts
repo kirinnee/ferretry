@@ -487,3 +487,18 @@ describe('which organization is waiting', () => {
     expect(byLabel).toEqual({ liftoff: 'waiting', other: 'absent' });
   });
 });
+
+describe('the one write queue, for the repository files', () => {
+  test('update writes what the change answers, and writes nothing when it answers no document', async () => {
+    const w = world();
+    const first = await w.catalog.update(file => ({
+      file: { ...file, waiting: { f1: { key: 'k', digest: 'd' } } },
+      result: 'written',
+    }));
+    expect(first).toBe('written');
+    expect(w.state().waiting.f1?.digest).toBe('d');
+    const second = await w.catalog.update(() => ({ result: 'left alone' }));
+    expect(second).toBe('left alone');
+    expect(w.state().waiting.f1?.digest).toBe('d');
+  });
+});
