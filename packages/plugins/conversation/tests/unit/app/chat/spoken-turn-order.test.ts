@@ -382,3 +382,136 @@ describe('reload and echo handoff', () => {
     expect(() => writeSendAnchors('a', new Map(), denied)).not.toThrow();
   });
 });
+
+/** Round 3: only a NEW turn proves a held send was taken up, and only a travelling send can be taken up. */
+describe('a draft takes up a held spoken turn only when its turn is new', () => {
+  const queue = { state: 'queued', stateAt: iso(0), revision: 1, waitReason: 'busy' } as const;
+  const toolA1 = row('toolA1', 'tool');
+  const toolA2 = row('toolA2', 'tool');
+  const replyA1 = row('replyA1', 'assistant', 'Looking at task A first.');
+  const replyA2 = row('replyA2', 'assistant', 'Task A part two is done.');
+  const a1: HeldDraft = { id: 'turnA:0', turn: 'turnA', text: replyA1.text };
+  const a2: HeldDraft = { id: 'turnA:1', turn: 'turnA', text: replyA2.text };
+  const cancelled = (overrides: Partial<LedgerSendRecord> = {}) =>
+    spoken({
+      sendId: 'c',
+      message: 'never mind',
+      fate: 'cancelled',
+      fateAt: iso(-30_000),
+      acceptedAt: iso(-60_000),
+      path: 'native-inline',
+      ...overrides,
+    });
+
+  for (const [name, send] of [
+    ['native-inline', held()],
+    ['durable queue (busy)', spoken({ queue })],
+  ] as const) {
+    test(`the next block of the same busy turn leaves the ${name} send trailing, live and after reload`, () => {
+      const subject = scenario();
+      const tools = [old, toolA1];
+      subject.draw(tools, [], a1);
+      subject.draw([...tools, replyA1], [], { ...a1, ended: true, endedAt: T0 + 9_000 });
+      expect(ids(subject.draw([...tools, replyA1, toolA2], [send]))).toEqual([
+        'old',
+        'toolA1',
+        'replyA1',
+        'toolA2',
+        ledgerId,
+      ]);
+      const growing = subject.draw([...tools, replyA1, toolA2], [send], a2);
+      expect(ids(growing)).toEqual(['old', 'toolA1', 'replyA1', 'toolA2', 'draft:turnA:1', ledgerId]);
+      // The same turn's reply lands, then the owner's echo: no row ever moves.
+      const landed = subject.draw([...tools, replyA1, toolA2, replyA2], [send], a2);
+      expect(ids(landed)).toEqual(['old', 'toolA1', 'replyA1', 'toolA2', 'replyA2', ledgerId]);
+      // Nothing was promoted into a device anchor, so a reload cannot place the send above task A's rows.
+      expect(subject.memory().anchors.has('stream-1:3')).toBe(false);
+      const echo = row('echoB', 'user', '(voice) check the logs');
+      const after = subject.draw([...tools, replyA1, toolA2, replyA2, echo], [delivered({ path: 'native-inline' })]);
+      expect(ids(after)).toEqual(['old', 'toolA1', 'replyA1', 'toolA2', 'replyA2', ledgerId]);
+    });
+  }
+
+  test('a text-tool-text busy turn: B trails task A, then the NEXT turn takes it up and B stays above its draft', () => {
+    const subject = scenario();
+    const tools = [old, toolA1];
+    subject.draw(tools, [], a1);
+    subject.draw([...tools, replyA1], [], { ...a1, ended: true, endedAt: T0 + 9_000 });
+    subject.draw([...tools, replyA1, toolA2], [held()]);
+    subject.draw([...tools, replyA1, toolA2], [held()], a2);
+    const rows = [...tools, replyA1, toolA2, replyA2];
+    subject.draw(rows, [held()], { ...a2, ended: true, endedAt: T0 + 9_500 });
+    const b: HeldDraft = { id: 'turnB:0', turn: 'turnB', text: 'Checking the logs now.' };
+    const actual = subject.draw(rows, [held()], b);
+    expect(ids(actual)).toEqual(['old', 'toolA1', 'replyA1', 'toolA2', 'replyA2', ledgerId, 'draft:turnB:0']);
+    const echo = row('echoB', 'user', '(voice) check the logs');
+    const replyB = row('replyB', 'assistant', b.text);
+    const done = subject.draw([...rows, echo, replyB], [delivered({ path: 'native-inline' })], b);
+    expect(ids(done)).toEqual(['old', 'toolA1', 'replyA1', 'toolA2', 'replyA2', ledgerId, 'replyB']);
+  });
+
+  test('a harness with no turn on its draft keeps the earlier rule: a new draft takes up the held send', () => {
+    const subject = scenario();
+    subject.draw([old, toolA1], [], { id: 'A', text: 'Still on task A.' });
+    const actual = subject.draw([old, toolA1, row('replyA', 'assistant', 'Still on task A.')], [held()], {
+      id: 'B',
+      text: 'Checking the logs now.',
+    });
+    expect(ids(actual).slice(-2)).toEqual([ledgerId, 'draft:B']);
+  });
+
+  test('a cancelled native-inline note keeps its place when a new draft starts (no flicker)', () => {
+    const subject = scenario();
+    const tools = [old, toolA1];
+    const draftA: HeldDraft = { id: 'A', turn: 'A', text: 'Still on task A.' };
+    const replyA = row('replyA', 'assistant', draftA.text);
+    subject.draw(tools, [cancelled()]);
+    subject.draw(tools, [cancelled()], draftA);
+    const before = subject.draw([...tools, replyA], [cancelled(), held()], draftA);
+    const actual = subject.draw([...tools, replyA], [cancelled(), held()], { id: 'B', turn: 'B', text: 'Checking.' });
+    expect(ids(actual).indexOf('send:c')).toBe(ids(before).indexOf('send:c'));
+    // The held spoken turn, not the settled note, is what the new draft takes up (R2 race 3).
+    expect(ids(actual).slice(-2)).toEqual([ledgerId, 'draft:B']);
+  });
+
+  test('a cancelled note and a held send, first draft after both: the draft takes up the held send', () => {
+    const subject = scenario();
+    const rows = [old, toolA1, row('replyA', 'assistant', 'Done with A.')];
+    subject.draw(rows, [cancelled(), held()]);
+    const actual = subject.draw(rows, [cancelled(), held()], { id: 'B', turn: 'B', text: 'Checking the logs now.' });
+    const next = subject.draw(rows, [cancelled(), held()], {
+      id: 'B',
+      turn: 'B',
+      text: 'Checking the logs now, more.',
+    });
+    expect(ids(actual).slice(-2)).toEqual([ledgerId, 'draft:B']);
+    expect(ids(next)).toEqual(ids(actual));
+  });
+
+  test('a cancelled queued message is not taken up by a draft and never jumps', () => {
+    const subject = scenario();
+    const tools = [old, toolA1];
+    const cancelledQueued = cancelled({
+      sendId: 'q',
+      path: 'direct',
+      queue: { state: 'cancelled', stateAt: iso(-30_000), revision: 2 },
+    });
+    subject.draw(tools, [cancelledQueued]);
+    subject.draw(tools, [cancelledQueued], a1);
+    const before = subject.draw([...tools, replyA1], [cancelledQueued, spoken({ queue })], a1);
+    const actual = subject.draw([...tools, replyA1], [cancelledQueued, spoken({ queue })], {
+      id: 'turnB:0',
+      turn: 'turnB',
+      text: 'Checking the logs now.',
+    });
+    expect(ids(actual).indexOf('send:q')).toBe(ids(before).indexOf('send:q'));
+    expect(ids(actual).slice(-2)).toEqual([ledgerId, 'draft:turnB:0']);
+  });
+
+  test('a covered draft keeps no text in memory', () => {
+    const subject = scenario();
+    subject.draw([old], [], a1);
+    subject.draw([old, replyA1], [], a1);
+    expect(subject.memory().drafts.get('turnA:0')?.text).toBeUndefined();
+  });
+});

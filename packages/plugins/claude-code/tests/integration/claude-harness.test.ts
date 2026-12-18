@@ -2802,6 +2802,7 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     await writeHome(TRANSCRIPT, `${user('2026-12-17T10:00:00.000Z')}\n`);
     expect(await harness.replyDraft(FERRET, live)).toEqual({
       id: '2026-12-17T10:00:00.000Z:0',
+      turn: '2026-12-17T10:00:00.000Z',
       text: 'Let me look around first.',
     });
     // The first block lands; the pane now paints the next one, which gets the next id.
@@ -2823,6 +2824,7 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     );
     expect(await harness.replyDraft(FERRET, live)).toEqual({
       id: '2026-12-17T10:00:00.000Z:1',
+      turn: '2026-12-17T10:00:00.000Z',
       text: '<voice>Found it.</voice>\n\nTwo files.',
     });
   });
@@ -2888,9 +2890,17 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     });
     await next.start(spec(), runner({}), { names: [] } as never);
     await writeNext(TRANSCRIPT, `${landed}${harnessUser('2026-12-17T10:00:05.000Z', { isCompactSummary: true })}\n`);
-    expect(await next.replyDraft(FERRET, live)).toEqual({ id: '2026-12-17T10:00:00.000Z:1', text: 'Two files found.' });
+    expect(await next.replyDraft(FERRET, live)).toEqual({
+      id: '2026-12-17T10:00:00.000Z:1',
+      turn: '2026-12-17T10:00:00.000Z',
+      text: 'Two files found.',
+    });
     // A person's message after the compaction starts the next turn as ever.
     await writeNext(TRANSCRIPT, `${landed}${user('2026-12-17T10:01:00.000Z')}\n`);
-    expect(await next.replyDraft(FERRET, live)).toEqual({ id: '2026-12-17T10:01:00.000Z:0', text: 'Two files found.' });
+    expect(await next.replyDraft(FERRET, live)).toEqual({
+      id: '2026-12-17T10:01:00.000Z:0',
+      turn: '2026-12-17T10:01:00.000Z',
+      text: 'Two files found.',
+    });
   });
 });

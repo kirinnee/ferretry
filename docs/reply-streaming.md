@@ -92,9 +92,10 @@ A harness with nothing to switch shows **one plain line and no choice, never a d
 `GET /v1/events?sessionId=<id>&draft=1` adds `draft` frames to a session's own stream
 (`SessionReplyDraftSchema`, `packages/core/ferrets/contract/view/session-live.ts`):
 
-- `{ kind: 'draft', draft: { sessionId, id, at, from, text } }` — from character `from` on, the draft is `text`. The
+- `{ kind: 'draft', draft: { sessionId, id, turn?, at, from, text } }` — from character `from` on, the draft is `text`. The
   first frame a socket gets for an `id` has `from: 0`. A reader applies it with `applyDraftPiece`; a piece past what it
-  holds means it missed one, and it waits for the next `from: 0`.
+  holds means it missed one, and it waits for the next `from: 0`. `turn` (optional) names the turn the block belongs to: every
+  block of one turn shares it and a new turn has a new one (Claude Code and Codex send it; a harness that cannot tell omits it).
 - `{ kind: 'draft', draft: { sessionId, id, at, end: true } }` — that draft is over.
 
 A draft frame is not a journal event: nothing is stored and nothing replays. At most one burst of frames per 150 ms per
@@ -128,7 +129,15 @@ message after the turn's last user message (or a send of theirs still landing) t
 held the draft, that no other draft covered, and whose text, reduced to lowercase letters and digits, starts with the draft's
 first 60 such characters (a draft with fewer than 60 is covered only by a message that reduces to exactly the same text). The draft
 goes in the same render the real message appears, so there is no duplicate, no
-flicker and nothing lost. A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
+flicker and nothing lost.
+
+**A held spoken turn and a draft.** A spoken send the harness holds (native inline, native file, revive, or Ferretry's own
+queue) trails the conversation until the harness takes it up. Only a draft of a NEW `turn` proves that, and only for a send still
+travelling (sending or queued): the next block of the SAME turn, and a draft after a settled (cancelled or timed-out) note, take
+nothing up. A draft that names no turn keeps the older rule: any new draft takes the oldest held send up. The anchor is chosen
+once, kept in draw memory and persisted on this device until the echo lands.
+
+A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
 next user message appears.
 
 ## Voice

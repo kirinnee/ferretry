@@ -21,6 +21,8 @@ import type { TranscriptEntry } from './transcript-entries.ts';
 /** What the chat holds of one draft. */
 export interface HeldDraft {
   readonly id: string;
+  /** The turn this block belongs to (every block of one turn shares it); absent when the harness cannot tell. */
+  readonly turn?: string;
   /** The whole draft so far. */
   readonly text: string;
   /** The daemon said the draft is over (landed, interrupted or gone). */
@@ -41,6 +43,12 @@ export const draftRowId = (draftId: string): string => `draft:${draftId}`;
 /** How many draft-to-row memories a chat keeps: one per reply block, and a turn has few. */
 const MEMORY_LIMIT = 64;
 
+/** The turn field of whichever of these carries one (a piece may add it to a draft whose first piece had none). */
+const turnOf = (...sources: readonly { readonly turn?: string | undefined }[]): { readonly turn?: string } => {
+  const turn = sources.find(source => source.turn !== undefined)?.turn;
+  return turn === undefined ? {} : { turn };
+};
+
 /**
  * Applies one `draft` frame to what the chat holds. A piece with the held id applies at its `from`; a piece it cannot
  * apply (past what is held: a frame was missed) leaves the draft as it was; a piece of ANOTHER id replaces the draft only
@@ -48,15 +56,15 @@ const MEMORY_LIMIT = 64;
  */
 export const reduceDraft = (held: HeldDraft | null, frame: SessionReplyDraft, now: number): HeldDraft | null => {
   if (frame.end === true)
-    return held?.id === frame.id ? { id: held.id, text: held.text, ended: true, endedAt: now } : held;
+    return held?.id === frame.id ? { id: held.id, ...turnOf(held), text: held.text, ended: true, endedAt: now } : held;
   // The schema pairs `from` with `text`; a frame with neither is not a piece.
   if (frame.from === undefined || frame.text === undefined) return held;
   const piece = { from: frame.from, text: frame.text };
   if (held?.id === frame.id) {
     const next = applyDraftPiece(held.text, piece);
-    return next === undefined ? held : { id: frame.id, text: next };
+    return next === undefined ? held : { id: frame.id, ...turnOf(held, frame), text: next };
   }
-  return frame.from === 0 ? { id: frame.id, text: frame.text } : held;
+  return frame.from === 0 ? { id: frame.id, ...turnOf(frame), text: frame.text } : held;
 };
 
 /** Lowercase letters and digits only: what two renderings of one message have in common (markdown marks, wraps, spacing go). */
@@ -84,7 +92,9 @@ interface DraftNote {
   /** The draft proves THIS held send was taken up, even before the independent fate poll arrives. */
   readonly sendId?: string;
   readonly takenAfter?: ReadonlySet<string>;
-  /** Lets a newly arriving covering row retire the preceding draft in the same read as a new draft. */
+  /** The draft's turn, when its harness said one: a draft of a NEW turn proves a held send was taken up. */
+  readonly turn?: string;
+  /** Lets a newly arriving covering row retire the preceding draft in the same read as a new draft. Dropped once covered. */
   readonly text?: string;
 }
 
@@ -188,6 +198,15 @@ export const withDraft = (
   if (draft !== null) {
     let known = remembered.get(draft.id);
     if (known === undefined) {
+      // Only a SENDING or QUEUED send can be taken up: a settled note (cancelled, timed out) is never what a draft proves.
+      const travelling = (entry: TranscriptEntry): boolean =>
+        entry.ledger !== undefined &&
+        entry.settled === undefined &&
+        (entry.ledger.fate === 'accepted' || entry.ledger.fate === 'queued');
+      // The next block of the turn already drawn is not a take-up: the harness took the held send up at a turn boundary,
+      // so only a draft of a NEW turn proves it. A draft that names no turn keeps the older rule (any new draft).
+      const lastTurn = [...remembered.values()].at(-1)?.turn;
+      const sameTurn = draft.turn !== undefined && lastTurn === draft.turn;
       const earlierOpen = [...remembered.values()].some(
         old => old.covering === undefined && old.rowsAtEnd === undefined,
       );
@@ -199,15 +218,21 @@ export const withDraft = (
           entry.ledger !== undefined &&
           isSpokenInPlace(entry.ledger) &&
           !takenSends.has(entry.ledger.sendId) &&
-          !entries.slice(0, index).some(prior => prior.ledger !== undefined && isHeldByHarness(prior.ledger)),
+          !entries
+            .slice(0, index)
+            .some(prior => travelling(prior) && prior.ledger !== undefined && isHeldByHarness(prior.ledger)),
       );
-      const held = earlierOpen
-        ? undefined
-        : (active ??
-          entries.find(
-            entry =>
-              entry.ledger !== undefined && isHeldByHarness(entry.ledger) && !takenSends.has(entry.ledger.sendId),
-          ));
+      const held =
+        earlierOpen || sameTurn
+          ? undefined
+          : (active ??
+            entries.find(
+              entry =>
+                travelling(entry) &&
+                entry.ledger !== undefined &&
+                isHeldByHarness(entry.ledger) &&
+                !takenSends.has(entry.ledger.sendId),
+            ));
       known = {
         before: idsOf(entries),
         ...(held?.ledger === undefined
@@ -237,7 +262,8 @@ export const withDraft = (
     const coveringId = covering?.id ?? known.covering;
     note = {
       before: known.before,
-      text: draft.text,
+      ...(draft.turn === undefined ? {} : { turn: draft.turn }),
+      ...(coveringId === undefined ? { text: draft.text } : {}),
       ...(known.sendId === undefined ? {} : { sendId: known.sendId }),
       ...(known.takenAfter === undefined ? {} : { takenAfter: known.takenAfter }),
       ...(coveringId === undefined ? {} : { covering: coveringId }),

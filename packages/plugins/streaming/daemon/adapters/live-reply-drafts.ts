@@ -16,6 +16,10 @@ export const DRAFT_IDLE_FORGET_MS = 60_000;
 /** The schema's bound for a draft id. */
 const DRAFT_ID_MAX = 200;
 
+/** The harness's turn for the block, when it said one. */
+const turnOf = (got: { readonly turn?: string }): { readonly turn?: string } =>
+  got.turn === undefined ? {} : { turn: got.turn };
+
 /** One harness ask, owned by the source: its own abort, the readers still waiting on it, and when it was last wanted. */
 interface SharedAsk {
   readonly startedMs: number;
@@ -136,12 +140,12 @@ export class LiveReplyDrafts implements ReplyDraftSource {
   async #ask(read: ReadHarnessDraft, signal: AbortSignal): Promise<ReplyDraftReading | undefined> {
     const got = await read(signal);
     if (got === undefined || got.text === '' || got.id === '' || got.id.length > DRAFT_ID_MAX) return undefined;
-    if (got.text.length > SESSION_DRAFT_MAX_CHARS) return { id: got.id, text: '', tooLong: true };
+    if (got.text.length > SESSION_DRAFT_MAX_CHARS) return { id: got.id, ...turnOf(got), text: '', tooLong: true };
     const text = await this.redaction.read(scope => {
       if (scope.heldBack === undefined) return undefined;
       const masked = scope.text(got.text);
       return masked.slice(0, masked.length - scope.heldBack(masked));
     });
-    return text === undefined || text === '' ? undefined : { id: got.id, text };
+    return text === undefined || text === '' ? undefined : { id: got.id, ...turnOf(got), text };
   }
 }
