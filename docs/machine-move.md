@@ -87,9 +87,9 @@ Every relocate route that moves a ferret is a person's (`caller: 'person'`) and 
 governed device steps up with its passkey, as for any `fleet.configure` act, **and always proves a fresh `relocate-ferret`
 passkey on each machine before the move opens there** (the target's `POST /v1/relocate/offers`, the source's
 `POST /v1/relocate/:ferretId/preflight`), and the source's passkey is enforced at the step that stops the ferret too: the
-preview mints a one-use authorization (five minutes, in memory) bound to that device, that ferret and the target machine, and
-`POST /v1/relocate/:ferretId/export` spends it, or else proves a fresh `relocate-ferret` passkey of its own — a direct export
-with neither is refused `403 grant_step_up_required` before anything is stopped. All three routes name the act in their
+preview takes the target's SIGNED offer, verifies it, and mints a one-use authorization (five minutes, in memory) bound to that device, that ferret and that exact offer (its id and signature, so a second offer from the same machine is another key and does not spend it), and
+`POST /v1/relocate/:ferretId/export` spends it, or else proves a fresh `relocate-ferret` passkey of its own — a direct export, or one
+with a different offer than the one previewed, with neither is refused `403 grant_step_up_required` before anything is stopped. All three routes name the act in their
 capability demand, so the app's FIRST challenge already asks the right proof. Whatever the unlock and per-act step-up settings say (lead ruling 2026-12-18: a
 move is a cross-machine act, one of the lasting acts in [grants.md](grants.md)). The machine's own owner is asked nothing. A limited device is refused on both. A ferret can
 never move itself or another ([grants.md](grants.md)). Reading the stub ledger needs only `fleet.use`.

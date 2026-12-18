@@ -29,7 +29,7 @@ for (const dropAt of ['chunk', 'import'] as const)
     const source = await relayMachine(a.sourceIdentity, 'A', async (request, body, holder) => {
       const path = request.path;
       if (path.endsWith('/preflight'))
-        return await a.relocation.preflight(FERRET, PreflightRequestSchema.parse(body).to);
+        return await a.relocation.preflight(FERRET, PreflightRequestSchema.parse(body).offer);
       if (path.endsWith('/export'))
         return await a.relocation.export(FERRET, ExportRequestSchema.parse(body).offer, holder);
       if (path.includes('/chunks/'))
