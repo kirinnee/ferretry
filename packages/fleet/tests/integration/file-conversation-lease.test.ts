@@ -253,6 +253,53 @@ describe('FileConversationLeaseStore', () => {
     should(released).be.empty();
   });
 
+  it('should also remove the leases whose holder is gone when a session is released, and keep a live holder', async () => {
+    // Arrange
+    const fleet = await temporaryDirectory();
+    const starts = new Map([
+      [10, 5],
+      [20, 7],
+      [30, 9],
+    ]);
+    const store = new FileConversationLeaseStore(fleet, new FakeStarts(starts));
+    const other = (name: string, session: string, pid: number): ConversationLeaseClaim => ({
+      harness: 'claude',
+      conversation: ConversationIdSchema.parse(name),
+      holder: { pid, session },
+    });
+    await store.claim(other('dead-holder', 's-dead', 10), unknown);
+    await store.claim(other('reused-pid', 's-reused', 20), unknown);
+    await store.claim(other('live-holder', 's-live', 30), unknown);
+    await store.claim(other('mine', 's-1', 30), unknown);
+    starts.delete(10); // that process has exited
+    starts.set(20, 8); // that pid now belongs to a later process
+
+    // Act
+    const released = await store.releaseSession('s-1');
+
+    // Assert
+    should(released).eql(['mine']);
+    should((await readdir(path.join(fleet, 'shared', 'claude', '.leases'))).sort()).eql(['.lock', 'live-holder']);
+  });
+
+  it('should still let a claim take over a conversation after its dead holder was pruned', async () => {
+    // Arrange
+    const fleet = await temporaryDirectory();
+    const starts = new Map([[10, 5]]);
+    const store = new FileConversationLeaseStore(fleet, new FakeStarts(starts));
+    await store.claim(claim({ pid: 10, session: 's-gone' }), unknown);
+    starts.delete(10);
+    await store.releaseSession('s-1');
+    starts.set(11, 6);
+
+    // Act
+    const result = await store.claim(claim({ pid: 11, session: 's-2' }), unknown);
+
+    // Assert
+    should(result.kind).equal('claimed');
+    should((result as { decision: string }).decision).equal('create');
+  });
+
   it('should fail a release whose pool cannot be listed', async () => {
     // Arrange
     const fleet = await temporaryDirectory();

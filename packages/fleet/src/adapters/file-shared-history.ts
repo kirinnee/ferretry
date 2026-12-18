@@ -14,6 +14,7 @@ import {
   ConversationIdSchema,
   conversationLeaseDirectory,
   decideConversationLease,
+  holderProcessAlive,
   SharedHistoryAccessRefusedError,
   SharedHistoryUnavailableError,
   type SharedHistoryFileSystem,
@@ -894,10 +895,22 @@ export class FileConversationLeaseStore implements ConversationLeaseStore {
             if (conversation === undefined) continue;
             // An entry that cannot be read as a lease holds nothing this session can release.
             const lease = await readLease(folder, conversation).catch(() => undefined);
-            if (lease?.holder.session !== session) continue;
-            await folder.unlink(conversation);
-            released.push(lease.conversation);
-            removed = true;
+            if (lease === undefined) continue;
+            if (lease.holder.session === session) {
+              await folder.unlink(conversation);
+              released.push(lease.conversation);
+              removed = true;
+            } else if (
+              !holderProcessAlive(lease.holder, {
+                holderStart: await this.processes.startOf(lease.holder.pid),
+                holderSession: 'unknown',
+              })
+            ) {
+              // The scan already read it: a holder that is gone (the rule a claim takes over by) is dropped so the
+              // folder shrinks and every later scan under this lock is cheaper. Not reported as released.
+              await folder.unlink(conversation).catch(() => undefined);
+              removed = true;
+            }
           }
           if (removed) await folder.sync();
         });

@@ -1668,7 +1668,7 @@ function sameHolder(
 }
 
 /** Whether the process recorded on a lease is the one still running under that pid. */
-function holderProcessAlive(existing: ConversationLeaseHolder, facts: ConversationLeaseFacts): boolean {
+export function holderProcessAlive(existing: ConversationLeaseHolder, facts: ConversationLeaseFacts): boolean {
   if (facts.holderStart === undefined) return false;
   return existing.start === undefined || existing.start === facts.holderStart;
 }
