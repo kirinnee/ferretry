@@ -95,14 +95,24 @@ export function useSessionBrowser(
   const [ended, setEnded] = useState<readonly BrowserPageSummary[]>([]);
   // The pages the last answer listed, and the ones this reader is closing (their disappearance is the close it asked for).
   const seen = useRef<ReadonlyMap<string, BrowserPageSummary>>(new Map());
+  // Ids this reader closed, kept for the life of the scope: a stale answer that still lists one must never turn the close into an
+  // "Ended" ghost. An id leaves only when its close was refused AND a fresh read still lists the page.
   const closing = useRef<ReadonlySet<string>>(new Set());
+  const refused = useRef<ReadonlySet<string>>(new Set());
+  // A request clock: an answer that was asked for before the latest action reply is older than that reply, and is dropped.
+  const clock = useRef(0);
+  const lastReply = useRef(0);
 
   /** Reads an answer: a page that was listed and is gone, and that this reader did not close, ended elsewhere. */
   const observe = useCallback((next: BrowserStatus): void => {
     const now = new Map(next.pages.map(item => [item.id, item]));
     const gone = [...seen.current.values()].filter(item => !now.has(item.id) && !closing.current.has(item.id));
     seen.current = now;
-    closing.current = new Set([...closing.current].filter(id => now.has(id)));
+    const reinstated = [...refused.current].filter(id => now.has(id));
+    if (reinstated.length > 0) {
+      closing.current = new Set([...closing.current].filter(id => !reinstated.includes(id)));
+      refused.current = new Set([...refused.current].filter(id => !reinstated.includes(id)));
+    }
     setEnded(current => {
       const kept = current.filter(item => !now.has(item.id));
       const added = gone.filter(item => !kept.some(other => other.id === item.id));
@@ -114,17 +124,20 @@ export function useSessionBrowser(
   }, []);
 
   const read = useCallback(
-    (mine: number): Promise<void> =>
+    (mine: number): Promise<void> => {
+      clock.current += 1;
+      const started = clock.current;
       // Returned, so the feed-aware poll skips a tick while this read is parked (behind a locked machine's unlock).
-      fetchRemoteBrowserStatus(daemon, scope)
+      return fetchRemoteBrowserStatus(daemon, scope)
         .then(next => {
-          if (epoch.current !== mine) return;
+          if (epoch.current !== mine || started < lastReply.current) return;
           setStatus(next);
           if (next !== null) observe(next);
         })
         .catch(() => {
           // Unread proves nothing: the list says it cannot see the pages, and no reference is proved.
-        }),
+        });
+    },
     [daemon, scope, observe],
   );
 
@@ -135,6 +148,7 @@ export function useSessionBrowser(
     setEnded([]);
     seen.current = new Map();
     closing.current = new Set();
+    refused.current = new Set();
     return startFeedAwarePoll({
       read: () => read(mine),
       everyMs: pollMs,
@@ -153,12 +167,15 @@ export function useSessionBrowser(
       try {
         const result = await runRemoteBrowserAction(daemon, scope, action);
         if (epoch.current !== mine) return null;
+        clock.current += 1;
+        lastReply.current = clock.current;
         setStatus(result.status);
         observe(result.status);
         return result.status;
       } catch {
         // The page closed under the click, or the daemon refused: the next read says which.
-        if (closed !== undefined) closing.current = new Set([...closing.current].filter(id => id !== closed));
+        // Still closing until a fresh read lists the page: a reply lost after the daemon closed it must not leave a ghost.
+        if (closed !== undefined) refused.current = new Set(refused.current).add(closed);
         void read(mine);
         return null;
       }

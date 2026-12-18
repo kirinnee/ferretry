@@ -170,6 +170,80 @@ describe('useSessionBrowser', () => {
     renderer.unmount();
   });
 
+  test('should leave no ended ghost when a stale read that still lists the closed page lands after the close reply', async () => {
+    // Arrange — a read is in flight, parked on a status that still lists PAGE2.
+    const hand = handPoll();
+    let pages = [page('PAGE1'), page('PAGE2')];
+    let parked: ((status: unknown) => void) | undefined;
+    let park = false;
+    const { daemon } = fakeDaemon(route => {
+      if (route === ACT) {
+        pages = pages.filter(entry => entry.id !== 'PAGE2');
+        return { status: running(pages) };
+      }
+      if (park) {
+        park = false;
+        const stale = running(pages);
+        return new Promise(resolve => (parked = () => resolve(stale)));
+      }
+      return running(pages);
+    });
+    const { seen, renderer } = mount(daemon, { pollEnvironment: hand.environment });
+    await settle();
+    park = true;
+    run(() => hand.advance(PAGE_POLL_MS));
+    await settle();
+
+    // Act — the person closes PAGE2 and its reply lands first; then the older read answers, listing PAGE2 again.
+    await runAsync(async () => {
+      await seen.current.act({ action: 'close-page', pageId: 'PAGE2' });
+    });
+    await runAsync(async () => {
+      parked?.(undefined);
+    });
+    await settle();
+    expect(seen.current.status?.pages.map(entry => entry.id)).toEqual(['PAGE1']);
+
+    // Assert — the next read no longer lists PAGE2, and it is not ended.
+    run(() => hand.advance(PAGE_POLL_MS));
+    await settle();
+    expect(seen.current.ended).toEqual([]);
+    renderer.unmount();
+  });
+
+  test('should keep the close when its reply was lost, and show the page live again only when a fresh read still lists it', async () => {
+    // Arrange — the daemon closes PAGE2 but the reply is refused; PAGE3 is refused and really stays.
+    const hand = handPoll();
+    let pages = [page('PAGE1'), page('PAGE2'), page('PAGE3')];
+    const { daemon } = fakeDaemon((route, _session, body) => {
+      if (route === ACT) {
+        if ((body as { pageId?: string }).pageId === 'PAGE2') pages = pages.filter(entry => entry.id !== 'PAGE2');
+        return refusal(500, 'reply lost');
+      }
+      return running(pages);
+    });
+    const { seen, renderer } = mount(daemon, { pollEnvironment: hand.environment });
+    await settle();
+
+    // Act
+    await runAsync(async () => {
+      await seen.current.act({ action: 'close-page', pageId: 'PAGE2' });
+      await seen.current.act({ action: 'close-page', pageId: 'PAGE3' });
+    });
+    await settle();
+    run(() => hand.advance(PAGE_POLL_MS));
+    await settle();
+
+    // Assert — PAGE2 is gone by our own close (no ghost); PAGE3 stays live, and when another actor closes it, it is ended.
+    expect(seen.current.status?.pages.map(entry => entry.id)).toEqual(['PAGE1', 'PAGE3']);
+    expect(seen.current.ended).toEqual([]);
+    pages = pages.filter(entry => entry.id !== 'PAGE3');
+    run(() => hand.advance(PAGE_POLL_MS));
+    await settle();
+    expect(seen.current.ended.map(entry => entry.id)).toEqual(['PAGE3']);
+    renderer.unmount();
+  });
+
   test('should re-read after a refused act, and answer null', async () => {
     const { daemon, calls } = fakeDaemon(route =>
       route === ACT ? refusal(404, 'no such page') : running([page('PAGE1')]),
