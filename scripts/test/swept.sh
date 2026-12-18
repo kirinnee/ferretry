@@ -38,7 +38,8 @@ root_dir="$(git rev-parse --show-toplevel)"
 # are length-sensitive: a socket path has a 104-108 byte sun_path limit, and a turn instruction that
 # names a deeper file crosses the send-vs-paste threshold. `nix develop` on CI and macOS both set a
 # TMPDIR far longer than /tmp, so a run root under it broke a lifecycle test that passed before.
-base="/tmp"
+# FY_TEST_TMP_BASE moves it where /tmp cannot pin folders by identity (scripts/ci/test-tmp-base.sh says when).
+base="${FY_TEST_TMP_BASE:-/tmp}"
 [ ! -w "${base}" ] && base="${TMPDIR:-/tmp}"
 run_tmp=""
 
