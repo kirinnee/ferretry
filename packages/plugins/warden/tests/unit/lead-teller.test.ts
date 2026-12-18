@@ -1,0 +1,1020 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import {
+  LEAD_TOLD_RETENTION_MS,
+  parseLeadToldMemory,
+  pruneLeadTold,
+  sendToLead,
+  type LeadCause,
+  type LeadRequest,
+  type LeadToldMemory,
+  type WardenLeadTellerPorts,
+  WardenLeadTeller,
+  type WardenSessionView,
+} from '../../daemon/lib/index.ts';
+import { session } from './sweep-harness.ts';
+
+const NOW = Date.parse('2026-12-18T18:00:00.000Z');
+
+type Spec = {
+  readonly id: string;
+  readonly parent?: string;
+  readonly status?: 'running' | 'stopped' | 'completed' | 'failed';
+  readonly mode?: 'auto' | 'interactive';
+  readonly teammate?: string;
+};
+
+const view = (spec: Spec): WardenSessionView => {
+  const base = session({
+    id: spec.id,
+    status: spec.status ?? (spec.id === 'child' ? 'failed' : 'running'),
+    mode: spec.mode ?? 'auto',
+  });
+  return {
+    ...base,
+    config: {
+      ...base.config,
+      agent: 'a',
+      ...(spec.parent === undefined ? {} : { parent: spec.parent }),
+      ...(spec.teammate === undefined ? {} : { teammate: spec.teammate }),
+    },
+  };
+};
+
+const DEATH: LeadCause = {
+  kind: 'died',
+  dying: 'died because the agent crashed (exit 2)',
+  diedAt: '2026-12-18T17:50:00.000Z',
+  outcome: { status: 'left', why: { code: 'hourly_cap', times: 3, cap: 3 } },
+};
+
+/** The death cause, at another instant. */
+const diedAt = (at: string): LeadCause => ({
+  kind: 'died',
+  dying: 'died because the agent crashed (exit 2)',
+  diedAt: at,
+  outcome: { status: 'left', why: { code: 'hourly_cap', times: 3, cap: 3 } },
+});
+
+const request = (overrides: Partial<LeadRequest> = {}): LeadRequest => ({
+  sessionId: 'child',
+  cause: DEATH,
+  causeKey: 'child@2026-12-18T17:50:00.000Z',
+  ...overrides,
+});
+
+/** A teller over fakes for every port, and what each one saw. */
+function harness(
+  fleet: readonly WardenSessionView[],
+  options: {
+    readonly nudgeFails?: boolean;
+    readonly ownerWrite?: 'created' | 'unchanged' | 'rejected';
+    readonly readFails?: boolean;
+    readonly writeFails?: boolean;
+    readonly fleetFails?: boolean;
+    readonly memory?: unknown;
+    readonly mask?: (text: string) => Promise<string>;
+  } = {},
+) {
+  const nudges: { lead: string; message: string }[] = [];
+  const notes: { sessionId: string; sourceRef: string; subject: string; why: string; ping?: true }[] = [];
+  const journal: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
+  let stored: unknown = options.memory;
+  let now = NOW;
+  let live = fleet;
+  const ports: WardenLeadTellerPorts = {
+    mask: options.mask ?? (async text => text),
+    fleet: async () => {
+      if (options.fleetFails === true) throw new Error('fleet unreadable');
+      return live;
+    },
+    nudge: async (lead, message) => {
+      if (options.nudgeFails === true) throw new Error('typing refused');
+      nudges.push({ lead, message });
+    },
+    noteOwner: async notice => {
+      notes.push(notice);
+      return options.ownerWrite ?? 'created';
+    },
+    memory: {
+      read: async () => {
+        if (options.readFails === true) throw new Error('state damaged');
+        return stored;
+      },
+      write: async (memory: LeadToldMemory) => {
+        if (options.writeFails === true) throw new Error('disk full');
+        stored = memory;
+      },
+    },
+    journal: { record: (type, data) => journal.push({ type, data }) },
+    nowMs: () => now,
+  };
+  const teller = new WardenLeadTeller(ports);
+  return {
+    teller,
+    tell: async (request: LeadRequest) => {
+      const outcome = await teller.tell(request);
+      if (outcome !== 'pending') return outcome;
+      await teller.reconcile();
+      return (
+        Object.values(parseLeadToldMemory(stored)).find(
+          record => record.payload?.sessionId === request.sessionId && record.pending !== true,
+        )?.to ?? 'unsent'
+      );
+    },
+    ports,
+    nudges,
+    notes,
+    journal,
+    stored: () => stored as LeadToldMemory,
+    advance: (ms: number) => {
+      now += ms;
+    },
+    setFleet: (next: readonly WardenSessionView[]) => {
+      live = next;
+    },
+  };
+}
+
+const journalled = (h: ReturnType<typeof harness>, type: string) => h.journal.filter(entry => entry.type === type);
+
+describe('who is told', () => {
+  it('should tell the live autonomous lead, once, with the owner left out of it', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
+
+    // Act
+    const outcome = await h.tell(request());
+
+    // Assert
+    should(outcome).equal('lead');
+    should(h.nudges).have.length(1);
+    should(h.nudges[0]?.lead).equal('boss');
+    should(h.nudges[0]?.message).containEql('Warden notice about your ferret child (child)');
+    should(h.nudges[0]?.message).containEql('`fy resume child`');
+    should(h.notes).have.length(0);
+    should(journalled(h, 'fleet.warden_lead_told')[0]?.data).eql({
+      sessionId: 'child',
+      lead: 'boss',
+      anomalyKind: 'lead_died',
+    });
+  });
+
+  it('should name the ferret as its lead knows it', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss', teammate: 'wren' }), view({ id: 'boss' })]);
+
+    // Act
+    await h.tell(request());
+
+    // Assert
+    should(h.nudges[0]?.message).containEql('your ferret wren (child)');
+  });
+
+  it('should give the owner a quiet notice when the ferret is top-level, and never a buzz', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', status: 'failed' })]);
+
+    // Act
+    const outcome = await h.tell(request());
+
+    // Assert
+    should(outcome).equal('owner');
+    should(h.nudges).have.length(0);
+    should(h.notes).have.length(1);
+    should(h.notes[0]?.sessionId).equal('child');
+    should(h.notes[0]?.sourceRef).startWith('warden-lead-report.died.');
+    should(h.notes[0]?.why).containEql('`fy resume child`');
+    should(h.notes[0]).not.have.property('ping');
+    should(journalled(h, 'fleet.warden_lead_owner_noted')).have.length(1);
+  });
+
+  it('should never type into an interactive ferret: its lead is the owner', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'chat' }), view({ id: 'chat', mode: 'interactive' })]);
+
+    // Act
+    const outcome = await h.tell(request());
+
+    // Assert
+    should(outcome).equal('owner');
+    should(h.nudges).have.length(0);
+    should(h.notes).have.length(1);
+  });
+
+  it('should tell the next lead up the line when the nearest one has finished', async () => {
+    // Arrange
+    const h = harness([
+      view({ id: 'child', parent: 'boss' }),
+      view({ id: 'boss', parent: 'top', status: 'stopped' }),
+      view({ id: 'top' }),
+    ]);
+
+    // Act
+    await h.tell(request());
+
+    // Assert
+    should(h.nudges.map(sent => sent.lead)).eql(['top']);
+  });
+
+  it('should say the id when the fleet does not know the ferret', async () => {
+    // Arrange
+    const h = harness([]);
+
+    // Act
+    await h.tell(request({ sessionId: 'ghost', causeKey: 'ghost@1' }));
+
+    // Assert
+    should(h.notes[0]?.subject).containEql('ghost');
+  });
+});
+
+describe('never a flood', () => {
+  it('should record without delivery, and continue recording while an earlier recipient is stalled', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    h.ports.nudge = async () => {
+      entered();
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+    };
+    should(await h.teller.tell(request())).equal('pending');
+    should(h.nudges).have.length(0);
+    const drain = h.teller.reconcile();
+    await started;
+    should(await h.teller.tell(request({ causeKey: 'another-death' }))).equal('pending');
+    await h.teller.reconcile(); // overlapping drain is bounded rather than queued
+    release();
+    await drain;
+    should(Object.keys(h.stored())).have.length(2);
+  });
+
+  it('should supersede a proposal on committed No so a later lead gets only the rejection', async () => {
+    const h = harness([
+      view({ id: 'child', parent: 'boss' }),
+      view({ id: 'boss', parent: 'top' }),
+      view({ id: 'top' }),
+    ]);
+    const cause = {
+      kind: 'move_rejected',
+      from: 'a',
+      to: 'b',
+      because: 'investigation found it stuck',
+      why: { code: 'not_allowed' },
+    } as const;
+    await h.tell(request({ cause, causeKey: 'proposal', ownerItem: 'approval' }));
+    should(
+      await h.teller.tell(
+        request({
+          cause: { ...cause, why: { code: 'owner_declined' } },
+          causeKey: 'no',
+          supersedesOwnerItem: 'approval',
+        }),
+      ),
+    ).equal('pending');
+    h.setFleet([
+      view({ id: 'child', parent: 'boss' }),
+      view({ id: 'boss', parent: 'top', status: 'completed' }),
+      view({ id: 'top' }),
+    ]);
+    await h.teller.reconcile();
+    const next = h.nudges.filter(row => row.lead === 'top');
+    should(next).have.length(1);
+    should(next[0]?.message).containEql('The owner said No');
+    should(next[0]?.message).not.containEql('fy ferret move child -a b');
+    await h.teller.reconcile();
+    should(h.nudges.filter(row => row.lead === 'top')).have.length(1);
+  });
+
+  it('should bound one drain independently of the number of pending reports', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+    for (let n = 0; n < 10; n++) await h.teller.tell(request({ causeKey: `death-${n}` }));
+    await h.teller.reconcile();
+    should(h.nudges).have.length(8);
+    await h.teller.reconcile();
+    should(h.nudges).have.length(10);
+  });
+  it('should persist before sending and reuse the Mailbox id after a failed receipt write and restart', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
+    const write = h.ports.memory.write;
+    const attempts: (string | undefined)[] = [];
+    const delivered = new Set<string | undefined>();
+    let writes = 0;
+    h.ports.memory.write = async memory => {
+      if (++writes === 3) throw new Error('receipt failed');
+      await write(memory);
+    };
+    h.ports.nudge = async (_lead, _message, sendId) => {
+      should(Object.values(h.stored())[0]).containEql({ pending: true });
+      attempts.push(sendId);
+      delivered.add(sendId);
+    };
+    await h.tell(request());
+    await new WardenLeadTeller(h.ports).reconcile();
+    should(attempts).have.length(2);
+    should(attempts[0]).equal(attempts[1]);
+    should(attempts[0]).startWith('warden-lead-');
+    should(delivered.size).equal(1);
+    should(Object.values(h.stored())[0]).not.have.property('pending');
+  });
+
+  it('should recover an owner attempt after its receipt write fails without retrying the lead', async () => {
+    const h = harness([view({ id: 'child', status: 'failed' })]);
+    const write = h.ports.memory.write;
+    let writes = 0;
+    h.ports.memory.write = async memory => {
+      if (++writes === 3) throw new Error('receipt failed');
+      await write(memory);
+    };
+    await h.tell(request());
+    await new WardenLeadTeller(h.ports).reconcile();
+    should(h.notes.map(note => note.sourceRef)).have.length(2);
+    should(h.notes[0]?.sourceRef).equal(h.notes[1]?.sourceRef);
+    should(h.nudges).have.length(0);
+  });
+
+  it('should not hand a resolved incident to a new lead', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
+    await h.tell(request());
+    h.setFleet([view({ id: 'child', parent: 'boss', status: 'running' }), view({ id: 'boss', status: 'completed' })]);
+    await h.teller.reconcile();
+    should(h.notes).have.length(0);
+  });
+  it('should settle an incident whose ferret died again later, or whose limit has lifted, without telling a new lead', async () => {
+    // Arrange
+    const withState = (spec: Spec, state: Record<string, unknown>): WardenSessionView => {
+      const base = view(spec);
+      return { ...base, state: { ...base.state, ...state } } as WardenSessionView;
+    };
+    const died = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
+    const limited = harness([
+      withState({ id: 'child', parent: 'boss', status: 'running' }, { status: 'rate_limited' }),
+      view({ id: 'boss' }),
+    ]);
+    const moveCause: LeadCause = {
+      kind: 'cannot_move',
+      from: 'a',
+      because: 'a hit its usage limit',
+      why: { code: 'no_login', tried: 'Tried b.' },
+    };
+
+    // Act
+    await died.tell(request());
+    died.setFleet([
+      withState({ id: 'child', parent: 'boss', status: 'failed' }, { finishedAt: '2026-12-18T17:55:00.000Z' }),
+      view({ id: 'boss', status: 'completed' }),
+    ]);
+    await died.teller.reconcile();
+    await limited.tell(request({ cause: moveCause, causeKey: 'limit-1' }));
+    limited.setFleet([
+      view({ id: 'child', parent: 'boss', status: 'running' }),
+      view({ id: 'boss', status: 'completed' }),
+    ]);
+    await limited.teller.reconcile();
+
+    // Assert
+    for (const h of [died, limited]) {
+      should(Object.values(h.stored()).map(record => record.payload?.unresolved)).eql([false]);
+      should(h.nudges).have.length(1);
+      should(h.notes).have.length(0);
+    }
+  });
+  it('should reconcile an unresolved refusal without the action resubmitting it', async () => {
+    const h = harness([
+      view({ id: 'child', parent: 'boss', status: 'failed' }),
+      view({ id: 'boss', parent: 'top' }),
+      view({ id: 'top' }),
+    ]);
+    await h.tell(request());
+    h.setFleet([
+      view({ id: 'child', parent: 'boss', status: 'failed' }),
+      view({ id: 'boss', parent: 'top', status: 'completed' }),
+      view({ id: 'top' }),
+    ]);
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+    should(h.nudges.map(sent => sent.lead)).eql(['boss', 'top']);
+  });
+  it('should tell the same cause once however many sweeps see it', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
+
+    // Act
+    const outcomes = [];
+    for (let sweep = 0; sweep < 6; sweep += 1) outcomes.push(await h.tell(request()));
+
+    // Assert
+    should(outcomes).eql(['lead', 'already', 'already', 'already', 'already', 'already']);
+    should(h.nudges).have.length(1);
+  });
+
+  it('should tell a new death (a new cause key) again, and a different kind of cause too', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
+    const rejected: LeadCause = {
+      kind: 'move_rejected',
+      from: 'a',
+      to: 'b',
+      because: 'a hit its usage limit',
+      why: { code: 'not_allowed' },
+    };
+
+    // Act
+    await h.tell(request());
+    await h.tell(request({ causeKey: 'child@2026-12-18T17:55:00.000Z' }));
+    await h.tell(request({ cause: rejected, causeKey: 'a->b' }));
+
+    // Assert
+    should(h.nudges).have.length(3);
+  });
+
+  it('should tell one cause once even when two paths tell it at the same moment', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
+
+    // Act
+    const outcomes = await Promise.all([h.tell(request()), h.tell(request())]);
+
+    // Assert
+    should(outcomes.toSorted()).eql(['already', 'lead']);
+    should(h.nudges).have.length(1);
+  });
+
+  it('should tell the owner once, however many sweeps see a ferret nobody leads', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', status: 'failed' })]);
+
+    // Act
+    for (let sweep = 0; sweep < 4; sweep += 1) await h.tell(request());
+
+    // Assert
+    should(h.notes).have.length(1);
+  });
+
+  it('should tell the next lead once when the lead it told has finished since', async () => {
+    // Arrange
+    const h = harness([
+      view({ id: 'child', parent: 'boss', status: 'failed' }),
+      view({ id: 'boss', parent: 'top' }),
+      view({ id: 'top' }),
+    ]);
+    await h.tell(request());
+
+    // Act: the lead finishes; the same cause is seen again and again.
+    h.setFleet([
+      view({ id: 'child', parent: 'boss', status: 'failed' }),
+      view({ id: 'boss', parent: 'top', status: 'stopped' }),
+      view({ id: 'top' }),
+    ]);
+    const second = await h.tell(request());
+    const third = await h.tell(request());
+
+    // Assert
+    should([second, third]).eql(['lead', 'already']);
+    should(h.nudges.map(sent => sent.lead)).eql(['boss', 'top']);
+  });
+
+  it('should tell the owner once when the lead it told is gone from the records', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
+    await h.tell(request());
+
+    // Act
+    h.setFleet([view({ id: 'child', parent: 'boss', status: 'failed' })]);
+    const second = await h.tell(request());
+    const third = await h.tell(request());
+
+    // Assert
+    should([second, third]).eql(['owner', 'already']);
+    should(h.notes).have.length(1);
+  });
+
+  it('should retain an unresolved cause after a day without repeating it', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
+    await h.tell(request());
+
+    // Act
+    h.advance(LEAD_TOLD_RETENTION_MS - 60_000);
+    const within = await h.tell(request());
+    h.advance(120_000);
+    const after = await h.tell(request());
+
+    // Assert
+    should([within, after]).eql(['already', 'already']);
+    should(h.nudges).have.length(1);
+  });
+});
+
+describe('a message that cannot be typed', () => {
+  it('should skip a duplicate owner notice only when the exact owner item is still present', async () => {
+    for (const coverage of ['present', 'gone', 'unreadable'] as const) {
+      const h = harness([view({ id: 'child', status: 'failed' })]);
+      h.ports.ownerItemExists = async key => {
+        should(key).equal('exact-proposal');
+        if (coverage === 'unreadable') throw new Error('asks unavailable');
+        return coverage === 'present';
+      };
+      should(await h.tell(request({ ownerItem: 'exact-proposal' }))).equal('owner');
+      should(h.notes).have.length(coverage === 'present' ? 0 : 1);
+    }
+  });
+  it('should mask refusal text before lead delivery, truncation, storage and the quiet fallback', async () => {
+    const sentinel = 'SENTINEL_PRIVATE_REFUSAL';
+    for (const lead of [true, false]) {
+      const h = harness(
+        [view({ id: 'child', parent: 'boss', status: 'failed' }), ...(lead ? [view({ id: 'boss' })] : [])],
+        { mask: async text => text.replaceAll(sentinel, '[masked]') },
+      );
+      await h.tell(
+        request({
+          cause: { ...DEATH, outcome: { status: 'left', why: { code: 'refused', reason: sentinel } } } as LeadCause,
+        }),
+      );
+      should(JSON.stringify([h.nudges, h.notes, h.stored()])).not.containEql(sentinel);
+      should(JSON.stringify([h.nudges, h.notes])).containEql('[masked]');
+    }
+  });
+
+  it('should fail closed if masking fails at the key, report or delivery boundary', async () => {
+    for (const failAt of [1, 2, 99]) {
+      let calls = 0;
+      const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })], {
+        mask: async text => {
+          if (++calls === failAt || (failAt === 99 && text.startsWith('Warden notice') && calls >= 10))
+            throw new Error('vault unavailable');
+          return text;
+        },
+      });
+      const outcome = await h.tell(request());
+      should(outcome).equal('unsent');
+      should(h.nudges).have.length(0);
+      should(h.notes).have.length(0);
+    }
+  });
+
+  it('should quietly fall back after a failed lead send even if the caller claimed owner coverage', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })], {
+      nudgeFails: true,
+    });
+    should(await h.tell(request({ ownerFallback: false }))).equal('owner');
+    should(h.notes).have.length(1);
+  });
+  it('should be journalled once, fall back to the owner’s quiet list, and never be retried', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })], {
+      nudgeFails: true,
+    });
+
+    // Act
+    const outcomes = [];
+    for (let sweep = 0; sweep < 5; sweep += 1) outcomes.push(await h.tell(request()));
+
+    // Assert
+    should(outcomes).eql(['owner', 'already', 'already', 'already', 'already']);
+    should(journalled(h, 'fleet.warden_lead_unreached')).have.length(1);
+    should(journalled(h, 'fleet.warden_lead_unreached')[0]?.data).eql({
+      sessionId: 'child',
+      lead: 'boss',
+      anomalyKind: 'lead_died',
+    });
+    should(h.notes).have.length(1);
+  });
+
+  it('should be journalled once and left alone when the owner’s notice is refused too', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', status: 'failed' })], { ownerWrite: 'rejected' });
+
+    // Act
+    const outcomes = [];
+    for (let sweep = 0; sweep < 4; sweep += 1) outcomes.push(await h.tell(request()));
+
+    // Assert
+    should(outcomes).eql(['unsent', 'already', 'already', 'already']);
+    should(journalled(h, 'fleet.warden_lead_unsent')).have.length(1);
+    should(h.notes).have.length(1);
+  });
+
+  it('should treat a notice that is already open as told', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', status: 'failed' })], { ownerWrite: 'unchanged' });
+
+    // Act
+    const outcome = await h.tell(request());
+
+    // Assert
+    should(outcome).equal('owner');
+  });
+
+  it('should still fall back when only a boolean claims that the owner was told', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', status: 'failed' })]);
+
+    // Act
+    const first = await h.tell(request({ ownerFallback: false }));
+    const second = await h.tell(request({ ownerFallback: false }));
+
+    // Assert
+    should([first, second]).eql(['owner', 'already']);
+    should(h.notes).have.length(1);
+    should(h.nudges).have.length(0);
+  });
+
+  it('should send nothing when the memory of what was told cannot be read, and say so', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })], { readFails: true });
+
+    // Act
+    const outcome = await h.tell(request());
+
+    // Assert
+    should(outcome).equal('unsent');
+    should(h.nudges).have.length(0);
+    should(journalled(h, 'fleet.warden_lead_unsent')[0]?.data).containEql({ sessionId: 'child' });
+  });
+
+  it('should send nothing when the fleet cannot be read, and say so', async () => {
+    // Arrange
+    const h = harness([], { fleetFails: true });
+
+    // Act
+    const outcome = await h.tell(request());
+
+    // Assert
+    should(outcome).equal('unsent');
+    should(h.nudges).have.length(0);
+    should(journalled(h, 'fleet.warden_lead_unsent')).have.length(1);
+  });
+
+  it('should send nothing when the attempt cannot be persisted, and say so', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })], { writeFails: true });
+
+    // Act
+    const outcome = await h.tell(request());
+
+    // Assert
+    should(outcome).equal('unsent');
+    should(h.nudges).have.length(0);
+    should(journalled(h, 'fleet.warden_lead_unsent')[0]?.data).containEql({ why: 'remember' });
+  });
+});
+
+describe('the memory of what was told', () => {
+  it('should read nothing for anything that is not a record of told causes', () => {
+    should(parseLeadToldMemory(undefined)).eql({});
+    should(parseLeadToldMemory('x')).eql({});
+    should(parseLeadToldMemory([])).eql({});
+    should(
+      parseLeadToldMemory({
+        ok: { at: '2026-12-18T17:00:00.000Z', to: 'lead', lead: 'boss' },
+        noLead: { at: '2026-12-18T17:00:00.000Z', to: 'owner' },
+        badTo: { at: '2026-12-18T17:00:00.000Z', to: 'nobody' },
+        badAt: { at: 7, to: 'owner' },
+        notRecord: 3,
+        nothing: null,
+      }),
+    ).eql({
+      ok: { at: '2026-12-18T17:00:00.000Z', to: 'lead', lead: 'boss' },
+      noLead: { at: '2026-12-18T17:00:00.000Z', to: 'owner' },
+    });
+  });
+
+  it('should drop what was told more than a day ago, and what has no readable time', () => {
+    // Arrange
+    const memory: LeadToldMemory = {
+      fresh: { at: new Date(NOW - 3_600_000).toISOString(), to: 'owner' },
+      old: { at: new Date(NOW - LEAD_TOLD_RETENTION_MS - 1).toISOString(), to: 'owner' },
+      odd: { at: 'not a time', to: 'owner' },
+    };
+
+    // Act, Assert
+    should(Object.keys(pruneLeadTold(memory, NOW))).eql(['fresh']);
+  });
+
+  it('should tolerate a damaged memory by telling afresh', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })], { memory: 'garbage' });
+
+    // Act
+    const outcome = await h.tell(request());
+
+    // Assert
+    should(outcome).equal('lead');
+  });
+});
+
+describe('the one send path', () => {
+  it('should type the message and journal who was told', async () => {
+    // Arrange
+    const sent: string[][] = [];
+    const journal: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
+
+    // Act
+    const told = await sendToLead(
+      {
+        nudge: async (lead, message) => void sent.push([lead, message]),
+        journal: { record: (t, d) => journal.push({ type: t, data: d }) },
+      },
+      { sessionId: 'child', lead: 'boss', message: 'hello', anomalyKind: 'input_stuck' },
+    );
+
+    // Assert
+    should(told).be.true();
+    should(sent).eql([['boss', 'hello']]);
+    should(journal).eql([
+      { type: 'fleet.warden_lead_told', data: { sessionId: 'child', lead: 'boss', anomalyKind: 'input_stuck' } },
+    ]);
+  });
+
+  it('should journal a message that could not be typed and say so', async () => {
+    // Arrange
+    const journal: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
+
+    // Act
+    const told = await sendToLead(
+      {
+        nudge: async () => {
+          throw new Error('refused');
+        },
+        journal: { record: (t, d) => journal.push({ type: t, data: d }) },
+      },
+      { sessionId: 'child', lead: 'boss', message: 'hello', anomalyKind: 'inbox_stuck' },
+    );
+
+    // Assert
+    should(told).be.false();
+    should(journal).eql([
+      { type: 'fleet.warden_lead_unreached', data: { sessionId: 'child', lead: 'boss', anomalyKind: 'inbox_stuck' } },
+    ]);
+  });
+});
+
+describe('a lead that never reads its notice', () => {
+  const FLEET = () => [view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })];
+  type State = 'read' | 'unread' | 'absent';
+  /** A told cause whose passive receipt is read by the ports as `state`, and every question put to them. */
+  async function told(state: State | 'throws' | 'noPort') {
+    const h = harness(FLEET());
+    const asked: [string, string][] = [];
+    if (state !== 'noPort')
+      h.ports.passiveRead = async (lead, sendId) => {
+        asked.push([lead, sendId]);
+        if (state === 'throws') throw new Error('ledger unreadable');
+        return state;
+      };
+    await h.tell(request());
+    return { h, asked };
+  }
+  const MIN = 60_000;
+
+  it('should leave a notice alone until it has waited 30 minutes, then ask once whether it was read', async () => {
+    // Arrange
+    const { h, asked } = await told('read');
+
+    // Act
+    h.advance(29 * MIN);
+    await h.teller.reconcile();
+    const early = asked.length;
+    h.advance(2 * MIN);
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+
+    // Assert: a read notice is remembered as read and never probed or escalated again.
+    should(early).equal(0);
+    should(asked).have.length(1);
+    should(asked[0]?.[0]).equal('boss');
+    should(Object.values(h.stored())[0]?.read).be.true();
+    should(h.notes).have.length(0);
+  });
+
+  it('should give the owner ONE quiet notice, and say so, when the lead never read it', async () => {
+    // Arrange
+    const { h } = await told('unread');
+
+    // Act
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+    h.advance(60 * MIN);
+    await h.teller.reconcile();
+
+    // Assert
+    should(h.notes).have.length(1);
+    should(h.notes[0]?.why).containEql('the lead did not read its notice in 30 minutes');
+    should(h.notes[0]?.why).not.containEql('no live autonomous lead could receive');
+    should(h.notes[0]).not.have.property('ping');
+    const record = Object.values(h.stored())[0];
+    should(record?.to).equal('owner');
+    should(record?.unreadBy).equal('boss');
+    should(h.nudges).have.length(1);
+    should(journalled(h, 'fleet.warden_lead_unread')).have.length(1);
+    should(journalled(h, 'fleet.warden_lead_owner_noted')).have.length(0);
+  });
+
+  it('should say the lead did not read it even when the owner text was cut before its closing line', async () => {
+    // Arrange
+    const { h } = await told('unread');
+    const [key, record] = Object.entries(h.stored())[0] ?? [];
+    await h.ports.memory.write({
+      [key ?? '']: { ...record!, payload: { ...record!.payload!, why: 'cut short' } },
+    });
+
+    // Act
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+
+    // Assert
+    should(h.notes[0]?.why).equal(
+      'cut short\nNothing to answer: the lead did not read its notice in 30 minutes, so the Warden is telling you.',
+    );
+  });
+
+  it('should finish an interrupted fallback as an unread one', async () => {
+    // Arrange: the owner write was pending when the daemon stopped.
+    const { h } = await told('unread');
+    const [key, record] = Object.entries(h.stored())[0] ?? [];
+    await h.ports.memory.write({
+      [key ?? '']: { ...record!, to: 'owner', pending: true, unreadBy: 'boss' },
+    });
+
+    // Act
+    await h.teller.reconcile();
+
+    // Assert
+    should(h.notes).have.length(1);
+    should(h.notes[0]?.why).containEql('did not read its notice');
+    should(Object.values(h.stored())[0]?.unreadBy).equal('boss');
+  });
+
+  it('should remember a refused owner notice as tried, not retry it every sweep', async () => {
+    // Arrange
+    const h = harness(FLEET(), { ownerWrite: 'rejected' });
+    h.ports.passiveRead = async () => 'unread';
+    await h.tell(request());
+
+    // Act: the first telling fell back (the owner write is refused), so this lead never read anything.
+    const record = Object.values(h.stored())[0];
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+
+    // Assert
+    should(record?.to).equal('lead');
+    should(h.notes).have.length(1);
+    should(Object.values(h.stored())[0]?.to).equal('unsent');
+    should(journalled(h, 'fleet.warden_lead_unsent')).have.length(1);
+  });
+
+  it('should fall back to nobody when whether it was read cannot be known', async () => {
+    for (const state of ['absent', 'throws', 'noPort'] as const) {
+      // Arrange
+      const { h } = await told(state);
+
+      // Act
+      h.advance(31 * MIN);
+      await h.teller.reconcile();
+
+      // Assert
+      should(h.notes).have.length(0);
+      should(Object.values(h.stored())[0]?.to).equal('lead');
+    }
+  });
+
+  /** `count` told causes (each its own key), delivered to the lead, whose receipts are then 31 minutes old. */
+  async function agedCauses(count: number, state: State) {
+    const h = harness(FLEET());
+    const asked: string[] = [];
+    h.ports.passiveRead = async (_lead, sendId) => {
+      asked.push(sendId);
+      return state;
+    };
+    for (let index = 1; index <= count; index++)
+      await h.teller.tell(request({ causeKey: `child@${index}`, cause: diedAt(`2026-12-18T17:${index}:00.000Z`) }));
+    while (Object.values(h.stored()).some(record => record.pending === true)) await h.teller.reconcile();
+    h.advance(31 * MIN);
+    return { h, asked };
+  }
+
+  it('should remember an absent answer, and never ask about that notice again', async () => {
+    // Arrange
+    const { h, asked } = await agedCauses(1, 'absent');
+
+    // Act
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+
+    // Assert
+    should(asked).have.length(1);
+    should(h.notes).have.length(0);
+  });
+
+  it('should ask again after a failed answer, since a failure is not knowledge', async () => {
+    // Arrange
+    const { h, asked } = await told('throws');
+
+    // Act
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+
+    // Assert
+    should(asked).have.length(2);
+    should(h.notes).have.length(0);
+  });
+
+  it('should ask at most eight questions in one drain, and the rest on the next ones', async () => {
+    // Arrange
+    const { h, asked } = await agedCauses(10, 'absent');
+
+    // Act
+    await h.teller.reconcile();
+    const first = asked.length;
+    await h.teller.reconcile();
+    const second = asked.length;
+    await h.teller.reconcile();
+
+    // Assert: each notice is asked once; none is asked twice.
+    should(first).equal(8);
+    should(second).equal(10);
+    should(asked.length).equal(10);
+    should(new Set(asked).size).equal(10);
+  });
+
+  it('should not let a probe spend the delivery budget, nor deliver past the budget of eight', async () => {
+    // Arrange: one aged notice that was never read, listed AFTER eight reports still to be told.
+    const { h } = await agedCauses(1, 'unread');
+    const [old] = Object.entries(h.stored());
+    for (let index = 1; index <= 8; index++)
+      await h.teller.tell(
+        request({ causeKey: `child@fresh${index}`, cause: diedAt(`2026-12-18T17:5${index}:00.000Z`) }),
+      );
+    await h.ports.memory.write(
+      Object.fromEntries([...Object.entries(h.stored()).filter(([key]) => key !== old?.[0]), old!]),
+    );
+
+    // Act
+    await h.teller.reconcile();
+    const early = h.notes.length;
+    await h.teller.reconcile();
+
+    // Assert: the eight deliveries used the budget, so the owner fallback waited one drain; it is not lost.
+    should(early).equal(0);
+    should(h.notes).have.length(1);
+    should(h.notes[0]?.why).containEql('did not read its notice');
+  });
+
+  it('should not ask more than eight questions even when each answer is "unread"', async () => {
+    // Arrange
+    const { h, asked } = await agedCauses(10, 'unread');
+
+    // Act
+    await h.teller.reconcile();
+
+    // Assert
+    should(asked).have.length(8);
+    should(h.notes).have.length(8);
+  });
+
+  it('should not probe a cause that is no longer open, or a lead that has finished (that is the handoff)', async () => {
+    // Arrange
+    const { h, asked } = await told('unread');
+
+    // Act: the ferret came back, so there is nothing left to read.
+    h.setFleet([view({ id: 'child', parent: 'boss', status: 'running' }), view({ id: 'boss' })]);
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+
+    // Assert
+    should(asked).have.length(0);
+    should(h.notes).have.length(0);
+  });
+
+  it('should read the fleet once per drain, however many reports it carries, and outside the recording lock', async () => {
+    // Arrange
+    const h = harness(FLEET());
+    for (const index of [1, 2, 3])
+      await h.teller.tell(
+        request({ causeKey: `child@${index}`, cause: { ...DEATH, diedAt: `2026-12-18T17:5${index}:00.000Z` } }),
+      );
+    let reads = 0;
+    const read = h.ports.fleet;
+    h.ports.fleet = async () => {
+      reads += 1;
+      return await read();
+    };
+
+    // Act
+    await h.teller.reconcile();
+
+    // Assert
+    should(reads).equal(1);
+    should(h.nudges).have.length(3);
+  });
+});

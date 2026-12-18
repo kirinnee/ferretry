@@ -1,6 +1,8 @@
+import { recordCommittedDeclines } from './lib/lead-answer-feed.ts';
+import { StateLeadAnswerCursor } from './adapters/state-store.ts';
 import { posix } from 'node:path';
 import { milliseconds } from '@ferretry/std';
-import { type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, isOwner, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, type FerretsApi, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
@@ -24,6 +26,7 @@ import {
   StateWardenJevCheckLog,
   StateWardenReportFiles,
   StateAutoMoveLedger,
+  StateLeadTold,
   StateWardenStateStore,
   WardenReportReader,
   runtimesWardenAgents,
@@ -73,6 +76,7 @@ import {
   parseAutoMoveMemory,
   waitingFerrets,
   WardenAutoMoveService,
+  WardenLeadTeller,
   COMMAND_PROMPT_REF,
   WardenCommandPrompts,
   WardenDialogClear,
@@ -217,6 +221,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     acted,
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
+    leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
   });
   const fleetNow = async () => await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
 
@@ -268,6 +273,43 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     return on;
   };
 
+  // ── telling the lead: a ferret that died, a move that was refused, a ferret that cannot move (`lead-teller.ts`) ─────────
+  // One passive inbox receipt per ferret and cause, drained independently of remedies to the live autonomous lead; where nobody leads the
+  // ferret (top-level, an interactive lead, a lead gone) the owner gets a QUIET notice on their agenda, never a phone buzz.
+  const leadMemory = new StateLeadTold(kernel.state);
+  const leadTeller = new WardenLeadTeller({
+    fleet: fleetNow,
+    nudge: async (lead, message, sendId) => {
+      // Accounts' owner hold includes handed-over surfaces and pending owner input. Unknown is held, never typed blind.
+      if (host.accounts?.()?.ownerHold?.(lead) !== false)
+        throw new Error('lead surface held or hold check unavailable');
+      const sent = await conversation.send(
+        lead as FerretId,
+        { kind: 'warden', delivery: 'live-lead' },
+        { message, ...(sendId === undefined ? {} : { sendId }), label: 'action' },
+      );
+      if (!sent.ok || sent.value.fate !== 'delivered')
+        throw new Error('lead notice has no confirmed passive inbox receipt');
+    },
+    passiveRead: async (lead, sendId) => (await conversation.passiveRead?.(lead as FerretId, sendId)) ?? 'absent',
+    mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
+    noteOwner: async notice =>
+      (
+        await agenda.noticeOutcome(notice.sessionId, {
+          sourceRef: notice.sourceRef,
+          subject: notice.subject,
+          why: await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(notice.why)),
+          context: 'A ferret died, or could not be moved, and no live autonomous lead could receive this notice.',
+          howToResolve: 'Nothing to answer. The commands above are yours to run if you want to act on it.',
+        })
+      ).write,
+    ownerItemExists: async key =>
+      (await asks.find({ key: RaiseKeySchema.parse(key), state: ['open'], limit: 1 })).rows.length > 0,
+    memory: leadMemory,
+    journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+    nowMs,
+  });
+
   // ── auto-revive: today's default-on revive, resuming through Ferrets under today's automatic refusals ─────────────
   // It revives only a ferret that DIED (status `failed`, its last terminal event an abnormal exit: `classifyEnd`). What
   // the session journal said is now Ferrets' own `FerretSummary.cause`, read back as that one event (`reviveEventsOf`).
@@ -295,7 +337,9 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         notice.kind === 'cap'
           ? {
               sourceRef: 'warden-revive-cap',
-              subject: `${notice.title}: ${notice.subject}`,
+              subject: await maskedRedactor(kernel.redaction).batch(
+                async scrub => await scrub.text(`${notice.title}: ${notice.subject}`),
+              ),
               why: notice.why,
               context: 'Auto-revive left one ferret stopped after it died four times in an hour.',
               howToResolve: 'Nothing to answer. Look at why it keeps dying, then resume it yourself.',
@@ -311,6 +355,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       );
     },
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+    lead: async request => await leadTeller.tell(request),
   });
 
   // ── investigators ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -337,7 +382,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     () => kernel.clock.now() as string,
     async () => parseStoredWardenConfig(await configStore.read()).config.staleAfterMs,
   );
-  const moveLedger = new StateAutoMoveLedger(kernel.state);
+  const moveLedger = new StateAutoMoveLedger(kernel.state, leadMemory);
   /** The ferrets the mover remembers waiting for a limit to reset: read again once Ferrets stops showing the limit. */
   const waitingForReset = async (): Promise<readonly string[]> => {
     try {
@@ -388,10 +433,17 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     nowIso,
   );
   const autoMove = new WardenAutoMoveService({
-    failed: async (sessionId, detail, quiet) => await autoMoveFailures.note(sessionId, detail, quiet),
+    mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
+    failed: async (sessionId, detail, quiet) =>
+      await autoMoveFailures.note(
+        sessionId,
+        await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(detail)),
+        quiet,
+      ),
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
     movedByItself: async sessionId => await agenda.withdrawMoveProposals(sessionId),
+    lead: async request => await leadTeller.tell(request),
     facts: async () => await facts.facts(),
     // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
     // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to move.
@@ -484,6 +536,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       const proposal = proposalOfKey(answer.raiseKey);
       if (proposal === undefined) return 'applied';
       if (!isOwner(answer.by)) return { refused: 'Only you can approve moving a ferret to another login.' };
+      // No commits immediately. Its report is recovered from the durable answer feed by the separate drain.
       if (answer.answer.effect !== 'approve') return 'applied';
       const config = parseStoredWardenConfig(await configStore.read()).config;
       const moved = await autoMove.approve(proposal, config, nowMs());
@@ -495,7 +548,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const stuckPorts: StuckAskerPorts = {
     guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
     redactor: maskedRedactor(kernel.redaction),
-    state: new StateWardenStateStore(kernel.state),
+    state: new StateWardenStateStore(kernel.state, leadMemory),
     config: configStore,
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
     nowMs,
@@ -657,11 +710,27 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     flagged = now;
   };
 
+  const leadAnswers = new StateLeadAnswerCursor(kernel.state);
+  let drainingLeadReports = false;
+  const drainLeadReports = async (): Promise<void> => {
+    if (drainingLeadReports) return;
+    drainingLeadReports = true;
+    try {
+      await recordCommittedDeclines(asks, leadAnswers, proposal => autoMove.declined(proposal));
+      await leadTeller.reconcile();
+    } catch {
+      // Outbox and answer cursor are durable; the next sweep retries without holding up any remedy.
+    } finally {
+      drainingLeadReports = false;
+    }
+  };
+
   // The loop drives the service through its own wrapper so a timer tick and a manual run share one chain.
   const loop = new WardenSweepLoop(
     {
       run: async options => {
         const view = await service.run(options);
+        void drainLeadReports();
         announce(view);
         return view;
       },

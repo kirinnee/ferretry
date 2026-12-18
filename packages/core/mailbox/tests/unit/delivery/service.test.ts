@@ -409,6 +409,30 @@ function request(overrides: Partial<Parameters<SessionSendService['send']>[0]> =
 }
 
 describe('send to an idle prompt', () => {
+  it('refuses every retry or Enter for a passive receipt even if its fate is stranded', async () => {
+    const w = parts();
+    const passive = {
+      sendId: 'passive',
+      passive: true,
+      acceptedAt: NOW,
+      acceptedTurn: 0,
+      path: 'turn-file',
+      fate: 'accepted',
+      message: 'passive notice',
+      matchText: 'Read the file /state/turns/turn-004.md now, then follow it.',
+    } as const;
+    w.ledger.records.set('passive', passive);
+    await w.service.reattempt(ID, 'passive', { by: 'daemon' }).then(
+      () => should.fail('', '', 'passive retry must be refused'),
+      error => should(error.message).containEql('passive'),
+    );
+    await w.service.submit(ID, 'passive').then(
+      () => should.fail('', '', 'passive Enter must be refused'),
+      error => should(error.message).containEql('passive'),
+    );
+    should(await w.service.resubmit(ID, 'passive')).eql(passive);
+    should(await w.service.resubmitStuck(ID, 'passive')).equal('refused');
+  });
   it('writes the turn document, accepts the send, types it, and only then advances the turn', async () => {
     const { service, repository, ledger, terminal, turns } = parts();
     const outcome = await service.send(request());

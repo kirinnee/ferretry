@@ -25,7 +25,9 @@ export interface MailboxRefusal {
  * other consumer naming it is refused `forbidden` before anything is read or typed.
  * `warden` (additive, D2 #19) is Ferretry's own watchdog speaking: its words are typed bare, recorded as the DAEMON's
  * (`senderKind: 'daemon'`, `by` Ferretry's Warden), never as the owner's own message and never as a ferret's:
- * a notice is not kept, retried or counted as the owner's.
+ * a notice is not kept, retried or counted as the owner's. `delivery: 'live-lead'` is a courtesy checked again inside the
+ * recipient's lifecycle lock: live and autonomous, held surfaces refused. It writes a passive inbox receipt in the send
+ * ledger in one append: never a harness key, queue or tracker retry. The next independently requested turn carries it.
  * `agenda` is the same for Agenda's turn-end check (its nudge words, built inside Agenda from fixed text): accepted only
  * from the Agenda's plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Agenda).
  * `loops` is the same for the loops runner (a wake or nudge built inside the loops plugin from fixed text): accepted only
@@ -35,7 +37,7 @@ export interface MailboxRefusal {
 export type MailboxCaller =
   | { readonly kind: 'owner' }
   | { readonly kind: 'ferret'; readonly ferret: FerretId }
-  | { readonly kind: 'warden' }
+  | { readonly kind: 'warden'; readonly delivery?: 'live-lead' }
   | { readonly kind: 'agenda' }
   | { readonly kind: 'loops' };
 
@@ -101,6 +103,11 @@ export interface MailboxApi extends MailboxQueueApi {
    * that fails answers nothing. The Warden's `inbox_stuck` sweep asks it before it judges a queue.
    */
   deliveryLook?(ferret: FerretId): Promise<void>;
+  /**
+   * Additive: whether a ferret has read a passive inbox notice (see {@link MailboxCaller}): `read` once a turn that landed
+   * carried it, `unread` while none did, `absent` when there is no such notice. A pure read of the send ledger: no pane, no key.
+   */
+  passiveRead?(ferret: FerretId, sendId: string): Promise<'read' | 'unread' | 'absent'>;
 }
 
 /** What the Mailbox serves: its queue and the send path. */

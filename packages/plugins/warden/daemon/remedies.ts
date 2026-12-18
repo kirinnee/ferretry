@@ -28,6 +28,8 @@ export interface WardenRemedyHost {
    * could not be reached). The resume stands; the notice's failure is journalled apart from it.
    */
   readonly noticeUndelivered?: (ferret: string, reason: string) => void;
+  /** A lead's owner-held surface, checked before a courtesy send. Unknown is held. */
+  readonly leadHeld?: (ferret: string) => boolean;
 }
 
 /** Ferrets ANSWERED that it would not start the ferret, before it committed a relaunch: nothing was started. */
@@ -68,8 +70,14 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   // D2 #19: every word the Warden types is Conversation's `warden` caller (today's `origin: 'daemon'`, authored by Ferretry's
   // Warden), so a notice is never recorded as the owner's own message, never retried on a person's behalf, and the
   // sweep's input_stuck / inbox_stuck looks can tell it apart. It is never sent as the owner or as a ferret.
-  const say = async (ferret: string, message: string): Promise<void> => {
-    const sent = await conversation.send(ferret as FerretId, { kind: 'warden' }, { message, label: 'action' });
+  const say = async (ferret: string, message: string, delivery?: 'live-lead'): Promise<void> => {
+    if (delivery === 'live-lead' && host.leadHeld?.(ferret) !== false)
+      throw new Error('lead surface held or hold check unavailable');
+    const sent = await conversation.send(
+      ferret as FerretId,
+      { kind: 'warden', ...(delivery === undefined ? {} : { delivery }) },
+      { message, label: 'action' },
+    );
     if (!sent.ok) throw new Error(`the message was refused: ${JSON.stringify(sent.error)}`);
   };
 
@@ -134,7 +142,8 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   };
 
   const remedies: WardenRemedyPort = {
-    nudge: async (ferret, message) => await act(ferret, 'nudge', async () => await say(ferret, message)),
+    nudge: async (ferret, message, delivery) =>
+      await act(ferret, 'nudge', async () => await say(ferret, message, delivery)),
     resume: async (ferret, message, origin) =>
       await act(ferret, 'resume', async () => {
         await authorize(ferret);

@@ -59,7 +59,7 @@ class AdditiveFerrets extends FakeFerrets {
   };
 }
 
-function subject() {
+function subject(leadHeld = false) {
   const ferrets = new AdditiveFerrets();
   const { asks, store } = wardenAsks();
   const conversation = fakeConversation();
@@ -71,6 +71,7 @@ function subject() {
     conversation,
     acted: (ferret, action, outcome) => acted.push(`${ferret} ${action} ${outcome}`),
     noticeUndelivered: (ferret, reason) => undelivered.push(`${ferret}: ${reason}`),
+    leadHeld: () => leadHeld,
   });
   return { ferrets, asks, store, acted, undelivered, conversation, ...made };
 }
@@ -502,6 +503,18 @@ describe('D2 #19 every word the Warden types is Conversation’s warden caller, 
     ferrets.add({ id: ferretId('f1'), state: 'working' });
     await remedies.nudge('f1', 'are you stuck?');
     should(seen).eql([{ ferret: 'f1', caller: { kind: 'warden' }, label: 'action' }]);
+  });
+
+  it('uses live-lead delivery for a courtesy and refuses an owner-held surface', async () => {
+    for (const held of [false, true]) {
+      const { conversation, remedies } = subject(held);
+      const seen = callers(conversation);
+      if (held) await should(remedies.nudge('f1', 'notice', 'live-lead')).be.rejected();
+      else await remedies.nudge('f1', 'notice', 'live-lead');
+      should(seen).eql(
+        held ? [] : [{ ferret: 'f1', caller: { kind: 'warden', delivery: 'live-lead' }, label: 'action' }],
+      );
+    }
   });
 
   it('D2 #19 the notice of a revive of a running ferret is sent as the warden caller', async () => {

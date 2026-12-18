@@ -8,6 +8,8 @@ import { StateWardenReportFiles, reportInstantMs } from '../../daemon/adapters/r
 import { WardenReportReader } from '../../daemon/adapters/report-reader.ts';
 import {
   StateAutoMoveLedger,
+  StateLeadTold,
+  StateLeadAnswerCursor,
   StateListedNotices,
   StateMachineMembers,
   StateWardenStateStore,
@@ -58,6 +60,88 @@ describe('the sweep memory and the move ledger', () => {
 
     // Assert
     await writing.then(
+      () => should.fail('', '', 'the write should have been refused'),
+      (error: Error) => should(error.name).equal('WardenStateDamaged'),
+    );
+  });
+});
+
+describe('what each lead was told', () => {
+  it('should persist the pending outbox in the same action write after the first report write fails', async () => {
+    for (const action of ['sweep', 'move']) {
+      const state = wardenState();
+      const update = state.update.bind(state);
+      let fail = true;
+      state.update = async (...args) => {
+        if (fail) {
+          fail = false;
+          throw new Error('first state write failed');
+        }
+        return await update(...args);
+      };
+      const told = new StateLeadTold(state);
+      const memory = { incident: { at: '2026-12-18T18:00:00Z', to: 'unsent', pending: true } } as const;
+      await told.write(memory).catch(() => undefined);
+      if (action === 'move') await new StateAutoMoveLedger(state, told).write({ sessions: {} });
+      else await new StateWardenStateStore(state, told).write({ lastSweepAt: '2026-12-18T18:00:00Z' } as never);
+      should(await new StateLeadTold(state).read()).eql(memory);
+    }
+  });
+
+  it('should keep the committed-answer cursor beside every other writer, and fail closed on damage', async () => {
+    const state = wardenState();
+    const cursor = new StateLeadAnswerCursor(state);
+    should(await cursor.read()).be.undefined();
+    await cursor.write('cursor');
+    await new StateWardenStateStore(state).write({} as never);
+    await new StateAutoMoveLedger(state).write({ sessions: {} });
+    should(await new StateLeadAnswerCursor(state).read()).equal('cursor');
+    should(await new StateWardenStateStore(state).read()).not.have.property('leadAnswersCursor');
+    state.folder.plant(WARDEN_STATE, '{not json');
+    await cursor.read().then(
+      () => should.fail('', '', 'damage must throw'),
+      error => should(error.name).equal('WardenStateDamaged'),
+    );
+    await cursor.write('x').then(
+      () => should.fail('', '', 'damage must throw'),
+      error => should(error.name).equal('WardenStateDamaged'),
+    );
+  });
+  it('should be kept beside the sweep memory and the ledger, each keeping what the others wrote', async () => {
+    // Arrange
+    const state = wardenState();
+    const told = new StateLeadTold(state);
+    const store = new StateWardenStateStore(state);
+    const ledger = new StateAutoMoveLedger(state);
+    const memory = { 'wren:died:wren@1': { at: '2026-11-06T09:00:00.000Z', to: 'lead', lead: 'boss' } } as const;
+
+    // Act: every writer in turn.
+    should(await told.read()).be.undefined();
+    await told.write(memory);
+    await store.write({ lastSweepAt: '2026-11-06T09:10:00.000Z' } as never);
+    await ledger.write({ moves: [] } as never);
+    await store.write({ lastSweepAt: '2026-11-06T09:20:00.000Z' } as never);
+
+    // Assert
+    should(await told.read()).eql(memory);
+    const sweep = (await store.read()) as Record<string, unknown>;
+    should(sweep.lastSweepAt).equal('2026-11-06T09:20:00.000Z');
+    should(sweep).not.have.property('leadTold');
+    should(await ledger.read()).eql({ moves: [] });
+  });
+
+  it('should never read a damaged file as nothing told, and never write over it', async () => {
+    // Arrange
+    const state = wardenState();
+    state.folder.plant(WARDEN_STATE, '{not json');
+    const told = new StateLeadTold(state);
+
+    // Act, Assert
+    await told.read().then(
+      () => should.fail('', '', 'the read should have been refused'),
+      (error: Error) => should(error.name).equal('WardenStateDamaged'),
+    );
+    await told.write({}).then(
       () => should.fail('', '', 'the write should have been refused'),
       (error: Error) => should(error.name).equal('WardenStateDamaged'),
     );
