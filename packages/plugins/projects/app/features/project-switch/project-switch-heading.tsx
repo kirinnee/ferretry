@@ -50,7 +50,7 @@ export function ProjectSwitchHeading({
           data-project-switch-open=""
           onClick={() => setOpen(true)}
         >
-          <span className="min-w-0 truncate">{project.name}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{project.name}</span>
           <ChevronDown className="shrink-0 text-muted" size={18} aria-hidden="true" />
         </button>
       </Tag>
