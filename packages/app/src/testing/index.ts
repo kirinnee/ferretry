@@ -53,3 +53,6 @@ export {
   type RotatingRequest,
   rotatingDial,
 } from './rotating-daemon.ts';
+/** A ferret workspace's instance store and its provider, for a plugin suite that proves its panel's tab actions. */
+export { WorkspaceInstances } from '../shell/workspace-instances.ts';
+export { WorkspaceInstancesProvider } from '../shell/workspace-instances-context.tsx';

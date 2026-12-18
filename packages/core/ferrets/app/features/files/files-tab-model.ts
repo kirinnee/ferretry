@@ -19,7 +19,7 @@ import type { CodeReference } from '@ferretry/app';
 import type { LayoutMode } from '@ferretry/app/ui';
 import type { FsChange, FsFile } from './wire.ts';
 import { formatBytes, statusChip } from './files-model.ts';
-import { type FilesScope, scopeKey } from './scope.ts';
+import type { FilesScope } from './scope.ts';
 
 /**
  * Mirrors the shared highlighter's private cap only so the pane can explain its
@@ -70,7 +70,8 @@ export const filesTreeOpenByDefault = (preference: boolean | undefined, layout: 
   preference ?? layout !== 'drawer';
 
 const EMPTY_FILES_TAB_SNAPSHOT: FilesTabSnapshot = { dir: '', tabs: [], activePath: null };
-const openFileTabs = new Map<string, FilesTabSnapshot>();
+// Detached pickers retain state only for their client's lifetime. The workspace uses its own store.
+let openFileTabs = new WeakMap<FilesScope['client'], Map<string, FilesTabSnapshot>>();
 
 /**
  * The Files surface is mount-per-open (and a phone sheet must unmount), so its
@@ -78,17 +79,19 @@ const openFileTabs = new Map<string, FilesTabSnapshot>();
  * cannot erase the files the reader already had open.
  */
 export const readFilesTabState = (scope: FilesScope): FilesTabSnapshot => {
-  const state = openFileTabs.get(scopeKey(scope));
+  const state = openFileTabs.get(scope.client)?.get(scope.ferretId);
   return state ? { ...state, tabs: [...state.tabs] } : EMPTY_FILES_TAB_SNAPSHOT;
 };
 
 export const writeFilesTabState = (scope: FilesScope, state: FilesTabSnapshot): void => {
-  openFileTabs.set(scopeKey(scope), { ...state, tabs: [...state.tabs] });
+  const own = openFileTabs.get(scope.client) ?? new Map<string, FilesTabSnapshot>();
+  own.set(scope.ferretId, { ...state, tabs: [...state.tabs] });
+  openFileTabs.set(scope.client, own);
 };
 
 /** Drops every remembered tab. Tests use it; a daemon disconnect should too. */
 export const resetFilesTabStates = (): void => {
-  openFileTabs.clear();
+  openFileTabs = new WeakMap();
 };
 
 /**

@@ -1,18 +1,10 @@
-/**
- * THE PHONE FERRET PAGE'S VOCABULARY (pure): which tabs it offers, in what order, under what names, and what "+" opens.
- *
- * On a desktop the ferret page draws the chat beside the `ferret.side` column, every panel at once. A phone has no room
- * beside a chat, so v4's PhoneWorkspace showed ONE thing at a time behind a row of chips: Chat, Console, Processes, then
- * the workspace tabs (terminals, browser pages, files), and a "+" that opened New terminal / New browser / Open file.
- * 5.0 keeps that reach with the SAME providers: every panel the layout places in `ferret.side` is one chip (a panel is a
- * plugin's, so its name and its place in the row are said here, once), and "+" is a request to the panel that owns
- * the act (`PanelIntent`), never a second terminal list or a second browser.
- */
+/** Panel vocabulary and open actions. These describe what may be opened; WorkspaceInstances owns the open tabs. */
 
 import type { PanelRef } from '../layout/engine.ts';
 
 /** The chat's own chip: always first, always there. */
 export const CHAT_TAB = 'chat';
+export const phoneChipId = (rowId: string, key: string): string => `${rowId}-chip-${encodeURIComponent(key)}`;
 
 export interface PhoneTab {
   /** `chat`, or a panel's `<plugin>.<id>`. */
@@ -78,7 +70,7 @@ export function phoneTabs(placed: readonly PanelRef[], paneless = false): readon
 
 /** What "+" can open: a panel's own act. `action` is what the panel is asked (absent: showing the panel is the act). */
 export interface NewTabChoice {
-  readonly id: 'new-terminal' | 'new-browser' | 'open-file';
+  readonly id: string;
   readonly label: string;
   /** The panel that owns the act. */
   readonly panel: string;
@@ -94,12 +86,12 @@ const CHOICES: readonly {
   readonly panelId: string;
   readonly action?: PanelAction;
 }[] = [
-  { id: 'new-terminal', label: 'New terminal', panelId: 'terminals', action: 'new-terminal' },
-  { id: 'new-browser', label: 'New browser', panelId: 'browser', action: 'new-page' },
-  { id: 'open-file', label: 'Open file', panelId: 'files' },
+  { id: 'new-terminal', label: 'Terminal', panelId: 'terminals', action: 'new-terminal' },
+  { id: 'new-browser', label: 'Browser', panelId: 'browser', action: 'new-page' },
+  { id: 'open-file', label: 'Files', panelId: 'files' },
 ];
 
-/** v4's "+" menu, minus whatever the layout did not place: New terminal, New browser, Open file. */
+/** Open actions for the panels the layout places; the row groups secondary panels under More. */
 export function newTabChoices(panels: readonly PanelRef[]): readonly NewTabChoice[] {
   const choices: NewTabChoice[] = [];
   for (const choice of CHOICES) {
@@ -111,6 +103,10 @@ export function newTabChoices(panels: readonly PanelRef[]): readonly NewTabChoic
       panel: panelKey(panel),
       ...(choice.action === undefined ? {} : { action: choice.action }),
     });
+  }
+  for (const panel of panels) {
+    if (CHOICES.some(choice => choice.panelId === panel.id)) continue;
+    choices.push({ id: panelKey(panel), panel: panelKey(panel), label: KNOWN[panel.id]?.label ?? titleOf(panel.id) });
   }
   return choices;
 }
