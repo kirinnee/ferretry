@@ -437,8 +437,8 @@ I112	kept	browsers	vault	`GET .../input-requests/:id/shot`, `request.pictured`	i
 I113	kept	browsers	vault	`DOM.describeNode`	input-requests	I113
 I114	kept	browsers	vault	`covered`	input-requests	I114
 I115	kept	browsers	vault	`inputType`, `Input.insertText`	input-requests	I115
-I116	kept	vault	browsers	`INPUT_QUARANTINE_SECONDS`	input-requests	I116
-I117	kept	vault	browsers	behaviour as written	input-requests	I117
+I116	kept	browsers	vault	`INPUT_QUARANTINE_SECONDS`	input-requests	I116
+I117	kept	browsers	vault	behaviour as written	input-requests	I117
 I118	kept	browsers	vault	behaviour as written	input-requests	I118
 I119	kept	browsers	vault	behaviour as written	input-requests	I119
 I120	kept	browsers	vault	behaviour as written	input-requests	I120
