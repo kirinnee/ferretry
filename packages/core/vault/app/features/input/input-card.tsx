@@ -295,6 +295,8 @@ function InputForm({
   const [revealed, setRevealed] = useState<Readonly<Record<string, boolean>>>({});
   const [submit, setSubmit] = useState(() => defaultSubmit(request));
   const [sending, setSending] = useState(false);
+  // The clipboard read is on its way: Paste code shows it and cannot be pressed twice.
+  const [pasting, setPasting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   // A send the daemon never answered keeps its id, so pressing Send again cannot type twice.
   const pending = useRef<{ readonly key: string; readonly id: string } | null>(null);
@@ -399,14 +401,17 @@ function InputForm({
    * else. A clipboard the browser will not hand over is said in words.
    */
   const paste = async (): Promise<void> => {
-    if (off) return;
+    if (off || pasting) return;
     const field = fields[0];
     let text: string;
+    setPasting(true);
     try {
       text = await navigator.clipboard.readText();
     } catch {
       setFailure(PASTE_UNAVAILABLE_WORDS);
       return;
+    } finally {
+      setPasting(false);
     }
     const code = pastedCode(text);
     const node = field === undefined ? undefined : nodes.current.get(field.key);
@@ -510,15 +515,17 @@ function InputForm({
           />
         ))}
         {!codeCard ? null : (
-          <button
-            className="kt-btn min-h-[44px] justify-center"
+          <Button
+            busy={pasting}
+            busyLabel="Pasting…"
+            className="min-h-[44px] justify-center"
             data-input-paste-code=""
             disabled={off}
             onClick={() => void paste()}
             type="button"
           >
             Paste code
-          </button>
+          </Button>
         )}
         {!offersPressEnter(request) ? null : (
           <label className="flex min-h-[44px] items-center gap-2 text-cell text-fg">
