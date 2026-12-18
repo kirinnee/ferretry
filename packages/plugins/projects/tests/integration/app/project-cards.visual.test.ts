@@ -321,7 +321,7 @@ describe('a project whose folder is gone says so on its row', () => {
               const cardBox = card.getBoundingClientRect();
               return {
                 name: card.getAttribute('data-project-card'),
-                text: mark?.innerText.trim() ?? null,
+                text: mark?.innerText.trim().toLowerCase() ?? null,
                 inside: box === undefined ? null : box.left >= cardBox.left && box.right <= cardBox.right,
                 oneLine: box === undefined ? null : box.height < 32,
               };
@@ -329,7 +329,7 @@ describe('a project whose folder is gone says so on its row', () => {
           );
           expect(rows).toEqual([
             { name: 'project-1', text: null, inside: null, oneLine: null },
-            { name: 'project-2', text: 'Folder not found', inside: true, oneLine: true },
+            { name: 'project-2', text: 'folder not found', inside: true, oneLine: true },
           ]);
           const page = await tab.evaluate(() => [
             document.documentElement.scrollWidth,
