@@ -128,9 +128,12 @@ const event = (
 // `proof` runs on the events that run anything (quick's guard) and answers "no" off main (scripts/ci/proof-reuse.sh).
 // The Ready CI jobs (docs/standards/ci-cd/merge-train.md) belong to a member pull request's cheap run: the full set neither
 // runs them nor needs them, and a section below pins both.
-const readyJobs = ['local-proof', 'ready-drop', 'ready-pending', 'ready'];
+const readyJobs = ['local-proof', 'ready-drop', 'ready-pending', 'ready', 'train-verdict'];
 const fullJobs = Object.keys(ci.jobs).filter(
-  name => !['quick', 'static', 'counters', 'perf', 'full-pending', 'full', 'proof', ...readyJobs].includes(name),
+  name =>
+    !['quick', 'static', 'counters', 'perf-scope', 'perf', 'full-pending', 'full', 'proof', ...readyJobs].includes(
+      name,
+    ),
 );
 // Static Checks is half of the quick set (`quick.sh --static`): it runs on EXACTLY Quick's events, never scoped, and is
 // skipped by a sealed proof exactly when Quick is. The perf tier runs on Quick's events too but is NEVER skipped by a
@@ -139,6 +142,36 @@ assert.equal(conditionOf(ci, 'static'), conditionOf(ci, 'quick'), 'Static Checks
 // The counter gates are counts, never timings, so unlike the perf tier they BLOCK a pull request: their own job (a step
 // of the perf job would not count on a PR), on exactly Quick's events, in Full CI's needs.
 assert.equal(conditionOf(ci, 'counters'), conditionOf(ci, 'quick'), 'the counter gates must run whenever Quick runs');
+// THE PERF SCOPE (scripts/ci/perf-scope.ts): a free GitHub job beside Quick that decides whether the perf tier's Namespace
+// runner is requested at all. It runs on exactly Quick's events (without Quick's proof gate: perf is never reused), reads
+// the very environment Quick's scope reads, is NON-BLOCKING, and the perf job starts unless its `run` output is exactly
+// 'false' - so a scope that crashed, timed out or wrote nothing is a FULL perf run, never a skipped one.
+{
+  const scope = jobOf(ci, 'perf-scope');
+  assert.equal(
+    scope['runs-on'],
+    'ubuntu-latest',
+    'the perf scope must decide on the free runner, before Namespace starts',
+  );
+  assert.equal(scope['continue-on-error'], true, 'a failing perf scope must not fail the workflow');
+  assert.deepEqual(needsList(scope), [], 'the perf scope needs nothing: it must not wait for the proof or any runner');
+  assert.equal(
+    conditionOf(ci, 'perf-scope'),
+    conditionOf(ci, 'perf').replace("needs.perf-scope.outputs.run != 'false' && ", ''),
+    'the perf scope must run on full-set events only, before the paid perf runner',
+  );
+  assert.deepEqual(scope.env, jobOf(ci, 'quick').env, 'the perf scope must read the same scope environment as Quick');
+  assert.deepEqual(needsList(jobOf(ci, 'perf')), ['perf-scope'], 'perf waits for the scope and for nothing else');
+  assert.ok(
+    conditionOf(ci, 'perf').includes("needs.perf-scope.outputs.run != 'false'"),
+    "perf must start unless the scope's run output is exactly 'false' (an empty output is a full run)",
+  );
+  assert.equal(
+    need(jobOf(ci, 'perf').steps?.find(step => step.name === 'Run the perf tier')?.env?.FY_PERF_SKIP, 'FY_PERF_SKIP'),
+    '${{ needs.perf-scope.outputs.skip }}',
+    'the perf step must run everything but the files the scope names',
+  );
+}
 assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the counter gates');
 const successful = Object.fromEntries(
   Object.keys(ci.jobs).map(name => [name, { result: 'success', outputs: { run: 'true' } }]),
@@ -332,7 +365,17 @@ for (const result of ['failure', 'cancelled', 'skipped']) {
   );
 }
 // `proof` is not a gate: when it did not prove anything the verdict judges the jobs exactly as before.
-for (const name of needsOf('full').filter(dependency => dependency !== 'proof' && dependency !== 'perf')) {
+// The perf SCOPE is no gate either: it only decides whether the perf job starts, and a scope that failed starts it.
+for (const result of ['failure', 'cancelled', 'skipped'])
+  for (const eventName of ['pull_request', 'push'])
+    assert.equal(
+      judge({ ...successful, 'perf-scope': { result } }, '', eventName),
+      0,
+      `a ${result} perf scope failed Full CI on a ${eventName}`,
+    );
+for (const name of needsOf('full').filter(
+  dependency => dependency !== 'proof' && dependency !== 'perf' && dependency !== 'perf-scope',
+)) {
   for (const result of ['failure', 'cancelled', 'skipped']) {
     assert.notEqual(judge({ ...successful, [name]: { result } }), 0, `gate accepted ${name} ${result}`);
   }
@@ -631,7 +674,12 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
   const reuse = { PROOF_DECIDED: 'true', PROOF_REUSED: 'true', PROOF_URL: proofUrl };
   const sealed = { result: 'success', outputs: { decided: 'true', proved: 'true', proof: proofUrl } };
   const perfJob = jobOf(ci, 'perf');
+  // What the perf scope job answers on an event: the workflow's own events other than a scopable pull request get
+  // `run: true` from scripts/ci/perf-scope-gate.sh (pinned in scripts/ci/perf-scope.test.ts); a scopable one may say
+  // 'false' (nothing reached), so the "starts exactly when Quick does" claim below is for the answers that are not 'false'.
+  const scopeAnswer = (_github: object) => ({ result: 'success', outputs: { run: 'true' } });
   assert.ok(!needsList(perfJob).includes('proof'), 'perf must not depend on the proof job');
+  assert.ok(!needsList(jobOf(ci, 'perf-scope')).includes('proof'), 'the perf scope must not depend on the proof job');
   assert.ok(!/needs\.proof/.test(conditionOf(ci, 'perf')), 'perf must not read the proof decision');
   for (const [label, github] of events)
     for (const proof of [
@@ -640,10 +688,33 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
       { result: 'failure', outputs: {} },
     ])
       assert.equal(
-        starts(conditionOf(ci, 'perf'), needsList(perfJob), github, { proof }, {}),
+        starts(conditionOf(ci, 'perf'), needsList(perfJob), github, { proof, 'perf-scope': scopeAnswer(github) }, {}),
         evaluate(legacy.quick!.if, github) === true,
         `perf must start on ${label} exactly when Quick's event guard says so, whatever the proof (${proof.result})`,
       );
+  for (const [label, github] of events) {
+    const quickStarts = evaluate(legacy.quick!.if, github) === true;
+    const perfStarts = (answer: { result: string; outputs: { run?: string } }) =>
+      starts(conditionOf(ci, 'perf'), needsList(perfJob), github, { 'perf-scope': answer }, {});
+    assert.equal(
+      perfStarts({ result: 'success', outputs: { run: 'false' } }),
+      false,
+      `perf ran on ${label} though the scope proved no perf test is reached`,
+    );
+    for (const answer of [
+      { result: 'success', outputs: { run: 'true' } },
+      { result: 'success', outputs: { run: '' } },
+      { result: 'success', outputs: {} },
+      { result: 'failure', outputs: {} },
+      { result: 'failure', outputs: { run: 'false' } },
+      { result: 'skipped', outputs: {} },
+    ])
+      assert.equal(
+        perfStarts(answer),
+        quickStarts && answer.outputs.run !== 'false',
+        `perf on ${label} with a perf scope that ${answer.result} and said ${JSON.stringify(answer.outputs)}`,
+      );
+  }
   // 1. The pull request: the over-budget perf job is advisory, Full CI passes and records the tree.
   assert.equal(
     judge({ ...successful, perf: { result: 'failure' } }),
@@ -792,7 +863,14 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
       fullRun,
       `a train head runs the full set on ${action} with ${JSON.stringify(labels)}`,
     );
-  assert.deepEqual(jobsThatStart(pr('labeled', ['full-ci', 'train'], 'train', {}, 'train/12')), none);
+  assert.deepEqual(jobsThatStart(pr('labeled', ['full-ci', 'train'], 'train', {}, 'train/12')), ['train-verdict']);
+  assert.deepEqual(jobsThatStart(pr('labeled', ['train'], 'train', {}, 'train/12')), ['train-verdict']);
+  assert.equal(evaluate(groupOf(ci), pr('labeled', ['train'], 'train', {}, 'train/12')), 123);
+  assert.equal(
+    evaluate(ci.concurrency['cancel-in-progress'], pr('labeled', ['train'], 'train', {}, 'train/12')),
+    false,
+  );
+  assert.equal(jobOf(ci, 'train-verdict')['runs-on'], 'ubuntu-latest');
   // The manual override stays: `full-ci` on a member is the full set. `ready` on top of it neither reruns nor cancels it.
   assert.deepEqual(jobsThatStart(pr('labeled', ['full-ci'], 'full-ci')), fullRun);
   assert.deepEqual(jobsThatStart(pr('synchronize', ['full-ci'])), fullRun);
@@ -812,7 +890,7 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
     'a push to a ready member with full-ci: the full set reruns and ready drops',
   );
   // `ready` on a pull request into main (or any other base) has NO effect; main keeps today's graph exactly.
-  const mainToday = ['counters', 'full-pending', 'perf', 'proof', 'quick', 'static'];
+  const mainToday = ['counters', 'full-pending', 'perf', 'perf-scope', 'proof', 'quick', 'static'];
   assert.deepEqual(jobsThatStart(mainPr('labeled', ['ready'], 'ready')), none, 'ready on a main PR has no effect');
   assert.equal(evaluate(groupOf(ci), mainPr('labeled', ['ready'], 'ready')), 123, 'ready on a main PR cancels nothing');
   assert.deepEqual(jobsThatStart(mainPr('opened')), mainToday, 'a main pull request runs what it always ran');
@@ -834,7 +912,13 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
   // The labels that act, and the concurrency group they share: the run for an old head is superseded by a new one.
   assert.equal(evaluate(groupOf(ci), pr('labeled', ['ready'], 'ready')), 'pr-42');
   assert.equal(evaluate(ci.concurrency['cancel-in-progress'], pr('labeled', ['ready'], 'ready')), true);
-  assert.equal(evaluate(groupOf(ci), pr('synchronize', ['ready'])), 'pr-42', 'a push supersedes the old head run');
+  assert.equal(evaluate(groupOf(ci), pr('synchronize', ['ready'])), 'drop-42', 'drop-only pushes have their own group');
+  assert.equal(evaluate(ci.concurrency['cancel-in-progress'], pr('synchronize', ['ready'])), false);
+  assert.notEqual(
+    evaluate(groupOf(ci), pr('synchronize', ['ready'])),
+    evaluate(groupOf(ci), pr('labeled', ['full-ci'], 'full-ci')),
+    'late drop and full-ci runs cannot cancel each other in either arrival order',
+  );
   assert.equal(evaluate(groupOf(ci), pr('labeled', ['full-ci'], 'full-ci')), 'pr-42');
   // Quick, Static and the counters start only after a local proof was found, or when it did not apply.
   for (const name of ['quick', 'static', 'counters'])
@@ -860,6 +944,10 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
   assert.equal(evaluate(scopeLabels, pr('opened', [], '', {}, 'train/12')), '["full-ci"]');
   assert.equal(evaluate(scopeLabels, pr('labeled', ['ready'], 'ready')), '["ready"]');
   assert.equal(evaluate(scopeLabels, mainPr('opened', ['x'], '', 'train/12')), '["x"]');
+  const perfLabels = need(jobOf(ci, 'perf-scope').env?.FY_SCOPE_LABELS, 'perf scope labels');
+  assert.equal(evaluate(perfLabels, pr('opened', [], '', {}, 'train/12')), '["full-ci"]');
+  assert.equal(evaluate(perfLabels, pr('opened', ['train'], '', {}, 'train/12')), '["full-ci"]');
+  assert.equal(evaluate(perfLabels, mainPr('opened', ['x'], '', 'train/12')), '["x"]');
   // Perf on a train head: report-only until the ONE switch is flipped; a member and main never change.
   assert.equal(
     ci.env?.FY_TRAIN_PERF_BLOCKING,
@@ -947,6 +1035,8 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
     ),
     'a red member loses full-ci as before',
   );
+  for (const base of ['main', 'release/x'])
+    assert.ok(fullStatus('verdict', failedInt, { ...trainHead, BASE_REF: base }).out.includes('REMOVE label full-ci'));
   // Perf blocks the verdict on a train head only once the switch says so.
   const perfDown = { ...successful, perf: { result: 'failure' } };
   assert.equal(
@@ -971,6 +1061,16 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
   const dropped = readyStatus('drop', {});
   assert.ok(dropped.out.includes('REMOVE label ready'));
   assert.ok(dropped.out.includes('POST Ready CI pending — pushed after ready: re-review, then re-add ready'));
+  for (const values of [
+    { FY_STATUS_CURRENT_HEAD: 'newer-head' },
+    { FY_STATUS_NEWER_REVIEW: 'true' },
+    { FY_STATUS_CURRENT_HEAD: 'newer-head', FY_STATUS_NEWER_REVIEW: 'true' },
+  ] as Record<string, string>[]) {
+    const stale = readyStatus('drop', {}, values);
+    assert.equal(stale.code, 0);
+    assert.ok(!stale.out.includes('REMOVE label'));
+    assert.deepEqual(posts(stale.out), [], 'delayed drops preserve a newer review and its verdict');
+  }
   assert.deepEqual(contexts(readyStatus('verdict', green).out), ['Ready CI success']);
   assert.equal(readyStatus('verdict', green).code, 0);
   assert.equal(readyStatus('judge', green).code, 0);
@@ -1024,6 +1124,21 @@ set -euo pipefail
 printf '%s\\n' "$*" >>"$CI_STATUS_CALLS"
 case "$*" in
 *'/pulls/'*) printf '%s\\n' "$CI_CURRENT_HEAD" ;;
+*'/issues/'*'/events?'*) printf '%s\\n' "\${CI_NEWER_REVIEW:-false}" ;;
+*'/labels --jq [.[].name]'*)
+  [[ \${CI_FAIL_LOOKUP:-} != labels ]] || exit 1
+  printf '%s\\n' '["train","full-ci"]' ;;
+*'/commits/'*'/statuses?'*) printf '%s\\n' "$CI_SAVED_STATUSES" ;;
+*'/commits/'*)
+  [[ \${CI_FAIL_LOOKUP:-} != commit ]] || exit 1
+  printf '%s\\n' 'chore(train): manifest' ;;
+*'/actions/runs/17/jobs?'*)
+  if [[ \${CI_WAIT_ONCE:-} == true && ! -e $CI_WAIT_MARKER ]]; then
+    printf '%s\\n' '{"status":"in_progress"}'
+  else
+    printf '%s\\n' "$CI_FULL_JOB"
+  fi ;;
+*'/actions/runs/17'*) printf '%s\\n' "$CI_SOURCE_RUN" ;;
 *'/actions/runs?'*) printf '%s\\n' "$CI_NEWER_RUN" ;;
 *'/labels --jq'*) printf '%s\\n' true ;;
 esac
@@ -1105,6 +1220,123 @@ esac
   // Skipped jobs alone are not a failure of this proof.
   assert.ok(!statusCalls({ ...successful, int: { result: 'skipped' } }).calls.includes('--method DELETE'));
   assert.equal(statusCalls(successful).code, 0);
+
+  const sourceUrl = 'https://github.com/fixture/repo/actions/runs/17';
+  const savedStatuses = (state: string) =>
+    JSON.stringify([[{ context: 'Full CI', state, description: 'saved verdict', target_url: sourceUrl }]]);
+  const waitMarker = join(temporary, 'waited');
+  writeFileSync(join(temporary, 'sleep'), '#!/usr/bin/env bash\ntouch "$CI_WAIT_MARKER"\n');
+  chmodSync(join(temporary, 'sleep'), 0o755);
+  const mockedStatus = (script: string, mode: string, extra: Record<string, string> = {}) => {
+    const calls = join(temporary, 'recovery-calls');
+    writeFileSync(calls, '');
+    rmSync(waitMarker, { force: true });
+    const run = Bun.spawnSync([`./scripts/ci/${script}-status.sh`, mode], {
+      env: {
+        ...process.env,
+        PATH: `${temporary}:${process.env.PATH}`,
+        FY_STATUS_DRY_RUN: '',
+        NEEDS: JSON.stringify(successful),
+        EVENT_NAME: 'pull_request',
+        GITHUB_REPOSITORY: 'fixture/repo',
+        GITHUB_RUN_ID: '18',
+        GITHUB_STEP_SUMMARY: '/dev/null',
+        GITHUB_WORKFLOW: 'CI',
+        PR_NUMBER: '42',
+        HEAD_REF: 'train/12',
+        BASE_REF: AFTER,
+        HEAD_SHA: 'tested-head',
+        CI_CURRENT_HEAD: 'tested-head',
+        CI_STATUS_CALLS: calls,
+        CI_SAVED_STATUSES: savedStatuses('success'),
+        CI_SOURCE_RUN: JSON.stringify({
+          head_sha: 'tested-head',
+          event: 'pull_request',
+          path: '.github/workflows/ci.yaml',
+        }),
+        CI_FULL_JOB: JSON.stringify({ status: 'completed', conclusion: 'success' }),
+        CI_WAIT_MARKER: waitMarker,
+        DROP_UPDATED_AT: '2026-12-18T00:00:00Z',
+        MACOS_SMOKE: '',
+        ...extra,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    return { code: run.exitCode, calls: readFileSync(calls, 'utf8'), err: run.stderr.toString() };
+  };
+  for (const lookup of ['labels', 'commit']) {
+    const broken = mockedStatus('full', 'verdict', { CI_FAIL_LOOKUP: lookup });
+    assert.equal(broken.code, 2, broken.err);
+    assert.ok(broken.err.includes('infrastructure'));
+    assert.ok(!broken.calls.includes('--method POST'), 'identity read failure cannot publish green Full CI');
+  }
+  for (const state of ['success', 'failure']) {
+    const recovered = mockedStatus('full', 'recover', {
+      CI_SAVED_STATUSES: savedStatuses(state),
+      CI_FULL_JOB: JSON.stringify({ status: 'completed', conclusion: state }),
+    });
+    assert.equal(recovered.code, 0, recovered.err);
+    assert.ok(recovered.calls.includes(`context=Train CI -f state=${state}`));
+    assert.ok(recovered.calls.includes(`target_url=${sourceUrl}`), 'the recovered verdict links to the original suite');
+    assert.ok(!recovered.calls.includes('context=Full CI'));
+    assert.ok(!recovered.calls.includes('dispatch') && !recovered.calls.includes('rerun'));
+  }
+  const waiting = mockedStatus('full', 'recover', { CI_WAIT_ONCE: 'true' });
+  assert.equal(waiting.code, 0, waiting.err);
+  assert.ok(waiting.calls.includes('context=Train CI'), 'a label arriving during the verdict waits for its evidence');
+  for (const status of ['queued', 'waiting', 'pending']) {
+    const notStarted = mockedStatus('full', 'recover', {
+      CI_SAVED_STATUSES: savedStatuses('pending'),
+      CI_FULL_JOB: JSON.stringify({ status, conclusion: null }),
+    });
+    assert.equal(notStarted.code, 0, notStarted.err);
+    assert.ok(!notStarted.calls.includes('--method POST'), 'the future verdict reads the newly attached train label');
+  }
+  for (const extra of [
+    { CI_FULL_JOB: JSON.stringify({ status: 'completed', conclusion: 'failure' }) },
+    {
+      CI_SOURCE_RUN: JSON.stringify({
+        head_sha: 'wrong-head',
+        event: 'pull_request',
+        path: '.github/workflows/ci.yaml',
+      }),
+    },
+    {
+      CI_SOURCE_RUN: JSON.stringify({
+        head_sha: 'tested-head',
+        event: 'workflow_dispatch',
+        path: '.github/workflows/ci.yaml',
+      }),
+    },
+    {
+      CI_SOURCE_RUN: JSON.stringify({
+        head_sha: 'tested-head',
+        event: 'pull_request',
+        path: '.github/workflows/other.yaml',
+      }),
+    },
+  ] as Record<string, string>[]) {
+    const invalid = mockedStatus('full', 'recover', extra);
+    assert.equal(invalid.code, 2);
+    assert.ok(!invalid.calls.includes('--method POST'), 'invalid original-run evidence cannot become Train CI');
+  }
+  for (const extra of [{ CI_CURRENT_HEAD: 'new-head' }, { HEAD_REF: 'feature/member' }, { BASE_REF: 'main' }] as Record<
+    string,
+    string
+  >[]) {
+    const stale = mockedStatus('full', 'recover', extra);
+    assert.equal(stale.code, 0);
+    assert.ok(!stale.calls.includes('--method POST'));
+  }
+  for (const extra of [{ CI_CURRENT_HEAD: 'new-head' }, { CI_NEWER_REVIEW: 'true' }] as Record<string, string>[]) {
+    const stale = mockedStatus('ready', 'drop', extra);
+    assert.equal(stale.code, 0);
+    assert.ok(!stale.calls.includes('--method DELETE') && !stale.calls.includes('--method POST'));
+  }
+  const currentDrop = mockedStatus('ready', 'drop');
+  assert.equal(currentDrop.code, 0, currentDrop.err);
+  assert.ok(currentDrop.calls.includes('--method DELETE') && currentDrop.calls.includes('context=Ready CI'));
 
   const configured = Bun.YAML.parse(readFileSync('.pre-commit-config.yaml', 'utf8')) as {
     repos: { hooks: { id: string; stages?: string[] }[] }[];

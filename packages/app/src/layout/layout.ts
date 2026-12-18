@@ -125,6 +125,9 @@ export function checkLayout(layout: Layout, installed: InstalledViews): readonly
     }
     const known = installed.panels.get(slot) ?? new Set<string>();
     for (const id of ids) {
+      // A QUALIFIED name (`plugin.id`) may name a panel of a plugin a machine serves, which no compiled manifest declares: it
+      // resolves when that machine's panel is drawn (`useSlotPanels`) and draws nothing where it does not.
+      if (id.includes('.')) continue;
       if (!known.has(id)) issues.push({ at: `panels.${slot}`, message: `"${id}" is not a panel of ${slot}` });
     }
   }

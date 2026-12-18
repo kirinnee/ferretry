@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-mode=${1:?pending, verdict or judge required}
+mode=${1:?pending, verdict, recover or judge required}
 state=pending
 description='full set not run on this commit: add the full-ci label'
 # FY_STATUS_DRY_RUN=1 prints each write instead of making it (scripts/test/ci-sets.ts); PR_LABELS (a JSON array),
@@ -19,9 +19,11 @@ train_head() {
     labels=${PR_LABELS:-[]}
     subject=${LAST_COMMIT_SUBJECT:-}
   else
-    labels="$(gh api "repos/${GITHUB_REPOSITORY:?repository required}/issues/${PR_NUMBER:?PR number required}/labels" --jq '[.[].name]')"
-    subject="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA:?head SHA required}" --jq '.commit.message | split("\n")[0]')"
+    labels="$(gh api "repos/${GITHUB_REPOSITORY:?repository required}/issues/${PR_NUMBER:?PR number required}/labels" --jq '[.[].name]')" || return 2
+    subject="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA:?head SHA required}" --jq '.commit.message | split("\n")[0]')" || return 2
   fi
+  # Conditional calls disable errexit inside functions. Validate reads explicitly.
+  jq -e 'type == "array"' <<<"${labels}" >/dev/null || return 2
   jq -e 'index("train") != null' <<<"${labels}" >/dev/null && [[ ${subject} == 'chore(train): manifest' ]]
 }
 
@@ -32,11 +34,62 @@ post() { # context state description
   fi
   gh api --method POST "repos/${GITHUB_REPOSITORY:?repository required}/statuses/${HEAD_SHA:?head SHA required}" \
     -f context="$1" -f state="$2" -f description="$3" \
-    -f target_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID:?run id required}" >/dev/null
+    -f target_url="${STATUS_TARGET_URL:-${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID:?run id required}}" >/dev/null
+}
+
+# The train label can arrive after the opening's verdict. Reuse that exact run;
+# never schedule another suite. Waiting also closes the label/verdict lookup race.
+recover_train_verdict() {
+  local statuses saved target source_run run full_job current_head
+  for ((attempt = 0; attempt < 48; attempt++)); do
+    current_head="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .head.sha)"
+    [[ ${current_head} == "${HEAD_SHA}" ]] || return 0
+    statuses="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/statuses?per_page=100")"
+    saved="$(jq -c '[.[][] | select(.context == "Full CI")] | first // empty' <<<"${statuses}")"
+    if [[ -n ${saved} ]]; then
+      target="$(jq -r .target_url <<<"${saved}")"
+      if [[ ${target} =~ /actions/runs/([0-9]+)$ ]]; then
+        source_run=${BASH_REMATCH[1]}
+        run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${source_run}")"
+        # A dispatch or another workflow is not evidence for the train opening.
+        jq -e --arg sha "${HEAD_SHA}" '.head_sha == $sha and .event == "pull_request" and .path == ".github/workflows/ci.yaml"' <<<"${run}" >/dev/null || return 2
+        full_job="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${source_run}/jobs?filter=latest&per_page=100" \
+          --jq '[.[].jobs[] | select(.name == "Full CI")] | first // {}')"
+        # If the verdict has not started, its fresh identity read will see this
+        # label. Only an already-running verdict can have raced that read; wait
+        # for that short job, rather than occupying a runner for the whole suite.
+        case "$(jq -r .status <<<"${full_job}")" in
+        queued | waiting | pending | null) return 0 ;;
+        esac
+        if [[ "$(jq -r .status <<<"${full_job}")" == completed ]]; then
+          state="$(jq -r .state <<<"${saved}")"
+          description="$(jq -r .description <<<"${saved}")"
+          if [[ ${state} == success && "$(jq -r .conclusion <<<"${full_job}")" == success ]] ||
+            [[ ${state} == failure && "$(jq -r .conclusion <<<"${full_job}")" == failure ]]; then
+            # Recheck identity and head after waiting; post with the ORIGINAL evidence URL.
+            train_head || return 2
+            current_head="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .head.sha)"
+            [[ ${current_head} == "${HEAD_SHA}" ]] || return 0
+            STATUS_TARGET_URL=${target} post 'Train CI' "${state}" "${description}"
+            return 0
+          fi
+          echo '❌ infrastructure: finished Full CI job has no matching terminal verdict' >&2
+          return 2
+        fi
+      else
+        echo '❌ infrastructure: Full CI has no workflow evidence URL' >&2
+        return 2
+      fi
+    fi
+    sleep 10
+  done
+  echo '❌ infrastructure: timed out waiting for the original Full CI verdict' >&2
+  return 2
 }
 
 case "${mode}" in
 pending) ;;
+recover) ;;
 verdict | judge)
   state=failure
   description='one or more checks in the full set did not succeed'
@@ -49,7 +102,9 @@ verdict | judge)
   # The perf tier is REPORT-ONLY on a pull request (scripts/ci/perf-tier.sh): its job shows its result and never
   # counts here, whatever that job ended as. On a push (main) it is blocking like every other job, and a reused proof
   # never covers it: an advisory PR run is no proof of main's perf, so the perf job runs on every push (ci.yaml) and
-  # the reused verdict below requires its success.
+  # the reused verdict below requires its success. The perf SCOPE job (ci.yaml `perf-scope`) decides, on a free runner, whether
+  # a pull request reaches any perf test at all; it is non-blocking and fail-open, so it never counts here: a perf job it
+  # skipped is accepted on a pull request exactly like one that ran, and on a push it never skips perf.
   # Proof reuse on main (scripts/ci/proof-reuse.sh): a push whose tree the merged pull request already
   # proved with the whole set. Only a `push` may say so, and it is honoured only with a URL to show for it.
   if [[ ${PROOF_REUSED:-} == true ]]; then
@@ -64,7 +119,7 @@ verdict | judge)
   if [[ ${proof_reused} == true ]]; then
     # Belt and braces: the jobs were skipped on purpose, so a failed or cancelled one is something else. The perf
     # job is the one job that was NOT skipped on purpose: it must have run, and passed (skipped = zero attempts).
-    if jq -e '.perf.result == "success" and all(.[]; .result != "failure" and .result != "cancelled")' <<<"${NEEDS:?job results required}" >/dev/null; then
+    if jq -e '.perf.result == "success" and all(del(.["perf-scope"])[]; .result != "failure" and .result != "cancelled")' <<<"${NEEDS:?job results required}" >/dev/null; then
       state=success
       description="proof reused: this tree already passed the full set in ${PROOF_URL}; perf ran on main and passed"
     else
@@ -109,13 +164,31 @@ verdict | judge)
     exit $?
   fi
   ;;
-*) echo "❌ usage: $0 pending|verdict|judge" >&2 && exit 2 ;;
+*) echo "❌ usage: $0 pending|verdict|recover|judge" >&2 && exit 2 ;;
 esac
+
+# Resolve identity before publishing success: lookup failure is infrastructure.
+is_train=false
+if train_head; then
+  is_train=true
+else
+  identity_result=$?
+  if [[ ${identity_result} != 1 ]]; then
+    echo '❌ infrastructure: could not determine train identity; rerun the verdict job' >&2
+    exit 2
+  fi
+fi
+
+if [[ ${mode} == recover ]]; then
+  [[ ${is_train} == true ]] || exit 0
+  recover_train_verdict
+  exit $?
+fi
 
 post 'Full CI' "${state}" "${description}"
 # `Train CI` beside it, on a merge-train head ONLY: this is the status the ruleset on rebuild/5.0-after requires. A manual
 # `full-ci` run on a member posts `Full CI` and nothing else, so a member can never satisfy the ruleset.
-if train_head; then
+if [[ ${is_train} == true ]]; then
   if [[ ${mode} == pending ]]; then
     post 'Train CI' pending 'the full set is running on this train head'
   else
@@ -131,10 +204,10 @@ fi
 # starts another: that cancellation is no failure, so a cancelled job alone is ignored when a newer run of
 # this workflow exists for the same head SHA. A real `failure` always counts.
 remove_label=false
-if [[ ${mode} == verdict && ${state} == failure && ${EVENT_NAME:-} == pull_request && ${HEAD_REF:-} != train/* ]]; then
-  if jq -e 'del(.proof, .perf) | any(.[]; .result == "failure")' <<<"${NEEDS}" >/dev/null; then
+if [[ ${mode} == verdict && ${state} == failure && ${EVENT_NAME:-} == pull_request && ! (${HEAD_REF:-} == train/* && ${BASE_REF:-} == rebuild/5.0-after) ]]; then
+  if jq -e 'del(.proof, .perf, .["perf-scope"]) | any(.[]; .result == "failure")' <<<"${NEEDS}" >/dev/null; then
     remove_label=true
-  elif jq -e 'del(.proof, .perf) | any(.[]; .result == "cancelled")' <<<"${NEEDS}" >/dev/null; then
+  elif jq -e 'del(.proof, .perf, .["perf-scope"]) | any(.[]; .result == "cancelled")' <<<"${NEEDS}" >/dev/null; then
     if [[ -n ${dry} ]]; then
       newer_run=${FY_STATUS_NEWER_RUN:-false}
     else

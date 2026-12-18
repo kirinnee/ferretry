@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { callProblems, describeCalls, P90_CALLS } from '@ferretry/std/testing/gaps';
 import {
   type LedgerRecord as SendRecord,
   retractedText,
@@ -30,13 +31,21 @@ describe('a 20,000-send lead’s box', () => {
     }));
     const newest = records[size - 1];
 
-    const began = performance.now();
-    const retracted = records.filter(candidate => retractedText(candidate, records) !== undefined);
-    const stranded = strandedSend(newest?.matchText ?? '', records);
-    const took = performance.now() - began;
+    // The look memoises per ledger array, so the claim is the COLD look: every call gets a fresh array, built outside the clock (a look is ~45 ms, so 11 calls, a p90).
+    const durations: number[] = [];
+    let retracted: SendRecord[] = [];
+    let stranded: SendRecord | undefined;
+    for (let call = 0; call < P90_CALLS; call += 1) {
+      const ledger = [...records];
+      const began = performance.now();
+      retracted = ledger.filter(candidate => retractedText(candidate, ledger) !== undefined);
+      stranded = strandedSend(newest?.matchText ?? '', ledger);
+      durations.push(performance.now() - began);
+    }
 
     should(retracted).eql([newest]);
     should(stranded?.sendId).equal(newest?.sendId);
-    should(took).be.below(1_000);
+    console.info(describeCalls(durations, 1_000));
+    should(callProblems(durations, 1_000)).eql([]);
   });
 });

@@ -22,19 +22,52 @@ post() { # state description
     -f target_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID:?run id required}" >/dev/null
 }
 
+# A delayed synchronize run owns only its event's head and review. Same-second label
+# events count as newer too, since GitHub timestamps cannot safely order them.
+drop_is_current() {
+  local current_head newer_review
+  if [[ -n ${dry} ]]; then
+    current_head=${FY_STATUS_CURRENT_HEAD:-${HEAD_SHA:-tested-head}}
+    newer_review=${FY_STATUS_NEWER_REVIEW:-false}
+  else
+    current_head="$(gh api "repos/${GITHUB_REPOSITORY:?}/pulls/${PR_NUMBER:?}" --jq .head.sha)" || return 2
+    newer_review="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/events?per_page=100" \
+      --jq 'any(.[][]; .event == "labeled" and .label.name == "ready" and .created_at >= "'"${DROP_UPDATED_AT:?synchronize timestamp required}"'")')" || return 2
+  fi
+  [[ ${current_head} == "${HEAD_SHA:-tested-head}" && ${newer_review} == false ]]
+}
+
+guard_drop() {
+  if drop_is_current; then
+    return 0
+  else
+    local result=$?
+    if [[ ${result} == 1 ]]; then
+      echo "ℹ️ the head or ready review superseded this push; leaving Ready CI alone"
+      exit 0
+    fi
+    echo "❌ infrastructure: could not establish which ready review this push invalidated" >&2
+    exit 2
+  fi
+}
+
 case "${mode}" in
 pending)
   post pending 'Ready CI is running on this head'
   ;;
 drop)
+  guard_drop
   if [[ -n ${dry} ]]; then
     echo "REMOVE label ready"
   else
     # Read labels first: deleting an already absent label is a 404, not another failure.
     if [[ "$(gh api "repos/${GITHUB_REPOSITORY:?repository required}/issues/${PR_NUMBER:?PR number required}/labels" --jq 'any(.[]; .name == "ready")')" == true ]]; then
+      guard_drop
       gh api --method DELETE "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels/ready" >/dev/null
     fi
   fi
+  # A re-label may land during DELETE; preserve its newer status as well.
+  guard_drop
   post pending 'pushed after ready: re-review, then re-add ready'
   ;;
 verdict | judge)

@@ -52,11 +52,12 @@ on:
 concurrency:
   group: >-
     ${{ github.workflow }}-${{
-      github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'ready' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) && (github.event.action != 'edited' || github.event.changes.base != null) && format('pr-{0}', github.event.pull_request.number)
+      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ready') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !startsWith(github.event.pull_request.head.ref, 'train/')) && format('drop-{0}', github.event.pull_request.number)
+      || github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'ready' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) && (github.event.action != 'edited' || github.event.changes.base != null) && format('pr-{0}', github.event.pull_request.number)
       || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main'
       || github.run_id
     }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'ready' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) && (github.event.action != 'edited' || github.event.changes.base != null) }}
+  cancel-in-progress: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ready') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !startsWith(github.event.pull_request.head.ref, 'train/')) && github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'ready' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) && (github.event.action != 'edited' || github.event.changes.base != null) }}
 
 # THE ONE SWITCH of the strict Appendix D report (the `strict-guarantees` job below). Workflow-level, so the job that
 # counts and the `Full CI` verdict (scripts/ci/full-status.sh) read the same value. See docs/standards/ci-cd.
@@ -289,6 +290,50 @@ jobs:
       - name: Counter gates
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/counter-gates.sh
 
+  # THE PERF SCOPE: does this push reach any perf test? Decided on GitHub's free runner BEFORE the 4x8 below is requested, so
+  # a push that reaches none bills no Namespace minute for perf (docs/standards/ci-cd, "Performance Tests"). Only a pull
+  # request into rebuild/5.0-after without the `full-ci` label is ever scoped (the same gate as Quick's scope,
+  # scripts/ci/scope.ts); every other run - main, a dispatch, another base, the label - answers in seconds, with no Nix, that the
+  # whole tier runs. A scoped answer installs Nix and the workspace here (the graph imports the plugin manifests), which is
+  # free GitHub time. NON-BLOCKING and FAIL-OPEN like `proof`: a job that died before writing its output leaves `run`
+  # empty, and an empty `run` is a full perf run.
+  perf-scope:
+    name: Perf Scope
+    if: ${{ !cancelled() && ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) }}
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      FY_SCOPE_EVENT: ${{ github.event_name }}
+      FY_SCOPE_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      FY_SCOPE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      FY_SCOPE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      FY_SCOPE_LABELS: ${{ (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')) && '["full-ci"]' || toJSON(github.event.pull_request.labels.*.name) }}
+    outputs:
+      run: ${{ steps.decide.outputs.run || steps.gate.outputs.run }}
+      skip: ${{ steps.decide.outputs.skip }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - id: gate
+        name: Can this run be scoped at all?
+        run: ./scripts/ci/perf-scope-gate.sh
+      - name: Fetch the history the perf scope diffs
+        if: ${{ steps.gate.outputs.scopable == 'true' }}
+        run: ./scripts/ci/scope-fetch.sh
+      - if: ${{ steps.gate.outputs.scopable == 'true' }}
+        uses: ./.github/actions/install-nix
+      - name: Install the workspace
+        if: ${{ steps.gate.outputs.scopable == 'true' }}
+        run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - id: decide
+        name: Decide which perf tests this change reaches
+        if: ${{ steps.gate.outputs.scopable == 'true' }}
+        run: ./scripts/ci/in-devshell.sh bun scripts/ci/perf-scope.ts decide
+
   # THE PERF TIER (bunfig.perf.toml, `scripts/ci/test.sh perf`): every speed or size budget, kept out of the unit groups
   # (owner, 2026-11-16: "dont mix performance and correctness test together"). On exactly Quick's events, BESIDE Quick.
   # REPORT-ONLY on a pull request, BLOCKING on a push to main (lead ruling 2026-11-16): runner load swings the same
@@ -301,7 +346,10 @@ jobs:
   # neighbour. The 4x8 also starts within seconds where an 8x16 queued a median ~5 minutes.
   perf:
     name: Performance Tests
-    if: ${{ !cancelled() && ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) }}
+    needs: perf-scope
+    # `needs.perf-scope.outputs.run` is 'false' ONLY when the perf scope proved the change reaches no perf test: an empty
+    # output (the scope job crashed, timed out or never wrote it) starts the job exactly as before the scope existed.
+    if: ${{ !cancelled() && needs.perf-scope.outputs.run != 'false' && ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -321,6 +369,8 @@ jobs:
         env:
           FY_CI_PERF_PARALLEL: '2'
           FY_PERF_REPORT_ONLY: ${{ github.event_name == 'pull_request' && !((github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')) && env.FY_TRAIN_PERF_BLOCKING == 'true') }}
+          # The perf files the scope left out (one path per line); empty runs every perf file.
+          FY_PERF_SKIP: ${{ needs.perf-scope.outputs.skip }}
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh perf
       - name: Upload perf results
         if: always()
@@ -394,7 +444,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          DROP_UPDATED_AT: ${{ github.event.pull_request.updated_at }}
         run: ./scripts/ci/ready-status.sh drop
+
+  # The opening is the sole automatic full-suite trigger. A late train label only
+  # copies the original run's verdict, including when it arrives during that run.
+  train-verdict:
+    name: Recover Train CI
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'train' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/') }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Publish the original full verdict after the train label arrives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: ./scripts/ci/full-status.sh recover
 
   # Starts immediately, before Namespace provisioning: `Ready CI` is pending on this exact head.
   ready-pending:
@@ -767,6 +844,7 @@ jobs:
         quick,
         static,
         counters,
+        perf-scope,
         perf,
         full-pending,
         int-shards,
