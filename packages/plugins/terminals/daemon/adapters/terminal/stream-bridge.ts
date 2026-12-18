@@ -27,7 +27,7 @@ export interface TerminalStreamService {
   /**
    * What of a capture may be drawn at this instant. Asked synchronously, right where the bridge resumes
    * from a capture and before it sends or remembers a frame, so a screen that was fine when it was read
-   * is not drawn after the terminal was quarantined. Absent, every capture may be drawn.
+   * is not drawn after a hold began on the terminal. Absent, every capture may be drawn.
    */
   publishable?(sessionId: string, terminalId: string, capture: TerminalCapture): TerminalCapture;
   /**
