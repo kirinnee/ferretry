@@ -782,3 +782,37 @@ describe('echo canceller: starts from the found delay, not an empty filter (c60 
     expect(10 * Math.log10(signal / damaged)).toBeGreaterThanOrEqual(10 * Math.log10(signal / noise) - 0.01);
   });
 });
+
+describe('echo canceller: follows a delay that steps (c60: the MediaStream hop to <audio>)', () => {
+  /**
+   * What is heard goes context → MediaStream → `<audio>`, and that hop moves the delay in 10 ms steps (one stream chunk) during
+   * a reply, and by 30–45 ms when the read point re-anchors after a resume. The filter that held the path before a step is still
+   * the room's path: it must be filtering again (more than 6 dB out of every 16 ms block) within 0.5 s of the step.
+   */
+  test('a 10 ms step mid-reply, then a 35 ms step after a resume: every block filtered by more than 6 dB from 0.5 s after each step', () => {
+    const ref = speechLike(10, 71);
+    // 60 ms, then 70 ms from 3 s (one chunk later), paused from 6 s to 7 s, then 105 ms (re-anchored 35 ms later).
+    const delayAt = (index: number): number => (index < at(3) ? 60 : index < at(7) ? 70 : 105);
+    const mic = new Float32Array(ref.length);
+    for (let index = 0; index < mic.length; index += 1) {
+      const delay = at(delayAt(index) / 1000);
+      if (index >= delay) mic[index] = 0.6 * (ref[index - delay] as number);
+    }
+    ref.fill(0, at(6), at(7));
+    mic.fill(0, at(6), at(7));
+    const canceller = createEchoCanceller();
+    /** Per 16 ms block: dB of what came out against what the microphone heard. */
+    const taken: number[] = [];
+    for (let from = 0; from + 256 <= mic.length; from += 256) {
+      const suspended = from >= at(6) && from < at(7);
+      const out = canceller.process(mic.subarray(from, from + 256), ref.subarray(from, from + 256), suspended).out;
+      taken.push(db(rms(out) / rms(mic, from, from + 256)));
+    }
+    const blockAt = (seconds: number): number => Math.round(at(seconds) / 256);
+    const unfiltered = (from: number, to: number): number =>
+      taken.slice(blockAt(from), blockAt(to)).filter(value => !(value < -6)).length;
+    expect(unfiltered(1, 3)).toBeLessThanOrEqual(1);
+    expect(unfiltered(3.5, 6)).toBe(0);
+    expect(unfiltered(7.5, 10)).toBe(0);
+  });
+});
