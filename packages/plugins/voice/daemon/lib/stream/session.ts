@@ -541,7 +541,6 @@ export class VoiceStream implements SocketHandler {
     const mine = this.speaker.mine(heard).trim();
     const text = applyGlossary(this.keywords?.withKeyword(mine, true) ?? mine).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
-    if (this.held.short && isStopWordOnly(text)) this.expireShort(false); // a bare stop is never held, and never joined: the held words are dropped first
     // Over the reply, "mm-hm", a bare "Stop." (the cut itself) and the reply's own words coming back are no message; once it is over, sent.
     const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
     const drop = this.replyOut.dropOver(
@@ -549,21 +548,22 @@ export class VoiceStream implements SocketHandler {
       applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS),
     );
     if (drop === 'stop_word') this.setWords(text, true); // the page judges the person's "Stop." on these FINAL words (`bareStopped`)
-    if (drop === 'stop_word') this.deliverer.bareStopped(turn, this.speaker.callersStop() && !this.replyOut.sameStop);
+    const callers = drop === 'stop_word' && this.speaker.callersStop(); // only the caller's stop (the lock vouches) drops held short words
+    if (drop === 'stop_word') this.deliverer.bareStopped(turn, callers && !this.replyOut.sameStop);
+    if (callers && this.held.short) this.expireShort(false);
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
-    // Another voice (a second person, a video in the room) is not this person's turn: its words stay visible, greyed, and it is never sent, kept or joined to held words.
-    // A too-short turn that scores as the caller's (`SHORT_HOLD`) is not dropped: it waits below with the unfinished sentences, and nothing is sent.
-    // Words held from the turn before are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message.
-    const words = this.held.join(text);
+    // Another voice (a second person, a video in the room) is not this person's turn: its words stay visible, greyed, never sent, kept or joined. A too-short turn that scores as the caller's (`SHORT_HOLD`) is held below, nothing sent.
     const other = this.speaker.judge(
       speechEndMs,
       text,
-      this.start?.purpose === 'chat' && this.held.shortRoom(words, heardLength, ending),
+      this.start?.purpose === 'chat' && this.held.shortRoom(this.held.join(text), heardLength, ending),
     );
     if (other !== undefined && other !== SHORT_HOLD) {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: other });
     }
+    if (this.held.short && isStopWordOnly(text)) this.expireShort(false); // a bare stop the lock let through is never held or joined: the held words are dropped first
+    const words = this.held.join(text); // held words are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message
     if (this.replyOut.stopsIdle(text, this.start?.purpose, onset)) this.deliverer.bareStopped(turn, false, true); // nothing to cut: stop and wait
     if (other === SHORT_HOLD || (this.start?.purpose === 'chat' && this.held.holds(words, heardLength, ending))) {
       // Unfinished (or too short to tell): keep listening instead of sending half a sentence. No outcome is settled: the turn is not over.

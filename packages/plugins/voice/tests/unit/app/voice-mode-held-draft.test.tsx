@@ -184,3 +184,61 @@ describe('V3: held words that run out unsent are ONE greyed bubble', () => {
     }
   });
 });
+
+describe('round 2: the held words are tracked by state, never by comparing text, and only restored while the machine still holds them', () => {
+  /** Another voice's turn 4 begins while turn 3's words are held and is dropped; its words open with the same words as the held ones. */
+  const otherSounds = (state: DraftState, spoken: string, order: 'words-first' | 'drop-first'): DraftState => {
+    let next = draftOnSnapshot(state, hearing(4));
+    if (order === 'words-first') {
+      next = draftOnWords(next, { turn: 4, text: spoken, final: false });
+      next = draftOnWords(next, { turn: 4, text: spoken, final: true });
+    }
+    next = draftOnSnapshot(next, listening(4, { last: { turn: 4, outcome: 'dropped', code: 'other_speaker' } }));
+    if (order === 'drop-first') next = draftOnWords(next, { turn: 4, text: spoken, final: true });
+    return next;
+  };
+
+  test.each(['words-first', 'drop-first'] as const)(
+    "another voice's dropped turn that opens with the held words (%s) leaves the held words as ONE bubble, and they grey and claim when the hold expires",
+    async order => {
+      let state = otherSounds(held(NO_DRAFTS, 3, 'okay so'), 'okay sorry to interrupt', order);
+      expect(state.drafts).toEqual([
+        { turn: 3, text: 'okay so', final: false, held: true },
+        { turn: 4, text: 'okay sorry to interrupt', final: true, notSent: 'other_speaker' },
+      ]);
+      // The hold runs out: the earlier turn is dropped, unsent and claimable, and the other voice's words are still its own bubble.
+      state = draftOnWords(state, { turn: 3, text: 'okay so', final: true });
+      state = draftOnSnapshot(state, listening(4, { last: { turn: 3, outcome: 'dropped', code: 'speaker_unsure' } }));
+      const shown = await draw(state);
+      expect(shown.count).toBe(2);
+      expect(shown.greyed).toBe(2);
+      expect(shown.text[0]).toContain('okay so');
+      expect(shown.nodes[0]?.querySelector('[data-live-draft-claim="3"]')?.textContent).toBe('That was me');
+    },
+  );
+
+  test('a joined turn the machine itself drops when the hold runs out stays ONE greyed bubble (the joined words are not given back)', () => {
+    let state = held(NO_DRAFTS, 2, 'okay so');
+    state = held(state, 3, 'okay so then');
+    state = draftOnWords(state, { turn: 3, text: 'okay so then', final: true });
+    state = draftOnSnapshot(state, listening(4, { last: { turn: 3, outcome: 'dropped', code: 'speaker_unsure' } }));
+    expect(state.drafts).toEqual([{ turn: 3, text: 'okay so then', final: true, notSent: 'speaker_unsure' }]);
+  });
+
+  test('final words for the joined turn arrive and the delivery is then cancelled (phone_silent): the daemon kept the whole transcript, so no live hold comes back', () => {
+    let state = held(NO_DRAFTS, 3, 'okay so');
+    state = draftOnSnapshot(state, hearing(4));
+    state = draftOnWords(state, { turn: 4, text: 'okay so we ship it today', final: true });
+    state = draftOnSnapshot(state, snap({ state: 'working', turn: 4 }));
+    state = draftOnSnapshot(state, listening(4, { last: { turn: 4, outcome: 'cancelled', code: 'phone_silent' } }));
+    expect(state.drafts).toEqual([]);
+  });
+
+  test('a turn that fails before its words are final still gives the held words back (the daemon still holds them)', () => {
+    let state = held(NO_DRAFTS, 3, 'okay so');
+    state = draftOnSnapshot(state, hearing(4));
+    state = draftOnWords(state, { turn: 4, text: 'we ship', final: false });
+    state = draftOnSnapshot(state, listening(4, { last: { turn: 4, outcome: 'failed', code: 'engine_behind' } }));
+    expect(state.drafts).toEqual([{ turn: 3, text: 'okay so', final: false, held: true }]);
+  });
+});

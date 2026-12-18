@@ -55,6 +55,8 @@ export interface DraftState {
   readonly ended: number;
   /** The turn the last snapshot said the machine was only listening in (a turn with words and no outcome there is held). */
   readonly listening?: number;
+  /** The turns the machine held with the words of earlier turns joined into them (state, not text): a drop of one of these is the hold running out, which takes the joined words with it. */
+  readonly heldTurns?: readonly number[];
 }
 
 export const NO_DRAFTS: DraftState = { drafts: [], ended: -1 };
@@ -92,9 +94,9 @@ const joinedText = (lead: LiveDraft['lead'], own: string): string =>
     : `${lead.text} ${own}`;
 
 /**
- * A turn the lock dropped, with `own` words (none yet: `''`). A draft that took held words in keeps them joined when its words carry them
- * on (the machine dropped the whole joined turn); when they are another voice's alone, the held words are a bubble again and only the
- * turn's own words are greyed.
+ * A turn the lock dropped, with `own` words (none yet: `''`). `joined`: the machine itself had held this turn with the held words in
+ * it (the hold ran out and dropped the whole joined turn), so they stay joined; otherwise the turn is another voice's alone (whatever its
+ * words open with), the held words are a bubble again and only the turn's own words are greyed.
  */
 function dropped(
   drafts: readonly LiveDraft[],
@@ -103,10 +105,11 @@ function dropped(
   own: string,
   final: boolean,
   notSent: SpeakerDropCode,
+  joined: boolean,
 ): readonly LiveDraft[] {
   const lead = mine?.lead;
   const rest = drafts.filter(draft => draft !== mine);
-  if (lead !== undefined && !own.startsWith(lead.text))
+  if (lead !== undefined && !joined)
     return withDraft(withDraft(rest, { turn: lead.turn, text: lead.text, final: false, held: true }), {
       turn,
       text: own,
@@ -143,6 +146,15 @@ const markHeld = (drafts: readonly LiveDraft[], listening: number | undefined): 
   return at === -1 ? drafts : drafts.map((draft, index) => (index === at ? { ...draft, held: true } : draft));
 };
 
+/** The turn the stream is listening in, when its draft is now held and has words of its own to hold (a turn that is only the held lead holds nothing new). */
+const heldTurnOf = (drafts: readonly LiveDraft[], listening: number | undefined): number | undefined =>
+  drafts.find(
+    draft => draft.turn === listening && draft.held === true && (draft.lead === undefined || (draft.own ?? '') !== ''),
+  )?.turn;
+
+const withHeldTurn = (turns: readonly number[] | undefined, turn: number | undefined): readonly number[] | undefined =>
+  turn === undefined || turns?.includes(turn) === true ? turns : [...(turns ?? []), turn].slice(-MAX_DRAFTS);
+
 const withDraft = (drafts: readonly LiveDraft[], next: LiveDraft): readonly LiveDraft[] => {
   const rest = drafts.filter(draft => draft.turn !== next.turn);
   return capNotSent([...rest, next].sort((a, b) => a.turn - b.turn).slice(-MAX_DRAFTS));
@@ -176,10 +188,14 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
           mine?.own ?? (mine?.lead === undefined ? (mine?.text ?? '') : ''),
           mine?.final ?? false,
           last.code,
+          state.heldTurns?.includes(last.turn) === true,
         );
     } else {
       drafts = drafts.filter(draft => draft.turn !== last.turn);
-      if (mine?.lead !== undefined)
+      // The machine still holds the lead unless the turn's words were already final: then the whole joined transcript went to delivery
+      // (cancelled or failed after it) and is the machine's, kept words included, never a live hold again.
+      const delivered = mine?.final === true && last.outcome !== 'dropped';
+      if (mine?.lead !== undefined && !delivered)
         drafts = withDraft(drafts, { turn: mine.lead.turn, text: mine.lead.text, final: false, held: true });
     }
     ended = Math.max(ended, last.turn);
@@ -189,9 +205,18 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
     drafts = startDraft(drafts, snapshot.turn);
   const listening = snapshot.state === 'listening' ? snapshot.turn : undefined;
   drafts = markHeld(drafts, listening);
-  return drafts === state.drafts && ended === state.ended && listening === state.listening
+  const heldTurns = withHeldTurn(state.heldTurns, heldTurnOf(drafts, listening));
+  return drafts === state.drafts &&
+    ended === state.ended &&
+    listening === state.listening &&
+    heldTurns === state.heldTurns
     ? state
-    : { drafts, ended, ...(listening === undefined ? {} : { listening }) };
+    : {
+        drafts,
+        ended,
+        ...(listening === undefined ? {} : { listening }),
+        ...(heldTurns === undefined ? {} : { heldTurns }),
+      };
 }
 
 /**
@@ -209,7 +234,18 @@ export function draftOnWords(
     // The machine makes the words final before it drops the turn, and the two can share a frame: the final text wins, once.
     if (!words.final || (mine.final && mine.text === words.text)) return state;
     if (mine.lead !== undefined)
-      return { ...state, drafts: dropped(state.drafts, mine, words.turn, words.text, true, mine.notSent) };
+      return {
+        ...state,
+        drafts: dropped(
+          state.drafts,
+          mine,
+          words.turn,
+          words.text,
+          true,
+          mine.notSent,
+          state.heldTurns?.includes(words.turn) === true,
+        ),
+      };
     return { ...state, drafts: withDraft(state.drafts, { ...settled(mine), text: words.text, final: true }) };
   }
   if (mine?.sendId !== undefined) {
@@ -226,7 +262,9 @@ export function draftOnWords(
     final: words.final,
     ...(lead === undefined ? {} : { lead, own: words.text }),
   };
-  return { ...state, drafts: markHeld(withDraft(base, draft), state.listening) };
+  const drafts = markHeld(withDraft(base, draft), state.listening);
+  const heldTurns = withHeldTurn(state.heldTurns, heldTurnOf(drafts, state.listening));
+  return { ...state, drafts, ...(heldTurns === undefined ? {} : { heldTurns }) };
 }
 
 /**
