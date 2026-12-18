@@ -50,6 +50,7 @@ SDK
 cat >"$dir/cmdline-tools/bin/avdmanager" <<'AVD'
 #!/usr/bin/env bash
 echo "avdmanager $*" >>"$STUB_LOG"
+[ "$1 $2" = "list avd" ] && [ -n "\${STUB_AVD_LIST_FAIL:-}" ] && { echo "avdmanager: list failed" >&2; exit 1; }
 [ "$1 $2" = "list avd" ] && { cat "$STUB_STATE/avds" 2>/dev/null || true; exit 0; }
 [ "$1 $2" = "create avd" ] && { echo "$4" >>"$STUB_STATE/avds"; exit 0; }
 exit 0
@@ -177,4 +178,26 @@ test('the script never calls AWS: no aws CLI call, no instance-metadata address,
   expect(commands.join('\n')).not.toMatch(/\baws\b|169\.254\.169\.254|\bec2\b/);
   const lint = spawnSync('shellcheck', [SCRIPT], { encoding: 'utf8' });
   if (lint.error === undefined) expect(lint.stdout).toBe('');
+});
+
+test('apt-get update runs before the install, so a fresh VM has package lists', () => {
+  const { log } = machine().run();
+  const update = log.indexOf('sudo apt-get update');
+  expect(update).toBeGreaterThanOrEqual(0);
+  expect(update).toBeLessThan(log.indexOf('sudo apt-get install'));
+});
+
+test('a failed AVD list refuses: no avdmanager create, never --force, and the refusal is said', () => {
+  const { run, root } = machine();
+  const { status, out, log } = run({ STUB_AVD_LIST_FAIL: '1' });
+  expect(status).toBe(1);
+  expect(out).toContain('Could not list the existing AVDs');
+  expect(log).toContain('avdmanager list avd');
+  expect(log).not.toContain('create avd');
+  expect(log).not.toContain('--force');
+  expect(existsSync(join(root, 'state/avds'))).toBe(false);
+});
+
+test('an AVD is created without --force', () => {
+  expect(machine().run().log).not.toContain('--force');
 });

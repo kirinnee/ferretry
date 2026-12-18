@@ -55,6 +55,7 @@ for pkg in openjdk-17-jdk-headless unzip curl libpulse0 libnss3 libgl1; do
 done
 if [ -n "${missing}" ]; then
   echo "📦 Installing apt packages: ${missing}"
+  sudo apt-get update
   # shellcheck disable=SC2086 # one word per package
   sudo apt-get install -y --no-install-recommends ${missing}
 else
@@ -109,7 +110,12 @@ else
 fi
 
 # ─── 6. AVDs: the virtual phones; created once, never overwritten ─────────────────────────────────────────────
-existing="$(avdmanager list avd -c 2>/dev/null || true)"
+# Create only when the list SUCCEEDED and shows no AVD of that name: a failed list says nothing about what exists,
+# and creating on a guess could replace a phone that holds the owner's data. So a failed list stops here.
+if ! existing="$(avdmanager list avd -c 2>&1)"; then
+  echo "❌ Could not list the existing AVDs (avdmanager list avd failed: ${existing}). Nothing was created, so no existing AVD can be overwritten. Fix the error above and run this script again." >&2
+  exit 1
+fi
 for pair in ${avds}; do
   name="${pair%%:*}"
   device="${pair#*:}"
@@ -117,7 +123,7 @@ for pair in ${avds}; do
     echo "✅ AVD ${name} already exists"
   else
     echo "📦 Creating AVD ${name} (${device}, Android API ${api})"
-    avdmanager create avd --name "${name}" --device "${device}" --package "${image}" --force </dev/null
+    avdmanager create avd --name "${name}" --device "${device}" --package "${image}" </dev/null
   fi
 done
 
