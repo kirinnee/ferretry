@@ -29,6 +29,7 @@ import {
   shownWord,
   shownWords,
 } from '@ferretry/std/credential-words';
+import { answeredOnce } from './answered-once.ts';
 import { sha256Hex } from '../foreign.ts';
 
 export { type ShownWord, shownWords } from '@ferretry/std/credential-words';
@@ -285,12 +286,26 @@ export const commandWithheld = (command: string): boolean => {
     refusedIndexes(words.map(word => ({ text: word, hidden: false }))).size > 0 ||
     cutsAValue(command) ||
     // Read word by word too, as a list of arguments is: each word with the one before it.
-    words.some((word, index) => cutsAValue(word, words[index - 1])) ||
+    someWordCut(words) ||
     // And a JSON document as ONE piece, from the word that starts it: it holds blanks, so word by word never reads it
     // whole (`--settings {"API_KEY": "v"}`), as the args form, where it is one argument, does.
     documentsWithheld(command)
   );
 };
+
+/**
+ * Whether the word cutter cuts a value in any of `words`, each read with the one before it. The same pair comes again and
+ * again in a command that repeats a flag, so the pairs are read once while the first of them show that they repeat; a
+ * command whose words all differ has nothing to reuse, and from the end of the probe on the cutter is called directly.
+ */
+function someWordCut(words: readonly string[]): boolean {
+  const cut = answeredOnce(cutsAValue);
+  let index = 0;
+  for (; index < words.length && cut.remembering; index += 1)
+    if (cut(words[index] ?? '', words[index - 1])) return true;
+  for (; index < words.length; index += 1) if (cutsAValue(words[index] ?? '', words[index - 1])) return true;
+  return false;
+}
 
 /** The most places a document may start in one command before it is withheld whole: each is read to the command's end. */
 const MAX_DOCUMENT_STARTS = 16;
