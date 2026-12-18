@@ -82,6 +82,28 @@ const successful = (result: Awaited<ReturnType<InputAsksAdapter['raise']>>): Age
 };
 
 describe('producer-driven one-off reconciliation with real Vault and Asks SQLite', () => {
+  test('an ended unpublished producer intent stays ended when its Asks projection cannot be read', async () => {
+    const f = await fixture();
+    try {
+      const { adapter, asks, records } = f.connect();
+      const id = successful(await adapter.raise('f1', card()));
+      // The initial journal publish never landed, and Asks cannot be read while the producer ends.
+      const show = asks.show;
+      asks.show = async () => {
+        throw new Error('Asks read is unavailable');
+      };
+      await adapter.close('f1', id, 'The producer ended before its journal publish');
+      asks.show = show;
+      expect(await records.currentCard(ID)).toBeUndefined();
+      // On recovery the same level-triggered pass sees no desired request and finishes both closes.
+      await adapter.sweep();
+      expect((await asks.show(id as never))?.state).toBe('dismissed');
+      expect((await asks.find({ keyPrefix: `oneoff:${inputRaiseKey(ID)}`, state: ['open'] })).rows).toEqual([]);
+    } finally {
+      await f.rig.dispose();
+    }
+  });
+
   test('a stale agenda reopened at a newer version is reconciled again instead of replaying an old close receipt', async () => {
     const f = await fixture();
     try {

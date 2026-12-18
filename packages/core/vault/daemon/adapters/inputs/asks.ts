@@ -163,7 +163,12 @@ export class InputAsksAdapter implements InputAgendaPort {
   async close(_sessionId: string, id: AgendaId, _note: string): Promise<void> {
     const ask = askOf(id);
     if (ask === undefined) return;
-    const key = (await this.asks.show(ask).catch(() => undefined))?.raiseKey;
+    // An admitted producer intent can end even while its Asks projection cannot be read.
+    const admitted = [...this.#active.values()].find(current => current.id === id);
+    const key =
+      admitted === undefined
+        ? (await this.asks.show(ask).catch(() => undefined))?.raiseKey
+        : inputRaiseKey(admitted.card.requestId, admitted.card.generation ?? 0);
     const request = requestOfInputKey(key);
     if (request === undefined) {
       await this.asks.close(ask, { reason: 'withdrawn' }, { requestId: `vault.close:${ask}` }).catch(() => undefined);
