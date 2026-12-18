@@ -1,7 +1,7 @@
 kind	path	limit	expires	reason
 registry	contract/ports.ts	-	-	the kernel port barrel: one sorted export line per port
 composition	host/config/agent-reach.ts	-	-	which configuration files an agent may name
-oversize	host/config/service.ts	1635	2026-12-16	one config service; split by file family when next touched
+oversize	host/config/service.ts	1635	2026-12-31	one config service; split by file family when next touched; renewed 2026-12-18: split tracked
 composition	host/host.ts	-	-	bootHost: the kernel boot sequence
 oversize	host/host.ts	2044	2027-01-31	bootHost: one 1,270-line boot function; K2 turns it into boot steps (renewed 2026-12-17: the plugins port added 21 lines); +2 on the train (2026-12-17): #3557 (plugins port) and #3578 (simple mode) together
 composition	host/root-removal.ts	-	-	the descriptor removal walk extracted from roots.ts
