@@ -264,7 +264,10 @@ export function pairingRoutes(subsystem: PairingSubsystem, grants: DeviceGrantSu
         // ONE PROOF, ONE ACT: the proof is CLAIMED here, before the code is minted, never read from the admission
         // snapshot and spent after — of two requests admitted on one proof exactly one mints. No restore: a mint that
         // then fails has used the proof up, and the person confirms again. The machine claims nothing.
-        if (isGovernedCaller({ loopback: presentation.local }) && context.claimFreshStepUp?.() !== true)
+        if (
+          isGovernedCaller({ loopback: presentation.local }) &&
+          context.claimFreshStepUp?.(STEP_UP_ACTS.addDevice) !== true
+        )
           return addsAccessRefusal(
             'adding a device to this machine needs a passkey confirmation for it, from this device',
             STEP_UP_ACTS.addDevice,

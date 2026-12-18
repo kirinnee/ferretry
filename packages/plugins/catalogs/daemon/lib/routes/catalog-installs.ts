@@ -163,7 +163,7 @@ function claimPasskey(context: RouteContext, scope: CatalogInstallScope): ApiRes
 }
 
 const freshStepUpOf = (context: RouteContext): FreshStepUpContext => ({
-  claim: () => context.claimFreshStepUp?.() === true,
+  claim: () => context.claimFreshStepUp?.(STEP_UP_ACTS.enableAgentControl) === true,
   agent: isAgentCaller(context),
 });
 
