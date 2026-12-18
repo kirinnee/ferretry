@@ -17,7 +17,7 @@
  *      another voice opened to `me` ONLY where a window scored as the caller overlaps, IN TIME, the audio of a stop word (it holds both
  *      clocks: the engine's word times, or the audio of the decode that first held the word; `stop-spans.ts`). That move, seen while the
  *      turn is still heard, releases the held stop word at once (the reply AUDIO is cut: always safe), and a stop word heard after it
- *      goes. A turn that stays `other` never cuts, and a caller's "yeah" over a TV moves nothing. The WORK is the machine's.
+ *      goes. A turn that stays `other` never cuts, and a caller's "yeah" over a TV moves nothing (unless a TV stop word falls inside her ~1.5 s window: audio only). The WORK is the machine's.
  *   5. A turn that was EVER `other` is never the caller's as a whole (a continuous TV keeps one turn open, and "no" or "wait" are stop
  *      words a TV says): the page cuts only on the daemon's tie above, and only the reply AUDIO. Two real words stay dropped, and such
  *      a turn never feeds speech-wins (`everOther`): the WORK stop stays with the machine's judge. The final judge's `me` alone (a
