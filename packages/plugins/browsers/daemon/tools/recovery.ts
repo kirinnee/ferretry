@@ -96,6 +96,9 @@ interface Hold {
 }
 
 export class LoginRecovery {
+  /** Pages whose recovery is waiting on the owner: a later act on one does not queue a second recovery behind the first. */
+  private readonly waiting = new Set<string>();
+
   constructor(private readonly ports: LoginRecoveryPorts) {}
 
   /**
@@ -134,7 +137,7 @@ export class LoginRecovery {
   /** Signs the page back in when it shows a login the graph holds; the line to tell the ferret, or nothing to say. */
   async recover(ask: LoginRecoveryAsk, control: RecoveryControl): Promise<string | undefined> {
     const guide = this.ports.guide();
-    if (guide === undefined) return undefined;
+    if (guide === undefined || this.waiting.has(ask.page)) return undefined;
     // A page that needs nothing neither waits for the profile's turn nor takes it: only a login wall queues.
     if (!(await this.needsSignIn(guide, ask, control))) return undefined;
     // One login at a time per profile: this one starts when its turn comes, or says why it did not. It reads the page
@@ -149,7 +152,15 @@ export class LoginRecovery {
     } finally {
       // The owner is still acting (a card is open, a page is handed over): the turn goes when that is over, not now.
       if (hold.until === undefined) turn.release();
-      else void hold.until.then(turn.release, turn.release);
+      else {
+        const { page } = ask;
+        this.waiting.add(page);
+        const done = (): void => {
+          this.waiting.delete(page);
+          turn.release();
+        };
+        void hold.until.then(done, done);
+      }
     }
   }
 
@@ -206,7 +217,7 @@ export class LoginRecovery {
       )
         return 'Sign-in recovery stopped: the provider click landed outside the authorized sign-in destination. Read the page.';
       const act = await guide.next({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, facts });
-      if (act.do === 'none') return did === 0 ? undefined : this.ended(ask, facts);
+      if (act.do === 'none') return did === 0 ? undefined : await this.ended(guide, ask, facts);
       const key = JSON.stringify([act, shape(facts)]);
       if (seen.has(key)) return `Sign-in recovery stopped at ${facts.host}: the page did not change. Read the page.`;
       seen.add(key);
@@ -234,10 +245,18 @@ export class LoginRecovery {
     return `Sign-in recovery stopped after ${String(MAX_STEPS)} steps. Read the page.`;
   }
 
-  private ended(ask: LoginRecoveryAsk, facts: BrowserLoginFacts): string {
+  private async ended(guide: BrowserIdentityGuide, ask: LoginRecoveryAsk, facts: BrowserLoginFacts): Promise<string> {
     const back = facts.host === ask.from && facts.fields.length === 0;
+    // Never silent: Accounts puts the sign-back-in on the security log (names only). A log that cannot take it is said so.
+    const logged =
+      back && guide.signedBack !== undefined
+        ? await guide.signedBack({ ferret: ask.sessionId, identity: ask.identity, host: ask.from }).then(
+            () => true,
+            () => false,
+          )
+        : true;
     return back
-      ? `${ask.from} had logged out; it is signed back in (identity ${ask.identity}).`
+      ? `${ask.from} had logged out; it is signed back in (identity ${ask.identity}).${logged ? '' : ' The security log could not take a note of it.'}`
       : `Sign-in recovery stopped at ${facts.host}. Read the page.`;
   }
 

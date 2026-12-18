@@ -33,8 +33,8 @@ export interface RecoveryDeps {
     readonly ferret: string;
     readonly identity: string;
     readonly host: string;
-    readonly step: 'provider-button' | 'account-chooser';
-    readonly signIn: string;
+    readonly step: 'provider-button' | 'account-chooser' | 'signed-back-in';
+    readonly signIn?: string;
   }) => Promise<void>;
   /** The login hosts each provider kind's button leads to. The product's table, or a test's. */
   readonly providerHosts: ProviderHosts;
@@ -58,6 +58,16 @@ export class IdentityRecovery implements BrowserIdentityGuide {
   /** This sign-in's turn on its browser profile: waits (bounded) behind one already running there. */
   async beginSignIn(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease> {
     return (await this.deps.loginLock?.begin(ask)) ?? { release: () => undefined };
+  }
+
+  /** Browsers signed this page back in after a sign-out: on the security log, the site and the identity only. */
+  async signedBack(ask: Parameters<NonNullable<BrowserIdentityGuide['signedBack']>>[0]): Promise<void> {
+    await this.deps.audit({
+      ferret: ask.ferret,
+      identity: ask.identity,
+      host: lower(ask.host),
+      step: 'signed-back-in',
+    });
   }
 
   /** The provider account's name a chooser shows (asked about in the page, never answered back): none when there is no provider. */

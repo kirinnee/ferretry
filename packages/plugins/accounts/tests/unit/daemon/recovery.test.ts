@@ -90,6 +90,28 @@ describe('which identity a site is opened in', () => {
   });
 });
 
+describe('a sign-out healed at the login wall', () => {
+  it('should put "signed back in" on the log with the site and identity only, never a sign-in or a value', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+
+    await guide.signedBack({ ferret: 'f1', identity: 'work', host: 'Code.Example' });
+
+    should(presses).eql([{ ferret: 'f1', identity: 'work', host: 'code.example', step: 'signed-back-in' }]);
+  });
+
+  it('should say so when the log cannot take it, so the caller can tell the ferret', async () => {
+    const { guide } = recovery([], {
+      audit: async () => {
+        throw new Error('the log is full');
+      },
+    });
+
+    await should(guide.signedBack({ ferret: 'f1', identity: 'work', host: 'code.example' })).be.rejectedWith(
+      'the log is full',
+    );
+  });
+});
+
 describe('the next step of a login page', () => {
   it('should press the provider button on the site, and log that press before answering', async () => {
     const { guide, presses } = recovery([edge(1, 'work')]);

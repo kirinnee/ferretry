@@ -258,7 +258,12 @@ export function buildAccounts(
         actor: { kind: 'host' },
         outcome: 'succeeded',
         subject: press.ferret,
-        detail: { identity: press.identity, host: press.host, step: press.step, signIn: press.signIn },
+        detail: {
+          identity: press.identity,
+          host: press.host,
+          step: press.step,
+          ...(press.signIn === undefined ? {} : { signIn: press.signIn }),
+        },
       }),
   });
   kernel.jobs.add({

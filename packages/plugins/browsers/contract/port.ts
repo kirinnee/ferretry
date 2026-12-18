@@ -198,6 +198,11 @@ export interface BrowserIdentityGuide {
    * (it waits, bounded, behind one already running there). Optional: absent, there is no turn to wait for.
    */
   beginSignIn?(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease>;
+  /**
+   * Told once a page that showed a login (a sign-out the ferret ran into, or a page opened signed out) is signed back in
+   * at `host`: Accounts puts it on the security log, names only. Optional: absent, nothing is logged.
+   */
+  signedBack?(ask: { readonly ferret: string; readonly identity: string; readonly host: string }): Promise<void>;
 }
 
 /**

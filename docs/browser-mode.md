@@ -226,10 +226,22 @@ design is the sign-in page of the Secrets plan). Two rules keep that safe.
 **Declared gaps.** The block is an address list, not a guarantee. A sign-out done by page script (an API call to an address
 that is not listed, storage or cookies cleared by the page), "sign out everywhere" in a site's settings, and any site not in
 the table are not stopped; the block is set on the page's own DevTools session, so a sign-out request fired from a cross-origin
-iframe (an out-of-process frame) or a service or shared worker, which are separate targets, is not stopped either; a sign-out that gets through is healed at the login wall (a later piece, W1-4). A person driving a
+iframe (an out-of-process frame) or a service or shared worker, which are separate targets, is not stopped either; a sign-out that gets through is healed at the login wall (below). A person driving a
 ferret's page by hand through its screen meets the same block: they sign out in the sign-in window. The block is set on a
 page a moment after Chrome opens it, so a request fired in that first instant is not covered; a direct `navigate` is checked
 before it is sent and is not subject to that.
+
+**A sign-out that gets through is healed at the login wall.** After a ferret's own act on a page (a click, a navigation, a
+read), if the page now shows a login wall on a site the sign-in graph holds **in that page's own browser identity**, Accounts
+signs it back in by the same recovery `browser_open` runs: the same sign-in turn on the profile, the same standing rule or
+yes (a login a rule covers is typed with **no new ask**; none, 2FA or a page that asks for a passkey raises **one** ordinary
+input request or hands the page over, and a later act on that page does not queue a second one while the owner is still
+answering). The answer to the act says so ("`<site>` had logged out; it is signed back in"), and **it is never silent**: the
+security log gets `accounts.sign-in-recovered` with `step: signed-back-in`, the ferret, the identity and the site (names
+only; [audit.md](audit.md)). A page in another identity, a site the graph does not hold and a person's own act never heal.
+**Declared gaps:** the heal runs when the ferret next acts on the page, not the instant a script signs it out; a site that
+redirects to a login host the graph does not hold is not healed; a request the owner answers later is logged by the Vault's own
+fill line, not as "signed back in".
 
 ## Stealth
 

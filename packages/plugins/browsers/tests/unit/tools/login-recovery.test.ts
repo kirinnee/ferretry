@@ -317,6 +317,92 @@ describe('a recovery decision bound to its queued page action', () => {
   });
 });
 
+describe('a sign-out healed at the login wall is never silent', () => {
+  const back = (pages: BrowserLoginFacts[]) => world(pages, [{ do: 'raise', signIn: 'si_1' }, { do: 'none' }]);
+  const logging = (base: ReturnType<ReturnType<typeof world>['ports']>, told: unknown[], fail = false) => {
+    const guide = {
+      ...base.guide(),
+      signedBack: async (ask: unknown) => {
+        told.push(ask);
+        if (fail) throw new Error('the log is full');
+      },
+    } as BrowserIdentityGuide;
+    return { ...base, guide: () => guide };
+  };
+  const wall = facts('site.example', {
+    login: true,
+    passwordForm: true,
+    fields: [{ selector: 'input', role: 'password' }],
+  });
+
+  it('should tell Accounts once the page is signed back in, naming the ferret, identity and site', async () => {
+    const { ports, control } = back([wall, facts('site.example')]);
+    const told: unknown[] = [];
+
+    const said = await new LoginRecovery(
+      logging(
+        ports(async () => 'filled'),
+        told,
+      ),
+    ).recover(asked, control);
+
+    should(said).containEql('signed back in');
+    should(said).not.containEql('security log');
+    should(told).eql([{ ferret: 's1', identity: 'work', host: 'site.example' }]);
+  });
+
+  it('should say so when the log could not take it, and still say the page is back in', async () => {
+    const { ports, control } = back([wall, facts('site.example')]);
+    const told: unknown[] = [];
+
+    const said = await new LoginRecovery(
+      logging(
+        ports(async () => 'filled'),
+        told,
+        true,
+      ),
+    ).recover(asked, control);
+
+    should(said).containEql('signed back in');
+    should(said).containEql('security log could not take a note');
+  });
+
+  it('should log nothing for a page that needed nothing', async () => {
+    const { ports, control } = world([facts('site.example')], [{ do: 'none' }]);
+    const told: unknown[] = [];
+
+    should(
+      await new LoginRecovery(
+        logging(
+          ports(async () => 'refused'),
+          told,
+        ),
+      ).recover(asked, control),
+    ).equal(undefined);
+    should(told).eql([]);
+  });
+
+  it('should not queue a second recovery on a page while the owner is still answering the first', async () => {
+    const { ports, control } = back([wall, facts('site.example')]);
+    const log: string[] = [];
+    let done: () => void = () => undefined;
+    const settled = new Promise<void>(resolve => (done = resolve));
+    const base = ports(async () => ({ outcome: 'asked', settled }));
+    const guide = {
+      ...base.guide(),
+      beginSignIn: async () => (log.push('begin'), { release: () => void log.push('release') }),
+    } as BrowserIdentityGuide;
+    const recovery = new LoginRecovery({ ...base, guide: () => guide });
+
+    await recovery.recover(asked, control);
+    should(await recovery.recover(asked, control)).equal(undefined);
+    should(log).eql(['begin']);
+    done();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    should(log).eql(['begin', 'release']);
+  });
+});
+
 describe('which identity a site is opened in, as the tools ask', () => {
   const answering = (answer: Awaited<ReturnType<BrowserIdentityGuide['identityFor']>>) =>
     new LoginRecovery({

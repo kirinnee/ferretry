@@ -42,7 +42,9 @@ import { AGENT_TOOL_MAX_OUTPUT_CHARS } from './limits.ts';
 import type { ProtectionWindows } from '../pages/pairing-screen-guard.ts';
 import { pairingScreenGuard } from './pairing-screen.ts';
 import { type CheckSolver, HUMAN_CHECK_NOTE, solveCheck } from '../challenges/solver.ts';
+import { identityOfPageId } from '../pages/page-id.ts';
 import type { LoginRecovery } from './recovery.ts';
+import type { RecoveryControl } from './recovery-page.ts';
 import { settledWhen } from './settle.ts';
 import { hostOf, surfaceOf } from './surface-facts.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
@@ -806,27 +808,11 @@ export class BrowserTools {
         const kind = call.incognito === true ? 'an incognito page, ' : '';
         const where = identity === undefined || identity === DEFAULT_BROWSER_IDENTITY ? '' : ` in identity ${identity}`;
         const read = await this.readBack(surface, { url: page.url });
-        const back = await held?.recover?.(sessionId, surface.id, {
-          lifetime: openedLifetime,
-          guard: (selector, revalidate) =>
-            this.browserGuard(
-              caller,
-              surface,
-              selector === undefined
-                ? { tool: 'browser.read', name: surface.id }
-                : { tool: 'browser.click', name: surface.id, selector },
-              undefined,
-              revalidate,
-            ),
-          handOver: async () => {
-            await this.askOwner(
-              caller,
-              surface,
-              'Complete the passkey or identity verification on this page, then hand it back.',
-            );
-            return { handedBack: this.handedBack(sessionId, surface) };
-          },
-        });
+        const back = await held?.recover?.(
+          sessionId,
+          surface.id,
+          this.recoveryControl(caller, surface, openedLifetime),
+        );
         return {
           summary: `Opened ${kind}${surfaceReference(call.name)}${where}${read?.url === undefined ? '' : ` at ${read.url}`}${handedNote(call.askOwner)}.${page.challenge === undefined ? '' : HUMAN_CHECK_NOTE}${back === undefined ? '' : ` ${back}`}`,
         };
@@ -1065,7 +1051,7 @@ export class BrowserTools {
       });
       this.noted(caller, surface, call, answer, lifetime);
       const at = read.url === undefined ? '' : ` (now at ${read.url})`;
-      const check = notesOf(answer, surface.id, read);
+      const check = notesOf(answer, surface.id, read) + (await this.healed(caller, surface, lifetime, read.url));
       if (read.text === undefined || call.tool !== 'browser.read')
         return { summary: `Done on ${reference}${at}.${check}` };
       const mode = browserReadModeOf(call);
@@ -1109,7 +1095,59 @@ export class BrowserTools {
     const read = await this.readBack(surface, readingOf(answer));
     if (read === undefined) return { summary: `Done on ${reference}.` };
     const at = read.url === undefined ? '' : ` (now at ${read.url})`;
-    return { summary: `Done on ${reference}${at}.${notesOf(answer, surface.id, read)}` };
+    const healed = await this.healed(caller, surface, lifetime, read.url);
+    return { summary: `Done on ${reference}${at}.${notesOf(answer, surface.id, read)}${healed}` };
+  }
+
+  /** What Browsers hands a sign-in recovery to read, press and hand over on one of the ferret's pages. */
+  private recoveryControl(
+    caller: ToolCaller,
+    surface: ResolvedSurface,
+    lifetime: PageLifetime | undefined,
+  ): RecoveryControl {
+    return {
+      lifetime,
+      guard: (selector, revalidate) =>
+        this.browserGuard(
+          caller,
+          surface,
+          selector === undefined
+            ? { tool: 'browser.read', name: surface.id }
+            : { tool: 'browser.click', name: surface.id, selector },
+          undefined,
+          revalidate,
+        ),
+      handOver: async () => {
+        await this.askOwner(
+          caller,
+          surface,
+          'Complete the passkey or identity verification on this page, then hand it back.',
+        );
+        return { handedBack: this.handedBack(caller.sessionId, surface) };
+      },
+    };
+  }
+
+  /**
+   * A sign-out that slipped past the blocked addresses (a page script, "sign out everywhere") is spotted here: the ferret's
+   * own act left its page on a login wall of a site the graph holds in THIS page's identity. Signed back in by the same
+   * recovery `browser_open` runs, on the same standing yes (else the one request, kept by that recovery) and the same
+   * turn on the profile. The line to add to the answer, or nothing. A failure never fails the act that already happened.
+   */
+  private async healed(
+    caller: ToolCaller,
+    surface: ResolvedSurface,
+    lifetime: PageLifetime | undefined,
+    url: string | undefined,
+  ): Promise<string> {
+    if (caller.kind !== 'agent' || url === undefined || lifetime?.live !== true) return '';
+    try {
+      const held = await this.ports.recovery?.identityFor({ url, identity: identityOfPageId(surface.id) });
+      const back = await held?.recover?.(caller.sessionId, surface.id, this.recoveryControl(caller, surface, lifetime));
+      return back === undefined ? '' : ` ${back}`;
+    } catch {
+      return '';
+    }
   }
 
   /** Keeps TypedIdentities for one identifier, a one-email chooser or a sign-in-preserving act; clears it otherwise.
