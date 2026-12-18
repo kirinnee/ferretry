@@ -3,7 +3,7 @@ import { PROXIES_CONFIG, type ProxiesFile, ProxiesFileSchema } from '../contract
 import manifest from '../manifest.ts';
 import { proxiesRoutes } from './routes.ts';
 import { ForwarderHost } from './lib/forwarder-host.ts';
-import { machineProxyLaunchPart } from './lib/launch-part.ts';
+import { machineProxyEnvironment, machineProxyLaunchPart } from './lib/launch-part.ts';
 import { ProxyResolver } from './lib/resolver.ts';
 
 /**
@@ -21,7 +21,18 @@ export default implementDaemon(manifest, {
     kernel.lifecycle.onStop(() => forwarder.close());
     return {
       routes: proxiesRoutes(proxies),
-      provides: { proxies },
+      provides: {
+        proxies: {
+          machine: () => proxies.machine(),
+          resolve: name => proxies.resolve(name),
+          pool: () => proxies.pool(),
+          ferretEnvironment: () =>
+            machineProxyEnvironment(
+              () => proxies.machine(),
+              () => forwarder.address(),
+            ),
+        },
+      },
       hooks: {
         'launch.parts': () => [
           {

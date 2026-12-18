@@ -1018,6 +1018,7 @@
         "@ferretry/core-vault": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-proxies": "workspace:*",
         "@ferretry/std": "workspace:*",
         "@xterm/addon-fit": "^0.11.0",
         "@xterm/xterm": "^6.0.0",

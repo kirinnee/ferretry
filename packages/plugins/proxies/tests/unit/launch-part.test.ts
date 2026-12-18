@@ -7,7 +7,7 @@ import {
   type MachineSwitch,
 } from '../../contract/index.ts';
 import { ForwarderHost } from '../../daemon/lib/forwarder-host.ts';
-import { machineProxyLaunchPart } from '../../daemon/lib/launch-part.ts';
+import { machineProxyEnvironment, machineProxyLaunchPart } from '../../daemon/lib/launch-part.ts';
 
 const on: MachineSwitch = { via: 'us1', onDown: 'stop', scope: ['ferrets'] };
 const address = async () => ({ port: 4242, token: 'c'.repeat(64) });
@@ -71,5 +71,22 @@ describe('ForwarderHost', () => {
     expect(again.token).toBe(one.token);
     expect(again.port).toBe(one.port);
     await second.close();
+  });
+});
+
+describe('machineProxyEnvironment (what Terminals asks for an agent-opened terminal or job)', () => {
+  test('switch on: the same variables as the launch part; switch off or out of scope: nothing, forwarder not started', async () => {
+    let started = 0;
+    const counting = async () => {
+      started += 1;
+      return await address();
+    };
+    const env = await machineProxyEnvironment(() => on, counting);
+    for (const name of FORWARDER_PROXY_ENV) expect(env[name]).toBe(`http://fy:${'c'.repeat(64)}@127.0.0.1:4242`);
+    expect(env['NO_PROXY']).toBe(FORWARDER_NO_PROXY);
+    started = 0;
+    expect(await machineProxyEnvironment(() => ({ ...on, via: 'off' }), counting)).toEqual({});
+    expect(await machineProxyEnvironment(() => ({ ...on, scope: [] }), counting)).toEqual({});
+    expect(started).toBe(0);
   });
 });

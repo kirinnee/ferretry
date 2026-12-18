@@ -61,8 +61,8 @@ stays inside the daemon. Nothing but a plugin's own build can reach it.
 
 ## The machine forwarder
 
-While `machine.via` names a proxy and `scope` holds `ferrets`, every ferret the daemon starts (and so every job and terminal
-it opens) gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and the lower-case spellings) pointed at a **loopback forwarder** of
+While `machine.via` names a proxy and `scope` holds `ferrets`, every ferret the daemon starts, **and every terminal and
+job an agent opens**, gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and the lower-case spellings) pointed at a **loopback forwarder** of
 the daemon, and `NO_PROXY=127.0.0.1,localhost`. The forwarder signs in to the proxy for the caller (so no credential is ever
 in a pane's environment or a process list) and **splices bytes both ways as they arrive**: no buffering, so a server-sent
 event or a long poll reaches the tool as written. This is the **soft route**: it covers tools that honour the variables
@@ -77,7 +77,17 @@ the next piece).
 | `via: off`                   | dialled direct: a pane that kept the variables keeps working. New panes get no variables |
 
 "Down" is: the proxy cannot be reached, refuses the sign-in, or a secret it names is not usable. A refused sign-in is never
-a reason to go direct under `stop`.
+a reason to go direct under `stop`. A proxy that is **up** and refuses one target (a `403`, a SOCKS ruleset refusal, a host it
+cannot reach) is **not down**: that request is answered 502 under `stop` and `direct` alike, so the proxy's own block is never
+bypassed.
+
+**Terminals and jobs.** A terminal or job is started by the daemon's tmux server, not as a child of the ferret, so it does not
+inherit the ferret's environment. Terminals asks Proxies' port (`ferretEnvironment()`, the same answer the ferret's own launch
+part gets) at every open and adds it to the pane, **only when an agent opened it** (the opener the daemon derived from the
+credential, recorded on the pane). A terminal the **owner** opens from the app is the person's own shell and is not routed:
+`scope: ferrets` is the ferrets' work. If the forwarder cannot start, the agent's open is **refused**, never started around
+the proxy. Panes that already exist keep the environment they were opened with (turning the switch on or off applies to the next
+open).
 
 **Who may use it.** It binds `127.0.0.1` only, drops any other peer, and answers only a caller that presents the machine's
 forwarder token (`state/proxies/forwarder.json`, `0600`; the panes the daemon started carry it in their proxy URL). Another

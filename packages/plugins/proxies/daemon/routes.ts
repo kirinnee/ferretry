@@ -2,7 +2,7 @@ import { jsonResponse } from '@ferretry/kernel/contract';
 import type { ProxiesApi, ProxiesStatus } from '../contract/index.ts';
 
 /** `GET /v1/proxies`: the pool and the switch as the owner sees them. Reads the port, so it can say nothing the port does not. */
-export function proxiesRoutes(proxies: ProxiesApi) {
+export function proxiesRoutes(proxies: Pick<ProxiesApi, 'machine' | 'pool'>) {
   return {
     'GET /v1/proxies': async () => {
       const pool = (await proxies.pool()).map((found): ProxiesStatus['pool'][number] =>

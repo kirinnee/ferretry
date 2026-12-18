@@ -9,7 +9,7 @@ import {
   jobPaneArgv,
   jobTmuxSessionName,
 } from '../../lib/jobs/policy.ts';
-import type { TerminalLimiter } from '../terminal/tmux-terminal-runtime.ts';
+import type { AgentEnvironment, TerminalLimiter } from '../terminal/tmux-terminal-runtime.ts';
 
 const SEPARATOR = '\t';
 
@@ -35,6 +35,8 @@ export class TmuxJobRuntime implements JobRuntimePort {
     private readonly environment: () => Readonly<Record<string, string>> = () => ({}),
     private readonly pause: (ms: number) => Promise<void> = async ms =>
       await new Promise(resolve => setTimeout(resolve, ms)),
+    /** Added over {@link environment} for a job an AGENT started (`limited`), and for no other. */
+    private readonly agentEnvironment: AgentEnvironment = async () => ({}),
   ) {}
 
   async start(input: Parameters<JobRuntimePort['start']>[0]): Promise<RunningJob> {
@@ -46,6 +48,7 @@ export class TmuxJobRuntime implements JobRuntimePort {
       input.limited && this.limits !== undefined
         ? await this.limits.command(input.owner, wrapper, { terminal: true })
         : wrapper;
+    const environment = { ...this.environment(), ...(input.limited ? await this.agentEnvironment() : {}) };
     const result = await this.tmux.execute([
       'new-session',
       '-d',
@@ -58,7 +61,7 @@ export class TmuxJobRuntime implements JobRuntimePort {
       '200',
       '-y',
       '50',
-      ...Object.entries(this.environment()).flatMap(([name, value]) => ['-e', `${name}=${value}`]),
+      ...Object.entries(environment).flatMap(([name, value]) => ['-e', `${name}=${value}`]),
       ...argv,
       ';',
       'set-option',

@@ -401,9 +401,19 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     message => log.warn(message),
   );
   const config = terminalsConfig(kernel);
+  /** The machine proxy's environment for what an agent opens (Proxies' port; unbound, or switch off, adds nothing). */
+  const agentEnvironment = async (): Promise<Readonly<Record<string, string>>> =>
+    (await ctx.uses.proxies.current()?.ferretEnvironment()) ?? {};
   const runtime: TerminalRuntimePort =
     overrides.runtime ??
-    new TmuxTerminalRuntime(tmux, nowMs, loginShell, processes.limits, () => liveTerminalEnvironment(kernel));
+    new TmuxTerminalRuntime(
+      tmux,
+      nowMs,
+      loginShell,
+      processes.limits,
+      () => liveTerminalEnvironment(kernel),
+      agentEnvironment,
+    );
   const worktrees = new WorktreeGuard(overrides.realPath ?? realpath);
   const service = new ManagedTerminalService(
     runtime,
@@ -690,7 +700,14 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const jobService = new JobService(
     overrides.jobs?.files ?? new StateJobFiles(kernel.state, JobFiles),
     overrides.jobs?.runtime ??
-      new TmuxJobRuntime(tmux, loginShell, processes.limits, () => liveTerminalEnvironment(kernel)),
+      new TmuxJobRuntime(
+        tmux,
+        loginShell,
+        processes.limits,
+        () => liveTerminalEnvironment(kernel),
+        undefined,
+        agentEnvironment,
+      ),
     attachmentStore,
     {
       // Which process a pid is, by its start: undefined when none runs, 'unknown' when the host cannot say.

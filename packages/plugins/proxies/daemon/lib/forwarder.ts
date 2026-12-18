@@ -61,8 +61,9 @@ function authorityOf(value: string): Destination | undefined {
  * open proxy for another user or for the LAN. It routes ONLY what reaches it: the daemon's own sockets (the relay, the
  * tunnel, WebRTC) never come here, so nothing here can reroute them.
  *
- * When the proxy is down (unreachable, refused, a secret missing) `onDown: stop` answers 502 and reaches nothing;
- * `direct` dials the target itself. `via: off` is direct by definition: a pane that kept the variables still works.
+ * When the proxy is down (unreachable, refused our sign-in, a secret missing) `onDown: stop` answers 502 and reaches
+ * nothing; `direct` dials the target itself. A proxy that is up and refuses ONE target (a 403 for a host) is not down:
+ * that request is answered 502 under either setting, never sent around the proxy's own block. `via: off` is direct by definition: a pane that kept the variables still works.
  */
 export class MachineForwarder {
   private readonly sockets = new Set<Socket>();
@@ -167,13 +168,16 @@ export class MachineForwarder {
     return `the machine proxy "${machine.via}" cannot be used (${why}) and onDown is stop, so nothing leaves this machine`;
   }
 
-  /** A connection to `to`: through the proxy; on its failure, direct only when the owner said `direct`. */
+  /** A connection to `to`: through the proxy; when the proxy is DOWN, direct only when the owner said `direct`. */
   private async open(to: Destination): Promise<{ socket: Socket; rest: Buffer } | string> {
     const routed = await this.route();
     if ('why' in routed) return routed.why;
     if (routed.via !== undefined) {
       const tunnel = await openThrough(routed.via, to, CONNECT_MS);
       if (tunnel.ok) return { socket: tunnel.socket, rest: tunnel.rest };
+      // The proxy was reached and answered for THIS target (a 403, a refused host): that is the proxy's own block, not the
+      // proxy being down, so it is never a reason to go direct, whatever onDown says.
+      if (tunnel.refusedTarget) return `${tunnel.why}, so this request is not sent around it`;
       if (this.sources.machine().onDown === 'stop')
         return `${tunnel.why}, and onDown is stop, so nothing leaves this machine`;
     }

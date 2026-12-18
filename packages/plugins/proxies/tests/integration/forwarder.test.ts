@@ -73,8 +73,15 @@ async function httpProxy(heads: string[], accept = 'Proxy-Authorization: Basic')
   });
 }
 
+/** A fake HTTP proxy that is up, accepts the sign-in and refuses every target with `code`. */
+async function refusingHttpProxy(code: number) {
+  return await listen(socket => {
+    socket.once('data', () => socket.end(`HTTP/1.1 ${code} Forbidden\r\nContent-Length: 0\r\n\r\n`));
+  });
+}
+
 /** A fake SOCKS5 proxy that wants user name and password, then tunnels (domain-name connects only). */
-async function socksProxy(signedIn: string[]) {
+async function socksProxy(signedIn: string[], refuseTargets = false) {
   return await listen(socket => {
     let step = 0;
     let buffer = Buffer.alloc(0);
@@ -105,6 +112,8 @@ async function socksProxy(signedIn: string[]) {
         const host = buffer.subarray(5, 5 + nameLength).toString();
         const port = buffer.readUInt16BE(5 + nameLength);
         step = 3;
+        // Reply code 2: "connection not allowed by ruleset" — the proxy is up and says no to this target.
+        if (refuseTargets) return void socket.end(Buffer.from([5, 2, 0, 1, 0, 0, 0, 0, 0, 0]));
         const onward = connect({ host, port }, () => {
           socket.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
           socket.pipe(onward);
@@ -248,6 +257,39 @@ describe('MachineForwarder: the proxy is down', () => {
     const text = await ask(front.port, `${connectHead(origin.at)}GET / HTTP/1.1\r\n\r\n`);
     expect(text).toContain('200 Connection Established');
     expect(text).toContain('data: 9');
+    expect(seen.connections).toBe(1);
+  });
+
+  test('a proxy that is UP and refuses this target (403) is not down: onDown direct still never goes around it', async () => {
+    const seen = { connections: 0 };
+    const origin = await sseOrigin([], seen);
+    const proxy = await refusingHttpProxy(403);
+    const front = await forwarder({ onDown: 'direct' }, resolved(`http://127.0.0.1:${proxy.at}`, 'http'));
+    const text = await ask(front.port, connectHead(origin.at));
+    expect(text).toContain('502 Bad Gateway');
+    expect(text).toContain('answered 403');
+    expect(text).toContain('not sent around it');
+    expect(seen.connections).toBe(0);
+  });
+
+  test('a SOCKS5 proxy that is up and refuses this target is not down either: no direct fallback', async () => {
+    const seen = { connections: 0 };
+    const origin = await sseOrigin([], seen);
+    const proxy = await socksProxy([], true);
+    const front = await forwarder({ onDown: 'direct' }, resolved(`socks5://127.0.0.1:${proxy.at}`, 'socks5'));
+    const text = await ask(front.port, connectHead(origin.at));
+    expect(text).toContain('502 Bad Gateway');
+    expect(text).toContain('could not open the connection');
+    expect(seen.connections).toBe(0);
+  });
+
+  test('onDown direct still goes direct when the proxy refuses the sign-in (the proxy is unusable, not blocking)', async () => {
+    const seen = { connections: 0 };
+    const origin = await sseOrigin([], seen);
+    const proxy = await httpProxy([], 'never-matches');
+    const front = await forwarder({ onDown: 'direct' }, resolved(`http://127.0.0.1:${proxy.at}`, 'http'));
+    const text = await ask(front.port, `${connectHead(origin.at)}GET / HTTP/1.1\r\n\r\n`);
+    expect(text).toContain('200 Connection Established');
     expect(seen.connections).toBe(1);
   });
 

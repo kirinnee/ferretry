@@ -9,10 +9,22 @@ export interface Upstream {
   readonly credentials?: { readonly username: string; readonly password: string };
 }
 
-/** A tunnel to the target, or the sentence saying why there is none (never a credential). */
+/**
+ * A tunnel to the target, or the sentence saying why there is none (never a credential). `refusedTarget` is true when the
+ * proxy was reached and working and said no to THIS target (a 403, a SOCKS ruleset refusal, a host it cannot reach): the
+ * proxy is not down, so `onDown: direct` must not send that request around it. It is false when the proxy itself failed.
+ */
 type Dialled =
   | { readonly ok: true; readonly socket: Socket; readonly rest: Buffer }
-  | { readonly ok: false; readonly why: string };
+  | { readonly ok: false; readonly why: string; readonly refusedTarget: boolean };
+
+/** What a handshake says when it did not open a tunnel: the sentence, and whether the proxy turned this target away. */
+interface Refusal {
+  readonly why: string;
+  readonly refusedTarget: boolean;
+}
+const down = (why: string): Refusal => ({ why, refusedTarget: false });
+const refusedTarget = (why: string): Refusal => ({ why, refusedTarget: true });
 
 const HEAD_END = Buffer.from('\r\n\r\n');
 export const headEnd = (buffer: Buffer): number | undefined => {
@@ -52,18 +64,18 @@ export async function openThrough(upstream: Upstream, to: Destination, timeoutMs
       upstream.scheme === 'http'
         ? await httpConnect(socket, upstream, to, timeoutMs)
         : await socksConnect(socket, upstream, to, timeoutMs);
-    if (typeof answered === 'string') {
+    if ('why' in answered) {
       socket.destroy();
-      return { ok: false, why: `the proxy at ${where} ${answered}` };
+      return { ok: false, why: `the proxy at ${where} ${answered.why}`, refusedTarget: answered.refusedTarget };
     }
     return { ok: true, socket, rest: answered };
   } catch {
     socket?.destroy();
-    return { ok: false, why: `the proxy at ${where} could not be reached` };
+    return { ok: false, why: `the proxy at ${where} could not be reached`, refusedTarget: false };
   }
 }
 
-async function httpConnect(socket: Socket, up: Upstream, to: Destination, ms: number): Promise<Buffer | string> {
+async function httpConnect(socket: Socket, up: Upstream, to: Destination, ms: number): Promise<Buffer | Refusal> {
   const sign =
     up.credentials === undefined
       ? ''
@@ -72,29 +84,31 @@ async function httpConnect(socket: Socket, up: Upstream, to: Destination, ms: nu
   const { head, rest } = await readUntil(socket, headEnd, ms);
   const code = /^HTTP\/1\.[01] (\d{3})/u.exec(head.toString('latin1'))?.[1];
   if (code === '200') return rest;
-  return code === '407' ? 'refused the sign-in' : `answered ${code ?? 'something that is not HTTP'}`;
+  if (code === undefined) return down('answered something that is not HTTP');
+  // 407 is the proxy refusing US (a bad sign-in: it is unusable). Any other code is the proxy answering about this target.
+  return code === '407' ? down('refused the sign-in') : refusedTarget(`answered ${code}`);
 }
 
-async function socksConnect(socket: Socket, up: Upstream, to: Destination, ms: number): Promise<Buffer | string> {
+async function socksConnect(socket: Socket, up: Upstream, to: Destination, ms: number): Promise<Buffer | Refusal> {
   const credentials = up.credentials;
   socket.write(credentials === undefined ? Buffer.from([5, 1, 0]) : Buffer.from([5, 2, 0, 2]));
   const picked = await readUntil(socket, buffer => (buffer.length >= 2 ? 2 : undefined), ms);
   if (picked.head[0] !== 5 || (picked.head[1] !== 0 && picked.head[1] !== 2))
-    return 'accepts no way of signing in we offer';
+    return down('accepts no way of signing in we offer');
   let extra = picked.rest;
   if (picked.head[1] === 2) {
     const user = Buffer.from(credentials?.username ?? '');
     const pass = Buffer.from(credentials?.password ?? '');
     if (user.length === 0 || user.length > 255 || pass.length === 0 || pass.length > 255)
-      return 'cannot take that sign-in';
+      return down('cannot take that sign-in');
     socket.write(Buffer.concat([Buffer.from([1, user.length]), user, Buffer.from([pass.length]), pass]));
     const auth = await readUntil(socket, buffer => (buffer.length >= 2 ? 2 : undefined), ms);
-    if (auth.head[1] !== 0) return 'refused the sign-in';
+    if (auth.head[1] !== 0) return down('refused the sign-in');
     extra = auth.rest;
   }
-  if (extra.length > 0) return 'answered out of turn';
+  if (extra.length > 0) return down('answered out of turn');
   const name = Buffer.from(to.host);
-  if (name.length > 255) return 'cannot be asked for that host';
+  if (name.length > 255) return refusedTarget('cannot be asked for that host');
   socket.write(
     Buffer.concat([Buffer.from([5, 1, 0, 3, name.length]), name, Buffer.from([to.port >> 8, to.port & 0xff])]),
   );
@@ -107,5 +121,5 @@ async function socksConnect(socket: Socket, up: Upstream, to: Destination, ms: n
     },
     ms,
   );
-  return reply.head[1] === 0 ? reply.rest : `could not open the connection (code ${reply.head[1]})`;
+  return reply.head[1] === 0 ? reply.rest : refusedTarget(`could not open the connection (code ${reply.head[1]})`);
 }

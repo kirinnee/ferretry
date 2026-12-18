@@ -11,9 +11,10 @@ import {
  * Turns the pool in effect into entries other plugins can use. Stateless: the file is asked at every call, so an edit
  * the owner confirmed is in the next call and a held one is not. A credential that cannot be resolved makes THAT entry
  * `unusable` (naming the secret and why, never a value) and leaves the others alone, so a caller fails closed on the
- * proxy it needs without losing the rest of the pool.
+ * proxy it needs without losing the rest of the pool. `ferretEnvironment` is not its: it needs the forwarder, so the daemon
+ * half composes it (`daemon/index.ts`).
  */
-export class ProxyResolver implements ProxiesApi {
+export class ProxyResolver implements Omit<ProxiesApi, 'ferretEnvironment'> {
   constructor(
     private readonly file: () => ProxiesFile,
     private readonly secrets: SecretsPort,
