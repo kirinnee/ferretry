@@ -474,7 +474,7 @@ describe('a draft takes up a held spoken turn only when its turn is new', () => 
     expect(ids(actual).slice(-2)).toEqual([ledgerId, 'draft:B']);
   });
 
-  test('a cancelled note and a held send, first draft after both: the draft takes up the held send', () => {
+  test('a cancelled note and a held send, first draft after both: the turn it was held in is unknown, so it trails', () => {
     const subject = scenario();
     const rows = [old, toolA1, row('replyA', 'assistant', 'Done with A.')];
     subject.draw(rows, [cancelled(), held()]);
@@ -484,8 +484,10 @@ describe('a draft takes up a held spoken turn only when its turn is new', () => 
       turn: 'B',
       text: 'Checking the logs now, more.',
     });
-    expect(ids(actual).slice(-2)).toEqual([ledgerId, 'draft:B']);
+    // No draft of the current turn was seen when the send was first held (a reload looks the same): nothing takes it up.
+    expect(ids(actual).slice(-2)).toEqual(['draft:B', ledgerId]);
     expect(ids(next)).toEqual(ids(actual));
+    expect(subject.memory().anchors.has('stream-1:3')).toBe(false);
   });
 
   test('a cancelled queued message is not taken up by a draft and never jumps', () => {
@@ -513,5 +515,77 @@ describe('a draft takes up a held spoken turn only when its turn is new', () => 
     subject.draw([old], [], a1);
     subject.draw([old, replyA1], [], a1);
     expect(subject.memory().drafts.get('turnA:0')?.text).toBeUndefined();
+  });
+});
+
+/** Round 4: "the same turn" is the turn the send was HELD in, never the last draft the chat happened to remember. */
+describe('a held spoken turn remembers the turn it was held in', () => {
+  const queue = { state: 'queued', stateAt: iso(0), revision: 1, waitReason: 'busy' } as const;
+  const userA = row('userA', 'user', 'do task A');
+  const toolA1 = row('toolA1', 'tool');
+  const routes = [
+    ['native-inline', held()],
+    ['durable queue (busy)', spoken({ queue })],
+  ] as const;
+
+  for (const [name, send] of routes) {
+    test(`a busy turn that opens with a tool: its first block leaves the ${name} send trailing (P3)`, () => {
+      const subject = scenario();
+      const z: HeldDraft = { id: 'Z:0', turn: 'Z', text: 'Earlier answer for Z.' };
+      const replyZ = row('replyZ', 'assistant', z.text);
+      subject.draw([old], [], z);
+      subject.draw([old, replyZ], [], { ...z, ended: true, endedAt: T0 + 1_000 });
+      const rows = [old, replyZ, userA, toolA1];
+      expect(ids(subject.draw(rows, [send]))).toEqual(['old', 'replyZ', 'userA', 'toolA1', ledgerId]);
+      const a0: HeldDraft = { id: 'A:0', turn: 'A', text: 'Task A is done.' };
+      expect(ids(subject.draw(rows, [send], a0))).toEqual(['old', 'replyZ', 'userA', 'toolA1', 'draft:A:0', ledgerId]);
+      // Nothing was promoted into a device anchor: a reload cannot put the send above task A's rows.
+      expect(subject.memory().anchors.has('stream-1:3')).toBe(false);
+      const replyA = row('replyA', 'assistant', a0.text);
+      expect(ids(subject.draw([...rows, replyA], [send], a0))).toEqual([
+        'old',
+        'replyZ',
+        'userA',
+        'toolA1',
+        'replyA',
+        ledgerId,
+      ]);
+      const echo = row('echoB', 'user', '(voice) check the logs');
+      const after = subject.draw([...rows, replyA, echo], [delivered({ path: 'native-inline' })], a0);
+      expect(ids(after)).toEqual(['old', 'replyZ', 'userA', 'toolA1', 'replyA', ledgerId]);
+    });
+
+    test(`a reload in the middle of a busy turn: the next block leaves the ${name} send trailing (P4)`, () => {
+      const subject = scenario();
+      const rows = [old, userA, toolA1, row('replyA0', 'assistant', 'Looking.'), row('toolA2', 'tool')];
+      expect(ids(subject.draw(rows, [send])).at(-1)).toBe(ledgerId);
+      const a1: HeldDraft = { id: 'A:1', turn: 'A', text: 'Part two done.' };
+      expect(ids(subject.draw(rows, [send], a1)).slice(-2)).toEqual(['draft:A:1', ledgerId]);
+      expect(subject.memory().anchors.has('stream-1:3')).toBe(false);
+      const replyA1 = row('replyA1', 'assistant', a1.text);
+      expect(ids(subject.draw([...rows, replyA1], [send], a1)).slice(-2)).toEqual(['replyA1', ledgerId]);
+    });
+
+    test(`a draft of the next turn still takes up the ${name} send it was seen to follow (P5)`, () => {
+      const subject = scenario();
+      const a0: HeldDraft = { id: 'A:0', turn: 'A', text: 'Looking at A.' };
+      const replyA = row('replyA', 'assistant', a0.text);
+      subject.draw([old, toolA1], [], a0);
+      subject.draw([old, toolA1, replyA], [send], { ...a0, ended: true, endedAt: T0 + 1_000 });
+      const b0: HeldDraft = { id: 'B:0', turn: 'B', text: 'Checking the logs.' };
+      expect(ids(subject.draw([old, toolA1, replyA], [send], b0)).slice(-2)).toEqual([ledgerId, 'draft:B:0']);
+    });
+  }
+
+  test('a turn the chat saw no draft of and a user row it saw arrive: held-in stays unknown', () => {
+    const subject = scenario();
+    const a0: HeldDraft = { id: 'A:0', turn: 'A', text: 'Looking at A.' };
+    const replyA = row('replyA', 'assistant', a0.text);
+    subject.draw([old], [], a0);
+    subject.draw([old, replyA], [], { ...a0, ended: true, endedAt: T0 + 1_000 });
+    const rows = [old, replyA, userA, toolA1];
+    subject.draw(rows, [held()]);
+    const got = subject.draw(rows, [held()], { id: 'A2:0', turn: 'A2', text: 'Task A, second try.' });
+    expect(ids(got).slice(-2)).toEqual(['draft:A2:0', ledgerId]);
   });
 });

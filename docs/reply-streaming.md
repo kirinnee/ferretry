@@ -132,9 +132,12 @@ goes in the same render the real message appears, so there is no duplicate, no
 flicker and nothing lost.
 
 **A held spoken turn and a draft.** A spoken send the harness holds (native inline, native file, revive, or Ferretry's own
-queue) trails the conversation until the harness takes it up. Only a draft of a NEW `turn` proves that, and only for a send still
+queue) trails the conversation until the harness takes it up. Only a draft of a turn AFTER the one the send was held in proves that, and only for a send still
 travelling (sending or queued): the next block of the SAME turn, and a draft after a settled (cancelled or timed-out) note, take
-nothing up. A draft that names no turn keeps the older rule: any new draft takes the oldest held send up. The anchor is chosen
+nothing up. The chat remembers the turn a send was held in when it first sees the send pending, and only when it has seen a
+draft of the current turn (no later user message since). When it has not (a turn that opens with a tool and has written no text
+yet, or a reload in the middle of a turn) that turn is UNKNOWN and no draft takes the send up: it trails until delivery evidence
+or the echo. A draft that names no turn keeps the older rule: any new draft takes the oldest held send up. The anchor is chosen
 once, kept in draw memory and persisted on this device until the echo lands.
 
 A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the

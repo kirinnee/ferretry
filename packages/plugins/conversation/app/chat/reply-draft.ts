@@ -14,6 +14,7 @@
  * render the real message appears: no duplicate, no flicker, no gap.
  */
 import { applyDraftPiece, type SessionReplyDraft } from '@ferretry/core-ferrets/contract';
+import type { HeldInTurn } from './held-in-turn.ts';
 import { isSpokenInPlace } from './ledger-placement.ts';
 import { anchorSendRow, isHeldByHarness, type SendAnchors } from './send-anchors.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
@@ -178,6 +179,7 @@ export const withDraft = (
   memory: DraftMemory,
   now: number,
   anchors: SendAnchors = new Map(),
+  heldIn: HeldInTurn = new Map(),
 ): DrawnRows => {
   const remembered = new Map(memory);
   // A transcript poll can cover A in the same render the stream starts B. Retire A before deciding
@@ -204,7 +206,14 @@ export const withDraft = (
         entry.settled === undefined &&
         (entry.ledger.fate === 'accepted' || entry.ledger.fate === 'queued');
       // The next block of the turn already drawn is not a take-up: the harness took the held send up at a turn boundary,
-      // so only a draft of a NEW turn proves it. A draft that names no turn keeps the older rule (any new draft).
+      // so only a draft of a turn AFTER the one the send was held in proves it. A send whose held-in turn is unknown (a
+      // reload, a turn that opened with a tool) is taken up by no draft. A draft that names no turn keeps the older rule.
+      const newTurn = (sendId: string): boolean => {
+        const heldInTurn = heldIn.get(sendId);
+        return (
+          draft.turn === undefined || (heldInTurn !== undefined && heldInTurn !== null && heldInTurn !== draft.turn)
+        );
+      };
       const lastTurn = [...remembered.values()].at(-1)?.turn;
       const sameTurn = draft.turn !== undefined && lastTurn === draft.turn;
       const earlierOpen = [...remembered.values()].some(
@@ -231,7 +240,8 @@ export const withDraft = (
                 travelling(entry) &&
                 entry.ledger !== undefined &&
                 isHeldByHarness(entry.ledger) &&
-                !takenSends.has(entry.ledger.sendId),
+                !takenSends.has(entry.ledger.sendId) &&
+                newTurn(entry.ledger.sendId),
             ));
       known = {
         before: idsOf(entries),

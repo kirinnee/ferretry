@@ -81,6 +81,8 @@ export const readSendAnchors = (scope: string, storage = browserStorage()): Send
 
 export const writeSendAnchors = (scope: string, anchors: SendAnchors, storage = browserStorage()): void => {
   try {
+    // No record is created for a ferret that has nothing to remember; an existing one is still cleared.
+    if (anchors.size === 0 && storage?.getItem(`${SEND_ANCHORS_KEY}:${scope}`) == null) return;
     storage?.setItem(
       `${SEND_ANCHORS_KEY}:${scope}`,
       JSON.stringify({

@@ -1,5 +1,6 @@
 /** The ledger and draft share one draw memory: independent polls cannot move an already taken turn. */
 import { isSpokenInPlace, placeLedgerRows } from './ledger-placement.ts';
+import { currentDraftTurn, type HeldInTurn } from './held-in-turn.ts';
 import { type DraftMemory, type HeldDraft, withDraft } from './reply-draft.ts';
 import { type SendAnchors, isHeldByHarness } from './send-anchors.ts';
 import { EMPTY_SEND_VIEW, type SendViewState } from './send-dismissals.ts';
@@ -12,6 +13,8 @@ interface SendDrawNote {
   /** A pending send's first boundary is remembered even while it still trails an older pending send. */
   readonly pending?: true;
   readonly taken?: true;
+  /** The turn the send was held in, remembered at its first sight pending; `null` when that was not known. */
+  readonly heldIn?: string | null;
 }
 
 export interface ConversationDrawMemory {
@@ -54,8 +57,16 @@ export const drawConversation = (
     // Delivery activates that same boundary; it never substitutes the newer transcript snapshot for it.
     const before =
       known?.before ?? (direct || taken ? (memory.before ?? new Set(entries.map(entry => entry.id))) : undefined);
+    // `null` is a recorded "unknown": it is never looked up again, or a later draft would stand in for the turn.
+    const heldIn =
+      known?.heldIn !== undefined
+        ? known.heldIn
+        : pending
+          ? (currentDraftTurn(entries, memory.drafts) ?? null)
+          : undefined;
     sends.set(record.sendId, {
       ...(before === undefined ? {} : { before }),
+      ...(heldIn === undefined ? {} : { heldIn }),
       ...(pending ? { pending: true } : {}),
       ...(taken ? { taken: true } : {}),
     });
@@ -68,7 +79,17 @@ export const drawConversation = (
       ),
     );
   const anchors = active(sends);
-  const drawn = withDraft(placeLedgerRows(entries, records, now, view, anchors), draft, memory.drafts, now, anchors);
+  const heldIn: HeldInTurn = new Map(
+    [...sends].flatMap(([id, note]) => (note.heldIn === undefined ? [] : [[id, note.heldIn] as const])),
+  );
+  const drawn = withDraft(
+    placeLedgerRows(entries, records, now, view, anchors),
+    draft,
+    memory.drafts,
+    now,
+    anchors,
+    heldIn,
+  );
   const echoed = new Set(memory.echoed);
   for (const entry of drawn.entries) if (entry.send !== undefined) echoed.add(entry.send.sendId);
   for (const note of drawn.memory.values())
