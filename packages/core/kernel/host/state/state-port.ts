@@ -289,6 +289,15 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     if (repaired) options.changed?.([...damaged.values()]);
   };
 
+  /** A lenient read proves only I/O recovery; structural damage needs a strict whole-file check. */
+  const recoveredIo = async (def: StateFileDef, at: Located): Promise<void> => {
+    if ((damaged.get(at.label) ?? narrowed.get(at.label))?.reason !== 'io') return;
+    // An I/O fault may have replaced an older structural marker: never clear it while bad bytes remain.
+    const damage = await inspectStateFile(fs, def, at.path, at.label, sqliteFiles);
+    if (damage === undefined) healthy(at.label);
+    else note(def, damage);
+  };
+
   const fileMode = (def: StateFileDef): number =>
     def.store === 'secret' ? PRIVATE_FILE_MODE : (def.mode ?? PRIVATE_FILE_MODE);
 
@@ -366,8 +375,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       if (def.onDamaged === 'subsystem') throw new StoreDamagedError(read.error);
       return { records: [], unreadable: 0 };
     }
-    // A read that succeeded is a recovery: an io fault noted earlier is over, so the same fault later is news again.
-    healthy(at.label);
+    await recoveredIo(def, at);
     return read.value;
   };
 
@@ -621,7 +629,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
           if (!step.value.ok) {
             note(def, step.value.error);
             if (def.onDamaged === 'subsystem') throw new StoreDamagedError(step.value.error);
-          } else healthy(at.label);
+          } else await recoveredIo(def, at);
           return;
         }
       } finally {
@@ -667,8 +675,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
         note(def, damage);
         throw new StoreDamagedError(damage);
       }
-      // A read that succeeded is a recovery, as in `read`: a standing io fault is over.
-      healthy(at.label);
+      await recoveredIo(def, at);
       const atEnd = offset + read.bytes.byteLength >= read.info.size;
       const window = scanJsonlWindow(read.bytes, offset, atEnd);
       let unreadable = window.problems;

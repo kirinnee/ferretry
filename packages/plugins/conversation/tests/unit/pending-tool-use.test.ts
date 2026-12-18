@@ -215,33 +215,15 @@ describe('only the model’s own events prove where its message starts', () => {
   });
 });
 
-describe('a window the reader proved is the complete prefix of the transcript', () => {
-  test('answers for the first message of a fresh transcript: the initial prompt and one pending call', () => {
-    const events = [asked, call('t1', { command: 'git status' })];
-    expect(pendingToolUseIn(events)).toBeUndefined();
-    expect(pendingToolUseIn(events, { completePrefix: true })).toEqual({
-      toolUseId: 't1',
-      tool: 'Bash',
-      input: { command: 'git status' },
-    });
-    expect(pendingToolUseIn([call('t1', { command: 'ls' })], { completePrefix: true })).toMatchObject({
-      toolUseId: 't1',
-    });
+describe('a file prefix without independent model-message evidence', () => {
+  test('refuses a first-message prompt even when the entire fresh file fits in the window', () => {
+    expect(pendingToolUseIn([asked, call('t1', { command: 'git status' })])).toBeUndefined();
+    expect(pendingToolUseIn([call('t1', { command: 'ls' })])).toBeUndefined();
   });
 
-  test('an unproved tail (no flag, or the flag false) stays refused', () => {
-    const events = [asked, meta(1), call('t1', { command: 'ls' })];
-    expect(pendingToolUseIn(events, {})).toBeUndefined();
-    expect(pendingToolUseIn(events, { completePrefix: false })).toBeUndefined();
-  });
-
-  test('the proof does not lift the other rules: a call naming no message, another waiting call or a result still refuse', () => {
-    const prefix = { completePrefix: true };
-    expect(pendingToolUseIn([asked, call('t1', { command: 'ls' }, 'Bash', null)], prefix)).toBeUndefined();
-    expect(
-      pendingToolUseIn([asked, call('t0', { command: 'ls' }), call('t1', { command: 'ls' })], prefix),
-    ).toBeUndefined();
-    expect(pendingToolUseIn([asked, call('t1', { command: 'ls' }), result('t1')], prefix)).toBeUndefined();
+  test('refuses a replacement file that starts inside the current model message', () => {
+    const text: TranscriptEvent = { kind: 'message', role: 'assistant', text: 'continuing', messageId: 'm1' };
+    expect(pendingToolUseIn([meta(1), text, call('t1', { command: 'ls' }, 'Bash', 'm1')])).toBeUndefined();
   });
 });
 

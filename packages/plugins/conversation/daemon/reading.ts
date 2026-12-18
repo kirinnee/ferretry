@@ -340,8 +340,8 @@ export function buildReading(deps: {
     pendingToolUse: async ferret => {
       try {
         await knownFerret(ferret);
-        const { tail, completePrefix } = await reader.reads.transcriptEventsFrom(ferret, PENDING_TOOL_TAIL);
-        return pendingToolUseIn(tail.events, { completePrefix });
+        const tail = await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL);
+        return pendingToolUseIn(tail.events);
       } catch {
         return undefined;
       }

@@ -264,14 +264,15 @@ describe('the Warden’s pending shell call, through the real Ferrets and the re
     const masked = await api.pendingToolUse?.(ferret);
     expect(JSON.stringify(masked)).not.toContain(SECRET);
     expect(masked?.input.command).toContain('*'.repeat(SECRET.length));
-    // A complete fresh transcript (the initial prompt and one pending call): the window is the transcript's whole prefix, which
-    // proves the first message's start, so the call is answered.
+    // Byte zero of a readable file does not prove the logical start: first-message prompts remain refused.
     w.harness.bytes.set(ferret, parkedOn('git status', [], false));
-    expect(await api.pendingToolUse?.(ferret)).toEqual({
-      toolUseId: 'tool-9',
-      tool: 'Bash',
-      input: { command: 'git status' },
-    });
+    expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    // Replacing the file with a suffix gives that suffix its own byte zero, never a model-message boundary.
+    const replaced = new TextDecoder().decode(longMessage(5)).split('\n').slice(-4).join('\n');
+    for (const bytes of [replaced, `{ broken json\n${replaced}`, `${replaced}{"type":"assistant"`]) {
+      w.harness.bytes.set(ferret, new TextEncoder().encode(bytes));
+      expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    }
     // The reviewer's probe: one assistant message, an unanswered `rm -rf ~`, a hundred answered Reads, then `ls`: the newest 200
     // records start inside the message, so what it did before them is unknown (a result inside the cut proves nothing).
     w.harness.bytes.set(ferret, longMessage(100));
@@ -285,9 +286,9 @@ describe('the Warden’s pending shell call, through the real Ferrets and the re
     // Whole in the window behind a message of an earlier turn, metas and all: its start is in view, and `ls` is the one call waiting.
     w.harness.bytes.set(ferret, longMessage(5, true, true));
     expect(await api.pendingToolUse?.(ferret)).toMatchObject({ toolUseId: 't-new', input: { command: 'ls' } });
-    // A user message alone before the message, in a window that is the transcript's whole prefix: its start is proved by that.
+    // A user message alone before the message is not independent proof of the logical transcript start.
     w.harness.bytes.set(ferret, longMessage(5));
-    expect(await api.pendingToolUse?.(ferret)).toMatchObject({ toolUseId: 't-new', input: { command: 'ls' } });
+    expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
     // A tail that is NOT the true start still refuses: the same shape, but the file reaches further back than the window (the
     // prompt and the older call are cut off), so only the unproved rule applies, and the window begins inside the message.
     w.harness.bytes.set(ferret, longMessage(150));

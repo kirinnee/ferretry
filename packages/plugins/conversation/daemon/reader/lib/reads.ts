@@ -609,18 +609,6 @@ export class TranscriptReadService {
    * as `logs` does: an empty tail of a file nobody proved is the ferret's would read as "it did nothing".
    */
   async transcriptEvents(sessionId: string, limit: number | undefined): Promise<TranscriptEventTail> {
-    return (await this.transcriptEventsFrom(sessionId, limit)).tail;
-  }
-
-  /**
-   * {@link transcriptEvents}, and whether its events are the transcript's COMPLETE PREFIX: the window began at the file's first
-   * byte (a window cut mid-file cannot number its lines, so its events carry no `line`) and nothing was cut off its older end
-   * (fewer events than asked for). Nothing older then exists, so the first message in it is the transcript's first.
-   */
-  async transcriptEventsFrom(
-    sessionId: string,
-    limit: number | undefined,
-  ): Promise<{ readonly tail: TranscriptEventTail; readonly completePrefix: boolean }> {
     const tail = boundedLimit(limit, DEFAULT_LOG_TAIL, MAX_LOG_TAIL, 'limit');
     const result = await this.transcript.tail(sessionId, tail);
     if (result.kind === 'unresolved')
@@ -638,8 +626,7 @@ export class TranscriptReadService {
       for (const event of result.events) views.push(...(await eventView(event, scrub)));
       return views;
     });
-    const completePrefix = result.events.length < tail && result.events.every(event => event.line !== undefined);
-    return { tail: { v: 1, ferret: sessionId as FerretId, events }, completePrefix };
+    return { v: 1, ferret: sessionId as FerretId, events };
   }
 
   /**

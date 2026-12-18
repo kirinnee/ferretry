@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { defineState } from '../../../contract/index.ts';
 import { StoreDamagedError, UndeclaredStateFileError } from '../../../host/state/errors.ts';
+import { damageOf } from '../../../host/state/format.ts';
 import {
   allFiles,
   blobFile,
@@ -194,6 +195,99 @@ describe('StatePort: narrower damaged policy', () => {
       expect([name, notes(events).length]).toEqual([name, 2]);
     }
   });
+
+  for (const policy of ['subsystem', 'narrower'] as const) {
+    test(`an io marker never hides lingering structural ${policy} damage after read recovery`, async () => {
+      const file = defineState({
+        name: 'journal',
+        path: 'journal.jsonl',
+        store: 'jsonl',
+        format: 1,
+        schema: z.strictObject({ count: z.number().int() }),
+        onDamaged: policy === 'subsystem' ? 'subsystem' : { narrower: 'reads valid lines only' },
+      });
+      const io = damageOf('state/demo/journal.jsonl', 'io', 'disk gone');
+      const changed: number[] = [];
+      const { port, fs, path } = memoryStore({
+        files: [file],
+        ...(policy === 'subsystem' ? { initialDamage: [io] } : { initialNarrowed: [io] }),
+        changed: damages => changed.push(damages.length),
+      });
+      const bytes = '{"format":1,"count":1}\n{"format":1,"count":"bad"}\n';
+      fs.seed(path('journal.jsonl'), bytes);
+      // Even a read of only valid bytes must check the whole file before erasing an I/O marker.
+      expect((await port.range(file, { offset: 0, length: 23 }))?.lines).toHaveLength(1);
+      expect((policy === 'subsystem' ? port.damaged() : port.narrowed()).map(damage => damage.reason)).toEqual([
+        'schema',
+      ]);
+      await expect(port.write(file, [{ count: 9 }] as never)).rejects.toBeInstanceOf(StoreDamagedError);
+      expect(fs.snapshot().get(path('journal.jsonl'))).toBe(bytes);
+      // Successful recovery clears an I/O fault when every byte is healthy, for either damage policy.
+      const recovered = memoryStore({
+        files: [file],
+        ...(policy === 'subsystem' ? { initialDamage: [io] } : { initialNarrowed: [io] }),
+        changed: damages => changed.push(damages.length),
+      });
+      recovered.fs.seed(recovered.path('journal.jsonl'), '{"format":1,"count":1}\n');
+      await recovered.port.records(file);
+      expect(recovered.port.damaged()).toEqual([]);
+      expect(recovered.port.narrowed()).toEqual([]);
+      expect(changed).toEqual(policy === 'subsystem' ? [1, 0] : []);
+    });
+
+    for (const method of ['records', 'tail', 'lines', 'range'] as const) {
+      test(`${method} preserves boot-detected structural ${policy} damage and refuses overwriting its bytes`, async () => {
+        const file = defineState({
+          name: 'journal',
+          path: 'journal.jsonl',
+          store: 'jsonl',
+          format: 1,
+          schema: z.strictObject({ count: z.number().int() }),
+          onDamaged: policy === 'subsystem' ? 'subsystem' : { narrower: 'reads valid lines only' },
+        });
+        const label = 'state/demo/journal.jsonl';
+        for (const [reason, bad] of [
+          ['unparsable', '{ broken'],
+          ['schema', '{"format":1,"count":"bad"}'],
+          ['no_format', '{"count":2}'],
+          ['lower_format', '{"format":0,"count":2}'],
+          ['higher_format', '{"format":2,"count":2}'],
+        ] as const) {
+          const damage = damageOf(label, reason);
+          const changed: number[] = [];
+          const { port, fs, path } = memoryStore({
+            files: [file],
+            ...(policy === 'subsystem' ? { initialDamage: [damage] } : { initialNarrowed: [damage] }),
+            changed: damages => changed.push(damages.length),
+          });
+          const bytes = `{"format":1,"count":1}\n${bad}\n`;
+          fs.seed(path('journal.jsonl'), bytes);
+          if (method === 'lines') {
+            const records = [];
+            for await (const record of port.lines(file)) records.push(record);
+            expect(records).toEqual([{ count: 1 }]);
+          } else if (method === 'range') {
+            // The good prefix alone cannot clear damage in bytes beyond the range.
+            expect((await port.range(file, { offset: 0, length: 23 }))?.lines).toHaveLength(1);
+          } else if (method === 'tail') {
+            expect((await port.tail(file, { maxBytes: 4096 })).records).toEqual([{ count: 1 }]);
+          } else {
+            expect((await port.records(file)).records).toEqual([{ count: 1 }]);
+          }
+          expect(policy === 'subsystem' ? port.damaged() : port.narrowed()).toEqual([damage]);
+          expect(changed).toEqual([]);
+          await expect(port.write(file, [{ count: 9 }] as never)).rejects.toBeInstanceOf(StoreDamagedError);
+          await expect(port.append(file, { count: 9 })).rejects.toBeInstanceOf(StoreDamagedError);
+          expect(fs.snapshot().get(path('journal.jsonl'))).toBe(bytes);
+          // Only a strict whole-file check can clear structural damage after the bytes are repaired.
+          fs.seed(path('journal.jsonl'), '{"format":1,"count":1}\n');
+          await port.write(file, [{ count: 9 }] as never);
+          expect(port.damaged()).toEqual([]);
+          expect(port.narrowed()).toEqual([]);
+        }
+      });
+    }
+  }
 
   test('a subsystem damage is announced once as well: the host is told when it appears, not on every look', async () => {
     const changed: number[] = [];
