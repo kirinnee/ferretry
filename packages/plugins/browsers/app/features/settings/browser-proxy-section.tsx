@@ -220,6 +220,14 @@ export function BrowserProxySection({
       return;
     }
     if (testBody === null) return;
+    // Nothing is filed for a try that cannot sign in: the values stay in the boxes until Save and test files, saves and confirms them.
+    const unread = typed ? notInEffect(filed) : [];
+    if (unread.length > 0) {
+      refuseTest(
+        `This proxy signs in with ${unread.join(' and ')}, which the saved settings do not name yet, so it cannot be tried first. Use Save and test: it stores them and saves the proxy, and you test it once you confirm it.`,
+      );
+      return;
+    }
     void (async () => {
       const form = await fileCredentials();
       if (form === null) return;
@@ -235,6 +243,12 @@ export function BrowserProxySection({
     return isSecretName(name) && (existing === null ? name === savedName : existing.has(name));
   };
   const savedNames = draftOf(saved);
+  // The daemon reads a secret for a proxy only when the SAVED settings in effect name it (a held edit names nothing yet), for
+  // a test and a launch alike. So a form whose sign-in names something else cannot be tried until it is saved and in effect.
+  const notInEffect = (form: BrowserProxyDraft): string[] =>
+    [form.usernameSecret, form.passwordSecret].filter(
+      name => name !== '' && name !== savedNames.usernameSecret && name !== savedNames.passwordSecret,
+    );
   const typedInto = (key: 'username' | 'password'): void => {
     setProblems(current => ({ ...current, [key]: null }));
     setSaveOutcome(null);
@@ -256,6 +270,16 @@ export function BrowserProxySection({
         if (setting !== null) {
           const filedSetting = settingOf(form);
           toSave = filedSetting.ok ? filedSetting.setting : setting;
+          // A sign-in the saved settings do not name yet cannot be tried (the daemon would refuse to read it), so it is saved
+          // FIRST: a new or changed one is held, the proxy in effect stays, and the filed values stay for the held setting to read.
+          if (notInEffect(form).length > 0) {
+            const result = await save(toSave);
+            if (result.kind === 'refused') await takeBack();
+            else filedNow.current = [];
+            setSaveOutcome(result);
+            if (result.kind === 'saved') await runTest({});
+            return;
+          }
           const tried = await runTest({ proxy: toSave });
           if (tried === null) return;
           if (tried.kind !== 'result' || !tried.result.reachable) {
@@ -280,7 +304,9 @@ export function BrowserProxySection({
   const testHint =
     !typed && saved === null
       ? 'Type a proxy address to test it.'
-      : `Tries one request through the proxy from ${machineInSentence(machineName)}.`;
+      : typed && notInEffect(filed).length > 0
+        ? 'A new sign-in is tried after it is saved and confirmed.'
+        : `Tries one request through the proxy from ${machineInSentence(machineName)}.`;
   const now =
     saved === null
       ? 'No proxy: the browser goes direct.'
