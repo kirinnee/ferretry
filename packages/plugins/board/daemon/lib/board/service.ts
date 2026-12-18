@@ -119,7 +119,7 @@ import {
   workingIndex,
   writeStamp,
 } from './working-index.ts';
-import { type ArchivedBoards, refuseArchived } from './archived.ts';
+import { type ArchivedBoards, isArchivedBoard, refuseArchived } from './archived.ts';
 import { BoardOutbox } from './board-outbox.ts';
 import { BoardReads, type Snapshot } from './board-reads.ts';
 import { holderOnly, subFerretDoing, subFerretMay } from './sub-ferret-rules.ts';
@@ -351,6 +351,8 @@ export class BoardService {
         await this.write<Task | null>(
           id,
           async current => {
+            if (current !== undefined && (await isArchivedBoard(this.ports.archived, current.projectId)))
+              return { task: null, result: null };
             const next = await settle(current);
             return next === null ? { task: null, result: null } : { task: requireValidTask(next), result: next };
           },
@@ -437,6 +439,7 @@ export class BoardService {
       null,
       async current => {
         if (current === undefined) return { task: null, result: null };
+        await refuseArchived(this.ports.archived, current.projectId);
         const context = await this.context(current, caller);
         const reason = helperCloseReason(current, context.laneSet);
         const task = reason === null ? null : closeAsDaemon(current, reason, context);
@@ -469,6 +472,7 @@ export class BoardService {
       null,
       async current => {
         if (current === undefined) return { task: null, result: null };
+        await refuseArchived(this.ports.archived, current.projectId);
         if (current.laneId !== expect.laneId || gateEntry(current) !== expect.entry)
           return { task: null, result: null };
         const context = await this.context(current, caller);
@@ -521,6 +525,7 @@ export class BoardService {
             if (current === undefined || current.dropped !== null || effectiveAssignee(current) !== plan.from) {
               return { task: null, result: null };
             }
+            await refuseArchived(this.ports.archived, current.projectId);
             const context = await this.context(current, caller);
             const category = categoryOf(context.laneSet, current.laneId);
             const lead = returnLead(current, category.ok ? category.value : undefined, fresh);
@@ -984,6 +989,7 @@ export class BoardService {
     reason?: string,
     by: RelocationAuthority = { kind: 'daemon' },
   ): Promise<readonly TaskId[]> {
+    await refuseArchived(this.ports.archived, projectId);
     const refused =
       by.kind === 'owner' ? new Map<string, string>() : await this.refusedRelocations(projectId, moves, by);
     const pending = (await this.ports.store.read()).cards.filter(task => {
@@ -1194,6 +1200,7 @@ export class BoardService {
     }
     const claimedFrom = await this.claimedFrom(caller, task, request, context.standing);
     const refiled = request.action === 'refile' && request.projectId !== task.projectId ? request.projectId : null;
+    if (refiled !== null) await refuseArchived(this.ports.archived, refiled);
     if (refiled !== null) await this.requireRefileLicence(task, refiled, caller, context.index);
     const target = refiled === null ? null : await this.ports.lanes.laneSet(refiled);
     const parentStanding =

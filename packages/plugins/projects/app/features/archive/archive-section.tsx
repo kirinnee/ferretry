@@ -35,7 +35,7 @@ export function ArchiveSection({
 }: ArchiveSectionProps) {
   const [asking, setAsking] = useState(false);
   const [cleanable, setCleanable] = useState<readonly CleanableWorktree[] | null>(null);
-  const [running, setRunning] = useState(0);
+  const [running, setRunning] = useState<number | null>(null);
   const [clean, setClean] = useState(true);
   const saving = state.phase === 'saving';
   const shown = useHeldLoading(saving);
@@ -44,6 +44,7 @@ export function ArchiveSection({
     if (!asking) return;
     let alive = true;
     setCleanable(null);
+    setRunning(null);
     void loadCleanable().then(rows => {
       if (alive) setCleanable(rows);
     });
@@ -81,7 +82,11 @@ export function ArchiveSection({
       <p className="m-0 text-ui text-muted">{ARCHIVE_LINE}</p>
       {asking ? (
         <div className="grid min-w-0 gap-sm" data-archive-panel="">
-          {running > 0 ? (
+          {running === null ? (
+            <p className="m-0 text-ui text-muted" role="status" data-archive-count-pending="">
+              Checking running ferrets…
+            </p>
+          ) : running > 0 ? (
             <p className="m-0 flex items-start gap-xs text-ui text-warn" role="status" data-archive-running="">
               <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
               {runningLine(running)}
@@ -105,7 +110,7 @@ export function ArchiveSection({
               variant="primary"
               className="min-h-control"
               busy={saving}
-              disabled={cleanable === null}
+              disabled={cleanable === null || running === null}
               onClick={() => onArchive(clean ? rows : [])}
               data-archive-confirm=""
             >
@@ -127,7 +132,11 @@ export function ArchiveSection({
         <Button
           variant="outline"
           className="min-h-control justify-self-start"
-          onClick={() => setAsking(true)}
+          onClick={() => {
+            setRunning(null);
+            setCleanable(null);
+            setAsking(true);
+          }}
           data-archive-ask=""
         >
           <Archive size={14} aria-hidden="true" />

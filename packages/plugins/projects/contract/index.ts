@@ -3,6 +3,7 @@ export * from './app-hooks.ts';
 export * from './files.ts';
 export * from './folders.ts';
 export * from './jobs.ts';
+export * from './membership.ts';
 export * from './policy.ts';
 export * from './port.ts';
 export * from './repos.ts';

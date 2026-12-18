@@ -60,6 +60,7 @@ const press = (selector: string, then?: () => void): void => {
 const screen = () => {
   switch (view) {
     case 'ask':
+    case 'ask-pending':
     case 'archived-section':
       return (
         <div className="max-w-[720px]">
@@ -77,7 +78,7 @@ const screen = () => {
                 identity: { recordId: 'r2', branchRef: 'refs/heads/fix-two', checkout: '1:3', head: 'b'.repeat(40) },
               },
             ]}
-            loadRunning={async () => 2}
+            loadRunning={() => (view === 'ask-pending' ? new Promise<number>(() => {}) : Promise.resolve(2))}
             onArchive={() => undefined}
             onUnarchive={() => undefined}
           />
@@ -124,5 +125,5 @@ const root = document.getElementById('root');
 if (root !== null) {
   createRoot(root).render(<div data-scene-ready="">{screen()}</div>);
   if (view === 'archived') press('[data-projects-filter-archived]');
-  if (view === 'ask') press('[data-archive-ask]');
+  if (view === 'ask' || view === 'ask-pending') press('[data-archive-ask]');
 }

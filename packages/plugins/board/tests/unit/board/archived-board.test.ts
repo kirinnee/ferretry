@@ -1,7 +1,16 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { BoardError, BoardService } from '../../../daemon/lib/board/index.ts';
-import { boardTask, FakeFocus, MemoryBoardStore, PROJECT, world } from './support.ts';
+import {
+  boardTask,
+  FakeFocus,
+  MemoryBoardStore,
+  PROJECT,
+  OTHER_PROJECT,
+  liveSession,
+  rosterOf,
+  world,
+} from './support.ts';
 
 /**
  * An archived project’s board is read-only (Projects, "Archived"): a new task on it and any change to one of its tasks are
@@ -11,6 +20,95 @@ const archivedOnly = (name: string) => async (projectId: string) => (projectId =
 const owner = { kind: 'owner' } as const;
 
 describe('an archived project’s board', () => {
+  it('leaves archived cards out of automatic clash settlement until unarchive', async () => {
+    // Arrange
+    let archived = true;
+    const cards = [
+      boardTask({ files: ['app.ts'], createdAt: '2026-01-01T00:00:00.000Z' }),
+      boardTask({ id: 'F2', files: ['app.ts'], createdAt: '2026-01-02T00:00:00.000Z' }),
+    ];
+    const ports = world({
+      store: new MemoryBoardStore(cards),
+      archived: async () => (archived ? 'old-site' : undefined),
+    });
+    const service = new BoardService(ports);
+    // Act / Assert
+    await service.settleAfterWrite();
+    should(ports.store.writes).be.empty();
+    archived = false;
+    await service.settleAfterWrite();
+    should(ports.store.cards.get('F2')?.dependsOn).deepEqual([{ task: { id: 'F1' }, until: 'shipped' }]);
+  });
+  it('refuses an owner refile into an archived destination before writing either board', async () => {
+    // Arrange
+    let archived = true;
+    const ports = world({
+      store: new MemoryBoardStore([boardTask({ laneId: 'implement' })]),
+      archived: async id => (archived && id === OTHER_PROJECT ? 'old-site' : undefined),
+    });
+    const service = new BoardService(ports);
+    const request = { action: 'refile', projectId: OTHER_PROJECT, reason: 'belongs there' } as const;
+    // Act / Assert
+    await should(service.act('F1', request, owner)).be.rejectedWith(/old-site is archived.*Unarchive/u);
+    should(ports.store.writes).be.empty();
+    should(ports.store.cards.get('F1')?.projectId).equal(PROJECT);
+    archived = false;
+    await service.act('F1', request, owner);
+    should(ports.store.cards.get('F1')?.projectId).equal(OTHER_PROJECT);
+  });
+
+  it('leaves an ended helper open until unarchive', async () => {
+    // Arrange
+    let archived = true;
+    const task = boardTask({ id: 'F2', parent: { id: 'F1' }, owner: 'lead', assignee: 'child', laneId: 'implement' });
+    const ports = world({
+      store: new MemoryBoardStore([task]),
+      archived: async () => (archived ? 'old-site' : undefined),
+    });
+    const service = new BoardService(ports);
+    // Act / Assert
+    await should(service.closeEndedHelper('F2', 'ended')).be.rejectedWith(/is archived.*Unarchive/u);
+    should(ports.store.writes).be.empty();
+    should(ports.store.cards.get('F2')).equal(task);
+    archived = false;
+    should(await service.closeEndedHelper('F2', 'ended')).be.true();
+  });
+
+  it('leaves an ended ferret’s card with it until unarchive', async () => {
+    // Arrange
+    let archived = true;
+    const task = boardTask({ owner: 'lead', assignee: 'child', laneId: 'implement' });
+    const ports = world({
+      store: new MemoryBoardStore([task]),
+      archived: async () => (archived ? 'old-site' : undefined),
+    });
+    const service = new BoardService(ports);
+    const roster = rosterOf([liveSession('lead'), liveSession('child', { lead: 'lead', status: 'stopped' })]);
+    const settle = async <T>(work: (fresh: typeof roster) => Promise<T>) => await work(roster);
+    // Act / Assert
+    await should(service.returnToLead('F1', { lead: 'lead', from: 'child' }, settle, 'ended')).be.rejectedWith(
+      /is archived.*Unarchive/u,
+    );
+    should(ports.store.writes).be.empty();
+    archived = false;
+    should(await service.returnToLead('F1', { lead: 'lead', from: 'child' }, settle, 'ended')).be.true();
+    should(ports.store.cards.get('F1')?.assignee).equal('lead');
+  });
+
+  it('leaves a nothing-to-try close and lane relocation unwritten', async () => {
+    // Arrange
+    const task = boardTask({ laneId: 'tested', howToTest: 'Nothing to try: docs only' });
+    const ports = world({ store: new MemoryBoardStore([task]), archived: archivedOnly('old-site') });
+    const service = new BoardService(ports);
+    // Act / Assert
+    await should(
+      service.closeWhereNothingToTry('F1', { laneId: 'tested', entry: 0 }, 'Nothing to try: docs only'),
+    ).be.rejectedWith(/is archived.*Unarchive/u);
+    await should(service.relocate(PROJECT, { tested: 'closed' }, undefined, owner)).be.rejectedWith(
+      /is archived.*Unarchive/u,
+    );
+    should(ports.store.writes).be.empty();
+  });
   it('refuses a change to one of its tasks, leaves the task where it was, and says how to undo it', async () => {
     const store = new MemoryBoardStore([boardTask({ laneId: 'implement' })]);
     const service = new BoardService(world({ store, archived: archivedOnly('old-site') }));

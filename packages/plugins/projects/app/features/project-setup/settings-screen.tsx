@@ -171,7 +171,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       await refresh();
     });
   const loadCleanable = useCallback(() => readCleanable(client, project.id), [client, project.id]);
-  const loadRunning = useCallback(() => readRunning(client, project.path), [client, project.path]);
+  const loadRunning = useCallback(() => readRunning(client, project.id), [client, project.id]);
 
   // REMOVE.
   const removal = useSave();
