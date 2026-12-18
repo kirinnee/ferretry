@@ -246,10 +246,12 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
       await scripts.load();
       await service.restore();
       // A request that expired or ended while the daemon was down is not revived: its card and its small topic's agenda are closed.
-      await agenda.sweep(async request => {
-        const state = await service.requestState(request);
-        return state === 'pending' || state === 'delivering';
-      });
+      // The sweep only READS what Vault holds (`cardTarget` answers for an open request and sweeps nothing), from inside each card's queue:
+      // a request that expires meanwhile is still held there.
+      await agenda.sweep(async request => service.cardTarget(request) !== undefined);
+      // Expiry runs here, outside every card's queue: a request past its time ends as expired and closes its card and its small
+      // agenda through the line. A request that ran out of time between the restore and the sweep is ended by this, not left open.
+      await service.sweep();
       await drainAnswers();
     },
   });

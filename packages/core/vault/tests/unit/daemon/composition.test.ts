@@ -229,6 +229,41 @@ describe('the composed Vault input half', () => {
     expect((await view.find({ key: `vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(1);
     expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(1);
   });
+  test('a request restored just before it expires and expiring before the restart reconciles ends as expired, and the job finishes (the liveness read closes nothing)', async () => {
+    let atListing: (() => Promise<void>) | undefined;
+    // The restart sweep's first read of Asks is where time passes: the request is past its time by the time it is decided.
+    const { host, store, id, api } = await setup(undefined, real =>
+      withOneOff({
+        ...real,
+        registerSource: real.registerSource.bind(real),
+        raise: real.raise.bind(real),
+        close: real.close.bind(real),
+        show: real.show.bind(real),
+        answers: real.answers?.bind(real) as never,
+        tell: real.tell?.bind(real) as never,
+        oneOff: real.oneOff?.bind(real) as never,
+        find: async query => {
+          const run = query.keyPrefix === undefined ? undefined : atListing;
+          atListing = query.keyPrefix === undefined ? atListing : undefined;
+          await run?.();
+          return await real.find(query);
+        },
+      }),
+    );
+    const view = store.view('vault');
+    const open = async (key: string) => (await view.find({ key, state: ['open'], limit: 1 })).rows[0];
+    await host.clock.advance(9 * 60 * 1000);
+    const restarted = await host.restart();
+    hosts.push(restarted);
+    atListing = async () => void (await host.clock.advance(2 * 60 * 1000));
+    await restarted.runJob('inputs-restore');
+    await restarted.settle();
+    expect(atListing).toBeUndefined();
+    expect(await restarted.provided(VaultPort).inputState(id)).toBe('expired');
+    expect(await open(`vault.input:${id}`)).toBeUndefined();
+    expect(await open(`oneoff:vault.input:${id}`)).toBeUndefined();
+    expect(api).toBeDefined();
+  });
   test('an answers feed that cannot be read is said and never thrown: the job and the wake-up still finish', async () => {
     const { host, api, id } = await setup(undefined, real => ({
       ...real,

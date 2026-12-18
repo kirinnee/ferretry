@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { NO_NUL_MESSAGE, noNul } from './text.ts';
+import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   AskKindSchema,
   AskOptionSchema,
+  WrittenFormFieldSchema,
   MAX_CONTEXT,
   MAX_OPTION,
   MAX_OPTION_DETAIL,
@@ -64,13 +65,13 @@ export const AskDocumentSchema = z
       .min(1)
       .max(MAX_TITLE)
       .regex(/^[^\r\n]*$/u, 'one line')
-      .refine(noNul, NO_NUL_MESSAGE),
-    why: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
-    recommendation: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE).optional(),
-    howToResolve: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE).optional(),
-    context: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).optional(),
+      .refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+    why: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+    recommendation: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    howToResolve: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
     options: z.array(AskOptionSchema).min(2).max(MAX_OPTIONS).optional(),
-    fields: z.array(AgendaFormFieldSchema).min(1).max(MAX_AGENDA_FIELDS).optional(),
+    fields: z.array(WrittenFormFieldSchema).min(1).max(MAX_AGENDA_FIELDS).optional(),
     tabs: z.array(RaiseTabSchema).max(MAX_AGENDA_TABS),
   })
   .superRefine((doc, context) => {
@@ -106,3 +107,21 @@ export const documentWords = (
     ...fixed,
   });
 };
+
+/**
+ * What a document READ is parsed with: the same shape and limits of keys as {@link AskDocumentSchema} but none of its text rules. Those
+ * rules guard what is STORED (a write is refused the NUL and the lone surrogate); a read hands back what the daemon holds byte for byte,
+ * and an item stored before the rule may hold either, so refusing it here would make that item unreadable by the CLI.
+ */
+export const AskDocumentReadSchema = z.strictObject({
+  etag: AskDocumentSchema.shape.etag,
+  kind: AskKindSchema,
+  title: z.string(),
+  why: z.string(),
+  recommendation: z.string().optional(),
+  howToResolve: z.string().optional(),
+  context: z.string().optional(),
+  options: z.array(z.strictObject({ label: z.string(), description: z.string().optional() })).optional(),
+  fields: z.array(AgendaFormFieldSchema).optional(),
+  tabs: z.array(z.strictObject({ name: z.string(), body: z.string() })),
+});

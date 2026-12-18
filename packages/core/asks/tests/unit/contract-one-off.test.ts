@@ -253,3 +253,66 @@ test('a cursor of one key-prefix walk is refused by another walk', () => {
   expect(decodeCursor(cursor, queryHash(query('c.d:')))).toBeUndefined();
   expect(decodeCursor(cursor, queryHash(query()))).toBeUndefined();
 });
+
+test('a raise of a key that arrives while its sweep awaits the producer’s liveness answer cancels the close, on either answer', async () => {
+  for (const answer of [false, true]) {
+    // Arrange: the sweep's turn has come and the producer's read is paused
+    const line = new RequestLine();
+    let release = (): void => undefined;
+    const paused = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let reading = (): void => undefined;
+    const started = new Promise<void>(resolve => {
+      reading = resolve;
+    });
+    const closed: string[] = [];
+    const sweeping = line.sweep(
+      'p.k:1',
+      async () => {
+        reading();
+        await paused;
+        return answer;
+      },
+      async () => void closed.push('closed'),
+    );
+    await started;
+
+    // Act: a raise of the same key comes while the read is awaited, then the read answers
+    const raising = line.raise('p.k:1', async () => 'raised');
+    release();
+
+    // Assert: the close never started and the raise ran after the sweep
+    expect(await sweeping).toBe(false);
+    expect(await raising).toBe('raised');
+    expect(closed).toEqual([]);
+  }
+});
+
+test('a request this line holds is not closed even when the key was not held when the sweep began and was raised during its read', async () => {
+  const line = new RequestLine({ holdsRaises: true });
+  let release = (): void => undefined;
+  const paused = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let reading = (): void => undefined;
+  const started = new Promise<void>(resolve => {
+    reading = resolve;
+  });
+  const closed: string[] = [];
+  const sweeping = line.sweep(
+    'p.k:2',
+    async () => {
+      reading();
+      await paused;
+      return false;
+    },
+    async () => void closed.push('closed'),
+  );
+  await started;
+  const raising = line.raise('p.k:2', async () => 'raised');
+  release();
+  expect(await sweeping).toBe(false);
+  await raising;
+  expect(closed).toEqual([]);
+});

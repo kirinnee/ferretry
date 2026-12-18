@@ -76,11 +76,13 @@ applied again by a queued act: that act is refused 409 and the landing commits f
 
 ## Text is lossless
 
-No stored text may hold U+0000: the contract refuses it with a sentence (400, naming the field) in every text of an ask, a topic and an
-agenda (title, premise, context, tab title, type and body, options, the reply). A body is read as BYTES (`hex(substr(CAST(body AS BLOB), …))`
-in chunks of at most 523,776 bytes, joined and decoded once), never by a SQL text function, which stops at a NUL; so an item written before
-the rule reads back byte for byte on every path. A whole write of such an item is refused with the same sentence until the NUL is taken
-out, and the stored bytes stay as they were.
+No stored text may hold U+0000 or a lone surrogate (an ill-formed string, which SQLite would store as the replacement character): the
+contract refuses either with a sentence (400, naming the field) at the boundary that would store it, in every text of an ask, a topic and
+an agenda (title, premise, context, tab title, type and body, options, the nested labels, details and recommendations of a form field,
+who raised it, the reply). A body is read as BYTES (`hex(substr(CAST(body AS BLOB), …))` in chunks of at most 523,776 bytes, joined and
+decoded once), never by a SQL text function, which stops at a NUL; so an item written before the rule reads back byte for byte on every
+path, the CLI's document read (`AskDocumentReadSchema`, which has none of the write rules) included. A whole write of such an item is
+refused with the same sentence until the NUL is taken out, and the stored bytes stay as they were.
 
 ## Size
 

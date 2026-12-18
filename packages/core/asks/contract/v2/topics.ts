@@ -1,9 +1,9 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { AgendaFormFieldSchema, MAX_AGENDA_FIELDS, type AgendaFormField } from '../snapshot/agenda.ts';
+import { MAX_AGENDA_FIELDS, type AgendaFormField } from '../snapshot/agenda.ts';
 import { sha256Hex } from '../snapshot/sha256.ts';
 import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
-import { NO_NUL_MESSAGE, noNul } from './text.ts';
+import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
   AnswerInputSchema,
@@ -13,6 +13,7 @@ import {
   MAX_OPTIONS,
   MAX_TITLE,
   MAX_WHY,
+  WrittenFormFieldSchema,
 } from './input.ts';
 
 /**
@@ -32,7 +33,7 @@ const oneLine = (max: number) =>
     .min(1)
     .max(max)
     .regex(/^[^\r\n]*$/u, 'one line')
-    .refine(noNul, NO_NUL_MESSAGE);
+    .refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
 const SLUG = /^[a-z][a-z0-9-]{0,39}$/u;
 
@@ -56,7 +57,7 @@ export const TopicTabSchema = z.strictObject({
   id: z.string().regex(SLUG, 'a tab id is lowercase letters, digits and - (up to 40)'),
   title: oneLine(80),
   type: oneLine(40),
-  body: z.string().max(MAX_TAB_BODY).refine(noNul, NO_NUL_MESSAGE),
+  body: z.string().max(MAX_TAB_BODY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
 });
 export type TopicTab = z.infer<typeof TopicTabSchema>;
 
@@ -64,8 +65,8 @@ export type TopicTab = z.infer<typeof TopicTabSchema>;
 export const TopicBodySchema = z
   .strictObject({
     title: oneLine(MAX_TITLE),
-    premise: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
-    context: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).default(''),
+    premise: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+    context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).default(''),
     tabs: z.array(TopicTabSchema).max(MAX_TOPIC_TABS),
   })
   .superRefine((topic, context) => {
@@ -102,7 +103,7 @@ export const ChoiceOptionSchema = z.strictObject({
 export type ChoiceOption = z.infer<typeof ChoiceOptionSchema>;
 
 /** A form field an agenda carries: its id is the key of the answer's value, so it uses the answer's own key shape. */
-export const AgendaFieldSchema = AgendaFormFieldSchema.refine(field => /^[a-z][a-z0-9_]{0,31}$/u.test(field.id), {
+export const AgendaFieldSchema = WrittenFormFieldSchema.refine(field => /^[a-z][a-z0-9_]{0,31}$/u.test(field.id), {
   path: ['id'],
   message: 'an agenda form field id is a lowercase letter, then letters, digits or _ (up to 32)',
 });
@@ -120,7 +121,7 @@ export const AgendaActionSchema = z.discriminatedUnion('type', [
       type: z.literal('choice'),
       options: z.array(ChoiceOptionSchema).min(2).max(MAX_OPTIONS),
       recommended: z.string().regex(SLUG),
-      why: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
+      why: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
     })
     .superRefine((action, context) => {
       const ids = action.options.map(option => option.id);
@@ -149,7 +150,7 @@ export type AgendaAction = z.infer<typeof AgendaActionSchema>;
 /** One round of the thread, as a writer states it: its own action and what happens after the reply. */
 export const AgendaRoundWriteSchema = z.strictObject({
   action: AgendaActionSchema,
-  after: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
+  after: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
 });
 export type AgendaRoundWrite = z.infer<typeof AgendaRoundWriteSchema>;
 
@@ -184,9 +185,9 @@ export type AgendaLinks = z.infer<typeof AgendaLinksSchema>;
 export const AgendaBodySchema = z.strictObject({
   title: oneLine(MAX_TITLE),
   topic: AskIdSchema,
-  premise: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
-  context: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).default(''),
-  whereWeAre: z.string().trim().min(1).max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE),
+  premise: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+  context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).default(''),
+  whereWeAre: z.string().trim().min(1).max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
   rounds: z.array(AgendaRoundWriteSchema).min(1).max(MAX_AGENDA_ROUNDS),
   links: AgendaLinksSchema.default({ tasks: [], artifacts: [] }),
 });
@@ -215,7 +216,7 @@ export const AgendaReplyInputSchema = z.strictObject({
     z.strictObject({
       type: z.literal('choice'),
       choice: z.string().regex(SLUG),
-      text: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE).optional(),
+      text: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
     }),
     z.strictObject({
       type: z.literal('form'),
@@ -223,8 +224,8 @@ export const AgendaReplyInputSchema = z.strictObject({
       values: z.record(
         z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u),
         z.union([
-          z.string().max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
-          z.array(z.string().max(MAX_OPTION).refine(noNul, NO_NUL_MESSAGE)).max(MAX_OPTIONS),
+          z.string().max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+          z.array(z.string().max(MAX_OPTION).refine(storableText, UNSTORABLE_TEXT_MESSAGE)).max(MAX_OPTIONS),
         ]),
       ),
     }),
@@ -253,10 +254,10 @@ export const OneOffSchema = z.strictObject({
    */
   key: RaiseKeySchema.max(MAX_ONE_OFF_KEY),
   title: oneLine(MAX_TITLE),
-  premise: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
-  context: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).default(''),
+  premise: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+  context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).default(''),
   /** What happens after the owner has seen it. */
-  after: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
+  after: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
   urgency: z.number().int().min(0).max(3).default(1),
 });
 export type OneOff = z.infer<typeof OneOffSchema>;

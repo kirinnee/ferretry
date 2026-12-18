@@ -8,7 +8,7 @@ import {
   MAX_AGENDA_TABS_LENGTH,
 } from '../snapshot/agenda.ts';
 import { AskIdSchema } from './ids.ts';
-import { NO_NUL_MESSAGE, noNul } from './text.ts';
+import { UNSTORABLE_TEXT_MESSAGE, storableText, unstorablePath } from './text.ts';
 
 /** Limits are today's (`contract/index.ts` MAX_ASK_*): v2 changes where asks live, not how long their words may be. */
 export const MAX_TITLE = 240;
@@ -25,7 +25,7 @@ const oneLine = (max: number) =>
     .min(1)
     .max(max)
     .regex(/^[^\r\n]*$/u, 'one line')
-    .refine(noNul, NO_NUL_MESSAGE);
+    .refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
 /** What an ask wants back (today's `ASK_KINDS`; `info` is `notice`). */
 export const ASK_KINDS = [
@@ -66,10 +66,22 @@ export const AskUrgencySchema = z.number().int().min(0).max(3);
 export const AskAboutSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('task'), ref: z.string().regex(/^[BFIC][1-9][0-9]{0,8}$/u) }),
   z.strictObject({ kind: z.literal('loop'), ref: z.string().regex(/^L[1-9][0-9]*$/u) }),
-  z.strictObject({ kind: z.literal('ferret'), ref: z.string().min(1).max(128) }),
+  z.strictObject({
+    kind: z.literal('ferret'),
+    ref: z.string().min(1).max(128).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+  }),
   z.strictObject({ kind: z.literal('machine') }),
 ]);
 export type AskAbout = z.infer<typeof AskAboutSchema>;
+
+/**
+ * A form field as a WRITE states it. The shape is the snapshot's, which readers of OLD items also parse, so it cannot carry the text rule
+ * itself: every string in it, nested labels, options and recommendations included, is checked here, at the write boundary.
+ */
+export const WrittenFormFieldSchema = AgendaFormFieldSchema.superRefine((field, context) => {
+  const path = unstorablePath(field);
+  if (path !== undefined) context.addIssue({ code: 'custom', path: [...path], message: UNSTORABLE_TEXT_MESSAGE });
+});
 
 export const AskOptionSchema = z.strictObject({
   label: oneLine(MAX_OPTION),
@@ -82,12 +94,12 @@ export const RaiseTabSchema = z.strictObject({
   name: z
     .string()
     .max(MAX_AGENDA_TAB_NAME_LENGTH)
-    .refine(noNul, NO_NUL_MESSAGE)
+    .refine(storableText, UNSTORABLE_TEXT_MESSAGE)
     .superRefine((value, context) => {
       const problem = agendaTabNameProblem(value);
       if (problem !== undefined) context.addIssue({ code: 'custom', message: problem });
     }),
-  body: z.string().max(MAX_AGENDA_TABS_LENGTH).refine(noNul, NO_NUL_MESSAGE),
+  body: z.string().max(MAX_AGENDA_TABS_LENGTH).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
 });
 export type RaiseTab = z.infer<typeof RaiseTabSchema>;
 
@@ -100,18 +112,18 @@ export const RaiseInputSchema = z
   .strictObject({
     kind: AskKindSchema,
     title: oneLine(MAX_TITLE),
-    why: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
-    recommendation: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE).optional(),
-    howToResolve: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE).optional(),
-    context: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).optional(),
+    why: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+    recommendation: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    howToResolve: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
     options: z.array(AskOptionSchema).min(2).max(MAX_OPTIONS).optional(),
-    fields: z.array(AgendaFormFieldSchema).min(1).optional(),
+    fields: z.array(WrittenFormFieldSchema).min(1).optional(),
     /** The ferret's own tabs, after the main tab and the full picture: point-read only, never in a list. */
     tabs: z.array(RaiseTabSchema).max(MAX_AGENDA_TABS).optional(),
     urgency: AskUrgencySchema.default(1),
     about: AskAboutSchema.default({ kind: 'machine' }),
     /** The ferret raising it (its own asks are the only ones it may touch). A daemon or owner raise names none. */
-    from: z.string().min(1).max(128).optional(),
+    from: z.string().min(1).max(128).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
     raisedBy: RaisedBySchema,
   })
   .superRefine((input, context) => {
@@ -160,14 +172,14 @@ export type AnswerEffect = z.infer<typeof AnswerEffectSchema>;
 export const AnswerInputSchema = z.strictObject({
   effect: AnswerEffectSchema,
   choice: oneLine(MAX_OPTION).optional(),
-  text: z.string().trim().min(1).max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE).optional(),
+  text: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
   /** A form's values, by field id: one string, or (a pick-many) the LIST of the options picked, which stays a list everywhere it is kept. */
   values: z
     .record(
       z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u),
       z.union([
-        z.string().max(MAX_WHY).refine(noNul, NO_NUL_MESSAGE),
-        z.array(z.string().max(MAX_OPTION).refine(noNul, NO_NUL_MESSAGE)).max(MAX_OPTIONS),
+        z.string().max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+        z.array(z.string().max(MAX_OPTION).refine(storableText, UNSTORABLE_TEXT_MESSAGE)).max(MAX_OPTIONS),
       ]),
     )
     .optional(),
@@ -183,7 +195,7 @@ export type CloseReason = z.infer<typeof CloseReasonSchema>;
 
 export const CloseInputSchema = z.strictObject({
   reason: CloseReasonSchema,
-  note: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).optional(),
+  note: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
 });
 export type CloseInput = z.infer<typeof CloseInputSchema>;
 
@@ -199,12 +211,12 @@ export const OwnerActionSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('dismiss'),
     ask: AskIdSchema,
-    note: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).optional(),
+    note: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
   }),
   z.strictObject({
     action: z.literal('resolve'),
     ask: AskIdSchema,
-    note: z.string().max(MAX_CONTEXT).refine(noNul, NO_NUL_MESSAGE).optional(),
+    note: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
   }),
   z.strictObject({ action: z.literal('snooze'), ask: AskIdSchema, until: InstantSchema }),
   z.strictObject({ action: z.literal('unsnooze'), ask: AskIdSchema }),

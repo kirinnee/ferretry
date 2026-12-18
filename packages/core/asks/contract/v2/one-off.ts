@@ -106,13 +106,19 @@ export class RequestLine {
 
   /**
    * A restart sweep's close of `key`, in its queue. It does nothing when a raise of the key came after it was asked, when this line holds
-   * the key's request, or when the producer says the key is live (`live`, asked when its turn comes). Resolves whether `step` ran.
+   * the key's request, or when the producer says the key is live (`live`, asked when its turn comes). `live` runs INSIDE the key's queue, so
+   * it must only READ: a read that closes, expires or raises anything of this key queues behind the step that awaits it and never returns.
+   * The raise counter and the held flag are read AGAIN once `live` has answered, because a raise that came while it was awaited cancels the
+   * close like one that came before it. Resolves whether `step` ran.
    */
   async sweep(key: string, live: () => Promise<boolean> | boolean, step: () => Promise<void>): Promise<boolean> {
     const state = this.#state(key);
     const asked = state.raises;
     return await this.#enqueue(key, state, async () => {
-      if (state.raises !== asked || state.held || (await live())) return false;
+      const cancelled = (): boolean => state.raises !== asked || state.held;
+      if (cancelled() || (await live())) return false;
+      // A raise that arrived while `live` was awaited cancels the close: its card is the live one now.
+      if (cancelled()) return false;
       await step();
       return true;
     });

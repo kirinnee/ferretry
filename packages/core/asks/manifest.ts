@@ -91,7 +91,7 @@ export default definePlugin({
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics' },
       }),
-      route('GET /v1/topics', { ...read, compress: true }),
+      route('GET /v1/topics', read),
       route('GET /v1/topics/:id', read),
       route('PUT /v1/topics/:id', {
         ...read,
