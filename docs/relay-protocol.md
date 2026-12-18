@@ -4283,6 +4283,32 @@ The lease is §14's: fifteen minutes, extended by the daemon's `renew` challenge
 `renew` label above. Every renewal asks the `link` mode again, so a host revoked since the link opened cannot renew, and a revocation ends the
 session at once (`4403`). The twelve-hour cap on one session applies: the link ends `4441` and the host reconnects.
 
+### Reconnecting
+
+The host owns reconnection. It walks the carriers in order, **direct first, then the relay**, gives each ten seconds to dial, handshake and be
+accepted, and after a failed walk waits 0.5 s, doubling to 30 s, before the next. A link that opens resets the wait.
+
+Each connection is a **new session and a new bus** with the **same hello**: same identity, same epoch. The epoch is the process's, not the
+connection's, so a stream the daemon follows resumes from the last version it holds (`docs/process-bus.md`, "Streams"), a request replayed with
+its first id is answered from the daemon's ledger, and nothing is lost or repeated by the drop itself. A session never resumes: a bad tag, a gap
+or a replayed record ends it (§7), and the answer to every end is a new session.
+
+### Request ids across the link
+
+Several hosts reach one engine, and each picks its own ids. The bus keys its answer memory, its caps and the store's `requests` row by
+(caller, principal, id), so two hosts that both ask with id `1` must never share a key. The **forwarder** is the one place that guarantees it:
+
+| frame (sent by its originator, going outward)                      | rewritten to                 |
+| ------------------------------------------------------------------ | ---------------------------- |
+| `req`, `cancel`                                                    | `id` → `<name>/<id>`         |
+| `stream-open`, `stream-credit`, `stream-close`                     | `stream` → `<name>/<stream>` |
+| `res`, `stream-item`, `stream-reset`, `stream-end` (coming inward) | the prefix is **stripped**   |
+
+`<name>` is the crossing's own name: the link id on the host side, the plugin id on the daemon side. It contains no `/`, so an id splits on the
+**first** one and an inner id may hold any number. An answer that does not carry the crossing's name answers nothing the forwarder sent, and the
+forwarder closes both buses `malformed`. Frames the other way (a request the engine originated, the answer to it) cross unchanged: an id the
+engine chose is already unique to its caller. A hello, beat or drain belongs to one bus and never crosses.
+
 ### What a relay can see
 
 The same as for any session (§10): who talks to whom, when, how often and how big. A link is a long one, so its size and rhythm are a little
@@ -4291,11 +4317,9 @@ more legible than a request session's; nothing about a frame's content, kind or 
 ### What is built, and what is not
 
 - **Built** — the `link` record and its proofs, the daemon's session mode (`link-opened`, lease, renewal, revocation, buffer bound), a Bun
-  session client over the kernel's own wire, the host's side of opening a link, the byte link the bus transport sits on and the direct carrier.
-- **GAP — the host does not reconnect, and ids are not namespaced yet.** A link that ends stays ended, and two hosts that reuse an id would share a
-  key at the engine; the reconnecting link, the carrier walk and the id forwarder are the next change.
-- **GAP — no relay dial.** The direct carrier exists; a relay carrier for a host (claim-less client side of §5) is not written, so today a link
-  reaches the daemon only where the direct address does.
+  session client over the kernel's own wire, the host's reconnecting link and the direct carrier, the byte link and the forwarder.
+- **GAP — no relay dial.** The walk takes any carrier a caller supplies and tries them in order, and the direct carrier exists; a relay carrier
+  for a host (claim-less client side of §5) is not written, so today a link reaches the daemon only where the direct address does.
 - **GAP — who a host is.** The daemon's `link` mode answers for no key until the gate provides one: pairing a host, its principal, its audit
   rows and the key's storage at rest are the Tail host identity's, not this section's.
 - **GAP — nothing mounts it yet.** No process opens a link and the daemon wires no link service at boot; hosted processes and the Tail host
