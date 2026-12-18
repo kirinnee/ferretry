@@ -440,6 +440,12 @@ export class ConversationIndex {
     // newest first. Without `harness` in an index each listed row was read to test it (~65 ms on 66,000). It is a second
     // index beside `conv_by_win_ok`, which stays: with no harness the page is ordered by that one alone.
     db.run('CREATE INDEX IF NOT EXISTS conv_by_win_ok_harness ON conv (win, ok, harness, last_at DESC)');
+    // A listing of some kinds (the computer's own, or Ferretry's) lists the newest copy among those kinds, which the settled flag
+    // only answers for a row that wins among all of them; the others are compared with their copies one by one. This index lets that
+    // listing read its rows newest first and test the harness, the kind and the flag from the index itself, stopping at the page
+    // (and counting without reading a wide row): without it every row of the kinds was read and sorted (150-330 ms on 66,000). `last_at`
+    // leads, so no lookup of copies by (harness, id) can ever prefer it. It holds only the rows a listing shows (`ok = 1`).
+    db.run('CREATE INDEX IF NOT EXISTS conv_by_last_kind ON conv (last_at DESC, harness, kind, win) WHERE ok = 1');
     // The search table and the fill it is owed: see `openSearchTable`; where it cannot be made the index runs without it.
     const search = openSearchTable(db, this.needs.warn);
     this.#searchTable = search.available;
@@ -1301,7 +1307,15 @@ export class ConversationIndex {
     // Across every kind the newest copy is a settled flag — unless rows were written since it was settled (a build or a
     // refresh in progress: a row just written has not been compared with its copies yet), when it is compared in the query
     // like among some kinds only.
-    const filter = `FROM conv c WHERE ${where.join(' AND ')} AND ${kinds.length === 0 && !this.#changed ? 'c.win = 1' : winner}`;
+    // Among some kinds a row that wins among all of them (`win = 1`) wins among those too, so only the few that lose are compared
+    // with their copies. For one harness, name the index above: the planner would prefer the primary key's (harness, kind) and
+    // sort every row. Across harnesses, conv_by_last keeps timestamp ties in rowid order without sorting them. A search that the
+    // search table answers drives from its rowids instead.
+    const settled = !this.#changed;
+    const some = kinds.length > 0 && settled;
+    const named = some && query.harness !== undefined && indexed.length === 0 ? ' INDEXED BY conv_by_last_kind' : '';
+    const flag = kinds.length === 0 && settled ? 'c.win = 1' : some ? `(c.win = 1 OR ${winner})` : winner;
+    const filter = `FROM conv c${named} WHERE ${where.join(' AND ')} AND ${flag}`;
     const filterParams = [...params, ...kinds];
     // The count is for the first page: a page after it is a seek, not another scan of every match.
     const matched =
