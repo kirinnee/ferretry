@@ -2,6 +2,7 @@ import type { Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 import type { RoundRunConfig } from '../../contract/index.ts';
+import type { TripAsk } from '../../daemon/lib/rounds/breaker.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
 import { Ledger } from '../../daemon/lib/rounds/ledger.ts';
 import type {
@@ -12,6 +13,7 @@ import type {
   RoundCommands,
   RoundFerrets,
   RoundGit,
+  RoundInbox,
   RoundLimits,
   RoundMakers,
   RoundWake,
@@ -66,8 +68,28 @@ export class Fakes {
       this.moved.push({ task, sha });
       return this.moveResult;
     },
+    stage: async (task, stage, reason) => {
+      this.staged.push({ task, stage, reason });
+      return this.stageResult;
+    },
     note: async (_task, _by, text) => {
       this.notes.push(text);
+    },
+  };
+  /** The Board's stage moves a breaker trip asked for, and what the Board answers (E2 is not merged: the real adapter says no). */
+  staged: { task: string; stage: 'stalled' | 'failed'; reason: string }[] = [];
+  stageResult: { moved: true } | { moved: false; reason: string } = { moved: true };
+  /** The owner's Inbox items raised, by key (one per key, however often it is raised). */
+  asked = new Map<string, TripAsk>();
+  /** The Inbox refuses this many raises (it throws) before it takes them again. */
+  askRefusals = 0;
+  inbox: RoundInbox = {
+    raise: async ask => {
+      if (this.askRefusals > 0) {
+        this.askRefusals -= 1;
+        throw new Error('Asks is not running');
+      }
+      this.asked.set(ask.key, ask);
     },
   };
   ferrets: RoundFerrets = {
@@ -174,6 +196,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
       git: fakes.git,
       ci: fakes.ci,
       commands: fakes.commands,
+      inbox: fakes.inbox,
       wake: fakes.wake,
       limits: fakes.limits,
       nowMs: () => fakes.now,
@@ -185,6 +208,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   const service = (kicks: string[] = []) =>
     new RunsService({
       runs,
+      rounds,
       board: fakes.board,
       ferrets: fakes.ferrets,
       limits: fakes.limits,

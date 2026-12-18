@@ -75,11 +75,20 @@ export class RoundsService {
    * The round a reviewer is speaking in: the latest one, and the reviewer must be one of its own. Read WITHOUT its checkpoint, so
    * no checkpoint can stop a reviewer from speaking.
    */
-  private async roundOf(caller: LoopCaller, task: string): Promise<RoundMeta> {
+  private async roundOf(
+    caller: LoopCaller,
+    task: string,
+    verifier?: readonly (string | undefined)[],
+  ): Promise<RoundMeta> {
     const round = await this.deps.store.latestRoundMeta(task);
     if (round === undefined) throw new ApiError(404, `${task} has no round`, 'not-found');
     const verdict = await this.deps.authority.mayReview(caller, task, round.n);
-    if (!verdict.allowed) throw forbidden(verdict.reason);
+    if (verdict.allowed) return round;
+    // A verifier (E11) may send findings, and only on the issue it was started for.
+    const verifying = verifier === undefined ? undefined : await this.deps.authority.mayVerify(caller, task, round.n);
+    if (verifying === undefined || !verifying.allowed) throw forbidden(verdict.reason);
+    if (verifier?.some(issue => issue !== verifying.issue) === true)
+      throw forbidden(`a verifier sends findings only on the issue it verifies: --issue ${verifying.issue}`);
     return round;
   }
 
@@ -115,7 +124,11 @@ export class RoundsService {
         async () => await store.replayOf(reviewer, requestId, payload),
         async late => await this.receipt(late),
         async () => {
-          const round = await this.roundOf(caller, task);
+          const round = await this.roundOf(
+            caller,
+            task,
+            request.findings.map(finding => finding.issue),
+          );
           this.underReview(task, round);
           // A finding is about a commit: the one the reviewer read must still be the head (the store checks it again in its transaction).
           if (round.headSha !== request.sha)

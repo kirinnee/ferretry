@@ -716,6 +716,26 @@ export class RoundStore {
     return rows[0] === undefined ? undefined : findingOf(rows[0]);
   }
 
+  /** The issue a finding is about, or `undefined` when it is not this task's. */
+  async findingIssue(task: string, id: string): Promise<string | undefined> {
+    return unwrap(
+      await this.db.read<{ readonly issue: string }>('SELECT issue FROM findings WHERE id = ? AND task = ? LIMIT 1', [
+        id,
+        task,
+      ]),
+    )[0]?.issue;
+  }
+
+  /** The latest finding raised under an issue of this task (what a ruling on the issue is built from), or `undefined`. */
+  async latestFindingOf(task: string, issue: string): Promise<string | undefined> {
+    return unwrap(
+      await this.db.read<{ readonly id: string }>(
+        'SELECT id FROM findings WHERE task = ? AND issue = ? ORDER BY seq DESC LIMIT 1',
+        [task, issue],
+      ),
+    )[0]?.id;
+  }
+
   // ── verdicts ────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**

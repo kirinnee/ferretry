@@ -260,6 +260,7 @@ describe('only a reviewer started for the round may speak', () => {
     const authority = new RoundAuthority({
       roleOf: async (_task, _round, ferret) => roles.get(ferret),
       parentOf: async ferret => (ferret === 'fy-a' ? 'fy-lead' : undefined),
+      issueOf: async () => undefined,
     });
     expect((await authority.mayReview({ kind: 'ferret', ferret: 'fy-a' }, TASK, 1)).allowed).toBe(true);
     expect((await authority.mayReview({ kind: 'ferret', ferret: 'fy-b' }, TASK, 1)).allowed).toBe(false);

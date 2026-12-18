@@ -8,6 +8,7 @@ route	GET /v1/rounds/:task	added	new in 5.0 (E9, loops): a make task's round, it
 route	POST /v1/rounds/:task/findings	added	new in 5.0 (E9, loops): a reviewer ferret started for the round sends findings; the daemon checks its role row and lead; fleet use
 route	POST /v1/rounds/:task/verdict	added	new in 5.0 (E9, loops): a reviewer ferret says ready or blocked about the head commit; fleet use
 route	POST /v1/rounds/:task/start	added	new in 5.0 (E10, loops): the task's lead (or the owner naming one) puts a make task on rounds; it starts ferrets later, so it is held to what a start is; fleet configure
+route	POST /v1/rounds/:task/rule	added	new in 5.0 (E11, loops): the run's lead or the owner rules that a disputed need does not block; the ruling is locked; fleet configure
 route	POST /v1/rounds/:task/stop	added	new in 5.0 (E10, loops): the run's lead or the owner stops a task's rounds; live roles are asked to stop; fleet configure
 route	GET /v1/rounds/:task/run	added	new in 5.0 (E10, loops): where a task's rounds stand (active, passed, tripped, stopped, and why); reads only
 route	GET /v1/watches/:task	added	new in 5.0 (E12, loops): a watch, its digest, quiet counter and last checks; reads only

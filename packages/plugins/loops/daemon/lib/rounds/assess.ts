@@ -30,6 +30,7 @@ import {
   sameNeed,
   judge,
   JudgeInputSchema,
+  mayArmAutoMerge,
   reviewPlan,
 } from '../../../contract/index.ts';
 import type { TaskFacts } from './ports.ts';
@@ -287,6 +288,8 @@ export interface JudgementInput {
   readonly roundCap?: number;
   readonly deadlineMs: number | undefined;
   readonly nowMs: number;
+  /** Verifiers that have not finished: an unfinished verify is a pending review (it can never pass, and blocks auto-merge). */
+  readonly pendingReviewers?: readonly string[];
 }
 
 export interface Judgement {
@@ -296,6 +299,8 @@ export interface Judgement {
   readonly round: DampenedRound | undefined;
   /** The open needs of that round, as the judge saw them. */
   readonly needs: readonly Finding[];
+  /** Whether auto-merge MAY be armed on this judgement (Part C's `mayArmAutoMerge`): never while a review or verify is pending. */
+  readonly mayArmAutoMerge: boolean;
 }
 
 /** The judge and the breaker over a snapshot of the head. Total on parsed input; an input the judge refuses is a bug, so it throws. */
@@ -325,8 +330,8 @@ export const judgeRound = (input: JudgementInput): Judgement => {
       sha: verdict.sha,
       verdict: verdict.verdict,
     })),
-    pendingReviewers: [],
+    pendingReviewers: [...(input.pendingReviewers ?? [])],
     trip,
   });
-  return { outcome: judge(parsed), trip, round: current, needs };
+  return { outcome: judge(parsed), trip, round: current, needs, mayArmAutoMerge: mayArmAutoMerge(parsed) };
 };

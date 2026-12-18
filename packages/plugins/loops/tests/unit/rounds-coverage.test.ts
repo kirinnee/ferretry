@@ -175,10 +175,12 @@ describe('the runner on rows that are not what it wrote', () => {
     await review(r, reviewer, 1, HEAD_A, 'ready', [
       { ...NEED, evidence: [{ kind: 'code-reading', detail: 'looks off' }] },
     ]);
-    await r.ticks(2);
+    await r.ticks(1); // a verifier is started for the code-reading finding
+    r.fakes.end(r.fakes.ferretOf(1, 'verify-fnd-1')); // and ends with no proof: the finding stays a note
+    await r.ticks(3);
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
     expect(told?.message).toContain('was NOT moved to built (the Board has no stage move yet)');
-    expect(told?.message).toContain('1 finding(s) were code reading only');
+    expect(told?.message).toContain('1 finding(s) were code reading only and a verifier could not turn them');
   });
 
   test('a store failure that is not a reused request id is not dressed up as one', async () => {

@@ -16,7 +16,7 @@
  */
 import { SELF_CALLER, type Statement, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { z } from 'zod';
-import type { RoundRole } from '../../../contract/index.ts';
+import { BreakerReasonSchema, OWNER_CHOICES, type RoundRole } from '../../../contract/index.ts';
 import { type RoundPatch, roundSets } from '../round-store.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
 
@@ -39,6 +39,14 @@ const OutboxMessageSchema = z.discriminatedUnion('type', [
     spec: z.string().min(1),
     unverified: z.number().int().min(0),
     pr: z.string().nullable(),
+  }),
+  // A breaker trip (E11): the Board's stage move, the owner's Inbox item with the four choices, then the lead's note and wake.
+  z.strictObject({
+    type: z.literal('trip'),
+    stage: z.enum(['stalled', 'failed']),
+    text: z.string().min(1),
+    reasons: z.array(BreakerReasonSchema).min(1),
+    choices: z.array(z.enum(OWNER_CHOICES)).min(1),
   }),
 ]);
 type OutboxMessage = z.infer<typeof OutboxMessageSchema>;

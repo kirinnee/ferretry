@@ -31,11 +31,15 @@
  * START INTENT. What a role starts with, and the head its work starts FROM, are written together before the launch. A replay
  * launches the saved intent and never re-reads the head.
  *
- * WHAT IT NEVER DOES: arm auto-merge (a pass tells the LEAD, who may merge only with the owner's session grant, Part M), merge,
+ * VERIFY AND QUICK FIX (E11), both between the reviewers' verdicts and the judge (`verifyStage`, `quickFixStage`): every code-reading
+ * finding gets a verifier (a fresh ferret, `verify.ts`) and an unfinished one is a pending review, so nothing is judged while it
+ * runs; a quick fixer (`quick-fix.ts`) runs the spec's own tools at most once per round, and the push it leaves moves the head, which
+ * voids the verdicts the usual way. A TRIP (`breaker.ts`) moves the task to `stalled` (or `failed` for the deadline), raises ONE
+ * Inbox item with the owner's four choices and tells the lead; all three are outbox parts, retried until each lands.
+ *
+ * WHAT IT NEVER DOES: arm auto-merge (a pass tells the LEAD, who may merge only with the owner's topic grant, Part M), merge,
  * rule on a finding, or move a task but through the Board's port. A fact it cannot read means DO NOT JUDGE this round: an
- * unreadable head is never "unchanged", an unreadable check is never "green"; it waits and says what it waits on. The verify
- * queue, quick-fix and the owner's four-choice Inbox item are E11's; until then a code-reading finding is a note (the lead is told
- * how many), and a trip ends the run and tells the lead.
+ * unreadable head is never "unchanged", an unreadable check is never "green"; it waits and says what it waits on.
  */
 import { createHash } from 'node:crypto';
 import { err, ok, type Result } from '@ferretry/std';
@@ -45,6 +49,9 @@ import {
   type RoundRunConfig,
   type ReviewPlan,
   type RoundRunRow,
+  type BreakerTrip,
+  BREAKER_MESSAGES,
+  OWNER_CHOICES,
   evaluateBreaker,
   readMakeSpec,
 } from '../../../contract/index.ts';
@@ -62,6 +69,9 @@ import {
   unsettledChecks,
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, localChecks, runCheckpoint } from './checkpoint.ts';
+import { tripAsk, tripOutcome } from './breaker.ts';
+import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
+import { verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
 import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent } from './ledger.ts';
 import type {
   RoundBoard,
@@ -69,6 +79,7 @@ import type {
   RoundCommands,
   RoundFerrets,
   RoundGit,
+  RoundInbox,
   RoundLimits,
   RoundWake,
   TaskFacts,
@@ -85,6 +96,7 @@ export interface RunnerDeps {
   readonly git: RoundGit;
   readonly ci: RoundCi;
   readonly commands: RoundCommands;
+  readonly inbox: RoundInbox;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
   readonly nowMs: () => number;
@@ -92,6 +104,14 @@ export interface RunnerDeps {
 }
 
 const BUILT_STAGES = ['built', 'proven', 'done'];
+
+/** The deadline passing before a round is even judged: the same trip the breaker would give, so the task fails and the owner is asked. */
+const DEADLINE_TRIP: BreakerTrip = {
+  reason: 'deadline-passed',
+  reasons: ['deadline-passed'],
+  message: BREAKER_MESSAGES['deadline-passed'],
+  choices: [...OWNER_CHOICES],
+};
 
 /** What to say about a spec that cannot be read, once, to the lead. */
 const problemsLine = (problems: readonly string[]): string => problems.join('; ');
@@ -125,6 +145,23 @@ const epochOf = (step: Step): Epoch => ({
   spec: step.digest,
 });
 
+/** The outbox row that tells a trip: the Board's stage move, the Inbox item, then the lead (delivered in that order). */
+const tripLine = (at: Pick<OutboxEntry, 'round' | 'visit' | 'recipient'>, trip: BreakerTrip): OutboxEntry => {
+  const outcome = tripOutcome(trip);
+  return {
+    ...at,
+    kind: 'trip',
+    terminal: true,
+    message: {
+      type: 'trip',
+      stage: outcome.stage,
+      text: outcome.text,
+      reasons: [...outcome.reasons],
+      choices: [...trip.choices],
+    },
+  };
+};
+
 /** The seat a reviewer fills. */
 const seatOf = (slot: number): string => `reviewer-${String(slot)}`;
 
@@ -156,7 +193,7 @@ export class RoundRunner {
     if (facts.stage !== 'work')
       return await this.end(run, 'stopped', `${run.task} is ${facts.stage ?? 'not on the Work model'}`);
     if (facts.deadlineMs !== undefined && this.deps.nowMs() >= facts.deadlineMs)
-      return await this.end(run, 'tripped', 'the deadline has passed', 'The deadline has passed: rounds stop here.');
+      return await this.end(run, 'tripped', BREAKER_MESSAGES['deadline-passed'], DEADLINE_TRIP);
     if (!facts.specApproved)
       return await this.end(run, 'stopped', 'the spec has no approval (it was changed or its approval voided)');
     const read = this.specOf(facts);
@@ -299,16 +336,48 @@ export class RoundRunner {
       }
       text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
-    if ((message.type === 'pass' || message.note) && !entry.noted) {
+    if (message.type === 'trip') {
+      // The Board moves first and the owner's item is raised once (its key names the task, run and round); what the Board
+      // answered is kept so a retry tells the same words. A refusal throws and the row is tried again.
+      let built = entry.built;
+      if (built === null) {
+        const moved = await board.stage(entry.task, message.stage, message.text);
+        await this.deps.inbox.raise(
+          tripAsk({
+            task: entry.task,
+            generation: entry.generation,
+            round: entry.round,
+            outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
+            choices: message.choices,
+          }),
+        );
+        built = JSON.stringify(moved);
+        await ledger.progress(entry, { built });
+        current = { ...entry, built };
+      }
+      text = this.tripText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
+    }
+    if ((message.type !== 'text' || message.note) && !entry.noted) {
       await board.note(entry.task, entry.lead, text);
       await ledger.progress(current, { noted: true });
     }
-    if ((message.type === 'pass' || message.wake) && !entry.sent) {
+    if ((message.type !== 'text' || message.wake) && !entry.sent) {
       const sent = await wake.send(entry.recipient, this.sendId(entry), `${entry.task}: ${text}`);
       if (!sent) return await ledger.progress(current, { tried: true });
       await ledger.progress(current, { sent: true });
     }
     await ledger.progress(current, { done: true });
+  }
+
+  private tripText(
+    entry: PendingEntry,
+    moved: { readonly moved: boolean; readonly reason?: string },
+    message: Extract<PendingEntry['message'], { type: 'trip' }>,
+  ): string {
+    const board = moved.moved
+      ? `${entry.task} is now ${message.stage}.`
+      : `${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself.`;
+    return `Rounds stopped after round ${String(entry.round)}: ${message.text} ${board} The owner has one Inbox item with the choices (${message.choices.join(' | ')}); do not start the rounds again until they answer.`;
   }
 
   private passText(
@@ -323,7 +392,7 @@ export class RoundRunner {
     const verify =
       message.unverified === 0
         ? ''
-        : ` ${String(message.unverified)} finding(s) were code reading only; nobody has verified them, so they are notes: read them with \`fy round show ${entry.task}\`.`;
+        : ` ${String(message.unverified)} finding(s) were code reading only and a verifier could not turn them into a test or an input, so they are notes: read them with \`fy round show ${entry.task}\`.`;
     return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only if the owner granted you merge for this session, and only this exact commit (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}`;
   }
 
@@ -630,7 +699,105 @@ export class RoundRunner {
     const first = needStart[0];
     if (first !== undefined) return await this.startReviewer(step, plan.value, checkpoint, first, head);
     if (waiting) return;
+    if (!(await this.verifyStage(step, checkpoint, head))) return;
+    if (!(await this.quickFixStage(step, checkpoint, head))) return;
     await this.write(step, 'judging', { state: 'judging' });
+  }
+
+  // ── the verify queue and the quick fix ───────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The verifiers of this visit: those that are alive and within their time (one past it is asked to stop and counts as done: its
+   * finding stays a note), the code-reading findings that have none yet, and the names still pending.
+   */
+  private async verifiers(
+    step: Step,
+    visit: number,
+  ): Promise<ReturnType<typeof verifyQueue> & { readonly unlaunched: readonly StartIntent[] }> {
+    const { run, round, facts } = step;
+    const starts = await this.deps.ledger.starts(run.task, round.n);
+    const roles = await this.deps.rounds.roles(run.task, round.n);
+    const live = new Set<string>();
+    for (const intent of starts) {
+      if (intent.role !== 'verifier' || intent.visit !== visit || intent.ferret === null) continue;
+      if ((await this.deps.ferrets.standing(intent.ferret)) !== 'live') continue;
+      const since = roles.find(role => role.ferret === intent.ferret)?.startedAt ?? 0;
+      if (this.deps.nowMs() - since > this.roleMs(run, ROUND_TIMES.reviewMs))
+        await this.deps.ferrets.stop(intent.ferret, `round ${String(round.n)}: the verifier ran past its time`);
+      else live.add(intent.ferret);
+    }
+    const ledger = await this.ledgerOf(run, facts);
+    return {
+      ...verifyQueue(ledger.rounds.at(-1)?.verify ?? [], starts, visit, live),
+      // A saved intent whose launch was refused (a full slot, a start gate) is launched again, as it was saved.
+      unlaunched: starts.filter(
+        intent => intent.role === 'verifier' && intent.visit === visit && intent.ferret === null,
+      ),
+    };
+  }
+
+  /** True when no verifier is unfinished and none is still to start; otherwise starts the next (one a tick) and waits. */
+  private async verifyStage(step: Step, checkpoint: Checkpoint, head: string): Promise<boolean> {
+    const { run, round } = step;
+    const queue = await this.verifiers(step, checkpoint.visit);
+    const [stuck] = queue.unlaunched;
+    if (stuck !== undefined) {
+      await this.launch(step, stuck);
+      return false;
+    }
+    const [next] = queue.toStart;
+    if (next !== undefined) {
+      const suffix = checkpoint.visit === 1 ? '' : `:v${String(checkpoint.visit)}`;
+      const { runtimes } = run.config;
+      await this.startRole(
+        step,
+        { slot: verifySlot(next.id), visit: checkpoint.visit, role: 'verifier' },
+        async () => ({
+          requestId: `round:${run.task}:${String(round.n)}:verify-${next.id}${suffix}`,
+          runtime: runtimes.verifier ?? runtimes.reviewers[0] ?? runtimes.builder,
+          baseSha: head,
+          prompt: verifierPrompt({ task: run.task, n: round.n, head, finding: next }),
+        }),
+      );
+      return false;
+    }
+    return queue.pending.length === 0;
+  }
+
+  /** True when the quick fix is not due, is done, or ran out of time; otherwise starts it (once a round) or waits for it. */
+  private async quickFixStage(step: Step, checkpoint: Checkpoint, head: string): Promise<boolean> {
+    const { run, round, facts } = step;
+    const starts = await this.deps.ledger.starts(run.task, round.n);
+    const mine = starts.find(intent => intent.slot === QUICK_FIX_SLOT);
+    if (mine !== undefined) {
+      if (mine.ferret === null) {
+        await this.launch(step, mine);
+        return false;
+      }
+      if ((await this.deps.ferrets.standing(mine.ferret)) !== 'live') return true;
+      const since =
+        (await this.deps.rounds.roles(run.task, round.n)).find(role => role.ferret === mine.ferret)?.startedAt ?? 0;
+      if (this.deps.nowMs() - since <= this.roleMs(run, ROUND_TIMES.buildMs)) return false;
+      await this.deps.ferrets.stop(mine.ferret, `round ${String(round.n)}: the quick fixer ran past its time`);
+      return true;
+    }
+    const tools = quickFixTools(facts.specMarkdown ?? '');
+    const notes = (await this.ledgerOf(run, facts)).rounds.at(-1)?.notes ?? [];
+    if (!quickFixDue({ tools, checkpoint, notes })) return true;
+    const { runtimes } = run.config;
+    await this.startRole(step, { slot: QUICK_FIX_SLOT, visit: checkpoint.visit, role: 'fixer' }, async () => ({
+      requestId: `round:${run.task}:${String(round.n)}:quick-fix`,
+      runtime: runtimes.fixer ?? runtimes.builder,
+      baseSha: head,
+      prompt: quickFixPrompt({
+        task: run.task,
+        n: round.n,
+        head,
+        tools,
+        failed: checkpoint.commands.filter(command => command.status === 'fail').map(command => command.name),
+      }),
+    }));
+    return false;
   }
 
   private async startReviewer(
@@ -693,6 +860,10 @@ export class RoundRunner {
     const plan = reviewPlanOf(facts);
     if (!plan.ok || !performance.ok)
       return await this.end(run, 'stopped', plan.ok ? 'the performance spec is not usable' : plan.error);
+    // An unfinished verify is a pending review: nothing is judged while one runs, and the judge is told so all the same.
+    const pending = (await this.verifiers(step, checkpoint.visit)).pending;
+    if (pending.length > 0)
+      return await this.waiting(step, checkpoint.visit, `verification is not finished: ${pending.join(', ')}`);
     const ledger = await this.ledgerOf(run, facts);
     const judgement = judgeRound({
       head,
@@ -706,6 +877,7 @@ export class RoundRunner {
       ),
       deadlineMs: facts.deadlineMs,
       nowMs: this.deps.nowMs(),
+      pendingReviewers: pending,
     });
     // The head read BEFORE the checks must be the head AFTER them: otherwise a push landed while they were read and what was
     // judged is about a commit that is gone. Wait a tick (the next one reads the head first and says what it finds).
@@ -715,15 +887,7 @@ export class RoundRunner {
     const unverified = (judgement.round?.verify ?? []).length;
     const { outcome } = judgement;
     if (outcome.outcome === 'pass') return await this.passed(step, checkpoint.visit, head, unverified);
-    if (outcome.outcome === 'stop') {
-      const reasons = [...new Set(outcome.reason.reasons)].join(', ');
-      return await this.tripped(
-        step,
-        checkpoint.visit,
-        `${outcome.reason.message} (${reasons})`,
-        outcome.reason.choices,
-      );
-    }
+    if (outcome.outcome === 'stop') return await this.tripped(step, checkpoint.visit, outcome.reason);
     // Another round: this one closes and the next opens in ONE transaction, so a crash leaves neither half.
     await this.deps.ledger.advance(epochOf(step), this.deps.nowMs());
   }
@@ -791,24 +955,15 @@ export class RoundRunner {
     );
   }
 
-  private async tripped(step: Step, visit: number, text: string, choices: readonly string[]): Promise<void> {
+  /** The breaker tripped: ONE decision that ends the run and owes the Board, the owner's Inbox and the lead (see `tripLine`). */
+  private async tripped(step: Step, visit: number, trip: BreakerTrip): Promise<void> {
     const epoch = epochOf(step);
-    const message = `Rounds stopped after round ${String(step.round.n)}: ${text}. Ask the owner which: ${choices.join(' | ')}.`;
     if (step.round.state !== 'closed' && !(await this.holds(epoch))) return;
     await this.deps.ledger.decide(
       step.run,
       step.round.state === 'closed' ? undefined : epoch,
-      { state: 'tripped', reason: text, at: this.deps.nowMs() },
-      [
-        {
-          round: step.round.n,
-          visit,
-          kind: 'trip',
-          terminal: true,
-          recipient: step.run.lead,
-          message: { type: 'text', text: message, note: true, wake: true },
-        },
-      ],
+      { state: 'tripped', reason: tripOutcome(trip).text, at: this.deps.nowMs() },
+      [tripLine({ round: step.round.n, visit, recipient: step.run.lead }, trip)],
     );
   }
 
@@ -842,13 +997,7 @@ export class RoundRunner {
         ...(facts.deadlineMs === undefined ? {} : { deadlineMs: facts.deadlineMs }),
         nowMs: this.deps.nowMs(),
       });
-      if (trip !== null)
-        return await this.tripped(
-          step,
-          round.visit,
-          `${trip.message} (${[...new Set(trip.reasons)].join(', ')})`,
-          trip.choices,
-        );
+      if (trip !== null) return await this.tripped(step, round.visit, trip);
     }
     await this.open(run, round.n + 1, step.digest);
   }
@@ -863,7 +1012,7 @@ export class RoundRunner {
     run: RoundRunRow,
     state: 'passed' | 'stopped' | 'tripped',
     reason: string,
-    tell?: string,
+    trip?: BreakerTrip,
   ): Promise<void> {
     const before = await this.deps.rounds.latestRoundMeta(run.task);
     const open = before !== undefined && before.generation === run.generation && before.state !== 'closed';
@@ -877,22 +1026,16 @@ export class RoundRunner {
       terminal: true,
       recipient: run.lead,
     });
-    const lines: OutboxEntry[] = [
-      {
-        ...at(before),
-        kind: `end:${state}`,
-        message: { type: 'text', text: `Rounds ended (${state}): ${reason}.`, note: true, wake: false },
-      },
-      ...(tell === undefined
-        ? []
-        : [
+    const lines: OutboxEntry[] =
+      trip === undefined
+        ? [
             {
               ...at(before),
-              kind: `end:${state}:tell`,
-              message: { type: 'text' as const, text: tell, note: false, wake: true },
+              kind: `end:${state}`,
+              message: { type: 'text', text: `Rounds ended (${state}): ${reason}.`, note: true, wake: false },
             },
-          ]),
-    ];
+          ]
+        : [tripLine(at(before), trip)];
     await this.deps.ledger.decide(run, undefined, { state, reason, at: this.deps.nowMs() }, lines);
   }
 
