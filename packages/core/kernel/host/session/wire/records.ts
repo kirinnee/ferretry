@@ -27,6 +27,7 @@ import type { CarrierKey } from '../../../contract/ids.ts';
 import type { SessionPrincipal } from '../../../contract/session.ts';
 import { base64UrlLength, fromBase64Url, toBase64Url, utf8Bytes, utf8Text } from './binary.ts';
 import { MAX_PLAINTEXT_BYTES, type SessionCloseCode, SESSION_PROTOCOL_ID } from './constants.ts';
+import { LinkRecordSchema } from './link.ts';
 import { MemberAuthRecordSchema, MemberJoinOptionsRecordSchema, MemberJoinRecordSchema } from './member.ts';
 import { AppSessionSchema, DeviceProofSchema } from './proofs.ts';
 import {
@@ -227,6 +228,8 @@ export const ClientRecordSchema = z.union([
     MemberJoinRecordSchema,
     MemberJoinOptionsRecordSchema,
     MemberAuthRecordSchema,
+    // A host link: one session that carries one process bus. The credential is a HOST key's (docs/relay-protocol.md §18).
+    LinkRecordSchema,
     z.strictObject({
       t: z.literal('req'),
       id: RequestIdSchema,
@@ -270,6 +273,7 @@ export type ClientPairRecord = Extract<ClientRecord, { t: 'pair' }>;
 export type ClientJoinRecord = Extract<ClientRecord, { t: 'join' }>;
 export type ClientJoinOptionsRecord = Extract<ClientRecord, { t: 'join-options' }>;
 export type ClientMemberRecord = Extract<ClientRecord, { t: 'member' }>;
+export type ClientLinkRecord = Extract<ClientRecord, { t: 'link' }>;
 export type ClientDataRecord = Extract<ClientRecord, { t: 'data' }>;
 
 export type DaemonRecord =
@@ -338,6 +342,12 @@ export type DaemonRecord =
       readonly t: 'pair-refused';
       readonly protocol: typeof SESSION_PROTOCOL_ID;
       readonly reason: 'pairing_refused';
+    }
+  /** The host link was accepted: one process bus follows, in `data` records (docs/relay-protocol.md §18). */
+  | {
+      readonly t: 'link-opened';
+      readonly protocol: typeof SESSION_PROTOCOL_ID;
+      readonly accessExpiresAt: string;
     }
   | {
       readonly t: 'stream-opened';
@@ -416,6 +426,7 @@ const CLIENT_RECORD_KINDS: ReadonlySet<string> = new Set([
   'join',
   'join-options',
   'member',
+  'link',
   'req',
   'req-more',
   'renewed',
@@ -439,6 +450,7 @@ const LOGGABLE_FIELDS: ReadonlySet<string> = new Set([
   'passkey',
   'origin',
   'keyId',
+  'linkId',
   'id',
   'method',
   'path',
