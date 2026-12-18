@@ -81,7 +81,7 @@ G79	kept	gate	access	`asksStepUpPerAction` (`stepUpOnActions` only)	grants	G79
 G80	kept	gate	access	act `catalog-install`	grants	G80
 G81	kept	gate	access	behaviour as written	grants	G81
 G82	kept	gate	access	behaviour as written	grants	G82
-G83	kept	gate	access	`add-2fa-key`, `approve-task-plan`, `approve-sign-in-rule`, `approve-paste-rule`, `allow-profile-targets`, `approve-plugin`	grants	G83
+G83	kept	gate	access	`add-2fa-key`, `approve-task-plan`, `approve-sign-in-rule`, `approve-paste-rule`, `allow-profile-targets`, `approve-plugin`, `approve-account-default`	grants	G83
 G84	kept	gate	access	`st_…`, `tps_…`, `srs_…`, `prs_…`, `<id>@<hash>`	grants	G84
 G85	kept	gate	access	`STEP_UP_ACTS_STORED_PROOF`, `ClaimStoredProof`	grants	G85
 G86	kept	access	gate	behaviour as written	grants	G86

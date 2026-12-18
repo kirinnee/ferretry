@@ -400,8 +400,9 @@ cost stated below.
   trade-off) — except the lasting acts, which always ask (below).
 - **The lasting acts always ask** (owner ruling 2026-12-17, "Always a passkey"). Saving a code seed (`add-2fa-key`),
   approving a plugin (`approve-plugin`, bound to the plugin and the hash read), installing from a catalog, and
-  choosing "Use automatically" for an account want a passkey proved for that act whatever the unlock and strength
-  settings say, because each one outlives the moment it is done in. Marking a secret In every terminal and
+  choosing "Use automatically" for an account (`approve-account-default`, bound to that one line, asked of every
+  caller: the machine's own admin token has no passkey, so the CLI is refused and it is done from the app) want a passkey
+  proved for that act whatever the unlock and strength settings say, because each one outlives the moment it is done in. Marking a secret In every terminal and
   revealing or exporting one will join them when built.
 
 The acts a per-act step-up covers, when it is asked for:

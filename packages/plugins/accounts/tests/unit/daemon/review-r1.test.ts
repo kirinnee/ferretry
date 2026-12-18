@@ -2,7 +2,12 @@ import { expect, it } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeRedaction, FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import { type AuditDraft, STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
-import { deviceStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import {
+  deviceStanding,
+  ownerStanding,
+  ownerStandingWithPasskey,
+  StandInAdmission,
+} from '@ferretry/core-gate/contract/testing';
 import type { Admission, CallStanding } from '@ferretry/kernel/contract';
 import type { ConfigFileDef, StateFileDef } from '@ferretry/kernel/contract';
 import { ferret, fixedClock, testHost, type TestHost } from '@ferretry/kernel/testing';
@@ -227,7 +232,7 @@ it('S79 the owner removal-only route needs no passkey while adding a default fro
             ...deviceStanding(DEVICE),
             governance: { governed: true, decide: () => ({ allowed: true as const, refusal: 'granted' as const }) },
           }
-        : ownerStanding(),
+        : ownerStandingWithPasskey(),
     ),
     { judgeConfigWrite: () => 'apply' as const },
   );
@@ -256,7 +261,7 @@ it('I186 "Always use" writes through an owner-only route: a ferret is refused, a
             ...deviceStanding(DEVICE),
             governance: { governed: true, decide: () => ({ allowed: true as const, refusal: 'granted' as const }) },
           }
-        : ownerStanding(),
+        : ownerStandingWithPasskey(),
     ),
     { judgeConfigWrite: () => 'apply' as const },
   );
@@ -329,7 +334,7 @@ it('S79 two account-default edits admitted on ONE fresh proof, both snapshotted 
     const refused = answers.find(answer => answer.status === 403);
     expect(refused?.json<{ code: string; demand: { act: string } }>()).toMatchObject({
       code: STEP_UP_REQUIRED_CODE,
-      demand: { act: 'loosen-config' },
+      demand: { act: 'approve-account-default' },
     });
     const written = answers.find(answer => answer.status === 200);
     expect(written?.json<{ defaults: { sites?: Record<string, string> } }>().defaults.sites).toEqual({
@@ -368,20 +373,52 @@ it('S79 one fresh proof and no race: the edit is written and the proof is gone, 
   }
 });
 
-it('S79 the owner at the machine, and a removal from a device, claim no proof at all', async () => {
+it('S79 the owner at the machine is refused in words (no passkey to prove); a removal from a device claims no proof at all', async () => {
   const proof = oneFreshProof();
   let remote = false;
-  const h = await defaultsHost(() =>
-    remote ? freshDevice(proof) : { ...ownerStanding(), claimFreshStepUp: proof.claim },
-  );
+  const h = await defaultsHost(() => (remote ? freshDevice(proof) : ownerStanding()));
   try {
-    expect((await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('example.com') })).status).toBe(200);
+    const machine = await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('example.com') });
+    expect(machine.status).toBe(403);
+    expect(machine.json<{ error: string; code: string }>().error).toContain('from the app on a paired device');
+    expect(machine.json<{ code: string }>().code).not.toBe(STEP_UP_REQUIRED_CODE);
     remote = true;
     const removal = await h.request('PUT', '/v1/accounts/defaults', {
       body: { ...defaultLine('example.com'), account: null },
     });
     expect(removal.status).toBe(200);
     expect(proof.taken()).toBe(0);
+  } finally {
+    await h.stop();
+  }
+});
+
+it('S79 owner ruling 2026-12-17: the proof is asked whatever the unlock says, and is bound to THIS one default', async () => {
+  const claimed: Array<[unknown, unknown]> = [];
+  let subject: string | undefined;
+  const base = deviceStanding(DEVICE);
+  const device = {
+    ...base,
+    governance: { governed: true, decide: () => ({ allowed: true as const, refusal: 'granted' as const }) },
+    // The unlock is held and no per-act switch is on: only the act's own proof, for its own subject, counts.
+    presentation: { ...base.presentation, stepUp: true, freshStepUp: false },
+    claimFreshStepUp: ((act: unknown, bound: unknown) => {
+      claimed.push([act, bound]);
+      return act === 'approve-account-default' && bound === subject;
+    }) as CallStanding['claimFreshStepUp'],
+  } as CallStanding;
+  const h = await defaultsHost(() => device);
+  try {
+    const asked = await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('example.com') });
+    expect(asked.status).toBe(403);
+    const demand = asked.json<{ demand: { act: string; subject: string } }>().demand;
+    expect(demand.act).toBe('approve-account-default');
+    expect(demand.subject).toMatch(/^ad_[0-9a-f]{24}$/u);
+    subject = demand.subject;
+    // The proof for that default sets that default; another key is a different subject and asks again.
+    expect((await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('other.example') })).status).toBe(403);
+    expect((await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('example.com') })).status).toBe(200);
+    expect(claimed.every(([act]) => act === 'approve-account-default')).toBe(true);
   } finally {
     await h.stop();
   }

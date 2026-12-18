@@ -941,11 +941,12 @@ at admission, so one passkey buys one install. At the machine, nothing is asked 
 ruling on !A244), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste
 rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rules use programs in your own profile**
 (act `allow-profile-targets`, secrev-1334 M2) **and approving a plugin** (act `approve-plugin`, owner ruling
-2026-12-17, [code-plugins.md](code-plugins.md#approval)): those six are asked of EVERY caller, the admin token on loopback
+2026-12-17, [code-plugins.md](code-plugins.md#approval)) **and choosing "Use automatically" for an account** (act
+`approve-account-default`, owner ruling 2026-12-17): those seven are asked of EVERY caller, the admin token on loopback
 included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
 selection `tps_…`, the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
-gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, nothing being
-staged), opens no step-up window, and is never the fresh proof another act takes; a
+gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, or an account
+default's `ad_<24 hex of the SHA-256 of that one line>`, nothing being staged for those two), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
 [secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
@@ -960,12 +961,18 @@ needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner'
 **The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
 [ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
 never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
-for an account** (today the default-account line, whose add or change already needs a fresh `loosen-config` passkey;
-removing a line never asks), **saving a code seed** (`add-2fa-key`), **installing or updating from a catalog**
-(`catalog-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), and the two not
-built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this list when
-they land. The first four are claimed at the route, never read off the unlock, so none of them follows
-`asksStepUpPerAction`.
+for an account** (`approve-account-default`, bound to that one line; `PUT /v1/accounts/defaults` claims it before it
+writes, so an ADDED or CHANGED default asks a fresh passkey of EVERY caller, the admin token at the machine included —
+which holds none, so `fy` is refused in words that say to do it from the app. `PUT /v1/config/file` writes a bare
+`accounts.yaml` line HELD from the host, and `confirm` of it is refused from the host and asks a fresh `loosen-config`
+passkey from a device; removing a line never asks), **saving a code seed** (`add-2fa-key`), **installing or updating
+from a catalog** (`catalog-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), and
+the two not built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this
+list when they land. All four are claimed at the route, never read off the unlock, so none of them follows
+`asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is
+`approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install still exempts the
+local caller**: its `catalog-install` proof is asked of a governed device only, as it always was, and the admin token at
+the machine installs from a file without one.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's

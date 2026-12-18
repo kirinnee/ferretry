@@ -112,6 +112,14 @@ describe('policy vocabulary', () => {
     expect(subject.safeParse('a'.repeat(64)).success).toBe(false);
     expect(subject.safeParse('st_0123456789abcdef01234567').success).toBe(false);
   });
+  test('G83 an account default is an every-caller act, bound to ad_ and 24 hex digits (owner ruling 2026-12-17)', () => {
+    expect(stepUpSkippableAtMachine(STEP_UP_ACTS.approveAccountDefault)).toBe(false);
+    expect(StepUpActSchema.parse('approve-account-default')).toBe(STEP_UP_ACTS.approveAccountDefault);
+    const subject = STEP_UP_SUBJECTS['approve-account-default'];
+    expect(subject.safeParse('ad_0123456789abcdef01234567').success).toBe(true);
+    expect(subject.safeParse('ad_0123456789abcdef0123456').success).toBe(false);
+    expect(subject.safeParse('st_0123456789abcdef01234567').success).toBe(false);
+  });
   test('G79 only the owner’s per-act switch asks every act: turning the unlock off does not (owner ruling 2026-12-17)', () => {
     const settings = DEFAULT_SECURITY_SETTINGS;
     expect(asksStepUpPerAction(settings)).toBe(false);

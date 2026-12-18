@@ -1,7 +1,12 @@
 import { describe, it } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
-import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import {
+  ferretStanding,
+  ownerStanding,
+  ownerStandingWithPasskey,
+  StandInAdmission,
+} from '@ferretry/core-gate/contract/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import {
   agentControlRefusal,
@@ -178,8 +183,10 @@ describe('the account routes through the kernel', () => {
     const refused = await h.request('PUT', '/v1/accounts/defaults', { body: 'nonsense', as: ferret('F1') });
     should(refused.status).equal(403);
     should(refused.json<{ code: string }>().code).equal('owner_only');
-    await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub' } });
-    const unusable = await h.request('PUT', '/v1/accounts/defaults', {
+    // The owner's line asks a passkey of every caller first (owner ruling 2026-12-17): this owner holds one.
+    const owner = await host(undefined, new StandInAdmission(() => ownerStandingWithPasskey()));
+    await owner.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub' } });
+    const unusable = await owner.request('PUT', '/v1/accounts/defaults', {
       body: { scope: 'sites', key: 'github.com', account: 'GITHUB' },
     });
     should(unusable.status).equal(409);
@@ -187,7 +194,7 @@ describe('the account routes through the kernel', () => {
   });
 
   it('S81 S79 should write the owner’s line through the kernel, take it away again, and move it with a rename', async () => {
-    const gate = Object.assign(new StandInAdmission(() => ownerStanding()), {
+    const gate = Object.assign(new StandInAdmission(() => ownerStandingWithPasskey()), {
       judgeConfigWrite: () => 'apply' as const,
     });
     const h = await host(undefined, gate);

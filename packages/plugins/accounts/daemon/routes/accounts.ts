@@ -6,10 +6,11 @@
  *
  * EVERY WRITE IS THE OWNER'S: a ferret is refused before the body is read (S77, I176).
  */
+import { createHash } from 'node:crypto';
 import {
   CAPABILITIES,
   type CallerGovernance,
-  claimOwnerOnly,
+  claimEveryCallerProof,
   grantRefusalCode,
   isFerretCall,
   ferretOf,
@@ -51,6 +52,7 @@ import {
   loginHintSite,
   PatchTwoFactorKeyRequestSchema,
   PutAccountDefaultRequestSchema,
+  type PutAccountDefaultRequest,
   type PutAccountDefaultResult,
   PutAccountRequestSchema,
   PutSignInRequestSchema,
@@ -335,22 +337,44 @@ function widenRefusal(governance: CallerGovernance | undefined): ApiResponse | u
 }
 
 /**
- * Adding or changing a line in a config file a person reads in the owner's name: from a governed device, a passkey
- * proved for `loosen-config` (today's `heldEditRefusal(…, 'confirm')`); at the machine, nothing more (S79).
+ * The subject an `approve-account-default` proof is bound to: `ad_` and 24 hex digits of the SHA-256 of THIS default
+ * (scope, place, key, account), so a proof for one line puts that line into effect and no other.
+ */
+function accountDefaultSubject(change: PutAccountDefaultRequest): `ad_${string}` {
+  const digest = createHash('sha256')
+    .update(JSON.stringify([change.scope, change.within ?? null, change.key, change.account]))
+    .digest('hex');
+  return `ad_${digest.slice(0, 24)}`;
+}
+
+/**
+ * Adding or changing a default ("Use automatically") is a lasting act and asks a fresh passkey from EVERY caller
+ * (owner ruling 2026-12-17), whatever the unlock or `stepUpOnActions` say: the proof is bound to this one default, the
+ * machine's admin token included. Removing a line never gets here.
  *
  * THE PROOF IS CLAIMED HERE, before the write, never read off the admission snapshot and spent after: of two requests
  * admitted on one proof exactly one writes. No restore — a write that then fails has used the proof up. Gate's
- * `claimOwnerOnly` takes it, because the write below is itself a loosening that Gate's config judge rules on, and that
- * judge accepts a standing whose proof an owner-only act already claimed without taking a second one (the loosening
- * rides on this claim). The refusal is still today's, naming `loosen-config`; the machine claims nothing.
+ * `claimEveryCallerProof` takes it and marks it, so the write's own loosening (Gate's config judge) rides on this claim.
+ * The admin token at the machine holds no passkey, so it is refused in words that say to do it from the app; the
+ * generic `PUT /v1/config/file` holds such a line the same way.
  */
-function heldEditRefusal(call: Call): ApiResponse | undefined {
-  if (call.governance?.governed !== true) return undefined;
-  if (claimOwnerOnly(call, `put a default account into ${ACCOUNT_DEFAULTS_FILE}`) === undefined) return undefined;
-  return stepUpRequired(`putting this change to ${ACCOUNT_DEFAULTS_FILE} into effect needs a passkey confirmation`, {
+function defaultProofRefusal(call: Call, change: PutAccountDefaultRequest): ApiResponse | undefined {
+  const subject = accountDefaultSubject(change);
+  if (claimEveryCallerProof(call, STEP_UP_ACTS.approveAccountDefault, subject)) return undefined;
+  if (call.governance?.governed !== true)
+    return jsonResponse(
+      {
+        error:
+          'choosing a default account needs a passkey, which this machine cannot prove: do it from the app on a paired device (the "Use automatically" button), where you confirm it with your passkey',
+        code: 'forbidden',
+      },
+      403,
+    );
+  return stepUpRequired('using this account automatically needs a passkey confirmation for this one choice', {
     capability: 'secrets',
     axis: 'configure',
-    act: 'loosen-config',
+    act: 'approve-account-default',
+    subject,
   });
 }
 
@@ -521,7 +545,8 @@ export function accountRoutes(deps: AccountRoutesDeps) {
       return { id: signIn, removed: true };
     }),
     // THE DEFAULT ACCOUNT FOR A PLACE (S79, S80). A ferret is refused before the body is read. From a paired device,
-    // ADDING OR CHANGING a line needs the passkey step-up for loosening a configuration file; REMOVING one
+    // ADDING OR CHANGING a line needs a fresh `approve-account-default` passkey bound to that line,
+    // from EVERY caller (the machine's admin token is refused, in words saying to use the app); REMOVING one
     // (`account: null`) only takes away and asks the grant alone, never a passkey. So the boundary admits the route as
     // a narrowing and the handler judges a widen inside.
     'PUT /v1/accounts/defaults':
@@ -531,7 +556,7 @@ export function accountRoutes(deps: AccountRoutesDeps) {
             if (isFerretCall(call)) throw new ApiError(403, ACCOUNT_DEFAULT_OWNER_ONLY, OWNER_ONLY_CODE);
             const change = await parseBody(call.request, PutAccountDefaultRequestSchema);
             const removes = change.account === null;
-            const refused = removes ? undefined : (widenRefusal(call.governance) ?? heldEditRefusal(call));
+            const refused = removes ? undefined : (widenRefusal(call.governance) ?? defaultProofRefusal(call, change));
             if (refused !== undefined) return refused;
             try {
               const written = await defaults.set(change, change.account);
