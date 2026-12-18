@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { HeardWord } from '../../../contract/index.ts';
 import type { ScoredWindow } from '../../../daemon/lib/speaker/reading.ts';
-import { stopCount, stopSpansOf, tiedToCaller } from '../../../daemon/lib/speaker/stop-spans.ts';
+import { heldByCaller, stopCount, stopSpansOf, tiedToCaller } from '../../../daemon/lib/speaker/stop-spans.ts';
 
 /** WHERE A STOP WORD WAS SAID, AND WHETHER THE CALLER WAS SPEAKING THERE (`stop-spans.ts`): pure. */
 
@@ -58,4 +58,23 @@ describe('tiedToCaller: a window of the caller must overlap the stop word', () =
   test('a stop span shorter than the bar needs all of itself covered', () =>
     expect(tiedToCaller([window(0, 2_150, 'me')], [{ startMs: 2_000, endMs: 2_100 }])).toBe(true));
   test('no stop word, nothing to tie', () => expect(tiedToCaller([window(0, 3_000, 'me')], [])).toBe(false));
+});
+
+describe('heldByCaller: the stricter proof that stops the WORK', () => {
+  const stop = { startMs: 2_000, endMs: 2_400 };
+  test('a window of hers that holds the whole word', () =>
+    expect(heldByCaller([window(1_500, 3_000, 'me')], [stop])).toBe(true));
+  test('within a frame or two of its edge still holds it', () =>
+    expect(heldByCaller([window(2_030, 3_500, 'me')], [stop])).toBe(true));
+  test('a window that only brushes the word (enough to tie, not to hold) is not enough', () => {
+    const windows = [window(750, 2_250, 'me')];
+    expect(tiedToCaller(windows, [{ startMs: 2_050, endMs: 2_350 }])).toBe(true);
+    expect(heldByCaller(windows, [{ startMs: 2_050, endMs: 2_350 }])).toBe(false);
+  });
+  test('another voice’s or an unsure window never holds it', () => {
+    expect(heldByCaller([window(1_500, 3_000, 'other')], [stop])).toBe(false);
+    expect(heldByCaller([window(1_500, 3_000, 'unsure')], [stop])).toBe(false);
+  });
+  test('no stop words (no word times): nothing is held', () =>
+    expect(heldByCaller([window(1_500, 3_000, 'me')], [])).toBe(false));
 });

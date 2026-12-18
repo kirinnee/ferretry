@@ -54,3 +54,20 @@ export function tiedToCaller(windows: readonly ScoredWindow[], stops: readonly S
       }),
   );
 }
+
+/** How far an engine's word time may miss a window's edge and still be held by it (word times jitter by a frame or two). */
+const HELD_SLACK_MS = 50;
+
+/**
+ * Whether a window of the caller (`me`) holds a stop word WHOLE by the engine's own word times: the proof for stopping the WORK, which
+ * is stricter than {@link tiedToCaller} (a brush with a stop word's edge cuts only the reply's audio). Pass only stops that came from
+ * engine word times: a decode's span is not a word's time. At this grain a stop word wholly inside her window with some other
+ * voice's saying it is not told apart (a declared gap); one that only brushes her window is never taken.
+ */
+export function heldByCaller(windows: readonly ScoredWindow[], stops: readonly StopSpan[]): boolean {
+  return windows.some(
+    window =>
+      window.label === 'me' &&
+      stops.some(stop => stop.startMs >= window.startMs - HELD_SLACK_MS && stop.endMs <= window.endMs + HELD_SLACK_MS),
+  );
+}
