@@ -153,7 +153,7 @@ import { type UpdateHostFiles, undeclaredUpdateHost } from './adapters/update-ho
 import { PRODUCT_BINARIES } from './binaries.ts';
 import { hostProgramLines } from './doctor-programs.ts';
 import { descriptorReachNote } from './descriptor-reach.ts';
-import { doctorReport } from './doctor-report.ts';
+import { doctorReport, StoreWatch } from './doctor-report.ts';
 import { createIdentitySigner, signerFor } from './session/signer.ts';
 import { relayDirectoryFrom } from './relay-directory.ts';
 import { type DaemonTimings, DEFAULT_DAEMON_TIMINGS } from './session/timings.ts';
@@ -547,6 +547,7 @@ async function bootLocked(
   };
   const log = scopedLog(adapters.logSink, 'kernel');
   const clock = adapters.clock;
+  const storeWatch = new StoreWatch((sentence, fields) => log.warn(sentence, fields));
 
   // Home and fence, identity (before anything is read from the home).
   const opened = await openHome(adapters.fs, home, `fyd ${options.version}`, clock.now() as Instant);
@@ -1051,7 +1052,7 @@ async function bootLocked(
         caller => receipts.unsettled(caller),
       ),
       workers: workersFor(
-        adapters.workers,
+        storeWatch.portFor(manifest.id, adapters.workers),
         () => {
           const port = records.get(manifest.id)?.state?.port as HostStatePort | undefined;
           return port === undefined ? undefined : (def, name) => port.sqliteGrant(def, name);
@@ -1611,7 +1612,7 @@ async function bootLocked(
   // The receipts of `via: 'kernel'` idempotent routes (CORE-6d): a worker-db store on its own thread, opened at boot without
   // waiting for it (a call that needs it waits for the open), closed with the host. The old `receipts.sqlite` is never read.
   let receiptOpening: Promise<SettlingWorkerDb> | undefined;
-  const receiptWorkers = workersFor(adapters.workers, () => () => ({
+  const receiptWorkers = workersFor(storeWatch.portFor('kernel', adapters.workers), () => () => ({
     path: join(home, 'state', 'kernel', ReceiptsFile.path),
     label: RECEIPT_FILE_NAME,
   }));
@@ -1628,6 +1629,7 @@ async function bootLocked(
   const oldReceiptFile = join(home, OLD_RECEIPT_FILE_NAME);
   /** The receipt store's standing doctor lines: a store that cannot be used, a file grown too big, an old file left behind. */
   const receiptLines = async (): Promise<readonly DoctorLine[]> => [
+    ...storeWatch.lines(),
     ...(receipts.trouble === undefined
       ? []
       : [{ plugin: 'kernel', state: 'fail' as const, name: 'receipts', detail: receipts.trouble }]),
