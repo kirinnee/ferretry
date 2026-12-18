@@ -759,7 +759,7 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
       const identity = {
         id: pageId(item),
         // Popups inherit their throwaway context too; they must never acquire the shared profile's login scope.
-        ...(item.context() !== requireContext() ? { incognito: true } : {}),
+        incognito: item.context() !== requireContext(),
         ...(openers.has(item) ? { openerId: openers.get(item) } : {}),
       };
       try {
@@ -808,7 +808,16 @@ async function acted(page: Page, extra: Readonly<Record<string, unknown>> = {}):
   try {
     status = await snapshot(page, safe ? (capture.masks(page).data(extra) as Record<string, unknown>) : {});
   } catch {
-    return withheldPageStatus(pageId(page), livePages().slice(0, MAX_PAGES).map(pageId));
+    return withheldPageStatus(
+      pageId(page),
+      livePages()
+        .slice(0, MAX_PAGES)
+        .map(item => ({
+          id: pageId(item),
+          incognito: item.context() !== requireContext(),
+          ...(openers.has(item) ? { openerId: openers.get(item) } : {}),
+        })),
+    );
   }
   return {
     ...status,

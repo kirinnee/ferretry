@@ -200,7 +200,7 @@ export interface BrowsersIdentities {
 
 /** Profile identity only, scoped to this machine. Login coordination keys on this, never on a page or session. */
 export interface BrowserProfileScopePort {
-  /** Only a page this ferret owns; absent for incognito, closed or another ferret's pages. No page content leaves. */
+  /** Only an owned page positively known to use the profile; absent for unknown/incognito contexts or closed/foreign pages. */
   profileOf(ferret: FerretId, key: string): Promise<string | undefined>;
 }
 

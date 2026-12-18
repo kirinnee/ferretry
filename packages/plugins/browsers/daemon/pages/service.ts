@@ -395,10 +395,10 @@ export class BrowserSessionService implements BrowserSubsystem {
     return this.run !== undefined && this.owned(this.run, sessionId).some(page => page.id === key);
   }
 
-  /** The machine-local shared profile a held page belongs to; incognito never participates in saved logins. */
+  /** The machine-local profile only when this held page is positively known to use its shared context. */
   async profileOf(sessionId: string, key: string): Promise<string | undefined> {
     const page = this.run === undefined || this.run.closed ? undefined : this.page(this.run, sessionId, key);
-    return page === undefined || page.incognito === true ? undefined : this.identity;
+    return page?.incognito === false ? this.identity : undefined;
   }
 
   /** How many pages this session has open in this identity's browser, as last reported. */
