@@ -204,7 +204,17 @@ code behavior below is unchanged. Pictures mask the field; script results receiv
 An agent's own eval can re-encode or probe a value beyond that scrub's declared bounds.
 
 - **The input** says "One-time code: the ferret can see it.", flags it neutral (not the red of `plain`, not the amber
-  of `private`), and shows the value as it is typed (no Show toggle, no numeric pad: a device code may hold letters).
+  of `private`), and shows the value as it is typed (no Show toggle). The box asks for the phone's number pad
+  (`inputmode="numeric"`, `autocomplete="one-time-code"`, so a keyboard may offer an SMS code in one tap); a code with
+  letters goes in by Paste or a full keyboard.
+- **The code box.** An input of exactly one `code` field (no paste, no other field) is drawn as the number pad and
+  nothing else: one line on top, **site · account · ferret · time left** (the page's host or `%terminal:key`; the account
+  the daemon matched, when it matched one; the ferret; the countdown), then the box, a **Paste code** button, Send and
+  Cancel. The facts box and "Goes to" line are not drawn; the daemon's risk lines still are. The page picture is folded
+  behind **Show page** and is read only when it is opened. **Paste code** reads the clipboard once, puts the text
+  (spaces and line breaks removed) into the box's own node and nowhere else; a clipboard the browser will not hand over
+  is said in words. The value rules above are unchanged: the box is uncontrolled, and is cleared on Send, on unmount and
+  when the page is hidden.
 - **Nothing is held**: no lock, no quarantine, no page hold, no redaction window. The ferret's next read shows the
   screen as it is.
 - **The ferret may type a code itself** with `terminal_send` or `browser_type`. A pending input whose every field is a

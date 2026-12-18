@@ -19,6 +19,7 @@ import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 
 import { Button } from '@ferretry/app/ui';
 import { cancelInput, deliverInput } from '../../lib/input-api.ts';
 import {
+  codeLineParts,
   defaultSubmit,
   differentFromWords,
   expiryWords,
@@ -28,6 +29,7 @@ import {
   type FieldState,
   type InputCardField,
   inputFailure,
+  isCodeCard,
   offerBody,
   offerCodes,
   offerElsewhereWords,
@@ -40,6 +42,8 @@ import {
   HIDE_OTHER_ACCOUNTS_WORDS,
   oneFactorLine,
   OTHER_ACCOUNT_WORDS,
+  PASTE_UNAVAILABLE_WORDS,
+  pastedCode,
   savedChoices,
   settledSlotProps,
   signInNote,
@@ -62,7 +66,7 @@ import {
 import type { InputRequest, InputSavedOffer } from '../../../contract/index.ts';
 import { Eye, EyeOff, ShieldAlert, type VaultClient } from '../../shell.tsx';
 import { CodeButtons, CodesSlot } from './code-offers.tsx';
-import { FieldShot } from './field-shot.tsx';
+import { FieldShot, FoldedFieldShot } from './field-shot.tsx';
 import { SettledSlot } from './settled-slot.tsx';
 
 /** The style hook of the input box: a class name, kept as it is (not owner text). */
@@ -131,13 +135,26 @@ interface FieldInputProps {
   readonly revealed: boolean;
   readonly disabled: boolean;
   readonly many: boolean;
+  /** The code card's one box: large, centred digits (the phone's number pad comes from `inputMode`). */
+  readonly pad?: boolean;
   readonly problem: string | undefined;
   readonly onChange: (value: string) => void;
   readonly onReveal: () => void;
   readonly onEnter: () => void;
 }
 
-function FieldInput({ field, nodes, revealed, disabled, many, problem, onChange, onReveal, onEnter }: FieldInputProps) {
+function FieldInput({
+  field,
+  nodes,
+  revealed,
+  disabled,
+  many,
+  pad = false,
+  problem,
+  onChange,
+  onReveal,
+  onEnter,
+}: FieldInputProps) {
   const inputId = useId();
   const attributes = fieldAttributes(field.sensitivity, revealed);
 
@@ -165,7 +182,7 @@ function FieldInput({ field, nodes, revealed, disabled, many, problem, onChange,
           {...attributes}
           autoCapitalize="off"
           autoCorrect="off"
-          className="kt-input min-h-[44px] min-w-0 flex-1 rounded-control border border-border bg-surface-2 px-2 text-fg"
+          className={`kt-input min-h-[44px] min-w-0 flex-1 rounded-control border border-border bg-surface-2 px-2 text-fg${pad ? ' mono text-center text-row tracking-widest' : ''}`}
           data-input-value=""
           disabled={disabled}
           id={inputId}
@@ -284,6 +301,7 @@ function InputForm({
   const many = fields.length !== 1;
   const choices = savedChoices(request);
   const [showOther, setShowOther] = useState(false);
+  const codeCard = isCodeCard(request);
 
   /** Empties what the card knows of the fields AND the DOM nodes: a typed value is not kept one moment past where it is needed. */
   const clear = useCallback((): void => {
@@ -376,6 +394,28 @@ function InputForm({
     }
   };
 
+  /**
+   * Paste (code card): the clipboard's code goes straight into the box's own node, like a typed one, and is kept nowhere
+   * else. A clipboard the browser will not hand over is said in words.
+   */
+  const paste = async (): Promise<void> => {
+    if (off) return;
+    const field = fields[0];
+    let text: string;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      setFailure(PASTE_UNAVAILABLE_WORDS);
+      return;
+    }
+    const code = pastedCode(text);
+    const node = field === undefined ? undefined : nodes.current.get(field.key);
+    if (field === undefined || node === undefined || code === undefined) return;
+    node.value = code;
+    setFailure(null);
+    setStates(current => ({ ...current, [field.key]: fieldStateOf(field, code) }));
+  };
+
   /** One account: a button per code key when it makes codes here, else the one "use saved" button. */
   const drawOffer = (offer: InputSavedOffer) => {
     const keys = offerCodes(request, offer);
@@ -458,6 +498,7 @@ function InputForm({
             key={field.key}
             many={many}
             nodes={nodes.current}
+            pad={codeCard}
             onChange={value => setStates(current => ({ ...current, [field.key]: fieldStateOf(field, value) }))}
             onEnter={() => {
               // Enter inside a field sends only when every field is typed.
@@ -468,6 +509,17 @@ function InputForm({
             revealed={revealed[field.key] === true}
           />
         ))}
+        {!codeCard ? null : (
+          <button
+            className="kt-btn min-h-[44px] justify-center"
+            data-input-paste-code=""
+            disabled={off}
+            onClick={() => void paste()}
+            type="button"
+          >
+            Paste code
+          </button>
+        )}
         {!offersPressEnter(request) ? null : (
           <label className="flex min-h-[44px] items-center gap-2 text-cell text-fg">
             <input
@@ -650,7 +702,7 @@ function SealedPasteSection({
 export function InputCard({
   request,
   client,
-  agentName = 'The ferret',
+  agentName: namedAgent,
   now: fixedNow,
   onDone,
   onRefresh,
@@ -685,9 +737,12 @@ export function InputCard({
     hold.current?.(holding, holding || settled === null ? undefined : settled);
   }, [holding, settled]);
 
+  const agentName = namedAgent ?? 'The ferret';
   const blocked = sendBlock(request, now);
   const facts = factsOf(request);
   const title = titleWords(request, agentName);
+  // One code and nothing else: the card is the number pad under one line (site, account, ferret, time left).
+  const codeCard = isCodeCard(request);
 
   const cancel = async (): Promise<void> => {
     setCancelling(true);
@@ -726,19 +781,25 @@ export function InputCard({
     >
       <header className="flex items-baseline gap-x-2">
         {/* The title and the target wrap among themselves; the time left keeps its own column, never a line of its own. */}
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1">
-          {embedded ? null : (
-            <h3 className="m-0 min-w-0 text-row font-semibold text-fg" data-input-title="" id={headingId}>
-              {title}
-            </h3>
-          )}
-          <p className="m-0 text-cell text-muted">
-            Goes to{' '}
-            <code className="mono text-fg" data-input-target="">
-              {targetRef(request)}
-            </code>
+        {codeCard ? (
+          <p className="m-0 min-w-0 flex-1 break-words text-cell font-semibold text-fg" data-input-code-line="">
+            {codeLineParts(request, namedAgent ?? request.sessionId).join(' · ')}
           </p>
-        </div>
+        ) : (
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1">
+            {embedded ? null : (
+              <h3 className="m-0 min-w-0 text-row font-semibold text-fg" data-input-title="" id={headingId}>
+                {title}
+              </h3>
+            )}
+            <p className="m-0 text-cell text-muted">
+              Goes to{' '}
+              <code className="mono text-fg" data-input-target="">
+                {targetRef(request)}
+              </code>
+            </p>
+          </div>
+        )}
         <span className="shrink-0 whitespace-nowrap text-meta text-faint" data-input-expiry="">
           {/* No time left to count once the request is over, however it ended and before any refresh says so. */}
           {settled !== null || pasteEnded || (request.state !== 'pending' && request.state !== 'delivering')
@@ -749,41 +810,43 @@ export function InputCard({
         </span>
       </header>
 
-      <div
-        className="flex min-w-0 flex-col gap-1 rounded-panel border border-border-strong bg-surface-2 p-panel"
-        data-input-facts=""
-      >
-        {facts === undefined ? (
-          <p className="m-0 text-ui text-warn" data-input-observing="" role="status">
-            {blocked ?? 'Ferretry is looking at the target again'}…
-          </p>
-        ) : (
-          <>
-            <p className="m-0 text-ui font-semibold text-fg">
-              <span className="mono text-row" data-input-program="">
-                {facts.program}
-              </span>{' '}
-              {facts.verb}
-              {facts.echo === undefined ? null : (
-                <span className="font-normal text-muted" data-input-echo="">
-                  {' '}
-                  · {facts.echo}
-                </span>
-              )}
+      {codeCard ? null : (
+        <div
+          className="flex min-w-0 flex-col gap-1 rounded-panel border border-border-strong bg-surface-2 p-panel"
+          data-input-facts=""
+        >
+          {facts === undefined ? (
+            <p className="m-0 text-ui text-warn" data-input-observing="" role="status">
+              {blocked ?? 'Ferretry is looking at the target again'}…
             </p>
-            {facts.promptLine === undefined ? null : (
-              <code className="mono block min-w-0 break-words text-cell text-fg" data-input-prompt-line="">
-                {facts.promptLine}
-              </code>
-            )}
-          </>
-        )}
-        {facts?.promptLine !== undefined && facts.promptLine.trim() === request.prompt.trim() ? null : (
-          <p className="m-0 text-meta text-faint" data-input-agent-says="">
-            {agentName} says: “{request.prompt}”
-          </p>
-        )}
-      </div>
+          ) : (
+            <>
+              <p className="m-0 text-ui font-semibold text-fg">
+                <span className="mono text-row" data-input-program="">
+                  {facts.program}
+                </span>{' '}
+                {facts.verb}
+                {facts.echo === undefined ? null : (
+                  <span className="font-normal text-muted" data-input-echo="">
+                    {' '}
+                    · {facts.echo}
+                  </span>
+                )}
+              </p>
+              {facts.promptLine === undefined ? null : (
+                <code className="mono block min-w-0 break-words text-cell text-fg" data-input-prompt-line="">
+                  {facts.promptLine}
+                </code>
+              )}
+            </>
+          )}
+          {facts?.promptLine !== undefined && facts.promptLine.trim() === request.prompt.trim() ? null : (
+            <p className="m-0 text-meta text-faint" data-input-agent-says="">
+              {agentName} says: “{request.prompt}”
+            </p>
+          )}
+        </div>
+      )}
 
       {[
         ...new Map(
@@ -863,12 +926,12 @@ export function InputCard({
         </>
       ) : (
         <>
-          {blocked !== undefined && facts !== undefined ? (
+          {blocked !== undefined && (facts !== undefined || codeCard) ? (
             <p className="m-0 text-meta text-warn" data-input-blocked="" role="status">
               {blocked}
             </p>
           ) : null}
-          {request.pictured === true && request.target.kind === 'page' ? (
+          {request.pictured === true && request.target.kind === 'page' && !codeCard ? (
             <FieldShot client={client} fields={fields} request={request} />
           ) : null}
           <InputForm
@@ -901,6 +964,9 @@ export function InputCard({
                 }
               : {})}
           />
+          {request.pictured === true && request.target.kind === 'page' && codeCard ? (
+            <FoldedFieldShot client={client} fields={fields} request={request} />
+          ) : null}
           {problem === null ? null : (
             <p className="m-0 text-meta text-err" data-input-cancel-failure="" role="alert">
               {problem}
