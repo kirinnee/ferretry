@@ -19,9 +19,11 @@ import type { DoctorLine } from './host.ts';
  * folder inodes ARE persistent. No overlay, no witness found, or a type that cannot be read: only the last two are a
  * doubt, and every doubt fails closed (`unproven`).
  *
- * WHAT CLOSING MEANS. The fence closes that folder's device AND the devices of the files seen under it (`fence-index.ts`, an
- * extra `ClosedTree` whose path is the home; a file in an aliased folder is judged by its OWN device, so that one has to
- * be named too): every owner and work root refuses them, and every internal root inside the home keeps working.
+ * WHAT CLOSING MEANS. The fence keeps that folder device in its own set (`unpinnable`, `fence-index.ts`), never a file's
+ * device: files keep the layer's real device and inode, and a file device can be a real disk a workspace lives on. An
+ * owner or work root then refuses a walk that passes through ANY folder on that device, at or below the root's base and
+ * never above it (in a container `/` itself is the overlay): a bind-mount alias of a pinned folder keeps the overlay's
+ * folder device whatever layer its files are on. An internal root inside the home keeps working (the `nested` rule).
  * Declared residuals are in docs/design/kernel-fence.md and docs/security/known-gaps.md.
  *
  * Read only: `lstat`, `readdir` and `statfs`, so `fyd --check` can ask too.
@@ -44,11 +46,6 @@ export interface UnpinnableFolder {
   readonly folder: string;
   readonly device: bigint;
   readonly reason: UnpinnableReason;
-  /**
-   * The devices the regular files under it answer with (the layer's): a file inside an aliased folder is judged by ITS
-   * device, never its folder's, so a closed device that did not name them would let a read of it through.
-   */
-  readonly fileDevices: ReadonlySet<bigint>;
 }
 
 const isAbsent = (error: unknown): boolean => {
@@ -83,7 +80,8 @@ async function pinnedFolders(fs: HostFs, real: string): Promise<readonly string[
 /**
  * The devices of the regular files with one name below `folders` (their own entries first, then one level of subfolders
  * on the same device), looking at no more than {@link WITNESS_LOOKS} identities. Empty when there is no such file: the
- * disk is then unproven. A file with more than one name may be a file from anywhere and proves nothing.
+ * disk is then unproven. A file with more than one name may be a file from anywhere and proves nothing. These devices
+ * only tell whether the folder and its files split; they are never closed.
  */
 async function fileDevicesBelow(fs: HostFs, folders: readonly string[], device: bigint): Promise<ReadonlySet<bigint>> {
   let left = WITNESS_LOOKS;
@@ -135,8 +133,8 @@ async function unpinnableUnder(fs: HostFs, real: string): Promise<readonly Unpin
     byDevice.set(identity.device, [...(byDevice.get(identity.device) ?? []), folder]);
   const found: UnpinnableFolder[] = [];
   for (const [device, folders] of byDevice) {
-    const closed = (reason: UnpinnableReason, files: ReadonlySet<bigint> = new Set()): void => {
-      for (const folder of folders) found.push({ folder, device, reason, fileDevices: files });
+    const closed = (reason: UnpinnableReason): void => {
+      for (const folder of folders) found.push({ folder, device, reason });
     };
     let type: bigint;
     try {
@@ -149,7 +147,7 @@ async function unpinnableUnder(fs: HostFs, real: string): Promise<readonly Unpin
     try {
       const files = await fileDevicesBelow(fs, folders, device);
       if (files.size === 0) closed('unproven');
-      else if ([...files].some(file => file !== device)) closed('split-devices', files);
+      else if ([...files].some(file => file !== device)) closed('split-devices');
     } catch {
       closed('unproven');
     }
@@ -175,9 +173,9 @@ function unpinnableOf(fs: HostFs, real: string): Promise<readonly UnpinnableFold
   return asked;
 }
 
-/** The devices of the folders the fence pins that cannot be pinned by identity, for the home at `real`: what the fence closes. */
+/** The devices of the folders the fence pins that cannot be pinned by identity, for the home at `real`: the folder devices the fence refuses a walk through. */
 export async function unpinnableDevicesOf(fs: HostFs, real: string): Promise<ReadonlySet<bigint>> {
-  return new Set((await unpinnableOf(fs, real)).flatMap(one => [one.device, ...one.fileDevices]));
+  return new Set((await unpinnableOf(fs, real)).map(one => one.device));
 }
 
 /** What a person is told, naming the cause and what it costs. */
@@ -187,9 +185,12 @@ function sentenceOf(found: readonly UnpinnableFolder[]): string {
     : 'folders could not be shown to keep their inode numbers (no file to compare against, or the filesystem could not be read)';
   return (
     `The home is on an overlay filesystem whose ${why}, so the private-files fence cannot pin a folder there by ` +
-    'identity: every folder grant and file read on that disk outside the home is refused.'
+    'identity: every folder grant and file read that walks through a folder of that overlay outside the home is refused.'
   );
 }
+
+const UNASKED =
+  'The private-files fence could not tell whether the home is on an overlay filesystem that renumbers its folders, so every folder grant and file read outside the home is refused until it can.';
 
 const FIX =
   'Mount the overlay with xino=on, or set FY_HOME to a folder on another filesystem (a volume, a tmpfs or the host disk), then restart the daemon.';
@@ -202,7 +203,12 @@ export function overlayCheckLines(found: readonly UnpinnableFolder[]): readonly 
 /** The doctor's line for the same finding, from the memo the fence reads; empty on an ordinary disk. */
 export async function overlayFenceNotes(fs: HostFs, home: string): Promise<readonly DoctorLine[]> {
   if (fs.filesystemType === undefined) return [];
-  const real = await fs.realpath(home);
-  const found = await unpinnableOf(fs, real);
+  let found: readonly UnpinnableFolder[];
+  try {
+    found = await unpinnableOf(fs, await fs.realpath(home));
+  } catch {
+    // The fence asks the same question and refuses every owner root when it cannot be answered: say so, never nothing.
+    return [{ plugin: 'kernel', state: 'fail', detail: UNASKED, fix: FIX }];
+  }
   return found.length === 0 ? [] : [{ plugin: 'kernel', state: 'fail', detail: sentenceOf(found), fix: FIX }];
 }

@@ -118,10 +118,13 @@ be read (every doubt fails closed). Either test alone is wrong: split devices al
 mounted file, and the type alone would close `xino=on` and same-filesystem overlays, whose folder inodes are persistent.
 macOS never answers the overlay type, so it is never closed.
 
-**What closing is.** One more closed tree under the real home, on the folder device and on the devices of the files seen
-(a file inside an aliased folder is judged by its own device): the same mechanism as a place past its budget. Every owner
-and work root refuses that disk, base and entries; every internal root inside the home is exempt by the existing
-`nested` rule, so the daemon's own state keeps working. The answer is asked once per disk and home and kept for the
+**What closing is.** The fence keeps the overlay's **folder** device in its own set (`unpinnable`), apart from the
+budget-closed devices (those judge the leaf only). An owner or work root refuses a walk that passes through **any folder**
+on that device, at every component at or below the root's base and never above it (in a container `/` itself is the
+overlay). A bind-mount alias of a pinned folder keeps the overlay's folder device whatever layer its files are on, so it
+is refused. No file device is closed: a file device can be the real disk under the upper layer, and a workspace on that
+disk is served. Every internal root inside the home is exempt by the existing `nested` rule, so the daemon's own state
+keeps working. The answer is asked once per disk and home and kept for the
 process; the fence, the boot log, the doctor and `fyd --check` read the same one.
 
 **Declared residuals** (each is a row in [known gaps](../security/known-gaps.md)):
@@ -132,8 +135,6 @@ process; the fence, the boot log, the doctor and `fyd --check` read the same one
 3. With `xino=on`, an inode **overflow** can renumber some folders while the compared file still shows one device.
 4. **Other filesystems with non-persistent inode numbers** (FUSE without `use_ino`, `fuse-overlayfs`) are not found.
 5. An alias made **inside the home's internal roots** is not closed: they are exempt, as they are for a budget closure.
-6. A pinned folder that holds files from a **different layer** than the ones seen could keep a file device out of the
-   closed set.
 
 Pinning by an open descriptor instead was weighed and deferred: it needs one held descriptor per pinned folder for its
 whole life (up to ~70,000), and releasing one reopens the bug.

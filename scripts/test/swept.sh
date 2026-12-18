@@ -39,8 +39,17 @@ root_dir="$(git rev-parse --show-toplevel)"
 # names a deeper file crosses the send-vs-paste threshold. `nix develop` on CI and macOS both set a
 # TMPDIR far longer than /tmp, so a run root under it broke a lifecycle test that passed before.
 # FY_TEST_TMP_BASE moves it where /tmp cannot pin folders by identity (scripts/ci/test-tmp-base.sh says when).
-base="${FY_TEST_TMP_BASE:-/tmp}"
-[ ! -w "${base}" ] && base="${TMPDIR:-/tmp}"
+if [ -n "${FY_TEST_TMP_BASE:-}" ]; then
+  # Asked for by name: falling back to /tmp would silently put the homes back on the overlay it was set to avoid.
+  [ -d "${FY_TEST_TMP_BASE}" ] && [ -w "${FY_TEST_TMP_BASE}" ] || {
+    echo "swept.sh: FY_TEST_TMP_BASE=${FY_TEST_TMP_BASE} is not a writable folder" >&2
+    exit 1
+  }
+  base="${FY_TEST_TMP_BASE}"
+else
+  base=/tmp
+  [ ! -w "${base}" ] && base="${TMPDIR:-/tmp}"
+fi
 run_tmp=""
 
 cleanup() {

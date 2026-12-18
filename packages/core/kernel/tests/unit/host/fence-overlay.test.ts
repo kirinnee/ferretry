@@ -14,6 +14,9 @@ import {
   unpinnableDevicesOf,
   unpinnableFolders,
 } from '../../../host/fence-overlay.ts';
+import type { SessionRootPinner } from '../../../contract/pinned.ts';
+import { platformRootPinner } from '../../../host/adapters/pinned/index.ts';
+import { PinRegistry } from '../../../host/pins.ts';
 import { composePrivateFiles } from '../../../manifest/privacy.ts';
 import { RootError, rootsPortFor } from '../../../host/roots.ts';
 import { overlayDisk } from './private-files-overlay.ts';
@@ -73,7 +76,12 @@ function bind(base: HostFs, alias: string, source: string): HostFs {
 function recyclingOverlayDisk(
   base: HostFs,
   box: string,
-  options: { readonly uniform?: boolean; readonly type?: bigint } = {},
+  options: {
+    readonly uniform?: boolean;
+    readonly type?: bigint;
+    /** The device a file answers (default: the upper layer's `OVL + 7`), given its path and the real device under it. */
+    readonly fileDev?: (path: string, real: bigint) => bigint;
+  } = {},
 ): Recycling {
   const inodes = new Map<string, bigint>();
   let next = 5_000_000n;
@@ -91,7 +99,7 @@ function recyclingOverlayDisk(
   const shifted = (path: string, found: FileIdentity): FileIdentity => {
     if (!under(path) || options.uniform === true) return found;
     if (found.kind === 'directory') return { ...found, device: OVL, inode: inodeOf(path) };
-    if (found.kind === 'file') return { ...found, device: OVL + 7n };
+    if (found.kind === 'file') return { ...found, device: options.fileDev?.(path, found.device) ?? OVL + 7n };
     return found;
   };
   const fs: HostFs = {
@@ -225,6 +233,106 @@ describe('PF-overlay a home on an overlay that renumbers its folders fails close
   });
 });
 
+describe('PF-overlay every folder of a walk is judged, never a file device', () => {
+  test('PF-overlay an alias whose files are on a layer device not seen at boot (lower layer) is refused', async () => {
+    const l = await layout();
+    // The home's own files on the upper layer (+7); the session folder's files on a lower layer (a pseudo device, +8).
+    const disk = recyclingOverlayDisk(REAL, l.home, {
+      fileDev: path => (path.startsWith(l.target) ? OVL + 8n : OVL + 7n),
+    });
+    const alias = `${l.work}/alias`;
+    await mkdir(alias, { recursive: true });
+    const root = ownerRoot(l, bind(disk.fs, alias, l.target));
+    expect(await readOf(root, 'own.txt')).toBe('served:mine');
+    disk.evict(l.target);
+    expect(await readOf(root, 'alias/notes.txt')).toBe('refused:fenced');
+  });
+
+  test('PF-overlay an alias whose file moves to a new device after boot (copy-up) is refused', async () => {
+    const l = await layout();
+    let moved = false;
+    const disk = recyclingOverlayDisk(REAL, l.home, {
+      fileDev: path => (moved && path.startsWith(l.target) ? OVL + 8n : OVL + 7n),
+    });
+    const alias = `${l.work}/alias`;
+    await mkdir(alias, { recursive: true });
+    const root = ownerRoot(l, bind(disk.fs, alias, l.target));
+    expect(await readOf(root, 'own.txt')).toBe('served:mine');
+    moved = true;
+    disk.evict(l.target);
+    expect(await readOf(root, 'alias/notes.txt')).toBe('refused:fenced');
+  });
+
+  test('PF-overlay a workspace on the real disk under the upper layer is served, not closed with the layer', async () => {
+    const l = await layout();
+    // Files in the home answer the REAL device of the disk under them, which is also the disk the work folder is on.
+    const disk = recyclingOverlayDisk(REAL, l.home, { fileDev: (_path, real) => real });
+    const root = ownerRoot(l, disk.fs);
+    expect(await readOf(root, 'own.txt')).toBe('served:mine');
+  });
+});
+
+describe('PF-overlay the pinned door judges every folder of a walk too', () => {
+  /** The real pinner, but a walk through `alias` meets folders on the overlay's device and a file on a lower layer. */
+  const overlayPinner: SessionRootPinner = {
+    pin: async (cwd, options) => {
+      const real = await platformRootPinner().pin(cwd, options);
+      return {
+        rootReal: real.rootReal,
+        policyCwd: real.policyCwd,
+        probe: () => real.probe(),
+        close: () => real.close(),
+        open: async (rel, openOptions) => {
+          const target = await real.open(rel, openOptions);
+          const last = target.identities.length - 1;
+          const through = rel.split('/')[0] === 'alias';
+          const seen = target.identities.map((one, at) =>
+            !through || at === 0 ? one : { ...one, dev: at === last ? OVL + 8n : OVL },
+          );
+          return Object.defineProperty(target, 'identities', { value: seen });
+        },
+      };
+    },
+  };
+
+  const pinnedRead = async (rel: string): Promise<string> => {
+    const l = await layout();
+    await mkdir(`${l.work}/alias`, { recursive: true });
+    await writeFile(`${l.work}/alias/notes.txt`, 'FAKE-note');
+    const roots = rootsPortFor(
+      recyclingOverlayDisk(REAL, l.home).fs,
+      { home: l.home, plugin: 'codex', worktrees: `${l.home}-worktrees` },
+      ['work'],
+      () => workFolders(l.work),
+      { pins: new PinRegistry(() => overlayPinner), privateFiles: LIST },
+    );
+    const root = roots.root('work', { ferret: 'F1' as FerretId });
+    const resolved = root.resolve('.');
+    if (!resolved.ok) return `unresolved:${resolved.error}`;
+    const held = await root.pin(resolved.value);
+    try {
+      const target = await held.open(rel);
+      try {
+        return `served:${new TextDecoder().decode(await target.read(1024))}`;
+      } finally {
+        await target.close();
+      }
+    } catch (error) {
+      return error instanceof RootError ? `refused:${error.refusal}` : `error:${String(error)}`;
+    } finally {
+      await held.close();
+    }
+  };
+
+  test('PF-overlay a pinned walk through a folder on the overlay device is refused though its file is on a layer', async () => {
+    expect(await pinnedRead('alias/notes.txt')).toBe('refused:fenced');
+  });
+
+  test('PF-overlay a pinned walk that meets no folder on that device is served', async () => {
+    expect(await pinnedRead('own.txt')).toBe('served:mine');
+  });
+});
+
 describe('PF-overlay no false positive', () => {
   test('PF-overlay an overlay whose folders and files share a device (xino=on, one filesystem) is not closed', async () => {
     const l = await layout();
@@ -237,6 +345,10 @@ describe('PF-overlay no false positive', () => {
     expect(await unpinnableFolders(overlayDisk(REAL), l.home)).toEqual([]);
     const typed: HostFs = { ...overlayDisk(REAL), filesystemType: async () => EXT4 };
     expect(await unpinnableFolders(typed, l.home)).toEqual([]);
+  });
+
+  test('PF-overlay the real host disk answers a filesystem type (removing it would switch the rule off)', () => {
+    expect(typeof REAL.filesystemType).toBe('function');
   });
 
   test('PF-overlay the real disk the tests run on is not closed', async () => {
@@ -290,7 +402,7 @@ describe('PF-overlay what is found', () => {
     const disk = recyclingOverlayDisk(REAL, l.home);
     const first = await unpinnableDevicesOf(disk.fs, l.home);
     const asked = disk.typeCalls();
-    expect(first).toEqual(new Set([OVL, OVL + 7n]));
+    expect(first).toEqual(new Set([OVL]));
     expect(await unpinnableDevicesOf(disk.fs, l.home)).toEqual(first);
     const notes = await overlayFenceNotes(disk.fs, l.home);
     expect(notes).toHaveLength(1);

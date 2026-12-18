@@ -19,4 +19,3 @@ summary: Declared gaps in the security model, one row each.
 | An `xino=on` overlay with an inode overflow can renumber some folders while the check sees one device                 | [kernel fence](../design/kernel-fence.md#folders-that-change-their-inode-number) |
 | Other filesystems with non-persistent inode numbers (FUSE without `use_ino`, `fuse-overlayfs`) are not detected       | [kernel fence](../design/kernel-fence.md#folders-that-change-their-inode-number) |
 | An alias made inside the home's internal roots on such a disk is not closed (they are exempt, as for a budget)        | [kernel fence](../design/kernel-fence.md#folders-that-change-their-inode-number) |
-| A pinned overlay folder holding files from a different layer than those checked could keep that file device open      | [kernel fence](../design/kernel-fence.md#folders-that-change-their-inode-number) |
