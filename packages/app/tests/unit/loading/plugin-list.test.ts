@@ -45,8 +45,8 @@ describe('verifyPluginList', () => {
   });
 
   test('a signature with one byte flipped never verifies, wherever the byte is', async () => {
-    // Flip a DECODED byte. Rewriting the last base64url characters is not a flip: the final character carries only two
-    // bits, so about one signature in 256 already ends in the replacement and the "damaged" signature still verifies.
+    // Flip a DECODED byte. Rewriting the last two base64url characters is not a flip: they come from byte 63 alone, the
+    // top byte of S (< 2^253), which is zero about one time in 16, and then the text already ends in `AA` and verifies.
     for (let round = 0; round < 32; round += 1) {
       const daemon = await makeDaemon();
       const body = await daemon.list([entry('notes')]);
