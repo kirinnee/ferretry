@@ -5,8 +5,9 @@ when their `acp` switch is on). One child per ferret, one session per child, JSO
 
 ## What it speaks
 
-- **Protocol version 1** (`ACP_PROTOCOL_VERSION`). `initialize` asks for 1. A v2 agent is expected to answer a v1 request with 1, so the
-  connection stays v1; the v2 proposal does not spell that out, so it is unproven here.
+- **Protocol version 1** (`ACP_PROTOCOL_VERSION`). `initialize` asks for 1, and the runner does not read the version the agent
+  answers. The v2 proposal expects a v2 agent to keep serving v1 clients; one with no version at or below 1 refuses
+  `initialize` with -32022. No v2 agent has been tried here.
 - Starting a session: `session/new`, or `session/resume`, or `session/load` when the harness says its agent needs it.
 
 ## A load is done when its replay goes quiet
