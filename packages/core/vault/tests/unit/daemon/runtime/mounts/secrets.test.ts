@@ -398,19 +398,20 @@ describe('the secret routes', () => {
     });
 
     it('claims the passkey proof for clone-secrets by name: a proof for another act, or for none, seals nothing', async () => {
-      // Arrange
+      // Arrange: Access answers `true` only to an act-less claim (the proof was given for no act, or the worker's)
       const { seal } = await sourceAndOffer();
       const asked: unknown[] = [];
       const claim = ((act?: unknown) => {
         asked.push(act);
-        return act === 'clone-secrets';
+        return act === undefined;
       }) as NonNullable<ReturnType<typeof ownerStanding>['claimFreshStepUp']>;
 
       // Act
       const answer = await seal(governedOn(claim));
 
       // Assert
-      should(answer.status).equal(200);
+      should(answer.status).equal(403);
+      should(JSON.parse(answer.body)).match({ code: 'grant_step_up_required', demand: { act: 'clone-secrets' } });
       should(asked).deepEqual(['clone-secrets']);
     });
 
