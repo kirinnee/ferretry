@@ -16,9 +16,9 @@ export const DRAFT_IDLE_FORGET_MS = 60_000;
 /** The schema's bound for a draft id. */
 const DRAFT_ID_MAX = 200;
 
-/** The harness's turn for the block, when it said one. */
+/** The harness's turn for the block, when it said one the schema can carry (1 to `DRAFT_ID_MAX` characters): otherwise none. */
 const turnOf = (got: { readonly turn?: string }): { readonly turn?: string } =>
-  got.turn === undefined ? {} : { turn: got.turn };
+  got.turn === undefined || got.turn === '' || got.turn.length > DRAFT_ID_MAX ? {} : { turn: got.turn };
 
 /** One harness ask, owned by the source: its own abort, the readers still waiting on it, and when it was last wanted. */
 interface SharedAsk {
