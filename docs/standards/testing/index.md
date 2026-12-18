@@ -156,6 +156,22 @@ for a plugin is picked up with no list to edit: the plugin's folder is the whole
 code must live in a plugin that depends on it (a `package.json` dependency, a manifest `needs`/`uses`, or an `@ferretry/<package>` import
 all count), or its owner's tests will not run when the other plugin changes.
 
+### Where each tier runs, and what that run proves (5.0 merge train)
+
+On `rebuild/5.0-after` a pull request is proved in four places, cheapest first. Each catches what the one
+before let through; nothing a PR lands with was proved only locally. The flow and its rules are
+[Merge Train](../ci-cd/merge-train.md).
+
+| Where                             | Runs                                                                                  | Proves                                                               | Does not prove                            |
+| --------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------- |
+| Local proof (`task ci:prove`)     | every pre-commit hook on the change, the scoped unit set                              | this tree passed them on the author's machine (a claim, not a check) | anything CI saw                           |
+| Ready CI (`ready` label)          | scoped unit + ledger, Static (format, gates, typecheck, build), counters              | the PR alone, on GitHub, for the packages it reaches                 | integration, SIT, perf, other PRs         |
+| Train (`train/<n>`, the full set) | every tier: unit and integration (with ledgers), SIT, compile, smoke, perf (blocking) | **the members together, on the exact tree that lands**               | a member alone; the trees between members |
+| int-after (push to the base)      | the integration set, unless a green train proved this tree                            | the base after the merge (a backstop)                                | —                                         |
+
+A listed flaky test ([the quarantine](#flaky-tests-and-the-quarantine)) is rerun once inside its tier in every
+one of these runs; the train adds no retry of its own for a test.
+
 ---
 
 ## Unit Tests (White-Box)
