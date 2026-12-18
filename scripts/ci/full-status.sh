@@ -4,6 +4,37 @@ set -euo pipefail
 mode=${1:?pending, verdict or judge required}
 state=pending
 description='full set not run on this commit: add the full-ci label'
+# FY_STATUS_DRY_RUN=1 prints each write instead of making it (scripts/test/ci-sets.ts); PR_LABELS (a JSON array),
+# LAST_COMMIT_SUBJECT and FY_STATUS_NEWER_RUN stand in for the lookups there.
+dry=${FY_STATUS_DRY_RUN:-}
+
+# Is this head a MERGE-TRAIN head? Head ref `train/*` into rebuild/5.0-after, the label `train`, and a last commit that is the
+# cutter's `chore(train): manifest`. Only then does the verdict also post `Train CI`, the status the ruleset on the base requires,
+# so a member pull request (even one with a green manual `full-ci` run) can never carry it. Labels and the commit are read fresh
+# from GitHub: the event payload may be older than the label the cutter added a moment ago.
+train_head() {
+  [[ ${HEAD_REF:-} == train/* && ${BASE_REF:-} == rebuild/5.0-after ]] || return 1
+  local labels subject
+  if [[ -n ${dry} ]]; then
+    labels=${PR_LABELS:-[]}
+    subject=${LAST_COMMIT_SUBJECT:-}
+  else
+    labels="$(gh api "repos/${GITHUB_REPOSITORY:?repository required}/issues/${PR_NUMBER:?PR number required}/labels" --jq '[.[].name]')"
+    subject="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA:?head SHA required}" --jq '.commit.message | split("\n")[0]')"
+  fi
+  jq -e 'index("train") != null' <<<"${labels}" >/dev/null && [[ ${subject} == 'chore(train): manifest' ]]
+}
+
+post() { # context state description
+  if [[ -n ${dry} ]]; then
+    printf 'POST %s %s — %s\n' "$1" "$2" "$3"
+    return 0
+  fi
+  gh api --method POST "repos/${GITHUB_REPOSITORY:?repository required}/statuses/${HEAD_SHA:?head SHA required}" \
+    -f context="$1" -f state="$2" -f description="$3" \
+    -f target_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID:?run id required}" >/dev/null
+}
+
 case "${mode}" in
 pending) ;;
 verdict | judge)
@@ -39,10 +70,10 @@ verdict | judge)
     else
       description="perf did not pass on main (a reused proof never covers perf), or another job failed"
     fi
-  elif jq -e --arg macos "${MACOS_SMOKE:-}" --arg event "${EVENT_NAME:-}" --arg strict "${FY_STRICT_GUARANTEES_BLOCKING:-}" '
+  elif jq -e --arg macos "${MACOS_SMOKE:-}" --arg event "${EVENT_NAME:-}" --arg strict "${FY_STRICT_GUARANTEES_BLOCKING:-}" --arg perfblock "${PERF_BLOCKING:-}" '
     . as $needs |
     ["quick", "static", "counters", "int-shards", "int", "full-gates", "compile", "smoke"]
-      + (if $event == "pull_request" then [] else ["perf"] end)
+      + (if $event == "pull_request" and $perfblock != "true" then [] else ["perf"] end)
       | all(.[]; $needs[.].result == "success")
     and ($strict == "false" or $needs["strict-guarantees"].result == "success")
     and ($needs["full-pending"].result == "success" or
@@ -81,27 +112,41 @@ verdict | judge)
 *) echo "❌ usage: $0 pending|verdict|judge" >&2 && exit 2 ;;
 esac
 
-gh api --method POST "repos/${GITHUB_REPOSITORY:?repository required}/statuses/${HEAD_SHA:?head SHA required}" \
-  -f context='Full CI' -f state="${state}" -f description="${description}" \
-  -f target_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID:?run id required}" >/dev/null
+post 'Full CI' "${state}" "${description}"
+# `Train CI` beside it, on a merge-train head ONLY: this is the status the ruleset on rebuild/5.0-after requires. A manual
+# `full-ci` run on a member posts `Full CI` and nothing else, so a member can never satisfy the ruleset.
+if train_head; then
+  if [[ ${mode} == pending ]]; then
+    post 'Train CI' pending 'the full set is running on this train head'
+  else
+    post 'Train CI' "${state}" "${description}"
+  fi
+fi
 
-# A failed proof turns the expensive tier off for fix pushes. A job that ended `cancelled` while the PR
+# A failed proof turns the expensive tier off for fix pushes, on a member pull request. A TRAIN head (`train/*`) keeps the
+# label whatever happens: the cutter's fix pushes must rerun the full set, never Quick. A job that ended `cancelled` while the PR
 # head is still the tested SHA is a timeout or a manual cancel, so it counts as a real failure here; a
 # superseding push changes the head and is caught by the current-head check below. A failure caused only
 # by skipped jobs does not remove the label. Re-adding `full-ci` on the SAME head cancels this run and
 # starts another: that cancellation is no failure, so a cancelled job alone is ignored when a newer run of
 # this workflow exists for the same head SHA. A real `failure` always counts.
 remove_label=false
-if [[ ${mode} == verdict && ${state} == failure && ${EVENT_NAME:-} == pull_request ]]; then
+if [[ ${mode} == verdict && ${state} == failure && ${EVENT_NAME:-} == pull_request && ${HEAD_REF:-} != train/* ]]; then
   if jq -e 'del(.proof, .perf) | any(.[]; .result == "failure")' <<<"${NEEDS}" >/dev/null; then
     remove_label=true
   elif jq -e 'del(.proof, .perf) | any(.[]; .result == "cancelled")' <<<"${NEEDS}" >/dev/null; then
-    newer_run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
-      --jq "any(.workflow_runs[]; .id > ${GITHUB_RUN_ID} and .name == \"${GITHUB_WORKFLOW:-CI}\")")"
+    if [[ -n ${dry} ]]; then
+      newer_run=${FY_STATUS_NEWER_RUN:-false}
+    else
+      newer_run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
+        --jq "any(.workflow_runs[]; .id > ${GITHUB_RUN_ID} and .name == \"${GITHUB_WORKFLOW:-CI}\")")"
+    fi
     [[ ${newer_run} == true ]] || remove_label=true
   fi
 fi
-if [[ ${remove_label} == true ]]; then
+if [[ ${remove_label} == true && -n ${dry} ]]; then
+  echo "REMOVE label full-ci"
+elif [[ ${remove_label} == true ]]; then
   current_head="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER:?PR number required}" --jq .head.sha)"
   if [[ ${current_head} == "${HEAD_SHA}" ]]; then
     # Read labels first: deleting an already absent label is a 404, not another failed gate.
