@@ -72,13 +72,6 @@ export function canonicalRel(rootReal: string, targetReal: string): string | und
     .join('/');
 }
 
-/**
- * How many children a list skips (a fifo, a socket, a device: nothing a viewer can show) between two asks of its work
- * budget. Skipping costs no `lstat`, so one stray child must not spend the budget, but a folder of nothing else must
- * still stop when the budget runs out.
- */
-export const SKIPPED_PER_ASK = 256;
-
 export function direntType(entry: {
   isFile(): boolean;
   isDirectory(): boolean;

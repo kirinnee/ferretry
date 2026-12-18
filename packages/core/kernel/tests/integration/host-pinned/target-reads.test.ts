@@ -175,8 +175,13 @@ describe.each(PINNERS)('a file or folder opened through the pin, %s', (_label, p
 
   test('list stops where it stands when the budget runs out, before describing the next child', async () => {
     const { root } = await tree('list-budget');
+    // Only children a listing shows: the budget is asked for EVERY directory entry, so a fifo would spend an ask, and
+    // where it lands depends on the order the filesystem lists entries in (tmpfs newest first, ext4 by hash).
+    await mkdir(path.join(root, 'plain'));
+    for (const name of ['one.ts', 'two.ts', 'three.ts', 'four.ts'])
+      await writeFile(path.join(root, 'plain', name), name);
     await withPin(pinner(), root, async pinned => {
-      const directory = await pinned.open('src', { wantDirectory: true });
+      const directory = await pinned.open('plain', { wantDirectory: true });
       let asked = 0;
       const budget: WorkBudget = {
         expired: () => {
@@ -208,7 +213,7 @@ describe.each(PINNERS)('a file or folder opened through the pin, %s', (_label, p
       await directory.close();
       expect(listing.truncated).toBe(true);
       expect(listing.entries).toEqual([]);
-      // Asked once, after the first SKIPPED_PER_ASK fifos: the walk stops there instead of reading all 600.
+      // The budget is asked for every entry, fifos included, so the walk stops at the first instead of reading all 600.
       expect(asked).toBe(1);
     });
   });

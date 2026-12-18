@@ -40,7 +40,6 @@ import {
   componentIdentity,
   contains,
   direntType,
-  SKIPPED_PER_ASK,
   errorCode,
   isMissing,
   leafErrorKind,
@@ -301,7 +300,6 @@ class PosixPinnedTarget implements PinnedTarget {
       const dir = this.directory.fs.opendir('.');
       const entries: PinnedDirectoryEntry[] = [];
       let truncated = false;
-      let skipped = 0;
       try {
         while (true) {
           const dirent = dir.readSync();
@@ -310,24 +308,14 @@ class PosixPinnedTarget implements PinnedTarget {
             truncated = true; // one dirent past the cap is all we need to know
             break;
           }
-          // A child nothing can show is skipped before the budget is asked (no `lstat`, and no dependence on
-          // the order the filesystem lists entries in).
-          // A folder of nothing but such children still stops: the budget is asked once every SKIPPED_PER_ASK.
-          const type = direntType(dirent);
-          if (type === undefined) {
-            skipped += 1;
-            if (skipped % SKIPPED_PER_ASK === 0 && budget?.expired() === true) {
-              truncated = true;
-              break;
-            }
-            continue;
-          }
           // Asked before classifying rather than after, because classifying is what costs: a spent
           // budget must not buy one more `lstat` per remaining child of a directory holding thousands.
           if (budget?.expired() === true) {
             truncated = true;
             break;
           }
+          const type = direntType(dirent);
+          if (type === undefined) continue;
           entries.push(this.classify(here, { name: dirent.name, type }));
         }
       } finally {
