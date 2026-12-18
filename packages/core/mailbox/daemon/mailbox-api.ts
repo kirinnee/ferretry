@@ -47,7 +47,8 @@ export function sendApi({
   queue,
   ledger,
 }: MailboxParts): Omit<MailboxApi, 'queue' | 'editQueued' | 'cancelQueued'> {
-  const { prepared, sendActs, interruptFerret, mayGo, deliverAttachments, submit, keptSend, records, lookFirst } = send;
+  const { prepared, sendActs, interruptOutcome, mayGo, deliverAttachments, submit, keptSend, records, lookFirst } =
+    send;
   const { deliverer } = send;
   return {
     send: async (ferret, caller, request) => {
@@ -128,8 +129,12 @@ export function sendApi({
             `abandoning structured question ${request.toolUseId} is not served: a plain stop cannot tell the question you named from one that appeared afterwards`,
             'question_abandon_unsupported',
           );
-        await interruptFerret(ferret, request.cause);
-        return ok(undefined);
+        const outcome = await interruptOutcome(
+          ferret,
+          request.cause,
+          request.refuseOverPrompt === true ? { refuseOverPrompt: true } : undefined,
+        );
+        return ok({ pressed: outcome.pressed });
       } catch (error) {
         return err({ code: refusalCode(error), message: error instanceof Error ? error.message : String(error) });
       }

@@ -665,7 +665,14 @@ export const SignalSessionRequestSchema = z.discriminatedUnion('kind', [
     condition: z.string().min(1).optional(),
     peer: z.string().min(1).optional(),
   }),
-  z.strictObject({ kind: z.literal('working'), message: z.string().min(1).optional() }),
+  z.strictObject({
+    kind: z.literal('working'),
+    message: z.string().min(1).optional(),
+    /** How long honest long work is expected to take (45m, 2h; at most 4h): the ferret is not parked. */
+    for: z.string().min(1).optional(),
+    /** The ferret's own short reason for the long work; only with `for`. */
+    why: z.string().min(1).max(280).optional(),
+  }),
 ]);
 export type SignalSessionRequest = z.infer<typeof SignalSessionRequestSchema>;
 

@@ -69,3 +69,4 @@ export * from './dialog-rules.ts';
 export * from './dialog-learn.ts';
 export * from './dialog-teach.ts';
 export * from './dialog-words.ts';
+export * from './stuck-gate.ts';

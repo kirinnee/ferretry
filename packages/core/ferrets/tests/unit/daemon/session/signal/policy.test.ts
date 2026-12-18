@@ -3,11 +3,13 @@ import should from 'should';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
 import {
   composeWait,
+  composeWork,
   creditedSeconds,
   DEFAULT_COMPLETION_SUMMARY,
   InvalidDeadlineRefused,
   parkedSeconds,
   parseDeadline,
+  parseWorkingFor,
   waitDetail,
 } from '../../../../../daemon/lib/session/signal/policy.ts';
 import {
@@ -197,5 +199,33 @@ describe('the default completion summary', () => {
   it('should end in a newline, because it is a file a person opens', () => {
     // Arrange / Act / Assert
     should(DEFAULT_COMPLETION_SUMMARY.endsWith('\n')).be.true();
+  });
+});
+
+describe('how long honest long work may be (parseWorkingFor)', () => {
+  const FROM = Date.parse('2026-08-01T12:00:00.000Z');
+
+  it('should read hours, minutes and seconds from the given instant', () => {
+    should(parseWorkingFor('1h30m', FROM)).equal('2026-08-01T13:30:00.000Z');
+    should(parseWorkingFor('90s', FROM)).equal('2026-08-01T12:01:30.000Z');
+  });
+
+  it('should refuse over the cap, saying the limit and what to do', () => {
+    should(() => parseWorkingFor('5h', FROM)).throw(InvalidDeadlineRefused, {
+      message: '--for 5h is longer than the 4 hour limit; ask for 4h or less and say working again when it runs out',
+    });
+  });
+
+  it('should refuse a date or words, since only a length of time is a claim about work', () => {
+    should(() => parseWorkingFor('2026-08-01T13:00:00Z', FROM)).throw(InvalidDeadlineRefused);
+    should(() => parseWorkingFor('a while', FROM)).throw(InvalidDeadlineRefused);
+  });
+});
+
+describe('the record of long work (composeWork)', () => {
+  it('should keep a trimmed reason, bounded, and omit an empty one', () => {
+    should(composeWork('a', 'b', '  ok  ')).deepEqual({ since: 'a', until: 'b', why: 'ok' });
+    should(composeWork('a', 'b', '   ')).deepEqual({ since: 'a', until: 'b' });
+    should(composeWork('a', 'b', 'x'.repeat(400))?.why).have.length(280);
   });
 });

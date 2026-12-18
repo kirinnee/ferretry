@@ -59,6 +59,7 @@ import {
   AgentSendFailureNotifier,
   SendTracker,
   SessionInterrupt,
+  type InterruptOptions,
   SessionSendService,
 } from './lib/delivery/index.ts';
 import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
@@ -254,7 +255,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         return { id, status: change.status ?? 'interrupted', mode: 'auto', turn: 0 };
       },
     },
-    stopTurn: async id => await (await terminal.bind(id)).interrupt(),
+    stopTurn: async (id, options) => await (await terminal.bind(id)).interrupt(options),
   });
   /**
    * TODAY'S SEND-PATH ACTS on a send already made (`SessionSendService`: cancel, Enter, the person's draft, the tracker's
@@ -490,18 +491,24 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * the stop is under way it counts as a person's, the side that presses nothing; a stop that was refused rewound
    * nothing, so the stop recorded before it stands again.
    */
-  const interruptFerret = async (ferret: string, cause?: InterruptCause): Promise<SessionView> => {
+  const interruptOutcome = async (
+    ferret: string,
+    cause?: InterruptCause,
+    options?: InterruptOptions,
+  ): Promise<{ readonly view: SessionView; readonly pressed: boolean }> => {
     if (!gate.interrupt) return pending(INTERRUPT_UNAVAILABLE);
     const id = parseSessionId(ferret);
     const at = Date.parse(clock.now());
     const before = stops.stopped(id, at, undefined);
-    const after = await interrupts.interrupt(id).catch((error: unknown) => {
+    const after = await interrupts.interrupt(id, options).catch((error: unknown) => {
       stops.restore(id, before);
       return sendRefusal(error);
     });
     stops.stopped(id, at, cause);
-    return { id: after.id, status: after.status, turn: after.turn, health: 'idle' };
+    return { view: { id: after.id, status: after.status, turn: after.turn, health: 'idle' }, pressed: after.pressed };
   };
+  const interruptFerret = async (ferret: string, cause?: InterruptCause): Promise<SessionView> =>
+    (await interruptOutcome(ferret, cause)).view;
   /**
    * Whether a send may be typed at all, before its text is prepared, opened or kept (a repeat of a kept id is answered
    * without it). A closed gate refuses it. A send-now is refused while the interrupt gate is closed, as it presses a stop
@@ -1460,6 +1467,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     tracker,
     sendActs,
     interruptFerret,
+    interruptOutcome,
     mayGo,
     deliverAttachments,
     submit: oneSendAtATime(timing.registered(submit)),

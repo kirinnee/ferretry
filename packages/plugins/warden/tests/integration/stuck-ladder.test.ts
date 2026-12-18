@@ -26,6 +26,12 @@ function world(
     readonly held?: boolean;
     /** The ferret has a lead; `false`: it is a top-level ferret and the owner is told instead. */
     readonly lead?: boolean;
+    /** Mailbox answers `ok` but the harness withheld the key (a dialog on screen): nothing was pressed. */
+    readonly withheld?: boolean;
+    /** Long work the ferret declared, until this instant. */
+    readonly workingUntil?: string;
+    /** How Terminals and Browsers answer for the ferret: a person watching one of its terminals, browser pages it holds, or a read that fails. */
+    readonly surfaces?: 'viewed' | 'page' | 'terminals-fail' | 'browsers-fail';
   } = {},
 ) {
   const fake = fakeKernel({
@@ -39,13 +45,26 @@ function world(
     mode: 'auto',
     state: 'working',
     ...(options.lead === false ? {} : { parent: ferretId('boss') }),
+    ...(options.workingUntil === undefined ? {} : { working: { until: options.workingUntil } as never }),
   });
+  // Both are mid-turn with nothing asked of anyone; the model last wrote long ago.
+  ferrets.setPrompt(ferretId('f1'), { turnState: 'working' });
+  ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
   const conversation = fakeConversation();
+  const modelWrote = (ferret: string, at: string): void =>
+    conversation.setEvents(ferretId(ferret), [
+      { kind: 'message', role: 'assistant', text: 'working', timestamp: at as never },
+    ]);
+  modelWrote('f1', '2026-12-18T17:00:00.000Z');
+  modelWrote('boss', '2026-12-18T17:00:00.000Z');
   const pressed: string[] = [];
-  // The harness ignores Escape: the key is "pressed" and nothing about the ferret changes.
-  conversation.interrupt = async ferret => {
+  const asked: unknown[] = [];
+  // The harness ignores Escape: the key is "pressed" (or withheld) and nothing about the ferret changes.
+  conversation.interrupt = async (ferret, request) => {
+    asked.push(request);
+    if (options.withheld === true) return { ok: true, value: { pressed: false } };
     pressed.push(ferret);
-    return { ok: true, value: undefined };
+    return { ok: true, value: { pressed: true } };
   };
   // The lead is busy running a command the whole time; only f1 is silent.
   const panes = {
@@ -54,13 +73,35 @@ function world(
       boss: { paneHash: 'busy', subprocessAlive: true, subprocessKey: 'pid:1' },
     } as Record<string, LivenessSample>,
   };
-  const terminals = fakeTerminals([], panes);
+  const view = {
+    id: '0123456789ab',
+    sessionId: 'f1',
+    title: 'shell',
+    state: 'running' as const,
+    cols: 80,
+    rows: 24,
+    viewers: 1,
+    createdAt: '2026-12-18T17:00:00.000Z' as never,
+    lastActivityAt: '2026-12-18T17:00:00.000Z' as never,
+  };
+  const plain = fakeTerminals(options.surfaces === 'viewed' ? [view] : [], panes);
+  const terminals =
+    options.surfaces === 'terminals-fail'
+      ? { ...plain, of: async () => Promise.reject(new Error('unreadable')) }
+      : plain;
+  const browsers =
+    options.surfaces === 'page'
+      ? { pagesOf: async () => [{ id: 'p1' }] }
+      : options.surfaces === 'browsers-fail'
+        ? { pagesOf: async () => Promise.reject(new Error('unreadable')) }
+        : undefined;
+  const hold = { held: options.held ?? false };
   const { asks } = wardenAsks();
   const runtimes = fakeRuntimes();
   const boot = () =>
     createWardenSubsystem({
       kernel: fake.kernel,
-      accounts: () => ({ ownerHold: () => options.held ?? false }) as never,
+      accounts: () => ({ ownerHold: () => hold.held }) as never,
       ferrets,
       conversation,
       asks,
@@ -68,6 +109,8 @@ function world(
       board: () => undefined,
       runtimes: () => runtimes,
       terminals: () => terminals,
+      ...(browsers === undefined ? {} : { browsers: () => browsers as never }),
+      monotonicMs: () => fake.kernel.clock.nowMs(),
     });
   let subsystem = boot();
   const settle = async (): Promise<void> => {
@@ -85,6 +128,9 @@ function world(
         )
       ).filter(key => key.includes('warden-lead-report.unanswered')),
     pressed,
+    hold,
+    asked,
+    modelWrote,
     panes,
     /** Lets `seconds` pass in whole ticks, each one settled before the next. */
     pass: async (seconds: number): Promise<void> => {
@@ -125,6 +171,8 @@ describe('a ferret that ignores Escape', () => {
 
     // Assert
     should(w.pressed).eql(['f1']);
+    // Escape is asked the unattended way: nothing is pressed at a screen showing a prompt.
+    should(w.asked).eql([{ refuseOverPrompt: true }]);
     should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
     should((await w.typedTo('f1')).filter(text => text === INTERRUPT_MESSAGE)).have.length(1);
     const told = (await w.typedTo('boss')).filter(text => text.includes(TOLD));
@@ -135,8 +183,11 @@ describe('a ferret that ignores Escape', () => {
     should(
       (state.actions as { action: string; outcome: string; by: string }[]).map(a => `${a.action}:${a.outcome}:${a.by}`),
     ).containDeepOrdered(['stop:done:warden', 'interrupt:done:warden', 'nudge:done:warden']);
-    // The stopped ferret is not watched any more, so its ladder record is forgotten.
-    should(state.interrupted ?? {}).eql({});
+    // The stopped episode stays as the record that the lead was told — once, whatever the receipts' retention.
+    should((state.interrupted as Record<string, { phase: string; told: boolean }>).f1).containDeep({
+      phase: 'stopped',
+      told: true,
+    });
   });
 
   it('should not interrupt or stop while the owner has something open on it', async () => {
@@ -216,5 +267,104 @@ describe('a ferret that ignores Escape', () => {
     // Assert
     should(w.ferrets.stops).have.length(1);
     should(await w.notices()).have.length(1);
+  });
+
+  it('should leave it alone, whatever it was doing, when the model answers within a minute of Escape', async () => {
+    // Arrange: past the interrupt (about 17 minutes in)
+    const w = world();
+    await w.pass(17 * 60);
+    should(w.pressed).eql(['f1']);
+
+    // Act: the model writes ten seconds after the press, then the ferret goes quiet again
+    w.modelWrote('f1', new Date(w.clock.nowMs() + 1_000).toISOString());
+    await w.pass(15 * 60);
+    await w.sweep();
+
+    // Assert
+    should(w.ferrets.stops).eql([]);
+    should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
+    should((await w.state()).interrupted ?? {}).eql({});
+  });
+
+  it('should never stop a ferret whose Escape the harness withheld, and tell the lead it could not interrupt it', async () => {
+    // Arrange: Mailbox says ok and presses nothing (a dialog was on screen)
+    const w = world({ withheld: true });
+
+    // Act
+    await w.pass(60 * 60);
+    await w.sweep();
+
+    // Assert
+    should(w.ferrets.stops).eql([]);
+    should((await w.typedTo('f1')).filter(text => text === INTERRUPT_MESSAGE)).eql([]);
+    const told = (await w.typedTo('boss')).filter(text => text.includes('could not interrupt it'));
+    should(told).have.length(1);
+  });
+
+  it('should not stop when the owner took something of it after the interrupt, and stop once it is theirs no more', async () => {
+    // Arrange
+    const w = world();
+    await w.pass(17 * 60);
+    should(w.pressed).eql(['f1']);
+
+    // Act: the owner holds it through the five minutes
+    w.hold.held = true;
+    await w.pass(10 * 60);
+    await w.sweep();
+    const during = [...w.ferrets.stops];
+    w.hold.held = false;
+    await w.pass(10 * 60);
+    await w.sweep();
+
+    // Assert
+    should(during).eql([]);
+    should(w.ferrets.stops).have.length(1);
+  });
+
+  it('should do nothing to a ferret that declared long work, and act once the declaration has run out', async () => {
+    // Arrange: declared for the first 45 minutes
+    const w = world({ workingUntil: '2026-12-18T18:45:00.000Z' });
+
+    // Act
+    await w.pass(40 * 60);
+    const during = { pressed: [...w.pressed], stops: [...w.ferrets.stops] };
+    await w.pass(60 * 60);
+    await w.sweep();
+
+    // Assert
+    should(during).eql({ pressed: [], stops: [] });
+    should(w.pressed).eql(['f1']);
+  });
+
+  it('should tell a kill-off episode once, across a restart and past the receipts retention', async () => {
+    // Arrange
+    const w = world({ config: { enabled: true, mayActAlone: { kill: false } } });
+    await w.pass(40 * 60);
+    await w.sweep();
+    should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).have.length(1);
+
+    // Act: the daemon restarts, a day and an hour passes
+    w.restart();
+    await w.clock.advance(25 * 60 * 60 * 1000);
+    await w.pass(40 * 60);
+    await w.sweep();
+
+    // Assert
+    should(w.ferrets.stops).eql([]);
+    should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).have.length(1);
+  });
+
+  it('should not act on a ferret whose surfaces it cannot prove are not the owner’s', async () => {
+    for (const surfaces of ['viewed', 'page', 'terminals-fail', 'browsers-fail'] as const) {
+      // Arrange
+      const w = world({ surfaces });
+
+      // Act
+      await w.pass(40 * 60);
+
+      // Assert
+      should(w.pressed).eql([]);
+      should(w.ferrets.stops).eql([]);
+    }
   });
 });

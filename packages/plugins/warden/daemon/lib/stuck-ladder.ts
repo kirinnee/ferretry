@@ -4,27 +4,33 @@
  *
  *   1 watch → 2 nudge → 3 interrupt → 4 stop
  *
- * Steps 1 and 2 are the liveness reflex (`liveness.ts`). This is what the monitor's events lead to once a ferret has been
- * nudged and still shows no strong life sign for its frozen time:
+ * Steps 1 and 2 are the liveness reflex (`liveness.ts`). This is what the monitor's events lead to once a nudge was DELIVERED
+ * and the ferret still shows no strong life sign:
  *
- *   `interrupt`   the ferret is confirmed frozen after a nudge → press Escape, say "You looked stuck. Resume, or retry
- *                 the last step.", and WRITE `interruptedAt` before pressing anything (a daemon that dies between the
- *                 write and the key never interrupts the same ferret twice).
- *   `unanswered`  five minutes after the interrupt, still no strong life sign → stop it as the Warden and tell its lead,
- *                 once. `mayActAlone.kill` off: only the telling, never the stop.
- *   `answered`    a strong life sign came back, the ferret was stopped or finished, it declared a wait, or the owner took
- *                 it → the ladder is forgotten, so a later episode starts at step 1 again.
+ *   `interrupt`   confirmed frozen after a delivered nudge → press Escape, then type "You looked stuck. Resume, or retry the last
+ *                 step."
+ *   `unanswered`  five minutes of VALID observation after a CONFIRMED Escape with nothing from the ferret → stop it as the Warden
+ *                 and tell its lead, once. `mayActAlone.kill` off: only the telling, never the stop.
+ *   `answered`    the ferret did something after the press, was stopped or finished, declared a wait or was handed to the owner →
+ *                 the episode is forgotten, so a later one starts at step 1 again.
  *
- * NEVER ENTERS: a ferret the owner stopped or that is not working (the monitor only reports working ones), one in a
- * declared wait or waiting on its owner, an interactive one, one with something of the owner's open on it — an input, a
- * prompt, a dialog, a screen handed to them (`ownerHold`: Escape is typing, so it is refused there and fails closed) —
- * and, for the stop, one the owner stopped between the two steps.
+ * ═══ CONSERVATIVE, AND ONE LIVE GATE BEFORE EACH SIDE EFFECT ═══
  *
- * The record is durable (`state.interrupted`) and the monitor's tracks are not, so a restart between 3 and 4 neither
- * presses Escape again nor stops twice; the five minutes are counted from what the restarted monitor has itself seen.
+ * Escape, the words after it and the stop each go through `ports.gate` IMMEDIATELY before they happen: it reads the ferret
+ * live (launch, state, mode, waits, long work, questions, anything of the owner's, fresh progress) and anything it cannot read
+ * is a refusal. A refusal does nothing, lists a `held` act and is retried after a pause. When in doubt the ladder does nothing.
  *
- * Total: nothing here throws at the caller. A refused or failed act is listed under Recent actions and retried after a
- * pause, and a refused interrupt never leads to a stop.
+ * ═══ A DURABLE EPISODE PER FERRET AND LAUNCH (`state.interrupted`) ═══
+ *
+ *   intended → pressed → stop-requested → stopped
+ *
+ * `intended` is written BEFORE the key; `pressed` only when the runner said the key WAS pressed for this launch. A crash between
+ * the two, a Mailbox answer that pressed nothing or any other ambiguity is `intended`, which can never lead to a stop: it is
+ * retried once on a later tick through the gate, then told to the lead. `stop-requested` is written before the stop and
+ * `stopped` (with the result) after it, so a crash in between is settled by reading the ferret, and the lead is told exactly once
+ * — `told` lives in the episode, not in the teller's day-long receipts, and the teller's outbox is durable and retried.
+ *
+ * Total: nothing here throws at the caller.
  */
 
 import type { WardenConfig } from '../../contract/wire.ts';
@@ -32,7 +38,7 @@ import { INTERRUPT_MESSAGE } from './liveness.ts';
 import type { LadderEvent } from './liveness-monitor.ts';
 import type { LeadOutcome, TellLead } from './lead-teller.ts';
 import type { WardenAction } from './protocol.ts';
-import type { WardenRuntimeState } from './state.ts';
+import type { InterruptEpisode, WardenRuntimeState } from './state.ts';
 import { isoFromMs } from './time.ts';
 import type { WardenRemedyPort } from './remedy.ts';
 
@@ -42,12 +48,23 @@ export const LADDER_STOP_REASON = 'no answer after a nudge and an interrupt';
 /** How long an act that failed or was refused is left alone before the ladder tries it again. */
 const RETRY_MS = 5 * 60_000;
 
+/** The most times Escape is attempted for one episode, and stops asked for. A further one is told to the lead, never made. */
+const MAX_ATTEMPTS = 2;
+
+/** The three side effects the gate guards. */
+export type LadderAct = 'interrupt' | 'message' | 'stop';
+
 export interface StuckLadderPorts {
   readonly remedies: Pick<WardenRemedyPort, 'interrupt' | 'nudge' | 'stop'>;
-  /** Why the owner's hands are on this ferret, or `undefined`. A check that cannot be made answers a reason (fails closed). */
-  ownerHold(sessionId: string): Promise<string | undefined>;
-  /** Whether the ferret is still working: absent or answering `false` means the owner or the work has ended it. */
-  working(sessionId: string): Promise<boolean>;
+  /**
+   * The final live check before one side effect, given the episode it belongs to when it has one. Answers why the act must NOT
+   * happen, or `undefined`. A check that cannot be made answers a reason (fails closed); a throw is read the same way.
+   */
+  gate(sessionId: string, act: LadderAct, episode?: InterruptEpisode): Promise<string | undefined>;
+  /** The launch the ferret is on now (`L<n>`), or `undefined` when that cannot be told. */
+  launch(sessionId: string): Promise<string | undefined>;
+  /** Whether the ferret has ended (stopped or gone), is still live, or could not be read. */
+  ended(sessionId: string): Promise<'ended' | 'live' | 'unknown'>;
   readonly lead: TellLead;
   readonly journal: { record(type: string, data: Readonly<Record<string, unknown>>): void };
   nowMs(): number;
@@ -59,13 +76,11 @@ export interface LadderPass {
   readonly acts: readonly WardenAction[];
 }
 
+type Write = (state: WardenRuntimeState) => Promise<void>;
+
 export class WardenStuckLadder {
   /** When each ferret's act was last refused or failed: not tried again for {@link RETRY_MS}. In memory — it only spares noise. */
   private readonly pausedAt = new Map<string, number>();
-  /** The reports already handed to the teller this run (it dedupes durably too): a ferret that stays silent is told once, not every tick. */
-  private readonly told = new Set<string>();
-  /** The ferrets this run stopped (id and interrupt instant): a stop is never asked twice while the ferret is still on its way out. */
-  private readonly stopped = new Set<string>();
 
   constructor(private readonly ports: StuckLadderPorts) {}
 
@@ -73,28 +88,31 @@ export class WardenStuckLadder {
     events: readonly LadderEvent[],
     config: WardenConfig,
     start: WardenRuntimeState,
-    write: (state: WardenRuntimeState) => Promise<void>,
+    write: Write,
   ): Promise<LadderPass> {
-    let state = start;
     const acts: WardenAction[] = [];
+    let state = await this.reconcile(start, write);
+    if (config.enabled) state = await this.settle(state, acts, write);
     for (const event of events) {
       const id = event.sessionId;
       const record = state.interrupted?.[id];
       if (event.kind === 'answered') {
-        if (record !== undefined) state = await this.forget(state, id, write);
+        // A ferret that was stopped (or is being) is no answer: its episode stays until the lead has been told.
+        if (record !== undefined && record.phase !== 'stop-requested' && record.phase !== 'stopped')
+          state = await this.forget(state, id, write);
         this.pausedAt.delete(id);
         continue;
       }
       if (!config.enabled || this.paused(id)) continue;
       if (event.kind === 'interrupt') {
-        if (record !== undefined || !config.mayActAlone.nudge) continue;
+        if (!config.mayActAlone.nudge) continue;
         const done = await this.interrupt(state, id, write);
         state = done.state;
         if (done.act !== undefined) acts.push(done.act);
         continue;
       }
-      if (record === undefined) continue;
-      const done = await this.unanswered(state, id, record.at, config);
+      if (record?.phase !== 'pressed' || record.told === true) continue;
+      const done = await this.unanswered(state, id, record, config, write);
       state = done.state;
       if (done.act !== undefined) acts.push(done.act);
     }
@@ -115,43 +133,107 @@ export class WardenStuckLadder {
     return { at: isoFromMs(this.ports.nowMs()), sessionId: id, action, outcome, by: 'warden', actor: 'auto', detail };
   }
 
-  private async forget(
-    state: WardenRuntimeState,
-    id: string,
-    write: (state: WardenRuntimeState) => Promise<void>,
-  ): Promise<WardenRuntimeState> {
+  private async put(state: WardenRuntimeState, id: string, record: InterruptEpisode, write: Write) {
+    const next = { ...state, interrupted: { ...state.interrupted, [id]: record } };
+    await write(next);
+    return next;
+  }
+
+  private async forget(state: WardenRuntimeState, id: string, write: Write): Promise<WardenRuntimeState> {
     const { [id]: _gone, ...rest } = state.interrupted ?? {};
     const next = { ...state, interrupted: rest };
     await write(next);
     return next;
   }
 
-  /** Step 3. The record is written FIRST; an interrupt that is refused or fails takes it back, so no stop can follow it. */
+  /** An episode belongs to ONE launch: a ferret launched since (or a record that names none) is another ferret's, and is dropped. */
+  private async reconcile(start: WardenRuntimeState, write: Write): Promise<WardenRuntimeState> {
+    let state = start;
+    for (const [id, record] of Object.entries(start.interrupted ?? {})) {
+      if (record.phase === 'stop-requested' || record.phase === 'stopped') continue;
+      const launch = await this.ports.launch(id).catch(() => undefined);
+      if (record.launch === undefined || (launch !== undefined && launch !== record.launch))
+        state = await this.forget(state, id, write);
+    }
+    return state;
+  }
+
+  /** What a stop left owing, after a crash or a lead that could not be reached: read the ferret, then tell. */
+  private async settle(state: WardenRuntimeState, acts: WardenAction[], write: Write): Promise<WardenRuntimeState> {
+    let next = state;
+    for (const [id, record] of Object.entries(state.interrupted ?? {})) {
+      let current = record;
+      if (current.phase === 'stop-requested') {
+        const ended = await this.ports.ended(id).catch((): 'unknown' => 'unknown');
+        if (ended === 'unknown') continue;
+        // The crash came after the stop was asked for: the ferret says whether it landed. One that is still live was not stopped.
+        current =
+          ended === 'ended'
+            ? { ...current, phase: 'stopped', stopResult: `Stopped: ${LADDER_STOP_REASON}.` }
+            : { ...current, phase: 'pressed', stopAttempts: (current.stopAttempts ?? 0) + 1 };
+        next = await this.put(next, id, current, write);
+        if (ended === 'ended') acts.push(this.act(id, 'stop', 'done', current.stopResult ?? 'Stopped.'));
+      }
+      if (current.phase === 'stopped' && current.told !== true)
+        next = await this.tell(next, id, current, true, false, write);
+    }
+    return next;
+  }
+
+  /** Step 3: intent first, then the key through the gate, then — only for a CONFIRMED key — the words. */
   private async interrupt(
     state: WardenRuntimeState,
     id: string,
-    write: (state: WardenRuntimeState) => Promise<void>,
+    write: Write,
   ): Promise<{ state: WardenRuntimeState; act?: WardenAction }> {
-    const held = await this.ports.ownerHold(id).catch(() => 'whether the owner holds it could not be read');
-    if (held !== undefined) return this.refused(state, id, 'interrupt', `Not interrupted: ${held}.`);
-    if (!(await this.ports.working(id).catch(() => false))) return { state };
-    const at = isoFromMs(this.ports.nowMs());
-    const recorded = { ...state, interrupted: { ...state.interrupted, [id]: { at } } };
-    await write(recorded);
-    try {
-      await this.ports.remedies.interrupt(id);
-    } catch (error) {
-      await this.forget(recorded, id, write);
-      return this.failed(state, id, 'interrupt', `The interrupt did not take: ${reasonOf(error)}.`);
+    const before = state.interrupted?.[id];
+    if (before !== undefined && before.phase !== 'intended') return { state };
+    if (before?.told === true) return { state };
+    const attempts = before?.attempts ?? 0;
+    if (before !== undefined) {
+      if (attempts >= MAX_ATTEMPTS) return { state: await this.tell(state, id, before, false, true, write) };
+      if (this.ports.nowMs() - Date.parse(before.at) < RETRY_MS) return { state };
     }
-    // The key was pressed: the ladder stands whether or not the words could be typed after it.
-    const typed = await this.ports.remedies.nudge(id, INTERRUPT_MESSAGE).then(
-      () => undefined,
-      (error: unknown) => reasonOf(error),
-    );
+    const early = await this.guard(id, 'interrupt');
+    if (early !== undefined) return this.refused(state, id, 'interrupt', `Not interrupted: ${early}.`);
+    const launch = await this.ports.launch(id).catch(() => undefined);
+    if (launch === undefined)
+      return this.refused(state, id, 'interrupt', 'Not interrupted: its launch could not be told.');
+    const intent: InterruptEpisode = {
+      at: isoFromMs(this.ports.nowMs()),
+      launch,
+      phase: 'intended',
+      attempts: attempts + 1,
+    };
+    const recorded = await this.put(state, id, intent, write);
+    // The write took time: the ferret is read again, live, right before the key.
+    const late = await this.guard(id, 'interrupt', intent);
+    if (late !== undefined) {
+      const refused = await this.forget(recorded, id, write);
+      return this.refused(refused, id, 'interrupt', `Not interrupted: ${late}.`);
+    }
+    let pressed: boolean;
+    try {
+      pressed = (await this.ports.remedies.interrupt(id)).pressed;
+    } catch (error) {
+      // Whether anything was pressed is unknown: the intent stands, and it can never lead to a stop.
+      return this.failed(recorded, id, 'interrupt', `The interrupt did not take: ${reasonOf(error)}.`);
+    }
+    if (!pressed)
+      return this.failed(recorded, id, 'interrupt', 'Escape was not pressed: the harness withheld it at its screen.');
+    const confirmed: InterruptEpisode = { ...intent, phase: 'pressed', pressedAt: isoFromMs(this.ports.nowMs()) };
+    const state2 = await this.put(recorded, id, confirmed, write);
+    const gated = await this.guard(id, 'message', confirmed);
+    const typed =
+      gated !== undefined
+        ? gated
+        : await this.ports.remedies.nudge(id, INTERRUPT_MESSAGE).then(
+            () => undefined,
+            (error: unknown) => reasonOf(error),
+          );
     this.ports.journal.record('fleet.warden_interrupted', { sessionId: id });
     return {
-      state: recorded,
+      state: state2,
       act: this.act(
         id,
         'interrupt',
@@ -161,42 +243,72 @@ export class WardenStuckLadder {
     };
   }
 
-  /** Step 4: five quiet minutes after the interrupt. The lead is told once whatever happens; the stop needs `mayActAlone.kill`. */
+  /** Step 4: five valid quiet minutes after a CONFIRMED Escape. The lead is told once whatever happens; the stop needs `mayActAlone.kill`. */
   private async unanswered(
     state: WardenRuntimeState,
     id: string,
-    interruptedAt: string,
+    record: InterruptEpisode,
     config: WardenConfig,
+    write: Write,
   ): Promise<{ state: WardenRuntimeState; act?: WardenAction }> {
-    if (!config.mayActAlone.kill) {
-      await this.tell(id, interruptedAt, false);
-      return { state };
+    if (!config.mayActAlone.kill) return { state: await this.tell(state, id, record, false, false, write) };
+    if ((record.stopAttempts ?? 0) >= MAX_ATTEMPTS)
+      return { state: await this.tell(state, id, record, false, false, write) };
+    const early = await this.guard(id, 'stop', record);
+    if (early !== undefined) return this.refused(state, id, 'stop', `Not stopped: ${early}.`);
+    const requested = await this.put(state, id, { ...record, phase: 'stop-requested' }, write);
+    const late = await this.guard(id, 'stop', record);
+    if (late !== undefined) {
+      const reverted = await this.put(requested, id, record, write);
+      return this.refused(reverted, id, 'stop', `Not stopped: ${late}.`);
     }
-    const stopKey = `${id}:${interruptedAt}`;
-    if (this.stopped.has(stopKey)) return { state };
-    const held = await this.ports.ownerHold(id).catch(() => 'whether the owner holds it could not be read');
-    if (held !== undefined) return this.refused(state, id, 'stop', `Not stopped: ${held}.`);
-    if (!(await this.ports.working(id).catch(() => false))) return { state };
     try {
       await this.ports.remedies.stop(id, LADDER_STOP_REASON);
     } catch (error) {
-      return this.failed(state, id, 'stop', `The stop did not take: ${reasonOf(error)}.`);
+      const again = { ...record, stopAttempts: (record.stopAttempts ?? 0) + 1 };
+      return this.failed(
+        await this.put(requested, id, again, write),
+        id,
+        'stop',
+        `The stop did not take: ${reasonOf(error)}.`,
+      );
     }
-    this.stopped.add(stopKey);
     this.ports.journal.record('fleet.warden_ladder_stopped', { sessionId: id });
-    await this.tell(id, interruptedAt, true);
-    // The ferret is stopped: the next look finds it gone and the monitor reports it answered, which forgets the record.
-    return { state, act: this.act(id, 'stop', 'done', `Stopped: ${LADDER_STOP_REASON}.`) };
+    const stopped: InterruptEpisode = { ...record, phase: 'stopped', stopResult: `Stopped: ${LADDER_STOP_REASON}.` };
+    const done = await this.put(requested, id, stopped, write);
+    return {
+      state: await this.tell(done, id, stopped, true, false, write),
+      act: this.act(id, 'stop', 'done', stopped.stopResult ?? 'Stopped.'),
+    };
   }
 
-  /** One message to the lead (or the owner's quiet notice when it has none), deduplicated by the teller per ferret and cause. */
-  private async tell(id: string, interruptedAt: string, stopped: boolean): Promise<void> {
-    const key = `${id}:${interruptedAt}:${stopped}`;
-    if (this.told.has(key)) return;
+  private async guard(id: string, act: LadderAct, episode?: InterruptEpisode): Promise<string | undefined> {
+    return await this.ports.gate(id, act, episode).catch(() => 'the final check could not be made');
+  }
+
+  /**
+   * One message to the lead (or the owner's quiet notice when it has none). The teller records it durably before it sends and
+   * retries until it is delivered; the episode is marked `told` once it has it, so no restart and no receipt expiry tells it again.
+   * An episode that cannot be recorded this time is left owing and tried on the next pass.
+   */
+  private async tell(
+    state: WardenRuntimeState,
+    id: string,
+    record: InterruptEpisode,
+    stopped: boolean,
+    unconfirmed: boolean,
+    write: Write,
+  ): Promise<WardenRuntimeState> {
+    if (record.told === true) return state;
     const outcome = await this.ports
-      .lead({ sessionId: id, causeKey: `unanswered:${interruptedAt}`, cause: { kind: 'unanswered', stopped } })
+      .lead({
+        sessionId: id,
+        causeKey: `unanswered:${record.launch ?? ''}:${record.at}:${stopped}`,
+        cause: { kind: 'unanswered', stopped, ...(unconfirmed ? { unconfirmed: true as const } : {}) },
+      })
       .catch((): LeadOutcome => 'unsent');
-    if (outcome !== 'unsent') this.told.add(key);
+    if (outcome === 'unsent') return state;
+    return await this.put(state, id, { ...record, told: true }, write);
   }
 
   private refused(state: WardenRuntimeState, id: string, action: 'interrupt' | 'stop', detail: string) {

@@ -348,6 +348,17 @@ describe('what a lead is told about a ferret that did not answer', () => {
   });
 });
 
+describe('what a lead is told when Escape could not be confirmed', () => {
+  it('should say the Warden could not interrupt it and did not stop it', () => {
+    const report = buildLeadReport(WREN, { kind: 'unanswered', stopped: false, unconfirmed: true });
+    should(report.happened).equal(
+      'wren did not answer a nudge, and the Warden could not interrupt it. The Warden did not stop it.',
+    );
+    should(report.why).containEql('Escape could not be confirmed pressed');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+});
+
 describe('what the owner reads when there is no lead', () => {
   it('should say investigations need approval even when both logins are allowed', () => {
     const report = buildLeadReport(WREN, {

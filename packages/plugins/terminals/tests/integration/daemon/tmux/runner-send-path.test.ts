@@ -266,6 +266,22 @@ describe('send path: stopActiveTurn presses the harness stop under shouldPressSt
     expect(keys(world)).toEqual(['Escape']);
   });
 
+  it('an unattended stop (refuseOverPrompt) presses nothing at a blocking prompt a still-drawn work line sits above', async () => {
+    const world = subject();
+    world.server.working = true;
+    world.server.modal = TRUST;
+    expect(
+      await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: false, refuseOverPrompt: true }),
+    ).toMatchObject({ pressed: false });
+    expect(keys(world)).toEqual([]);
+    // With no prompt on screen the same stop is pressed.
+    world.server.modal = undefined;
+    expect(
+      await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: false, refuseOverPrompt: true }),
+    ).toMatchObject({ pressed: true });
+    expect(keys(world)).toEqual(['Escape']);
+  });
+
   it('3449 r1: no stop (voice barge-in included) presses Escape at an open question form, and says why', async () => {
     // The REAL form frame (Claude 2.1.327): idle, so an interactive Claude's harmless-when-idle Escape would be pressed
     // — and Escape there cancels the question before the watch has stored it.

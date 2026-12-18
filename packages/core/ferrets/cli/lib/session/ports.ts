@@ -57,6 +57,8 @@ export interface SignalOptions {
   readonly until?: string;
   readonly condition?: string;
   readonly peer?: string;
+  readonly for?: string;
+  readonly why?: string;
 }
 
 /** What `POST /v1/ferrets/:ferretId/signal` answers about a declared wait. */
@@ -67,6 +69,7 @@ export interface SignalAnswer {
     readonly peer?: string;
     readonly peerName?: string;
   };
+  readonly working?: { readonly until: string; readonly why?: string };
 }
 
 /**

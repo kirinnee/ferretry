@@ -296,6 +296,80 @@ describe('fy signal', () => {
       expect(await caught(attempt)).toBeInstanceOf(SessionCommandError);
     expect(api.calls).toEqual([]);
   });
+
+  test('working --for sends the duration and reason, and says the Warden will not nudge before the declared time', async () => {
+    const api = new RecordingApi({
+      signal: { working: { until: '2026-11-06T11:00:00.000Z', why: 'full test suite' } },
+    });
+    const { io, presenter } = capturedPresenter();
+    await new SignalSessionController(api, presenter, {}).execute('working', undefined, {
+      session: 'wren',
+      for: ' 2h ',
+      why: ' full test suite ',
+    });
+    expect(api.calls[0]).toEqual({
+      method: 'signal',
+      args: ['wren', 'working', undefined, { for: '2h', why: 'full test suite' }],
+    });
+    expect(io.out).toEqual([
+      'working recorded until 2026-11-06T11:00:00.000Z — you are not parked; the Warden will not nudge you before then',
+    ]);
+  });
+
+  test('a plain working signal sends no --for/--why and keeps the short confirmation', async () => {
+    const api = new RecordingApi({ signal: {} });
+    const { io, presenter } = capturedPresenter();
+    await new SignalSessionController(api, presenter, {}).execute('working', undefined, { session: 'wren' });
+    expect(api.calls[0]).toEqual({ method: 'signal', args: ['wren', 'working', undefined, {}] });
+    expect(io.out).toEqual(['working signal recorded']);
+  });
+
+  test('a blank --for/--why is treated as absent, so a bare working still needs no declared work back', async () => {
+    const api = new RecordingApi({ signal: {} });
+    const { io, presenter } = capturedPresenter();
+    await new SignalSessionController(api, presenter, {}).execute('working', undefined, {
+      session: 'wren',
+      for: '  ',
+    });
+    expect(api.calls[0]?.args[3]).toEqual({});
+    expect(io.out).toEqual(['working signal recorded']);
+  });
+
+  test('--for/--why are refused on any kind but working, and --why alone is refused, before the daemon is asked', async () => {
+    const api = new RecordingApi();
+    const { presenter } = capturedPresenter();
+    const subject = new SignalSessionController(api, presenter, {});
+    const offKind = await caught(subject.execute('done', undefined, { session: 'wren', for: '1h' }));
+    expect(offKind).toBeInstanceOf(SessionCommandError);
+    expect((offKind as Error).message).toBe('--for/--why apply to `signal working`');
+    const offWhy = await caught(subject.execute('waiting', undefined, { session: 'wren', why: 'tests' }));
+    expect((offWhy as Error).message).toBe('--for/--why apply to `signal working`');
+    const whyAlone = await caught(subject.execute('working', undefined, { session: 'wren', why: 'tests' }));
+    expect(whyAlone).toBeInstanceOf(SessionCommandError);
+    expect((whyAlone as Error).message).toBe('--why goes with --for: say how long the work will take');
+    expect(api.calls).toEqual([]);
+  });
+
+  test('working --for fails loudly when the daemon accepts it but declares no long work', async () => {
+    const api = new RecordingApi({ signal: {} });
+    const { io, presenter } = capturedPresenter();
+    await expect(
+      new SignalSessionController(api, presenter, {}).execute('working', undefined, { session: 'wren', for: '1h' }),
+    ).rejects.toThrow('daemon accepted working --for but returned no declared long work');
+    expect(io.out).toEqual([]);
+  });
+
+  test('working --for --json answers the daemon answer as JSON', async () => {
+    const answer = { working: { until: '2026-11-06T11:00:00.000Z' } };
+    const api = new RecordingApi({ signal: answer });
+    const { io, presenter } = capturedPresenter();
+    await new SignalSessionController(api, presenter, {}).execute('working', undefined, {
+      session: 'wren',
+      for: '1h',
+      json: true,
+    });
+    expect(JSON.parse(io.out[0] ?? 'null')).toEqual(answer);
+  });
 });
 
 describe('fy start', () => {

@@ -56,10 +56,23 @@ export interface MailboxQueueApi {
   cancelQueued(ferret: FerretId, message: string): Promise<Result<QueuedMessage, MailboxRefusal>>;
 }
 
+/** What an interrupt did: whether the stop key was really pressed. */
+export interface InterruptOutcome {
+  readonly pressed: boolean;
+}
+
 /** The whole of the Mailbox's API: the queue's half ({@link MailboxQueueApi}) and the send path's. */
 export interface MailboxApi extends MailboxQueueApi {
   send(ferret: FerretId, caller: MailboxCaller, request: SendRequest): Promise<Result<SendResult, MailboxRefusal>>;
-  interrupt(ferret: FerretId, request: InterruptRequest): Promise<Result<void, MailboxRefusal>>;
+  /**
+   * Presses the harness's stop key, and says whether it WAS pressed: `ok` with `pressed: false` means the harness's own rule
+   * withheld the key (an idle pane, an open question, a prompt) and nothing happened. `refuseOverPrompt` is an unattended caller's:
+   * nothing is pressed at a pane showing a blocking prompt or a startup wait, read at the moment of the press.
+   */
+  interrupt(
+    ferret: FerretId,
+    request: InterruptRequest & { readonly refuseOverPrompt?: true },
+  ): Promise<Result<InterruptOutcome, MailboxRefusal>>;
   sends(ferret: FerretId, cursor?: string): Promise<SendListResponse>;
   sendRecord(ferret: FerretId, sendId: string): Promise<SendRecord | undefined>;
   retrySend(ferret: FerretId, sendId: string, force?: boolean): Promise<Result<SendRecord, MailboxRefusal>>;

@@ -36,6 +36,7 @@ import {
   exchangeSends,
   limitedFerrets,
   livenessTargets,
+  modelEvidence,
   readFleet,
   reviveEventsOf,
   statusOf,
@@ -87,9 +88,10 @@ import {
   WardenSweepLoop,
   type StuckAskerPorts,
   WardenStuckAsker,
-  ACTIVE_MONITORED,
   WardenStuckLadder,
   WardenSweepService,
+  liveGate,
+  parseWardenRuntimeState,
   type WardenSpawner,
   type WardenReadScope,
   wardenTriggerEnabled,
@@ -128,6 +130,11 @@ export interface WardenHost {
   readonly terminals?: () => TerminalsApi | undefined;
   /** Browsers, when it is on: it closes the browsers left under a ferret's pane. Off, that check does not run. */
   readonly browsers?: () => BrowsersApi | undefined;
+  /**
+   * A clock that only goes forward and is never set, in milliseconds: how long a ferret was REALLY watched (the five quiet minutes after
+   * an interrupt are counted on it, never on the wall clock a person or NTP can move). Absent: `performance.now()`. A test lends one.
+   */
+  readonly monotonicMs?: () => number;
   /**
    * The built-in dialog rules each harness plugin provides, read now (`warden.dialog-rules.<harness>`): a harness that
    * provides none, or whose plugin is off, has none. Absent: no built-in rules at all.
@@ -232,18 +239,29 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   // its transcript tail; the monitor folds them into the ledger the sus classifiers read and says which ferrets it is
   // watching. It runs only while Terminals is on: off, no ferret is looked at, Ferrets' own account stands in (a
   // running ferret counts as watched) and `dead_monitor`, `sus_*` and `agent_frozen` do not run.
+  /** One look at a ferret: its own pane, the transcript's growth, and what the MODEL wrote (by author). Total. */
+  const takeSample = async (target: { readonly id: string }): Promise<LivenessSample> => {
+    const pane = terminals();
+    if (pane === undefined) return {};
+    const [sample, transcriptHash, model] = await Promise.all([
+      pane.liveness(target.id as FerretId).catch((): LivenessSample => ({})),
+      transcriptDigest(conversation, target.id as FerretId),
+      modelEvidence(conversation, target.id as FerretId),
+    ]);
+    return {
+      ...sample,
+      ...(transcriptHash === undefined ? {} : { transcriptHash }),
+      ...(model === undefined ? {} : { model }),
+    };
+  };
   const liveness = new WardenLivenessMonitor(
     {
       targets: async () => livenessTargets(await fleetNow()),
-      sample: async target => {
-        const pane = terminals();
-        if (pane === undefined) return {};
-        const [sample, transcriptHash] = await Promise.all([
-          pane.liveness(target.id as FerretId).catch((): LivenessSample => ({})),
-          transcriptDigest(conversation, target.id as FerretId),
-        ]);
-        return { ...sample, ...(transcriptHash === undefined ? {} : { transcriptHash }) };
-      },
+      sample: takeSample,
+      // A nudge Mailbox only queued has landed when its send says `delivered`; anything else is not a receipt.
+      receipt: async (ferret, sendId) =>
+        (await conversation.sendRecord(ferret as FerretId, sendId).catch(() => undefined))?.fate === 'delivered',
+      monotonicMs: () => (host.monotonicMs ?? stopwatch.monotonicMs)(),
       // The model step (Surfaces S2): one question about a quiet ferret whose signals are mixed, before it is nudged.
       // The call is made outside the sweep's exclusive section; only counting it in is done inside.
       judge: async (target, look) => {
@@ -558,12 +576,61 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const stuckAsker = new WardenStuckAsker(stuckPorts);
   // Steps 3 and 4 of the stuck ladder (`stuck-ladder.ts`): interrupt a ferret that did not answer the nudge, stop one that did not
   // answer that, and tell its lead. A ferret counts as working while its status says so, or says the ladder interrupted it.
+  const launchKey = async (id: string): Promise<string> =>
+    `L${parseWardenRuntimeState(await stuckPorts.state.read()).launches?.[id] ?? 0}`;
+  /** Anything of the owner's: Accounts' hold, then every surface. Whatever cannot be proved clear is held. */
+  const ladderHeld = async (id: string): Promise<string | undefined> => {
+    const held = await ownerHeld(id);
+    if (held !== undefined) return held;
+    const pane = terminals();
+    if (pane === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
+    const open = await pane.of(id as FerretId).catch(() => undefined);
+    if (open === undefined) return 'whether it has a terminal open could not be read';
+    if (open.some(terminal => terminal.viewers > 0)) return 'someone has a terminal of it open';
+    // GAP(warden): whether a browser page was HANDED to the owner is not on any port the Warden reads, so a ferret holding one is left alone.
+    const pages = await browsers()
+      ?.pagesOf(id as FerretId)
+      .catch(() => undefined);
+    if (browsers() !== undefined && pages === undefined) return 'whether it has a browser page open could not be read';
+    if (pages !== undefined && pages.length > 0)
+      return 'it holds a browser page, and whether it was handed to the owner cannot be proved';
+    return undefined;
+  };
   const stuckLadder = new WardenStuckLadder({
     remedies,
-    ownerHold: ownerHeld,
-    working: async id => {
-      const status = (await fleetNow()).find(session => session.config.id === id)?.state.status;
-      return status !== undefined && (ACTIVE_MONITORED.includes(status) || status === 'interrupted');
+    gate: async (id, act, episode) =>
+      await liveGate(
+        {
+          ferret: async ferret => {
+            const found = await ferrets.get(ferret as FerretId);
+            if (found === undefined) return undefined;
+            return {
+              state: found.state,
+              mode: found.mode ?? 'interactive',
+              waiting: found.waiting !== undefined,
+              ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
+              finished: found.finishedAt !== undefined,
+            };
+          },
+          prompt: async ferret => await ferrets.prompt?.(ferret as FerretId),
+          ownerHold: ladderHeld,
+          launch: launchKey,
+          launchedSince: (ferret, ms) => liveness.launchedSince(ferret, ms),
+          fresh: async ferret => {
+            const target = livenessTargets(await fleetNow()).find(candidate => candidate.id === ferret);
+            if (target === undefined) return 'it is not in the fleet';
+            return liveness.freshLife(target, await takeSample(target));
+          },
+          nowMs,
+        },
+        id,
+        act,
+        episode,
+      ),
+    launch: launchKey,
+    ended: async id => {
+      const found = await ferrets.get(id as FerretId);
+      return found === undefined || found.state === 'stopped' ? 'ended' : 'live';
     },
     lead: async request => await leadTeller.tell(request),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
@@ -801,7 +868,11 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return await service.investigationStatus(ferret);
     },
     leave: async (ferret, duration) => await loop.exclusive(async () => await service.leaveAlone(ferret, duration)),
-    launched: ferret => liveness.launched(ferret),
+    launched: ferret => {
+      liveness.launched(ferret);
+      // Durable too, so an episode begun on an earlier launch is never acted on after a restart: counted inside the sweep chain.
+      void loop.exclusive(async () => await service.noteLaunch(ferret)).catch(() => undefined);
+    },
     nudgeSweep: trigger => {
       void service
         .currentConfig()
@@ -828,6 +899,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
           const nudgeAllowed = config.enabled && config.mayActAlone.nudge;
           const events = await liveness.tick({ nudgeAllowed, interrupted: await service.interrupted() });
           const result = await loop.exclusive(async () => await service.reflex(events));
+          // What Mailbox said of each nudge: step 3 may follow only one that was delivered to this launch.
+          for (const nudge of result.nudges) liveness.nudgeSent(nudge.sessionId, nudge.sendId, nudge.delivered);
           if (result.frozen) loop.trigger();
         } catch (error) {
           kernel.log.warn('warden: a liveness tick failed', { error: String(error) });

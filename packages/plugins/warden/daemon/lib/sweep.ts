@@ -184,7 +184,7 @@ import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
 import { sendToLead } from './lead-teller.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
-import { isLadderEvent, type LadderEvent, type ReflexEvent } from './liveness-monitor.ts';
+import { type InterruptWatch, isLadderEvent, type LadderEvent, type ReflexEvent } from './liveness-monitor.ts';
 import type { WardenStuckLadder } from './stuck-ladder.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
 import {
@@ -1417,12 +1417,19 @@ export class WardenSweepService {
    * Act on what one liveness tick found. A quiet ferret is nudged only while the Warden is on and the
    * owner lets it nudge alone, and every nudge is listed under Recent actions. A frozen one is NOT acted
    * on here: it is journalled, and the next sweep raises it as a flag that goes through the layers like
-   * any other. Answers whether anything froze, so the caller can bring that sweep forward.
+   * any other. Answers whether anything froze, so the caller can bring that sweep forward, and each nudge it typed with what
+   * Mailbox said of it (the monitor lets step 3 follow only a DELIVERED one).
    */
-  async reflex(events: readonly (ReflexEvent | LadderEvent)[]): Promise<{ readonly frozen: boolean }> {
-    if (events.length === 0) return { frozen: false };
+  async reflex(events: readonly (ReflexEvent | LadderEvent)[]): Promise<{
+    readonly frozen: boolean;
+    readonly nudges: readonly { readonly sessionId: string; readonly delivered: boolean; readonly sendId?: string }[];
+  }> {
+    const nudges: { sessionId: string; delivered: boolean; sendId?: string }[] = [];
+    if (events.length === 0 && this.ports.ladder === undefined) return { frozen: false, nudges };
     const config = parseStoredWardenConfig(await this.ports.config.read()).config;
     let state = parseWardenRuntimeState(await this.ports.state.read());
+    // A ladder episode with a step still owed (a stop's result, a lead not yet told) is settled whether or not a tick has news.
+    if (events.length === 0 && Object.keys(state.interrupted ?? {}).length === 0) return { frozen: false, nudges };
     const at = new Date(this.ports.nowMs()).toISOString();
     const ladderEvents: LadderEvent[] = [];
     for (const event of events) {
@@ -1447,7 +1454,9 @@ export class WardenSweepService {
         actor: 'auto' as const,
       };
       try {
-        await this.ports.remedies.nudge(event.sessionId, REFLEX_NUDGE_MESSAGE);
+        const receipt = await this.ports.remedies.nudgeReceipt?.(event.sessionId, REFLEX_NUDGE_MESSAGE);
+        if (receipt === undefined) await this.ports.remedies.nudge(event.sessionId, REFLEX_NUDGE_MESSAGE);
+        else nudges.push({ sessionId: event.sessionId, ...receipt });
         state = this.recordAction(state, {
           ...base,
           outcome: 'done',
@@ -1463,7 +1472,7 @@ export class WardenSweepService {
       }
     }
     // Steps 3 and 4 of the stuck ladder: interrupt a ferret that did not answer the nudge, stop one that did not answer that.
-    if (this.ports.ladder !== undefined && ladderEvents.length > 0) {
+    if (this.ports.ladder !== undefined) {
       const pass = await this.ports.ladder.run(
         ladderEvents,
         config,
@@ -1473,13 +1482,30 @@ export class WardenSweepService {
       state = pass.acts.reduce((current, act) => this.recordAction(current, act), pass.state);
     }
     await this.ports.state.write(state);
-    return { frozen: events.some(event => event.kind === 'frozen') };
+    return { frozen: events.some(event => event.kind === 'frozen'), nudges };
   }
 
-  /** The ferrets the stuck ladder has interrupted (id → when): the monitor's next tick watches for their answer. */
-  async interrupted(): Promise<ReadonlyMap<string, string>> {
+  /** The ladder's episodes (id → where each stands): the monitor's next tick watches the ones that wait for an answer. */
+  async interrupted(): Promise<ReadonlyMap<string, InterruptWatch>> {
     const state = parseWardenRuntimeState(await this.ports.state.read());
-    return new Map(Object.entries(state.interrupted ?? {}).map(([id, record]) => [id, record.at]));
+    return new Map(
+      Object.entries(state.interrupted ?? {}).map(([id, record]) => [
+        id,
+        {
+          phase: record.phase ?? 'intended',
+          ...(record.pressedAt === undefined ? {} : { pressedAt: record.pressedAt }),
+        },
+      ]),
+    );
+  }
+
+  /** One more launch of a ferret, as this Warden heard it: an episode that began before it is for a ferret that is gone. */
+  async noteLaunch(sessionId: string): Promise<void> {
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    await this.ports.state.write({
+      ...state,
+      launches: { ...state.launches, [sessionId]: (state.launches?.[sessionId] ?? 0) + 1 },
+    });
   }
 
   /**
