@@ -1,0 +1,47 @@
+import {
+  HOST_METHODS,
+  type HostMethodName,
+  type ProcessGrants,
+  type RootGrant,
+  type StateGrant,
+} from '../../../contract/bus/index.ts';
+
+/**
+ * What a hosted process may touch comes from its OWNER's manifest and never more (docs/process-bus.md rule 4). The
+ * inputs here are already decided by the host: the roots and state files it resolved inside the owner's declared
+ * folders. This only joins them with the host methods the owner's `tail` half asks for.
+ */
+export interface OwnerDeclaration {
+  /** The host methods the owner's `tail` half names. Absent: none (there is no default of "all"). */
+  readonly hostMethods?: readonly string[];
+  /** What the owner's `permissions` allow, only as far as a host method needs it. */
+  readonly permissions?: {
+    readonly network?: readonly unknown[];
+    readonly spawn?: readonly unknown[];
+    readonly secrets?: readonly string[];
+  };
+  readonly roots?: readonly RootGrant[];
+  readonly state?: readonly StateGrant[];
+  readonly masks?: boolean;
+}
+
+/** A host method that needs a permission the owner must also hold; every other one is the owner's to ask for. */
+const NEEDS: Readonly<Partial<Record<HostMethodName, (declaration: OwnerDeclaration) => boolean>>> = {
+  fetch: declaration => (declaration.permissions?.network?.length ?? 0) > 0,
+  spawn: declaration => (declaration.permissions?.spawn?.length ?? 0) > 0,
+  'secret.use': declaration => (declaration.permissions?.secrets?.length ?? 0) > 0,
+};
+
+/** The host methods one owner may call: what it named, that exists, and that its permissions allow. In `HOST_METHODS` order. */
+export function hostMethodsFor(declaration: OwnerDeclaration): readonly HostMethodName[] {
+  const named = new Set(declaration.hostMethods ?? []);
+  return HOST_METHODS.filter(method => named.has(method) && (NEEDS[method]?.(declaration) ?? true));
+}
+
+export function grantsFor(declaration: OwnerDeclaration): ProcessGrants {
+  return {
+    roots: declaration.roots ?? [],
+    masks: declaration.masks ?? false,
+    state: declaration.state ?? [],
+  };
+}

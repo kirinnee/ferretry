@@ -1,0 +1,255 @@
+import { milliseconds } from '@ferretry/std';
+import {
+  BUS_LIMITS,
+  type BuildHash,
+  type BusCloseCode,
+  type BusPeer,
+  type HostToProcessFrame,
+  type ProcessEpoch,
+  type ProcessIdentity,
+  type ProcessInstance,
+  type ProcessState,
+  type ProcessStatus,
+  type SendableApi,
+} from '../../../contract/bus/index.ts';
+import type { PluginId } from '../../../contract/ids.ts';
+import type { Cancel, Clock } from '../../../contract/ports/clock.ts';
+import {
+  BusEngine,
+  FramedTransport,
+  parkedPeer,
+  type ByteLink,
+  type EngineMethod,
+  type RawHandler,
+} from '../../../bus/index.ts';
+import { backoffMs, HostedBudget, type RunEnd } from './budget.ts';
+import { grantsFor, hostMethodsFor, type OwnerDeclaration } from './grants.ts';
+import { admitHello, type Launched } from './hello.ts';
+import { closedPeer } from './closed-peer.ts';
+import type { HostedKind } from './kinds.ts';
+import type { LaunchPlan } from './launch.ts';
+
+/** One started process, as the supervisor sees it: the bytes to and from it, when it is gone, and a way to end it. */
+export interface HostedChild {
+  readonly link: ByteLink;
+  /** Resolves once, with the exit code or the signal name. */
+  readonly exited: Promise<number | string>;
+  /** Ends it now (SIGKILL). Safe after it has exited. */
+  kill(): void;
+}
+
+/** The port that starts a process from a plan. A rejection means it could not be started. */
+export interface HostedSpawn {
+  start(plan: LaunchPlan): Promise<HostedChild>;
+}
+
+export interface SupervisorOptions {
+  readonly kind: HostedKind;
+  readonly owner: PluginId;
+  readonly instance: ProcessInstance;
+  /** The hash of the program started: this build of `fyd`. */
+  readonly build: BuildHash;
+  readonly clock: Clock;
+  readonly spawn: HostedSpawn;
+  /** The plan for one start (the confinement is probed there, so the supervisor never knows the platform). */
+  readonly planFor: (launched: Launched) => Promise<LaunchPlan>;
+  /** What the owner's manifest allows this process, read at each start. */
+  readonly declaration: () => OwnerDeclaration;
+  /** What the host answers to the process's own requests (host methods). Nothing is answered by default. */
+  readonly methods?: Readonly<Record<string, EngineMethod>>;
+  readonly handlers?: Readonly<Record<string, RawHandler>>;
+}
+
+/**
+ * THE SUPERVISOR of ONE hosted process (kind, owner and instance). It starts the program, runs the bus's host end over
+ * its stdio, judges the hello, and decides what every end means: an end the host did not ask for is a crash against
+ * the budget (`budget.ts`), and a crashed process is started again after a backoff, the old one having EXITED first
+ * (S4: a new Tail host started while the old one was still being torn down died on a locked database). The third
+ * crash in ten minutes PARKS it: nothing restarts it until {@link HostedSupervisor.start} is called again by the owner.
+ *
+ * It owns no policy about what the process does; `declaration` and the handlers come from the host's composition.
+ */
+export class HostedSupervisor {
+  private readonly budget: HostedBudget;
+  private current: ProcessState = 'stopped';
+  private epoch = 0;
+  private launched: Launched | undefined;
+  private engine: BusEngine | undefined;
+  private run: Run | undefined;
+  private timer: Cancel | undefined;
+
+  constructor(private readonly options: SupervisorOptions) {
+    this.budget = new HostedBudget(() => options.clock.nowMs());
+  }
+
+  /** Starts it (the owner's yes). A parked process gets a clean slate; one already running is left alone. */
+  async start(): Promise<void> {
+    if (this.current === 'parked') this.budget.reset();
+    else if (this.current !== 'stopped') return;
+    await this.launch();
+  }
+
+  /** Stops it on request: drain it, then end it once it has said it is done (or the drain ran out). Never counted. */
+  async stop(): Promise<void> {
+    const run = this.run;
+    this.timer?.();
+    this.timer = undefined;
+    if (run === undefined || run.over) {
+      if (this.current !== 'parked') this.current = 'stopped';
+      return;
+    }
+    run.asked = true;
+    this.current = 'draining';
+    // `drain` closes the bus either way (`drained`), which finishes the run: the process is then ended and waited for.
+    await this.engine?.drain();
+    await run.finished;
+  }
+
+  /** The host end of the bus while a process is up, for requests and streams: `parked` and `closed` answer by themselves. */
+  peer<Remote extends SendableApi<Remote>>(who: Parameters<BusEngine['peer']>[0]): BusPeer<Remote> {
+    if (this.current === 'parked') return parkedPeer<Remote>();
+    if (this.current !== 'up' || this.engine === undefined) return closedPeer<Remote>();
+    return this.engine.peer<Remote>(who);
+  }
+
+  status(): ProcessStatus {
+    const identity: ProcessIdentity = this.launched?.identity ?? {
+      kind: this.options.kind.kind,
+      owner: this.options.owner,
+      instance: this.options.instance,
+      epoch: 0 as ProcessEpoch,
+    };
+    const last = this.budget.lastExit;
+    return {
+      identity,
+      state: this.current,
+      budget: this.budget.state,
+      ...(last === undefined ? {} : { lastExit: last }),
+    };
+  }
+
+  // ─── one start ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  private async launch(): Promise<void> {
+    const { options } = this;
+    // An epoch is larger than every earlier one, across daemon restarts too: the clock's own millisecond count.
+    this.epoch = Math.max(this.epoch + 1, options.clock.nowMs());
+    const launched: Launched = {
+      identity: {
+        kind: options.kind.kind,
+        owner: options.owner,
+        instance: options.instance,
+        epoch: this.epoch as ProcessEpoch,
+      },
+      build: options.build,
+    };
+    this.launched = launched;
+    this.current = 'starting';
+    let child: HostedChild;
+    try {
+      child = await options.spawn.start(await options.planFor(launched));
+    } catch {
+      // Could not even start: a crash like any other, so a program that never starts parks instead of looping.
+      this.settle({ cause: 'exit', code: 'not-started' });
+      return;
+    }
+    const run = new Run(child);
+    this.run = run;
+    const declaration = options.declaration();
+    const unwell = { said: false };
+    const engine = new BusEngine({
+      side: 'host',
+      transport: new FramedTransport<HostToProcessFrame>(child.link, BUS_LIMITS.maxFrameBytes),
+      clock: options.clock,
+      admit: hello => {
+        const admission = admitHello(hello, {
+          launched,
+          kind: options.kind,
+          grants: grantsFor(declaration),
+          hostMethods: hostMethodsFor(declaration),
+          budget: this.budget.state,
+          parked: this.budget.parked,
+        });
+        if (admission.ok) this.current = 'up';
+        return admission;
+      },
+      methods: options.methods ?? {},
+      handlers: options.handlers ?? {},
+      lanes: options.kind.lanes,
+      hooks: {
+        onUnwell: () => {
+          unwell.said = true;
+        },
+      },
+    });
+    this.engine = engine;
+    engine.onClosed(closed => {
+      if (run.over) return;
+      const end = endOf(closed.code, run.asked, unwell.said);
+      // `ended` is the pipe closing: the exit that follows says why. Anything else ends the run now, and the process with it.
+      if (end !== undefined) this.finish(run, end);
+    });
+    void child.exited.then(code =>
+      this.finish(run, run.asked ? { cause: 'asked' } : unwell.said ? { cause: 'unwell' } : { cause: 'exit', code }),
+    );
+    engine.start();
+  }
+
+  private finish(run: Run, end: RunEnd): void {
+    if (run.over) return;
+    run.over = true;
+    this.engine?.close('ended');
+    run.child.kill();
+    void run.child.exited.then(() => {
+      run.settleFinished();
+      this.settle(end);
+    });
+  }
+
+  /** The run is over and its process gone: count it, then restart, park or stop. */
+  private settle(end: RunEnd): void {
+    const { next } = this.budget.record(end);
+    this.engine = undefined;
+    this.current = next;
+    if (next !== 'restarting') return;
+    const wait = backoffMs(this.budget.state.crashes);
+    this.timer = this.options.clock.after(milliseconds(wait), () => {
+      this.timer = undefined;
+      void this.launch();
+    });
+  }
+}
+
+class Run {
+  over = false;
+  asked = false;
+  readonly finished: Promise<void>;
+  settleFinished!: () => void;
+
+  constructor(readonly child: HostedChild) {
+    this.finished = new Promise(resolve => {
+      this.settleFinished = resolve;
+    });
+  }
+}
+
+/** What a bus close means for the budget, or `undefined` when the exit that follows will say. */
+export function endOf(code: BusCloseCode, asked: boolean, unwell: boolean): RunEnd | undefined {
+  if (asked) return { cause: 'asked' };
+  if (unwell) return { cause: 'unwell' };
+  switch (code) {
+    case 'missed-beats':
+      return { cause: 'missed-beats' };
+    case 'overflow':
+      return { cause: 'overflow' };
+    case 'refused':
+      return { cause: 'refused' };
+    case 'too-large':
+    case 'malformed':
+      return { cause: 'broke-the-wire' };
+    case 'drained':
+      return { cause: 'asked' };
+    case 'ended':
+      return undefined;
+  }
+}

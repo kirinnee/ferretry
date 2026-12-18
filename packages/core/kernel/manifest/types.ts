@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type { Op } from '../contract/act.ts';
 import type { ConfigDef, EventDef, HookDef, PortToken, StateFileDef } from '../contract/define.ts';
+import type { HostMethodName } from '../contract/bus/index.ts';
 import type { ItemKind, PluginApi } from '../contract/ids.ts';
 import type { ManifestKernelFields } from '../contract/kernel.ts';
 import type { PublicDoorPermission, RootName, RouteKey } from '../contract/ports.ts';
@@ -501,6 +502,20 @@ export interface PrivacyDecl {
   readonly public?: readonly PublicFileDecl[];
 }
 
+/**
+ * The plugin's TAIL half: code the Tail host loads and runs for it (translators, channels). It runs in the host's own
+ * process, never the daemon's, and gets only what its `welcome` grants: the host methods named here, each also held to
+ * the plugin's `permissions`. A plugin with no `tail` runs nothing there.
+ */
+export interface TailHalfDecl {
+  /** The module the Tail host loads, relative to the plugin folder. */
+  readonly entry: string;
+  readonly translators?: readonly string[];
+  readonly channels?: readonly string[];
+  /** The host methods the half may call. Absent: none. */
+  readonly hostMethods?: readonly HostMethodName[];
+}
+
 // the manifest ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The one declaration (§3.3). Plain data; every field of the "Every field" table. */
@@ -588,4 +603,7 @@ export interface Manifest extends ManifestKernelFields {
 
   /** The state files a ferret must never reach, and the secret-named ones that are safe (`PrivacyDecl`). */
   readonly privacy?: PrivacyDecl;
+
+  /** The half the Tail host runs for this plugin. */
+  readonly tail?: TailHalfDecl;
 }

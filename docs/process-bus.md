@@ -7,7 +7,8 @@ Later, background jobs and terminals will too.
 - **Fixed now (CORE-30a):** the frames, ids, versions, limits, grants and error sentences.
   They are types in `packages/core/kernel/contract/bus/`, imported as `@ferretry/kernel/contract/bus`.
 - **Built (FT-2):** the engine and the byte transports (`MessagePort`, stdio pipes, a socket), in `packages/core/kernel/bus/` (imported as `@ferretry/kernel/bus`): [what the engine does](#what-the-engine-does), [what the transports do](#what-the-transports-do).
-- **Not built yet:** launch, slices, hello checks and the crash supervisor's restarts (FT-3), and the host link (FT-4).
+- **Built (FT-3):** launch in a slice, hello checks, grants from the manifest and the crash supervisor, in `packages/core/kernel/host/hosted/`: [what hosting does](#what-hosting-does).
+- **Not built yet:** the host link (FT-4), and anything that starts the supervisor at boot (the Tail host's own PR).
 - **Build on it now:** CP-3 (`@ferretry/plugin-sdk`) can write against these types today.
 
 ## The rules
@@ -265,7 +266,8 @@ The engine is library code. Nothing boots it yet. It implements the frames above
   closes the bus `missed-beats`. `CrashBudget` is the 3-in-10-minutes rule; `parkedPeer` answers `parked`.
 - **Nothing blocks.** A transport that is `full` gets an outbox of 256 frames **or 8 MiB** (eight maximum frames),
   whichever comes first, then the bus is closed with the `overflow` code. That is a local close, not the other side
-  ending it, and the supervisor (FT-3) must not count it as a crash. Events, beats and stream items are never held.
+  ending it. **The host's supervisor counts it as a crash anyway** (FT-3, decided on purpose): on the host's side it means the
+  process stopped reading, so a restart meets the same wall, and an uncounted `overflow` would restart for ever without reaching the park. Events, beats and stream items are never held.
 - **Ids are matched by caller, principal and id.** Over the host link a forwarder prefixes its own name onto an id (FT-4); the engine reads an id as opaque text.
 
 ## What the transports do
@@ -277,6 +279,28 @@ A transport carries length-prefixed frames as bytes and nothing else; it holds n
 - **Stdio and socket.** The adapters open **no listener** and no TCP. The socket's path, its `0600` file and `0700`
   directory permissions and any check of who connected are **not here**: the code that creates the socket (FT-3, and
   FT-4 for a remote host) owns them. The adapter cannot enforce them.
+
+## What hosting does
+
+`fyd tails` and `fyd work` are the daemon's own program run as a hosted process. Nothing runs inside them yet: a hosted process
+says hello, beats, and drains when asked. The code is `host/hosted/`; the supervisor is not started at boot yet.
+
+- **Launch.** On Linux the process starts as `systemd-run --user --scope` in `<product>_<kind>.slice` with `MemoryHigh`, `MemoryMax`,
+  `TasksMax` and `CPUWeight`. The exact scope is run around `true` first; if the user's manager refuses it, the process runs
+  **unconfined and the plan says why** (`limits not enforced: …`), never a start that fails with no process. **macOS is a stub**: no launchd path is
+  built, so it runs unconfined with a sentence that says so.
+- **Identity.** The process learns who it is from one environment variable (`FYD_HOSTED`: kind, owner, instance, epoch, build). It
+  repeats that in its hello. An epoch is the clock's millisecond count at least, and always above the last one, so it never repeats across a daemon restart.
+- **Hello.** Checked in this order: parked, protocol, identity (kind, owner, instance), epoch (older → `stale-epoch`, newer → `unknown-process`),
+  build. The welcome carries the kind's beat pair, the grants and the host methods.
+- **Grants.** A process gets only the host methods its owner's manifest `tail` half names, and `fetch`, `spawn` and `secret.use` also need the
+  owner's `network`, `spawn` or `secrets` permission. No default of "all".
+- **Crashes.** Every end the host did not ask for counts: an exit, missed beats (the hello timeout too), `unwell`, `overflow`, a refused
+  hello and a broken wire. A stop on request never counts. A restart waits 1 s, doubling to 30 s, and **waits for the old process to exit first**
+  (a new Tail host started while the old one was being torn down died on a locked database). The third crash in ten minutes parks it.
+- **Numbers (S4).** The Tail host's slice: `MemoryHigh` 1.5 GiB and `MemoryMax` 2 GiB (G: one worst-case probe-load peak was 1.31 GB, never run
+  in a slice), the default beat (the longest loop stall seen was ~110 ms, M). Lanes `translate 5, send 5, approval 2, mcp 3, stop 4` (G): the lanes
+  other than `stop` add up to less than the 16 per caller, so a caller's own `stop` always has a slot. The Work host's numbers are guesses until it runs something.
 
 ## What CORE-30 builds
 
