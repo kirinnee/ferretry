@@ -787,7 +787,8 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
     listed.map(async item => {
       const identity = {
         id: pageId(item),
-        ...(incognito.has(item) ? { incognito: true } : {}),
+        // Popups inherit their throwaway context too; they must never acquire the shared profile's login scope.
+        ...(item.context() !== requireContext() ? { incognito: true } : {}),
         ...(openers.has(item) ? { openerId: openers.get(item) } : {}),
       };
       try {

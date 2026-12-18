@@ -394,6 +394,7 @@ interface Running {
   /** Worker page serials never repeat within a run: a late snapshot must not resurrect a closed page. */
   readonly closedPages: Set<string>;
   closed: boolean;
+  closingPages: number;
   readonly viewers: Set<Viewer>;
   /** Page id → the session it belongs to. A popup belongs to its opener's session. */
   readonly owners: Map<string, string>;
@@ -444,6 +445,12 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   ownsId(sessionId: string, key: string): boolean {
     return this.run !== undefined && this.owned(this.run, sessionId).some(page => page.id === key);
+  }
+
+  /** The machine-local shared profile a held page belongs to; incognito never participates in saved logins. */
+  async profileOf(sessionId: string, key: string): Promise<string | undefined> {
+    const page = this.run === undefined || this.run.closed ? undefined : this.page(this.run, sessionId, key);
+    return page === undefined || page.incognito === true ? undefined : this.identity;
   }
 
   /** How many pages this session has open in this identity's browser, as last reported. */
@@ -529,6 +536,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         );
       } finally {
         this.opening -= 1;
+        if (this.run !== undefined) await this.stopIfEmpty(this.run);
       }
     }
     const run = this.requireRunning();
@@ -583,6 +591,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       return this.named(run, opened.actedPageId);
     } finally {
       this.opening -= 1;
+      if (this.run !== undefined) await this.stopIfEmpty(this.run);
     }
   }
 
@@ -886,6 +895,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         if (run === undefined || run.closed || run.driver !== driver) return;
         const page = run.seen.get(pageId);
         if (page !== undefined) this.release(run, this.ownerOf(run, page), pageId);
+        void this.stopIfEmpty(run);
       });
       const initial = pageOf(await driver.location());
       const snapshot = { ...initial, pages: initial.pages.filter(page => !closedPages.has(page.id)) };
@@ -897,6 +907,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         lifetimes: new Map(snapshot.pages.map(page => [page.id, new PageLifetime()])),
         closedPages,
         closed: false,
+        closingPages: 0,
         viewers: new Set(),
         owners: new Map(),
         names: new Map(),
@@ -952,13 +963,27 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   private async closeIn(run: Running, sessionId: string, pageId: string): Promise<void> {
-    const before = run.seen.generation;
-    const result = await run.driver.closePage(pageId);
-    // A successful daemon close confirms this id ended even when its answer carries an older page list.
-    run.closedPages.add(pageId);
-    if (run.seen.has(pageId) || run.owners.has(pageId)) this.release(run, sessionId, pageId);
-    this.observe(run, pageOf(result), before);
-    this.touch(run);
+    // Native close events precede the request's reply. Keep the worker until all close replies arrive,
+    // without queueing a person's Close behind an agent act it may need to unstick (e.g. a dialog).
+    run.closingPages += 1;
+    try {
+      const before = run.seen.generation;
+      const result = await run.driver.closePage(pageId);
+      // A successful daemon close confirms this id ended even when its answer carries an older page list.
+      run.closedPages.add(pageId);
+      if (run.seen.has(pageId) || run.owners.has(pageId)) this.release(run, sessionId, pageId);
+      this.observe(run, pageOf(result), before);
+      this.touch(run);
+    } finally {
+      run.closingPages -= 1;
+      await this.stopIfEmpty(run);
+    }
+  }
+
+  /** The disk lease is still owned by Chrome; its existing teardown releases it only after both children die. */
+  private async stopIfEmpty(run: Running): Promise<void> {
+    if (this.run === run && !run.closed && this.opening === 0 && run.closingPages === 0 && this.sessionPages(run) === 0)
+      await this.stop();
   }
 
   /** Capture ordering BEFORE the asynchronous list, whose enrichment can finish after a different page's act. */

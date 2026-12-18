@@ -198,7 +198,15 @@ export interface BrowsersIdentities {
   guide(guide: BrowserIdentityGuide): void;
 }
 
+/** Profile identity only, scoped to this machine. Login coordination keys on this, never on a page or session. */
+export interface BrowserProfileScopePort {
+  /** Only a page this ferret owns; absent for incognito, closed or another ferret's pages. No page content leaves. */
+  profileOf(ferret: FerretId, key: string): Promise<string | undefined>;
+}
+
 export interface BrowsersApi {
+  /** Per-profile coordination seam for Accounts. It conveys ownership, without implementing a login lock. */
+  readonly profiles?: BrowserProfileScopePort;
   /** Secure copy's reach (docs/secure-copy.md): present for Accounts only. */
   readonly copy?: BrowsersCopyApi;
   /** Which identity a site lives in and how a login page is signed back in (W-124 U7): present for Accounts only. */
