@@ -192,6 +192,43 @@ describe('the first race decides, and every later walk on the page uses that win
     r.fx.layer.close();
   });
 
+  test('Auto: a direct frame followed by a close before acceptance still continues into the tunnel/relay race', async () => {
+    // Arrange: direct sends the rendezvous ready frame, then closes on the first handshake frame.
+    const tunnelDialled = Promise.withResolvers<void>();
+    const { r, ask } = await page(
+      {
+        [DIRECT_HOST]: { kind: 'carries', carrier: 'direct', dropAfterFrames: 1 },
+        [TUNNEL_HOST]: { kind: 'silent' },
+        [RELAY_HOST]: carries('relay'),
+      },
+      {
+        preference: 'auto',
+        chosen: true,
+        published: [{ kind: 'direct', url: DIRECT }, ...PUBLISHED],
+        openSocket: network => url => {
+          const socket = network.openSocket(url);
+          if (new URL(url).host === TUNNEL_HOST) tunnelDialled.resolve();
+          return socket;
+        },
+      },
+    );
+    try {
+      // Act: the shell opens a replacement session on the same walk after the unsent direct close.
+      const actual = ask();
+      await Promise.race([tunnelDialled.promise, actual]);
+
+      // Assert: the continued walk races, and the healthy relay carries without a join-cap timeout.
+      expect(hostsOf(r.network.dialled)).toEqual([DIRECT_HOST, TUNNEL_HOST]);
+      r.timers.fireExactly(HEAD_START_MS);
+      expect(await actual).toBe(200);
+      expect(hostsOf(r.network.dialled)).toEqual([DIRECT_HOST, TUNNEL_HOST, RELAY_HOST]);
+      expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay']);
+      expect(r.network.records(DIRECT_HOST)).toEqual([]);
+    } finally {
+      r.fx.layer.close();
+    }
+  });
+
   test('a walk that waited on a race that never ended stops waiting, and races on its own', async () => {
     const { r, ask } = await page({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: { kind: 'silent' } });
     const first = ask();

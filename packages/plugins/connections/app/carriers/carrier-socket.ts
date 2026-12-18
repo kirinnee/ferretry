@@ -138,6 +138,8 @@ export interface LegFailure {
 
 /** What the walk reports, so the router can decide and the health model can keep score. */
 export interface WalkObserver {
+  /** A socket starts on this walk, including a replacement after an unsent session ended. */
+  started?(): void;
   /** A leg was passed over untried. */
   untried(method: ConnectionMethod, detail: string): void;
   /** A leg dialled in a race lost it (another carrier's first frame came first): slower, not failed. */
@@ -410,6 +412,7 @@ class WalkingSocket implements ScopedSocket {
       onward: () => this.#onward(),
       requestLost: () => this.#requestLost(),
     };
+    walk.observer.started?.();
     this.#untrack = walk.scope.track(this);
     void this.#walk();
   }

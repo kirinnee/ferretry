@@ -308,7 +308,7 @@ interface WalkPlan {
   raceable?: boolean;
   /** The race this walk is running for its machine, until it commits or gives up. */
   leads?: RaceFlight;
-  /** The session ended: this walk must never become a race lead, even after an awaited check. */
+  /** The current socket ended: it cannot lead a race. A replacement session re-arms the same walk. */
   over?: true;
 }
 
@@ -1152,6 +1152,9 @@ export class CarrierRouter {
       ended: () => {
         plan.over = true;
         plan.leads?.settle();
+      },
+      started: () => {
+        delete plan.over;
       },
       exhausted: (failures: readonly LegFailure[]) => {
         plan.leads?.settle();
