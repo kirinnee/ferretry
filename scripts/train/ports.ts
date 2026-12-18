@@ -50,6 +50,7 @@ export interface GitPort {
 
 export interface OpenTrainPr {
   readonly branch: string;
+  readonly headSha: string;
   readonly base: string;
   readonly title: string;
   readonly body: string;
@@ -82,6 +83,8 @@ export interface GhPort {
   }): Promise<number>;
   /** What one dispatched run says about `files` on commit `sha`, read from its `result.json` (see `lib/probe.ts`). */
   bisectResult(runId: number, files: readonly string[], sha: string): Promise<ProbeVerdict>;
+  /** Confirm an uncertain create before retrying it; refuse a closed, moved or retargeted PR. */
+  findTrainPr(input: OpenTrainPr): Promise<{ readonly number: number; readonly url: string } | undefined>;
   openTrainPr(input: OpenTrainPr): Promise<{ readonly number: number; readonly url: string }>;
   editPr(
     number: number,

@@ -225,7 +225,7 @@ export class GhAdapter implements GhPort {
         started_at?: string;
         completed_at?: string;
         labels: string[];
-        steps?: { conclusion: string | null }[];
+        steps?: { name?: string; conclusion: string | null }[];
       }[];
     };
     return data.jobs.map(job => ({
@@ -348,6 +348,31 @@ export class GhAdapter implements GhPort {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  async findTrainPr(input: OpenTrainPr): Promise<{ readonly number: number; readonly url: string } | undefined> {
+    const owner = this.config.repo.split('/')[0];
+    const prs = (await this.api.get(
+      this.path(`pulls?state=all&head=${encodeURIComponent(`${owner}:${input.branch}`)}&per_page=100`),
+    )) as {
+      number: number;
+      html_url: string;
+      state: string;
+      head: { sha: string; repo: { full_name: string } | null };
+      base: { ref: string };
+    }[];
+    if (prs.length === 0) return undefined;
+    const pr = prs[0];
+    if (
+      prs.length !== 1 ||
+      pr === undefined ||
+      pr.state !== 'open' ||
+      pr.head.sha !== input.headSha ||
+      pr.head.repo?.full_name !== this.config.repo ||
+      pr.base.ref !== input.base
+    )
+      throw new Error(`uncertain opening of ${input.branch}: existing PR is closed or changed; refusing to recreate`);
+    return { number: pr.number, url: pr.html_url };
   }
 
   async openTrainPr(input: OpenTrainPr): Promise<{ readonly number: number; readonly url: string }> {

@@ -15,7 +15,7 @@ export interface RawJob {
   readonly startedAt?: string;
   readonly completedAt?: string;
   readonly labels: readonly string[];
-  readonly steps: readonly { readonly conclusion: string | null }[];
+  readonly steps: readonly { readonly name?: string; readonly conclusion: string | null }[];
 }
 
 const CONCLUSIONS = new Set(['failure', 'cancelled', 'timed_out', 'startup_failure', 'action_required', 'stale']);
@@ -92,12 +92,24 @@ export function failureReport(
     if (job.conclusion === null || !CONCLUSIONS.has(job.conclusion)) continue;
     const kind = jobKind(job.name);
     const log = logs.get(job.id) ?? '';
+    const failedSteps = job.steps.filter(step => step.conclusion === 'failure');
+    // The integration judge also runs real ledger/guarantee checks. Only its explicit dependency-verdict step may
+    // be discounted, and only when a shard actually failed. A ledger/setup failure remains independent evidence.
+    const secondary =
+      job.name === 'Integration Tests' &&
+      failedTestFiles(log).length === 0 &&
+      jobs.some(
+        upstream => /^Integration Shards\b/u.test(upstream.name) && CONCLUSIONS.has(upstream.conclusion ?? ''),
+      ) &&
+      failedSteps.length > 0 &&
+      failedSteps.every(step => step.name === 'Fail when a part failed');
     failed.push({
       name: job.name,
       conclusion: job.conclusion as JobConclusion,
       kind,
       files: kind === 'unit' || kind === 'int' ? failedTestFiles(log) : kind === 'gate' ? gateFiles(log) : [],
       runnerLost: runnerLost(job),
+      ...(secondary ? { secondary: true } : {}),
     });
   }
   return { runId: run.id, url: run.url, jobs: failed, vcpuMinutes: vcpuMinutes(jobs) };

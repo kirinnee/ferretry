@@ -48,6 +48,7 @@ export function dryRun(real: Ports): Ports {
       failureReport: real.gh.failureReport.bind(real.gh),
       vcpuMinutes: real.gh.vcpuMinutes.bind(real.gh),
       reportData: real.gh.reportData.bind(real.gh),
+      findTrainPr: real.gh.findTrainPr.bind(real.gh),
       // Downloading an artifact writes temporary files. Defer this read in a dry run too.
       bisectResult: async run => (say(`read targeted result of run ${run} (artifact download deferred)`), 'running'),
       rerunFailedJobs: async runId => say(`rerun failed jobs of run ${runId}`),

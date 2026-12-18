@@ -20,6 +20,8 @@ export interface FailedJob {
   /** Failing test files (unit, int) or the files a gate names (gate); empty when the report names none. */
   readonly files: readonly string[];
   readonly runnerLost: boolean;
+  /** A judge failed only to repeat an upstream job's verdict. It supplies no independent failure evidence. */
+  readonly secondary?: boolean;
 }
 
 export interface FailureReport {
@@ -66,7 +68,7 @@ export function classify(report: FailureReport): Classification {
   const found = { unit: unique(tests.unit), int: unique(tests.int) };
   if (found.unit.length + found.int.length + gates.length > 0)
     return { kind: 'files', tests: found, gates: unique(gates) };
-  const failed = report.jobs;
+  const failed = report.jobs.filter(job => !job.secondary);
   if (failed.length > 0 && failed.every(isInfra)) return { kind: 'infra', jobs: failed.map(job => job.name) };
   return { kind: 'unknown', jobs: failed.map(job => job.name) };
 }

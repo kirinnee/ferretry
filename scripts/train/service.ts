@@ -49,7 +49,7 @@ import {
   type TrainPrInfo,
   type TrainRecord,
 } from './lib/types.ts';
-import type { NotifyKind, Ports, ReachOf } from './ports.ts';
+import type { NotifyKind, OpenTrainPr, Ports, ReachOf } from './ports.ts';
 import { conflictingWith } from './lib/attribution.ts';
 
 /** The host's `gh` is logged in as someone other than `github.account`: the tick refuses, loudly. */
@@ -311,9 +311,11 @@ class Run {
 
   async tick(): Promise<void> {
     await this.reconcile();
+    if (this.st.current === undefined && this.st.opening !== undefined) await this.finishOpening(true);
     await this.afterLand();
     const train = this.st.current;
-    if (train !== undefined) await this.drive(train);
+    if (train !== undefined && this.snap.trains.some(pr => pr.number === train.prNumber)) await this.drive(train);
+    else if (train !== undefined) this.log(`train ${train.n}: opening recovered; checks will be read next tick`);
     else await this.consider();
     await this.alarms();
     await this.board();
@@ -369,6 +371,19 @@ class Run {
       );
     }
     if (this.st.current === undefined && open.length > 0) await this.recover(open);
+    if (this.st.opening !== undefined) {
+      if (this.st.current?.n === this.st.opening.train.n) {
+        const pending = this.st.opening;
+        this.patchTrain({ kind: pending.train.kind, cutAt: pending.train.cutAt });
+        this.patch({
+          opening: undefined,
+          reviewHoldSince: undefined,
+          followOn: ['night', 'follow-on'].includes(pending.train.kind) ? this.st.followOn : false,
+          ...(pending.nightKey === undefined ? {} : { lastNightKey: pending.nightKey }),
+        });
+      } else if (this.st.current !== undefined)
+        throw new Error('a different train is open while a published opening is pending');
+    }
   }
 
   private validTrain(pr: TrainPrInfo): boolean {
@@ -502,8 +517,7 @@ class Run {
     )
       return this.log(`train ${train.n}: target or manifest changed: not merging`);
     await this.p.git.fetch();
-    if ((await this.p.git.baseSha()) !== train.baseSha)
-      return this.log(`train ${train.n}: the base moved since the cut: not merging`);
+    if (await this.recutMovedBase(train)) return;
     if ((await this.pendingMoved(train)) || (await this.memberDrift(train)))
       return this.log(`train ${train.n}: a member moved since the cut: not merging`);
     await this.p.gh.mergePr(train.prNumber, {
@@ -533,8 +547,7 @@ class Run {
     const hot = this.snap.prs.some(pr => hasLabel(pr, LABEL.hotfix) && hasLabel(pr, LABEL.ready))
       ? expressMembers((await this.plan(true)).ordered, this.cfg.base, this.snap.prs, this.cfg.maxSize)
       : [];
-    if (hot.length > 0 && train.kind !== 'express' && !this.hold) {
-      if (!(await this.runnersAvailable())) return;
+    if (hot.length > 0 && train.kind !== 'express' && !this.hold && (await this.runnersAvailable())) {
       await this.abort(train, `hotfix ${hot.map(pr => `#${pr.number}`).join(' ')} is ready`);
       return this.cutTrain({
         cut: true,
@@ -545,6 +558,8 @@ class Run {
       });
     }
     if (await this.reconcileMembers(train)) return;
+    await this.p.git.fetch();
+    if (await this.recutMovedBase(train)) return;
     let live = this.st.current;
     if (live === undefined) return;
     const pr = this.trainPr(live);
@@ -573,7 +588,6 @@ class Run {
         await this.driveFix(live);
         return;
       case 'base-red':
-        await this.driveBaseRed(live);
         return;
       default:
         return;
@@ -813,12 +827,15 @@ class Run {
     // A pushed + re-readied fix was already taken by `reconcileMembers` (it re-cuts with the new head).
   }
 
-  private async driveBaseRed(train: TrainRecord): Promise<void> {
+  /** The caller refreshes the remote first, including when base-red or already green. */
+  private async recutMovedBase(train: TrainRecord): Promise<boolean> {
     const base = await this.p.git.baseSha();
-    if (base === train.baseSha) return;
+    if (base === train.baseSha) return false;
     this.log(`train ${train.n}: the base moved (${train.baseSha.slice(0, 8)} → ${base.slice(0, 8)}): re-cutting on it`);
-    this.setPhase('recut');
+    await this.cleanProbes(train);
+    this.routeTo('recut');
     await this.recut(this.st.current as TrainRecord, this.wantedOf(train));
+    return true;
   }
 
   // ───────────────────────── bisect ─────────────────────────
@@ -842,6 +859,15 @@ class Run {
     if (state === undefined) return;
     const last = state.probes.at(-1);
     if (last !== undefined && last.result === undefined) {
+      // A published prefix is journaled BEFORE dispatch. If the process died at the dispatch boundary, reuse that
+      // exact SHA and label; rebuilding a merge here would change its timestamp and start another paid run.
+      const { files } = state;
+      if (
+        (['unit', 'int'] as const).some(tier => files[tier].length > 0 && !last.runs.some(run => run.tier === tier))
+      ) {
+        await this.dispatchProbe(train, state, last);
+        return;
+      }
       if (
         train.lastRunReadAt !== undefined &&
         minutesBetween(new Date(train.lastRunReadAt), this.now) < this.cfg.api.runPollMinutes
@@ -860,31 +886,11 @@ class Run {
       if (unsettled.length > 0) {
         const attempts = last.attempts ?? 1;
         if (attempts >= this.cfg.onRed.probeAttempts) return this.bisectInconclusive(train, last, verdicts);
-        const runs: { tier: Tier; runId: number }[] = [];
-        for (const run of last.runs)
-          runs.push(
-            unsettled.includes(run)
-              ? {
-                  tier: run.tier,
-                  runId: await this.p.gh.dispatchBisect({
-                    ref: last.sha,
-                    files: state.files[run.tier],
-                    tier: run.tier,
-                    label: probeLabel(
-                      train.n,
-                      train.headSha,
-                      last.sha,
-                      state.files[run.tier],
-                      last.k,
-                      run.tier,
-                      attempts + 1,
-                    ),
-                  }),
-                }
-              : run,
-          );
-        state = { ...state, probes: [...state.probes.slice(0, -1), { ...last, runs, attempts: attempts + 1 }] };
+        const retry = { ...last, runs: last.runs.filter(run => !unsettled.includes(run)), attempts: attempts + 1 };
+        state = { ...state, probes: [...state.probes.slice(0, -1), retry] };
         this.patchTrain({ bisect: state });
+        await this.save();
+        await this.dispatchProbe(train, state, retry);
         this.log(
           `train ${train.n}: probe ${last.k} proved nothing (${verdicts.join(', ')}): run again (attempt ${attempts + 1})`,
         );
@@ -940,25 +946,39 @@ class Run {
       k === 0
         ? { ref: train.baseSha, sha: train.baseSha }
         : await this.p.git.buildProbe({ n: train.n, k, baseSha: train.baseSha, members: prefix, fixes: train.fixes });
-    const runs: { tier: Tier; runId: number }[] = [];
+    const pending: Probe = { k, ref: probe.ref, sha: probe.sha, runs: [], attempts: 1 };
+    state = { ...state, probes: [...state.probes, pending] };
+    this.patchTrain({ bisect: state });
+    await this.save();
+    await this.dispatchProbe(train, state, pending);
+    this.log(`train ${train.n}: probe of the base + first ${k} member(s) dispatched`);
+  }
+
+  private async dispatchProbe(
+    train: TrainRecord,
+    state: NonNullable<TrainRecord['bisect']>,
+    probe: Probe,
+  ): Promise<void> {
+    const runs = [...probe.runs];
     for (const tier of ['unit', 'int'] as const) {
       const files = state.files[tier];
-      if (files.length > 0)
+      if (files.length > 0 && !runs.some(run => run.tier === tier)) {
         runs.push({
           tier,
           runId: await this.p.gh.dispatchBisect({
             ref: probe.sha,
             files,
             tier,
-            label: probeLabel(train.n, train.headSha, probe.sha, files, k, tier, 1),
+            label: probeLabel(train.n, train.headSha, probe.sha, files, probe.k, tier, probe.attempts ?? 1),
           }),
         });
+        this.patchTrain({
+          bisect: { ...state, probes: [...state.probes.slice(0, -1), { ...probe, runs: [...runs] }] },
+          lastRunReadAt: this.now.toISOString(),
+        });
+        await this.save();
+      }
     }
-    this.patchTrain({
-      bisect: { ...state, probes: [...state.probes, { k, ref: probe.ref, sha: probe.sha, runs, attempts: 1 }] },
-      lastRunReadAt: this.now.toISOString(),
-    });
-    this.log(`train ${train.n}: probe of the base + first ${k} member(s) dispatched`);
   }
 
   /** The probes proved nothing within their attempts: nobody is blamed, the train waits for a lead. */
@@ -1022,6 +1042,7 @@ class Run {
 
   /** Builds `train/<n>` again from the base with `wanted` (their `headSha` is what rides) and force-pushes it. */
   private async recut(train: TrainRecord, wanted: readonly PrInfo[]): Promise<void> {
+    await this.p.git.fetch();
     const built = await this.buildAndPublish(train.n, wanted, train.fixes, train.headSha);
     await this.tellLeftOut(built.left);
     if (built.members.length === 0) return this.abort(train, 'nothing merged cleanly');
@@ -1178,11 +1199,15 @@ class Run {
     await this.p.git.fetch();
     const n = Math.max(this.st.lastN, await this.p.gh.highestTrainNumber()) + 1;
     const built = await this.buildAndPublish(n, decision.members, [], undefined);
-    await this.tellLeftOut(built.left);
-    if (built.members.length === 0) return this.log(`train ${n}: nothing merged cleanly; no train cut`);
+    if (built.members.length === 0) {
+      await this.tellLeftOut(built.left);
+      return this.log(`train ${n}: nothing merged cleanly; no train cut`);
+    }
     const members = built.members;
-    const record: Omit<TrainRecord, 'prNumber' | 'prUrl'> = {
+    const record: TrainRecord = {
       n,
+      prNumber: 0,
+      prUrl: '',
       kind: decision.kind,
       baseSha: built.baseSha,
       headSha: built.headSha,
@@ -1195,24 +1220,45 @@ class Run {
       ejected: [],
       rounds: {},
     };
-    // An uncertain create may already exist on GitHub: keep its branch so the next snapshot can recover it.
-    const opened = await this.p.gh.openTrainPr({
-      branch: trainBranch(n),
+    // Journal the already-published branch before attempting creation. A refused create must retry the PR on this
+    // head, never build/push train/<n> again with an empty lease. An uncertain create is confirmed before retrying.
+    this.patch({
+      opening: {
+        train: record,
+        body: this.bodyOf(record, decision.members, built.left, 'running'),
+        nightKey: decision.nightKey,
+      },
+    });
+    await this.save();
+    await this.tellLeftOut(built.left);
+    await this.finishOpening(false);
+  }
+
+  private async finishOpening(recover: boolean): Promise<void> {
+    const pending = this.st.opening;
+    if (pending === undefined) return;
+    const { train: record } = pending;
+    const { n, members } = record;
+    const input: OpenTrainPr = {
+      branch: trainBranch(record.n),
+      headSha: record.headSha,
       base: this.cfg.base,
       title: trainTitle(n, members),
-      body: this.bodyOf({ ...record, prNumber: 0, prUrl: '' }, decision.members, built.left, 'running'),
-    });
+      body: pending.body,
+    };
+    const existing = recover ? await this.p.gh.findTrainPr(input) : undefined;
+    const opened = existing ?? (await this.p.gh.openTrainPr(input));
     this.patch({
       lastN: n,
+      opening: undefined,
       current: { ...record, prNumber: opened.number, prUrl: opened.url },
       reviewHoldSince: undefined,
-      followOn: ['night', 'follow-on'].includes(decision.kind) ? this.st.followOn : false,
-      ...(decision.nightKey === undefined ? {} : { lastNightKey: decision.nightKey }),
+      followOn: ['night', 'follow-on'].includes(record.kind) ? this.st.followOn : false,
+      ...(pending.nightKey === undefined ? {} : { lastNightKey: pending.nightKey }),
     });
+    await this.save();
     await this.p.gh.addLabels(opened.number, [LABEL.train]);
-    this.log(
-      `cut train ${n} (${decision.kind}: ${decision.why}): ${members.map(m => `#${m.pr}`).join(' ')} → ${opened.url}`,
-    );
+    this.log(`cut train ${n} (${record.kind}): ${members.map(m => `#${m.pr}`).join(' ')} → ${opened.url}`);
     for (const m of members) {
       await this.commentOnce(`joined:${n}:${m.pr}`, m.pr, say.joined(n, opened.url, m.pr));
       if (this.prOf(m.pr)?.labels.includes(LABEL.ejected)) await this.p.gh.removeLabels(m.pr, [LABEL.ejected]);
@@ -1223,6 +1269,7 @@ class Run {
 
   async manualCut(): Promise<void> {
     await this.reconcile();
+    if (this.st.current === undefined && this.st.opening !== undefined) await this.finishOpening(true);
     if (this.st.current !== undefined) return this.log(`train ${this.st.current.n} is open: one train at a time`);
     if (this.st.landing !== undefined) return this.log('the last train is still being checked as landed');
     const plan = await this.plan();

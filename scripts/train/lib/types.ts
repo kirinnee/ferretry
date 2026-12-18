@@ -185,6 +185,12 @@ export interface HistoryEntry {
 export interface CutterState {
   readonly lastN: number;
   readonly current?: TrainRecord;
+  /** Published branch whose PR creation has not yet been confirmed. Reuse its exact head when retrying. */
+  readonly opening?: {
+    readonly train: TrainRecord;
+    readonly body: string;
+    readonly nightKey?: string;
+  };
   /** A train whose merge was seen and whose members are being checked. */
   readonly landing?: LandedRecord;
   readonly history: readonly HistoryEntry[];

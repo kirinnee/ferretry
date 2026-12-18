@@ -240,6 +240,7 @@ describe('7: live GitHub manifests and landing targets', () => {
     const cutter = new Cutter(cfg, ports);
     await cutter.tick();
     w.train!.headSha = 'a'.repeat(40);
+    w.baseSha = 'ba5e0002';
     w.train!.headMessage = formatManifest({
       n: 1,
       baseSha: 'ba5e0002',

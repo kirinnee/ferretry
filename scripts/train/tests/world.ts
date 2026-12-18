@@ -288,7 +288,7 @@ export class World {
       readyCi: { state: 'none' },
       url: `https://github.com/kirinnee/ferretry/pull/${t.number}`,
       fullCi: status(),
-      trainCi: status(),
+      trainCi: t.labels.has('train') ? status() : { state: 'none' },
       headMessage: t.headMessage,
       headAt: t.pushedAt,
     };
@@ -437,6 +437,13 @@ export class World {
           return id;
         },
         bisectResult: async runId => (w.runs.get(runId) as FakeRun).result,
+        findTrainPr: async input => {
+          const train = [...w.trains.values()].find(train => train.branch === input.branch);
+          if (train === undefined) return undefined;
+          if (train.state !== 'OPEN' || train.headSha !== input.headSha || train.baseRef !== input.base)
+            throw new Error('existing train PR is closed or changed');
+          return { number: train.number, url: `https://github.com/kirinnee/ferretry/pull/${train.number}` };
+        },
         openTrainPr: async input => {
           w.write('gh.open');
           const built = w.built as NonNullable<typeof w.built>;

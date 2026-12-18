@@ -75,6 +75,7 @@ const train = obj({
 const stateReader: Reader<unknown> = obj({
   lastN: num({ int: true }),
   current: optional(train),
+  opening: optional(obj({ train, body: str(), nightKey: optional(str()) })),
   landing: optional(
     obj({
       n: num({ int: true }),
