@@ -270,8 +270,14 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     return { path: `${root}/${relative}`, relative, label: stateLabel(pluginId, relative) };
   };
 
+  /**
+   * A damage is said ONCE per file, until the file is repaired (`healthy` forgets it) or rewritten into another damage (a
+   * different reason or sentence): a standing damage that a look finds every ten seconds is one fact, not 720 lines an hour.
+   */
   const note = (def: StateFileDef, damage: StateDamage): void => {
     const policy = def.onDamaged === 'subsystem' ? 'subsystem' : 'narrower';
+    const known = (policy === 'subsystem' ? damaged : narrowed).get(damage.file);
+    if (known?.reason === damage.reason && known.sentence === damage.sentence) return;
     if (policy === 'subsystem') damaged.set(damage.file, damage);
     else narrowed.set(damage.file, damage);
     if (policy === 'subsystem') options.changed?.([...damaged.values()]);

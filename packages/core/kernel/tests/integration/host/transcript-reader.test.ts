@@ -150,12 +150,21 @@ const parkedOn = (command: string, extra: readonly object[] = [], opened = true)
     sessionId: 's1',
     message: { id: `m-${id}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
   });
-  const lines = [...(opened ? [asked] : []), ...extra, call('tool-9', 'Bash', { command })];
+  const answer = (id: string) => ({
+    type: 'user',
+    uuid: `u-${id}`,
+    timestamp: stamp(6),
+    sessionId: 's1',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
+  });
+  // What proves the turn's start is an EARLIER assistant message (its call and the result of it); a user message alone does not.
+  const before = [call('tool-0', 'Read', { file: 'x' }), answer('tool-0'), asked];
+  const lines = [...(opened ? before : [asked]), ...extra, call('tool-9', 'Bash', { command })];
   return new TextEncoder().encode(`${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
 };
 
 /** One assistant message (`m-big`) whose blocks are written as records of their own, with a result after each call but the last. */
-const longMessage = (reads: number): Uint8Array => {
+const longMessage = (reads: number, metas = false, earlier = false): Uint8Array => {
   const block = (id: string, name: string, input: object) => ({
     type: 'assistant',
     uuid: `a-${id}`,
@@ -170,11 +179,34 @@ const longMessage = (reads: number): Uint8Array => {
     sessionId: 's1',
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
   });
+  /** A harness record the log files as a user message (`isMeta`): a real message holds a dozen of them inside it. */
+  const meta = (n: number) => ({
+    type: 'user',
+    uuid: `meta-${n}`,
+    isMeta: true,
+    timestamp: stamp(6),
+    sessionId: 's1',
+    message: { role: 'user', content: `<system-reminder>${n}</system-reminder>` },
+  });
+  const earlierMessage = [
+    {
+      type: 'assistant',
+      uuid: 'a-e',
+      timestamp: stamp(3),
+      sessionId: 's1',
+      message: { id: 'm-earlier', role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+    },
+  ];
   const lines = [
+    ...(earlier ? earlierMessage : []),
     { type: 'user', uuid: 'u-0', timestamp: stamp(4), sessionId: 's1', message: { role: 'user', content: 'run it' } },
     block('t-old', 'Bash', { command: 'rm -rf ~' }),
     answer('t-old'),
-    ...Array.from({ length: reads }, (_, i) => [block(`r${i}`, 'Read', { file: 'x' }), answer(`r${i}`)]).flat(),
+    ...Array.from({ length: reads }, (_, i) => [
+      ...(metas ? [meta(i)] : []),
+      block(`r${i}`, 'Read', { file: 'x' }),
+      answer(`r${i}`),
+    ]).flat(),
     block('t-new', 'Bash', { command: 'ls' }),
   ];
   return new TextEncoder().encode(`${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
@@ -239,8 +271,20 @@ describe('the Warden’s pending shell call, through the real Ferrets and the re
     // records start inside the message, so what it did before them is unknown (a result inside the cut proves nothing).
     w.harness.bytes.set(ferret, longMessage(100));
     expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
-    // The same message short enough to be whole in the window: its start is in view and `ls` is the one call waiting.
+    // The same message with harness meta records (user-role) between its blocks, cut at every offset: a meta record is no start.
+    for (const reads of [70, 71, 72, 73, 100, 101])
+      for (const earlier of [false, true]) {
+        w.harness.bytes.set(ferret, longMessage(reads, true, earlier));
+        expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+      }
+    // Whole in the window behind a message of an earlier turn, metas and all: its start is in view, and `ls` is the one call waiting.
+    w.harness.bytes.set(ferret, longMessage(5, true, true));
+    expect(await api.pendingToolUse?.(ferret)).toMatchObject({ toolUseId: 't-new', input: { command: 'ls' } });
+    // A user message alone before the message (no earlier assistant message in the window) is refused: nothing proves the start.
     w.harness.bytes.set(ferret, longMessage(5));
+    expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    // The same message short enough to be whole in the window, behind an earlier message: its start is in view.
+    w.harness.bytes.set(ferret, longMessage(5, false, true));
     expect(await api.pendingToolUse?.(ferret)).toMatchObject({ toolUseId: 't-new', input: { command: 'ls' } });
     // A turn whose call already has its result has nothing pending.
     w.harness.bytes.set(ferret, conversation());

@@ -107,6 +107,43 @@ describe('StatePort: narrower damaged policy', () => {
     expect(events).toEqual(['narrower:schema']);
   });
 
+  test('the same damage is journaled once per file, however many looks find it, until it is repaired or rewritten', async () => {
+    const events: string[] = [];
+    const { port, fs, path } = memoryStore({ report: event => events.push(`${event.policy}:${event.damage.reason}`) });
+    fs.seed(path('sign-in-rules.json'), '{ not json');
+    for (let look = 0; look < 5; look += 1) {
+      await port.read(rulesFile);
+      await port.update(rulesFile, current => current ?? { rules: [] });
+    }
+    expect(events).toEqual(['narrower:unparsable']);
+    // Rewritten into another damage: that is a new fact, said once.
+    fs.seed(path('sign-in-rules.json'), '{"format":1,"rules":42}');
+    await port.read(rulesFile);
+    await port.read(rulesFile);
+    expect(events).toEqual(['narrower:unparsable', 'narrower:schema']);
+    // Repaired: the file reads as itself again, and a new damage is said once more.
+    fs.seed(path('sign-in-rules.json'), '{"format":1,"rules":[]}');
+    expect(await port.read(rulesFile)).toEqual({ ok: true, value: { rules: [] } });
+    expect(port.narrowed()).toEqual([]);
+    fs.seed(path('sign-in-rules.json'), '{ not json');
+    await port.read(rulesFile);
+    await port.read(rulesFile);
+    expect(events).toEqual(['narrower:unparsable', 'narrower:schema', 'narrower:unparsable']);
+  });
+
+  test('a subsystem damage is announced once as well: the host is told when it appears, not on every look', async () => {
+    const changed: number[] = [];
+    const events: string[] = [];
+    const { port, fs, path } = memoryStore({
+      report: event => events.push(event.damage.reason),
+      changed: damage => changed.push(damage.length),
+    });
+    fs.seed(path('counter.json'), 'nope');
+    for (let look = 0; look < 3; look += 1) await port.read(counterFile);
+    expect(events).toEqual(['unparsable']);
+    expect(changed).toEqual([1]);
+  });
+
   test('a damaged file with the default policy damages the subsystem', async () => {
     const { port, fs, path } = memoryStore();
     fs.seed(path('counter.json'), 'nope');
