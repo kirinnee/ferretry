@@ -90,6 +90,8 @@ export interface WorldOptions {
   /** What the target shows; the default is a sudo prompt. A function is asked at every look. */
   readonly facts?: InputTargetFacts | (() => InputTargetFacts);
   readonly observe?: () => ObserveResult;
+  /** The browser says the page has no shared profile (a secure ferret's throwaway page): `noSavedSignIns` on every look. */
+  readonly noSavedSignIns?: boolean;
   /** The target's second look (`refind`); absent, the target has none (a look again returns the first look). */
   readonly refind?: () => ObserveResult;
   readonly accounts?: Pick<AccountList, 'accounts' | 'signIns'>;
@@ -249,6 +251,7 @@ export function world(options: WorldOptions = {}) {
         facts,
         names: facts.kind === 'page' ? ['page-1'] : ['dev'],
         ...(state.codeProgram ? { codeProgram: true as const } : {}),
+        ...(options.noSavedSignIns === true ? { noSavedSignIns: true as const } : {}),
       };
     },
     shoot: async () => state.shot,

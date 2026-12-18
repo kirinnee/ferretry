@@ -460,10 +460,15 @@ export class BrowserWorkerClient implements BrowserAutomation {
     return unwrap(normalizeWorkerSnapshot(await this.request('location', pageId === undefined ? {} : { pageId })));
   }
 
-  newPage(options: { readonly url?: string; readonly incognito?: boolean }): Promise<BrowserPageActed> {
+  newPage(options: {
+    readonly url?: string;
+    readonly incognito?: boolean;
+    readonly secureContext?: string;
+  }): Promise<BrowserPageActed> {
     return this.action('newPage', {
       ...(options.url === undefined ? {} : { url: options.url }),
       ...(options.incognito === true ? { incognito: true } : {}),
+      ...(options.secureContext === undefined ? {} : { secureContext: options.secureContext }),
     });
   }
 

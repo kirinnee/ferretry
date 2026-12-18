@@ -18,6 +18,7 @@ import { FY_REQUEST_ID_HEADER } from '../lib/protocol/headers.ts';
 import { WARDEN_LABEL } from '../lib/session/peers/warden-lifecycle.ts';
 import { RENAME_HTTP } from '../lib/ferrets/service.ts';
 import { parseRenameBody, parseResumeBody, parseStartBody, parseStopBody } from '../lib/ferrets/wire.ts';
+import { effectiveSecureBrowser } from '../lib/ferrets/secure-browser.ts';
 import { callerFerret, causeActorOf, resumeActorOf } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -37,6 +38,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     parseJson,
     stateHomeReach,
     knownLaunchRoots,
+    projectSecureBrowser,
   } = f;
   const noticeOf = (id: FerretId): { readonly notice?: string } => {
     const notice = registry.detailsOf(id)?.notice;
@@ -120,9 +122,20 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             `a start must carry ${FY_REQUEST_ID_HEADER}: without it a retried request starts a second session`,
             'missing_request_id',
           );
+        // Secure browsing only narrows, so only the owner can start a ferret less secure than its parent or its project says:
+        // a helper inherits it from the authenticated caller and a project's default applies, whatever the request carries.
+        const secure = effectiveSecureBrowser({
+          requested: parsed.options?.secureBrowser,
+          parentSecure: own !== undefined && registry.detailsOf(own)?.options?.secureBrowser === true,
+          projectDefault: parsed.folder === undefined ? false : await projectSecureBrowser(parsed.folder),
+          byAgent: callerIsAgent(call),
+        });
+        const { secureBrowser: _asked, ...otherOptions } = parsed.options ?? {};
+        const options = secure === undefined ? otherOptions : { ...otherOptions, secureBrowser: secure };
         const gated = await startGate.start(
           {
             ...parsed,
+            ...(parsed.options === undefined && secure === undefined ? {} : { options }),
             // A ferret's start is its helper: the parent is the caller, never a value from the request.
             ...(own === undefined ? {} : { parent: own }),
             by: own === undefined ? 'owner' : 'ferret',

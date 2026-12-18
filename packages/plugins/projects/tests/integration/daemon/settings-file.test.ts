@@ -95,6 +95,24 @@ describe('config/projects/<project-id>.yaml', () => {
   });
 });
 
+describe('browser.secure (secure browsing by default)', () => {
+  test('turning it on widens nothing; turning it off, or removing it, is held for the owner', () => {
+    const loosens = PROJECT_SETTINGS_CONFIG.loosens;
+    expect(loosens(undefined, { browser: { secure: true } })).toEqual([]);
+    expect(loosens({ browser: { secure: false } }, { browser: { secure: true } })).toEqual([]);
+    expect(loosens({ browser: { secure: true } }, { browser: { secure: true }, setup: {} })).toEqual([]);
+    expect(loosens({ browser: { secure: true } }, { browser: { secure: false } })).toHaveLength(1);
+    expect(loosens({ browser: { secure: true } }, { browser: {} })).toHaveLength(1);
+    expect(loosens({ browser: { secure: true } }, undefined)).toHaveLength(1);
+    expect(loosens(undefined, { browser: { secure: false } })).toEqual([]);
+  });
+  test('the schema takes a boolean and nothing else', () => {
+    expect(ProjectSettingsSchema.safeParse({ browser: { secure: true } }).success).toBe(true);
+    for (const bad of [{ browser: { secure: 'yes' } }, { browser: { secure: true, x: 1 } }, { browser: true }])
+      expect(ProjectSettingsSchema.safeParse(bad).success).toBe(false);
+  });
+});
+
 describe('consent.merge (owner, Q4: may a ferret merge here)', () => {
   test('every rise in merge permission is held for the owner, including removing never', () => {
     const loosens = PROJECT_SETTINGS_CONFIG.loosens;

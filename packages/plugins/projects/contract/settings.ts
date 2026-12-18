@@ -42,12 +42,21 @@ export const ProjectSettingsSchema = z.strictObject({
    * first. Absent reads as the order the repositories were found in. It narrows what may merge now, so it never waits for the owner.
    */
   repos: z.strictObject({ order: z.array(RepoAddressSchema).max(MAX_REPO_ORDER).optional() }).optional(),
+  /**
+   * `secure: true`: every ferret started in this project begins in secure browser mode (docs/browser-mode.md, "Secure mode"):
+   * a fresh throwaway profile, no saved logins. An agent's start can never undo it; only the owner's start can say otherwise.
+   * Absent reads as off. Turning it on only narrows, so it never waits for the owner; turning it off does.
+   */
+  browser: z.strictObject({ secure: z.boolean().optional() }).optional(),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 
 /** The merge setting a settings file states; an absent one is `ask`. */
 export const mergeConsentOf = (settings: ProjectSettings | undefined): MergeConsentSetting =>
   settings?.consent?.merge ?? 'ask';
+
+/** Whether a settings file asks for secure browsing by default; an absent one does not. */
+export const secureBrowserOf = (settings: ProjectSettings | undefined): boolean => settings?.browser?.secure === true;
 
 /**
  * What an edit of a project's settings widens. A default runtime names a runtime that already exists, so it widens
@@ -59,9 +68,14 @@ export function projectSettingsLoosens(
   after: ProjectSettings | undefined,
 ): readonly string[] {
   const rank = { never: 0, ask: 1, always: 2 } as const;
-  return rank[mergeConsentOf(after)] > rank[mergeConsentOf(before)]
-    ? ['ferrets gain permission to merge pull requests of this project']
-    : [];
+  return [
+    ...(rank[mergeConsentOf(after)] > rank[mergeConsentOf(before)]
+      ? ['ferrets gain permission to merge pull requests of this project']
+      : []),
+    ...(secureBrowserOf(before) && !secureBrowserOf(after)
+      ? ['ferrets started in this project no longer browse in secure mode by default']
+      : []),
+  ];
 }
 
 /**

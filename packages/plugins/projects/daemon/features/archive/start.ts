@@ -39,14 +39,16 @@ export const archivedStartDecision = (projects: readonly ProjectInfo[], input: A
   if (input.by === 'resume') return { allow: true };
   const folders = [input.folder, ...(input.realFolder === undefined ? [] : [input.realFolder])];
   for (const folder of folders) {
-    const filed = projects.find(project => filedUnderGroup(folder, project));
-    const holder =
-      filed ??
-      projects
-        .map(project => ({ project, depth: holdingDepth(project, folder) }))
-        .filter(held => held.depth >= 0)
-        .sort((a, b) => b.depth - a.depth)[0]?.project;
+    const holder = projectHoldingFolder(projects, folder);
     if (holder?.archivedAt !== undefined) return { allow: false, reason: archivedStartMessage(holder) };
   }
   return { allow: true };
 };
+
+/** The project a folder belongs to: the one whose worktree folder files it, else the deepest one holding it, else none. */
+export const projectHoldingFolder = (projects: readonly ProjectInfo[], folder: string): ProjectInfo | undefined =>
+  projects.find(project => filedUnderGroup(folder, project)) ??
+  projects
+    .map(project => ({ project, depth: holdingDepth(project, folder) }))
+    .filter(held => held.depth >= 0)
+    .sort((a, b) => b.depth - a.depth)[0]?.project;

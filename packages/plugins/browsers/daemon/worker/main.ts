@@ -1,3 +1,4 @@
+import { ThrowawayContexts } from './throwaway-contexts.ts';
 import { inputLocatorOf } from './adapters/input-locator.ts';
 /**
  * The machine's agent-browser worker: a PROCESS of its own (lead decision, port-browsers r1 — today's
@@ -150,8 +151,14 @@ const pageStates = new WeakMap<Page, PageState>();
 const openers = new WeakMap<Page, string>();
 const sessions = new WeakMap<Page, Promise<CDPSession>>();
 const targets = new WeakMap<Page, Promise<string>>();
-/** The context of each incognito page, closed with it. */
-const incognito = new WeakMap<Page, BrowserContext>();
+/** Throwaway contexts (an incognito page's own; a secure ferret's one), each discarded with its last page (throwaway-contexts.ts). */
+const throwaway = new ThrowawayContexts<Page, BrowserContext>(
+  async () => {
+    if (!browser) throw new Error('the browser is not connected');
+    return await browser.newContext({ viewport: null });
+  },
+  popup => registerPage(popup),
+);
 /** Worker-private helper pages never become tools, tabs, listings or captures. */
 const privateContexts = new WeakSet<BrowserContext>();
 const queues = new Map<string, Promise<unknown>>();
@@ -413,7 +420,7 @@ async function allowClipboardWrite(page: Page): Promise<void> {
   try {
     const { protocol, origin } = new URL(page.url());
     if (protocol !== 'https:' && protocol !== 'http:') return;
-    await (incognito.get(page) ?? requireContext()).grantPermissions(['clipboard-write'], { origin });
+    await page.context().grantPermissions(['clipboard-write'], { origin });
   } catch {
     // A page that cannot be granted it keeps Chrome's own rule (a click may still write).
   }
@@ -534,8 +541,7 @@ function registerPage(page: Page): void {
     const cast = screencasts.get(id);
     screencasts.delete(id);
     if (cast) void cast.detach().catch(() => undefined);
-    const own = incognito.get(page);
-    if (own) void own.close().catch(() => undefined);
+    throwaway.closed(page.context());
   });
 }
 
@@ -905,12 +911,9 @@ async function resizeTo(page: Page, viewport: Viewport): Promise<void> {
 }
 
 /** Opens a page in its own background window — in the shared profile, or in a new incognito context. */
-async function openPage(private_: boolean): Promise<Page> {
-  if (private_) {
-    if (!browser) throw new Error('the browser is not connected');
-    const own = await browser.newContext({ viewport: null });
-    const page = await own.newPage();
-    incognito.set(page, own);
+async function openPage(private_: boolean, secureKey?: string): Promise<Page> {
+  if (private_ || secureKey !== undefined) {
+    const page = await throwaway.open(secureKey);
     registerPage(page);
     return page;
   }
@@ -1085,7 +1088,7 @@ async function run(request: Request): Promise<Record<string, unknown>> {
   if (DIALOG_RACED.has(request.method)) return await racing(request);
   if (RENDERER_WRITES.has(request.method))
     return await capture.write(targetPage(request.params.pageId), async () => await act(request));
-  if (request.method === 'newPage' && request.params.incognito !== true)
+  if (request.method === 'newPage' && request.params.incognito !== true && request.params.secureContext === undefined)
     return await capture.writeContext(requireContext(), async () => await act(request));
   return await act(request);
 }
@@ -1320,7 +1323,10 @@ async function act(request: Request): Promise<Record<string, unknown>> {
     case 'location':
       return await snapshot(typeof params.pageId === 'string' ? targetPage(params.pageId) : await anyPage());
     case 'newPage': {
-      const page = await openPage(params.incognito === true);
+      const page = await openPage(
+        params.incognito === true,
+        typeof params.secureContext === 'string' && params.secureContext !== '' ? params.secureContext : undefined,
+      );
       await applyViewport(page, DEFAULT_VIEWPORT);
       if (typeof params.url === 'string' && params.url)
         await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
@@ -1330,8 +1336,6 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       const page = targetPage(params.pageId);
       await stopScreencast(pageId(page));
       await page.close({ runBeforeUnload: false });
-      const own = incognito.get(page);
-      if (own) await own.close().catch(() => undefined);
       return await acted(page);
     }
     case 'resize': {

@@ -29,6 +29,11 @@ export interface PageInputHost {
     key: string,
     work: (fields: BrowserInputFieldsPort, pageId: string, lifetime?: PageLifetime) => Promise<T>,
   ): Promise<T>;
+  /**
+   * The profile this page positively uses (`BrowserProfileScopePort.profileOf`); `undefined` for a page in a throwaway context
+   * (secure mode, incognito). Absent: every page is treated as on the shared profile, as before secure mode.
+   */
+  profileOf?(ferret: FerretId, key: string): Promise<string | undefined>;
 }
 
 /** Today's refusal when Browsers is off (`forbidden` and `controlRefusal('browser')`, rebuild-ref agent-tools/service.ts:349-362). */
@@ -78,6 +83,13 @@ export class PageInputTarget implements InputTargetAdapter {
     }
   }
 
+  /** `{ noSavedSignIns }` for a page with no shared profile: the Vault then offers and fills no saved sign-in on it. */
+  private async unsaved(ferret: FerretId, key: string): Promise<{ readonly noSavedSignIns?: true }> {
+    if (this.host.profileOf === undefined) return {};
+    const profile = await this.host.profileOf(ferret, key).catch(() => undefined);
+    return profile === undefined ? { noSavedSignIns: true } : {};
+  }
+
   async observe(ferret: FerretId, target: InputTarget, fields: readonly InputTargetField[]): Promise<ObserveResult> {
     if (target.kind !== 'page') return { ok: false, reason: 'unsupported' };
     if (!(await this.browsersOn(ferret))) throw browsersOff();
@@ -95,6 +107,7 @@ export class PageInputTarget implements InputTargetAdapter {
           ok: true,
           facts: { ...seen.facts, ...(lifetime === undefined ? {} : { pageLifetime: lifetime.id }) },
           names: [pageId],
+          ...(await this.unsaved(ferret, target.key)),
         };
       });
     } catch {
@@ -134,6 +147,7 @@ export class PageInputTarget implements InputTargetAdapter {
           facts: { ...seen.facts, ...(lifetime === undefined ? {} : { pageLifetime: lifetime.id }) },
           names: [pageId],
           ...(seen.ambiguous === true ? { ambiguous: true } : {}),
+          ...(await this.unsaved(ferret, target.key)),
         };
       });
     } catch {

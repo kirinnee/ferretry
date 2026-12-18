@@ -978,6 +978,18 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return managedRoot === undefined ? projects : [...projects, managedRoot];
   };
 
+  /**
+   * Whether the project holding `folder` wants secure browsing by default. The folder is asked as spelled AND as it really
+   * is (a symlink or `..` must not step out of a project's default); with Projects off, or a folder that cannot be bound, nothing is asked.
+   */
+  const projectSecureBrowser = async (folder: string): Promise<boolean> => {
+    const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+    if (found === 'unavailable' || found.secureBrowser === undefined) return false;
+    const bound = await kernel.paths.bindDirectory(folder).catch(() => undefined);
+    const real = bound?.ok === true ? [bound.value.realPath] : [];
+    return await found.secureBrowser([folder, ...real]);
+  };
+
   /** S47: an agent reaches only its own ferret and its helpers'; a person is unaffected. */
   const agentMayReach = (call: CallContext, target: FerretId): void => {
     if (!callerIsAgent(call)) return;
@@ -1109,6 +1121,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     body,
     stateHomeReach,
     knownLaunchRoots,
+    projectSecureBrowser,
     publishChanged,
     isArchived,
     reviveArchived,

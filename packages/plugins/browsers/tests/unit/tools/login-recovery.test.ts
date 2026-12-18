@@ -312,9 +312,21 @@ describe('a recovery decision bound to its queued page action', () => {
 });
 
 describe('which identity a site is opened in, as the tools ask', () => {
-  const answering = (answer: Awaited<ReturnType<BrowserIdentityGuide['identityFor']>>) =>
+  const answering = (
+    answer: Awaited<ReturnType<BrowserIdentityGuide['identityFor']>>,
+    secure?: LoginRecoveryPorts['secure'],
+    asked: string[] = [],
+  ) =>
     new LoginRecovery({
-      guide: () => ({ identityFor: async () => answer, names: async () => [], next: async () => ({ do: 'none' }) }),
+      ...(secure === undefined ? {} : { secure }),
+      guide: () => ({
+        identityFor: async host => {
+          asked.push(host);
+          return answer;
+        },
+        names: async () => [],
+        next: async () => ({ do: 'none' }),
+      }),
       act: runner,
       browser: {
         pageLifetime: () => undefined,
@@ -324,6 +336,36 @@ describe('which identity a site is opened in, as the tools ask', () => {
       raise: async () => 'refused',
       sleep: async () => undefined,
     });
+
+  it('never asks the graph or recovers a login for a secure ferret, whatever identity the call names', async () => {
+    const asked: string[] = [];
+    const recovery = answering({ identity: 'work' }, async id => id === 'secure', asked);
+    const call = { url: 'http://code.example/path', identity: 'work' };
+
+    should(await recovery.identityFor(call, 'secure')).equal(undefined);
+    should(asked).eql([]);
+    should((await recovery.identityFor(call, 'plain'))?.identity).equal('work');
+    should(asked).eql(['code.example']);
+  });
+
+  it('fails closed when the secure setting cannot be read, and keeps an incognito page out of the graph too', async () => {
+    const asked: string[] = [];
+    const unreadable = answering(
+      { identity: 'work' },
+      async () => {
+        throw new Error('the registry is unreadable');
+      },
+      asked,
+    );
+    should(await unreadable.identityFor({ url: 'http://code.example/' }, 's1')).equal(undefined);
+    should(
+      await answering({ identity: 'work' }, undefined, asked).identityFor(
+        { url: 'http://code.example/', incognito: true },
+        's1',
+      ),
+    ).equal(undefined);
+    should(asked).eql([]);
+  });
 
   it('should open in the identity the graph names when none is named, and recover there', async () => {
     const held = await answering({ identity: 'work' }).identityFor({ url: 'http://code.example/path' });

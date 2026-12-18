@@ -1,5 +1,4 @@
-import { type FerretId, projectGroup } from '@ferretry/core-ferrets/contract';
-import path from 'node:path';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
@@ -28,6 +27,7 @@ import type { ProjectFolders } from './lib/ports.ts';
 import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
 import { archivedStartDecision } from './features/archive/start.ts';
+import { launchRoots } from './features/launch-roots.ts';
 import { archiveRoute, folderRoute, goneRoutes, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
@@ -151,34 +151,9 @@ export const implementProjects = (
         hooks: {
           // A new ferret in an archived project is refused with the way to unarchive it; a resume is not a new ferret.
           'start.decide': async input => archivedStartDecision(await registry.list(), input),
-          'launch.roots:projects': {
-            roots: async () =>
-              (await registry.list()).flatMap(project => [
-                project.path,
-                ...(project.extraRepos ?? []).map(extra => extra.path),
-              ]),
-            // The repository list is asked by project id; the directory is the one registration recorded, never a caller's.
-            repository: async (project, commonDirectory) => {
-              const found = await registry.find(project as ProjectId);
-              if (found === undefined) return undefined;
-              if (commonDirectory !== undefined && commonDirectory !== found.git?.commonDirectory) {
-                const extra = found.extraRepos?.find(extra => path.join(extra.path, '.git') === commonDirectory);
-                if (extra !== undefined)
-                  return { folder: extra.path, commonDirectory, worktreeGroup: projectGroup(found) };
-                const repo = found.repos?.find(repo => path.join(found.path, repo.path, '.git') === commonDirectory);
-                return repo === undefined
-                  ? undefined
-                  : { folder: path.join(found.path, repo.path), commonDirectory, worktreeGroup: projectGroup(found) };
-              }
-              return found.git === undefined
-                ? undefined
-                : {
-                    folder: found.path,
-                    commonDirectory: found.git.commonDirectory,
-                    worktreeGroup: projectGroup(found),
-                  };
-            },
-          },
+          'launch.roots:projects': launchRoots(registry, id =>
+            kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+          ),
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.
           'ferret.started': async started => await noteStartedFolder(started, machine, registry, suggested.suggestions),
         },

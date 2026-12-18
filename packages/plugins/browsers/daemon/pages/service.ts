@@ -902,7 +902,13 @@ export class BrowserSessionService implements BrowserSubsystem {
         );
       const opened = await run.driver.newPage({
         ...(options.url === undefined ? {} : { url: options.url }),
-        ...(options.incognito === true || this.secure.has(sessionId) ? { incognito: true } : {}),
+        // A secure ferret's pages share ONE throwaway context, kept until its last page closes; an explicit incognito page
+        // of an ordinary ferret still gets its own, closed with its last page.
+        ...(this.secure.has(sessionId)
+          ? { incognito: true, secureContext: sessionId }
+          : options.incognito === true
+            ? { incognito: true }
+            : {}),
       });
       run.owners.set(opened.actedPageId, sessionId);
       this.observe(run, pageOf(opened));

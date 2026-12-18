@@ -32,6 +32,11 @@ export interface LoginRecoveryPorts {
   readonly act: ActRunner;
   readonly raise: (ferret: string, raise: InputRaise) => Promise<RecoveryRaised>;
   readonly sleep: (ms: number) => Promise<void>;
+  /**
+   * Whether this ferret was STARTED in secure browser mode, as the daemon holds it (Ferrets' record, never the call's arguments).
+   * A secure ferret's pages have no profile to hold a sign-in: the graph is not asked and no login is recovered. Absent: none is.
+   */
+  readonly secure?: (sessionId: string) => Promise<boolean>;
 }
 
 /** What the graph says of a site a ferret is opening. */
@@ -79,10 +84,18 @@ export class LoginRecovery {
    * is the answer when several identities hold it and none was named: nothing is opened or pressed. `undefined`: nothing
    * can say (no guide yet, no address, no site held), and `browser_open` is what it was.
    */
-  async identityFor(call: {
-    readonly url?: string | undefined;
-    readonly identity?: string | undefined;
-  }): Promise<HeldSite | undefined> {
+  async identityFor(
+    call: {
+      readonly url?: string | undefined;
+      readonly identity?: string | undefined;
+      readonly incognito?: boolean | undefined;
+    },
+    sessionId?: string,
+  ): Promise<HeldSite | undefined> {
+    // A page that keeps nothing (an explicit incognito one, or any page of a secure ferret) never consults the sign-in tree, so
+    // no identity choice is disclosed and no login is recovered. A secure setting that cannot be read counts as secure.
+    if (call.incognito === true) return undefined;
+    if (sessionId !== undefined && (await this.ports.secure?.(sessionId).catch(() => true)) === true) return undefined;
     const { identity: named } = call;
     const host = hostOf(call.url);
     const guide = this.ports.guide();

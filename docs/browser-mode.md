@@ -55,18 +55,29 @@ The machine's agent profile is shared: every ferret in it can use every site sig
 profile, not a site (design: <https://ferretry-secrets.pages.dev/grant/>). **Secure mode is the
 way to give a ferret none of that.** Start it with `fy start --secure-browser` (also `fy new`):
 
-- **Every page it opens is a fresh, throwaway context** — the same context an agent's `--incognito` page gets, but the ferret
-  cannot forget to ask for it: `start`, `open` and `new-page` all land in one, and a popup stays in its opener's context.
-- **No saved logins, no sign-in tree.** Nothing the profile holds is visible to it, and nothing it does is kept.
-- **Gone with the page.** The context is discarded when its page closes, so when the ferret's last page closes nothing remains.
+- **One throwaway context for the whole ferret** — the same kind of context an agent's `--incognito` page gets, but the ferret
+  cannot forget to ask for it: `start`, `open` and `new-page` all land in it, and a popup stays in it. A sign-in or local
+  storage from one tab is there in the next tab the ferret opens; the context is kept until the ferret's LAST page or popup closes.
+- **No saved logins, no sign-in tree — decided where the ferret is known, not in the call.** A secure ferret's `browser_open`
+  never asks the identity graph (so no identity choice is disclosed) and never runs login recovery, whatever the call names; an
+  explicit `--incognito` page is treated the same. The Vault enforces it again at its own boundary: an input request on a page with no
+  shared profile gets no saved-sign-in offer, takes none by name, and is filled by no plan line or standing rule
+  (`noSavedSignIns`, set by the browser from the page's profile scope). **Your own typing into the request still works.**
+- **Gone with the last page.** When the ferret's last page closes (an opener and its popups alike) the context is discarded and
+  nothing remains; a later page starts clean.
 - **The login lock never applies.** `BrowsersApi.profiles.profileOf` answers `undefined` for an incognito page, so Accounts has
   no profile to lock or to take a saved login from.
-- **Kept for every relaunch.** The choice is recorded with the start options, so a Restart or revive is still secure. It only
-  narrows what the ferret can reach, so it never waits for the owner.
+- **Helpers inherit it.** A ferret's helper starts secure whatever its start asks (the daemon reads the caller's own record,
+  never the request), so a secure ferret cannot hand browsing to a helper on the shared profile and read the result back.
+- **A project can make it the default.** `browser: { secure: true }` in `config/projects/<project-id>.yaml` starts every
+  ferret in that project's folders (any spelling, symlinks resolved) secure. An agent's start can never go below it; only the
+  owner's start can, by naming `secureBrowser: false`. Turning the default off is a loosening and waits for the owner's confirm.
+- **Kept for every relaunch.** The daemon decides the effective value at the start and records it with the start options, so a
+  Restart or revive repeats it without asking the project again. Turning it on only narrows what the ferret can reach, so it
+  never waits for the owner.
 
-Declared gaps: a **per-project default** is not built — nothing yet lets a project add a start option, so only a start that
-names the flag is secure; and the **app's New session form has no toggle** yet (UI later). A secure ferret's page still counts
-toward the session and machine page caps.
+Declared gaps: the **app's New session form has no toggle** yet (UI later). A secure ferret's page still counts toward the
+session and machine page caps. What the owner types into a secure page's input request and then saves with "Save as" is the owner's own act, not covered here.
 
 ## Your input is your own
 

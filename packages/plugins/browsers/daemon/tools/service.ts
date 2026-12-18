@@ -757,7 +757,7 @@ export class BrowserTools {
           caller.kind === 'agent' ? { by: 'agent', sessionId } : caller.openedBy;
         let page: Awaited<ReturnType<BrowserToolPorts['browser']['openPage']>> | undefined;
         let openedLifetime: PageLifetime | undefined;
-        const held = caller.kind === 'agent' ? await this.ports.recovery?.identityFor(call) : undefined;
+        const held = caller.kind === 'agent' ? await this.ports.recovery?.identityFor(call, sessionId) : undefined;
         if (held?.refused !== undefined) return { summary: held.refused };
         const identity = call.identity ?? held?.identity;
         // Opening is a write on the session's browser; where the new page landed is read back under its own hold.

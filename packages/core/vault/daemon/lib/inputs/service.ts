@@ -196,6 +196,8 @@ interface Held {
   readonly formerCards: AgendaId[];
   /** The target's key for saved logins (`sudo@kirin-box`), from what the DAEMON saw; never from the agent. */
   matchKey?: string;
+  /** The browser said this page has no shared profile (secure mode): no saved sign-in is offered, typed by name or filled on it. */
+  noSavedSignIns?: true;
   /**
    * The account (or `si_…`) the ferret said it expects. It can only order the sign-ins the daemon matched here
    * (`chosenSignIn`): one it names is the primary, "Ferret chose this"; one matched nowhere here is only tagged.
@@ -297,9 +299,11 @@ export interface InputRequestServiceDependencies {
 const instant = (ms: number): string => new Date(ms).toISOString();
 
 /** The target key a card offers saved accounts for, set from the latest sighting, or cleared when it names none. */
-function rekey(held: Held, matchKey: string | undefined): void {
+function rekey(held: Held, matchKey: string | undefined, noSavedSignIns: boolean): void {
   if (matchKey === undefined) delete held.matchKey;
   else held.matchKey = matchKey;
+  if (noSavedSignIns) held.noSavedSignIns = true;
+  else delete held.noSavedSignIns;
 }
 
 /** What a card offers from a store that cannot be read: nothing, and the owner can still type. */
@@ -424,7 +428,7 @@ export class InputRequestService {
         ? await this.deps.target.shoot?.(sessionId, target, seen.facts).catch(() => undefined)
         : undefined;
     const step = raise.chain === undefined ? undefined : this.stepAfter(sessionId, raise.chain);
-    const matchKey = targetMatchKey(seen.facts, this.deps.hostName ?? '');
+    const matchKey = this.matchKeyOf(seen);
     const title =
       copy === undefined
         ? ((await this.codeTitle(sessionId, fields, matchKey, raise.secretHint, raise.factor)) ?? titleOf(fields))
@@ -549,6 +553,7 @@ export class InputRequestService {
           ? { raisedOn: seen.facts.navigationId, raisedActions: actionOriginsOf(seen.facts) }
           : {}),
         ...(matchKey === undefined ? {} : { matchKey }),
+        ...(seen.noSavedSignIns === true ? { noSavedSignIns: true as const } : {}),
         ...(raise.secretHint === undefined ? {} : { hint: raise.secretHint }),
         ...(await this.redactedTypedUsername(sessionId, seen.facts, matchKey)),
         deliveries: new Map(),
@@ -895,7 +900,7 @@ export class InputRequestService {
     grants: readonly SignInGrant[],
     source: SignInGrantSource,
   ): Promise<GrantSighting | undefined> {
-    const listing = await this.deps.logins?.listing().catch(() => undefined);
+    const listing = await this.listingOf(held);
     if (listing === undefined) return undefined;
     const accounts = new Set(
       grants.flatMap(grant => listing.signIns.filter(each => each.id === grant.signIn).map(each => each.account)),
@@ -912,7 +917,7 @@ export class InputRequestService {
     return {
       sessionId,
       facts,
-      matchKey: targetMatchKey(facts, this.deps.hostName ?? ''),
+      matchKey: held.matchKey,
       // A secret the page says is a payment or code field is no sign-in's password: the matcher never covers a `private` value.
       fields: fields.map(field =>
         barredFromLoginPassword(facts, field) ? { ...field, sensitivity: 'private' as const } : field,
@@ -1148,7 +1153,7 @@ export class InputRequestService {
   private async savedView(held: Held): Promise<InputRequest['saved']> {
     const { logins } = this.deps;
     if (logins === undefined || held.request.state !== 'pending') return undefined;
-    const listing = await logins.listing().catch((): SavedListing => NO_ACCOUNTS);
+    const listing = (await this.listingOf(held)) ?? NO_ACCOUNTS;
     return savedForFields(loginFields(held), held.matchKey, listing, {
       ...(await this.choiceOf(held.request.sessionId)),
       hint: held.hint,
@@ -1217,6 +1222,26 @@ export class InputRequestService {
   /** The audit detail: ids, kinds and flags, never a program the pane named. */
   private auditOf(request: InputRequest): InputAuditDetail {
     return auditDetail(request);
+  }
+
+  /**
+   * The key saved sign-ins are matched on, from what the DAEMON saw. None for a page the browser says has no shared profile
+   * (a secure ferret's throwaway page): every offer, typed-by-name pick, plan-line fill and standing-rule fill keys on this,
+   * so such a page gets no saved sign-in at all, while the owner can still type into its card.
+   */
+  private matchKeyOf(seen: Extract<ObserveResult, { readonly ok: true }>): string | undefined {
+    return seen.noSavedSignIns === true ? undefined : targetMatchKey(seen.facts, this.deps.hostName ?? '');
+  }
+
+  /**
+   * The saved accounts this card may use: none for a page the browser says has no shared profile (secure mode), whatever the
+   * owner or a rule asks for, so an offer, a typed-by-name pick, a plan line and a standing rule all find nothing. `undefined`:
+   * the store cannot be read (or none is wired). `swallow: false` lets a read failure reject, for the one caller that wants it.
+   */
+  private async listingOf(held: Held, swallow = true): Promise<SavedListing | undefined> {
+    if (held.noSavedSignIns === true) return NO_ACCOUNTS;
+    const read = this.deps.logins?.listing();
+    return swallow ? await read?.catch(() => undefined) : await read;
   }
 
   private async project(
@@ -1476,7 +1501,7 @@ export class InputRequestService {
       held.checkFailures = 0;
       held.rebinds = 0;
       held.binding = bindingOf(seen.facts);
-      rekey(held, targetMatchKey(seen.facts, this.deps.hostName ?? ''));
+      rekey(held, this.matchKeyOf(seen), seen.noSavedSignIns === true);
       if (seen.facts.kind === 'page') {
         held.raisedOn = seen.facts.navigationId;
         held.raisedActions = actionOriginsOf(seen.facts);
@@ -1788,7 +1813,7 @@ export class InputRequestService {
     held.names = [target.key, ...(seen.names ?? [])];
     held.binding = bindingOf(seen.facts);
     // Always the key of what was seen NOW: a prompt that left line mode (or a page that names no key) keeps no one-tap.
-    rekey(held, targetMatchKey(seen.facts, this.deps.hostName ?? ''));
+    rekey(held, this.matchKeyOf(seen), seen.noSavedSignIns === true);
     const fields = observedAs(request.fields, seen.facts, held.upgraded, request.prompt, seen.codeProgram === true);
     held.request = {
       ...request,
@@ -2358,7 +2383,7 @@ export class InputRequestService {
     const { request } = held;
     if (observer === undefined || request.target.kind === 'secret' || request.source !== undefined) return;
     try {
-      const listing = login === undefined ? undefined : await this.deps.logins?.listing();
+      const listing = login === undefined ? undefined : await this.listingOf(held, false);
       const account = listing?.accounts.find(each => each.id === login);
       const signIn =
         listing === undefined || account === undefined
@@ -2414,7 +2439,7 @@ export class InputRequestService {
     makesCode: boolean,
     factor: TwoFactorId | undefined,
   ): Promise<TwoFactorId | undefined> {
-    const listing = await this.deps.logins?.listing().catch(() => undefined);
+    const listing = await this.listingOf(held);
     if (listing === undefined)
       throw new InputRequestError('unavailable', 'Ferretry could not read the saved accounts, so nothing was typed');
     if (!listing.accounts.some(account => account.id === entry))
@@ -2678,7 +2703,7 @@ export class InputRequestService {
     held.rebinds += 1;
     held.names = [...new Set([...held.names, request.target.key, ...(seen.names ?? [])])];
     // Always the key of what was seen NOW: a prompt that left line mode (or a page that names no key) keeps no one-tap.
-    rekey(held, targetMatchKey(seen.facts, this.deps.hostName ?? ''));
+    rekey(held, this.matchKeyOf(seen), seen.noSavedSignIns === true);
     // A card redrawn onto another document than the one it was raised on says so, above any other flag but red.
     const moved =
       seen.facts.kind === 'page' && held.raisedOn !== undefined && seen.facts.navigationId !== held.raisedOn;

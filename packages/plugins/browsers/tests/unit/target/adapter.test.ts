@@ -78,6 +78,8 @@ function host(
     /** The hosts of the frames inside the page, and whether one of them cannot be told. */
     frames?: readonly string[];
     framesUnreadable?: boolean;
+    /** What the browser says of the page's profile: `shared` (the machine profile), `none` (a throwaway context), or it cannot say. */
+    profile?: 'shared' | 'none' | 'throws';
   } = {},
 ) {
   const calls: string[] = [];
@@ -146,6 +148,14 @@ function host(
   };
   const pages: PageInputHost = {
     isTakenOver: options.isTakenOver ?? (async () => false),
+    ...(options.profile === undefined
+      ? {}
+      : {
+          profileOf: async () => {
+            if (options.profile === 'throws') throw new Error('unreadable');
+            return options.profile === 'shared' ? 'agent' : undefined;
+          },
+        }),
     inputOnPage: async (sessionId, key, work) => {
       calls.push(`page:${sessionId}:${key}`);
       if (options.refuse === true) throw new Error('no such page in this session');
@@ -181,6 +191,18 @@ describe('PageInputTarget', () => {
 
     should(seen).eql({ ok: true, facts: FACTS_PAGE, names: ['page-1'] });
     should(calls).eql(['page:s1:app', 'observe:page-1:password={"kind":"ref","ref":"e3"}']);
+  });
+
+  it('should say a page with no shared profile takes no saved sign-in, when looked at and when found again', async () => {
+    const ok = { ok: true, facts: FACTS_PAGE, names: ['page-1'] };
+    const none = host({ profile: 'none' }).target;
+    should(await none.observe(S1, APP, FIELDS)).eql({ ...ok, noSavedSignIns: true });
+    should(await none.refind(S1, APP, FIELDS, FACTS_PAGE)).eql({ ...ok, noSavedSignIns: true });
+    // A profile it cannot read is not a profile: fail closed.
+    should(await host({ profile: 'throws' }).target.observe(S1, APP, FIELDS)).eql({ ...ok, noSavedSignIns: true });
+    // The machine profile, and a host that cannot say at all, are what they were.
+    should(await host({ profile: 'shared' }).target.observe(S1, APP, FIELDS)).eql(ok);
+    should(await host().target.observe(S1, APP, FIELDS)).eql(ok);
   });
 
   it('I111 should call a field the page lacks, a page that is not the session’s, or a stale page id gone', async () => {

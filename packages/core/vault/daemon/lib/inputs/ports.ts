@@ -45,6 +45,11 @@ export type ObserveResult =
        * replace: the only way an echo-off prompt may stay a one-time code. The daemon's own, never on the wire.
        */
       readonly codeProgram?: true;
+      /**
+       * The page is not on the machine's shared browser profile (a secure ferret's throwaway page): no saved sign-in is offered,
+       * typed by name, or filled on it. Set by the browser from the page's profile scope; the owner's own typing still works.
+       */
+      readonly noSavedSignIns?: true;
       /** A re-find only: several elements could be the field, so these facts are what the card SHOWS and are never typed into. */
       readonly ambiguous?: true;
       /**

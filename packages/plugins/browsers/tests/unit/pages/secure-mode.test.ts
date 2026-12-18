@@ -43,6 +43,22 @@ describe('secure browser mode', () => {
     should(await service.profileOf('secure', secure.id)).be.undefined();
   });
 
+  it("keeps ONE throwaway context per secure ferret, so a second explicit tab shares the first one's storage", async () => {
+    const { tabs, service } = harness();
+    await service.openPage('secure', 'one');
+    await service.openPage('secure', 'two');
+    await service.openPage('plain', 'three');
+    should(tabs.contexts).eql(['secure', 'secure', undefined]);
+  });
+
+  it("gives an ordinary ferret's explicit incognito page a context of its own, named by no key", async () => {
+    const { tabs, service } = harness();
+    await service.openPage('plain', 'one', { incognito: true });
+    await service.openPage('plain', 'two', { incognito: true });
+    should(tabs.contexts).eql([undefined, undefined]);
+    should(tabs.pages.filter(page => page.incognito === true)).have.length(2);
+  });
+
   it('discards the throwaway context with the page', async () => {
     const { tabs, service } = harness();
     await service.openPage('secure', 'one');
