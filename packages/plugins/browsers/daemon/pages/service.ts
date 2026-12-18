@@ -1,10 +1,12 @@
+import { optionalElement, requiredElement, requiredTarget } from './act-target.ts';
+import type { BrowserIdleTimer, Running, Viewer } from './runtime-state.ts';
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
 import { PageLifetime } from './lifetime.ts';
 import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
 import { pageOf, PageObservations } from './observations.ts';
 import { mergeTotals, type NavigationEvidence, type NavigationTotals } from '../target/lib/navigation-evidence.ts';
-import { type Instant, instantFromEpochMs } from '@ferretry/std';
+import { instantFromEpochMs } from '@ferretry/std';
 import {
   BROWSER_MAX_MACHINE_PAGES,
   BROWSER_MAX_PAGES,
@@ -28,13 +30,7 @@ import {
   type BrowserPageLifecycleReply,
   type BrowserPageLifecycleRequest,
 } from '../../contract/wire/page-lifecycle.ts';
-import {
-  type BrowserElementTarget,
-  type BrowserTarget,
-  type BrowserTargetFields,
-  browserReadModeOf,
-  browserTargetOf,
-} from '../../contract/wire/target.ts';
+import { type BrowserElementTarget, browserReadModeOf } from '../../contract/wire/target.ts';
 import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserAutomation, BrowserPageActed } from './automation.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
@@ -69,11 +65,6 @@ export interface BrowserSessionLauncher {
 export interface BrowserPageQuota {
   session(sessionId: string): number;
   machine(): number;
-}
-
-/** A timer the composition root owns. */
-interface BrowserIdleTimer {
-  cancel(): void;
 }
 
 /**
@@ -364,49 +355,6 @@ export interface BrowserSubsystem {
   /** A session ended: every page it owns closes, and every incognito context it held is discarded. */
   releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
   closeAll(): Promise<void>;
-}
-
-/**
- * One live display, and with it the screen's whole selection: the page it shows is `pageId`, moved only together with
- * the screencast (`view`), so the page typed into is always the page being shown. It exists exactly as long as its
- * attachment — nothing of it outlives a detach.
- */
-interface Viewer {
-  readonly sessionId: string;
-  /** Minted by the daemon on attach; the only handle a call has on this screen. */
-  readonly id: string;
-  /** Whose stream it is (the authenticated credential or device): the only caller that may name `id`. */
-  readonly caller: string;
-  pageId: string;
-  readonly frame: (frame: BrowserScreencastFrame) => void;
-  readonly terminal: (signal: ViewerTerminalSignal) => void;
-}
-
-/** The machine's agent browser while it runs. Pages are in memory: they do not outlive it. */
-interface Running {
-  readonly driver: BrowserAutomation;
-  readonly startedAt: Instant;
-  /** The last page list the browser reported, every session's pages together. */
-  snapshot: BrowserPageSnapshot;
-  /** All pages not seen go, with observation generations: an act's answer can carry an older list. */
-  readonly seen: PageObservations;
-  readonly lifetimes: Map<string, PageLifetime>;
-  /** Worker page serials never repeat within a run: a late snapshot must not resurrect a closed page. */
-  readonly closedPages: Set<string>;
-  closed: boolean;
-  closingPages: number;
-  readonly viewers: Set<Viewer>;
-  /** Page id → the session it belongs to. A popup belongs to its opener's session. */
-  readonly owners: Map<string, string>;
-  /** Page id → human name. */
-  readonly names: Map<string, string>;
-  /** Page id → who opened it by name. */
-  readonly openers: Map<string, SurfaceOpener>;
-  /** Session id → the page that session's own view shows (a call that names no screen): where its toolbar goes. */
-  readonly viewed: Map<string, string>;
-  /** Page id → viewport. */
-  readonly viewports: Map<string, BrowserViewport>;
-  idle?: BrowserIdleTimer;
 }
 
 /** One identity's Chrome, shared by sessions over a dedicated agent profile. Each session owns its pages;
@@ -1488,26 +1436,4 @@ function withoutDialog<T extends BrowserPageActionSnapshot>(result: T): T {
 export function pendingDialogOf(result: unknown): BrowserDialogInfo | undefined {
   const dialog = BrowserDialogInfoSchema.safeParse((result as { dialog?: unknown } | undefined)?.dialog);
   return dialog.success ? dialog.data : undefined;
-}
-
-/**
- * The target an act names. The action schema already holds every act to its target rule, so a missing
- * or wrong-kind target here is a defect in whoever built the action, not a caller's mistake.
- */
-function requiredTarget(fields: BrowserTargetFields): BrowserTarget {
-  const target = browserTargetOf(fields);
-  if (target === undefined) throw new Error('a browser act was built without its target');
-  return target;
-}
-
-function requiredElement(fields: BrowserTargetFields): BrowserElementTarget {
-  const target = optionalElement(fields);
-  if (target === undefined) throw new Error('a browser act was built without its target');
-  return target;
-}
-
-function optionalElement(fields: BrowserTargetFields): BrowserElementTarget | undefined {
-  const target = browserTargetOf(fields);
-  if (target?.kind === 'point') throw new Error('a browser act that takes an element was built with a point');
-  return target;
 }
