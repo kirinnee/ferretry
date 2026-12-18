@@ -86,7 +86,11 @@ A move also refuses if another ferret shares its folder; put the ferret in a sep
 Every relocate route that moves a ferret is a person's (`caller: 'person'`) and needs `fleet.configure` and `filesystem.use` on **both** machines. The recovery check (the explicit held read, then Release) concerns only the source: it needs those two on the source machine alone, and works while the target is offline or the only paired machine. A
 governed device steps up with its passkey, as for any `fleet.configure` act, **and always proves a fresh `relocate-ferret`
 passkey on each machine before the move opens there** (the target's `POST /v1/relocate/offers`, the source's
-`POST /v1/relocate/:ferretId/preflight`), whatever the unlock and per-act step-up settings say (lead ruling 2026-12-18: a
+`POST /v1/relocate/:ferretId/preflight`), and the source's passkey is enforced at the step that stops the ferret too: the
+preview mints a one-use authorization (five minutes, in memory) bound to that device, that ferret and the target machine, and
+`POST /v1/relocate/:ferretId/export` spends it, or else proves a fresh `relocate-ferret` passkey of its own — a direct export
+with neither is refused `403 grant_step_up_required` before anything is stopped. All three routes name the act in their
+capability demand, so the app's FIRST challenge already asks the right proof. Whatever the unlock and per-act step-up settings say (lead ruling 2026-12-18: a
 move is a cross-machine act, one of the lasting acts in [grants.md](grants.md)). The machine's own owner is asked nothing. A limited device is refused on both. A ferret can
 never move itself or another ([grants.md](grants.md)). Reading the stub ledger needs only `fleet.use`.
 
