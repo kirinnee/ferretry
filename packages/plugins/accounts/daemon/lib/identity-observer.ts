@@ -72,12 +72,42 @@ export interface IdentityObserverDeps {
 /** Page-bound successful deliveries, keys/hosts/times only. Value lookup never reaches this memory. */
 export class IdentityObserver {
   #fills: Fill[] = [];
+  /** Pages the Vault typed a saved login into that then moved on to a site: the proof a page is signed in there. */
+  #signedIn = new Map<string, { readonly identity: string; readonly host: string; readonly at: number }>();
 
   constructor(private readonly deps: IdentityObserverDeps) {}
+
+  /**
+   * Whether this page was seen SIGNED IN at `host`: a saved login was delivered into it and the page then moved on there,
+   * recently, in this identity. A page that merely shows no login control is not proof. Hosts and keys only.
+   */
+  signedIn(ask: {
+    readonly page: string;
+    readonly identity: string;
+    readonly host: string;
+    /** Only a mark made at or after this instant (ms) counts: proof from before the asker began is no proof. */
+    readonly since: number;
+  }): boolean {
+    const seen = this.#signedIn.get(ask.page);
+    return (
+      seen !== undefined &&
+      seen.identity === ask.identity &&
+      seen.host === ask.host &&
+      seen.at >= ask.since &&
+      this.deps.nowMs() - seen.at <= NOTICE_WINDOW_MS
+    );
+  }
+
+  /** A login wall showed on this page at this site: it is signed out, so an earlier "signed in" mark is forgotten. */
+  walled(ask: { readonly page: string; readonly identity: string; readonly host: string }): void {
+    const seen = this.#signedIn.get(ask.page);
+    if (seen?.identity === ask.identity && seen.host === ask.host) this.#signedIn.delete(ask.page);
+  }
 
   async noticed(report: unknown): Promise<void> {
     const closed = PageClosedNoticeSchema.safeParse(report);
     if (closed.success) {
+      this.#signedIn.delete(closed.data.page);
       this.#fills = this.#fills.filter(
         fill => fill.page !== closed.data.page || fill.lifetime !== closed.data.lifetime,
       );
@@ -107,6 +137,8 @@ export class IdentityObserver {
       list,
     });
     this.#fills = this.#fills.filter(fill => !spent.includes(fill));
+    if (spent.length > 0)
+      this.#signedIn.set(parsed.data.page, { identity: parsed.data.identity, host: parsed.data.host, at: now });
     const held = await this.deps.links.record(edges);
     if (held.length > 0)
       await this.deps.relink?.ask(held, signIn => {

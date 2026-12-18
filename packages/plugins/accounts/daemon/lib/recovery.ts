@@ -3,6 +3,7 @@ import type {
   BrowserIdentityGuide,
   BrowserLoginFacts,
   BrowserRecoveryAct,
+  BrowserSignInLease,
 } from '@ferretry/plugin-browsers/contract';
 import { type AccountList, type IdentityLink, placeHosts, type SignInSummary } from '../../contract/routes/index.ts';
 import { resolveIdentity, recoveryPlan } from './identity-graph.ts';
@@ -32,11 +33,35 @@ export interface RecoveryDeps {
     readonly ferret: string;
     readonly identity: string;
     readonly host: string;
-    readonly step: 'provider-button' | 'account-chooser';
-    readonly signIn: string;
+    readonly step: 'provider-button' | 'account-chooser' | 'signed-back-in';
+    readonly signIn?: string;
   }) => Promise<void>;
   /** The login hosts each provider kind's button leads to. The product's table, or a test's. */
   readonly providerHosts: ProviderHosts;
+  /** One login at a time per browser profile (`profile-login-lock.ts`); absent, a sign-in never waits. */
+  readonly loginLock?: { begin(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease> };
+  /**
+   * Whether an approval bound to this ferret, THIS profile and exactly this relying-site -> provider chain covers pressing
+   * the provider button or chooser (`ChainAuthority`). Absent, or false: nothing covers it and the owner decides.
+   */
+  readonly chainCovered?: (ask: ChainAsk) => Promise<boolean>;
+  /** Whether the identity observer saw this page signed in at the site (`IdentityObserver.signedIn`). Absent: never verified. */
+  readonly signedIn?: (ask: {
+    readonly page: string;
+    readonly identity: string;
+    readonly host: string;
+    readonly since: number;
+  }) => Promise<boolean>;
+  /** The page showed a login wall: the identity observer forgets its earlier "signed in" proof for it (`IdentityObserver.walled`). */
+  readonly walled?: (ask: { readonly page: string; readonly identity: string; readonly host: string }) => Promise<void>;
+}
+
+/** The chain a provider press would start: the relying site's sign-in and the provider's, in one profile. */
+export interface ChainAsk {
+  readonly ferret: string;
+  readonly identity: string;
+  readonly site: string;
+  readonly provider: string;
 }
 
 const lower = (text: string): string => text.toLowerCase();
@@ -50,6 +75,44 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     if ('none' in found) return { none: true };
     if ('ambiguous' in found) return { ambiguous: found.ambiguous };
     return { identity: found.identity };
+  }
+
+  /** This sign-in's turn on its browser profile: waits (bounded) behind one already running there. */
+  async beginSignIn(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease> {
+    return (await this.deps.loginLock?.begin(ask)) ?? { release: () => undefined };
+  }
+
+  /** Browsers signed this page back in after a sign-out: on the security log, the site and the identity only. */
+  async signedBack(ask: Parameters<NonNullable<BrowserIdentityGuide['signedBack']>>[0]): Promise<void> {
+    await this.deps.audit({
+      ferret: ask.ferret,
+      identity: ask.identity,
+      host: lower(ask.host),
+      step: 'signed-back-in',
+    });
+  }
+
+  /** Whether the identity observer saw this page signed in at the site: the one proof a sign-back-in is logged on. */
+  async signedIn(ask: Parameters<NonNullable<BrowserIdentityGuide['signedIn']>>[0]): Promise<boolean> {
+    return (await this.deps.signedIn?.({ ...ask, host: lower(ask.host) }).catch(() => false)) === true;
+  }
+
+  /** A login wall was seen on this page: whatever "signed in" proof it had from before is void. */
+  async walled(ask: Parameters<NonNullable<BrowserIdentityGuide['walled']>>[0]): Promise<void> {
+    await this.deps.walled?.({ ...ask, host: lower(ask.host) });
+  }
+
+  /** The canonical sign-in root of a site in an identity (see {@link BrowserIdentityGuide.root}). */
+  async root(ask: Parameters<NonNullable<BrowserIdentityGuide['root']>>[0]): Promise<string | undefined> {
+    const from = lower(ask.from);
+    const [links, list] = [await this.deps.links.links(), await this.deps.accounts.list()];
+    const holds = resolveIdentity(links, list, from);
+    if (!('identity' in holds) || holds.identity !== ask.identity) return undefined;
+    const [step] = recoveryPlan(links, list, from, { providerSignedIn: true, standingRule: false });
+    if (step === undefined) return undefined;
+    if (step.do === 'fill' || step.do === 'ask-owner') return step.signIn;
+    if (step.do !== 'click-provider') return undefined;
+    return throughProvider(list, from, step.provider)?.provider.id;
   }
 
   /** The provider account's name a chooser shows (asked about in the page, never answered back): none when there is no provider. */
@@ -73,7 +136,6 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     if (step === undefined) return NONE;
     const host = lower(facts.host);
     const here = (signIn: SignInSummary): boolean => placeHosts(signIn.place).includes(host);
-    const site = list.signIns.filter(signIn => placeHosts(signIn.place).includes(from));
 
     // A password sign-in the site holds itself: a login form on the site's own page.
     if (step.do === 'fill' || step.do === 'ask-owner') {
@@ -85,12 +147,16 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     if (step.do !== 'click-provider') return NONE;
 
     // Through a provider: the button on the site, then the provider account's entry on the provider's own pages.
-    const viaSite = site.find(signIn => signIn.method.via === step.provider && signIn.via?.signIn !== undefined);
-    const provider = list.signIns.find(signIn => signIn.id === viaSite?.via?.signIn);
-    if (viaSite === undefined || provider === undefined) return NONE;
+    const through = throughProvider(list, from, step.provider);
+    if (through === undefined) return NONE;
+    const { viaSite, provider } = through;
     if (host !== from && !here(provider)) return NONE;
     if (host === from && !facts.login) return NONE;
     if (facts.verify) return { do: 'hand-over' };
+    // A press that starts a fresh session at the relying site needs authority that covers THIS chain, not just a live
+    // provider session: with none, the owner decides (nothing is pressed).
+    if (!(await this.covered({ ferret, identity, site: viaSite.id, provider: provider.id })))
+      return { do: 'hand-over', because: 'authority' };
     if (host === from) {
       const hosts = this.deps.providerHosts[viaSite.method.kind] ?? [];
       const button = facts.buttons.find(
@@ -118,14 +184,33 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     return { do: 'click', selector: entry.selector, origins: [originOf(facts.url) as string], provider: false };
   }
 
+  private async covered(ask: ChainAsk): Promise<boolean> {
+    return (await this.deps.chainCovered?.(ask).catch(() => false)) === true;
+  }
+
   private async pressed(
     ask: Parameters<BrowserIdentityGuide['next']>[0],
     step: 'provider-button' | 'account-chooser',
     signIn: string,
   ): Promise<void> {
+    if (ask.probe === true) return;
     await this.deps.audit({ ferret: ask.ferret, identity: ask.identity, host: ask.facts.host, step, signIn });
   }
 }
+
+/** The site's sign-in that goes through the provider account, and the provider's own sign-in it goes via. */
+const throughProvider = (
+  list: Listing,
+  from: string,
+  account: string,
+): { readonly viaSite: SignInSummary; readonly provider: SignInSummary } | undefined => {
+  const viaSite = list.signIns.find(
+    signIn =>
+      placeHosts(signIn.place).includes(from) && signIn.method.via === account && signIn.via?.signIn !== undefined,
+  );
+  const provider = list.signIns.find(signIn => signIn.id === viaSite?.via?.signIn);
+  return viaSite === undefined || provider === undefined ? undefined : { viaSite, provider };
+};
 
 const usernameOf = (list: Listing, account: string): string | undefined =>
   list.accounts.find(each => each.id === account)?.username;

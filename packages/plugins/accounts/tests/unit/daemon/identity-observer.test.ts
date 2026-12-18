@@ -268,3 +268,65 @@ describe('what is kept (withEdges)', () => {
     should(next.proposals).eql([]);
   });
 });
+
+describe('whether a page was seen signed in (the proof a sign-back-in is logged on)', () => {
+  const build = () => {
+    const clock = { ms: START };
+    const observer = new IdentityObserver({
+      links: { record: async () => [] },
+      accounts: { list: async () => WORLD },
+      nowMs: () => clock.ms,
+    });
+    return { observer, clock };
+  };
+  const ask = { page: 'work-pg-1', identity: 'work', host: 'plain.test', since: START };
+
+  it('should say signed in only once a saved login was delivered into the page and the page moved on there', async () => {
+    const { observer } = build();
+    should(observer.signedIn(ask)).equal(false);
+    await observer.noticed(notice('work', ['plain.test'], true));
+    should(observer.signedIn(ask)).equal(false);
+    await observer.noticed(fill());
+    should(observer.signedIn(ask)).equal(false);
+    await observer.noticed(notice('work', ['plain.test'], true));
+    should(observer.signedIn(ask)).equal(true);
+  });
+
+  it('should not say it for another page, identity or host, after the window, or after the page closed', async () => {
+    const { observer, clock } = build();
+    await observer.noticed(fill());
+    await observer.noticed(notice('work', ['plain.test'], true));
+
+    should(observer.signedIn({ ...ask, page: 'work-pg-2' })).equal(false);
+    should(observer.signedIn({ ...ask, identity: 'home' })).equal(false);
+    should(observer.signedIn({ ...ask, host: 'site.test' })).equal(false);
+    clock.ms = START + 5 * 60_000 + 1;
+    should(observer.signedIn(ask)).equal(false);
+    clock.ms = START;
+    should(observer.signedIn(ask)).equal(true);
+    await observer.noticed({ page: 'work-pg-1', lifetime: 'lifetime-1', identity: 'work', closed: true, at: AT });
+    should(observer.signedIn(ask)).equal(false);
+  });
+
+  it('should count only a mark made at or after the asker began, never one from before', async () => {
+    const { observer, clock } = build();
+    await observer.noticed(fill());
+    await observer.noticed(notice('work', ['plain.test'], true));
+    should(observer.signedIn({ ...ask, since: START })).equal(true);
+    clock.ms = START + 1_000;
+    should(observer.signedIn({ ...ask, since: START + 1_000 })).equal(false);
+    should(observer.signedIn({ ...ask, since: START })).equal(true);
+  });
+
+  it('should forget the mark when a login wall shows on that page, and only for that page, identity and host', async () => {
+    const { observer } = build();
+    await observer.noticed(fill());
+    await observer.noticed(notice('work', ['plain.test'], true));
+    observer.walled({ page: 'work-pg-2', identity: 'work', host: 'plain.test' });
+    observer.walled({ page: 'work-pg-1', identity: 'home', host: 'plain.test' });
+    observer.walled({ page: 'work-pg-1', identity: 'work', host: 'site.test' });
+    should(observer.signedIn(ask)).equal(true);
+    observer.walled({ page: 'work-pg-1', identity: 'work', host: 'plain.test' });
+    should(observer.signedIn(ask)).equal(false);
+  });
+});

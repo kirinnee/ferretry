@@ -18,8 +18,21 @@ export interface RecoveryControl {
     selector: string | undefined,
     revalidate: (page: BrowserGuardPage) => Promise<void>,
   ) => BrowserActGuard | undefined;
-  readonly handOver: () => Promise<void>;
+  /**
+   * Hands the page to the owner. `handedBack` settles when the page is handed back (or closed), if it can tell. It is wrapped
+   * in an object because an async function that returned the promise itself would wait for it here.
+   */
+  readonly handOver: () => Promise<{ readonly handedBack: Settled } | void>;
 }
+
+/**
+ * How the owner's part ended: `answered` (the card was delivered, or the page handed back), `refused` (refused, expired,
+ * cancelled) or `timeout` (the wait hit its cap: nobody answered). Only `answered` lets a recovery go on.
+ */
+export type Outcome = 'answered' | 'refused' | 'timeout';
+
+/** Settles when whatever the owner was asked to do is over, saying how. It never rejects into a success. */
+export type Settled = Promise<Outcome>;
 
 /** A recovery owns the immutable page lifetime, never its reusable name. Every read and press uses the ordinary
  * queued guard and kernel act runner; an asynchronous Accounts decision cannot authorize a replacement document. */
@@ -88,9 +101,9 @@ export class RecoveryPage {
     );
   }
 
-  async handOver(snapshot: RecoverySnapshot): Promise<void> {
+  async handOver(snapshot: RecoverySnapshot): Promise<{ readonly handedBack: Settled } | void> {
     await this.check(snapshot);
-    await this.control.handOver();
+    return await this.control.handOver();
   }
 
   private async guard(page: BrowserGuardPage, snapshot?: RecoverySnapshot, selector?: string) {

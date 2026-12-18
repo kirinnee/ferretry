@@ -233,6 +233,8 @@ async function harness(
     readonly vault?: FakeVault;
     /** Who each page signs in and where it is (`TypedIdentities`), as the daemon half binds it. */
     readonly typedIdentities?: TypedIdentities;
+    /** Accounts' recovery, as the daemon half binds it (a login wall met after an act is healed). */
+    readonly recovery?: BrowserToolPorts['recovery'];
     /** The session's browser, when a test restarts the daemon over the same pages. */
     readonly browser?: FakeBrowser;
     readonly runtime?: BrowserToolPorts['browser'];
@@ -279,6 +281,7 @@ async function harness(
     files: rootFiles(workRoots(work, join(work, '.fy')), nodeStagedFiles(join(root, 'upload'), clock)),
     binaryName: 'fy',
     ...(options.typedIdentities === undefined ? {} : { typedIdentities: options.typedIdentities }),
+    ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
     // No credential is live in these worlds and no page is the app's (`pairing-screen*.test.ts` is where they are).
     protection: { now: () => clock.nowMs(), appOrigins: () => new Set(), liveSince: () => false },
     // Bound as the daemon half binds them: the Vault's sign-in lock hears scripts and page acts (I98–I100).
@@ -443,6 +446,92 @@ describe('the browser tools — a failure leaves masked, and a held page answers
     should(byPerson.status).equal(409);
     should(byPerson.message).equal(holdSentence('held', '%browser:app', 'person'));
     should(JSON.stringify([byFerret, byPerson.message])).not.containEql('ana');
+  });
+});
+
+describe('the browser tools — a sign-out met after an act is healed at the login wall', () => {
+  /** Accounts' recovery, as a stub: what it was asked, and what it says for a page it signs back in. */
+  const healer = (answer: 'held' | 'none' | 'throws') => {
+    let failing = false;
+    const asked: unknown[] = [];
+    const recovered: string[] = [];
+    const recovery = {
+      identityFor: async (call: unknown) => {
+        asked.push(call);
+        if (answer === 'none') return undefined;
+        return {
+          identity: 'agent',
+          recover: async (session: string, page: string) => {
+            recovered.push(`${session}:${page}`);
+            if (failing) throw new Error('the page went away');
+            return 'example.test had logged out; it is signed back in (identity agent).';
+          },
+        };
+      },
+    } as unknown as BrowserToolPorts['recovery'];
+    return {
+      recovery,
+      asked,
+      recovered,
+      fail: () => {
+        failing = answer === 'throws';
+      },
+    };
+  };
+  const opened = async (options: Parameters<typeof harness>[0]) => {
+    const world = await harness(options);
+    await world.tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://example.test/home' });
+    return world;
+  };
+
+  it('should sign the ferret’s page back in after a click lands it on a held login, and say so in the answer', async () => {
+    const { recovery, asked, recovered } = healer('held');
+    const { browser, tools } = await opened({ recovery });
+    asked.length = 0;
+    recovered.length = 0;
+    (browser.pages[0] as FakePage).url = 'https://example.test/login';
+
+    const answer = await tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#go' });
+
+    should(asked).eql([{ url: 'https://example.test/login', identity: 'agent' }]);
+    should(recovered).eql(['s1:p1']);
+    should(answer.summary).containEql('(now at https://example.test/login)');
+    should(answer.summary).containEql('is signed back in');
+  });
+
+  it('should heal after a read of a page that was signed out by its own script too', async () => {
+    const { recovery, recovered } = healer('held');
+    const { tools } = await opened({ recovery });
+    recovered.length = 0;
+
+    const answer = await tools.call(agent, { tool: 'browser.read', name: 'app', mode: 'text' });
+
+    should(recovered).eql(['s1:p1']);
+    should(answer.summary).containEql('is signed back in');
+  });
+
+  it('should add nothing when no held site is on the page, and never heal for a person', async () => {
+    const none = healer('none');
+    const held = healer('held');
+    const first = await opened({ recovery: none.recovery });
+    const second = await opened({ recovery: held.recovery });
+    held.recovered.length = 0;
+
+    const answer = await first.tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#go' });
+    await second.tools.call(person, { tool: 'browser.click', name: 'app', selector: '#go' });
+
+    should(answer.summary).equal('Done on %browser:app (now at https://example.test/home).');
+    should(held.recovered).eql([]);
+  });
+
+  it('should still answer the act that already happened when the recovery fails', async () => {
+    const { recovery, fail } = healer('throws');
+    const { tools } = await opened({ recovery });
+    fail();
+
+    const answer = await tools.call(agent, { tool: 'browser.click', name: 'app', selector: '#go' });
+
+    should(answer.summary).equal('Done on %browser:app (now at https://example.test/home).');
   });
 });
 
