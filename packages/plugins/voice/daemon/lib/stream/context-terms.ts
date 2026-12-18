@@ -19,7 +19,8 @@
  *  - a term with digits ("Train2") is a target only when the person said a digit or a number word, and a single heard word is
  *    judged by its own length: "train" and "speaker" are everyday speech, not a mishearing of "Train2" and "speaker2";
  *  - a term that is nothing but everyday words ("user_id") is never a target, and a term the glossary would change is never one;
- *  - a heard word that is a term plus or minus an ending ("boards", "renders", "reviewing") is that word, not a mishearing;
+ *  - a heard word that shares a stem with a term and differs only by English endings ("boards", "renders", "generate" next to
+ *    Generator, "written" next to Writer, "selection" next to Selector) is that word, not a mishearing;
  *  - a word that already IS a term is left as it is; a finalized turn is repaired once, then sent and displayed unchanged;
  *  - a term that is not in the conversation can never appear: the words come from the messages, nowhere else.
  * Bounded: at most 8 messages, 2000 characters, 64 terms of 120 characters, 600 heard words, runs of at most 8 words, and a
@@ -108,16 +109,36 @@ const termOf = (text: string): Term => {
 /** Edits a near miss may have: none under 6 sounds, then a quarter, never more than 3. */
 const allowedEdits = (length: number): number => (length < 6 ? 0 : Math.min(3, Math.floor(length / 4)));
 
-/** What may follow the stem of an everyday word: "board" / "boards", "render" / "rendering", "review" / "reviewer". */
-const ENDINGS = new Set(['', 's', 'es', 'ed', 'd', 'er', 'ers', 'r', 'ing', 'ings', 'ly', 'y', 'ies']);
+/**
+ * What English may put after the stem of a word: inflection ("boards", "rendered", "rendering"), the agent noun
+ * ("reviewer", "generator"), the verb form ("generate"), the noun ("generation", "selection") and the adjective
+ * ("selective", "written"). An ending is a general shape of the language, not a list of the words that went wrong:
+ * the rule below is one rule for every stem.
+ */
+const ENDINGS = new Set([
+  ...['', 'e', 's', 'es', 'd', 'ed', 'r', 'er', 'ers', 'or', 'ors', 'ing', 'ings', 'y', 'ly', 'ies', 'ied', 'ier'],
+  ...['ion', 'ions', 'ation', 'ations', 'ition', 'itions', 'ive', 'ives', 'ively', 'ator', 'ators', 'ate', 'ates'],
+  ...['ated', 'ating', 'ment', 'ments', 'ness', 'able', 'ible', 'ably', 'al', 'ally', 'ful', 'less', 'ity', 'ize'],
+  ...['ized', 'izes', 'izing', 'ise', 'ised', 'ish', 'ous', 'ure', 'ures', 'ence', 'ance', 'ant', 'ants', 'ent'],
+  ...['en', 'n', 'ten', 'est', 'ist', 'ists', 'ism', 'ic', 'ical', 'ify', 'ee', 'eer', 'age', 'ages', 'ship', 'hood'],
+]);
 
-/** One heard word that differs from a term only by such an ending is that word inflected, not a mishearing of it. */
+/** A tail is an ending, or an ending with the stem's last letter doubled in front of it ("plan" / "planned"). */
+const isEnding = (tail: string, last: string): boolean =>
+  ENDINGS.has(tail) || (tail.length > 1 && tail.startsWith(last) && ENDINGS.has(tail.slice(1)));
+
+/**
+ * One heard word that shares a stem with a term and differs only by English endings is the everyday word, not a mishearing
+ * of the term: "generate" next to `Generator`, "written" next to `Writer`, "the reviews" next to `Review`. A slip INSIDE
+ * the word ("snapshat", "kokono") leaves a tail that is no ending, and is still put right.
+ */
 const inflected = (heard: string, term: string): boolean => {
   // The same letters is not an ending: a name heard in the wrong case is still put right.
   if (heard === term) return false;
   let shared = 0;
   while (shared < heard.length && shared < term.length && heard[shared] === term[shared]) shared += 1;
-  return ENDINGS.has(heard.slice(shared)) && ENDINGS.has(term.slice(shared));
+  const last = heard[shared - 1] ?? '';
+  return shared >= 3 && isEnding(heard.slice(shared), last) && isEnding(term.slice(shared), last);
 };
 
 /** What is left of a turn's work budget. */
