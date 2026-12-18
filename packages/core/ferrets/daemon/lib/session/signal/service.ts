@@ -1,6 +1,6 @@
 import type { ClockPort, SerialExecutor } from '../../ports.ts';
 import type { SessionId } from '../../session-id.ts';
-import { composeWait, creditedSeconds, parseDeadline, waitDetail } from './policy.ts';
+import { composeWait, composeWork, creditedSeconds, parseDeadline, parseWorkingFor, waitDetail } from './policy.ts';
 import {
   PROTECTED_SIGNAL_STATUSES,
   SignalRefused,
@@ -27,6 +27,10 @@ export interface SessionSignalRequest {
   readonly id: SessionId;
   readonly kind: SessionSignalKind;
   readonly message?: string | undefined;
+  /** `working` only: how long honest long work is expected to take (45m, 2h), capped; the session is not parked. */
+  readonly for?: string | undefined;
+  /** `working` only: the session's own short reason for the long work. */
+  readonly why?: string | undefined;
   readonly until?: string | undefined;
   readonly condition?: string | undefined;
   /** A session id or a teammate callsign. Resolved before anything is written. */
@@ -155,7 +159,7 @@ export class SessionSignalService {
     const target = await this.require(request.id);
     if (request.kind === 'done') return await this.complete(target, request.message);
     if (request.kind === 'help') return await this.help(target, request.message);
-    if (request.kind === 'working') return await this.resumeWork(target);
+    if (request.kind === 'working') return await this.resumeWork(target, request);
     return await this.park(target, request);
   }
 
@@ -212,6 +216,7 @@ export class SessionSignalService {
       status: 'waiting',
       health: 'waiting',
       reason: `waiting: ${waitDetail(waiting, request.message)}`,
+      ...(target.working === undefined ? {} : { working: 'clear' as const }),
       waiting,
       data: {
         until: waiting.until ?? null,
@@ -235,9 +240,40 @@ export class SessionSignalService {
     return peer;
   }
 
-  /** Leaves a declared wait. A session that is not parked is already working, so nothing is written. */
-  private async resumeWork(target: SignalTarget): Promise<SignalTarget> {
-    return target.waiting === undefined ? target : await this.clearWait(target, target.waiting, 'signalled working');
+  /**
+   * Leaves a declared wait, and says how long honest long work will take when `--for` is given.
+   *
+   * A SESSION THAT IS NOT PARKED IS ALREADY WORKING, so a plain `working` writes nothing — except that it ends any
+   * long work declared earlier, which is how a ferret says it finished sooner than it thought.
+   *
+   * `--for` DOES NOT PARK. A park suspends the turn ceiling and every nudge; this only tells the Warden not to take
+   * the silence for a stall until `until`. It refuses before it writes, for the reasons a park does: an unreadable or
+   * over-cap duration, and a status that is a verdict another path already reached.
+   */
+  private async resumeWork(target: SignalTarget, request: SessionSignalRequest): Promise<SignalTarget> {
+    const nowIso = this.ports.clock.now();
+    const until = request.for === undefined ? undefined : parseWorkingFor(request.for, Date.parse(nowIso));
+    if (until !== undefined && PROTECTED_SIGNAL_STATUSES.has(target.status))
+      throw new SignalRefused(`session ${target.id} is ${target.status}; resume it before declaring long work`);
+    const awake =
+      target.waiting === undefined ? target : await this.clearWait(target, target.waiting, 'signalled working');
+    if (until === undefined) return awake.working === undefined ? awake : await this.endWork(awake);
+    const work = composeWork(nowIso, until, request.why);
+    return await this.ports.repository.transition(target.id, {
+      event: 'session.working_declared',
+      reason: `long work until ${until}${work.why === undefined ? '' : ` — ${work.why}`}`,
+      working: work,
+      data: { until, why: work.why ?? null },
+    });
+  }
+
+  /** Drops declared long work: the ferret said it is back on the ordinary clock. */
+  private async endWork(target: SignalTarget): Promise<SignalTarget> {
+    return await this.ports.repository.transition(target.id, {
+      event: 'session.working_cleared',
+      reason: 'signalled working',
+      working: 'clear',
+    });
   }
 
   /**

@@ -66,6 +66,8 @@ function ferretsOver(held: Map<string, Held>): FerretSignalHost {
     },
     resolve: reference => (held.has(reference) ? (reference as FerretId) : undefined),
     waitingOf: ferret => held.get(ferret)?.waiting,
+    workingOf: () => undefined,
+    saveWorking: async () => refuse('a wait tick must never declare long work'),
     creditOf: async ferret => held.get(ferret)?.credit,
     saveWaiting: async (ferret, waiting, credit) => {
       const one = held.get(ferret);

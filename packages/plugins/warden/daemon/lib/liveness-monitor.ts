@@ -47,6 +47,8 @@ export interface LivenessTarget {
   readonly mode: 'auto' | 'interactive';
   /** A declared wait: the ferret said it is parked, so silence is expected. */
   readonly waiting: boolean;
+  /** Long work it declared (`fy signal working --for`): not parked, but no nudge or frozen verdict before this instant. */
+  readonly workingUntil?: string;
   /** Whose move it is. A ferret whose turn is over waits on its owner: its silence is expected too. */
   readonly turnState?: SessionTurnState;
   readonly nudgeAfterSeconds?: number;
@@ -68,6 +70,17 @@ export interface ReflexEvent {
   readonly sessionId: string;
   readonly kind: 'nudge' | 'frozen';
   readonly assessment: ReflexAssessment;
+}
+
+/**
+ * Whether the ferret said honest long work would keep it quiet, and that time has not run out. It is NOT a park: the
+ * ferret keeps its turn and its life-signs keep being folded into the ledger, so the moment `workingUntil` passes the
+ * ordinary reflex judges the silence it has really had. An instant that will not parse holds nothing back.
+ */
+function declaredLongWork(target: LivenessTarget, nowMs: number): boolean {
+  if (target.workingUntil === undefined) return false;
+  const until = Date.parse(target.workingUntil);
+  return Number.isFinite(until) && nowMs < until;
 }
 
 /** A tick is late enough to discount when it ran this long after it was due. */
@@ -157,7 +170,12 @@ export class WardenLivenessMonitor {
         nudgeAllowed: options.nudgeAllowed,
         // A ferret at its prompt or on a question is waiting on its owner: a nudge would only type into
         // their conversation. (Its helpers used to look like a live subprocess and hid this.)
-        suspended: late || target.waiting || target.mode === 'interactive' || waitingOnOwner(target.turnState, false),
+        suspended:
+          late ||
+          target.waiting ||
+          target.mode === 'interactive' ||
+          waitingOnOwner(target.turnState, false) ||
+          declaredLongWork(target, nowMs),
       });
       this.tracks.set(target.id, step.track);
       // Watched only when the look SAW something: a ferret whose screen and transcript both could not be
