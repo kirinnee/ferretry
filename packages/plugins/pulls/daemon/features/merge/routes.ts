@@ -19,6 +19,7 @@ import {
   MergeStateSchema,
   MergeUnknownAnswerSchema,
   POST_CODES,
+  PULLS_CODES,
   type PokeRequest,
   PULLS_AUDIT,
   QueuedAnswerSchema,
@@ -201,7 +202,16 @@ export function mergeRoutes(services: MergeServices) {
         send: async (target, repo, number): Promise<Settled<Queued, PostRefusal>> => {
           // Read the pull request first: its node id (the mutation names it), that the branch has a queue, and that the head
           // is still the one the person saw. A read that fails or finds a queue-less branch sends nothing.
-          const read = await readMergeState(services.github, target.account, repo, number);
+          const read = await readMergeState(services.github, target.account, repo, number).catch(() => undefined);
+          if (read === undefined)
+            return {
+              kind: 'refused',
+              refusal: {
+                status: 502,
+                code: PULLS_CODES.github,
+                message: 'Ferretry could not read the pull request, so nothing was sent. Try again.',
+              },
+            };
           if (!read.ok) return { kind: 'refused', refusal: read.error };
           if (read.value.state.queue.entry !== undefined)
             return { kind: 'done', value: { position: read.value.state.queue.entry.position } };

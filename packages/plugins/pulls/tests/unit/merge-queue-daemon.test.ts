@@ -54,6 +54,8 @@ async function boot(
     read?: () => { status: number; body: unknown };
     enqueue?: (enqueue: GitPullEnqueue) => Promise<GitApiAnswer>;
     gate?: FakeGate | null;
+    /** An api seam that answers with nothing a client can read, so the read itself throws (a malformed answer). */
+    unreadable?: boolean;
   } = {},
 ) {
   const github = new FakeGithub();
@@ -71,6 +73,9 @@ async function boot(
     fakes: {
       gitAccounts: {
         ...github.accounts,
+        ...(options.unreadable === true
+          ? { api: async () => ({ status: 200, body: {} }) as unknown as GitApiAnswer }
+          : {}),
         run: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
         recordKeys: async () => undefined,
         enqueuePull: async (_account, call) => {
@@ -228,6 +233,16 @@ describe('POST …/enqueue', () => {
     expect(w.enqueues).toEqual([]);
   });
 
+  test('a read of the pull request that throws sends nothing, and says so (never "may have merged")', async () => {
+    const w = await boot({ unreadable: true });
+    const answer = await w.send();
+    expect(answer.status).toBe(502);
+    expect(answer.json()).toMatchObject({ code: 'pulls_github_error' });
+    expect(answer.body).toContain('nothing was sent');
+    expect(w.enqueues).toEqual([]);
+    expect(lines(w, 'pulls.merge.merged').map(line => line.outcome)).toEqual(['refused']);
+  });
+
   test('a branch with no queue is refused and nothing is sent', async () => {
     const w = await boot({ read: () => withPull({ isMergeQueueEnabled: false }) });
     const answer = await w.send();
@@ -321,6 +336,16 @@ describe('POST …/enqueue', () => {
     expect(answer.json()).toMatchObject({ code });
     expect(answer.body).not.toContain('secret-words');
     expect(lines(w, 'pulls.merge.merged').map(line => line.outcome)).toEqual(['refused']);
+  });
+
+  test('GitHub saying it is already in the merge queue is a yes (no spot), never "no merge queue to join"', async () => {
+    const w = await boot({
+      enqueue: async () => answered(200, { errors: [{ message: 'Pull request is already in the merge queue' }] }),
+    });
+    const answer = await w.send();
+    expect(answer.status).toBe(200);
+    expect(answer.json()).toEqual({ kind: 'queued', replayed: false });
+    expect(answer.body).not.toContain('no merge queue');
   });
 
   test.each([

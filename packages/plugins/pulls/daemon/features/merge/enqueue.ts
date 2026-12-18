@@ -30,8 +30,10 @@ const wordsOf = (body: unknown): string => {
     : '';
 };
 
-/** What a GraphQL error says, in our own words. Always "certainly nothing was queued": GitHub validated and said no. */
-function graphqlRefusal(said: string): Refused {
+/** What a GraphQL error says, in our own words: GitHub validated and said no ("nothing was queued"), or the pull request was already in. */
+function graphqlRefusal(said: string): Sent {
+  // GitHub saying it is already in the queue is the yes the person wanted: nothing is refused, there is just no spot to show.
+  if (/already.*(in|on).*queue/iu.test(said)) return { kind: 'done', value: {} };
   if (/expected head|head oid|head sha/iu.test(said))
     return refuse(
       409,

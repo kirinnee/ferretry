@@ -13,6 +13,7 @@ import {
 import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
 import { gitAccountRoutes } from './routes.ts';
+import { gitAccountsProvides } from './provides.ts';
 import { psAgentProcesses } from './adapters/agent-processes.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
@@ -380,19 +381,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           merge.sweep();
           void boot().catch(() => kernel.log.warn('git-accounts: the project keys were not brought back at boot'));
         },
-        provides: {
-          gitAccounts: {
-            list: () => service.list(),
-            api: (account, call) => service.api(account, call),
-            jobLog: (account, job, options) => service.jobLog(account, job, options),
-            run: (account, spec) => service.run(account, spec),
-            mergePull: (account, merge) => service.mergePull(account, merge),
-            enqueuePull: (account, enqueue) => service.enqueuePull(account, enqueue),
-            recordKeys: (account, keys) => service.recordKeys(account, keys),
-            agentSocket: (account, project) => keyService.agentSocket(account, project),
-            knownHostsFile: () => agents.knownHostsFile(),
-          },
-        },
+        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents) },
       };
     },
   });
