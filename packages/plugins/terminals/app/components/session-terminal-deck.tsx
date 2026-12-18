@@ -51,6 +51,7 @@ import {
   useDocumentVisible,
   useFullscreen,
   usePanelIntent,
+  useWorkspaceInstanceList,
 } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import {
@@ -688,8 +689,8 @@ export function SessionTerminalDeck({
   scope,
   cwd,
   dependencies,
-  focusTerminalId,
-  solo = false,
+  focusTerminalId: requestedTerminalId,
+  solo: single = false,
   surfaceStatus,
   active: onScreen = true,
   interceptInput = passInput,
@@ -771,6 +772,20 @@ export function SessionTerminalDeck({
   }, [connection, dependencies, scope, streaming]);
 
   const listed = list?.terminals ?? [];
+  const workspace = useWorkspaceInstanceList(
+    'terminals.terminals',
+    listed.map(item => ({ id: item.id, label: item.title })),
+    {
+      select: setActiveId,
+      close: async id => {
+        await dependencies.close(connection, scope, id);
+        setList(current => current && { ...current, terminals: current.terminals.filter(item => item.id !== id) });
+      },
+    },
+    list !== null,
+  );
+  const solo = single || workspace !== null;
+  const focusTerminalId = requestedTerminalId ?? (workspace === null ? undefined : (activeId ?? undefined));
   // A solo body shows its one shell or nothing; it never falls back to whichever shell is first.
   const terminals = solo ? listed.filter(terminal => terminal.id === focusTerminalId) : listed;
 
