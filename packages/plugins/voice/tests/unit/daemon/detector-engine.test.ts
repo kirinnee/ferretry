@@ -77,6 +77,8 @@ interface Script {
   loadGate?: Promise<void>;
   /** A detect answers only when this resolves (a check in flight). */
   detectGate?: Promise<void> | undefined;
+  /** The release is refused. */
+  releaseFails?: boolean;
 }
 
 class ThreadFake implements SpeechThread {
@@ -110,6 +112,7 @@ class ThreadFake implements SpeechThread {
         if (this.script.detectFails) throw new Error('native abort');
         return { id: 1, ok: true as const, kind: 'detect' as const, spans: this.spans };
       case 'release':
+        if (this.script.releaseFails) throw new Error('the handles would not let go');
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'probe':
         return { id: 1, ok: true as const, kind: 'probe' as const, version: 'x' };
@@ -257,6 +260,17 @@ describe('the detector engine', () => {
     expect(test.threads[0]?.terminated).toBe(true);
     await test.detector.warm(() => FILES);
     expect(await test.detector.detect(SECOND, () => FILES)).toEqual(SPANS);
+    expect(test.threads).toHaveLength(2);
+  });
+
+  test('an unload whose release is refused still ends the thread, and a later call loads a new one', async () => {
+    const test = detectorRig({ releaseFails: true });
+    await test.detector.warm(() => FILES);
+    await test.detector.detect(SECOND, () => FILES);
+    await test.detector.unload();
+    expect(test.threads[0]?.kinds).toContain('release');
+    expect(test.threads[0]?.terminated).toBe(true);
+    await test.detector.warm(() => FILES);
     expect(test.threads).toHaveLength(2);
   });
 
