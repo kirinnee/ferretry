@@ -17,6 +17,8 @@
  *     held words into its own draft (`lead`) and the held draft goes, so there is never a stack of fragments. When the joined
  *     words send, that draft is the message; when the wait runs out the turn ends `dropped` and it stays ONE greyed bubble. A
  *     turn of another voice that is dropped while words are held gives them back (the held bubble) and keeps only its own words greyed.
+ * The held words the daemon EXPIRES (dropped `speaker_unsure`) while a later turn already took them as its lead are greyed whatever
+ * `ended` says (an other voice's turn between them and the caller's Stop raised it) and leave that turn, so its settle never gives them back.
  * A turn that has ended never comes back from a late snapshot or revision, with one exception: a SENT turn still takes its final
  * words, because the `sent` ack can share a frame with the last final fragment and the final text must win over the interim one.
  */
@@ -120,6 +122,21 @@ function dropped(
   return withDraft(rest, { turn, text: own === '' ? (mine?.text ?? '') : own, final, notSent });
 }
 
+/**
+ * The daemon dropped held words that a LATER turn already took as its lead (the caller's Stop over the reply expires them before it
+ * settles the stop turn, and an other voice's turn may sit in between, so `ended` is already past them): grey them, claimable, and
+ * strip them from the turn that carried them so its settle can never give them back as a live hold. Whatever `ended` says.
+ */
+function expireLead(drafts: readonly LiveDraft[], holder: LiveDraft, notSent: SpeakerDropCode): readonly LiveDraft[] {
+  const lead = holder.lead;
+  if (lead === undefined) return drafts;
+  const own = holder.own ?? '';
+  const { lead: _lead, own: _own, held: _held, ...rest } = holder;
+  const kept: LiveDraft =
+    own === '' ? { ...rest, text: '' } : { ...rest, text: own, ...(holder.held === true ? { held: true } : {}) };
+  return withDraft(withDraft(drafts, kept), { turn: lead.turn, text: lead.text, final: false, notSent });
+}
+
 /** The draft of the turn that begins: the held words, if any, are its start and their draft goes (ONE bubble, growing). */
 function startDraft(drafts: readonly LiveDraft[], turn: number): readonly LiveDraft[] {
   const before = drafts.findLast(draft => draft.held === true && draft.turn < turn);
@@ -180,7 +197,9 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
     } else if (last.outcome === 'dropped' && isSpeakerDrop(last.code)) {
       // Another voice (or too little to tell): the words stay, greyed. Words still on their way are applied by `draftOnWords`.
       const mine = drafts.find(draft => draft.turn === last.turn);
-      if (mine?.notSent !== last.code && (mine !== undefined || last.turn > ended))
+      const holder = mine === undefined ? drafts.find(draft => draft.lead?.turn === last.turn) : undefined;
+      if (holder !== undefined) drafts = expireLead(drafts, holder, last.code);
+      else if (mine?.notSent !== last.code && (mine !== undefined || last.turn > ended))
         drafts = dropped(
           drafts,
           mine,

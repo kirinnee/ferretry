@@ -102,3 +102,22 @@ describe('round 3: what the page shows after the caller\'s own "Stop." over the 
     expect(heard).toContain('Stop.');
   });
 });
+
+describe("round 4: another voice speaks between the held words and the caller's Stop over the reply", () => {
+  test('the expired held words are ONE greyed claimable bubble in the app, never a live "Not sent yet"; one stop; "okay so" never sent', async () => {
+    const { r, say } = await locked(true);
+    await say(CALLERISH, 'okay so', 600);
+    await r.talk(1_200);
+    await say(scoring(0.32), 'buy now', 600);
+    await r.talk(800);
+    await say(CALLER, 'Stop.', 600);
+    await r.talk(4_000);
+    await r.talk(8_000);
+    const drafts = fold(r).drafts;
+    expect(drafts.filter(draft => draft.held === true)).toEqual([]);
+    expect(drafts.find(draft => draft.text === 'okay so')).toMatchObject({ final: true, notSent: 'speaker_unsure' });
+    expect(drafts.find(draft => draft.text === 'buy now')).toMatchObject({ notSent: 'speaker_unsure' });
+    expect(r.sent.filter(each => each.includes(STOPS))).toHaveLength(1);
+    expect(r.sent.some(each => each.includes('okay so'))).toBe(false);
+  });
+});

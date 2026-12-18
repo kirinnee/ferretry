@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { StreamSnapshot } from '../../../contract/index.ts';
 import { LiveDraftBubbles } from '../../../app/components/live-draft.tsx';
-import { type DraftState, draftOnSnapshot, draftOnWords, NO_DRAFTS } from '../../../app/lib/voice-mode/draft.ts';
+import {
+  type DraftState,
+  type LiveDraft,
+  draftOnSnapshot,
+  draftOnWords,
+  NO_DRAFTS,
+} from '../../../app/lib/voice-mode/draft.ts';
 import { type Mounted, mount } from '../../support/app/dom.ts';
 
 /**
@@ -268,5 +274,105 @@ describe('round 3: a lead the daemon already expired is never restored as a live
     state = draftOnSnapshot(state, listening(5, { last: { turn: 5, outcome: 'failed', code: 'engine_behind' } }));
     expect(state.drafts).toContainEqual({ turn: 3, text: 'okay so', final: false, held: true });
     expect(state.drafts.filter(draft => draft.held === true)).toHaveLength(1);
+  });
+});
+
+describe('round 4: the held lead the daemon expires is greyed whatever else happened in between (a table, not a single order)', () => {
+  const drop = (state: DraftState, turn: number, code: 'speaker_unsure' | 'other_speaker', over: number): DraftState =>
+    draftOnSnapshot(state, snap({ state: 'working', turn: over, last: { turn, outcome: 'dropped', code } }));
+  /** Another voice says `text` as `turn` while turn 2's words are held; the lock drops it and gives the held words back. */
+  const otherVoice = (state: DraftState, turn: number, text: string): DraftState => {
+    let next = draftOnSnapshot(state, hearing(turn));
+    next = draftOnWords(next, { turn, text, final: false });
+    return draftOnSnapshot(next, listening(turn, { last: { turn, outcome: 'dropped', code: 'speaker_unsure' } }));
+  };
+  const stopTurn = (state: DraftState, turn: number): DraftState => {
+    let next = draftOnSnapshot(state, hearing(turn));
+    next = draftOnWords(next, { turn, text: 'Stop.', final: false });
+    return draftOnSnapshot(next, snap({ state: 'working', turn }));
+  };
+  const settleStop = (state: DraftState, turn: number): DraftState =>
+    draftOnSnapshot(state, listening(turn, { last: { turn, outcome: 'dropped', code: 'stop_word' } }));
+  const lead: LiveDraft = { turn: 2, text: 'okay so', final: true, notSent: 'speaker_unsure' };
+  const other: LiveDraft = { turn: 3, text: 'buy now', final: false, notSent: 'speaker_unsure' };
+
+  test("another voice between the held words and the caller's Stop: the expired words are ONE greyed bubble, never a phantom live hold", async () => {
+    let state = otherVoice(held(NO_DRAFTS, 2, 'okay so'), 3, 'buy now');
+    state = stopTurn(state, 4);
+    state = drop(state, 2, 'speaker_unsure', 4);
+    state = draftOnWords(state, { turn: 2, text: 'okay so', final: true });
+    state = settleStop(state, 4);
+    expect(state.drafts).toEqual([lead, other]);
+    const shown = await draw(state);
+    expect(shown.held).toBe(0);
+    expect(shown.nodes[0]?.querySelector('[data-live-draft-claim="2"]')?.textContent).toBe('That was me');
+  });
+
+  test.each([
+    [
+      'the stop turn settles first, then the daemon expires the held words',
+      (state: DraftState) => {
+        let next = settleStop(stopTurn(state, 4), 4);
+        next = drop(next, 2, 'speaker_unsure', 4);
+        return draftOnWords(next, { turn: 2, text: 'okay so', final: true });
+      },
+      [lead, other],
+    ],
+    [
+      'the expire frame comes before the stop turn begins',
+      (state: DraftState) => {
+        let next = drop(state, 2, 'speaker_unsure', 3);
+        next = draftOnWords(next, { turn: 2, text: 'okay so', final: true });
+        return settleStop(stopTurn(next, 4), 4);
+      },
+      [lead, other],
+    ],
+    [
+      'the final words arrive before the expire frame is read',
+      (state: DraftState) => {
+        let next = stopTurn(state, 4);
+        next = draftOnWords(next, { turn: 2, text: 'okay so', final: true });
+        next = drop(next, 2, 'speaker_unsure', 4);
+        return settleStop(next, 4);
+      },
+      [{ ...lead, final: false }, other],
+    ],
+    [
+      'the stop turn already heard its own words and the held words expire under it',
+      (state: DraftState) => {
+        let next = stopTurn(state, 4);
+        next = drop(next, 2, 'speaker_unsure', 4);
+        next = draftOnWords(next, { turn: 4, text: 'Stop.', final: true });
+        next = draftOnWords(next, { turn: 2, text: 'okay so', final: true });
+        return settleStop(next, 4);
+      },
+      [lead, other],
+    ],
+  ])('%s', (_name, run, expected) => {
+    const state = run(otherVoice(held(NO_DRAFTS, 2, 'okay so'), 3, 'buy now'));
+    expect(state.drafts.map(({ turn, text, notSent, final }) => ({ turn, text, notSent, final }))).toEqual(
+      expected.map(({ turn, text, notSent, final }) => ({ turn, text, notSent, final })),
+    );
+    expect(state.drafts.filter(draft => draft.held === true)).toEqual([]);
+  });
+
+  test('a turn that already has its own words keeps only those when the held words under it expire; they are never given back', () => {
+    let state = otherVoice(held(NO_DRAFTS, 2, 'okay so'), 3, 'buy now');
+    state = draftOnSnapshot(state, hearing(4));
+    state = draftOnWords(state, { turn: 4, text: 'we ship', final: false });
+    state = draftOnSnapshot(state, snap({ state: 'working', turn: 4 }));
+    state = drop(state, 2, 'speaker_unsure', 4);
+    expect(state.drafts.find(draft => draft.turn === 4)).toEqual({ turn: 4, text: 'we ship', final: false });
+    // That turn then fails before it is final: nothing live comes back for words the daemon already dropped.
+    state = draftOnSnapshot(state, listening(4, { last: { turn: 4, outcome: 'failed', code: 'engine_behind' } }));
+    expect(state.drafts.filter(draft => draft.held === true)).toEqual([]);
+    expect(state.drafts.find(draft => draft.turn === 2)).toMatchObject({ notSent: 'speaker_unsure' });
+  });
+
+  test('the expire frame for a lead no draft carries and that is already behind `ended` changes nothing', () => {
+    let state = otherVoice(held(NO_DRAFTS, 2, 'okay so'), 3, 'buy now');
+    state = draftOnSnapshot(state, listening(3, { last: { turn: 1, outcome: 'dropped', code: 'speaker_unsure' } }));
+    expect(state.drafts).toHaveLength(2);
+    expect(state.drafts.find(draft => draft.turn === 1)).toBeUndefined();
   });
 });
