@@ -1,7 +1,7 @@
 // scripts/ci/int-after-reuse.sh against fixtures: one YES, and one NO per rule (a to e), plus an API error at each call.
 // `gh` and `git` are stubs on PATH; nothing reaches GitHub. The rule list is in the script's header. Any doubt must be a NO.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,6 +19,7 @@ type Fixture = {
   /** Names of the calls (`pulls`, `statuses`, `run`) whose API answer is an error. */
   failing: string[];
   tree: string | null;
+  parents: string[] | null;
   env: Record<string, string>;
 };
 const pull = {
@@ -37,16 +38,25 @@ const status = (over: Record<string, unknown> = {}) => ({
   target_url: runUrl,
   ...over,
 });
+const trainStatus = (over: Record<string, unknown> = {}) =>
+  status({ id: 21, context: 'Train CI', description: 'train green', ...over });
 const base = (): Fixture => ({
   pulls: [pull],
-  statuses: [status({ id: 10, state: 'pending', description: 'full set not run on this commit' }), status()],
+  statuses: [
+    status({ id: 10, state: 'pending', description: 'full set not run on this commit' }),
+    status(),
+    trainStatus(),
+  ],
   run: { path: '.github/workflows/ci.yaml', event: 'pull_request', head_sha: head, conclusion: 'success' },
   failing: [],
   tree,
+  parents: ['c'.repeat(40), head],
   env: {},
 });
 
 const root = mkdtempSync(join(tmpdir(), 'int-after-reuse-'));
+const realGit = Bun.which('git');
+assert.ok(realGit, 'git is available for the shallow merge fixture');
 const bin = join(root, 'bin');
 mkdirSync(bin);
 writeFileSync(
@@ -68,6 +78,14 @@ cat "$FIXTURE_DIR/$name.json"
 writeFileSync(
   join(bin, 'git'),
   `#!/usr/bin/env bash
+if [[ -n \${FIXTURE_GIT_REPO:-} ]]; then
+  exec "$FIXTURE_REAL_GIT" -C "$FIXTURE_GIT_REPO" "$@"
+fi
+if [[ $1 == cat-file && $2 == -p && $3 == "$FIXTURE_SHA" ]]; then
+  [[ $FIXTURE_PARENTS_READABLE == true ]] || exit 128
+  printf 'tree %s\\n%s\\n\\nfixture commit\\nparent %s\\n' "$FIXTURE_TREE" "$FIXTURE_PARENTS" "$FIXTURE_HEAD"
+  exit 0
+fi
 [[ $1 == rev-parse && $2 == "$FIXTURE_SHA^{tree}" && -n \${FIXTURE_TREE:-} ]] || exit 128
 printf '%s\\n' "$FIXTURE_TREE"
 `,
@@ -106,6 +124,8 @@ const decide = (fixture: Fixture) => {
       FIXTURE_HEAD: head,
       FIXTURE_CALLS: calls,
       FIXTURE_TREE: fixture.tree ?? '',
+      FIXTURE_PARENTS_READABLE: String(fixture.parents !== null),
+      FIXTURE_PARENTS: fixture.parents?.map(parent => `parent ${parent}`).join('\n') ?? '',
       ...fixture.env,
     },
     stdout: 'pipe',
@@ -139,10 +159,58 @@ try {
   for (const rule of ['a.', 'b.', 'c.', 'd.', 'e.'])
     assert.ok(yes.summary.includes(`- ${rule} `), `rule ${rule} is printed`);
   assert.deepEqual(yes.calls, ['pulls', 'statuses', 'run'], 'only three reads');
-  // The newest status wins by id, whichever order the API lists them in; a green Train CI beside it is fine.
+  // The workflow checks out depth 1. Git's traversal hides its parents, but the raw commit must still prove the merge.
+  // Hooks export repository-local GIT_* variables. Never let fixture init/clone address the caller's repository.
+  const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  const git = (args: string[]) => {
+    const result = Bun.spawnSync([realGit, ...args], {
+      env: {
+        ...gitEnv,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'Fixture',
+        GIT_AUTHOR_EMAIL: 'fixture@example.test',
+        GIT_COMMITTER_NAME: 'Fixture',
+        GIT_COMMITTER_EMAIL: 'fixture@example.test',
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    assert.equal(result.exitCode, 0, result.stderr.toString());
+    return result.stdout.toString().trim();
+  };
+  const source = join(root, 'source');
+  const shallow = join(root, 'shallow');
+  git(['init', '--initial-branch=main', source]);
+  assert.ok(existsSync(join(source, '.git')), 'init created the fixture repository before any refs are written');
+  const realTree = git(['-C', source, 'write-tree']);
+  const firstParent = git(['-C', source, 'commit-tree', realTree, '-m', 'base']);
+  const realHead = git(['-C', source, 'commit-tree', realTree, '-p', firstParent, '-m', 'train']);
+  const realSha = git(['-C', source, 'commit-tree', realTree, '-p', firstParent, '-p', realHead, '-m', 'merge']);
+  git(['-C', source, 'update-ref', 'refs/heads/main', realSha]);
+  git(['clone', '--depth=1', `file://${source}`, shallow]);
+  assert.equal(git(['-C', shallow, 'rev-parse', '--is-shallow-repository']), 'true');
+  assert.equal(git(['-C', shallow, 'show', '-s', '--format=%P', realSha]), '', 'traversal hides shallow parents');
+  const shallowYes = decide(
+    mutate(f => {
+      f.pulls = [{ ...pull, merge_commit_sha: realSha, head: { ...pull.head, sha: realHead } }];
+      f.statuses = [status({ description: `passed; tree ${realTree}` }), trainStatus()];
+      f.run = { ...(f.run as object), head_sha: realHead };
+      f.env = {
+        GITHUB_SHA: realSha,
+        FIXTURE_SHA: realSha,
+        FIXTURE_HEAD: realHead,
+        FIXTURE_GIT_REPO: shallow,
+        FIXTURE_REAL_GIT: realGit,
+      };
+    }),
+  );
+  assert.equal(shallowYes.proved, 'true', shallowYes.stdout);
+  assert.equal(shallowYes.proof, runUrl);
+  // Each context's newest status wins by id, whichever order the API lists them in.
   assert.equal(decide(mutate(f => (f.statuses = [...(f.statuses as unknown[])].reverse()))).proved, 'true');
   assert.equal(
-    decide(mutate(f => (f.statuses = [status(), status({ id: 21, context: 'Train CI', description: 'train green' })])))
+    decide(mutate(f => (f.statuses = [trainStatus({ id: 30 }), status(), trainStatus({ id: 21, state: 'failure' })])))
       .proved,
     'true',
   );
@@ -262,9 +330,47 @@ try {
     /head is in ''/,
   );
   no(
-    'c a squash: the commit is not its merge commit',
+    'c an associated commit that is not the landing commit',
     mutate(f => (f.pulls = [{ ...pull, merge_commit_sha: 'c'.repeat(40) }])),
     /is not the merge commit of pull request #7/,
+  );
+  // GitHub reports merge_commit_sha == push SHA for squash/rebase too; raw parents must reject those landings.
+  for (const method of ['squash', 'rebase']) {
+    no(
+      `c ${method} landing with matching merge_commit_sha`,
+      mutate(f => (f.parents = ['c'.repeat(40)])),
+      /has 1 parents, not exactly two/,
+    );
+  }
+  no(
+    'c cannot read commit',
+    mutate(f => (f.parents = null)),
+    /cannot read the parents/,
+  );
+  no(
+    'c root commit',
+    mutate(f => (f.parents = [])),
+    /has 0 parents, not exactly two/,
+  );
+  no(
+    'c octopus merge',
+    mutate(f => (f.parents = ['c'.repeat(40), head, 'd'.repeat(40)])),
+    /has 3 parents, not exactly two/,
+  );
+  no(
+    'c wrong second parent',
+    mutate(f => (f.parents = ['c'.repeat(40), 'd'.repeat(40)])),
+    /second parent .* is not train head/,
+  );
+  no(
+    'c head only as first parent',
+    mutate(f => (f.parents = [head, 'c'.repeat(40)])),
+    /second parent .* is not train head/,
+  );
+  no(
+    'c malformed parent',
+    mutate(f => (f.parents = ['bad-parent', head])),
+    /has malformed parent SHAs/,
   );
   no(
     'c no merge commit sha',
@@ -276,7 +382,7 @@ try {
     mutate(f => (f.pulls = 'oops')),
     /belongs to|could not be read/,
   );
-  // d. the newest Full CI status on that head, and a Train CI that does not disagree.
+  // d. both newest statuses must be green, bot-authored, and cite the same run.
   no(
     'd api error',
     mutate(f => f.failing.push('statuses')),
@@ -362,20 +468,58 @@ try {
     mutate(f => (f.statuses = [status(), status({ id: 21, context: 'Train CI', state: 'pending' })])),
     /Train CI status on b{40} is 'pending'/,
   );
+  no(
+    'd missing Train CI',
+    mutate(f => (f.statuses = [status()])),
+    /has no Train CI status/,
+  );
+  for (const creator of [{ login: 'someone' }, null]) {
+    no(
+      'd untrusted Train CI creator',
+      mutate(f => (f.statuses = [status(), trainStatus({ creator })])),
+      /Train CI status .* was posted by .* not github-actions/,
+    );
+  }
+  for (const target of [`https://github.com/${repo}/actions/runs/4243`, null]) {
+    no(
+      'd Train CI cites another run or no run',
+      mutate(f => (f.statuses = [status(), trainStatus({ target_url: target })])),
+      /Train CI status target .* differs from Full CI target/,
+    );
+  }
+  for (const state of ['failure', 'pending', 'error']) {
+    no(
+      `d older Train CI green, newer ${state}`,
+      mutate(f => (f.statuses = [trainStatus({ id: 30, state }), status(), trainStatus()])),
+      new RegExp(`Train CI status .* is '${state}', not success`),
+    );
+  }
   // e. the status must point at a successful pull_request run of ci.yaml on that head.
   no(
     'e other repository',
-    mutate(f => (f.statuses = [status({ target_url: 'https://github.com/other/repo/actions/runs/4242' })])),
+    mutate(
+      f =>
+        (f.statuses = [
+          status({ target_url: 'https://github.com/other/repo/actions/runs/4242' }),
+          trainStatus({ target_url: 'https://github.com/other/repo/actions/runs/4242' }),
+        ]),
+    ),
     /is not a run of fixture\/repo/,
   );
   no(
     'e not a run url',
-    mutate(f => (f.statuses = [status({ target_url: `${runUrl}/attempts/2` })])),
+    mutate(
+      f =>
+        (f.statuses = [
+          status({ target_url: `${runUrl}/attempts/2` }),
+          trainStatus({ target_url: `${runUrl}/attempts/2` }),
+        ]),
+    ),
     /not a plain run URL/,
   );
   no(
     'e no target',
-    mutate(f => (f.statuses = [status({ target_url: null })])),
+    mutate(f => (f.statuses = [status({ target_url: null }), trainStatus({ target_url: null })])),
     /is not a run of fixture\/repo/,
   );
   no(
@@ -431,4 +575,4 @@ try {
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
-console.log('✅ Int-after proof reuse: the YES case and a NO for every rule hold');
+console.log(`✅ Int-after proof reuse: ${counter} fixture decisions passed (YES and a NO for every rule)`);

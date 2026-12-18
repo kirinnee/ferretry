@@ -4,6 +4,7 @@
  * only the time.
  */
 import { describe, it } from 'bun:test';
+import { callProblems, timeCallsSync } from '@ferretry/std/testing/gaps';
 import should from 'should';
 import { expandStack, type StackLayer } from '../../../contract/index.ts';
 import { flattenProfile, resolveProfile } from '../../../daemon/lib/account/layering.ts';
@@ -16,15 +17,13 @@ describe('R2 flattenProfile — a 20-deep diamond (2^20 paths) answers at once',
   it('R2 should flatten it inside the deadline, the newest item last', () => {
     const catalogue = catalogueOf(lattice(20), latticeItems(20));
 
-    const started = performance.now();
-    const actual = flattenProfile(catalogue, 'a0');
-    const took = performance.now() - started;
+    const { durations, last: actual } = timeCallsSync(() => flattenProfile(catalogue, 'a0'));
 
     if (!actual.ok) throw new Error('expected layers');
     should(actual.layers.length).equal(41);
     should(new Set(actual.layers.map(layer => layer.reference)).size).equal(41);
     should(actual.layers.at(-1)?.reference).equal('mcp/a0');
-    should(took).be.below(DEADLINE_MS);
+    should(callProblems(durations, DEADLINE_MS)).deepEqual([]);
   });
 
   it('R2 should read each layer text of each profile once, however many paths lead to it', () => {
@@ -52,11 +51,11 @@ describe('R2 flattenProfile — a 20-deep diamond (2^20 paths) answers at once',
   it('R2 should resolve a profile through the diamond inside the deadline (what every apply does)', () => {
     const model = catalogueOf(lattice(20), latticeItems(20));
 
-    const started = performance.now();
-    const actual = resolveProfile({ model, profile: 'a0', harness: 'claude' });
-    const took = performance.now() - started;
+    const { durations, last: actual } = timeCallsSync(() =>
+      resolveProfile({ model, profile: 'a0', harness: 'claude' }),
+    );
 
     should(actual.ok).be.true();
-    should(took).be.below(DEADLINE_MS);
+    should(callProblems(durations, DEADLINE_MS)).deepEqual([]);
   });
 });
