@@ -1,6 +1,6 @@
 import { systemClock } from '@ferretry/kernel/host';
 import { Database } from 'bun:sqlite';
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { Glob } from 'bun';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -21,6 +21,8 @@ import { boardTask } from '../../support/board.ts';
  */
 const TASKS = 5_000;
 const P99_MS = 50;
+/** A loaded runner reports the p99 it measured: bun's own 5 s per-test default would end a test before its 230 timed queries do. */
+setDefaultTimeout(120_000);
 const CALLS = 200;
 const WARMUP = 30;
 const WORDS = Array.from({ length: 400 }, (_, n) => `word${n}`);

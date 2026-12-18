@@ -112,7 +112,11 @@ is not written to a file, it holds ciphertext only, and nothing from `EphemeralV
 empty, `partial: true` and `building: true` ("the index is still being built") with the other store's hits kept, and starts the job; a search that read the
 version BEFORE a secret was saved and shows its hits after is made `building` too, never a hit. The version read and the opening of the mask scope are each bounded by what is left of the search's deadline: a vault that cannot answer in time leaves that store `partial` (its hits not shown, the other store's kept), never a wait. A write that only marks a row (`stale = 0`) keeps the row's last
 masked text until the job replaces it, so a search is still answered. **No search or read ever runs the job, and none waits for it**: a point read behind it waits
-for one bounded batch (see the fill bench). A batch that fails stops the job, said in the log, and a later search or write (at least 30 s on) starts it again. The
+for one bounded batch (see the fill benches). **Every step of the job costs one batch, whatever the size of the dirty set**: the page of marks it reads is picked
+BEFORE anything is weighed (the next ids from the partial index of `stale = 1`, then of `stale = 0`, each an ordered walk that stops at the limit: no scan and no sort of the dirty
+table, which an EXPLAIN gate pins for both stores), only those rows are then weighed, and a reseed marks the rows a batch of ids at a time and records the new identity
+LAST (until then the stored one is the old one, so a search says `building` and a crash starts the reseed again). The asks fill bench runs it on 100,000 asks and on 600,000
+(500,000 archived) and holds a point read, a `since=` delta and a raise to p99 <= 50 ms while it runs. A batch that fails stops the job, said in the log, and a later search or write (at least 30 s on) starts it again. The
 Board's tail reads no task, so a file whose old tasks are odd or damaged still OPENS; the job reads every shape of body as stored (a clarification may be a bare string, an
 object or anything else; a body that is not JSON is not indexed). Board rows are keyed by the real rowid of `tasks_fts_ids` (`tasks` is WITHOUT ROWID: it has none),
 one number per task id, so no two ids ever share a row.
@@ -133,11 +137,11 @@ one number per task id, so no two ids ever share a row.
   search the ask whole (`ident title body tabs`). A FERRET searches the audience it reads (the rule of the per-ferret board reads,
   [grants.md](grants.md)): only asks on a board it may touch (raised by, or about, itself or a ferret under it: `mayTouch` over the
   distinct boards asks stand on, handed to SQLite as a list), and for a Warden ask only the `notice` column, the three fixed
-  sentences a ferret reads in its place, plus the id. The Warden's own words find nothing; "flag" finds the notice. A Warden ask is
+  sentences a ferret reads in its place, plus the id. What a caller reads is resolved **once per query**: the search, its excerpts and the window of older closed work share one lookup of the boards (one listing, one `mayTouch` per board, one Warden question per raiser), keyed by the query's own deadline, so the next query always asks again. The Warden's own words find nothing; "flag" finds the notice. A Warden ask is
   `raiser = 'warden'` (known from the row) or raised by a ferret the Warden started (asked of Ferrets at search time, per raiser, one
   answer per search); a raiser that cannot be placed counts as the Warden's. Every other Warden ask, and every ask on no ferret's board,
   is not matched at all, so **no text is read, counted or masked for an ask the caller may not read**. Both entry points (`GET
-/v1/search` and the `search_work` tool) pass the calling ferret; the related check offers a ferret only the asks it reads whole. The
+/v1/search` and the `search_work` tool) pass the calling ferret; the related check offers a ferret only the asks it reads whole, and it has ONE deadline like a search (the budget for the whole call): a store, the index or the display that is late gives no match, and an ask that could not be read in time is not offered. The
   board's tasks have no per-caller rule today (every governed caller reads the board), so that half has nothing to filter.
 - **Small windows.** The window statement answers `id`, `rank` and `notice` only (about 80 JSON bytes a row, so 301 rows are about
   25,000 of the worker's 262,144-byte page cap), and the lookups that precede it list ids at most 200 a page (200 x (6 x 128 + 40) =

@@ -62,11 +62,26 @@ const TASK_INDEX_BATCH = 200;
 const TASK_INDEX_WEIGHT = `(octet_length(r.title) + octet_length(r.summary) + octet_length(r.body)
   + coalesce((SELECT sum(octet_length(n.text)) FROM (SELECT text FROM card_events WHERE card_id = r.id AND kind = 'note' ORDER BY seq DESC LIMIT ${String(NOTES)}) n), 0))`;
 
-/** The next tasks that are behind the index, stale ones first, with their versions and weights: the leading ones that fit one batch. */
+/**
+ * The next tasks that are behind the index, with their versions and weights: stale ones first, then the ordinary writes, each in id order.
+ *
+ * **The page is picked BEFORE anything is weighed.** The inner query takes at most one batch of ids from each of the two partial indexes
+ * (`WHERE stale = 1 ORDER BY task_id LIMIT n`, then `stale = 0`: each an ordered walk of an index that stops at the limit, with no sort);
+ * the two arms of a `UNION ALL` run in turn and the compound stops at `n` rows, so the second arm never starts when the first fills the
+ * page. Only the outer query joins those `n` rows to `tasks` and weighs them. A page costs one batch whatever the size of the dirty set.
+ */
 export const dirtyPage = (): { readonly sql: string } => ({
-  sql: `SELECT d.task_id AS id, d.ver AS ver, coalesce(${TASK_INDEX_WEIGHT}, 0) AS weight
-  FROM tasks_fts_dirty d LEFT JOIN tasks r ON r.id = d.task_id ORDER BY d.stale DESC, d.task_id LIMIT ${String(TASK_INDEX_BATCH)}`,
+  sql: `SELECT p.id AS id, p.ver AS ver, coalesce(${TASK_INDEX_WEIGHT}, 0) AS weight
+  FROM (
+    SELECT task_id AS id, ver FROM (SELECT task_id, ver FROM tasks_fts_dirty WHERE stale = 1 ORDER BY task_id LIMIT ${String(TASK_INDEX_BATCH)})
+    UNION ALL
+    SELECT task_id, ver FROM (SELECT task_id, ver FROM tasks_fts_dirty WHERE stale = 0 ORDER BY task_id LIMIT ${String(TASK_INDEX_BATCH)})
+    LIMIT ${String(TASK_INDEX_BATCH)}
+  ) p LEFT JOIN tasks r ON r.id = p.id`,
 });
+
+/** The next task ids after `after`, in id order, at most one batch: one chunk of a reseed, read as ids and never as bodies. */
+export const RESEED_PAGE = `SELECT id FROM tasks WHERE id > ? ORDER BY id LIMIT ${String(TASK_INDEX_BATCH)}`;
 
 /** The SQL for each text a task puts into the index (alias `r` is the `tasks` row): what the job reads, and reads in slices when a row does not fit a page. */
 export const TASK_TEXTS = {
@@ -158,27 +173,33 @@ export const taskIndexStatements = (
 };
 
 /**
- * Marks every task that could be indexed as behind the index AND stale (its text was never masked under the values now known), and
- * records the set of values the index is now held under. Reads an id and writes marks: never a body.
+ * One chunk of a reseed: marks the tasks whose ids lie in `lo..hi` and that could be indexed as behind the index AND stale (their text was
+ * never masked under the values now known). Reads ids and writes marks: never a body. The job takes the chunks one batch of ids at a time
+ * (`RESEED_PAGE`), never every task in one write.
  */
-export const reseedStatements = (version: string): readonly IndexStatement[] => [
+export const reseedChunk = (lo: string, hi: string): readonly IndexStatement[] => [
   {
-    sql: `INSERT INTO tasks_fts_dirty (task_id, ver, stale) SELECT r.id, 1, 1 FROM tasks r WHERE r.archived_at IS NULL
+    sql: `INSERT INTO tasks_fts_dirty (task_id, ver, stale) SELECT r.id, 1, 1 FROM tasks r WHERE r.archived_at IS NULL AND r.id BETWEEN ? AND ?
   ON CONFLICT (task_id) DO UPDATE SET ver = ver + 1, stale = 1`,
-    params: [],
+    params: [lo, hi],
   },
   // A task that is no longer indexable (archived since) and still has a row is cleaned by the job like any other mark.
   {
     sql: `INSERT INTO tasks_fts_dirty (task_id, ver, stale) SELECT t.task_id, 1, 1 FROM tasks_fts_ids t
-  WHERE EXISTS (SELECT 1 FROM tasks r WHERE r.id = t.task_id AND r.archived_at IS NOT NULL)
+  WHERE t.task_id BETWEEN ? AND ? AND EXISTS (SELECT 1 FROM tasks r WHERE r.id = t.task_id AND r.archived_at IS NOT NULL)
   ON CONFLICT (task_id) DO UPDATE SET ver = ver + 1, stale = 1`,
-    params: [],
-  },
-  {
-    sql: `INSERT OR REPLACE INTO tasks_fts_state (name, value) VALUES ('${TASK_INDEX_VERSION}', ?)`,
-    params: [version],
+    params: [lo, hi],
   },
 ];
+
+/**
+ * Records the set of values the index is held under. It is written LAST, once every chunk of the reseed is in: until then the stored
+ * version is the old one, so a search says `building` and a crash starts the reseed again from the first task.
+ */
+export const versionStatement = (version: string): IndexStatement => ({
+  sql: `INSERT OR REPLACE INTO tasks_fts_state (name, value) VALUES ('${TASK_INDEX_VERSION}', ?)`,
+  params: [version],
+});
 
 export const TASK_SEARCH_SCHEMA: readonly string[] = [
   `CREATE VIRTUAL TABLE tasks_fts USING fts5(
@@ -190,6 +211,8 @@ export const TASK_SEARCH_SCHEMA: readonly string[] = [
   // The tasks whose index row is behind: an id and a version, never text.
   'CREATE TABLE tasks_fts_dirty (task_id TEXT PRIMARY KEY, ver INTEGER NOT NULL, stale INTEGER NOT NULL) WITHOUT ROWID',
   'CREATE INDEX tasks_fts_dirty_stale ON tasks_fts_dirty (task_id) WHERE stale = 1',
+  // The ordinary writes, in id order: the second half of the job's page (`dirtyPage`) is an ordered walk of this index, never of the table.
+  'CREATE INDEX tasks_fts_dirty_fresh ON tasks_fts_dirty (task_id) WHERE stale = 0',
   `CREATE TRIGGER tasks_fts_in AFTER INSERT ON tasks BEGIN ${MARK('new.id')}; END`,
   `CREATE TRIGGER tasks_fts_up AFTER UPDATE OF title, summary, body, topic, dropped, category, archived_at, project, updated_at ON tasks
      BEGIN ${MARK('new.id')}; END`,

@@ -10,6 +10,12 @@ import { INDEX_BATCH_BYTES, deadlineIn, err, ok } from '@ferretry/std';
 import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import type { Task } from '../../../contract/index.ts';
 import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
+import {
+  RESEED_PAGE,
+  dirtyPage,
+  reseedChunk,
+  versionStatement,
+} from '../../../daemon/adapters/store/task-search-schema.ts';
 import { INSERT_TASK_SQL } from '../../../daemon/adapters/store/board-db-sql.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
 import {
@@ -457,8 +463,8 @@ describe('a file that already holds tasks when the index is added', () => {
     const { db } = legacyTasks(450);
     const seen: number[] = [];
     const search = await indexedBy(db, { pause: async () => void seen.push(indexed(db)) });
-    // After each batch the worker was handed back: 200, 400, then the last 50; never the 450 at once.
-    expect(seen).toEqual([200, 400, 450]);
+    // The worker was handed back after each of the three reseed chunks (nothing indexed yet), then after each batch: 200, 400, the last 50; never the 450 at once.
+    expect(seen).toEqual([0, 0, 0, 200, 400, 450]);
     const numbers = db.query('SELECT task_id FROM tasks_fts_ids ORDER BY id').all() as { task_id: string }[];
     expect(numbers.map(row => row.task_id)).toEqual(numbers.map(row => row.task_id).toSorted());
     expect((await search.find(request('plain', { limit: 1 }))).rows).toHaveLength(1);
@@ -496,8 +502,8 @@ describe('a file that already holds tasks when the index is added', () => {
         page: portOf(db).page as never,
         mutate: (async (mutation: never) => {
           writes += 1;
-          // The first write is the reseed, the second the first batch, the third fails.
-          return writes === 3 ? err({ kind: 'failed', message: 'disk full' }) : await portOf(db).mutate(mutation);
+          // 450 tasks are marked in three chunks and the version is recorded (four writes); then the first batch, and the next fails.
+          return writes === 6 ? err({ kind: 'failed', message: 'disk full' }) : await portOf(db).mutate(mutation);
         }) as never,
       },
       optionsOf({ nowMs: () => clock, warn: message => void warnings.push(message) }),
@@ -511,7 +517,7 @@ describe('a file that already holds tasks when the index is added', () => {
     // Within the retry delay a search starts nothing; after it the job goes on from the 200th task, not from the first.
     expect(await flaky.find(request('plain'))).toEqual(BUILDING);
     await flaky.settled();
-    expect(writes).toBe(3);
+    expect(writes).toBe(6);
     clock += 31_000;
     expect(await flaky.find(request('plain'))).toEqual(BUILDING);
     await flaky.settled();
@@ -573,7 +579,8 @@ describe('a file that already holds tasks when the index is added', () => {
 
   it('should read a task that does not fit the worker’s page in halves, and one that alone does not in slices: its whole text is masked and indexed', async () => {
     const db = open();
-    const tail = `${'x'.repeat(40_000)} lastwordofthebrief`;
+    // Three tasks of 4 KB make ONE batch (a batch is at most INDEX_BATCH_BYTES of text), too large for the page together.
+    const tail = `${'x'.repeat(4_000)} lastwordofthebrief`;
     for (const n of [1, 2, 3])
       put(db, boardTask({ id: `F${n}`, title: `Heavy ${n}`, brief: `${'y'.repeat(100)} ${tail}${n}` }));
     const sizes: number[] = [];
@@ -1209,5 +1216,73 @@ describe('the plan', () => {
       expect(plan).toMatch(/SEARCH tasks USING (?:COVERING )?INDEX tasks_topic \(topic=\?\)/u);
       expect(plan).not.toMatch(/SCAN (?:tasks|c)\b(?! USING)/u);
     }
+  });
+});
+
+describe('the job reads a page of the dirty set in the order of an index, never by sorting the table', () => {
+  const planOf = (db: Database, sql: string, params: readonly unknown[] = []): string[] =>
+    (db.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(params as never[])) as { detail: string }[]).map(row => row.detail);
+
+  it('should not scan the dirty table or sort it: EXPLAIN names the two partial indexes, no SCAN without an index, no TEMP B-TREE', () => {
+    const db = open();
+    for (const [name, sql, params] of [
+      ['dirtyPage', dirtyPage().sql, []],
+      ['RESEED_PAGE', RESEED_PAGE, ['']],
+    ] as const) {
+      const plan = planOf(db, sql, params);
+      expect(
+        plan.filter(line => /TEMP B-TREE/u.test(line)),
+        `${name}: ${plan.join(' | ')}`,
+      ).toEqual([]);
+      expect(
+        plan.filter(line => /^SCAN (?!(?:p|n)$|\(subquery-\d+\)$)(?!.*USING)/u.test(line)),
+        `${name}: ${plan.join(' | ')}`,
+      ).toEqual([]);
+    }
+    const plan = planOf(db, dirtyPage().sql).join(' | ');
+    expect(plan).toContain('USING INDEX tasks_fts_dirty_stale');
+    expect(plan).toContain('USING INDEX tasks_fts_dirty_fresh');
+  });
+
+  it('should take one batch, the stale marks first and each group in id order, weighed after it is picked', () => {
+    const db = open();
+    for (let n = 1; n <= 450; n += 1)
+      put(db, boardTask({ id: `F${String(n).padStart(4, '0')}`, title: `plain ${String(n)}` }));
+    db.run('UPDATE tasks_fts_dirty SET stale = 1 WHERE CAST(substr(task_id, 2) AS INTEGER) % 3 = 0');
+    const page = db.query(dirtyPage().sql).all() as { id: string; ver: number; weight: number }[];
+    expect(page).toHaveLength(200);
+    expect(page.slice(0, 150).map(row => row.id)).toEqual(
+      Array.from({ length: 150 }, (_, n) => `F${String(3 * (n + 1)).padStart(4, '0')}`),
+    );
+    const fresh = page.slice(150).map(row => row.id);
+    expect(fresh).toEqual([...fresh].sort());
+    expect(fresh.every(id => Number(id.slice(1)) % 3 !== 0)).toBe(true);
+    expect(page.every(row => row.weight > 0)).toBe(true);
+    db.run('DELETE FROM tasks_fts_dirty');
+    db.run("INSERT INTO tasks_fts_dirty (task_id, ver, stale) VALUES ('GONE', 1, 1)");
+    expect(db.query(dirtyPage().sql).all()).toEqual([{ id: 'GONE', ver: 1, weight: 0 }]);
+  });
+
+  it('should mark a reseed in chunks of ids, the version last: the marks of a chunk are its range, archived tasks with an index row included', () => {
+    const db = open();
+    for (let n = 1; n <= 450; n += 1)
+      put(db, boardTask({ id: `F${String(n).padStart(4, '0')}`, title: `plain ${String(n)}` }));
+    db.run('DELETE FROM tasks_fts_dirty');
+    const page = db.query(RESEED_PAGE).all('F0200') as { id: string }[];
+    expect([page.length, page[0]?.id, page.at(-1)?.id]).toEqual([200, 'F0201', 'F0400']);
+    // F0250 was indexed, then archived: it is no longer indexable, and its row is cleaned by the job like any other mark.
+    db.run("INSERT INTO tasks_fts_ids (task_id) VALUES ('F0250')");
+    db.run("UPDATE tasks SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = 'F0250'");
+    db.run('DELETE FROM tasks_fts_dirty');
+    for (const statement of reseedChunk('F0201', 'F0400')) db.run(statement.sql, statement.params as never);
+    const marked = (
+      db.query('SELECT task_id FROM tasks_fts_dirty ORDER BY task_id').all() as { task_id: string }[]
+    ).map(row => row.task_id);
+    expect(marked).toHaveLength(200);
+    expect(marked).toContain('F0250');
+    expect(marked[0]).toBe('F0201');
+    expect(db.query('SELECT value FROM tasks_fts_state').all()).toEqual([]);
+    db.run(versionStatement('v1').sql, versionStatement('v1').params as never);
+    expect(db.query('SELECT value FROM tasks_fts_state').all()).toEqual([{ value: 'v1' }]);
   });
 });

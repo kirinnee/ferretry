@@ -1,7 +1,7 @@
 /**
  * Searching the board's tasks (Work wiring E22): indexed reads of `tasks_fts` on the board's database worker.
  *
- * - **The index holds MASKED text** (masked under the vault's SAVED secrets; a typed value is masked in the answer, not here). A task's text enters `tasks_fts` only after the vault masked the whole of each field, written by
+ * - **The index holds MASKED text** (masked under the DURABLE saved values: the vault's saved secrets and the Accounts logins; a typed value is masked in the answer, not here). A task's text enters `tasks_fts` only after the vault masked the whole of each field, written by
  *   a background JOB (below). A search therefore judges nothing: the hits, their count and their excerpts come from masked indexed
  *   text, so a search is no way to ask the vault a secret one character at a time.
  * - **Indexed.** Every query names the FTS table (`MATCH`) and so costs the tasks that match, never the tasks there are. A
@@ -40,7 +40,9 @@ import {
   type TaskRaw,
   TASK_INDEX_VERSION,
   dirtyPage,
-  reseedStatements,
+  RESEED_PAGE,
+  reseedChunk,
+  versionStatement,
   taskIndexStatements,
   TASK_TEXTS,
   taskRawRows,
@@ -330,6 +332,24 @@ export class TaskSearch {
   }
 
   /**
+   * Marks every task stale for the values now known, one batch of ids per write (a short transaction, then the worker is given back), and
+   * records the version LAST: a search says `building` for as long as it is the old one, and a crash starts the reseed again.
+   */
+  async #reseed(version: string): Promise<void> {
+    let after = '';
+    for (;;) {
+      const page = await this.#rows<{ id: string }>(RESEED_PAGE, [after]);
+      const first = page[0];
+      const last = page[page.length - 1];
+      if (first === undefined || last === undefined) break;
+      await this.#write(`task-index-reseed:${crypto.randomUUID()}`, reseedChunk(first.id, last.id));
+      after = last.id;
+      await this.options.clock.sleep(milliseconds(0));
+    }
+    await this.#write(`task-index-reseed:${crypto.randomUUID()}`, [versionStatement(version)]);
+  }
+
+  /**
    * Until nothing is behind: take the next marked tasks (stale ones first) that fit ONE batch (`indexBatchOf`, bounded by the text
    * they index), read them UNMASKED, have the vault mask the WHOLE text of every field inside one read-scoped redaction, and write the
    * masked text in ONE short transaction; then give the worker back. When the vault's saved-secrets version is not the one the index was made
@@ -346,7 +366,7 @@ export class TaskSearch {
       // The version is read BEFORE the masks open: a secret saved in between only makes the next pass see a newer version and start over.
       const version = await savedVersionOf(this.options.mask);
       if (version !== stored) {
-        await this.#write(`task-index-reseed:${crypto.randomUUID()}`, reseedStatements(version));
+        await this.#reseed(version);
         continue;
       }
       const page = await this.#rows<{ id: string; ver: number; weight: number }>(dirtyPage().sql, []);

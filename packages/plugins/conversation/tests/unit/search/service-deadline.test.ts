@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { workRedaction } from '../../../daemon/search/adapters/redaction.ts';
 import { WorkSearchService } from '../../../daemon/search/lib/service.ts';
 import type { WorkSource } from '../../../contract/index.ts';
-import { FakeSource, IndexedSource, NOW_MS, query, taskWork } from '../../support/work.ts';
+import { askWork, FakeSource, IndexedSource, NOW_MS, query, taskWork } from '../../support/work.ts';
+import type { Deadline } from '@ferretry/std';
 
 const ready = () => new IndexedSource('board', 'card', [taskWork({ id: 'F1', title: 'Quartz plan' })]);
 
@@ -114,5 +115,103 @@ describe('one service deadline', () => {
       gate.resolve();
       await service.settled();
     }
+  });
+});
+
+describe('the related check has one deadline too', () => {
+  const asks = () => new FakeSource('asks', [askWork({ id: 'A1', title: 'Relay carrier plan' })]);
+  const request = { kind: 'card', title: 'Relay carrier plan' } as const;
+  const relatedWith = (
+    options: {
+      readonly read?: Parameters<typeof workRedaction>[0]['read'];
+      readonly sources?: readonly WorkSource[];
+      readonly readsAskWhole?: (id: string, title: string, ferret: string, deadline: Deadline) => Promise<boolean>;
+    } = {},
+  ) =>
+    new WorkSearchService({
+      sources: options.sources ?? [asks()],
+      redaction: workRedaction({
+        read: options.read ?? (async work => await work({ text: (text: string) => text } as never)),
+      }),
+      now: () => NOW_MS,
+      warn: () => undefined,
+      budgetMs: 60,
+      ...(options.readsAskWhole === undefined ? {} : { readsAskWhole: options.readsAskWhole }),
+    });
+  const within = async <T>(work: Promise<T>, ms: number): Promise<T> =>
+    await Promise.race([
+      work,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('still pending')), ms)),
+    ]);
+
+  test('an index that is not ready in time answers no match, by the budget', async () => {
+    const gate = Promise.withResolvers<void>();
+    const hung = asks();
+    hung.list = async () => {
+      await gate.promise;
+      return [];
+    };
+    const service = relatedWith({ sources: [hung] });
+    try {
+      expect(await within(service.related(request), 500)).toEqual({ matches: [] });
+    } finally {
+      gate.resolve();
+      await service.settled();
+    }
+  });
+
+  test('a display read that never opens answers no match, by the budget', async () => {
+    const gate = Promise.withResolvers<void>();
+    let hold = false;
+    const service = relatedWith({
+      read: async work => {
+        if (hold) await gate.promise;
+        return await work({ text: (text: string) => text } as never);
+      },
+    });
+    expect((await service.related(request)).matches.map(match => match.hit.id)).toEqual(['A1']);
+    hold = true;
+    try {
+      expect(await within(service.related(request), 500)).toEqual({ matches: [] });
+    } finally {
+      gate.resolve();
+    }
+  });
+
+  test('an ask that cannot be read in time is not offered to a ferret, and the answer is not held', async () => {
+    const gate = Promise.withResolvers<void>();
+    let seen: Deadline | undefined;
+    const service = relatedWith({
+      readsAskWhole: async (_id, _title, _ferret, deadline) => {
+        seen = deadline;
+        await gate.promise;
+        return true;
+      },
+    });
+    try {
+      expect(await within(service.related(request, { ferret: 'sub' }), 500)).toEqual({ matches: [] });
+      expect(seen?.remainingMs()).toBeLessThanOrEqual(60);
+    } finally {
+      gate.resolve();
+    }
+  });
+
+  test('the budget is ONE for the whole call: many slow asks do not add up', async () => {
+    const many = new FakeSource(
+      'asks',
+      ['A1', 'A2', 'A3', 'A4', 'A5'].map(id => askWork({ id, title: 'Relay carrier plan' })),
+    );
+    const seen: Deadline[] = [];
+    const service = relatedWith({
+      sources: [many],
+      readsAskWhole: async (_id, _title, _ferret, deadline) => {
+        seen.push(deadline);
+        return await new Promise<boolean>(() => undefined);
+      },
+    });
+    expect(await within(service.related(request, { ferret: 'sub' }), 500)).toEqual({ matches: [] });
+    // Every ask was asked about under the very same deadline: the budget of the whole call, never one per ask.
+    expect(seen).toHaveLength(5);
+    expect(new Set(seen).size).toBe(1);
   });
 });

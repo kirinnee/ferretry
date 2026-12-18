@@ -52,9 +52,11 @@ export const maskForIndex = async (scope: IndexMaskScope, text: string): Promise
 /**
  * The most text one batch of an index job masks and writes (the sum of the bytes of what its pieces of work index): one short
  * transaction, so a read queued behind the job waits for this much work and no more. The cost follows the text and its distinct
- * words, not the number of pieces of work.
+ * words, not the number of pieces of work. It is small on purpose: at 128 KiB a batch of the agenda's ordinary asks (1.2 KB each) held
+ * the worker for 15-95 ms, and a point read queued behind it felt that as a p99 of 74 ms at 100,000 asks; at 16 KiB the asks fill bench
+ * holds a point read, a `since=` delta and a raise under 50 ms at 100,000 and at 600,000 asks.
  */
-export const INDEX_BATCH_BYTES = 128 * 1024;
+export const INDEX_BATCH_BYTES = 16 * 1024;
 /** The most pieces of work one batch of an index job takes. */
 export const INDEX_BATCH_ITEMS = 200;
 

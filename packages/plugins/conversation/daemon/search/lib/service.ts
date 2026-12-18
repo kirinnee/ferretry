@@ -110,7 +110,7 @@ export interface WorkSearchDependencies {
    * such item the caller may know of. Absent: only a qualified topic can be searched.
    */
   /** Whether this ferret reads the ask whole (its title as stored): a related check offers a ferret no other ask. Absent: no ask is offered to a ferret. */
-  readonly readsAskWhole?: (id: string, title: string, ferret: string) => Promise<boolean>;
+  readonly readsAskWhole?: (id: string, title: string, ferret: string, deadline: Deadline) => Promise<boolean>;
   readonly resolveTopic?: (id: string, caller: string | undefined, deadline: Deadline) => Promise<TopicResolution>;
   /** Every source of work; a function is asked again on each use (the sources other plugins contribute). */
   readonly sources: readonly WorkSource[] | (() => readonly WorkSource[]);
@@ -396,32 +396,54 @@ export class WorkSearchService {
     }
   }
 
+  /**
+   * The same pieces of work, weighed against a new one. It has ONE deadline owner, like a search: one budget for the whole call,
+   * and every await in it (the index being current, the display read, each ask a ferret may read whole) is raced against what is
+   * left of it. A check that is late answers what it can say SAFELY: no match when the index or the display is late (a late
+   * display gives no text), and an ask is not offered when it could not be read in time (late = not offered).
+   */
   async related(request: WorkRelatedRequest, caller: WorkSearchCaller = {}): Promise<WorkRelatedResponse> {
-    await this.current();
+    const deadline = deadlineIn(this.ports.budgetMs ?? WORK_SEARCH_BUDGET_MS);
+    const none: WorkRelatedResponse = { matches: [] };
+    if (
+      !(await raceDeadline(
+        this.current().then(() => true),
+        deadline,
+        false,
+      ))
+    )
+      return none;
     const nowMs = this.ports.now();
     const ask = request.ask ?? '';
     // Every candidate, not only the ones that matched as indexed: they are also what says how rare each asked word is
     // now. And the read opens even when there is none, so a failing redaction refuses every check alike.
     const keys = this.index.relatedCandidates(request.title, ask);
-    const matches = await this.ports.redaction.batch(async scrub =>
-      this.index.relatedAmong(
-        request.title,
-        ask,
-        nowMs,
-        MAX_WORK_RELATED_HITS,
-        await this.rescrubbed(keys, scrub),
-        this.unaskedRarity(),
+    const matches = await raceDeadline(
+      this.ports.redaction.batch(async scrub =>
+        this.index.relatedAmong(
+          request.title,
+          ask,
+          nowMs,
+          MAX_WORK_RELATED_HITS,
+          await this.rescrubbed(keys, scrub),
+          this.unaskedRarity(),
+        ),
       ),
+      deadline,
+      undefined,
     );
+    if (matches === undefined) return none;
     if (caller.ferret === undefined) return { matches: [...matches] };
     // The related check weighs the machine's whole agenda, which a ferret may not read: it keeps an ask only when the caller reads
     // it whole (an ask it may not read, or reads as a fixed notice, is not offered), and none when nothing can say so.
     const { readsAskWhole } = this.ports;
+    const { ferret } = caller;
     const kept: WorkRelatedResponse['matches'] = [];
     for (const match of matches)
       if (
         match.hit.kind === 'card' ||
-        (readsAskWhole !== undefined && (await readsAskWhole(match.hit.id, match.hit.title, caller.ferret)))
+        (readsAskWhole !== undefined &&
+          (await raceDeadline(readsAskWhole(match.hit.id, match.hit.title, ferret, deadline), deadline, false)))
       )
         kept.push(match);
     return { matches: kept };

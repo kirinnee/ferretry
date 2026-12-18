@@ -176,6 +176,67 @@ describe('buildSearch', () => {
   });
 });
 
+describe('a ferret’s related check reads each ask whole', () => {
+  const row = {
+    id: 'A4',
+    ref: '^A4',
+    type: 'choice',
+    state: 'open',
+    title: 'Pick one backend',
+    urgency: 1,
+    waiting: 'owner',
+    about: { kind: 'machine' },
+    from: 'sub',
+    raisedBy: 'agent',
+    at: '2026-10-30T09:00:00.000Z',
+  };
+  const plain = {
+    read: async <T>(fn: (scope: never) => T | Promise<T>) => await fn({ text: (s: string) => s } as never),
+  };
+  const request = { kind: 'card', title: 'Pick one backend' } as const;
+  const related = async (answerOf: ((q: Record<string, unknown>, options: unknown) => unknown) | undefined) => {
+    const calls: { q: Record<string, unknown>; options: unknown }[] = [];
+    const search = buildSearch({
+      asks: {
+        find: async () => page([row]),
+        ...(answerOf === undefined
+          ? {}
+          : {
+              search: async (q: Record<string, unknown>, options: unknown) => {
+                calls.push({ q, options });
+                return answerOf(q, options);
+              },
+            }),
+      } as never,
+      redaction: plain as never,
+      now: () => NOW_MS,
+      warn: () => undefined,
+    });
+    const matches = (await search.service.related(request, { ferret: 'sub' })).matches.map(match => match.hit.id);
+    return { matches, calls };
+  };
+  const whole = (title: string) => () => ({
+    hits: [{ ask: { ...row, title }, body: '', tabs: '', updatedAt: row.at }],
+    more: false,
+    partial: false,
+  });
+
+  test('through Asks’ own search, as that ferret, under the check’s deadline; the ask is offered when its title reads as stored', async () => {
+    const { matches, calls } = await related(whole('Pick one backend'));
+    expect(matches).toEqual(['A4']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.q).toMatchObject({ q: 'A4', named: 'A4', caller: 'sub', state: 'all', limit: 1 });
+    const options = calls[0]?.options as { deadline: { remainingMs(): number } } | undefined;
+    expect(options?.deadline.remainingMs()).toBeGreaterThan(0);
+  });
+
+  test('and is not offered when it reads as another title, when Asks finds nothing, or when Asks has no search at all', async () => {
+    expect((await related(whole('A fixed notice'))).matches).toEqual([]);
+    expect((await related(() => ({ hits: [], more: false, partial: false }))).matches).toEqual([]);
+    expect((await related(undefined)).matches).toEqual([]);
+  });
+});
+
 describe('the search over an agenda with its own index', () => {
   const seen: { query: Record<string, unknown>; options: unknown }[] = [];
   const row = {

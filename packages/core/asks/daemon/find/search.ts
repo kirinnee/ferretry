@@ -31,10 +31,13 @@ const ASK_SEARCH_BUDGET_MS = 400;
 /** The candidates one read takes at first: a read that comes back too large is halved until it fits the worker's page. */
 const READ_AT_FIRST = 50;
 /**
- * The ids one listing statement returns. A listed id is at most 128 characters, six JSON bytes each at worst: 200 rows are at most
- * 200 x (6 x 128 + 40) = 163,200 bytes against the worker's 262,144-byte page cap, so a listing never comes back too large.
+ * The ids one listing page holds. A listed id is at most 128 characters, six JSON bytes each at worst: 201 rows (the page and the one
+ * row that says another page follows) are at most 201 x (6 x 128 + 40) = 162,408 bytes against the worker's 262,144-byte page cap, so a
+ * listing never comes back too large. The extra row means a listing of exactly one page is one worker trip, never two.
  */
 const LIST_PAGE = 200;
+/** What a caller reads (see `AskSearch.#audience`), and whether a lookup ran out of time on the way. */
+type Reached = { readonly audience: Audience; readonly late: boolean };
 /** The columns of `asks_fts`, in order, for `bm25`'s weights: ident, title, body, tabs, notice, then the unindexed ones. */
 const OWNER_WEIGHTS = '20, 10, 3, 2, 0, 0, 0, 0, 0, 0, 0';
 const NOTICE_WEIGHTS = '20, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0';
@@ -125,13 +128,9 @@ export function searchPlans(
     const params: unknown[] = [...extra];
     if (query.state === 'open') where.push('open = 1');
     else if (query.state === 'closed') where.push('open = 0');
-    if (query.excerpts !== undefined) {
-      where.push('rowid IN (SELECT value FROM json_each(?))');
-      params.push(JSON.stringify(query.excerpts.map(id => Number(id.slice(1)))));
-    }
     if (query.topic !== undefined) {
       const board = query.topic.slice(0, query.topic.indexOf('/'));
-      where.push('rowid = ?', '(board = ? OR about = ?)');
+      where.push('asks_fts.rowid = ?', '(board = ? OR about = ?)');
       params.push(Number(query.topic.slice(query.topic.indexOf('/') + 2)), board, board);
     }
     if (audience !== undefined) {
@@ -141,6 +140,7 @@ export function searchPlans(
     return { where: where.join(' AND '), params };
   };
   const excerpting = query.excerpts !== undefined;
+  const excerptIds = JSON.stringify((query.excerpts ?? []).map(id => Number(id.slice(1))));
   const branch = (
     columns: readonly string[],
     weights: string,
@@ -160,15 +160,17 @@ export function searchPlans(
       : notice === 0
         ? `, ${excerptSql('asks_fts', BODY_COLUMN)} AS fbody, ${excerptSql('asks_fts', TABS_COLUMN)} AS ftabs`
         : ", '' AS fbody, '' AS ftabs";
+    // An excerpts read looks the page's asks up by id (an equality on the rowid, one lookup each) and never walks every match to filter
+    // them: `rowid IN (...)` on a full-text table is a scan of the matches (about 10 ms at 2,000 matches against about 4 ms for the lookups).
     return {
-      sql: `SELECT rowid AS id, bm25(asks_fts, ${weights}) AS rank, ${String(notice)} AS notice${cuts} FROM asks_fts WHERE ${where}`,
-      params,
+      sql: `SELECT asks_fts.rowid AS id, bm25(asks_fts, ${weights}) AS rank, ${String(notice)} AS notice${cuts} FROM ${excerpting ? 'json_each(?) AS j JOIN asks_fts ON asks_fts.rowid = j.value' : 'asks_fts'} WHERE ${where}`,
+      params: excerpting ? [excerptIds, ...params] : params,
     };
   };
   const statement = (tail: readonly string[], tailParams: readonly unknown[], last: readonly unknown[]): Plan => {
     if (audience === undefined) {
       const only = branch(OWNER_COLUMNS, OWNER_WEIGHTS, 0, undefined, [], tail, tailParams);
-      return { sql: `${only.sql} ORDER BY rank, rowid DESC LIMIT ?`, params: [...only.params, ...last] };
+      return { sql: `${only.sql} ORDER BY rank, asks_fts.rowid DESC LIMIT ?`, params: [...only.params, ...last] };
     }
     const everyone = audience.wardens === 'all';
     const wardens: readonly unknown[] = everyone ? [] : [JSON.stringify(audience.wardens)];
@@ -208,7 +210,7 @@ export function searchPlans(
       ? {}
       : {
           // The window never applies to an id: it names one ask, whatever its age.
-          named: statement(['rowid = ?'], [Number(query.named.slice(1))], [1]),
+          named: statement(['asks_fts.rowid = ?'], [Number(query.named.slice(1))], [1]),
         }),
   };
 }
@@ -221,13 +223,13 @@ const candidatesOf = (ids: readonly number[]): Plan => ({
 
 /** The distinct boards (ferrets) asks stand on (raised by one, or about one), one keyset page after `after`. */
 const boardsAfter = (after: string): Plan => ({
-  sql: `SELECT value FROM (SELECT from_ferret AS value FROM asks WHERE from_ferret > ? UNION SELECT about_ref FROM asks WHERE about_kind = 'ferret' AND about_ref > ?) ORDER BY value LIMIT ${LIST_PAGE}`,
+  sql: `SELECT value FROM (SELECT from_ferret AS value FROM asks WHERE from_ferret > ? UNION SELECT about_ref FROM asks WHERE about_kind = 'ferret' AND about_ref > ?) ORDER BY value LIMIT ${LIST_PAGE + 1}`,
   params: [after, after],
 });
 
 /** The ferrets that raised an ask a ferret reads as a notice IF the Warden started them, among asks on these boards, one keyset page after `after`. */
 const raisersAfter = (boards: readonly string[], after: string): Plan => ({
-  sql: `SELECT DISTINCT from_ferret AS value FROM asks WHERE raised_by = 'agent' AND raiser <> 'warden' AND from_ferret > ? AND (from_ferret IN (SELECT value FROM json_each(?)) OR (about_kind = 'ferret' AND about_ref IN (SELECT value FROM json_each(?)))) ORDER BY from_ferret LIMIT ${LIST_PAGE}`,
+  sql: `SELECT DISTINCT from_ferret AS value FROM asks WHERE raised_by = 'agent' AND raiser <> 'warden' AND from_ferret > ? AND (from_ferret IN (SELECT value FROM json_each(?)) OR (about_kind = 'ferret' AND about_ref IN (SELECT value FROM json_each(?)))) ORDER BY from_ferret LIMIT ${LIST_PAGE + 1}`,
   params: [after, JSON.stringify(boards), JSON.stringify(boards)],
 });
 
@@ -259,6 +261,12 @@ export class AskSearch {
   readonly #job: AskIndexJob;
   /** The saved secrets' view of the vault: what the index is made under and the durable version it names. */
   readonly #saved: IndexMask;
+  /**
+   * What each caller reads, resolved ONCE per query: a search, its excerpts and the window of older closed work all ask the same
+   * store under ONE deadline, and the deadline is the query's own, so it is the key. (A new query has a new deadline: nothing outlives
+   * its query, and a change of lineage between two queries is always seen.)
+   */
+  readonly #audiences = new WeakMap<Deadline, Map<string, Promise<Reached>>>();
 
   constructor(private readonly deps: AskSearchDeps) {
     this.#saved = deps.redaction.saved ?? deps.redaction;
@@ -436,9 +444,9 @@ export class AskSearch {
         if (isLate(error)) return { values, late: true };
         throw error;
       }
-      values.push(...page.map(row => row.value));
-      if (page.length < LIST_PAGE) return { values, late: false };
-      after = page[page.length - 1]?.value ?? after;
+      values.push(...page.slice(0, LIST_PAGE).map(row => row.value));
+      if (page.length <= LIST_PAGE) return { values, late: false };
+      after = page[LIST_PAGE - 1]?.value ?? after;
     }
   }
 
@@ -447,11 +455,18 @@ export class AskSearch {
    * authority (the lineage cannot be listed), so it is asked once per distinct board that asks stand on, all together. The service
    * bounds this whole call: every lineage and Warden lookup completes before this store returns its audience.
    */
-  async #audience(
-    caller: string,
-    query: AskSearchParsed,
-    deadline: Deadline,
-  ): Promise<{ readonly audience: Audience; readonly late: boolean }> {
+  #audience(caller: string, query: AskSearchParsed, deadline: Deadline): Promise<Reached> {
+    const kept = this.#audiences.get(deadline) ?? new Map<string, Promise<Reached>>();
+    this.#audiences.set(deadline, kept);
+    const key = `${caller}\u0000${query.topic ?? ''}`;
+    const known = kept.get(key);
+    if (known !== undefined) return known;
+    const resolved = this.#resolveAudience(caller, query, deadline);
+    kept.set(key, resolved);
+    return resolved;
+  }
+
+  async #resolveAudience(caller: string, query: AskSearchParsed, deadline: Deadline): Promise<Reached> {
     const reach = this.deps.reach;
     if (reach === undefined) return { audience: { boards: [], wardens: [] }, late: false };
     let late = false;

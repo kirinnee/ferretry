@@ -1,10 +1,12 @@
 import type { ImportEdge } from '../gen/lib/imports.ts';
 
-/** The three board tests that drive Work search over BOTH real indexed stores (Work wiring E22). */
+/** The board tests that drive Work search over BOTH real indexed stores (Work wiring E22), and its related check over the real agenda. */
 const SEARCH_TESTS: readonly string[] = [
   'packages/plugins/board/tests/integration/board/work-search-real.test.ts',
   'packages/plugins/board/tests/perf/work/work-search.perf.test.ts',
   'packages/plugins/board/tests/integration/board/work-search-vault.test.ts',
+  'packages/plugins/board/tests/integration/board/work-related-deadline.test.ts',
+  'packages/plugins/board/tests/realworld/board/work-related-deadline.test.ts',
 ];
 
 /**

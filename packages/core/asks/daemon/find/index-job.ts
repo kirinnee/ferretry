@@ -3,12 +3,14 @@ import { type AsksStorePort, AskUnavailableError } from '../lib/store/ports.ts';
 import {
   ASK_DIRTY_PAGE,
   ASK_INDEX_VERSION,
+  ASK_RESEED_PAGE,
   ASK_TEXTS,
   type AskMasked,
   type AskRaw,
   askIndexStatements,
   askRawRows,
-  askReseedStatements,
+  askReseedChunk,
+  askVersionStatement,
 } from '../lib/store/search-schema.ts';
 
 /** How long after a job failed a search starts it again (a failing job is not retried by every search). */
@@ -75,7 +77,7 @@ export class AskIndexJob {
       // The version is read BEFORE the masks open: a secret saved in between only makes the next pass see a newer version and start over.
       const version = await savedVersionOf(this.deps.mask);
       if (version !== stored) {
-        await this.deps.store.writeIndex(askReseedStatements(version));
+        await this.#reseed(version);
         continue;
       }
       const page = await this.deps.store.rows<{ id: number; ver: number; weight: number }>({
@@ -99,6 +101,24 @@ export class AskIndexJob {
       );
       await new Promise<void>(resolve => this.deps.clock.after(0, resolve));
     }
+  }
+
+  /**
+   * Marks every ask stale for the values now known, one batch of ids per write (a short transaction, then the worker is given back), and
+   * records the version LAST: a search says `building` for as long as it is the old one, and a crash starts the reseed again.
+   */
+  async #reseed(version: string): Promise<void> {
+    let after = 0;
+    for (;;) {
+      const page = await this.deps.store.rows<{ id: number }>({ sql: ASK_RESEED_PAGE, params: [after] });
+      const first = page[0];
+      const last = page[page.length - 1];
+      if (first === undefined || last === undefined) break;
+      await this.deps.store.writeIndex([askReseedChunk(first.id, last.id)]);
+      after = last.id;
+      await new Promise<void>(resolve => this.deps.clock.after(0, resolve));
+    }
+    await this.deps.store.writeIndex([askVersionStatement(version)]);
   }
 
   /**

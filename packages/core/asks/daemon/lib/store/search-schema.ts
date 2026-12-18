@@ -53,13 +53,28 @@ export const ASK_TEXTS = {
 } as const;
 
 /**
- * SQL for the text an ask puts into the index, by its size in BYTES (`octet_length` is read from the row's header, so a batch's
- * weights cost no scan of the texts), with its mark's version. The next asks that are behind the index, stale ones first.
+ * The next asks that are behind the index, with their marks' versions and their size in BYTES (`octet_length` is read from the row's
+ * header, so a batch's weights cost no scan of the texts): stale ones first, then the ordinary writes, each in id order.
+ *
+ * **The page is picked BEFORE anything is weighed.** The inner query takes at most one batch of ids from each of the two partial indexes
+ * (`WHERE stale = 1 ORDER BY ask_id LIMIT n`, then `stale = 0`: each an ordered walk of an index that stops at the limit, with no sort).
+ * The two arms of a `UNION ALL` run in turn and the compound stops at `n` rows, so the second arm never starts when the first fills the
+ * page. Only the outer query joins those `n` rows to `asks` and its tabs. A page costs one batch whatever the size of the dirty set (a
+ * first start after an upgrade marks every ask: 600,000 of them); a page that weighed the whole table to sort it took 80 ms at that size
+ * and stalled the worker for the length of the job.
  */
-export const ASK_DIRTY_PAGE = `SELECT d.ask_id AS id, d.ver AS ver,
+export const ASK_DIRTY_PAGE = `SELECT p.id AS id, p.ver AS ver,
   coalesce(octet_length(a.title) + octet_length(a.why) + coalesce(octet_length(a.recommendation), 0) + coalesce(octet_length(a.how_to_resolve), 0)
     + coalesce(octet_length(a.context), 0) + coalesce((SELECT sum(octet_length(t.body) + octet_length(t.tab)) FROM ask_tabs t WHERE t.ask_id = a.id), 0), 0) AS weight
-  FROM asks_fts_dirty d LEFT JOIN asks a ON a.id = d.ask_id ORDER BY d.stale DESC, d.ask_id LIMIT ${String(ASK_INDEX_BATCH)}`;
+  FROM (
+    SELECT ask_id AS id, ver FROM (SELECT ask_id, ver FROM asks_fts_dirty WHERE stale = 1 ORDER BY ask_id LIMIT ${String(ASK_INDEX_BATCH)})
+    UNION ALL
+    SELECT ask_id, ver FROM (SELECT ask_id, ver FROM asks_fts_dirty WHERE stale = 0 ORDER BY ask_id LIMIT ${String(ASK_INDEX_BATCH)})
+    LIMIT ${String(ASK_INDEX_BATCH)}
+  ) p LEFT JOIN asks a ON a.id = p.id`;
+
+/** The next ids after `after`, in id order, at most one batch: one chunk of a reseed, read as ids and never as texts. */
+export const ASK_RESEED_PAGE = `SELECT id FROM asks WHERE id > ? ORDER BY id LIMIT ${String(ASK_INDEX_BATCH)}`;
 
 /**
  * What the job reads of the asks it is about to index: every text UNMASKED (masked in the job before it is written), and the columns
@@ -144,20 +159,24 @@ export const askIndexStatements = (
 };
 
 /**
- * Marks every ask as behind the index AND stale (its text was never masked under the values now known), and records the set of values
- * the index is now held under. Reads an id and writes marks: never a text.
+ * One chunk of a reseed: marks the asks whose ids lie in `lo..hi` as behind the index AND stale (their text was never masked under the
+ * values now known). Reads ids and writes marks: never a text. The job takes the chunks one batch of ids at a time (`ASK_RESEED_PAGE`),
+ * never every ask in one write: a reseed of 600,000 asks in one statement held the worker for 350-780 ms.
  */
-export const askReseedStatements = (version: string): readonly IndexStatement[] => [
-  {
-    sql: `INSERT INTO asks_fts_dirty (ask_id, ver, stale) SELECT a.id, 1, 1 FROM asks a WHERE true
+export const askReseedChunk = (lo: number, hi: number): IndexStatement => ({
+  sql: `INSERT INTO asks_fts_dirty (ask_id, ver, stale) SELECT a.id, 1, 1 FROM asks a WHERE a.id BETWEEN ? AND ?
   ON CONFLICT (ask_id) DO UPDATE SET ver = ver + 1, stale = 1`,
-    params: [],
-  },
-  {
-    sql: `INSERT OR REPLACE INTO asks_fts_state (name, value) VALUES ('${ASK_INDEX_VERSION}', ?)`,
-    params: [version],
-  },
-];
+  params: [lo, hi],
+});
+
+/**
+ * Records the set of values the index is held under. It is written LAST, once every chunk of the reseed is in: until then the stored
+ * version is the old one, so a search says `building` and a crash starts the reseed again from the first ask.
+ */
+export const askVersionStatement = (version: string): IndexStatement => ({
+  sql: `INSERT OR REPLACE INTO asks_fts_state (name, value) VALUES ('${ASK_INDEX_VERSION}', ?)`,
+  params: [version],
+});
 
 export const ASK_SEARCH_SCHEMA: readonly string[] = [
   `CREATE VIRTUAL TABLE asks_fts USING fts5(
@@ -168,6 +187,8 @@ export const ASK_SEARCH_SCHEMA: readonly string[] = [
   // The asks whose index row is behind: an id and a version, never text.
   'CREATE TABLE asks_fts_dirty (ask_id INTEGER PRIMARY KEY, ver INTEGER NOT NULL, stale INTEGER NOT NULL)',
   'CREATE INDEX asks_fts_dirty_stale ON asks_fts_dirty (ask_id) WHERE stale = 1',
+  // The ordinary writes, in id order: the second half of the job's page (`ASK_DIRTY_PAGE`) is an ordered walk of this index, never of the table.
+  'CREATE INDEX asks_fts_dirty_fresh ON asks_fts_dirty (ask_id) WHERE stale = 0',
   `CREATE TRIGGER asks_fts_in AFTER INSERT ON asks BEGIN ${MARK('new.id')}; END`,
   `CREATE TRIGGER asks_fts_up AFTER UPDATE OF title, why, recommendation, how_to_resolve, context, state, closed_at, raiser, raised_by, from_ferret, about_kind, about_ref ON asks
      BEGIN ${MARK('new.id')}; END`,

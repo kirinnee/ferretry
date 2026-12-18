@@ -49,8 +49,11 @@ export function buildSearch(needs: SearchNeeds) {
       if (ask?.from !== undefined) return { kind: 'found', key: `${ask.from}/${id}` };
       return found.partial ? { kind: 'late' } : { kind: 'missing' };
     },
-    readsAskWhole: async (id, title, ferret) => {
-      const found = await needs.asks.search?.({ q: id, named: id, state: 'all', limit: 1, caller: ferret });
+    readsAskWhole: async (id, title, ferret, deadline) => {
+      const found = await needs.asks.search?.(
+        { q: id, named: id, state: 'all', limit: 1, caller: ferret },
+        { deadline },
+      );
       return found?.hits.find(hit => hit.ask.id === id)?.ask.title === title;
     },
   });

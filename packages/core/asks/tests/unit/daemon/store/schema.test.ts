@@ -1,13 +1,22 @@
-import { Database } from 'bun:sqlite';
-import { expect, test } from 'bun:test';
+import { Database, type SQLQueryBindings } from 'bun:sqlite';
+import { describe, expect, test } from 'bun:test';
 import { ASKS_SCHEMA } from '../../../../daemon/lib/store/schema.ts';
 import {
   type AskRaw,
   ASK_INDEX_VERSION,
   askIndexStatements,
   askRawRows,
-  askReseedStatements,
+  ASK_DIRTY_PAGE,
+  ASK_RESEED_PAGE,
+  askReseedChunk,
+  askVersionStatement,
 } from '../../../../daemon/lib/store/search-schema.ts';
+
+/** A whole reseed in one go, as the job does it in chunks: every ask marked stale, then the version recorded. */
+const reseed = (db: Database, version: string): void => {
+  for (const statement of [askReseedChunk(0, Number.MAX_SAFE_INTEGER), askVersionStatement(version)])
+    db.run(statement.sql, statement.params as never);
+};
 
 test('the schema list builds on an empty file, in order, and seeds the two counters at zero', () => {
   const db = new Database(':memory:');
@@ -119,7 +128,7 @@ test('a file that already holds asks is behind the index until its first reseed:
     expect(db.query('SELECT rowid FROM asks_fts').all()).toEqual([]);
     expect(marks(db)).toEqual([]);
     expect(db.query('SELECT value FROM asks_fts_state').all()).toEqual([]);
-    for (const statement of askReseedStatements('fp:one')) db.run(statement.sql, statement.params as never);
+    reseed(db, 'fp:one');
     expect(marks(db)).toEqual([
       { ask_id: 7, ver: 1, stale: 1 },
       { ask_id: 8, ver: 1, stale: 1 },
@@ -129,7 +138,7 @@ test('a file that already holds asks is behind the index until its first reseed:
     ]);
     // Under another set of values every ask is stale again, one version on, and indexed asks too.
     index(db, 7, 1);
-    for (const statement of askReseedStatements('fp:two')) db.run(statement.sql, statement.params as never);
+    reseed(db, 'fp:two');
     expect(marks(db)).toEqual([
       { ask_id: 7, ver: 1, stale: 1 },
       { ask_id: 8, ver: 2, stale: 1 },
@@ -175,4 +184,92 @@ test('the index writes both audiences of each ask, is idempotent, and a deleted 
   } finally {
     db.close();
   }
+});
+
+/** The plan of a statement, one line per step. */
+const planOf = (db: Database, sql: string, params: readonly SQLQueryBindings[] = []): string[] =>
+  db
+    .query<{ detail: string }, SQLQueryBindings[]>(`EXPLAIN QUERY PLAN ${sql}`)
+    .all(...params)
+    .map(row => row.detail);
+
+describe('the index job reads a page of the dirty set in the order of an index, never by sorting the table', () => {
+  const seeded = (): Database => {
+    const db = new Database(':memory:');
+    for (const statement of ASKS_SCHEMA) db.run(statement);
+    return db;
+  };
+
+  test('EXPLAIN gate: neither page query scans the dirty table nor sorts it (no SCAN without an index, no TEMP B-TREE)', () => {
+    const db = seeded();
+    try {
+      for (const [name, sql, params] of [
+        ['ASK_DIRTY_PAGE', ASK_DIRTY_PAGE, []],
+        ['ASK_RESEED_PAGE', ASK_RESEED_PAGE, [0]],
+      ] as const) {
+        const plan = planOf(db, sql, params);
+        expect(
+          plan.filter(line => /TEMP B-TREE/.test(line)),
+          `${name}: ${plan.join(' | ')}`,
+        ).toEqual([]);
+        expect(
+          plan.filter(line => /^SCAN (?!p$|\(subquery-\d+\)$)(?!.*USING)/.test(line)),
+          `${name}: ${plan.join(' | ')}`,
+        ).toEqual([]);
+      }
+      const plan = planOf(db, ASK_DIRTY_PAGE).join(' | ');
+      expect(plan).toContain('USING INDEX asks_fts_dirty_stale');
+      expect(plan).toContain('USING INDEX asks_fts_dirty_fresh');
+    } finally {
+      db.close();
+    }
+  });
+
+  test('a page is one batch, the stale marks first and each group in id order, and each ask carries its weight', () => {
+    const db = seeded();
+    try {
+      for (let id = 1; id <= 450; id += 1) insertAsk(db, id, 'plugin-a', 'daemon', null, null);
+      // Every third ask was masked under an older set of values.
+      db.run('UPDATE asks_fts_dirty SET stale = 1 WHERE ask_id % 3 = 0');
+      const page = db.query<{ id: number; ver: number; weight: number }, []>(ASK_DIRTY_PAGE).all();
+      expect(page).toHaveLength(200);
+      const stale = Array.from({ length: 150 }, (_, n) => 3 * (n + 1));
+      expect(page.slice(0, 150).map(row => row.id)).toEqual(stale);
+      const fresh = page.slice(150).map(row => row.id);
+      expect(fresh).toEqual([...fresh].sort((a, b) => a - b));
+      expect(fresh.every(id => id % 3 !== 0)).toBe(true);
+      expect(page[0]?.weight).toBe('Ask 3'.length + 'why'.length);
+      // Fewer stale marks than a page: the page is filled from the ordinary writes; with none at all it is just those.
+      db.run('UPDATE asks_fts_dirty SET stale = 0');
+      expect(
+        db
+          .query<{ id: number }, []>(ASK_DIRTY_PAGE)
+          .all()
+          .map(row => row.id),
+      ).toEqual(Array.from({ length: 200 }, (_, n) => n + 1));
+      // A mark whose ask is gone weighs nothing (the job clears it).
+      db.run('DELETE FROM asks_fts_dirty');
+      db.run('INSERT INTO asks_fts_dirty (ask_id, ver, stale) VALUES (999, 1, 1)');
+      expect(db.query(ASK_DIRTY_PAGE).all()).toEqual([{ id: 999, ver: 1, weight: 0 }]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('a reseed page is the next batch of ids, and a chunk marks only the asks of its range', () => {
+    const db = seeded();
+    try {
+      for (let id = 1; id <= 450; id += 1) insertAsk(db, id, 'plugin-a', 'daemon', null, null);
+      db.run('DELETE FROM asks_fts_dirty');
+      const page = db.query<{ id: number }, [number]>(ASK_RESEED_PAGE).all(200);
+      expect(page).toHaveLength(200);
+      expect([page[0]?.id, page.at(-1)?.id]).toEqual([201, 400]);
+      const chunk = askReseedChunk(201, 400);
+      db.run(chunk.sql, chunk.params as never);
+      expect(marks(db).map(mark => mark.ask_id)).toEqual(Array.from({ length: 200 }, (_, n) => 201 + n));
+      expect(db.query('SELECT value FROM asks_fts_state').all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
 });

@@ -1069,3 +1069,79 @@ describe('the agenda search as the service offers it', () => {
     expect(answer?.hits.map(hit => hit.ask.id as string)).toEqual([ref]);
   });
 });
+
+describe('what a caller reads is resolved once per query', () => {
+  /** A store whose board listing is `boards` (served in keyset pages as the statement asks), counting its pages; every other read is the real one's. */
+  const listing = (boards: readonly string[]) => {
+    const pages: string[] = [];
+    const store = new Proxy(rig.store(), {
+      get: (target, key, receiver) =>
+        key === 'rows'
+          ? async (call: { sql: string; params: readonly unknown[] }) => {
+              if (!call.sql.startsWith('SELECT value FROM (SELECT from_ferret AS value'))
+                return await target.rows(call as never);
+              pages.push(String(call.params[0]));
+              return boards
+                .filter(board => board > String(call.params[0]))
+                .slice(0, 201)
+                .map(value => ({ value }));
+            }
+          : Reflect.get(target, key, receiver),
+    });
+    return { store: store as never, pages };
+  };
+  const names = (count: number): string[] =>
+    Array.from({ length: count }, (_, n) => `board-${String(n).padStart(4, '0')}`);
+
+  test('a listing of exactly one page is one worker trip, and every board of a longer one is asked about once', async () => {
+    for (const [count, trips] of [
+      [199, 1],
+      [200, 1],
+      [201, 2],
+      [450, 3],
+    ] as const) {
+      const touched: string[] = [];
+      const { store, pages } = listing(names(count));
+      const reach = {
+        mayTouch: async (_caller: string, target: string) => {
+          touched.push(target);
+          return false;
+        },
+        startedByWarden: async () => false,
+      } as never;
+      expect(await make(store, reach).search({ q: 'zibeline', caller: 'sub', limit: 5 })).toEqual({
+        hits: [],
+        more: false,
+        partial: false,
+      });
+      expect(pages).toHaveLength(trips);
+      expect([...touched].sort()).toEqual(names(count));
+    }
+  });
+
+  test('a search, its excerpts and its older window share one lookup of the caller’s boards; the next query looks again', async () => {
+    let touched = 0;
+    const reach = {
+      mayTouch: async (caller: string, target: string) => {
+        touched += 1;
+        return caller === target;
+      },
+      startedByWarden: async () => false,
+    } as never;
+    const search = make(rig.store(), reach);
+    const deadline = deadlineIn(5_000);
+    const first = await search.search({ q: 'zibeline', caller: 'sub', limit: 5 }, { deadline });
+    expect(first.hits.length).toBeGreaterThan(0);
+    const boards = touched;
+    expect(boards).toBeGreaterThan(0);
+    const asked = first.hits.map(hit => hit.ask.id as string);
+    await search.search({ q: 'zibeline', caller: 'sub', excerpts: asked, limit: asked.length }, { deadline });
+    await search.search({ q: 'zibeline', caller: 'sub', olderOnly: true, limit: 5 }, { deadline });
+    expect(touched).toBe(boards);
+    // Another caller, or another topic, is another question; so is the next query (its own deadline).
+    await search.search({ q: 'zibeline', caller: 'other', limit: 5 }, { deadline });
+    expect(touched).toBe(boards * 2);
+    await search.search({ q: 'zibeline', caller: 'sub', limit: 5 });
+    expect(touched).toBe(boards * 3);
+  });
+});

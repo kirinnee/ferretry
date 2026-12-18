@@ -287,3 +287,88 @@ describe('the index job reads an ask that does not fit the worker’s page', () 
     }
   });
 });
+
+describe('a reseed is made in chunks, never in one write over every ask', () => {
+  test('the marks are written one batch of ids at a time and the version LAST, so a search says building until the last chunk is in', async () => {
+    // 450 asks (more than two batches), written in one go; the vault then learns a value, so every ask is behind the index.
+    const first = next + 1;
+    await write(
+      rig,
+      Array.from({ length: 450 }, (_, n) => ({
+        sql: `INSERT INTO asks (id, kind, title, why, about_kind, raised_by, raiser, raised_at, summary, wording)
+              VALUES (?, 'yesno', ?, 'plain', 'machine', 'daemon', 'plugin-a', '2030-01-01T00:00:00.000Z', 's', 'w')`,
+        params: [first + n, `Chunk ${String(n)}`],
+      })),
+    );
+    next += 450;
+    const warm = make();
+    await warm.search({ q: 'chunk' });
+    await warm.settled();
+    const counted = await rig.db().read<{ c: number }>('SELECT count(*) AS c FROM asks');
+    const asks = counted.ok ? (counted.value[0]?.c ?? 0) : 0;
+    const writes: { statements: number; sql: string; staleMarked: number }[] = [];
+    const real = rig.store();
+    const store = new Proxy(real, {
+      get: (target, key, receiver) =>
+        key === 'writeIndex'
+          ? async (statements: readonly { sql: string; params: readonly unknown[] }[]) => {
+              const stale = await rig
+                .db()
+                .read<{ c: number }>('SELECT count(*) AS c FROM asks_fts_dirty WHERE stale = 1');
+              writes.push({
+                statements: statements.length,
+                sql: statements[0]?.sql ?? '',
+                staleMarked: stale.ok ? (stale.value[0]?.c ?? 0) : -1,
+              });
+              return await target.writeIndex(statements as never);
+            }
+          : Reflect.get(target, key, receiver),
+    }) as never;
+    rig.secrets.push('chunked-reseed-value');
+    try {
+      const search = make({ store });
+      search.kick();
+      await search.settled();
+    } finally {
+      rig.secrets.pop();
+    }
+    const reseed = writes.filter(write => write.sql.includes('ON CONFLICT') || write.sql.includes('asks_fts_state'));
+    const chunks = reseed.filter(write => write.sql.includes('ON CONFLICT'));
+    expect(chunks).toHaveLength(Math.ceil(asks / 200));
+    // Each write marks one batch of ids: one statement, and every ask is marked by the end.
+    expect(chunks.every(write => write.statements === 1)).toBe(true);
+    // Before chunk k is written, 200 * k asks are marked: the marks grow one batch at a time.
+    expect(chunks.map(write => write.staleMarked)).toEqual(chunks.map((_, k) => 200 * k));
+    expect(reseed.at(-1)?.staleMarked).toBe(asks);
+    // The version is written after the last chunk and by itself.
+    expect(reseed.at(-1)?.sql).toContain('asks_fts_state');
+    expect(reseed.filter(write => write.sql.includes('asks_fts_state'))).toHaveLength(1);
+  });
+});
+
+describe('a batch whose rows do not fit the worker page together', () => {
+  test('is read in halves until each part fits, and every ask is indexed', async () => {
+    const first = await insert('Gnu halves one');
+    const second = await insert('Gnu halves two');
+    let refused = 0;
+    const store = new Proxy(rig.store(), {
+      get: (target, key, receiver) =>
+        key === 'rows'
+          ? async (call: { sql: string; params: readonly unknown[] }) => {
+              // The first read of the two asks together is too large for the page; each alone, or any other read, answers.
+              if (call.sql.includes('FROM asks a WHERE a.id IN') && call.params.length > 1 && refused === 0) {
+                refused += 1;
+                throw new AskUnavailableError({ kind: 'too-large' } as never);
+              }
+              return await target.rows(call as never);
+            }
+          : Reflect.get(target, key, receiver),
+    }) as never;
+    const search = make({ store });
+    search.kick();
+    await search.settled();
+    expect(refused).toBe(1);
+    expect(titles(await make().search({ q: 'gnu halves' }))).toEqual(['Gnu halves one', 'Gnu halves two']);
+    expect([first, second].every(id => id > 0)).toBe(true);
+  });
+});

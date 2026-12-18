@@ -222,6 +222,9 @@ describe('100k asks', () => {
   }, 120_000);
 
   test('idle: the seeded store with nothing happening uses <= 0.2% CPU (main thread + workers) over the window', async () => {
+    // The raises above started the agenda's search index job over the 100k asks of this seed (a file of an earlier version has no index): that
+    // one-time fill is work, not idleness, and is measured by its own bench (asks-index-fill.perf.test.ts). Idle starts when it is done.
+    await rig.service().settled();
     // Nothing is asked of the store: its worker holds 100k asks open and the main thread holds nothing that grows.
     const idle = await idleWindow(IDLE_MS);
     for (const line of idle.threads) console.log(`  idle thread ${line}`);
@@ -231,7 +234,7 @@ describe('100k asks', () => {
     if (idle.daemonPct === undefined)
       console.log('GATE idle CPU: no per-thread times on this OS; not gated here (Linux gates it)');
     else gate('idle CPU, main thread + workers', idle.daemonPct, IDLE_CPU_PCT, '%');
-  }, 120_000);
+  }, 600_000);
 });
 
 /**
