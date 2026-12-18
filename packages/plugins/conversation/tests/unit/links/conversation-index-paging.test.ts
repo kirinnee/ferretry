@@ -195,6 +195,50 @@ describe('a listing and a history page', () => {
   });
 });
 
+describe('the reads every page makes never scan the wide rows', () => {
+  const plan = (sqlite: ReturnType<typeof memorySqlite>, sql: string): string =>
+    sqlite
+      .query<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+      .map(row => row.detail)
+      .join(' | ');
+
+  test('the count of listed rows and the count of skipped ones are answered from an index alone', async () => {
+    const { sources } = store(8);
+    const { index, sqlite } = indexOver(sources);
+    await index.refresh();
+    expect(plan(sqlite, 'SELECT count(*) AS n FROM conv c WHERE c.ok = 1 AND c.win = 1')).toContain(
+      'COVERING INDEX conv_by_win_ok',
+    );
+    expect(
+      plan(sqlite, 'SELECT c.harness AS harness, count(*) AS n FROM conv c WHERE c.ok = 0 GROUP BY c.harness'),
+    ).toContain('conv_skipped');
+    // The winner lookup stays on (harness, id): a skipped-rows index must never be the planner's pick for it.
+    expect(
+      plan(
+        sqlite,
+        "SELECT 1 FROM conv e WHERE e.harness = 'claude-code' AND e.id = 'x' AND e.kind = 'computer' AND e.ok = 1",
+      ),
+    ).toContain('conv_by_id');
+  });
+
+  test('an index built before these indexes existed gains them and drops the one they replace', async () => {
+    const { sources } = store(8);
+    const { index, sqlite } = indexOver(sources);
+    await index.refresh();
+    sqlite.run('DROP INDEX conv_by_win_ok');
+    sqlite.run('DROP INDEX conv_skipped');
+    sqlite.run('CREATE INDEX conv_by_win ON conv (win, last_at DESC)');
+    const { index: reopened } = indexOver(sources, sqlite);
+    expect(reopened.query({ limit: 50 }).matched).toBe(8);
+    const names = sqlite
+      .query<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'conv_%'")
+      .map(row => row.name);
+    expect(names).toContain('conv_by_win_ok');
+    expect(names).toContain('conv_skipped');
+    expect(names).not.toContain('conv_by_win');
+  });
+});
+
 describe('the list routes', () => {
   const call = (query: Record<string, string>, headers: Record<string, string> = {}) =>
     ({
