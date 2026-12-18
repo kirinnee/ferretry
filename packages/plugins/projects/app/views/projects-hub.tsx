@@ -37,6 +37,7 @@ import { useEffect, useState } from 'react';
 import type { SuggestionStopReason } from '../../contract/index.ts';
 import type { ProjectGroup } from '../lib/machine-groups.ts';
 import { projectPath } from '../lib/paths.ts';
+import { pinKey, pinnedFirst } from '../features/project-switch/switch-model.ts';
 import type { SuggestedRow } from '../lib/suggestions-model.ts';
 import type { ProjectsSlice } from '../lib/projects-store.ts';
 import { CreateProjectFlow } from '../features/create-project/create-project-flow.tsx';
@@ -107,6 +108,8 @@ interface ProjectsHubProps {
   readonly client?: ProjectsClient;
   /** Git accounts' connect card for the flow, when this machine has it. */
   readonly connectAccount?: ProjectsConnectAccount;
+  /** This device's pins (project keys) and the act of pinning or unpinning one. Absent, the cards draw no pin button. */
+  readonly pins?: { readonly keys: readonly string[]; readonly toggle: (key: string) => void };
   /** Whether the add form starts open (a caller that came to add a project: the first-run stepper's "Create a project"). */
   readonly initiallyOpen?: boolean;
 }
@@ -202,6 +205,7 @@ export function ProjectsHub({
   now,
   client,
   connectAccount,
+  pins,
   initiallyOpen = false,
 }: ProjectsHubProps) {
   const [draft, setDraft] = useState<ProjectRegistrationDraft>(emptyProjectRegistrationDraft);
@@ -229,7 +233,10 @@ export function ProjectsHub({
   const archivedN = archivedCount(rows);
   // The filter is gone once nothing is archived, so a reader is never left looking at an empty Archived view.
   const showing: ProjectsView = archivedN === 0 ? 'active' : view;
-  const listed = inView(rows, showing);
+  // The pin belongs to the machine the row opens, as the sheet's does.
+  const keyOf = (row: ListedProject): string =>
+    pinKey(row.group === undefined ? (daemon ?? '') : row.group.primary.daemon, row.project.id);
+  const listed = pinnedFirst(inView(rows, showing), row => pins?.keys.indexOf(keyOf(row)) ?? -1);
   const loading = slice.status === 'idle' || slice.status === 'loading';
 
   const submit = (request: RegisterProjectRequest): void => {
@@ -413,6 +420,10 @@ export function ProjectsHub({
                     project={project}
                     group={group}
                     now={now}
+                    pinned={pins?.keys.includes(keyOf({ key, project, group, here })) === true}
+                    onTogglePin={
+                      pins === undefined ? undefined : () => pins.toggle(keyOf({ key, project, group, here }))
+                    }
                   />
                 ))}
               </ul>

@@ -21,7 +21,8 @@ import {
 } from '../../../contract/index.ts';
 import { projectsStoreFor } from '../../views/context.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { projectPath, projectsPath } from '../../lib/paths.ts';
+import { projectPath, projectSettingsScreenPath, projectsPath } from '../../lib/paths.ts';
+import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
 import { readRemovalPreview, removeProject, renameProject } from '../../lib/projects-api.ts';
 import { saveDefaultRuntime, saveMergeSetting } from '../../lib/settings-api.ts';
 import { ExtraReposSection } from '../extra-repos/extra-repos-section.tsx';
@@ -197,7 +198,15 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
           <ArrowLeft size={14} aria-hidden="true" /> Back to {project.name}
         </button>
         <h1 className="m-0 font-display text-display font-bold tracking-display">Settings</h1>
-        <p className="m-0 text-ui text-muted">{project.name}</p>
+        <ProjectSwitchHeading
+          as="p"
+          client={client}
+          daemon={daemon}
+          project={project}
+          target={id => projectSettingsScreenPath(daemon, id)}
+          onNavigate={onNavigate}
+          className="m-0 text-ui text-muted"
+        />
       </div>
       <div className="grid min-w-0 content-start gap-panel lg:grid-cols-2" data-settings-sections="">
         <div className="grid min-w-0 content-start gap-panel">
