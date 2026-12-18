@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, must, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
 import { ProjectSettings } from '../../../app/features/project-setup/settings-screen.tsx';
+import { ProjectSettingsPage } from '../../../app/views/project-settings-page.tsx';
 import { useProjectsSlice } from '../../../app/hooks/use-projects.ts';
 import { projectsStoreFor } from '../../../app/views/context.ts';
-import { type Call, clickEvent, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
+import { ANSWERED, type Call, clickEvent, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
 
 const FILE = 'GET /v1/config/file';
 const PUT = 'PUT /v1/config/file';
@@ -109,6 +110,43 @@ afterEach(() => {
 });
 
 describe('ProjectSettings (B5-19 S11)', () => {
+  it('resets drafts, save state and confirmations when the route changes project or daemon', async () => {
+    const { client, calls } = daemon({
+      [LIST]: [PROJECT, ANSWERED],
+      [PATCH]: (call: Call) => ({ ...ANSWERED, name: (call.body as { name: string }).name }),
+    });
+    const page = (projectId: string, machine = 'd1') => (
+      <RouterProvider>
+        <ProjectSettingsPage client={client} daemon={machine} projectId={projectId} />
+      </RouterProvider>
+    );
+    const mounted = await mount(page(PROJECT.id));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-settings-name] input') !== null, 'the first project', interact);
+    await interact(() =>
+      typeInto(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name'), 'wrong-project-draft'),
+    );
+    await press(must(c.querySelector('[data-remove-ask]'), 'the old project’s remove button'));
+    await settleUntil(() => c.querySelector('[data-remove-confirm]') !== null, 'the old confirmation', interact);
+    await mounted.render(page(ANSWERED.id));
+    const field = must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'new name');
+    expect(field.value).toBe(ANSWERED.name);
+    expect(byLabel(c, 'Save name').disabled).toBe(true);
+    expect(c.querySelector('[data-saved="name"]')).toBeNull();
+    expect(c.querySelector('[data-remove-confirm]')).toBeNull();
+    await interact(() => typeInto(field, 'right-project-name'));
+    await press(byLabel(c, 'Save name'));
+    await settleUntil(() => sent(calls, PATCH).length === 1, 'new project saved', interact);
+    expect(sent(calls, PATCH)[0]?.params?.id).toBe(ANSWERED.id);
+    expect(sent(calls, PATCH)[0]?.body).toEqual({ name: 'right-project-name' });
+    await interact(() =>
+      typeInto(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name'), 'other-machine-draft'),
+    );
+    await mounted.render(page(ANSWERED.id, 'd2'));
+    expect(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name').value).toBe(ANSWERED.name);
+    expect(c.querySelector('[data-saved="name"]')).toBeNull();
+    await mounted.unmount();
+  });
   it('draws every section on a desktop, and each Save writes only its own section', async () => {
     const { client, calls } = daemon();
     const mounted = await mount(screen(client));
