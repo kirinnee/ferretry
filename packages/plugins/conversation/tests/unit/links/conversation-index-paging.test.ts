@@ -382,6 +382,152 @@ describe('settling the winners writes only the rows that flip', () => {
   });
 });
 
+describe('a listing of some kinds', () => {
+  const plan = (sqlite: ReturnType<typeof memorySqlite>, sql: string): string =>
+    sqlite
+      .query<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+      .map(row => row.detail)
+      .join(' | ');
+  const KINDS = ['computer', 'ferret-home', 'pool'] as const;
+  const insert = (sqlite: ReturnType<typeof memorySqlite>, i: number) =>
+    sqlite.run(
+      `INSERT INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, preview, first_at, last_at,
+         turns, turns_at_least, hay) VALUES (?, ?, 'src', ?, ?, 1, 1, 1, 'x', ?, '/p', ?, 1, ?, 1, 0, ?)`,
+      [
+        i % 4 === 0 ? 'codex' : 'claude-code',
+        KINDS[i % 3],
+        `p/${i}.jsonl`,
+        `id-${i % 70}`,
+        i % 11 === 0 ? 0 : 1,
+        `preview ${i}`,
+        1_000 + (i % 13),
+        `\n\npreview ${i}\n\n/p`,
+      ],
+    );
+  /** The table as a run that settled its winners leaves it, and as a run that stopped before it settled finds it. */
+  const settledAndUnsettled = async () => {
+    const { index, sqlite } = indexOver([]);
+    await index.refresh();
+    // 280 rows: 70 ids in 4 copies each, spread over the kinds and two harnesses, ties in time, every 11th row skipped.
+    sqlite.transaction(() => {
+      for (let i = 0; i < 280; i += 1) insert(sqlite, i);
+    });
+    sqlite.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('winners_dirty', '1')");
+    await indexOver([], sqlite).index.refresh(); // settles the winners and clears the marker
+    const settled = indexOver([], sqlite).index;
+    // Opened with the marker set, an index compares each row with its copies in the query: the answer the flag must equal.
+    sqlite.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('winners_dirty', '1')");
+    const unsettled = indexOver([], sqlite).index;
+    void unsettled.built; // opens it now, while the marker is set
+    sqlite.run("DELETE FROM meta WHERE k = 'winners_dirty'");
+    return { settled, unsettled, sqlite };
+  };
+
+  test('the same rows, order, counts and cursors come back from the settled flag as from comparing every row with its copies', async () => {
+    const { settled, unsettled, sqlite } = await settledAndUnsettled();
+    const all = (target: ConversationIndex, harness: string | undefined, kinds: readonly (typeof KINDS)[number][]) => {
+      const out: unknown[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = target.query({
+          limit: 7,
+          kinds,
+          ...(harness === undefined ? {} : { harness }),
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+        out.push(page);
+        cursor = page.next;
+      } while (cursor !== undefined);
+      return out;
+    };
+    let pagesSeen = 0;
+    for (const harness of [undefined, 'codex', 'claude-code', 'nobody'])
+      for (const kinds of [
+        ['computer'],
+        ['ferret-home', 'pool'],
+        ['pool'],
+        ['computer', 'pool'],
+        ['computer', 'ferret-home', 'pool'],
+      ] as const) {
+        const withFlag = all(settled, harness, kinds);
+        expect(JSON.stringify(withFlag)).toBe(JSON.stringify(all(unsettled, harness, kinds)));
+        pagesSeen += withFlag.length;
+      }
+    expect(pagesSeen).toBeGreaterThan(40);
+    // Not vacuous: some copies lose among all kinds yet win among the kinds asked, and a count is not just the flagged rows.
+    const losers = sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv WHERE win = 0 AND ok = 1')[0]?.n ?? 0;
+    expect(losers).toBeGreaterThan(20);
+    const flagged = settled.query({ kinds: ['pool'], limit: 1 }).matched ?? 0;
+    expect(flagged).toBeGreaterThan(
+      sqlite.query<{ n: number }>("SELECT count(*) AS n FROM conv WHERE win = 1 AND ok = 1 AND kind = 'pool'")[0]?.n ??
+        0,
+    );
+  });
+
+  test('a source-only cursor page stays in timestamp and row order across all harnesses without sorting either term', async () => {
+    const { sqlite } = await settledAndUnsettled();
+    const plans: string[] = [];
+    const { index } = indexOver([], {
+      ...sqlite,
+      query: <Row>(sql: string, params: readonly unknown[] = []): readonly Row[] => {
+        // Explain the page the caller actually runs, including its cursor and any index hint.
+        if (sql.startsWith('SELECT c.*'))
+          plans.push(
+            sqlite
+              .query<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params)
+              .map(row => row.detail)
+              .join(' | '),
+          );
+        return sqlite.query<Row>(sql, params);
+      },
+    });
+    // Both source filters omit a harness; use the route's default 50-row page on copies across harnesses and timestamp ties.
+    for (const kinds of [['computer'], ['ferret-home', 'pool']] as const) {
+      const first = index.query({ kinds, limit: 50 });
+      expect(first.conversations).toHaveLength(50);
+      expect(first.next).toBeDefined();
+      plans.length = 0;
+      expect(index.query({ kinds, limit: 50, cursor: first.next }).conversations.length).toBeGreaterThan(0);
+      expect(plans).toHaveLength(1);
+      // A sort of just the last order term also reads the whole timestamp group before returning the page.
+      expect(plans[0]).not.toContain('TEMP B-TREE');
+    }
+  });
+
+  test('a listing of some kinds is read from an index in order, from the flag, and the lookups of a winner stay on (harness, id)', async () => {
+    const { sqlite } = await settledAndUnsettled();
+    const some =
+      "FROM conv c INDEXED BY conv_by_last_kind WHERE c.ok = 1 AND c.harness = 'codex' AND c.kind IN ('computer') AND (c.win = 1 OR NOT EXISTS (SELECT 1 FROM conv d WHERE d.harness = c.harness AND d.id = c.id AND d.ok = 1 AND d.rowid <> c.rowid AND d.kind IN ('computer') AND (d.last_at > c.last_at OR (d.last_at = c.last_at AND d.rowid < c.rowid))))";
+    const page = plan(sqlite, `SELECT c.* ${some} ORDER BY c.last_at DESC, c.rowid LIMIT 51`);
+    expect(page).toContain('conv_by_last_kind');
+    // Nothing is sorted but the rows tied in time (the last term), never every row of the kinds.
+    expect(page).not.toMatch(/TEMP B-TREE FOR ORDER BY/);
+    // Each row that loses among all kinds looks its copies up by (id, harness); the new index must never be the pick for that.
+    expect(page).toContain('SEARCH d USING INDEX conv_by_id_harness');
+    expect(plan(sqlite, `SELECT count(*) AS n ${some}`)).toContain('conv_by_last_kind');
+    // Settling the winners seeks its copies the same way: a scan per row would be quadratic.
+    expect(
+      plan(
+        sqlite,
+        `UPDATE conv SET win = 1 - win WHERE win IS NOT (CASE WHEN ok = 1 AND NOT EXISTS (SELECT 1 FROM conv d WHERE d.harness = conv.harness AND d.id = conv.id
+           AND d.ok = 1 AND d.rowid <> conv.rowid AND (d.last_at > conv.last_at OR (d.last_at = conv.last_at AND d.rowid < conv.rowid))) THEN 1 ELSE 0 END)`,
+      ),
+    ).toContain('conv_by_id_harness');
+  });
+
+  test('an index built before this one existed gains it on the next open', async () => {
+    const { sqlite } = await settledAndUnsettled();
+    sqlite.run('DROP INDEX conv_by_last_kind');
+    const reopened = indexOver([], sqlite).index;
+    expect(reopened.query({ kinds: ['pool'], limit: 5 }).conversations).toHaveLength(5);
+    expect(
+      sqlite.query<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'conv_by_last_kind'",
+      ),
+    ).toHaveLength(1);
+  });
+});
+
 describe('the list routes', () => {
   const call = (query: Record<string, string>, headers: Record<string, string> = {}) =>
     ({
