@@ -1,4 +1,4 @@
-import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
+import type { FencedPath, FerretId, KernelPorts, RootHandle, SharedCredential } from '@ferretry/kernel/contract';
 import { LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import { ANTIGRAVITY_TOKEN_FILE, ANTIGRAVITY_UNIFIED_MARKER } from '../../contract/index.ts';
@@ -50,6 +50,17 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
     if (!at.ok) throw new LaunchRefusal('The private Antigravity home could not be placed');
     return at.value;
   };
+  const linkCredential = async (home: RootHandle, credential: SharedCredential, at: FencedPath): Promise<void> => {
+    try {
+      await home.linkCredential(credential, at);
+    } catch (error: unknown) {
+      if (typeof error === 'object' && error !== null && 'refusal' in error && error.refusal === 'no_descriptor_reach')
+        throw new LaunchRefusal(
+          'Antigravity sign-in sharing requires descriptor paths; this host is unsupported, including macOS without them',
+        );
+      throw error;
+    }
+  };
   const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
   return {
     homeFor,
@@ -76,20 +87,28 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
         await home.makeDirectory(resolve(home, directory.slice(spec.home.length + 1)), { mode: 0o700 });
       for (const folder of ['.gemini', '.gemini/config', '.gemini/antigravity-cli'])
         await home.makeDirectory(resolve(home, `home/${folder}`), { mode: 0o700 });
+      const onboarding = spec.credentialFiles?.['onboarding.json'];
+      const onboardingPath = resolve(home, 'home/.gemini/antigravity-cli/cache/onboarding.json');
+      // A removed host record must not leave a writable dangling route to the owner's consent location. Refuse,
+      // preserving the link: across daemon restarts we cannot prove it was ours, so the owner removes it explicitly.
+      if (onboarding === undefined && (await home.lstat(onboardingPath))?.kind === 'symlink')
+        throw new LaunchRefusal(
+          'Antigravity onboarding was removed; remove the stale onboarding link from this ferret’s private HOME before retrying',
+        );
       const signInFiles: FencedPath[] = [];
       if (spec.credential !== undefined) {
         const token = resolve(home, `home/${ANTIGRAVITY_TOKEN_FILE}`);
-        await home.linkCredential(spec.credential, token);
+        await linkCredential(home, spec.credential, token);
         const marker = resolve(home, `home/${ANTIGRAVITY_UNIFIED_MARKER}`);
-        await home.writeText(marker, '');
+        const made = await home.publish(marker, new Uint8Array(), { exclusive: true });
+        if (made.outcome === 'exists' && (await home.lstat(marker))?.kind !== 'file')
+          throw new LaunchRefusal('Antigravity needs a regular unified-session marker in its private HOME');
         signInFiles.push(token, marker);
         // These booleans record the owner's consent. Only their existing host file is shared; none are invented here.
-        const onboarding = spec.credentialFiles?.['onboarding.json'];
         if (onboarding !== undefined) {
           await home.makeDirectory(resolve(home, 'home/.gemini/antigravity-cli/cache'), { mode: 0o700 });
-          const at = resolve(home, 'home/.gemini/antigravity-cli/cache/onboarding.json');
-          await home.linkCredential(onboarding, at);
-          signInFiles.push(at);
+          await linkCredential(home, onboarding, onboardingPath);
+          signInFiles.push(onboardingPath);
         }
       }
       const instruction = resolve(home, `home/${INSTRUCTIONS}`);

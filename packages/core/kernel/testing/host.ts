@@ -35,6 +35,8 @@ import {
   credentialFileListed,
   credentialFileRefusal,
   credentialPlacement,
+  credentialScope,
+  CREDENTIAL_DESCRIPTOR_REQUIRED,
   credentialDestination,
   credentialSourcePath,
   credentialSourceRefusal,
@@ -1898,7 +1900,18 @@ async function start(world: World): Promise<TestHost> {
             rootFiles.set(path, new TextDecoder().decode(bytes));
           },
           publish: async (path, bytes, publishOptions) => {
-            if (publishOptions?.exclusive === true && rootFiles.has(path)) return { outcome: 'exists' };
+            if (name === 'agent-homes' && publishOptions?.exclusive === true) {
+              const place = ownPath(path);
+              const parts = place.split('/');
+              if (parts.slice(0, -1).some((_, index) => rootLinks.has(parts.slice(0, index + 1).join('/'))))
+                throw new RootError('link_escape');
+              if (options.noDescriptorReach === true) throw new RootError('no_descriptor_reach');
+            }
+            if (
+              publishOptions?.exclusive === true &&
+              (rootFiles.has(path) || rootLinks.has(path) || rootFolderExists(path))
+            )
+              return { outcome: 'exists' };
             if (pool === undefined) rootFiles.set(path, new TextDecoder().decode(bytes));
             else pool.write(path, bytes);
             nextInode += 1n;
@@ -1958,7 +1971,10 @@ async function start(world: World): Promise<TestHost> {
             const minted = claim.entry;
             try {
               // One ferret's home and nothing wider; the link lands at `<that home>/<file>` and nowhere else.
-              if (prefix === undefined || scoped === undefined || scoped === '') throw new RootError('outside');
+              if (prefix === undefined || !credentialScope(manifest.id, scope?.subfolder, scope?.ferret))
+                throw new RootError('outside');
+              if (options.noDescriptorReach === true)
+                throw new RootError('no_descriptor_reach', CREDENTIAL_DESCRIPTOR_REQUIRED);
               const place = ownPath(to);
               if (!credentialPlacement(prefix, minted.destination, place)) throw new RootError('outside');
               // As production: no link on the way to the home (the root, the home or any folder between): `link_escape`.

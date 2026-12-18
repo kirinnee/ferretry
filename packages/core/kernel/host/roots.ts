@@ -80,6 +80,8 @@ import {
   credentialFileListed,
   credentialFileRefusal,
   credentialPlacement,
+  credentialScope,
+  CREDENTIAL_DESCRIPTOR_REQUIRED,
   credentialDestination,
   credentialSourcePath,
   credentialSourceRefusal,
@@ -1338,6 +1340,8 @@ interface HandleSetup {
   readonly within?: string;
   readonly anchor: string | undefined;
   readonly scopedParent: string | undefined;
+  /** Whether this handle names exactly one ferret home, with the receiver's required matching identity. */
+  readonly credentialScope?: boolean;
   /** A `sessions` handle scoped to `<ferret>/attachments`: its per-id folders are reached by a no-follow descriptor descent. */
   readonly attachmentsScope?: true;
   readonly check: (path: string) => Result<FencedPath, FolderRefusal> | undefined;
@@ -2456,7 +2460,12 @@ function rootHandle(setup: HandleSetup): RootHandle {
     publish: async (path, bytes, options) => {
       writable();
       gate(path, 'file');
-      const { full, scope } = await realParent(path, true);
+      const { full, scope: reached } = await realParent(path, true);
+      // An agent home's exclusive publish (the Antigravity marker) must stay at its literal name, including every
+      // parent: a link into the home's sibling tmp directory must never redirect it. Descend by no-follow descriptors.
+      const literal = name === 'agent-homes' && options?.exclusive === true;
+      if (literal && full !== path) refuse('link_escape');
+      const scope: Scope = literal ? { ...reached, literal: true, descent: reached.base.real } : reached;
       await leafWritable(scope, full);
       return await pinning(full, async () => await publishChecked(scope, full, bytes, random, privateWrite(options)));
     },
@@ -2577,7 +2586,8 @@ function rootHandle(setup: HandleSetup): RootHandle {
         // One ferret's home and nothing wider, and the link lands at `<that home>/<file>`: the receiver chooses neither the
         // folder nor the name.
         const root = base();
-        if (scopedParent === undefined || root === undefined) return refuse('outside');
+        if (setup.credentialScope !== true || scopedParent === undefined || root === undefined)
+          return refuse('outside');
         const lexical = lexicalInRoot(home, root, ownerRoot, to);
         if (!lexical.ok) return refuse(lexical.error);
         if (!credentialPlacement(absolute(root, 'a root'), minted.destination, lexical.value)) return refuse('outside');
@@ -2600,9 +2610,17 @@ function rootHandle(setup: HandleSetup): RootHandle {
         // No link on the way: the folder `to` names, as this root names it, is the very folder reached.
         if (relative(placed.scope.base.real, placed.full) !== relative(absolute(root, 'a root'), lexical.value))
           refuse('link_escape');
-        const made = await openFolderMaking(placed.scope, dirname(placed.full), 0o700, false);
+        const made = await openFolderMaking(
+          { ...placed.scope, literal: true, descent: placed.scope.base.real },
+          dirname(placed.full),
+          0o700,
+          false,
+        );
         try {
-          const leafAt = await entry(placed.scope, made.folder, made.real, basename(placed.full));
+          // symlink/readlink/unlink have no descriptor-relative adapter on macOS. Refuse there before placement;
+          // a checked pathname is never held across the proof's awaits for either creation or cleanup.
+          const leafAt = made.folder.entryPath(basename(placed.full));
+          if (leafAt === undefined) return refuse('no_descriptor_reach');
           // THE exemption: the TARGET (a pinned sign-in file) is not asked of the private-place fence — only the identity
           // the mint table holds is linked. The link's PLACE is fenced as for every link.
           await refuseHeldName(placed.scope, join(made.real, basename(placed.full)));
@@ -2613,15 +2631,20 @@ function rootHandle(setup: HandleSetup): RootHandle {
             if (!minted.idempotent || existing.kind !== 'link' || (await fs.readlink(leafAt)) !== reached.real)
               refuse('outside');
           } else await fs.symlink(reached.real, leafAt).catch(() => refuse('changed'));
+          const itself = reusing ? existing : await fs.identity(leafAt);
+          const ourLink =
+            itself?.kind === 'link' && (await fs.readlink(leafAt).catch(() => undefined)) === reached.real
+              ? itself
+              : undefined;
           // PROVED before it stays: the source is judged again by descriptor (no link on the way, the minted inode) and the
           // link, followed, must land on that same real path. Anything else — a swap between the first look and the
           // `symlink` call — takes the link back and refuses; no link that reaches an unminted file is ever left.
           const held = await (async () => {
             try {
-              // The link itself, looked at BEFORE the proof (the proof stays the last thing asked of the disk): what is
-              // recorded so a later move of it is told from any other name.
-              const itself = await fs.identity(leafAt);
               const after = await lookAgain();
+              // The descriptor still reaches the original folder even after a rename. It must also remain the
+              // intended HOME parent; a failed proof cleans up through that descriptor, preserving any replacement.
+              if ((await folderProblem(placed.scope, made.real, made.folder.identity)) !== undefined) return undefined;
               const landed = await fs.realpath(leafAt);
               const there = await fs.identity(landed);
               const holds =
@@ -2631,7 +2654,8 @@ function rootHandle(setup: HandleSetup): RootHandle {
                   { real: landed, device: there.device, inode: there.inode },
                 ) &&
                 isMintedInode(minted.identity, after.identity);
-              return holds && itself?.kind === 'link' ? itself : undefined;
+              const now = await fs.identity(leafAt);
+              return holds && ourLink !== undefined && same(ourLink, now) ? ourLink : undefined;
             } catch {
               return undefined;
             }
@@ -2639,7 +2663,11 @@ function rootHandle(setup: HandleSetup): RootHandle {
           if (held === undefined) {
             // A failed reuse proof also removes the still-matching link. A swapped-in regular file or unrelated link
             // belongs to its writer and is left alone; no failed proof leaves our credential link reaching an unproved file.
-            if (!reusing || (await fs.readlink(leafAt).catch(() => undefined)) === minted.real)
+            if (
+              ourLink !== undefined &&
+              same(ourLink, await fs.identity(leafAt)) &&
+              (await fs.readlink(leafAt).catch(() => undefined)) === minted.real
+            )
               await fs.unlink(leafAt).catch(() => undefined);
             refuse('changed');
           } else PLACED_LINKS.place(placed.full, linkMark(held));
@@ -2651,6 +2679,8 @@ function rootHandle(setup: HandleSetup): RootHandle {
         await place();
       } catch (error) {
         claim.release();
+        if (error instanceof RootError && error.refusal === 'no_descriptor_reach')
+          throw new RootError(error.refusal, CREDENTIAL_DESCRIPTOR_REQUIRED);
         throw error;
       }
       claim.spend();
@@ -3364,6 +3394,7 @@ export function rootsPortFor(
       ...(within === undefined ? {} : { within }),
       anchor,
       scopedParent,
+      credentialScope: name === 'agent-homes' && credentialScope(layout.plugin, subfolder, scope?.ferret),
       ...(name === 'sessions' &&
       subfolder !== undefined &&
       nestedSessionScope(subfolder) !== undefined &&

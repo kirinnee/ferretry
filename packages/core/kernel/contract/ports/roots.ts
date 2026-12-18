@@ -310,6 +310,8 @@ export interface RootHandle {
    * (`exclusive`: by `link(2)`, losing reports `exists`; otherwise by rename); and the folder is synced last. The temp
    * name is never left behind, and a name this call did not create is never removed. Every step goes through the
    * fenced, descriptor-reached folder: no link is followed.
+   * On `agent-homes`, an exclusive publish also refuses links in every parent below its scoped base: the literal
+   * placement is reached by a no-follow descriptor descent (today's Antigravity unified-session marker).
    */
   publish(path: FencedPath, bytes: Uint8Array, options?: RootPublishOptions): Promise<RootPublished>;
   /**
@@ -355,8 +357,9 @@ export interface RootHandle {
   copyShared(tree: SharedTree, to: FencedPath, options?: TreeCopyOptions): Promise<SharedTreeCopied>;
   /**
    * Makes ONE symlink at `to` to a {@link SharedCredential}'s file. Only on `agent-homes`, only by the plugin the credential
-   * was minted for, only on a handle scoped to one subfolder (a ferret's home; the kernel does not know which ferret, so
-   * the credential is bound to the receiver, not to a ferret), only at the kernel's placement for this file. Owned and
+   * was minted for, only on a handle scoped to one direct ferret folder (a supplied ferret identity must match its name;
+   * Antigravity requires that identity), only at the kernel's placement for this file. The capability is bound to the
+   * receiver, not to a particular ferret. Owned and
    * Codex files go at `<that folder>/<file>`; Antigravity's token and optional onboarding record go under
    * `<that folder>/home/.gemini/antigravity-cli/` (onboarding at `cache/onboarding.json`). Normally nothing may be at `to`;
    * a fresh host Antigravity mint may reuse the exact existing symlink to its host file. The file must still be the very one minted (same
@@ -367,6 +370,10 @@ export interface RootHandle {
    * it placed (by the link itself, not its name): `rename` on `agent-homes` refuses (`link_escape`, nothing written) to
    * move it, or a folder holding it, out of the home it was linked into; removing it (`unlink`, `remove`) stays allowed.
    * A link made stays until its holder removes it: revoking the credential stops new links only (a declared GAP).
+   * Creation and cleanup require descriptor paths; hosts without them fail closed `no_descriptor_reach` (including
+   * macOS without descriptor paths). A failed proof removes only the still-matching link, never a replacement leaf.
+   * These are placement proofs: later host-side pathname changes, including replacing a source with a symlink, can
+   * redirect a running child's existing link. New mints recheck; an already running child is not confined by them.
    */
   linkCredential(credential: SharedCredential, to: FencedPath): Promise<void>;
   /**

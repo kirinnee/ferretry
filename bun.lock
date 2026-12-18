@@ -1043,6 +1043,18 @@
         "react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/tools": {
+      "name": "@ferretry/plugin-tools",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-projects": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/updates": {
       "name": "@ferretry/plugin-updates",
       "version": "5.0.0",
@@ -1332,6 +1344,8 @@
     "@ferretry/plugin-terminals": ["@ferretry/plugin-terminals@workspace:packages/plugins/terminals"],
 
     "@ferretry/plugin-tidy": ["@ferretry/plugin-tidy@workspace:packages/plugins/tidy"],
+
+    "@ferretry/plugin-tools": ["@ferretry/plugin-tools@workspace:packages/plugins/tools"],
 
     "@ferretry/plugin-updates": ["@ferretry/plugin-updates@workspace:packages/plugins/updates"],
 

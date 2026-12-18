@@ -41,6 +41,18 @@ export function credentialPlacement(scopedBase: string, file: string, to: string
   return posix.join(scopedBase, file) === to;
 }
 
+/** One direct ferret folder, with a matching identity when supplied; Antigravity always supplies that identity. */
+export function credentialScope(plugin: string, subfolder: string | undefined, ferret: string | undefined): boolean {
+  return (
+    typeof subfolder === 'string' &&
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(subfolder) &&
+    (ferret === undefined ? plugin !== 'antigravity' : ferret === subfolder)
+  );
+}
+
+export const CREDENTIAL_DESCRIPTOR_REQUIRED =
+  'Credential links require descriptor paths; this host is unsupported, including macOS without them';
+
 /**
  * The person's OWN Codex home, as the kernel names it (never a path a plugin, a config file or a login supplies): `CODEX_HOME`
  * when it is an absolute path, else `<owner's home>/.codex`. A RELATIVE `CODEX_HOME` names nothing (Codex would read it against

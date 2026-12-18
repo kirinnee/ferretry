@@ -1935,15 +1935,23 @@ The kernel names `<owner home>/.gemini/antigravity-cli` itself and makes a symli
 `<Antigravity ferret home>/home/.gemini/antigravity-cli/antigravity-oauth-token-unified`. The only other allowed host file is
 `cache/onboarding.json`, minted separately as `file: 'onboarding.json'` and linked at the matching private HOME path only
 when the host has it. Ferretry never generates its consent booleans: absent onboarding leaves agy's own pane consent
-screen intact, and ACP needs no onboarding record. Ferretry writes only the empty `.gemini/antigravity-unified-session`
-marker needed to select agy's unified token. It judges each source by descriptor
+screen intact, and ACP needs no onboarding record. If the owner removes the host onboarding record after a launch,
+revive refuses a stale private onboarding symlink and asks the owner to remove it before retrying. It never deletes an
+unproved link or recreates consent through a dangling link. Ferretry writes only the empty `.gemini/antigravity-unified-session`
+marker needed to select agy's unified token, using exclusive, no-follow creation at its literal private HOME path;
+an existing regular marker is left untouched, and links or other non-regular markers are refused. It judges each source by descriptor
 without reading its contents; no token is copied, logged, returned, or written to Logins' state. A missing host file
 refuses launch as not signed in. Each launch mints a fresh capability; revive may retain an existing link only when it
-names this exact host file. Other receivers, destinations and existing files are refused. The symlink follows a host
+names this exact host file. Placement requires one direct ferret folder whose scope identity matches its name.
+Other receivers, destinations and existing files are refused. Creation and cleanup use descriptor paths only;
+hosts without them, including macOS without descriptor paths, fail closed with an unsupported-host sentence.
+Failed placement removes only a still-matching credential link, preserving any replacement leaf. The symlink follows a host
 token replaced by rename, so every ferret keeps reaching the one host sign-in. Source swaps during placement still fail
 the before/after inode proofs. The generic credential-home link fence and plugin read fence remain in force.
 
-No other host `.gemini` file is reachable through this capability. This is **not a sandbox around agy or its shell tools**: the child runs as the owner and can read or rewrite the shared
+The kernel admits only the two named regular host files, proved only at placement, not for the link's lifetime.
+A later host-side symlink replacing either source makes a running child follow its new target, including another
+host file; a future mint refuses that source, but does not stop an already running child. This is **not a sandbox around agy or its shell tools**: the child runs as the owner and can read or rewrite the shared
 host token, changing the account or sign-in for every Antigravity ferret and the owner's terminal. Revoking an opaque
 capability prevents future placement; it does not revoke a link already placed or a token the child already obtained.
 The same write-through access applies to the linked onboarding record: agy or a same-user shell can change the owner's

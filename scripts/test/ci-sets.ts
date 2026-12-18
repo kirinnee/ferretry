@@ -110,7 +110,7 @@ const event = (eventName: string, action = '', labels: string[] = [], label = ''
 });
 // `proof` runs on the events that run anything (quick's guard) and answers "no" off main (scripts/ci/proof-reuse.sh).
 const fullJobs = Object.keys(ci.jobs).filter(
-  name => !['quick', 'static', 'counters', 'perf', 'full-pending', 'full', 'proof'].includes(name),
+  name => !['quick', 'static', 'counters', 'perf-scope', 'perf', 'full-pending', 'full', 'proof'].includes(name),
 );
 // Static Checks is half of the quick set (`quick.sh --static`): it runs on EXACTLY Quick's events, never scoped, and is
 // skipped by a sealed proof exactly when Quick is. The perf tier runs on Quick's events too but is NEVER skipped by a
@@ -119,6 +119,39 @@ assert.equal(conditionOf(ci, 'static'), conditionOf(ci, 'quick'), 'Static Checks
 // The counter gates are counts, never timings, so unlike the perf tier they BLOCK a pull request: their own job (a step
 // of the perf job would not count on a PR), on exactly Quick's events, in Full CI's needs.
 assert.equal(conditionOf(ci, 'counters'), conditionOf(ci, 'quick'), 'the counter gates must run whenever Quick runs');
+// THE PERF SCOPE (scripts/ci/perf-scope.ts): a free GitHub job beside Quick that decides whether the perf tier's Namespace
+// runner is requested at all. It runs on exactly Quick's events (without Quick's proof gate: perf is never reused), reads
+// the very environment Quick's scope reads, is NON-BLOCKING, and the perf job starts unless its `run` output is exactly
+// 'false' - so a scope that crashed, timed out or wrote nothing is a FULL perf run, never a skipped one.
+{
+  const scope = jobOf(ci, 'perf-scope');
+  assert.equal(
+    scope['runs-on'],
+    'ubuntu-latest',
+    'the perf scope must decide on the free runner, before Namespace starts',
+  );
+  assert.equal(scope['continue-on-error'], true, 'a failing perf scope must not fail the workflow');
+  assert.deepEqual(needsList(scope), [], 'the perf scope needs nothing: it must not wait for the proof or any runner');
+  assert.equal(
+    conditionOf(ci, 'perf-scope').replace('!cancelled() && ', ''),
+    conditionOf(ci, 'quick').replace(
+      "!cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && ",
+      '',
+    ),
+    "the perf scope must run on exactly Quick's events",
+  );
+  assert.deepEqual(scope.env, jobOf(ci, 'quick').env, 'the perf scope must read the same scope environment as Quick');
+  assert.deepEqual(needsList(jobOf(ci, 'perf')), ['perf-scope'], 'perf waits for the scope and for nothing else');
+  assert.ok(
+    conditionOf(ci, 'perf').includes("needs.perf-scope.outputs.run != 'false'"),
+    "perf must start unless the scope's run output is exactly 'false' (an empty output is a full run)",
+  );
+  assert.equal(
+    need(jobOf(ci, 'perf').steps?.find(step => step.name === 'Run the perf tier')?.env?.FY_PERF_SKIP, 'FY_PERF_SKIP'),
+    '${{ needs.perf-scope.outputs.skip }}',
+    'the perf step must run everything but the files the scope names',
+  );
+}
 assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the counter gates');
 const successful = Object.fromEntries(
   Object.keys(ci.jobs).map(name => [name, { result: 'success', outputs: { run: 'true' } }]),
@@ -312,7 +345,17 @@ for (const result of ['failure', 'cancelled', 'skipped']) {
   );
 }
 // `proof` is not a gate: when it did not prove anything the verdict judges the jobs exactly as before.
-for (const name of needsOf('full').filter(dependency => dependency !== 'proof' && dependency !== 'perf')) {
+// The perf SCOPE is no gate either: it only decides whether the perf job starts, and a scope that failed starts it.
+for (const result of ['failure', 'cancelled', 'skipped'])
+  for (const eventName of ['pull_request', 'push'])
+    assert.equal(
+      judge({ ...successful, 'perf-scope': { result } }, '', eventName),
+      0,
+      `a ${result} perf scope failed Full CI on a ${eventName}`,
+    );
+for (const name of needsOf('full').filter(
+  dependency => dependency !== 'proof' && dependency !== 'perf' && dependency !== 'perf-scope',
+)) {
   for (const result of ['failure', 'cancelled', 'skipped']) {
     assert.notEqual(judge({ ...successful, [name]: { result } }), 0, `gate accepted ${name} ${result}`);
   }
@@ -595,7 +638,12 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
   const reuse = { PROOF_DECIDED: 'true', PROOF_REUSED: 'true', PROOF_URL: proofUrl };
   const sealed = { result: 'success', outputs: { decided: 'true', proved: 'true', proof: proofUrl } };
   const perfJob = jobOf(ci, 'perf');
+  // What the perf scope job answers on an event: the workflow's own events other than a scopable pull request get
+  // `run: true` from scripts/ci/perf-scope-gate.sh (pinned in scripts/ci/perf-scope.test.ts); a scopable one may say
+  // 'false' (nothing reached), so the "starts exactly when Quick does" claim below is for the answers that are not 'false'.
+  const scopeAnswer = (_github: object) => ({ result: 'success', outputs: { run: 'true' } });
   assert.ok(!needsList(perfJob).includes('proof'), 'perf must not depend on the proof job');
+  assert.ok(!needsList(jobOf(ci, 'perf-scope')).includes('proof'), 'the perf scope must not depend on the proof job');
   assert.ok(!/needs\.proof/.test(conditionOf(ci, 'perf')), 'perf must not read the proof decision');
   for (const [label, github] of events)
     for (const proof of [
@@ -604,10 +652,33 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
       { result: 'failure', outputs: {} },
     ])
       assert.equal(
-        starts(conditionOf(ci, 'perf'), needsList(perfJob), github, { proof }, {}),
+        starts(conditionOf(ci, 'perf'), needsList(perfJob), github, { proof, 'perf-scope': scopeAnswer(github) }, {}),
         evaluate(legacy.quick!.if, github) === true,
         `perf must start on ${label} exactly when Quick's event guard says so, whatever the proof (${proof.result})`,
       );
+  for (const [label, github] of events) {
+    const quickStarts = evaluate(legacy.quick!.if, github) === true;
+    const perfStarts = (answer: { result: string; outputs: { run?: string } }) =>
+      starts(conditionOf(ci, 'perf'), needsList(perfJob), github, { 'perf-scope': answer }, {});
+    assert.equal(
+      perfStarts({ result: 'success', outputs: { run: 'false' } }),
+      false,
+      `perf ran on ${label} though the scope proved no perf test is reached`,
+    );
+    for (const answer of [
+      { result: 'success', outputs: { run: 'true' } },
+      { result: 'success', outputs: { run: '' } },
+      { result: 'success', outputs: {} },
+      { result: 'failure', outputs: {} },
+      { result: 'failure', outputs: { run: 'false' } },
+      { result: 'skipped', outputs: {} },
+    ])
+      assert.equal(
+        perfStarts(answer),
+        quickStarts && answer.outputs.run !== 'false',
+        `perf on ${label} with a perf scope that ${answer.result} and said ${JSON.stringify(answer.outputs)}`,
+      );
+  }
   // 1. The pull request: the over-budget perf job is advisory, Full CI passes and records the tree.
   assert.equal(
     judge({ ...successful, perf: { result: 'failure' } }),

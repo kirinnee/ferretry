@@ -11,6 +11,7 @@ import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from '
 import { tmpdir } from 'node:os';
 import { err } from '@ferretry/std';
 import type { FencedPath, WorkFolders } from '../../../contract/bound.ts';
+import type { FerretId } from '../../../contract/ids.ts';
 import { defineState } from '../../../contract/define.ts';
 import type { KernelPorts, RootHandle, SharedCredential } from '../../../contract/ports.ts';
 import { nodeFs } from '../../../host/adapters/node-fs.ts';
@@ -265,7 +266,7 @@ const mint = async (side: Side, over: { folder?: string; file?: string; receiver
 const mintHost = async (side: Side, over: { file?: string; receiver?: string } = {}) =>
   await side.logins.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex', ...over });
 const homeOf = (roots: KernelPorts['roots'], ferret = 'f1'): RootHandle =>
-  roots.root('agent-homes', { subfolder: ferret });
+  roots.root('agent-homes', { ferret: ferret as FerretId, subfolder: ferret });
 
 for (const [name, create] of [
   ['real', real],
@@ -316,6 +317,35 @@ for (const [name, create] of [
     ).toEqual({ refused: 'not_receiver' });
     expect(side.hostFileRead()).toBe(false);
     await side.stop();
+  });
+
+  test(`Antigravity ${name}: credential scope is exactly one ferret and matches its identity`, async () => {
+    const side = await create();
+    try {
+      for (const scope of [
+        undefined,
+        { subfolder: 'f1' },
+        { subfolder: 'unrelated/nested', ferret: 'f1' as FerretId },
+        { subfolder: 'f1', ferret: 'f2' as FerretId },
+        { subfolder: 'f1/../f2', ferret: 'f2' as FerretId },
+      ]) {
+        const home = side.antigravity.root('agent-homes', scope);
+        const destination = home.resolve(AGY_PLACE);
+        if (!destination.ok) {
+          expect(destination.error).toBe('outside');
+          continue;
+        }
+        await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+        expect(
+          await outcome(async () => {
+            await home.linkCredential(await side.logins.shareCredential(AGY_SOURCE), destination.value);
+            return home;
+          }, AGY_PLACE),
+        ).toEqual({ refused: 'root:outside' });
+      }
+    } finally {
+      await side.stop();
+    }
   });
 
   test(`Antigravity ${name}: absent host file is absent`, async () => {
