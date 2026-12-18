@@ -79,8 +79,9 @@ const stricter = (a: Answer, b: Answer): Answer => (RANK(b) > RANK(a) ? b : a);
  * each as input-requests.md keeps it. When several rows match, the most restrictive answer wins (refused over
  * `allow-masked` over allowed).
  *
- * - A pending card with any non-`code` field refuses every op that writes, whoever asks but the owner's own input
- *   (the ferret, the warden and the owner's tools alike, I119); a card of only codes lets `keys` and `type` through (I32).
+ * - A pending card on a PAGE refuses every op that writes (click, key, fill, type, script, navigate, open, close),
+ *   whoever asks but the owner's own input (the ferret, the warden and the owner's tools alike, I119): the tab is
+ *   frozen from the raise until the request ends. On a TERMINAL a card of only codes lets `keys` and `type` through (I32).
  * - A terminal in quarantine refuses every op that reads, for the ferret AND the owner's tools; the ferret can still
  *   send keys; the owner's viewer sees it only with an unexpired reveal for that target (I72, I77).
  * - A page hold refuses every op that reads while the page shows a document a value went into, and every op that
@@ -136,7 +137,9 @@ export class InputHoldsOverService implements BoundInputHolds {
       // Every caller but the owner's own input: the card is the owner's to answer, so no tool writes under it, the
       // owner's tools (v4's tool guard asked every caller) and the warden included (I119).
       if (writes) {
-        const typing = op === 'keys' || op === 'type';
+        // Only a TERMINAL lets a ferret type under a code-only card (it may type a code it read). A PAGE tab is frozen
+        // to the ferret whole while a code waits: typing too, so no code goes into another box.
+        const typing = target.kind === 'terminal' && (op === 'keys' || op === 'type');
         if (this.service.pendingOn(session, target, { typing }) !== undefined) return { refused: 'input_pending' };
       }
       if (target.kind === 'terminal' && (reads || pictures)) {

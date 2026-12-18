@@ -76,7 +76,7 @@ import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
 import { barredFromLoginPassword, FIELD_LABELS, pickedOnPage } from './field-kinds.ts';
 import { lookAlike, matchable, passwordTarget, spellsPassword } from './lock.ts';
-import type { LoginDelivery, LoginObserver } from './login-observer.ts';
+import { type LoginDelivery, type LoginObserver, placeOf } from './login-observer.ts';
 import type {
   InputAgendaPort,
   InputAgentNotifier,
@@ -168,6 +168,9 @@ const LOGIN_TITLE = 'Needs a login';
 /** The longest a chain is counted: a login is a few steps, not a loop. */
 const MAX_STEP = 16;
 
+/** Who moved a page a card waits on: `site` (its own redraw or redirect) or `ferret` (it acted, or this could not be told). */
+export type PageMovedBy = 'site' | 'ferret';
+
 interface Held {
   request: InputRequest;
   /**
@@ -187,6 +190,11 @@ interface Held {
   raisedOn?: string;
   /** Where the page's forms sent what is typed when the card was raised (`actionOriginsOf`): a card redrawn onto others says so. */
   raisedActions?: string;
+  /**
+   * Who moved the page since the card was raised, noted when a Send found it on another document
+   * ({@link InputRequestService.pageMovedBy}): the site's own redraw or redirect, or a ferret. Once `ferret`, always.
+   */
+  movedBy?: PageMovedBy;
   /** The card's title as raised, so a card opened again for a code that did not go through reads the same. */
   readonly title?: string;
   /**
@@ -2682,6 +2690,7 @@ export class InputRequestService {
     // A card redrawn onto another document than the one it was raised on says so, above any other flag but red.
     const moved =
       seen.facts.kind === 'page' && held.raisedOn !== undefined && seen.facts.navigationId !== held.raisedOn;
+    if (moved) this.noteMove(held, seen.facts);
     // A form that now sends what is typed to another origin says so the same way, whatever else the card says.
     const flags = [
       ...(moved ? [NEW_DOCUMENT_FLAG] : []),
@@ -2715,6 +2724,32 @@ export class InputRequestService {
       ...(shot === undefined ? {} : { pictured: true as const }),
     };
     await this.record(held.request, 'input.rebound', { kind: 'daemon' }, this.auditOf(held.request));
+  }
+
+  /**
+   * Files WHO moved the page (docs/input-requests.md, "Who moved the page"): the site when the login observer says the
+   * ferret did not act on this page (or one sharing its storage) or run a script since the card was raised, else the
+   * ferret. No observer, or one that cannot be asked, files the ferret: what cannot be told is never trusted.
+   */
+  private noteMove(held: Held, facts: InputTargetFacts): void {
+    if (held.movedBy === 'ferret') return;
+    const { request } = held;
+    const observer = this.deps.observer;
+    const page = { id: request.target.key, host: placeOf(facts, undefined) };
+    const unsteered =
+      observer?.pageSteer !== undefined &&
+      observer.pageSteer(request.sessionId, page, Date.parse(request.raisedAt)) === undefined;
+    held.movedBy = unsteered ? 'site' : 'ferret';
+  }
+
+  /**
+   * Who moved the page this request waits on, once a Send found it on another document than the one it was raised on:
+   * `site` (a redraw or redirect only the site made, which a re-find may trust) or `ferret`. `undefined`: the page has
+   * not been seen to move, or the request is not a page's, or it has ended. The daemon's own record, never shown to a ferret.
+   */
+  pageMovedBy(requestId: string): PageMovedBy | undefined {
+    const held = this.held.get(requestId);
+    return held === undefined || isFinal(held.request) ? undefined : held.movedBy;
   }
 
   /** A check failed: nothing was typed. Three failures end the request; fewer leave it pending. */
