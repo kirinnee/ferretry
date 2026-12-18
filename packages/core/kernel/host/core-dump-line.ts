@@ -7,20 +7,13 @@ const bytes = (value: number | 'unlimited' | undefined): string =>
 
 /** The words for the state: what was found, which is also the `fyd --check` line's text. */
 export function coreDumpSummary(state: CoreDumpState): string {
-  const flag =
-    state.platform !== 'linux'
-      ? ''
-      : state.dumpable === undefined
-        ? ', dumpable flag unknown'
-        : state.dumpable
-          ? ', still dumpable'
-          : ', not dumpable';
-  return `core limit ${bytes(state.soft)} (hard ${bytes(state.hard)})${flag}`;
+  return `core limit ${bytes(state.soft)} (hard ${bytes(state.hard)})`;
 }
 
 /**
- * The ONE doctor row for core dumps (docs/secrets.md): ok when the daemon is closed (limit 0, not dumpable on Linux),
- * a warning that names the loss otherwise. A platform that cannot say is a warning too: nothing is proven.
+ * The ONE doctor row for core dumps (docs/secrets.md): ok when the daemon's core limit is 0 (soft and hard), a warning that
+ * names the loss otherwise. A platform that cannot say is a warning too: nothing is proven. It runs inside the daemon, so it
+ * reports the daemon's own state.
  */
 export function coreDumpLine(state: CoreDumpState): DoctorLine {
   const closed = coreDumpsClosed(state);
@@ -38,7 +31,11 @@ export function coreDumpLine(state: CoreDumpState): DoctorLine {
   };
 }
 
-/** The `fyd --check` line: `core dumps   closed …`, or a `!` failure naming what is open (the check's own column layout). */
+/**
+ * The `fyd --check` line. It reports the state of THIS check process, which has just closed its own dumps, so it says what this
+ * binary does at start; whether the running daemon is closed is the doctor row's claim, read inside that daemon.
+ */
 export function coreDumpCheckLine(state: CoreDumpState): string {
-  return `core dumps   ${coreDumpsClosed(state) ? '' : '! '}${coreDumpSummary(state)}${coreDumpsClosed(state) ? ' (closed at every start)' : ' — a crash could write this daemon’s secrets to a core file'}`;
+  const closed = coreDumpsClosed(state);
+  return `core dumps   ${closed ? '' : '! '}${coreDumpSummary(state)}${closed ? ' (this binary closes core dumps at start)' : ' — a crash could write this daemon’s secrets to a core file'}`;
 }

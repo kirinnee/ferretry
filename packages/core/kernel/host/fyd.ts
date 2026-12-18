@@ -34,7 +34,7 @@ async function main(): Promise<number> {
   // FIRST: the yaml library prints what it parses when these are set, and a config may hold a credential.
   clearYamlLogSwitches();
   // SECOND: no core file may ever hold what this process learns (docs/secrets.md).
-  closeCoreDumpsAtStart(process.argv[2] === PLUGIN_CHILD_FLAG, line => void process.stderr.write(`fyd: ${line}\n`));
+  closeCoreDumpsAtStart(line => void process.stderr.write(`fyd: ${line}\n`));
   if (process.argv[2] === PLUGIN_CHILD_FLAG) return await runPluginChild(process.argv.slice(3)); // a plugin's child, not a daemon
   // The command line is answered BEFORE anything with a side effect: a query (--version, --help) stays a query.
   const usage = { daemonName: PRODUCT_BINARIES.daemon, clientName: BINARY, version: VERSION };
