@@ -175,6 +175,15 @@ export async function openHarness(
   const attachmentsFolder = ports.session?.attachmentsFolder?.bind(ports.session);
   const attach = ports.session?.attach?.bind(ports.session);
   const media = ports.session?.media?.bind(ports.session);
+  /**
+   * G162: a harness that offers no bytes (OpenCode, Copilot, Kiro, Antigravity, the ACP harnesses) gets a seam with NO
+   * `transcriptBytes`, so Conversation reads its entries instead. Answering `undefined` here would mean "no transcript
+   * proved yet", and Conversation would refuse every read of such a ferret as unproved. A harness that is off when the
+   * seam opens keeps the method, which then answers the 503.
+   */
+  const opened = registry.get(ferret);
+  const openedHarness = opened === undefined ? undefined : ports.harness(opened.harness);
+  const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
     deliver: async (delivery: RunnerDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>> => {
       const found = pane();
@@ -426,12 +435,16 @@ export async function openHarness(
       find: async entry => await reader().find(ferret, entry),
     },
     // G162: resolved on every call like the reader, so an off harness is a 503 and an entries-only one has no bytes.
-    transcriptBytes: async () => {
-      const record = registry.get(ferret);
-      const harness = record === undefined ? undefined : ports.harness(record.harness);
-      if (harness === undefined)
-        throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
-      return await harness.transcriptBytes?.(ferret);
-    },
+    ...(offersBytes
+      ? {
+          transcriptBytes: async () => {
+            const record = registry.get(ferret);
+            const harness = record === undefined ? undefined : ports.harness(record.harness);
+            if (harness === undefined)
+              throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
+            return await harness.transcriptBytes?.(ferret);
+          },
+        }
+      : {}),
   };
 }
