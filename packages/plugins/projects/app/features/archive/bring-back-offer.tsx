@@ -1,7 +1,7 @@
 /**
  * "BRING BACK <NAME>'S BOARD" (Projects design, "Re-added"): the folder or repository being added is one a deleted project had.
- * Two choices, the useful one first: bring its board back (the old id, so the board and the settings kept under it return) or start
- * fresh (a new project; the old one stays gone). Nothing was made yet: the daemon asked before it wrote.
+ * Two choices, the useful one first: bring its board back (the old id, so the board and the name return; its settings were deleted with
+ * it and the GitHub account is picked again) or start fresh (a new project; the old one stays gone). Nothing was made yet: the daemon asked before it wrote.
  */
 import { Button } from '@ferretry/app/ui';
 import { History } from 'lucide-react';
@@ -20,7 +20,7 @@ export function BringBackOffer({ deleted, busy = false, onChoose }: BringBackOff
         <History className="mt-0.5 shrink-0 text-muted" size={14} aria-hidden="true" />
         <span>
           This is where <strong>{deleted.name}</strong> was before it was deleted. Bring its board back, or start a new
-          project.
+          project. Only the board and its name come back; you pick the account again.
         </span>
       </p>
       <div className="flex flex-wrap items-center gap-sm">
