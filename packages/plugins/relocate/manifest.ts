@@ -14,7 +14,8 @@ import { MOVED_STATE, RECEIVED_STATE, RELOCATE_AUDIT } from './contract/index.ts
  * carries only ciphertext between the two. No daemon talks to another daemon, nothing is paired, no credential is made,
  * and no secret value, credential file or ignored file is in what is sealed (`contract/wire.ts` is the whole table).
  *
- * Every route is a person's and a fleet write (`fleet.configure`: a governed device steps up with its passkey); the
+ * Every route is a person's and a fleet write (`fleet.configure`: a governed device steps up with its passkey, and
+ * always proves a fresh `relocate-ferret` one on each machine before a move opens there, whatever the unlock says); the
  * handler also asks `filesystem.use`, because a move reads one working tree. A ferret can never move itself or another.
  * After a move the source keeps every file and becomes a read-only stub that says where the ferret went.
  */

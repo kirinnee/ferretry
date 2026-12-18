@@ -996,13 +996,17 @@ writes, so an ADDED or CHANGED default asks a fresh passkey of EVERY caller, the
 which holds none, so `fy` is refused in words that say to do it from the app. `PUT /v1/config/file` writes a bare
 `accounts.yaml` line HELD from the host, and `confirm` of it is refused from the host and asks a fresh `loosen-config`
 passkey from a device; removing a line never asks), **saving a code seed** (`add-2fa-key`), **installing or updating
-from a catalog** (`catalog-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), and
+from a catalog** (`catalog-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), **moving a ferret to
+another machine** (`relocate-ferret`, lead ruling 2026-12-18 on #3667: a cross-machine act whose own contract wants a
+passkey on each machine; Relocate's target `POST /v1/relocate/offers` and source `POST /v1/relocate/:ferretId/preflight`
+claim it before the move opens on that machine, so a governed device proves it once per machine, whatever the unlock and
+strength settings say; the machine's own owner is asked nothing, as for a catalog install), and
 the two not built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this
-list when they land. All four are claimed at the route, never read off the unlock, so none of them follows
+list when they land. All five are claimed at the route, never read off the unlock, so none of them follows
 `asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is
-`approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install still exempts the
-local caller**: its `catalog-install` proof is asked of a governed device only, as it always was, and the admin token at
-the machine installs from a file without one.
+`approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
+local caller**: the `catalog-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
+the machine installs from a file, or moves a ferret, without one.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's

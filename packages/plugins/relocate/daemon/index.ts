@@ -7,7 +7,12 @@ import {
   type CallContext,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
-import { CAPABILITIES } from '@ferretry/core-gate/contract';
+import {
+  CAPABILITIES,
+  STEP_UP_ACTS,
+  STEP_UP_REQUIRED_CODE,
+  type StepUpRequiredBody,
+} from '@ferretry/core-gate/contract';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { fromBase64Url, WebCryptoCloneCrypto } from '@ferretry/std/sealing';
@@ -150,6 +155,24 @@ export default implementDaemon(manifest, {
       if (!decision.allowed)
         throw new ApiError(403, 'this device may not read a working tree, so it may not move a ferret', 'forbidden');
     };
+    /**
+     * THE PASSKEY EVERY MOVE OPENS WITH, on each machine (owner decision 2026-12-18, a lead ruling on #3667): a move
+     * crosses machines, so a governed device proves a fresh `relocate-ferret` passkey on THIS machine before the
+     * step that opens it here — the target's offer and the source's preflight — whatever the unlock and the per-act
+     * step-up say. The claim is atomic (one proof, one opening). The machine's own owner is ungoverned and is asked
+     * nothing, as for a catalog install. `undefined` means it may go on.
+     */
+    const askPasskey = (call: CallContext) =>
+      call.governance?.governed !== true || call.claimFreshStepUp?.(STEP_UP_ACTS.relocateFerret) === true
+        ? undefined
+        : jsonResponse(
+            {
+              error: 'moving a ferret needs a passkey confirmation on this machine, from this device',
+              code: STEP_UP_REQUIRED_CODE,
+              demand: { capability: 'fleet', axis: 'configure', act: STEP_UP_ACTS.relocateFerret },
+            } satisfies StepUpRequiredBody,
+            403,
+          );
     /** Whose transfer this is: the device the SESSION proved (a relayed phone included), never a name in a body. */
     const holderOf = (call: CallContext): Holder => {
       const principal = call.request.principal;
@@ -187,6 +210,8 @@ export default implementDaemon(manifest, {
       },
       'POST /v1/relocate/:ferretId/preflight': async (call: CallContext) => {
         mayReadTree(call);
+        const asked = askPasskey(call);
+        if (asked !== undefined) return asked;
         const body = PreflightRequestSchema.safeParse(await readJson(call));
         if (!body.success) throw new ApiError(400, 'preflight takes the daemon id of the other machine', 'bad_request');
         return jsonResponse(await relocation.preflight(param(call, 'ferretId'), body.data.to).catch(refused));
@@ -223,6 +248,8 @@ export default implementDaemon(manifest, {
       },
       'POST /v1/relocate/offers': async (call: CallContext) => {
         mayReadTree(call);
+        const asked = askPasskey(call);
+        if (asked !== undefined) return asked;
         return jsonResponse(await offers.open(holderOf(call)).catch(refused));
       },
       'POST /v1/relocate/offers/:offerId/preflight': async (call: CallContext) => {

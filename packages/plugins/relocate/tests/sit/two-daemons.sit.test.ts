@@ -233,7 +233,7 @@ function machineOf(m: Sandbox, kind: 'full' | 'limited' = 'full'): Machine {
     daemon: m.daemonId,
     name: m.name,
     press: async act => {
-      if (kind === 'full') await m.passkey.prove((await deviceOf(m, kind)).request);
+      if (kind === 'full') await m.passkey.prove((await deviceOf(m, kind)).request, 'relocate-ferret');
       return await act();
     },
     client: {
@@ -838,7 +838,12 @@ describe('moving a ferret between two real daemons, driven by the app’s own fl
     for (const refused of [
       await fullB.client.call('POST /v1/relocate/offers').catch((error: unknown) => error),
       await fullA.client
-        .call('POST /v1/relocate/:ferretId/preflight', { params: { ferretId: 'f1' }, body: { to: b.daemonId } })
+        // not f1: that ferret has moved, and Gate's moved-away fence (409) answers a mutation of it before the route is
+        // reached. The passkey is asked before the route looks the ferret up, so any ferret on this machine shows it.
+        .call('POST /v1/relocate/:ferretId/preflight', {
+          params: { ferretId: 'not-yet-moved' },
+          body: { to: b.daemonId },
+        })
         .catch((error: unknown) => error),
     ])
       expect((refused as { code?: string }).code).toBe('grant_step_up_required');
