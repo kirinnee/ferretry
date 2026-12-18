@@ -96,6 +96,17 @@ describe('a host link session', () => {
     expect(String(session.rig.rawLinks[0]?.open.carrier)).toBe('direct');
   });
 
+  test('an accepted link hands its bus transport to whoever builds the bus, before anything can arrive', async () => {
+    // Arrange + Act
+    const session = await open({ raw: false });
+
+    // Assert
+    expect(session.opened.ok).toBe(true);
+    expect(session.rig.accepted).toHaveLength(1);
+    expect(session.rig.accepted[0]?.open.linkId).toBe('host-a');
+    expect(session.rig.rawLinks).toHaveLength(0);
+  });
+
   test('a daemon that writes before the link is open is told "full" and woken once it is', async () => {
     // Arrange
     const early: number[] = [];

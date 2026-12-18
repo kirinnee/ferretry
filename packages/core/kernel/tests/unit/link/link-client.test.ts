@@ -219,6 +219,26 @@ describe('the session client, frames', () => {
     expect(ends[0]?.code).toBe(code);
   });
 
+  test('a credit grant for frames already sent is no flow violation', async () => {
+    // Arrange
+    const { conn, client, ends } = await keyed();
+    client.send(new TextEncoder().encode('{"t":"x"}'));
+
+    // Act
+    conn.inject(
+      encodeFrame({
+        kind: FRAME_KINDS.credit,
+        ...headerOf(conn),
+        sequence: 0,
+        payload: encodeCreditPayload(1),
+      }),
+    );
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    // Assert
+    expect(ends.some(end => end.code === SESSION_CLOSE_CODES.flowViolation)).toBe(false);
+  });
+
   test('a listener that throws ends the session instead of stalling it', async () => {
     // Arrange
     const { conn, client, ends } = await keyed();
