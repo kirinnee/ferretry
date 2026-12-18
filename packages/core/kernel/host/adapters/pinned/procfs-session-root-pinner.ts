@@ -160,14 +160,17 @@ class ProcfsPinnedTarget implements PinnedTarget {
           truncated = true; // one dirent past the cap is all we need to know
           break;
         }
+        // A child nothing can show (a fifo, a socket, a device) is skipped before the budget is asked: skipping
+        // costs no `lstat`, and asking for it would make how many entries a budget buys depend on the order the
+        // filesystem lists them in (tmpfs lists newest first, ext4 by hash).
+        const type = direntType(dirent);
+        if (type === undefined) continue;
         // Asked before classifying rather than after, because classifying is what costs: a spent budget
         // must not buy one more `lstat` per remaining child of a directory holding thousands.
         if (budget?.expired() === true) {
           truncated = true;
           break;
         }
-        const type = direntType(dirent);
-        if (type === undefined) continue;
         kept.push(await this.classify(own, dirent.name, type));
       }
     } finally {
