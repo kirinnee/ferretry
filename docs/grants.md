@@ -933,7 +933,7 @@ fresh proof for any act**: it opens the machine and holds the step-up for ordina
 pairing code, widening a device, agent control, a daemon update and an install each ask for a passkey even
 right after an unlock. **A fresh proof is stamped with the act it was proved for** (the app names the act when
 it asks for the passkey), and a claim for one act takes only a proof stamped for that act, so a leftover proof
-for another act (loosening a configuration file, say) never buys an install. The proof is claimed atomically
+for another act (loosening a configuration file, say) never buys an install. **The same holds the other way: a claim that names no act takes only a proof stamped for none**, so a proof stamped for `register-worker` (or any named act) never confirms an act that asks for "a passkey" without naming one; every route that demands an act claims it by name. The proof is claimed atomically
 at admission, so one passkey buys one install. At the machine, nothing is asked — **except saving a 2FA seed**
 (act `add-2fa-key`), **approving any line of a task plan** (act `approve-task-plan`, a paste line too by owner
 ruling on !A244), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste
