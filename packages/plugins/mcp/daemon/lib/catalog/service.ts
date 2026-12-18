@@ -545,6 +545,11 @@ export class McpCatalog {
     };
   }
 
+  /** The catalog's one write queue, for the repository-files approval (`lib/repo-files`), which keeps its own keys in the same document. */
+  async update<T>(change: (file: McpCatalogStateFile) => { file?: McpCatalogStateFile; result: T }): Promise<T> {
+    return await this.#write(change);
+  }
+
   /** Reads the document, lets `change` answer the new one (none: nothing to write) and writes it. */
   async #write<T>(change: (file: McpCatalogStateFile) => { file?: McpCatalogStateFile; result: T }): Promise<T> {
     const run = async (): Promise<T> => {

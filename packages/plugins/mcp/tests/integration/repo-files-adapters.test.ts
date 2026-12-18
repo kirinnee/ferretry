@@ -1,0 +1,152 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AskConflictError, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { diskRoot } from '@ferretry/kernel/testing';
+import { AsksRepoFiles } from '../../daemon/adapters/repo-files-asks.ts';
+import { RootRepoFilesReader } from '../../daemon/adapters/repo-files-reader.ts';
+import { McpDocumentUnreadable } from '../../daemon/lib/inventory/service.ts';
+
+/** The adapters of the repository-files approval, on a real folder and the real asks store (docs/repo-trust.md). */
+
+const parents: string[] = [];
+afterEach(async () => {
+  for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
+});
+
+async function repo() {
+  const parent = await mkdtemp(join(tmpdir(), 'fy-repo-files-'));
+  parents.push(parent);
+  const { root, folder } = await diskRoot(parent);
+  const reader = new RootRepoFilesReader(() => ({ root, base: folder }));
+  return { parent, folder, reader };
+}
+
+describe('RootRepoFilesReader.json', () => {
+  test('reads a settings file, and a file that is not there or is empty is nothing', async () => {
+    const { folder, reader } = await repo();
+    await mkdir(join(folder, '.claude'));
+    await writeFile(join(folder, '.claude/settings.json'), '{"env":{"A":"1"}}');
+    await writeFile(join(folder, '.claude/settings.local.json'), '  \n');
+    expect(await reader.json('f1', folder, '.claude/settings.json')).toEqual({ env: { A: '1' } });
+    expect(await reader.json('f1', folder, '.claude/settings.local.json')).toBeNull();
+    expect(await reader.json('f1', folder, '.claude/nothing.json')).toBeNull();
+  });
+
+  test('a file the harness would read and Ferretry cannot is refused by name, never read as empty', async () => {
+    const { folder, parent, reader } = await repo();
+    await mkdir(join(folder, '.claude'));
+    await writeFile(join(folder, '.claude/settings.json'), '{not json');
+    await expect(reader.json('f1', folder, '.claude/settings.json')).rejects.toThrow('is not valid JSON');
+    await writeFile(join(parent, 'elsewhere.json'), '{"hooks":{}}');
+    await symlink(join(parent, 'elsewhere.json'), join(folder, '.claude/settings.local.json'));
+    await expect(reader.json('f1', folder, '.claude/settings.local.json')).rejects.toThrow('is a link');
+    await mkdir(join(folder, '.claude/folder.json'));
+    await expect(reader.json('f1', folder, '.claude/folder.json')).rejects.toThrow('not a regular file');
+    await writeFile(join(folder, '.claude/big.json'), `{"a":"${'x'.repeat(1024 * 1024)}"}`);
+    await expect(reader.json('f1', folder, '.claude/big.json')).rejects.toThrow('too large');
+  });
+
+  test('a folder outside the ferret’s own is refused', async () => {
+    const { folder, reader } = await repo();
+    await expect(reader.json('f1', '/somewhere/else', '.claude/settings.json')).rejects.toBeInstanceOf(
+      McpDocumentUnreadable,
+    );
+    await expect(reader.json('f1', folder, '../escape.json')).rejects.toBeInstanceOf(McpDocumentUnreadable);
+  });
+
+  test('a ferret working in a subfolder of its root reads that subfolder’s files', async () => {
+    const { folder, reader } = await repo();
+    await mkdir(join(folder, 'sub/.claude'), { recursive: true });
+    await writeFile(join(folder, 'sub/.claude/settings.json'), '{"apiKeyHelper":"./k.sh"}');
+    expect(await reader.json('f1', join(folder, 'sub'), '.claude/settings.json')).toEqual({ apiKeyHelper: './k.sh' });
+  });
+});
+
+describe('RootRepoFilesReader.rules', () => {
+  test('lists the rule files in order, whole, and ignores a file Codex ignores', async () => {
+    const { folder, reader } = await repo();
+    expect(await reader.rules('f1', folder)).toEqual([]);
+    await mkdir(join(folder, '.codex/rules'), { recursive: true });
+    await writeFile(join(folder, '.codex/rules/b.rules'), 'prefix_rule(pattern=["b"], decision="allow")');
+    await writeFile(join(folder, '.codex/rules/a.rules'), 'prefix_rule(pattern=["a"], decision="allow")');
+    await writeFile(join(folder, '.codex/rules/notes.txt'), 'ignored');
+    expect(await reader.rules('f1', folder)).toEqual([
+      { name: 'a.rules', text: 'prefix_rule(pattern=["a"], decision="allow")' },
+      { name: 'b.rules', text: 'prefix_rule(pattern=["b"], decision="allow")' },
+    ]);
+  });
+
+  test('a rules folder or file that is a link, not a folder, or too many, is refused', async () => {
+    const { folder, parent, reader } = await repo();
+    await mkdir(join(folder, '.codex'));
+    await writeFile(join(folder, '.codex/rules'), 'not a folder');
+    await expect(reader.rules('f1', folder)).rejects.toThrow('is not a folder');
+    await rm(join(folder, '.codex/rules'));
+    await mkdir(join(parent, 'other'));
+    await symlink(join(parent, 'other'), join(folder, '.codex/rules'));
+    await expect(reader.rules('f1', folder)).rejects.toThrow('is a link');
+    await rm(join(folder, '.codex/rules'));
+    await mkdir(join(folder, '.codex/rules'));
+    await writeFile(join(parent, 'real.rules'), 'x');
+    await symlink(join(parent, 'real.rules'), join(folder, '.codex/rules/linked.rules'));
+    await expect(reader.rules('f1', folder)).rejects.toThrow('is a link');
+    await rm(join(folder, '.codex/rules/linked.rules'));
+    for (let at = 0; at < 257; at += 1) await writeFile(join(folder, `.codex/rules/r${at}.rules`), '');
+    await expect(reader.rules('f1', folder)).rejects.toThrow('too many rule files');
+    await expect(reader.rules('f1', '/somewhere/else')).rejects.toBeInstanceOf(McpDocumentUnreadable);
+  });
+});
+
+describe('AsksRepoFiles', () => {
+  const request = {
+    key: 'claude\ngithub.com/o/r\nabc',
+    ferret: 'ferret-1',
+    title: 'Approve the harness files of r',
+    why: 'it would run something',
+    context: '- .claude/settings.json › hooks: echo',
+    howToResolve: 'Open the panel',
+  };
+
+  test('raises ONE ask per repository and digest about the ferret, and closes it with the daemon’s words', async () => {
+    const store = new StubAsksV2Store();
+    const adapter = new AsksRepoFiles(() => store.view('mcp'));
+    const id = await adapter.raise(request);
+    expect(id).toBeDefined();
+    expect(await adapter.raise(request)).toBe(id);
+    const shown = await store.view('mcp').show(id as never);
+    expect(shown).toMatchObject({ about: { kind: 'ferret', ref: 'ferret-1' }, raisedBy: 'daemon' });
+    expect(shown?.raiseKey).toMatch(/^mcp\.repo-files:[0-9a-f]{24}$/u);
+    await adapter.close(id as string, 'Approved.');
+    await adapter.close('not an id', 'x');
+    expect((await store.view('mcp').show(id as never))?.state).not.toBe('open');
+  });
+
+  test('a raise that fails is no ask, and a conflict finds the first', async () => {
+    const failing = {
+      raise: async () => Promise.reject(new Error('down')),
+      find: async () => ({ rows: [], next: null }),
+      close: async () => undefined,
+    };
+    expect(await new AsksRepoFiles(() => failing as never).raise(request)).toBeUndefined();
+    const conflict = {
+      raise: async () => Promise.reject(new AskConflictError('same key')),
+      find: async () => ({ rows: [{ id: 'ask_9' }], next: null }),
+      close: async () => undefined,
+    } as unknown as Pick<AsksApiV2, 'raise' | 'close' | 'find'>;
+    expect(await new AsksRepoFiles(() => conflict).raise(request)).toBe('ask_9');
+    const lost = { ...conflict, find: async () => Promise.reject(new Error('x')) } as unknown as Pick<
+      AsksApiV2,
+      'raise' | 'close' | 'find'
+    >;
+    expect(await new AsksRepoFiles(() => lost).raise(request)).toBeUndefined();
+    const closing = { ...failing, close: async () => Promise.reject(new Error('x')) };
+    await new AsksRepoFiles(() => closing as never).close('A1', 'x');
+    // Asks off: nothing is raised and nothing closes.
+    const off = new AsksRepoFiles(() => undefined);
+    expect(await off.raise(request)).toBeUndefined();
+    await off.close('ask_1', 'x');
+  });
+});

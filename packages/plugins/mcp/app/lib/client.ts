@@ -24,6 +24,11 @@ import {
   McpApprovePreviewRequestSchema,
   McpApprovePreviewSchema,
   McpApproveRequestSchema,
+  type RepoFilesApproved,
+  RepoFilesApprovedSchema,
+  RepoFilesApproveRequestSchema,
+  type RepoFilesRead,
+  RepoFilesReadSchema,
   type McpApproved,
   McpApprovedSchema,
   McpCheckRequestSchema,
@@ -308,3 +313,26 @@ export const readFerret = async (client: McpClient, ferretId: string): Promise<F
 /** Every ferret on this machine, from Ferrets' own route. */
 export const readFerrets = async (client: McpClient): Promise<readonly FerretRow[]> =>
   z.array(FerretRowSchema).parse(await client.call(FERRETS_ROUTE));
+
+/** What this ferret's repository harness files would run, and where their approval stands (docs/repo-trust.md). */
+export const readRepoFiles = async (
+  client: McpClient,
+  ferretId: string,
+  press: ReadPress = {},
+): Promise<RepoFilesRead> =>
+  RepoFilesReadSchema.parse(
+    await client.call('GET /v1/ferrets/:ferretId/mcp/repo-files', { params: { ferretId }, ...press }),
+  );
+
+/** Approves exactly the digest the person saw, for the repository; ferrets refused for these files start again. */
+export const approveRepoFiles = async (
+  client: McpClient,
+  ferretId: string,
+  digest: string,
+): Promise<RepoFilesApproved> =>
+  RepoFilesApprovedSchema.parse(
+    await client.call('POST /v1/ferrets/:ferretId/mcp/repo-files/approve', {
+      params: { ferretId },
+      body: RepoFilesApproveRequestSchema.parse({ digest }),
+    }),
+  );

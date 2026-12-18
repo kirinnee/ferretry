@@ -8,6 +8,12 @@ import {
 } from '@ferretry/kernel/contract';
 import {
   McpApprovePreviewRequestSchema,
+  RepoFilesApproveRequestSchema,
+  RepoFilesApprovedSchema,
+  RepoFilesReadSchema,
+  type RepoFilesApproveRequest,
+  type RepoFilesApproved,
+  type RepoFilesRead,
   McpApprovePreviewSchema,
   McpApproveRequestSchema,
   McpApprovedSchema,
@@ -71,6 +77,12 @@ export interface McpInventorySubsystem {
   narrowTrust(request: McpTrustNarrowRequest): Promise<McpTrustChanged>;
   /** One row's on/off switch, for one ferret or its whole project (REG-W1). */
   switchRow(ferretId: string, request: McpSwitchRequest): Promise<McpSwitched>;
+}
+
+/** What a ferret's repository harness files would run, and approving exactly that (docs/repo-trust.md). */
+export interface RepoFilesSubsystem {
+  read(ferretId: string): Promise<RepoFilesRead>;
+  approve(ferretId: string, request: RepoFilesApproveRequest): Promise<RepoFilesApproved>;
 }
 
 /** The five sign-in acts (today's `mcp-oauth.ts`). */
@@ -165,6 +177,23 @@ export function inventoryRoutes(subsystem: McpInventorySubsystem): {
     'GET /v1/ferrets/:ferretId/mcp/servers': async call => {
       const id = ferretId(call);
       return await answer(() => subsystem.ferret(id));
+    },
+  };
+}
+
+export function repoFilesRoutes(subsystem: RepoFilesSubsystem): {
+  readonly 'GET /v1/ferrets/:ferretId/mcp/repo-files': RouteHandler;
+  readonly 'POST /v1/ferrets/:ferretId/mcp/repo-files/approve': RouteHandler;
+} {
+  return {
+    'GET /v1/ferrets/:ferretId/mcp/repo-files': async call => {
+      const id = ferretId(call);
+      return await answer(async () => RepoFilesReadSchema.parse(await subsystem.read(id)));
+    },
+    'POST /v1/ferrets/:ferretId/mcp/repo-files/approve': async call => {
+      const id = ferretId(call);
+      const request = await parseBody(call.request, RepoFilesApproveRequestSchema);
+      return await answer(async () => RepoFilesApprovedSchema.parse(await subsystem.approve(id, request)));
     },
   };
 }

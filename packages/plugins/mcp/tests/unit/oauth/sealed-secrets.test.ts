@@ -171,6 +171,7 @@ describe('MCP sign-in secrets: the use path', () => {
       manifest,
       needs: { ferrets: new FakeFerrets(), vault: new FakeVault(), sealed },
       uses: {
+        asks: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
         logins: { current: () => undefined },

@@ -1,0 +1,86 @@
+/**
+ * A ferret's repository harness files — `.claude/settings.json`, `.claude/settings.local.json` and the `.codex/rules/*.rules` — read
+ * through the ferret's own `work` root, which resolves links before every read and refuses one that leaves the folder, a device
+ * file and a name outside the fence. Read-only. FAIL CLOSED: a file that is there and cannot be read the way the harness reads it
+ * (a link, not a regular file, too large, not JSON, a folder inside the rules folder) is {@link McpDocumentUnreadable}, never taken
+ * for an empty one, because the harness would still read it.
+ */
+import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
+import { CODEX_RULES_DIRECTORY } from '../lib/repo-files/surface.ts';
+import type { RepoFilesReader } from '../lib/repo-files/service.ts';
+import { McpDocumentUnreadable } from '../lib/inventory/service.ts';
+import type { FerretRoot } from './project-files.ts';
+import { unreadableDocument } from './harness-documents.ts';
+
+/** Larger than any real settings file or rule file. */
+const MAX_BYTES = 1024 * 1024;
+const RULES_SUFFIX = '.rules';
+/** More rule files than any repository has: a folder of thousands is refused rather than read. */
+const MAX_RULE_FILES = 256;
+
+export class RootRepoFilesReader implements RepoFilesReader {
+  /** `open(ferret, folder)` is the ferret's `work` root and the folder it is rooted at. */
+  constructor(private readonly open: (ferret: string, folder: string) => FerretRoot) {}
+
+  async json(ferret: string, folder: string, relative: string): Promise<unknown> {
+    const path = `${folder.replace(/\/+$/u, '')}/${relative}`;
+    try {
+      const held = this.open(ferret, folder);
+      const resolved = this.#resolve(held, folder, relative, path);
+      const text = await this.#text(held.root, resolved, path);
+      if (text === undefined || text.trim() === '') return null;
+      try {
+        return JSON.parse(text);
+      } catch {
+        // The parser's message can quote the document.
+        throw new McpDocumentUnreadable(`${path} is not valid JSON.`);
+      }
+    } catch (error) {
+      throw unreadableDocument(path, error);
+    }
+  }
+
+  async rules(ferret: string, folder: string): Promise<readonly { readonly name: string; readonly text: string }[]> {
+    const directory = `${folder.replace(/\/+$/u, '')}/${CODEX_RULES_DIRECTORY}`;
+    try {
+      const held = this.open(ferret, folder);
+      const at = this.#resolve(held, folder, CODEX_RULES_DIRECTORY, directory);
+      const leaf = await held.root.lstat(at);
+      if (leaf === undefined) return [];
+      if (leaf.kind === 'symlink') throw new McpDocumentUnreadable(`${directory} is a link.`);
+      if (leaf.kind !== 'directory') throw new McpDocumentUnreadable(`${directory} is not a folder.`);
+      const listed = (await held.root.entries(at, { strict: true })).filter(entry => entry.name.endsWith(RULES_SUFFIX));
+      if (listed.length > MAX_RULE_FILES) throw new McpDocumentUnreadable(`${directory} holds too many rule files.`);
+      const files: { name: string; text: string }[] = [];
+      for (const entry of [...listed].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        const file = `${directory}/${entry.name}`;
+        const resolved = this.#resolve(held, folder, `${CODEX_RULES_DIRECTORY}/${entry.name}`, file);
+        files.push({ name: entry.name, text: (await this.#text(held.root, resolved, file)) ?? '' });
+      }
+      return files;
+    } catch (error) {
+      throw unreadableDocument(directory, error);
+    }
+  }
+
+  #resolve(held: FerretRoot, folder: string, relative: string, path: string): FencedPath {
+    const base = held.base.replace(/\/+$/u, '');
+    const inside = folder.replace(/\/+$/u, '');
+    if (inside !== base && !inside.startsWith(`${base}/`))
+      throw new McpDocumentUnreadable(`${path} is outside the ferret's folder.`);
+    const within = inside === base ? relative : `${inside.slice(base.length + 1)}/${relative}`;
+    const resolved = held.root.resolve(within);
+    if (!resolved.ok) throw new McpDocumentUnreadable(`${path} is outside what Ferretry may read.`);
+    return resolved.value;
+  }
+
+  /** The text of a regular file, `undefined` when it is not there; a link, a non-file and a big file are refused. */
+  async #text(root: RootHandle, resolved: FencedPath, path: string): Promise<string | undefined> {
+    const leaf = await root.lstat(resolved);
+    if (leaf === undefined) return undefined;
+    if (leaf.kind === 'symlink') throw new McpDocumentUnreadable(`${path} is a link.`);
+    if (leaf.kind !== 'file') throw new McpDocumentUnreadable(`${path} is not a regular file.`);
+    if (leaf.size > MAX_BYTES) throw new McpDocumentUnreadable(`${path} is too large to read.`);
+    return await root.readText(resolved, MAX_BYTES);
+  }
+}

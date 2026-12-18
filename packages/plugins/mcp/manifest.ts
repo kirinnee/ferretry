@@ -1,5 +1,6 @@
 import { definePlugin, panel, route, settingsTab, refusedItemOptions, verb } from '@ferretry/kernel/manifest';
 import { audit, cap } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { ACTIONS_ROW_SLOT, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { SealedDocumentsPort, VaultPort } from '@ferretry/core-vault/contract';
 import { CatalogItems } from '@ferretry/plugin-catalogs/contract';
@@ -62,7 +63,9 @@ export default definePlugin({
   // the one `mcp/<name>` layer). Off = no accounts and no item on any launch. Logins answers the account (email or plan)
   // that tells two look-alike runtimes apart in "Seen by" (the app half reads `GET /v1/logins`; off = the profile words).
   // Conversation is read for ONE fact, the file and key of the "Show MCP apps in chat" switch (the app half edits them). None of the five uses MCP, so the graph stays acyclic.
+  // Asks answers where the owner is told that a repository's harness files wait for an approval (docs/repo-trust.md); off, the refusal still names everything.
   uses: {
+    asks: AsksPortV2,
     claudeCode: ClaudeCodePort,
     conversation: ConversationPort,
     logins: LoginsPort,
@@ -154,6 +157,29 @@ export default definePlugin({
         audit: audit(MCP_AUDIT.trustChange),
         guard: { none: 'the approval id and the scope it is narrowed to; no command, address or value' },
         naturallyIdempotent: 'narrowing to a scope it already is refuses; it never widens',
+      }),
+
+      // ── a repository's harness files (hooks, env, status line, helpers, rules) behind the same approval (REG-W1d) ──────
+      route('GET /v1/ferrets/:ferretId/mcp/repo-files', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('filesystem', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; nothing is written' },
+        guard: {
+          none: "the repository files are the person's own text, shown in full on purpose (a command must be read to be approved); a stored secret in them is masked",
+        },
+      }),
+      route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve', {
+        minimum: 'operator',
+        caller: 'person',
+        // What it approves is code that runs as the ferret: the same capability (and passkey step-up from a remote device) as approving a server.
+        capability: cap('filesystem', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.approveRepoFiles),
+        guard: { none: 'whether it is approved now and how many ferrets started again; no command' },
+        naturallyIdempotent:
+          'approving a digest that is already approved changes nothing and starts no ferret twice; a changed digest refuses with repo_files_changed',
       }),
 
       // ── on/off for one row, per ferret or per project (REG-W1): a setting of the fleet, so fleet.configure ───────────

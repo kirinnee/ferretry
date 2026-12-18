@@ -14,6 +14,7 @@ test('G177 the daemon refuses project preview and add when Projects answers no r
     manifest,
     needs: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
     uses: {
+      asks: { current: () => undefined },
       claudeCode: { current: () => undefined },
       conversation: { current: () => undefined },
       logins: { current: () => undefined },

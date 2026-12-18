@@ -98,9 +98,9 @@ origins, `${VAR}`, `${VAR:-x}` and `$VAR`). Claude expands `${VAR}` in an `--mcp
 (measured: `?k=${VAR}` sent the value), so an approved address could carry any variable out, and the preview shows an address without
 its query. Headers and `env` values may still name a variable; the approval preview lists the names.
 
-**Still open (declared GAPs, measured where a measurement was possible):** the trusted folder's own `.codex/` also takes hooks and rules
-(`.codex/hooks.json`, `.codex/rules`) that are not MCP and that this plugin does not read; they were loaded before this change and
-still are. Codex runs the MCP commands of a trusted project outside its sandbox — whether it also does that for `fy mcp serve` under the
+**Hooks, rules and a repository's settings are behind the same approval** ([repo-trust.md](repo-trust.md)): the trusted folder's own
+`.codex/rules` and Claude's `.claude/settings*.json` hooks, environment and commands are read, shown in full and refused until approved.
+**Still open (declared GAPs):** Codex runs the MCP commands of a trusted project outside its sandbox — whether it also does that for `fy mcp serve` under the
 launch's own `workspace-write` sandbox is measured against a real Codex ferret before this merges, not here.
 
 **Every other source Codex reads that a repository can reach, checked (codex-cli 0.170.0, a scratch `CODEX_HOME`, a git repository,

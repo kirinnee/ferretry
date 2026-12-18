@@ -17,8 +17,8 @@ describe('mcp contract', () => {
     expect((await mcpConformance(fakeMcp)).ok).toBe(true);
   });
 
-  test('the manifest declares 22 routes, 8 verbs and takes launch.parts and catalog.items for the mcp kind', () => {
-    expect(manifest.actions.routes.length).toBe(22);
+  test('the manifest declares 24 routes, 8 verbs and takes launch.parts and catalog.items for the mcp kind', () => {
+    expect(manifest.actions.routes.length).toBe(24);
     expect(manifest.actions.cli.length).toBe(8);
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'launch.parts',
@@ -126,5 +126,16 @@ describe('mcp contract', () => {
     const server = { transport: 'url', url: 'https://a.example', oauth: false };
     expect(SessionMcpPreviewRequestSchema.safeParse({ name: 'a', server }).success).toBe(true);
     expect(SessionMcpPreviewRequestSchema.safeParse({ name: 'a', server, file: '.mcp.json' }).success).toBe(false);
+  });
+});
+
+describe('the repository-files routes (REG-W1d)', () => {
+  test('reading is a filesystem use by anyone; approving is a person’s filesystem configure, audited', () => {
+    expect(demand('GET /v1/ferrets/:ferretId/mcp/repo-files')).toBe('filesystem.use');
+    expect(demand('POST /v1/ferrets/:ferretId/mcp/repo-files/approve')).toBe('filesystem.configure');
+    expect(route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve')?.caller).toBe('person');
+    expect(route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve')?.audit as unknown).toEqual({
+      record: 'fleet.configured:mcp-approve-repo-files',
+    });
   });
 });
