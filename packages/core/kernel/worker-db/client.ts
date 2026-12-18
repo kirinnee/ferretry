@@ -407,12 +407,12 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     disarm();
     settleAll(waiting.values(), { kind: 'timeout' });
     waiting.clear();
-    // A long life forgives the earlier deaths, and this one is then the first of a new series.
-    if (quick) {
-      const lived = upSince !== undefined && clock.nowMs() - upSince >= DB_LIMITS.restartStableMs;
-      deaths = lived ? 1 : deaths + 1;
-      if (lived) probation = false;
-    }
+    // A long life ends probation and forgives the earlier deaths on ANY restart path (a stall included): a quick death
+    // after it is the first of a new series (1), and a stall after it leaves none on the books (0).
+    const lived = upSince !== undefined && clock.nowMs() - upSince >= DB_LIMITS.restartStableMs;
+    if (lived) probation = false;
+    if (quick) deaths = lived ? 1 : deaths + 1;
+    else if (lived) deaths = 0;
     upSince = undefined;
     await teardown(current);
     if (state !== 'restarting') return; // closed meanwhile
