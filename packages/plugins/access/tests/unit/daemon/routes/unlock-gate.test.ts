@@ -273,13 +273,13 @@ describe('the unlock', () => {
     should(world.service.unlockRequired(phone)).be.false();
   });
 
-  it('should ask nobody to unlock on a machine whose unlock is off, and hold no step-up for anybody', () => {
+  it('should ask nobody to unlock on a machine whose unlock is off, and not ask a passkey on every act instead', () => {
     // Arrange
     const world = machine({ unlockOnOpen: false });
 
-    // Act / Assert — with the unlock off, every act asks for its own step-up instead
+    // Act / Assert — owner ruling 2026-12-17: the unlock off is not "a passkey on every act"; only the lasting acts ask
     should(world.service.unlockRequired(phone)).be.false();
-    should(world.service.held(phone)).be.false();
+    should(world.service.held(phone)).be.true();
   });
 });
 

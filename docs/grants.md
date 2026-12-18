@@ -914,14 +914,16 @@ returned is then held), even after a lock and an unlock. The admission instant a
 milliseconds, so a proof made in the very same millisecond as the admission, or after the system clock stepped back,
 is not told apart from an earlier one.
 **While a device is unlocked, its step-up is held** for every act below — the unlock IS the step-up — unless
-the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. A machine
-with the unlock turned off asks per act for every `configure` only: a plain `use` (a read included) asks a passkey
-only when the owner turned `stepUpOnActions` on, so a machine with BOTH switches off never greets a person with a
-passkey prompt for opening a page.
+the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. **Turning the unlock
+off is not "a passkey on every act"** (owner ruling 2026-12-17: the blanket machine unlock is going to phones, and a
+laptop that opts out must not start asking for everything): `asksStepUpPerAction` is `stepUpOnActions` and nothing
+else, so with the unlock off and `stepUpOnActions` off the step-up is held for the ordinary acts, a `configure`
+included, and a plain `use` asks a passkey only when `stepUpOnActions` is on. The **lasting acts** below ask
+a passkey whatever either switch says, so what the unlock no longer guards is still guarded.
 **The trade-off, stated plainly:** with `unlockOnOpen` AND `stepUpOnActions` both off, a paired remote device uses
 terminals, the browser, pairing reads, secrets and sharing with its device key alone — no passkey, ever, for a `use`.
 It is the owner's explicit opt-out of both prompts, so it is not a default (both stay as they were: unlock on, per-act
-off). A `configure` still asks, and so do the acts that add access (minting a code, widening a device, agent control).
+off). The acts that add access (minting a code, widening a device, agent control) and the lasting acts still ask.
 The doors that START a ferret (`POST /v1/ferrets`, a board task's Start, `lessons/run` and `lessons/scan`, pack
 clean-up) ask the `fleet.configure` grant but a passkey only as a `use` would (`promptsAsUse` on the demand), so a
 `--limited` device is still refused there and a fully granted one starts a ferret with no prompt when both switches are off. **Narrowing never asks again** (below). **Adding access always asks:** minting a pairing code,
@@ -938,10 +940,12 @@ at admission, so one passkey buys one install. At the machine, nothing is asked 
 (act `add-2fa-key`), **approving any line of a task plan** (act `approve-task-plan`, a paste line too by owner
 ruling on !A244), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste
 rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rules use programs in your own profile**
-(act `allow-profile-targets`, secrev-1334 M2): those five are asked of EVERY caller, the admin token on loopback
-included, and each proof is bound to the one staged thing it commits (`subject`: the staged save `st_…`, the staged
-selection `tps_…`, the staged rule `srs_…`, or the staged paste change `prs_…`, which only the device it is bound to
-gets a challenge for; never another's), opens no step-up window, and is never the fresh proof another act takes; a
+(act `allow-profile-targets`, secrev-1334 M2) **and approving a plugin** (act `approve-plugin`, owner ruling
+2026-12-17, [code-plugins.md](code-plugins.md#approval)): those six are asked of EVERY caller, the admin token on loopback
+included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
+selection `tps_…`, the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
+gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, nothing being
+staged), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
 [secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
@@ -952,6 +956,16 @@ confirming a selection demand `terminal.configure` (plus `browser.use` for a pag
 `secrets.configure` for a paste into the store), while reading plans, dropping a stage and revoking only narrow and
 demand `terminal.use`; revoking never asks for a passkey. Every one that answers a plan or a stage's summary also
 needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner's accounts.
+
+**The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
+[ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
+never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
+for an account** (today the default-account line, whose add or change already needs a fresh `loosen-config` passkey;
+removing a line never asks), **saving a code seed** (`add-2fa-key`), **installing or updating from a catalog**
+(`catalog-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), and the two not
+built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this list when
+they land. The first four are claimed at the route, never read off the unlock, so none of them follows
+`asksStepUpPerAction`.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's
