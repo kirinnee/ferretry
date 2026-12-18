@@ -284,7 +284,9 @@ describe('Copilot private launches', () => {
         ...f.spec,
         parts: [{ kind: 'mcp', name: 'vaulted', config: { command: 'bun', env: { TOKEN: '${secret:WORK_TOKEN}' } } }],
       }),
-    ).rejects.toThrow('MCP server names a Vault secret');
+    ).rejects.toThrow(
+      'A Copilot MCP server "vaulted" names a Vault secret in a place Copilot cannot read it from. In this ferret’s Info › Context › MCP, turn "This ferret" off for "vaulted", then try again.',
+    );
     await f.host.stop();
   });
   test('start names its session, skips prompts, isolates COPILOT_HOME and never unsets the Vault token', async () => {
@@ -306,6 +308,7 @@ describe('Copilot private launches', () => {
       '--yolo',
       '--no-ask-user',
       '--no-auto-update',
+      '--disable-builtin-mcps',
       '--effort',
       'high',
       '--model',

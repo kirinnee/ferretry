@@ -52,17 +52,17 @@ from elsewhere; a ferret outside a project reads its own folder). Repository fil
   token, header or variable. A server that cannot be wrapped (a legacy `/sse` address) is **left out**, never written as an address that
   answers 401. (Kiro also reads `${VARIABLE}` in `env`, so a stored secret reaches it as a launch variable; the others do not.)
 - **Refuse, never half-write.** OpenCode, Copilot and Antigravity read no Vault reference and no launch variable, so a server whose
-  `env` or headers still name `${secret:NAME}` **refuses the launch** with one sentence naming the harness (Kiro refuses a reference its
+  `env` or headers still name `${secret:NAME}` **refuses the launch** with one sentence naming the harness and item and explaining how to turn that item off for this ferret in Info › Context › MCP ("This ferret") (Kiro refuses a reference its
   variable did not replace). So does a server shape the harness cannot read.
-- **Declared gaps (the folder's own lists).** None of the four has a setting Ferretry could measure that turns its folder lists off. Each
+- **Declared gaps (the folder's own lists).** These folder sources remain outside the catalog; Kiro’s gap is shown only for an ACP launch, which trusts the folder. Each
   ferret's MCP panel says so beside its rows (`daemon/lib/inventory/harness-gaps.ts`), in these words' meaning:
 
-| Harness     | What it still reads, and how sure we are                                                                                                                                                                                                                    |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OpenCode    | The `mcp` of an `opencode.json` in the folder, merged over the home's (documented; `OPENCODE_DISABLE_PROJECT_CONFIG` is reported by third parties only and would also drop the repository's permission rules). **Not measured: no OpenCode V2 on the box.** |
-| Copilot     | The folder's `.mcp.json` and `.github/mcp.json` once the folder is trusted, and the built-in GitHub server (documented). **Not measured: no Copilot CLI on the box.**                                                                                       |
-| Kiro        | The folder's `.kiro/settings/mcp.json`: Kiro's ACP launch trusts the folder and only `--trust-workspace` decides the prompt (the binary's own strings, Kiro 3.11.1; a signed-in `kiro-cli mcp list` was not run).                                           |
-| Antigravity | Its `mcp_config.json` under the private home only; the binary names no project MCP file, but a plugin a repository installs under `.agents/plugins` may bring servers (agy 1.5.32, strings only). **Not measured.**                                         |
+| Harness     | What it still reads, and how sure we are                                                                                                                                                                                                                                                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenCode    | The `mcp` of `opencode.json`, `opencode.jsonc` and a `.opencode/` directory in the folder and parent folders up to the repository root, merged over the home's (documented; `OPENCODE_DISABLE_PROJECT_CONFIG` is reported by third parties only and would also drop the repository's permission rules). **Not measured: no OpenCode V2 on the box.**    |
+| Copilot     | The folder's `.mcp.json` and `.github/mcp.json` once the folder is trusted (documented, folder loading not measured). Built-in servers are disabled with `--disable-builtin-mcps` (**measured: pinned Copilot 1.0.121 `--help` lists the flag for `github-mcp-server` and `githubiq`**).                                                                |
+| Kiro        | **ACP launches only:** the folder's `.kiro/settings/mcp.json`, because Kiro's ACP launch trusts the folder and only `--trust-workspace` decides the prompt (the binary's own strings, Kiro 3.11.1; a signed-in `kiro-cli mcp list` was not run). A `kiro-cli chat` launch with `trustWorkspace` off does not load folder servers and shows no such gap. |
+| Antigravity | Its `mcp_config.json` under the private home only; the binary names no project MCP file, but a plugin a repository installs under `.agents/plugins` may bring servers (agy 1.5.32, strings only). **Not measured.**                                                                                                                                     |
 
 Closing a gap means reading that file into the catalog as Codex's `.codex/config.toml` is read (approve, then block by name); it is
 deferred, not promised.
@@ -167,17 +167,17 @@ an honest program from picking up a variable by accident.
 "The home" is the **runtime's** config directory under the fleet (`<FY_HOME>/fleet/homes/<id>`, the
 manifest's `home`). Ferretry never reads or writes the person's own `~/.claude` or `~/.codex` for this.
 
-| Scope      | Claude Code                                             | Codex                                     |
-| ---------- | ------------------------------------------------------- | ----------------------------------------- |
-| `ferretry` | Ferretry's own tools server, passed with `--mcp-config` | `mcp_servers.ferretry`, a launch override |
+| Scope       | Claude Code                                                 | Codex                                                        |
+| ----------- | ----------------------------------------------------------- | ------------------------------------------------------------ |
+| `ferretry`  | Ferretry's own tools server, passed with `--mcp-config`     | `mcp_servers.ferretry`, a launch override                    |
+| `component` | a fleet MCP component, written into the home's `mcpServers` | a fleet MCP component, written into the home's `config.toml` |
+| `user`      | anything else in the home's `.claude.json` `mcpServers`     | anything else in the home's `config.toml` `mcp_servers`      |
+| `project`   | the repo's `.mcp.json` — only once approved (below)         | the repo's `.codex/config.toml` — only in a trusted project  |
+| `local`     | the home's `.claude.json` `projects[<root>].mcpServers`     | —                                                            |
 
 The `ferretry` row is listed **only where it is true**: for a Claude ferret whose launch loaded the tools server (its message channel is
 on: Claude Code answers from the ferret's own `--mcp-config` file), never for a ferret on Codex or any other harness until that harness's
 launch carries the server. The machine list is unchanged.
-| `component` | a fleet MCP component, written into the home's `mcpServers` | a fleet MCP component, written into the home's `config.toml` |
-| `user` | anything else in the home's `.claude.json` `mcpServers` | anything else in the home's `config.toml` `mcp_servers` |
-| `project` | the repo's `.mcp.json` — only once approved (below) | the repo's `.codex/config.toml` — only in a trusted project |
-| `local` | the home's `.claude.json` `projects[<root>].mcpServers` | — |
 
 When two scopes declare the same name, Claude uses local › project › user. The ferret's own list marks
 the losing declaration `shadowedBy` rather than hiding it; a project server the harness never loads

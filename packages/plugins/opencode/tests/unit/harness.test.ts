@@ -235,7 +235,9 @@ describe('OpenCode private launches', () => {
         ...f.spec,
         parts: [{ kind: 'mcp', name: 'vaulted', config: { command: 'bun', env: { TOKEN: '${secret:WORK_TOKEN}' } } }],
       }),
-    ).rejects.toThrow('MCP server names a Vault secret');
+    ).rejects.toThrow(
+      'An OpenCode MCP server "vaulted" names a Vault secret in a place OpenCode cannot read it from. In this ferret’s Info › Context › MCP, turn "This ferret" off for "vaulted", then try again.',
+    );
     await f.host.stop();
   });
   test('writes native model/variant, instructions, skills and MCP only in the ferret home', async () => {

@@ -119,24 +119,47 @@ describe.each(HARNESSES)('the merged catalog reaches %s', harness => {
   });
 });
 
+test.each(['opencode', 'copilot', 'antigravity'])(
+  '%s: a secret-dependent item can be switched off for this ferret so the next launch can proceed',
+  async harness => {
+    const items = new Map<string, McpItem>([
+      ['vaulted', { command: 'tool', env: { TOKEN: '${secret:WORK_TOKEN}' }, everywhere: true }],
+    ]);
+    const { catalog, launch } = launchFor(harness, { items });
+    expect(names(await launch.parts(spec(harness)))).toEqual(['vaulted']);
+    const row = (await catalog.servers(subject(harness), harness)).servers.find(row => row.catalog?.name === 'vaulted');
+    if (row === undefined) throw new Error('the item is missing from the ferret’s MCP panel');
+    await catalog.switch('f1', row.id, 'ferret', false);
+    expect(names(await launch.parts(spec(harness)))).toEqual([]);
+  },
+);
+
 describe('what a ferret’s panel says about the lists its harness keeps', () => {
   test('each harness that cannot switch its folder lists off says so, in one sentence naming it; Claude and Codex say nothing', () => {
     for (const harness of HARNESSES) {
-      const gap = mcpGapOf(harness);
+      const gap = mcpGapOf(harness, 'acp');
       expect(gap?.message.length).toBeGreaterThan(40);
       expect(gap?.source.length).toBeGreaterThan(0);
     }
     expect(mcpGapOf('claude-code')).toBeUndefined();
     expect(mcpGapOf('codex')).toBeUndefined();
+    expect(mcpGapOf('kiro')).toBeUndefined();
+    expect(mcpGapOf('kiro', 'tmux')).toBeUndefined();
   });
 });
 
 describe('a ferret’s MCP panel (the inventory of one ferret on these harnesses)', () => {
-  const ferret = (harness: string) => ({ id: 's1', harness, folder: '/work/app/src', runtime: 'opencode-work' });
-  const service = (harness: string, tools?: boolean) =>
+  const ferret = (harness: string, runner: string) => ({
+    id: 's1',
+    harness,
+    runner,
+    folder: '/work/app/src',
+    runtime: 'opencode-work',
+  });
+  const service = (harness: string, tools?: boolean, runner = 'acp') =>
     new McpInventoryService({
       ...inventoryWorld().deps,
-      ferrets: { get: async () => ferret(harness) },
+      ferrets: { get: async () => ferret(harness, runner) },
       catalog: { servers: async () => ({ servers: [], problems: [] }) },
       ...(tools === undefined ? {} : { toolsServer: async () => tools }),
     });
@@ -145,7 +168,14 @@ describe('a ferret’s MCP panel (the inventory of one ferret on these harnesses
     const inventory = await service(harness, false).ferret('s1');
 
     expect(inventory.servers).toEqual([]);
-    expect(inventory.problems).toEqual([mcpGapOf(harness) as NonNullable<ReturnType<typeof mcpGapOf>>]);
+    expect(inventory.problems).toEqual([mcpGapOf(harness, 'acp') as NonNullable<ReturnType<typeof mcpGapOf>>]);
+  });
+
+  test('Kiro chat with workspace trust off does not claim the ACP workspace gap', async () => {
+    expect((await service('kiro', false, 'tmux').ferret('s1')).problems).toEqual([]);
+    const acpGap = mcpGapOf('kiro', 'acp');
+    if (acpGap === undefined) throw new Error('Kiro ACP must declare its workspace gap');
+    expect((await service('kiro', false, 'acp').ferret('s1')).problems).toEqual([acpGap]);
   });
 
   test('Ferretry’s own tools server is a row only where the ferret was launched with it', async () => {

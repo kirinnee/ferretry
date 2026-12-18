@@ -15,11 +15,13 @@ const record = (value: JsonValue): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Launch parts use the shared MCP shape; Copilot's `mcp-config.json` names `local` and `http` servers and the tools each exposes. */
-function mcpServer(value: JsonValue): JsonValue {
+function mcpServer(name: string, value: JsonValue): JsonValue {
   if (!record(value)) throw new LaunchRefusal('Copilot received an unsupported MCP server');
   // Copilot reads no Vault reference and expands no launch variable, so a `${secret:…}` must never be copied into its file: the launch is refused.
   if (/\$\{secret\??:/u.test(JSON.stringify(value)))
-    throw new LaunchRefusal('A Copilot MCP server names a Vault secret in a place Copilot cannot read it from');
+    throw new LaunchRefusal(
+      `A Copilot MCP server "${name}" names a Vault secret in a place Copilot cannot read it from. In this ferret’s Info › Context › MCP, turn "This ferret" off for "${name}", then try again.`,
+    );
   if (typeof value.url === 'string')
     return {
       type: 'http',
@@ -74,7 +76,7 @@ export function copilotHomes(kernel: Pick<KernelPorts, 'roots'>) {
       ].join('\n\n');
       await home.writeText(instruction, `${text}\n`);
       const servers = Object.fromEntries(
-        spec.parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, mcpServer(part.config)]] : [])),
+        spec.parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, mcpServer(part.name, part.config)]] : [])),
       );
       const mcp = config(COPILOT_FACTS.mcp.file);
       await home.writeText(mcp, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);

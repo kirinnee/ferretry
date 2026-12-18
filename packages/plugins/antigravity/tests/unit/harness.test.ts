@@ -452,7 +452,9 @@ describe('Antigravity on one machine sign-in', () => {
         ...f.spec,
         parts: [{ kind: 'mcp', name: 'vaulted', config: { command: 'bun', env: { TOKEN: '${secret:WORK_TOKEN}' } } }],
       }),
-    ).rejects.toThrow('MCP server names a Vault secret');
+    ).rejects.toThrow(
+      'An Antigravity MCP server "vaulted" names a Vault secret in a place Antigravity cannot read it from. In this ferret’s Info › Context › MCP, turn "This ferret" off for "vaulted", then try again.',
+    );
     await f.host.stop();
   });
   test('a Ferretry login or a sign-in file is refused: the sign-in is the machine’s own', async () => {

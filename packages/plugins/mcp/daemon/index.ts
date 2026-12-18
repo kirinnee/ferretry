@@ -332,6 +332,7 @@ export default implementDaemon(manifest, {
             : {
                 id: ferret.id,
                 harness: ferret.harness,
+                runner: ferret.runner,
                 folder: ferret.folder,
                 ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
               };

@@ -59,6 +59,8 @@ export type McpHarness = HarnessKey;
 export interface McpFerretView {
   readonly id: string;
   readonly harness: McpHarness;
+  /** The launch route recorded for this ferret; Kiro's ACP route trusts the folder. */
+  readonly runner?: string;
   readonly folder: string;
   readonly runtime?: string;
 }
@@ -366,7 +368,7 @@ export class McpInventoryService {
       // The catalog is what the ferret gets, and the only list its harness reads: every other source is off, but for the
       // folder lists a harness cannot switch off, which are declared (`mcpGapOf`) and shown with the rest.
       const merged = await this.deps.catalog.servers(ferret, harness);
-      const gap = mcpGapOf(harness);
+      const gap = mcpGapOf(harness, ferret.runner);
       return [
         [...servers, ...merged.servers],
         connections,

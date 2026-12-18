@@ -98,6 +98,7 @@ export function copilotHarness(
     const args = [
       resume === undefined ? `--session-id=${session}` : `--resume=${session}`,
       '--no-auto-update',
+      '--disable-builtin-mcps',
       // GitHub's documented child-env filter: shell tools and MCP servers must not inherit the login token.
       '--secret-env-vars=COPILOT_GITHUB_TOKEN',
       '--no-ask-user',

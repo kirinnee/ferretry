@@ -11,12 +11,12 @@ const GAPS: Readonly<Record<string, McpInventoryProblem>> = {
   opencode: {
     source: 'OpenCode',
     message:
-      'OpenCode also merges the `mcp` of an `opencode.json` in the ferret’s folder over the catalog, and no setting turns that off (documented, not measured here), so a server a repository lists there starts without being approved.',
+      'OpenCode also merges the `mcp` of `opencode.json`, `opencode.jsonc` and a `.opencode/` directory in the ferret’s folder and parent folders up to the repository root over the catalog, and no setting turns that off (documented, not measured here), so a server a repository lists there starts without being approved.',
   },
   copilot: {
     source: 'Copilot',
     message:
-      'Copilot also starts the folder’s own `.mcp.json` and `.github/mcp.json` servers once the folder is trusted, and keeps its built-in GitHub server (documented, not measured here); Ferretry cannot switch either off.',
+      'Copilot also starts the folder’s own `.mcp.json` and `.github/mcp.json` servers once the folder is trusted (documented, not measured here); Ferretry cannot switch those folder lists off.',
   },
   kiro: {
     source: 'Kiro',
@@ -31,4 +31,5 @@ const GAPS: Readonly<Record<string, McpInventoryProblem>> = {
 };
 
 /** The declared gap of a ferret's harness, or `undefined` when its own lists are off (or the harness is not one of those above). */
-export const mcpGapOf = (harness: string): McpInventoryProblem | undefined => GAPS[harness];
+export const mcpGapOf = (harness: string, runner?: string): McpInventoryProblem | undefined =>
+  harness === 'kiro' && runner !== 'acp' ? undefined : GAPS[harness];
