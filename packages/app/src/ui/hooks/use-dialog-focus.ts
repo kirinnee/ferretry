@@ -93,6 +93,15 @@ export function escapeLayerCount(): number {
   return ESCAPE_LAYERS.length;
 }
 
+/** The dialog whose focus return is still waiting for its commit to finish. A dialog that opens
+ *  in that same commit inherits its opener. Module state like the escape stack, and cleared by
+ *  the same microtask that performs (or abandons) the return, so it never outlives a commit. */
+interface ClosingDialog {
+  readonly previous: HTMLElement | null;
+  readonly panel: HTMLElement | null;
+}
+let closingNow: ClosingDialog | null = null;
+
 export interface DialogFocus {
   /** Spread onto the dialog element: implements the Tab trap. */
   readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
@@ -156,8 +165,16 @@ export function useDialogFocus(
   useLayoutEffect(() => {
     if (!open) return;
     const generation = ++focusGeneration.current;
-    const previous = document.activeElement as HTMLElement | null;
     const panel = ref.current;
+    // A dialog that closed in THIS commit handed over to this one (a host that shows the next
+    // waiting card the moment the first goes): its opener is still the thing the reader was on,
+    // and focus has already left it. Inherit that opener, so the last dialog of the chain gives
+    // the focus back to the page rather than to a panel that no longer exists.
+    const active = document.activeElement as HTMLElement | null;
+    const closing = closingNow;
+    const handedOver =
+      closing !== null && (active === null || active === document.body || closing.panel?.contains(active) === true);
+    const previous = closing !== null && handedOver ? closing.previous : active;
     if (autoFocus) {
       // The container itself, not its first control: landing on "Close" is a
       // trap of a different kind (one stray Enter and the dialog is gone).
@@ -171,10 +188,13 @@ export function useDialogFocus(
       // Layout cleanup runs during React's mutation phase. React can then restore its selection
       // to a still-mounted hidden menu, undoing a synchronous focus return. Wait until the
       // commit finishes, and let a StrictMode replay or a reopened dialog cancel that return.
+      const entry: ClosingDialog = { previous, panel };
+      closingNow = entry;
       queueMicrotask(() => {
+        if (closingNow === entry) closingNow = null;
         if (focusGeneration.current !== generation) return;
-        const active = document.activeElement;
-        const ours = active === null || active === document.body || panel?.contains(active) === true;
+        const now = document.activeElement;
+        const ours = now === null || now === document.body || panel?.contains(now) === true;
         if (ours && previous && typeof previous.focus === 'function' && document.contains(previous)) previous.focus();
       });
     };

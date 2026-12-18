@@ -270,6 +270,36 @@ describe('useDialogFocus', () => {
     await dialog.unmount();
   });
 
+  it('hands the opener on when one dialog closes in the commit another opens, so the last one gives the focus back', async () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const dialog = await mount(
+      <>
+        <Dialog open label="One" onClose={() => {}} />
+        <Dialog open={false} label="Two" onClose={() => {}} />
+      </>,
+    );
+    await dialog.render(
+      <>
+        <Dialog open={false} label="One" onClose={() => {}} />
+        <Dialog open label="Two" onClose={() => {}} />
+      </>,
+    );
+    expect(document.activeElement).toBe(document.querySelector('[aria-label="Two"]'));
+
+    await dialog.render(
+      <>
+        <Dialog open={false} label="One" onClose={() => {}} />
+        <Dialog open={false} label="Two" onClose={() => {}} />
+      </>,
+    );
+    expect(document.activeElement).toBe(opener);
+    await dialog.unmount();
+    opener.remove();
+  });
+
   it('wraps Tab from the last control back to the first, and Shift+Tab the other way', async () => {
     const dialog = await mount(<Dialog open onClose={() => {}} />);
     const panel = dialog.container.querySelector<HTMLElement>('[role="dialog"]');
