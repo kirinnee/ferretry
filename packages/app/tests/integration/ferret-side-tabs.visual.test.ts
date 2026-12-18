@@ -686,7 +686,36 @@ describe('open instances replace the kind row', () => {
           );
           expect(plusBox.x - listBox.x - listBox.width, 'gap before pinned +').toBeGreaterThanOrEqual(4);
           expect(plusBox.x - listBox.x - listBox.width).toBeLessThanOrEqual(6.5);
+          if (viewport.phone) {
+            // The glyph is small but the hit area is a thumb: every × is at least 44 x 44, and the bar did not grow for it.
+            const boxes = await tab.locator('[data-side-tab-row] [data-close-instance]').evaluateAll(nodes =>
+              nodes.map(node => {
+                const box = node.getBoundingClientRect();
+                return { width: box.width, height: box.height };
+              }),
+            );
+            expect(boxes.length).toBeGreaterThan(0);
+            for (const box of boxes) {
+              expect(box.width, '× hit area width').toBeGreaterThanOrEqual(44);
+              expect(box.height, '× hit area height').toBeGreaterThanOrEqual(44);
+            }
+            const bar = await tab.locator('[data-side-tab-row]').boundingBox();
+            // 49px at 390 before the 44px hit area, and still 49px with it.
+            expect(bar?.height ?? 99, 'the 44px hit area does not grow the bar').toBeLessThanOrEqual(49.5);
+          }
           await shot(tab, viewport, mode, 'many-instances');
+          // INTERIM (T3): a shell asks before it ends. Declining keeps the tab; accepting closes it.
+          const asked: string[] = [];
+          let answer = false;
+          tab.on('dialog', dialog => {
+            asked.push(dialog.message());
+            void (answer ? dialog.accept() : dialog.dismiss());
+          });
+          await tab.getByRole('button', { name: 'Close dev', exact: true }).click();
+          await tab.waitForTimeout(300);
+          expect(asked[0], 'asks before ending the shell').toContain('This ends its shell process');
+          expect(await tab.getByRole('tab', { name: 'dev', exact: true }).count(), 'declined: the tab stays').toBe(1);
+          answer = true;
           await tab.getByRole('button', { name: 'Close dev', exact: true }).click();
           await tab.getByRole('tab', { name: 'dev', exact: true }).waitFor({ state: 'detached' });
           await tab.getByRole('button', { name: 'Close Invoice 88', exact: true }).click();
