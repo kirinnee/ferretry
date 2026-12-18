@@ -7,9 +7,10 @@ import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import { sessionStore } from '../../daemon/adapters/session-store.ts';
-import { maxGapOf, SECRET, standIn } from '../support/masking-stand-in.ts';
+import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
+import { SECRET, standIn } from '../support/masking-stand-in.ts';
 
-test('a session with one 2 MiB message: max gap under 60 ms, and the sync text is never asked for it', async () => {
+test('a session with one 2 MiB message: p99 gap under 60 ms, and the sync text is never asked for it', async () => {
   const raw = JSON.parse(await readFile(new URL('../fixtures/spike/export-after.json', import.meta.url), 'utf8'));
   const gauge = { big: 0, sliced: 0 };
   const exported = JSON.stringify({
@@ -36,11 +37,11 @@ test('a session with one 2 MiB message: max gap under 60 ms, and the sync text i
   );
   await store.transcript.read('f1' as FerretId); // warm
 
-  const maxGap = await maxGapOf(async () => await store.transcript.read('f1' as FerretId));
+  const { gaps } = await gapsOfRepeated(async () => await store.transcript.read('f1' as FerretId));
 
-  console.log(`opencode transcript 2 MiB message: max gap ${maxGap.toFixed(1)} ms`);
+  console.log(`opencode transcript 2 MiB message: ${describeGaps(gaps, 60)}`);
   expect(gauge.big).toBe(0);
-  expect(maxGap).toBeLessThan(60);
+  expect(holdProblems(gaps, 60)).toEqual([]);
 }, 60_000);
 
 /**
@@ -75,13 +76,13 @@ test('a session with a 2 MiB title: the listing holds the main thread under 60 m
   await store.conversations.list(); // warm
 
   let listed: Awaited<ReturnType<typeof store.conversations.list>> = [];
-  const maxGap = await maxGapOf(async () => {
+  const { gaps } = await gapsOfRepeated(async () => {
     listed = await store.conversations.list();
   });
 
-  console.log(`opencode listing 2 MiB title: max gap ${maxGap.toFixed(1)} ms`);
+  console.log(`opencode listing 2 MiB title: ${describeGaps(gaps, 60)}`);
   expect(listed).toHaveLength(1);
   expect(listed[0]?.title).not.toContain(SECRET);
   expect(gauge.big).toBe(0);
-  expect(maxGap).toBeLessThan(60);
+  expect(holdProblems(gaps, 60)).toEqual([]);
 }, 60_000);

@@ -9,6 +9,10 @@
  *                           and plugin a real manifest declares
  *   ?theme=<family>-<mode>
  *
+ *   ?fetched=1             the first side panel (`queue`) is a plugin's client half FETCHED from a daemon: the SHIPPED walled frame
+ *                          (`PluginFrame`, `DaemonWall`, `/plugin-frame.html`) running the sample added plugin (`examples/plugins/hello-panel`)
+ *                          over a fake port that answers its one route; the page's own theme paints it
+ *
  * Only what a plugin draws is a stand-in (an app test reaches another package only through its contract); the frame, the
  * slot, the default layout and the stylesheet are the ones that ship. Everything on screen is fake data.
  */
@@ -22,6 +26,9 @@ import { type DaemonlessPorts, provideToShell, registeredDaemonless } from '../.
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
 import type { PasskeyHandler, PasskeyProvision } from '../../../src/passkey/passkey.ts';
+import { useFramePaint } from '../../../src/loading/panels.tsx';
+import { PluginFrame } from '../../../src/loading/plugin-frame.tsx';
+import { DaemonWall } from '../../../src/loading/wall.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
@@ -391,38 +398,74 @@ const LEGACY_TOOLBAR: ReadonlyArray<readonly [string, () => ReactNode]> = [
   ],
 ];
 const TOOLBAR = MODES_HEADER ? REAL_TOOLBAR : LEGACY_TOOLBAR;
+// `?fetched=1`: ONE side panel is the sample added plugin in its sealed frame, over a fake daemon port (fake time, no network).
+const FETCHED = params.get('fetched') === '1';
+const FETCHED_WALL = new DaemonWall('ws', {
+  request: async () => ({ status: 200, body: { now: '2026-12-17T20:00:00.000Z' } }),
+  listen: () => () => undefined,
+});
+function FetchedStand(): ReactNode {
+  const [source, setSource] = useState<string | undefined>(undefined);
+  const [height, setHeight] = useState(120);
+  const paint = useFramePaint();
+  useEffect(() => {
+    void fetch('/hello-panel.js')
+      .then(response => response.text())
+      .then(setSource);
+  }, []);
+  return (
+    <section data-fetched-panel="" data-side-panel="queue" style={{ minWidth: 0 }}>
+      {source === undefined ? null : (
+        <PluginFrame
+          height={Math.min(600, Math.max(40, height))}
+          mode="mount"
+          onFailed={() => undefined}
+          onResize={setHeight}
+          paint={paint}
+          panel="time"
+          pluginId="hello-panel"
+          source={source}
+          title="hello-panel time"
+          wall={FETCHED_WALL}
+        />
+      )}
+    </section>
+  );
+}
 const panelStand = (id: string) =>
-  function SidePanel({ intent, subject }: PanelProps): ReactNode {
-    // Ferrets' Instructions list opens a file in Files and brings Files on screen through the ferret's workspace.
-    const workspace = useFerretWorkspace();
-    return (
-      <section
-        data-intent={intent === undefined ? undefined : `${intent.action}#${String(intent.id)}`}
-        data-side-panel={id}
-        style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 6 }}
-      >
-        <h3 style={{ margin: 0, fontSize: 13 }}>{id}</h3>
-        <p style={{ margin: '4px 0 0', fontSize: 12, opacity: 0.7 }}>Fake {OWNER[id] ?? 'plugin'} panel.</p>
-        {/* A panel with a row that is wider than the pane (the Terminals panel's toolbar was): it must not give the whole pane a sideways scroll. */}
-        {id === 'terminals' ? (
-          <pre style={{ margin: '4px 0 0', minWidth: 520 }}>
-            session cwd · terminals unavailable · a row wider than the pane
-          </pre>
-        ) : null}
-        {id === 'instructions' ? (
-          <button
-            data-open-in-files=""
-            onClick={() => {
-              if (workspace !== null && workspace.ferret === subject) workspace.showPanel('files');
-            }}
-            type="button"
+  FETCHED && id === 'queue'
+    ? FetchedStand
+    : function SidePanel({ intent, subject }: PanelProps): ReactNode {
+        // Ferrets' Instructions list opens a file in Files and brings Files on screen through the ferret's workspace.
+        const workspace = useFerretWorkspace();
+        return (
+          <section
+            data-intent={intent === undefined ? undefined : `${intent.action}#${String(intent.id)}`}
+            data-side-panel={id}
+            style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 6 }}
           >
-            AGENTS.md
-          </button>
-        ) : null}
-      </section>
-    );
-  };
+            <h3 style={{ margin: 0, fontSize: 13 }}>{id}</h3>
+            <p style={{ margin: '4px 0 0', fontSize: 12, opacity: 0.7 }}>Fake {OWNER[id] ?? 'plugin'} panel.</p>
+            {/* A panel with a row that is wider than the pane (the Terminals panel's toolbar was): it must not give the whole pane a sideways scroll. */}
+            {id === 'terminals' ? (
+              <pre style={{ margin: '4px 0 0', minWidth: 520 }}>
+                session cwd · terminals unavailable · a row wider than the pane
+              </pre>
+            ) : null}
+            {id === 'instructions' ? (
+              <button
+                data-open-in-files=""
+                onClick={() => {
+                  if (workspace !== null && workspace.ferret === subject) workspace.showPanel('files');
+                }}
+                type="button"
+              >
+                AGENTS.md
+              </button>
+            ) : null}
+          </section>
+        );
+      };
 
 const stub = (id: string, screens: { id: string; path: string; label: string; order: number; icon: string }[]) =>
   manifestOf(id, {
