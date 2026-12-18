@@ -1,6 +1,6 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { type HeardWord, isStopWordOnly, type StreamStart } from '../../../contract/index.ts';
+import { type HeardWord, isStopWordOnly, type StreamStart, type TurnDecode } from '../../../contract/index.ts';
 import { STREAM_SAMPLE_RATE } from '../../../contract/stream.ts';
 import {
   type ClaimOutcome,
@@ -20,6 +20,7 @@ import {
 import { type Claim, DroppedTurns, type DroppedWindow } from '../speaker/dropped.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
 import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
+import { type StopSpan, stopCount, stopSpansOf, tiedToCaller } from '../speaker/stop-spans.ts';
 import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stretch.ts';
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
@@ -93,6 +94,12 @@ export class SpeakerGate {
   /** How the person's claims ended (the newest few), each repeated in the snapshots of the next {@link SPEAKER_CLAIM_SHOWN_MS}, then gone. */
   private claims: { readonly outcome: ClaimOutcome; readonly untilMs: number }[] = [];
   private audioMs = 0;
+  /** The audio handed to the engine so far (ms): the clock the engine's words and the windows share. */
+  private fedMs = 0;
+  /** Where the open turn's stop words were said, how many its last text held, and how much audio the engine had heard then. */
+  private stops: StopSpan[] = [];
+  private stopsHeard = 0;
+  private heardAtMs = 0;
   /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
   private reading: TurnReading | undefined;
   /** The open turn's audio (stage 2 cuts the caller's stretch from it), and that stretch once `embedRest` has made it. */
@@ -169,6 +176,10 @@ export class SpeakerGate {
     this.embeds = [];
     this.reading = undefined;
     this.audioMs = 0;
+    this.fedMs = 0;
+    this.stops = [];
+    this.stopsHeard = 0;
+    this.heardAtMs = 0;
     this.audio.clear();
     this.stretch = undefined;
     this.current = new WindowEmbedder(
@@ -183,7 +194,34 @@ export class SpeakerGate {
   feed(samples: Float32Array): Float32Array {
     if (this.current !== undefined) this.audio.push(samples);
     this.current?.push(samples);
+    this.fedMs += (samples.length / STREAM_SAMPLE_RATE) * 1000;
     return samples;
+  }
+
+  /**
+   * The engine's words of the open turn changed (`decoded`: what that decode covered). A stop word is placed in time: by the engine's own
+   * word times when it gives them, else by the audio the decode that first held it was the first to hear (from where the one before
+   * ended): the caller's window must overlap THAT, see `tie`.
+   */
+  heard(text: string | undefined, decoded: TurnDecode | undefined): void {
+    if (text === undefined || this.mode !== 'active' || this.current === undefined) return;
+    const found = stopCount(text);
+    if (decoded?.words !== undefined) this.stops = [...stopSpansOf(decoded.words)];
+    else if (found > this.stopsHeard)
+      this.stops.push({ startMs: decoded?.fromMs ?? this.heardAtMs, endMs: decoded?.toMs ?? this.fedMs });
+    this.stopsHeard = found;
+    this.heardAtMs = this.fedMs;
+    this.tie();
+  }
+
+  /**
+   * The verdict of a turn another voice opened moves to `me` only where the caller said a stop word: a window labelled `me` (the caller, at
+   * least the bare-stop bar) that overlaps the audio of a stop word. A `me` window anywhere else (her "yeah" over a TV) moves nothing, so
+   * the TV's own "no" or "wait" is never taken for hers. Never taken back inside the turn (the page cannot un-cut); the WORK is `judge`'s.
+   */
+  private tie(): void {
+    if (this.verdict?.turn === this.turn && this.verdict.verdict === 'other' && tiedToCaller(this.windows, this.stops))
+      this.verdict = { turn: this.turn, verdict: 'me' };
   }
 
   /**
@@ -483,14 +521,11 @@ export class SpeakerGate {
     this.windows.push({ startMs: window.startMs, endMs: window.endMs, score: seen.score, label: seen.label });
     this.embeds.push({ embedding: window.embedding, seconds: window.seconds });
     // The verdict for barge-in follows the turn. The first full window gives it (an `unsure` one is decided at the lone bar): the
-    // early path, unchanged. A later window that scores as the caller (label `me`, so >= bareStopScore and not a window the lock
-    // refused to count) moves `other` to `me`: the caller who speaks inside a turn another voice opened can cut the reply AUDIO, which
-    // is always safe. `me` is never taken back inside the turn (the page cannot un-cut), and a turn that stays `other` never reaches it.
-    // An echo window that scores as the caller counts the same: the reply is only ever CUT on it, the WORK is `judge`'s call.
+    // early path, unchanged. A later `other` moves to `me` only where a window of the caller overlaps a stop word (`tie`).
     const first = this.windows.length === 1;
     const me = seen.label === 'me' || (first && seen.label === 'unsure' && seen.score >= SPEAKER_THRESHOLDS.loneScore);
     if (first) this.verdict = { turn, verdict: me ? 'me' : 'other' };
-    else if (me && this.verdict?.turn === turn) this.verdict = { turn, verdict: 'me' };
+    else this.tie();
   }
 
   /**

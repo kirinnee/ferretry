@@ -139,18 +139,22 @@ describe('createSpeakerBarge: the lock states', () => {
 });
 
 describe('createSpeakerBarge: the verdict follows the turn (P1-3)', () => {
-  test('a stop word heard while the verdict is other is dropped for good: the turn moving to me releases nothing (round 2)', () => {
+  test('a stop word heard while the verdict is other is HELD: the move to me while hearing releases it once (round 3)', () => {
     const s = createSpeakerBarge();
     s.snapshot({ state: 'hearing', turn: 9, speaker: locked('other') });
     expect(s.words(9, 'the reply goes on Stop.')).toBe('drop');
     // the verdict being other again changes nothing, and it is no new resume
     expect(s.snapshot({ state: 'hearing', turn: 9, speaker: locked('other') })).toEqual({ resume: false, release: [] });
     expect(s.holdsPause).toBe(true);
-    // nothing in that text is tied to the caller: the window's me releases none of it, and the pause comes back
-    expect(s.snapshot({ state: 'hearing', turn: 9, speaker: locked('me') })).toEqual({ resume: false, release: [] });
+    // the daemon moved the turn to me because a window overlaps the stop word: the held text is released, and the pause comes back
+    expect(s.snapshot({ state: 'hearing', turn: 9, speaker: locked('me') })).toEqual({
+      resume: false,
+      release: [{ turn: 9, text: 'the reply goes on Stop.' }],
+    });
+    expect(s.snapshot({ state: 'hearing', turn: 9, speaker: locked('me') }).release).toEqual([]); // once
     expect(s.holdsPause).toBe(false);
     expect(s.everOther(9)).toBe(true);
-    expect(s.words(9, 'the reply goes on Stop. Stop.')).toBe('go'); // the first revision after the window added a stop word
+    expect(s.words(9, 'the reply goes on Stop. Stop.')).toBe('go');
   });
 
   test('a turn that stays other releases nothing, and the stop word of an earlier turn is not given to a later one', () => {
@@ -258,7 +262,7 @@ describe('barge-in while locked', () => {
     expect(r.effects).toEqual(['pause', 'resume']);
   });
 
-  test('a turn another voice opened: a stop word heard while the verdict is other cuts nothing; the caller’s new "Stop." after the window pauses + cuts', () => {
+  test('a turn another voice opened: a stop word heard while the verdict is other cuts nothing until the turn moves to me, then it cuts', () => {
     const r = rig();
     r.hearing(locked('other'));
     r.feed(SPEECH, 10); // the other voice: no pause at all
@@ -266,9 +270,7 @@ describe('barge-in while locked', () => {
     r.feed(SPEECH, 10); // the caller joins in: still other, still nothing
     r.wiring.words({ turn: 3, text: 'the reply goes on Stop.' });
     expect(r.effects).toEqual([]);
-    r.update(locked('me')); // a window scored as the caller: the words so far are still the other voice's
-    expect(r.effects).toEqual([]);
-    r.wiring.words({ turn: 3, text: 'the reply goes on Stop. Stop.' });
+    r.update(locked('me')); // a window scored as the caller where the stop word is: the held word is hers
     expect(r.effects).toEqual(['stop']);
     r.feed(SPEECH, 10);
     expect(r.effects).toEqual(['stop']); // already cut: not paused again
@@ -358,19 +360,17 @@ describe('a turn another voice opened never lets that voice’s words through on
     expect(r.effects).toEqual([]);
   });
 
-  test('a "Stop." heard under other is not released by the window; the caller’s next one cuts once', () => {
+  test('a "Stop." heard under other is held and cut at once when the turn moves to me; the caller’s next one cuts nothing more', () => {
     const r = rig();
     r.hearing(locked('other'));
     r.feed(SPEECH, 10);
     r.wiring.words({ turn: 3, text: 'and the weather tomorrow Stop.' });
     expect(r.effects).toEqual([]);
     r.update(locked('me'));
-    expect(r.effects).toEqual([]);
+    expect(r.effects.filter(each => each === 'stop')).toHaveLength(1);
     r.wiring.words({ turn: 3, text: 'and the weather tomorrow Stop. Stop.' });
     expect(r.effects.filter(each => each === 'stop')).toHaveLength(1);
     expect(r.effects).not.toContain('interruptWork');
-    r.wiring.words({ turn: 3, text: `${TV} Stop. Stop. wait` });
-    expect(r.effects.filter(each => each === 'stop')).toHaveLength(1);
   });
 
   test('a stop word said after the move to me is a cut of the reply audio', () => {
@@ -395,50 +395,62 @@ describe('a turn another voice opened never lets that voice’s words through on
   });
 });
 
-describe('a stop word in an ever-other turn is the caller’s only when it is NEW after the window that vouched (round 2)', () => {
-  test('A: reply playing, the TV’s “no” before the window, then a window me and more TV: no cut', () => {
+describe('the daemon moves a turn to me only where a window overlaps a stop word, so the page trusts the move (round 3)', () => {
+  test('a stale revision between the move and the stop word does not spend anything: the stop word still cuts', () => {
+    const s = createSpeakerBarge();
+    s.snapshot({ state: 'hearing', turn: 3, speaker: locked('other') });
+    s.words(3, 'the game is on');
+    s.snapshot({ state: 'hearing', turn: 3, speaker: locked('me') });
+    expect(s.words(3, 'the game is on tonight and')).toBe('drop'); // two real words: not hers, and nothing is spent
+    expect(s.words(3, 'the game is on tonight and stop they are')).toBe('go');
+  });
+
+  test('wiring: a stale revision between the move and the stop word, then the stop word: one cut', () => {
     const r = rig();
     r.hearing(locked('other'));
     r.feed(SPEECH, 10);
-    r.wiring.words({ turn: 3, text: 'no way the game is tied' });
-    r.update(locked('me')); // a window scored as the caller (a “yeah”)
-    r.wiring.words({ turn: 3, text: 'no way the game is tied yeah and the crowd' });
+    r.wiring.words({ turn: 3, text: 'the game is on' });
     r.update(locked('me'));
+    r.wiring.words({ turn: 3, text: 'the game is on tonight and' });
+    r.wiring.words({ turn: 3, text: 'the game is on tonight and stop they are' });
+    expect(r.effects.filter(each => each === 'stop')).toHaveLength(1);
+    expect(r.effects).not.toContain('interruptWork');
+  });
+
+  test('wiring: the stop word revision came BEFORE the move: the move cuts at once (it was held, not dropped)', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'the game is on tonight Stop.' });
+    r.wiring.words({ turn: 3, text: 'the game is on tonight Stop. and the' });
+    expect(r.effects).toEqual([]);
+    r.update(locked('me'));
+    expect(r.effects.filter(each => each === 'stop')).toHaveLength(1);
+    r.wiring.words({ turn: 3, text: 'the game is on tonight Stop. and the crowd' });
+    expect(r.effects.filter(each => each === 'stop')).toHaveLength(1); // once
+  });
+
+  test('wiring: two real words in a turn that was ever other stay dropped after the move, and never interrupt the work', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'please change the game' });
+    r.update(locked('me'));
+    r.wiring.words({ turn: 3, text: 'please change the game is on tonight' });
     expect(r.effects).not.toContain('stop');
     expect(r.effects).not.toContain('interruptWork');
   });
 
-  test('B: working, the TV’s “wait” held under other, then a window me: no interruption, no cut', () => {
-    const r = workRig();
-    r.snap('hearing', 'other', 75);
-    r.wiring.words({ turn: 3, text: 'wait for it the results are' });
-    r.snap('hearing', 'me');
-    r.wiring.words({ turn: 3, text: 'wait for it the results are in' });
-    expect(r.effects).toEqual([]);
-  });
-
-  test('a TV “no” in a revision after the first one that followed the window is dropped as well', () => {
+  test('a turn that stays other never cuts, whatever it held', () => {
     const r = rig();
     r.hearing(locked('other'));
     r.feed(SPEECH, 10);
-    r.wiring.words({ turn: 3, text: 'the game is tied' });
-    r.update(locked('me'));
-    r.wiring.words({ turn: 3, text: 'the game is tied and the crowd' });
-    r.wiring.words({ turn: 3, text: 'the game is tied and the crowd says no' });
+    r.wiring.words({ turn: 3, text: 'no way the game is tied' });
+    r.wiring.words({ turn: 3, text: 'no way the game is tied yeah and the crowd' });
+    r.update(locked('other'));
+    r.wiring.snapshot({ state: 'working', turn: 3, speaker: locked('other') });
     expect(r.effects).not.toContain('stop');
-  });
-
-  test('the caller’s “Stop.” said after the TV’s words and vouched by a window: one pause and one cut', () => {
-    const r = rig();
-    r.hearing(locked('other'));
-    r.feed(SPEECH, 10);
-    r.wiring.words({ turn: 3, text: 'and the weather tomorrow' });
-    r.update(locked('me'));
-    r.feed(SPEECH, 10);
-    r.wiring.words({ turn: 3, text: 'and the weather tomorrow Stop.' });
-    r.update(locked('me'));
-    r.wiring.words({ turn: 3, text: 'and the weather tomorrow Stop. will be sunny' });
-    expect(r.effects).toEqual(['pause', 'stop']);
+    expect(r.effects).not.toContain('interruptWork');
   });
 
   test('working: the caller’s “Stop.” in that turn cuts nothing it should not and never interrupts the work from the page', () => {
@@ -450,18 +462,12 @@ describe('a stop word in an ever-other turn is the caller’s only when it is NE
     expect(r.effects).not.toContain('interruptWork');
   });
 
-  test('the pure gate: a stop word already in the text at the window drops; one added after it goes, once', () => {
-    const s = createSpeakerBarge();
-    s.snapshot({ state: 'hearing', turn: 3, speaker: locked('other') });
-    expect(s.words(3, 'the game is tied wait')).toBe('drop');
-    expect(s.snapshot({ state: 'hearing', turn: 3, speaker: locked('me') }).release).toEqual([]);
-    expect(s.words(3, 'the game is tied wait for it')).toBe('drop');
-    const t = createSpeakerBarge();
-    t.snapshot({ state: 'hearing', turn: 3, speaker: locked('other') });
-    t.words(3, 'the game is tied'); // the TV's words (dropped under other)
-    t.snapshot({ state: 'hearing', turn: 3, speaker: locked('me') });
-    expect(t.words(3, 'the game is tied Stop.')).toBe('go');
-    expect(t.words(3, 'the game is tied Stop. no')).toBe('drop');
+  test('working: a held stop word released by the move never interrupts the work', () => {
+    const r = workRig();
+    r.snap('hearing', 'other', 75);
+    r.wiring.words({ turn: 3, text: 'wait for it the results are' });
+    r.snap('hearing', 'me');
+    expect(r.effects).not.toContain('interruptWork');
   });
 });
 
