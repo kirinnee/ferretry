@@ -240,7 +240,7 @@ terminals opened, secrets used — is [docs/audit.md](docs/audit.md): a bounded 
 **names and ids only**, read through `GET /v1/audit`, `fy daemon audit` and Settings › ‹machine› › Machine › Security log.
 
 A machine's configuration is **one human-editable YAML file per building block** under
-`$FY_HOME/config/` (`host.yaml`, `plugins.yaml`, `gate.yaml`, `runtimes.yaml`, `warden.yaml`, `lessons.yaml`, `voice.yaml`,
+`$FY_HOME/config/` (`host.yaml`, `plugins.yaml`, `gate.yaml`, `runtimes.yaml`, `warden.yaml`, `lessons.yaml`, `writing.yaml`, `voice.yaml`,
 `limits.yaml`, `harness-<harness>.yaml` and one file per plugin that has settings; the named folders `logins/`, `profiles/`,
 `runtimes/`, `models/`, `mcp/`, `skills/`, `instructions/`, `model-sets/` and the per-harness `claude-code/` and `codex/`
 settings and hooks), and **the files are the source of truth** — the app, `fy` and agents are
@@ -249,6 +249,11 @@ authority is **held until the owner confirms it** (the tighter version stays in 
 file is refused**, and every write edits only the changed keys so comments survive. The old
 `fleet/config.yaml` is ignored, never read, converted or refused. The contract is
 [docs/config-files.md](docs/config-files.md).
+
+**Simple mode** (`simple: on` in `config/plugins.yaml`; `fy daemon simple on|off`; Settings › General) turns off every plugin,
+built-in ones too, and keeps only the core and a fixed chat set (`chatSet: true` in the manifest; closed by the
+`chat-set-closed` check): just a chat. Turning it off is a loosening, held for the owner. The exact lists, where the
+passkey UI lives and the declared gaps are [docs/simple-mode.md](docs/simple-mode.md).
 
 **Lessons** are rules learned from ferrets ([docs/lessons.md](docs/lessons.md)). The passive switch only
 decides whether a ferret is **instructed** to file them (`fy lesson suggest "<rule>" --scope global|repo`);

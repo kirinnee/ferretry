@@ -3,24 +3,15 @@
  * daemon did not mean is refused here instead of drawn wrong. Nothing is cached in this folder: a read is one call.
  */
 import type { ReadPress } from '@ferretry/app/ui';
+import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import { type CiJobLog, CiJobLogSchema } from '../../../contract/job-log.ts';
 import { type CiRun, CiRunSchema } from '../../../contract/wire.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { RepoRef } from '../../../contract/wire.ts';
 
-/** The one client call this folder uses. */
-export interface CiClient {
-  call<Answer = unknown>(
-    route: string,
-    init?: {
-      readonly params?: Readonly<Record<string, string>>;
-      readonly query?: Readonly<Record<string, string>>;
-      readonly signal?: AbortSignal;
-      readonly quiet?: boolean;
-    },
-  ): Promise<Answer>;
-}
+/** The one client call this folder uses (the reads, and the re-run's one write). */
+export type CiClient = Pick<PluginClient, 'call'>;
 
 export const RUNS_ROUTE = 'GET /v1/pulls/:project/:repo/runs';
 export const RUN_ROUTE = 'GET /v1/pulls/:project/:repo/runs/:runId';

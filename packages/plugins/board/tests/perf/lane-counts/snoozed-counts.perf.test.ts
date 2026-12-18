@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { percentileOf } from '@ferretry/std/testing/gaps';
 import { DROPPED_LANES_SQL, SNOOZED_LANES_SQL } from '../../../daemon/adapters/store/snoozed-lanes.ts';
 import { PROJECT } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -22,7 +23,10 @@ import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 const BOUND = 5_000;
 const PROJECTS = 20;
 const LANES = ['plan', 'todo', 'implement', 'review', 'test', 'merged', 'released', 'closed'] as const;
-const SAMPLES = 40;
+/** A p99 needs 101 samples before it ignores one slow one (at 100 or fewer it is the max). */
+const SAMPLES = 101;
+/** Rounds of the 20-project loops: 40 x 20 = 800 per-project samples, already a p99; the whole-read p99 uses SAMPLES. */
+const PROJECT_ROUNDS = 40;
 const P99_MS = 50;
 /** One counts read is two statements per project, 40 round trips to the worker for 20 projects. */
 const WHOLE_P99_MS = 100;
@@ -109,10 +113,7 @@ const seed = (file: string, cards: number, projects: number, shapeOf: (n: number
   return { snoozed: expected, dropped: droppedExpected };
 };
 
-const p99Of = (times: number[]): number => {
-  times.sort((a, b) => a - b);
-  return times[Math.min(times.length - 1, Math.ceil(times.length * 0.99) - 1)] ?? Infinity;
-};
+const p99Of = (times: number[]): number => percentileOf(times, 0.99);
 
 let rig: BoardDbRig | undefined;
 afterEach(async () => {
@@ -227,7 +228,7 @@ describe('dropped counts at the board bound', () => {
     // Act
     const each: number[] = [];
     let seen: Record<string, Record<string, number>> = {};
-    for (let sample = 0; sample < SAMPLES; sample += 1) {
+    for (let sample = 0; sample < PROJECT_ROUNDS; sample += 1) {
       seen = {};
       for (let project = 0; project < PROJECTS; project += 1) {
         const one = performance.now();

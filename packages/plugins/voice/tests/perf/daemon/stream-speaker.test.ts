@@ -1,12 +1,23 @@
 import { expect, test } from 'bun:test';
+import { callProblems, describeCalls, P90_CALLS } from '@ferretry/std/testing/gaps';
 import { CALLER, FakeEmbedder, started, turn } from '../../support/daemon/speaker-rig.ts';
 
 /**
  * SPEAKER LOCK PERF: what the voiceprint adds to the end of a turn, on the real clock (fake embedder and engine: this is the
  * plumbing, not TitaNet). The last embed runs beside the decode, so a 30 ms embed beside a 30 ms decode must not make the verdict
  * 30 ms later than the words. Correctness is `tests/unit/daemon/stream-speaker.test.ts`.
+ *
+ * Each scenario costs 0.4-0.9 s of real waiting (the embed and decode delays ARE the scenario, so there is no smaller fixture:
+ * halving them would halve the 15 ms and 60 ms budgets against the same timer jitter), so each is run 11 times and judged by
+ * the p90 of the 11 (`callProblems`, owner rule 2026-12-17: a perf test asserts a percentile, never the max of one sample).
+ * Budgets are unchanged. A run's answers (a verdict was logged, exactly one) are asserted on every call.
  */
-test('a 30 ms embed beside a 30 ms decode: the verdict is ready when the words are (under 15 ms later)', async () => {
+const CALLS = P90_CALLS;
+/** 11 runs of up to a second each: bun's own 5 s per-test default is not enough. */
+const TEST_TIMEOUT_MS = 60_000;
+
+/** One run of the 30 ms / 30 ms scenario: how long after the words the verdict was logged. */
+const verdictLag = async (): Promise<number> => {
   let decodeEnded = 0;
   const fake = new FakeEmbedder();
   fake.delayMs = 30;
@@ -23,10 +34,19 @@ test('a 30 ms embed beside a 30 ms decode: the verdict is ready when the words a
   for (let at = 0; at < 50 && !r.logs.some(line => line.fields?.verdict !== undefined); at += 1) await r.talk(200);
   const judged = r.logs.find(line => line.fields?.verdict !== undefined);
   expect(judged).toBeDefined();
-  const added = (judged?.at ?? 0) - decodeEnded;
-  console.log(`speaker lock: verdict ${added.toFixed(1)} ms after the words (embed 30 ms, decode 30 ms)`);
-  expect(added).toBeLessThan(15);
-});
+  return (judged?.at ?? 0) - decodeEnded;
+};
+
+test(
+  'a 30 ms embed beside a 30 ms decode: the verdict is ready when the words are (under 15 ms later)',
+  async () => {
+    const lags: number[] = [];
+    for (let call = 0; call < CALLS; call += 1) lags.push(await verdictLag());
+    console.log(`speaker lock: verdict after the words (embed 30 ms, decode 30 ms): ${describeCalls(lags, 15)}`);
+    expect(callProblems(lags, 15)).toEqual([]);
+  },
+  TEST_TIMEOUT_MS,
+);
 
 /**
  * THE LATENCY TAIL (rhodes measured lock ON against OFF: median +0 ms, p95 +241 ms). The end of a turn must pay only the embed's
@@ -72,14 +92,22 @@ const endOfTurn = async (speech: number) => {
 test.each([3_600, 4_000, 4_400, 4_600])(
   'a 120 ms embed beside a 100 ms decode adds only the excess (speech of %i ms): both embeds start at the end of speech',
   async speech => {
-    const done = await endOfTurn(speech);
+    const added: number[] = [];
+    const startOffsets: number[] = [];
+    for (let call = 0; call < CALLS; call += 1) {
+      const done = await endOfTurn(speech);
+      expect(done.judged).toBe(1);
+      added.push(done.added);
+      // How far from the decode's start the nearest embed started: the stretch began with the decode (the last window too,
+      // when the audio needs one), never after it. No embed at all is a failure (infinitely far).
+      startOffsets.push(Math.min(Number.POSITIVE_INFINITY, ...done.starts.map(at => Math.abs(at))));
+    }
     console.log(
-      `speaker lock: verdict ${done.added.toFixed(1)} ms after the words (embed 120 ms, decode 100 ms, speech ${speech} ms)`,
+      `speaker lock (embed 120 ms, decode 100 ms, speech ${speech} ms): verdict after the words ${describeCalls(added, 60)}; nearest embed start ${describeCalls(startOffsets, 25)}`,
     );
-    expect(done.judged).toBe(1);
-    // The stretch began with the decode (the last window too, when the audio needs one), never after it.
-    expect(done.starts.filter(at => Math.abs(at) <= 25).length).toBeGreaterThanOrEqual(1);
+    expect(callProblems(startOffsets, 25)).toEqual([]);
     // 20 ms of excess and a margin for a loaded machine; two embeds one after the other would be 140 and more.
-    expect(done.added).toBeLessThan(60);
+    expect(callProblems(added, 60)).toEqual([]);
   },
+  TEST_TIMEOUT_MS,
 );

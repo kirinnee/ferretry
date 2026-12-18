@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { decodeEvents, eventEntries, eventSession, eventUsage } from '../../daemon/lib/events.ts';
+import {
+  decodeEvents,
+  decodeTail,
+  eventEntries,
+  eventSession,
+  eventUsage,
+  replyDraft,
+} from '../../daemon/lib/events.ts';
 
 const fixture = async () => decodeEvents(await readFile(new URL('../fixtures/events.jsonl', import.meta.url), 'utf8'));
 
@@ -81,4 +88,82 @@ test('edge shapes: a string or empty tool result, a detailed result, a tool resu
   expect(entries[3]?.data).toEqual({ error: 'rate limited' });
   expect(entries[4]?.data).toEqual({ error: 'error' });
   expect(entries[5]).not.toHaveProperty('tools');
+});
+
+const wire = (id: string, type: string, data: unknown = {}) =>
+  JSON.stringify({ id, type, timestamp: '2026-11-28T08:00:00.000Z', data });
+const delta = (id: string, piece: unknown) => wire(id, 'assistant.message_delta', { deltaContent: piece });
+const draftOf = (lines: readonly string[], whole = true) => replyDraft(decodeEvents(lines.join('\n')), whole);
+
+test('a draft is the delta pieces since the last block end, joined in order, named by the first delta', () => {
+  expect(
+    draftOf([wire('u', 'user.message', { content: 'hi' }), delta('d1', 'Two '), delta('d2', 'fi'), delta('d3', 'les')]),
+  ).toEqual({
+    id: 'd1',
+    text: 'Two files',
+  });
+  // Usage and title events between deltas are not block ends.
+  expect(draftOf([delta('d1', 'a'), wire('x', 'assistant.usage', {}), delta('d2', 'b')])).toEqual({
+    id: 'd1',
+    text: 'ab',
+  });
+});
+
+test('a delta run the final message already follows is not a draft', () => {
+  expect(draftOf([delta('d1', 'Tw'), wire('m', 'assistant.message', { content: 'Two.' })])).toBeUndefined();
+  expect(draftOf([])).toBeUndefined();
+  expect(draftOf([wire('u', 'user.message', { content: 'hi' })])).toBeUndefined();
+});
+
+test('two blocks with a tool between: only the block after the tool is the draft, with its own id', () => {
+  expect(
+    draftOf([
+      delta('d1', 'Looking'),
+      wire('s', 'tool.execution_start', { toolCallId: 'c' }),
+      wire('r', 'tool.execution_complete', { toolCallId: 'c' }),
+      delta('d2', 'Two '),
+      delta('d3', 'files'),
+    ]),
+  ).toEqual({ id: 'd2', text: 'Two files' });
+  // A tool start alone ends the earlier block; a session error ends it too.
+  expect(draftOf([delta('d1', 'a'), wire('s', 'tool.execution_start', {})])).toBeUndefined();
+  expect(draftOf([delta('d1', 'a'), wire('e', 'session.error', {}), delta('d2', 'b')])).toEqual({
+    id: 'd2',
+    text: 'b',
+  });
+});
+
+test('empty, missing and non-text pieces add nothing and never name the draft', () => {
+  expect(
+    draftOf([delta('d1', ''), delta('d2', 7), wire('d3', 'assistant.message_delta', {}), delta('d4', 'ok')]),
+  ).toEqual({
+    id: 'd4',
+    text: 'ok',
+  });
+  expect(draftOf([delta('d1', ''), wire('d2', 'assistant.message_delta', { deltaContent: null })])).toBeUndefined();
+});
+
+test('garbage lines and a half-written last line are skipped; the draft keeps what is whole', () => {
+  expect(
+    draftOf([delta('d1', 'ab'), 'not json at all', '{"id":"d2","type":"assistant.mess', delta('d3', 'cd')]),
+  ).toEqual({
+    id: 'd1',
+    text: 'abcd',
+  });
+  expect(draftOf([delta('d1', 'ab'), delta('d1', 'ab')])).toEqual({ id: 'd1', text: 'ab' });
+});
+
+test('a window that starts inside the file drops its first (cut) line, and a run it cannot see the start of is no draft', () => {
+  const cutLine = delta('d0', 'tail of a cut line').slice(5);
+  const window = [cutLine, wire('m', 'assistant.message', { content: 'x' }), delta('d1', 'ab'), delta('d2', 'cd')].join(
+    '\n',
+  );
+  expect(decodeTail(window, false).map(event => event.id)).toEqual(['m', 'd1', 'd2']);
+  expect(decodeTail(window, true).map(event => event.id)).toEqual(['m', 'd1', 'd2']);
+  expect(decodeTail(cutLine, false)).toEqual([]);
+  expect(replyDraft(decodeTail(window, false), false)).toEqual({ id: 'd1', text: 'abcd' });
+  // No block end inside the window: the run may have begun before it.
+  const unproven = [cutLine, delta('d1', 'ab'), delta('d2', 'cd')].join('\n');
+  expect(replyDraft(decodeTail(unproven, false), false)).toBeUndefined();
+  expect(replyDraft(decodeTail(unproven, true), true)).toEqual({ id: 'd1', text: 'abcd' });
 });

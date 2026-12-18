@@ -1,6 +1,7 @@
 import { definePlugin, panel, route } from '@ferretry/kernel/manifest';
 import type { ConfigDef } from '@ferretry/kernel/contract';
 import { Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
+import { AcpPort } from '@ferretry/plugin-acp/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { ANTIGRAVITY, ANTIGRAVITY_CONFIG, ANTIGRAVITY_HOMES, ANTIGRAVITY_RELEASE_HOST } from './contract/index.ts';
 
@@ -10,7 +11,10 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['harness'],
+  /** The ACP runner: agy runs as `agy acp` on it, with no pane (docs/reply-streaming.md). */
+  uses: { acp: AcpPort },
   data: { config: [ANTIGRAVITY_CONFIG as ConfigDef], state: [ANTIGRAVITY_HOMES] },
   actions: {
     routes: [

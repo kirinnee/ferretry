@@ -76,7 +76,7 @@ describe('every successful verdict request stamps its row and answers from the s
     expect(again.status).toBe(200);
     expect(stamp('v2')).toHaveLength(1);
     // the id is spent: a finding under it is a conflict and writes nothing
-    expect((await post('findings', { findings: [FINDING] }, 'v2')).status).toBe(409);
+    expect((await post('findings', { sha: HEAD, findings: [FINDING] }, 'v2')).status).toBe(409);
     expect(w.db.rows('SELECT id FROM findings')).toHaveLength(0);
     // and after the round enters judging the exact retry still answers what it was told
     await store.updateRound('judging', TASK, 1, { state: 'judging' });
@@ -182,7 +182,7 @@ describe('a checkpoint is bounded where it is written and never stops a reviewer
     const { w, post } = await rig();
     // planted past the bound (a row an older writer or a hand left): the worker's point read refuses it whole
     w.db.exec('UPDATE rounds SET checkpoint = ?', [JSON.stringify({ output: 'x'.repeat(1024 * 1024) })]);
-    expect((await post('findings', { findings: [FINDING] })).status).toBe(200);
+    expect((await post('findings', { sha: HEAD, findings: [FINDING] })).status).toBe(200);
     expect((await post('verdict', READY)).status).toBe(200);
     await w.host.stop();
   });
@@ -211,7 +211,7 @@ describe('round show answers in byte-bounded pages, and a cursor reaches every f
         text: `r${String(batch)}-${String(at)}`.padEnd(2000, char),
         evidence: Array.from({ length: 5 }, (_w, e) => ({ kind: 'test', detail: `e${String(e)}`.padEnd(2000, char) })),
       }));
-      const res = await rig_.post('findings', { findings: sent }, `seed-${String(batch)}`);
+      const res = await rig_.post('findings', { sha: HEAD, findings: sent }, `seed-${String(batch)}`);
       expect(res.status).toBe(200);
       ids.push(...res.json<FindingsAnswer>().findings.map(each => each.id));
     }
@@ -278,7 +278,7 @@ describe('round show answers in byte-bounded pages, and a cursor reaches every f
 
   test('the route answers pages and refuses a cursor that is not one', async () => {
     const r = await rig();
-    await r.post('findings', { findings: [FINDING] });
+    await r.post('findings', { sha: HEAD, findings: [FINDING] });
     const first = await r.w.host.request('GET', `/v1/rounds/${TASK}`);
     expect(first.json<RoundsAnswer>().more).toEqual({ findings: null, rulings: null });
     const get = (query: Record<string, string>) => r.w.host.request('GET', `/v1/rounds/${TASK}`, { query });
@@ -309,7 +309,7 @@ describe('rulings whose raw text columns would encode larger than they are store
         text: `t${String(batch)}-${String(at)}`,
         evidence: [],
       }));
-      const res = await r.post('findings', { findings: sent }, `probe-${String(batch)}`);
+      const res = await r.post('findings', { sha: HEAD, findings: sent }, `probe-${String(batch)}`);
       expect(res.status).toBe(200);
       ids.push(...res.json<FindingsAnswer>().findings.map(each => each.id));
     }
@@ -363,7 +363,7 @@ describe('rulings whose raw text columns would encode larger than they are store
   ];
   test.each(REFUSED)('%s in any word is a 400 and writes nothing', async (_name, bad) => {
     const { w, post, store } = await rig();
-    await post('findings', { findings: [FINDING] });
+    await post('findings', { sha: HEAD, findings: [FINDING] });
     const text = `a${bad}b`;
     for (const finding of [
       { ...FINDING, text },
@@ -372,7 +372,7 @@ describe('rulings whose raw text columns would encode larger than they are store
       { ...FINDING, issue: text },
       { ...FINDING, evidence: [{ kind: 'test', detail: text }] },
     ]) {
-      expect((await post('findings', { findings: [finding] }, 'bad-f')).status).toBe(400);
+      expect((await post('findings', { sha: HEAD, findings: [finding] }, 'bad-f')).status).toBe(400);
     }
     for (const words of [
       ruling(text),
@@ -389,9 +389,9 @@ describe('rulings whose raw text columns would encode larger than they are store
 
   test('tab, newline and ordinary Unicode are kept', async () => {
     const { w, post, store } = await rig();
-    expect((await post('findings', { findings: [{ ...FINDING, text: 'one\n\ttwo \u00e9 \u{1f600}' }] })).status).toBe(
-      200,
-    );
+    expect(
+      (await post('findings', { sha: HEAD, findings: [{ ...FINDING, text: 'one\n\ttwo \u00e9 \u{1f600}' }] })).status,
+    ).toBe(200);
     expect((await store.addRuling('ok', 'fy-lead', TASK, ruling('line\none\ttab'))).ok).toBe(true);
     await w.host.stop();
   });
@@ -430,7 +430,10 @@ describe('a retry that raced its own original answers the stored result, never a
   > = {
     findings: {
       send: (service: RoundsService, id: string, words?: string) =>
-        service.submitFindings(HELPER, id, TASK, { findings: [{ ...FINDING, text: words ?? FINDING.text }] } as never),
+        service.submitFindings(HELPER, id, TASK, {
+          sha: HEAD,
+          findings: [{ ...FINDING, text: words ?? FINDING.text }],
+        } as never),
       guarded: 'submitFindings',
     },
     verdict: {
@@ -508,13 +511,13 @@ describe('a checkpoint that is not well-formed text is a 400, never a digest fai
 describe('a receipt is exactly the rows of the write it answers', () => {
   test('after the request row expires, the same id on a new submission answers only its own ids', async () => {
     const { w, post, store } = await rig();
-    const first = await post('findings', { findings: [FINDING] }, 'reused');
+    const first = await post('findings', { sha: HEAD, findings: [FINDING] }, 'reused');
     expect(first.json<FindingsAnswer>().findings).toHaveLength(1);
     // the seven-day sweep removes the request row; the findings stay
     w.db.exec("DELETE FROM requests WHERE caller = 'fy-helper' AND request_id = 'reused'");
     const second = await post(
       'findings',
-      { findings: [{ ...FINDING, text: 'a new finding under the same id' }] },
+      { sha: HEAD, findings: [{ ...FINDING, text: 'a new finding under the same id' }] },
       'reused',
     );
     expect(second.status).toBe(200);
@@ -522,7 +525,7 @@ describe('a receipt is exactly the rows of the write it answers', () => {
     // and its own exact retry answers the same one id, not both
     const retry = await post(
       'findings',
-      { findings: [{ ...FINDING, text: 'a new finding under the same id' }] },
+      { sha: HEAD, findings: [{ ...FINDING, text: 'a new finding under the same id' }] },
       'reused',
     );
     expect(retry.json<FindingsAnswer>()).toEqual(second.json<FindingsAnswer>());
@@ -542,7 +545,7 @@ describe('malformed Unicode is a 400 at the word boundary, before any digest', (
   ])('a lone surrogate in a finding’s %s', async (_name, finding) => {
     const { w, post } = await rig();
     // JSON.stringify writes the lone surrogate as an escape, which is exactly what a client can send
-    const res = await post('findings', { findings: [finding] }, 'bad-1');
+    const res = await post('findings', { sha: HEAD, findings: [finding] }, 'bad-1');
     expect(res.status).toBe(400);
     expect(w.db.rows('SELECT id FROM findings')).toHaveLength(0);
     expect(w.db.rows("SELECT 1 FROM requests WHERE request_id = 'bad-1'")).toHaveLength(0);
@@ -551,7 +554,7 @@ describe('malformed Unicode is a 400 at the word boundary, before any digest', (
 
   test('a lone surrogate in a ruling’s words is refused before the digest, and a paired one is kept', async () => {
     const { w, post, store } = await rig();
-    await post('findings', { findings: [FINDING] });
+    await post('findings', { sha: HEAD, findings: [FINDING] });
     const ruling = (reason: string, id: string, given: { kind: 'test'; detail: string }[] = []) =>
       store.addRuling(id, 'fy-lead', TASK, { findingId: 'fnd-1', round: 1, ruledBy: 'lead', reason, given });
     await expect(ruling('why \udc00', 'r-1')).rejects.toMatchObject({ status: 400 });

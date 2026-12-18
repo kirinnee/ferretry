@@ -18,6 +18,7 @@ import {
 import { parseEntries, parseEntry, parseUsage } from '../../../daemon/lib/harness/transcript.ts';
 import { CLAUDE_PROMPTS_SEEN, fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import { CLAUDE_COMPACTION_HOOKS } from '../../../daemon/lib/harness/compaction.ts';
+import { withSignalHooks } from '../../../daemon/lib/harness/signal-hook.ts';
 import { readdirSync } from 'node:fs';
 
 const settings = new Map([
@@ -111,7 +112,7 @@ describe('homeText', () => {
         ...(permissionMode === 'skip'
           ? { skipDangerousModePermissionPrompt: true }
           : { skipAutoPermissionPrompt: true }),
-        hooks: { ...CLAUDE_COMPACTION_HOOKS },
+        hooks: withSignalHooks({ ...CLAUDE_COMPACTION_HOOKS }),
       });
       should(JSON.parse(text.claudeJson)).eql({
         hasCompletedOnboarding: true,
@@ -591,9 +592,9 @@ describe('the question tool (^A527, again 2026-11-17: withheld from EVERY ferret
   });
 
   // M7: a runtime that turns the tool back on has its open form read off the pane, so the layer writes no hook for it.
-  it('writes no PreToolUse hook on AskUserQuestion, so the flag overlay carries the compaction hooks alone', () => {
+  it('writes no PreToolUse hook on AskUserQuestion, so the flag overlay carries the compaction and report hooks alone', () => {
     for (const mode of ['auto', 'skip'] as const) {
-      should(fixedLayer(mode, '/f').overlay.hooks).eql({ ...CLAUDE_COMPACTION_HOOKS });
+      should(fixedLayer(mode, '/f').overlay.hooks).eql(withSignalHooks({ ...CLAUDE_COMPACTION_HOOKS }));
       should(JSON.stringify(fixedLayer(mode, '/f'))).not.containEql('AskUserQuestion');
     }
   });

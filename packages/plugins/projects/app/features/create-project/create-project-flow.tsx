@@ -17,6 +17,7 @@ import type {
   ProjectRegistration,
   ProjectsConnectAccount,
   RegisterProjectRequest,
+  RestoreChoice,
 } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { saveProjectSettings } from '../../lib/settings-api.ts';
@@ -119,12 +120,14 @@ export function CreateProjectFlow({
     })).catch(() => undefined);
   }, [client, finished]);
 
-  const create = (confirmHome = false): void => {
+  const create = (confirmHome = false, restore?: RestoreChoice): void => {
     const { request: drafted } = createVerdict(draft);
     if (drafted === null) return;
     // "Use my home folder anyway" is the person's word, sent only with the request for the folder they were warned about.
-    const request: RegisterProjectRequest =
+    // "Bring back the board" or "Start fresh" is the answer to the daemon's offer, sent with the same request it was made for.
+    const confirmed: RegisterProjectRequest =
       confirmHome && drafted.kind === 'existing-folder' ? { ...drafted, confirmHome: true } : drafted;
+    const request: RegisterProjectRequest = restore === undefined ? confirmed : { ...confirmed, restore };
     setRegistering(request);
     void onRegister(request).then(accepted => {
       if (!accepted) setRegistering(null);

@@ -43,6 +43,7 @@ describe('the sessions MCP lists, over the mounted route', () => {
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => new Map() },
         clock: { nowMs: () => 0 },
+        lifecycle: { onStop: () => undefined },
         roots: { root: () => ({}) },
       } as unknown as DaemonContext<typeof manifest>['kernel'],
     } as DaemonContext<typeof manifest>);

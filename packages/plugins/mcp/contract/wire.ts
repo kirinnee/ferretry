@@ -13,6 +13,7 @@
 import { z } from 'zod';
 import { RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
+import { McpWrapperStatusSchema } from './wrapper.ts';
 
 // ─── foreign pieces, inlined ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -59,7 +60,18 @@ export type McpOAuthFlow = z.infer<typeof McpOAuthFlowSchema>;
 export const McpOAuthStateSchema = z.enum(['signed-in', 'expired', 'needs-sign-in']);
 export type McpOAuthState = z.infer<typeof McpOAuthStateSchema>;
 
-/** No field here can carry a token in either direction (S174). `secrets` lists NAMES only. */
+/** Where a sign-in's server is declared, for the Sign-ins list: `name` is the repo for `repo`. */
+export const McpOAuthOriginSchema = z.strictObject({
+  kind: z.enum(['global', 'personal', 'repo']),
+  name: z.string().min(1).max(256).optional(),
+});
+export type McpOAuthOrigin = z.infer<typeof McpOAuthOriginSchema>;
+
+/**
+ * No field here can carry a token in either direction (S174). `secrets` lists NAMES only. `renewable` is whether a
+ * renewal can run without a browser (the Refresh button); `lastRenewError` is why the last renewal failed, in a few
+ * fixed words (never a provider's text), and is gone once one succeeds.
+ */
 export const McpOAuthConnectionSchema = z.strictObject({
   component: z.string().min(1).max(256),
   state: McpOAuthStateSchema,
@@ -67,8 +79,12 @@ export const McpOAuthConnectionSchema = z.strictObject({
   signedInAt: z.iso.datetime({ offset: true }).optional(),
   expiresAt: z.iso.datetime({ offset: true }).optional(),
   renewable: z.boolean(),
+  lastRenewError: z.string().min(1).max(128).optional(),
+  origin: McpOAuthOriginSchema,
   scope: z.string().max(2048).optional(),
   secrets: z.array(SecretNameSchema).readonly(),
+  /** The server's wrapper (the process that holds its token), once one has been started: running, or parked with the reason. */
+  wrapper: McpWrapperStatusSchema.optional(),
 });
 export type McpOAuthConnection = z.infer<typeof McpOAuthConnectionSchema>;
 
@@ -82,6 +98,13 @@ export const McpOAuthCompletionSchema = z.strictObject({
   connection: McpOAuthConnectionSchema,
 });
 export type McpOAuthCompletion = z.infer<typeof McpOAuthCompletionSchema>;
+
+/** What a press of Refresh did: `renewed` a token, `failed` (the connection says why), or `skipped` (it ended meanwhile). */
+export const McpOAuthRefreshOutcomeSchema = z.enum(['renewed', 'failed', 'skipped']);
+export type McpOAuthRefreshOutcome = z.infer<typeof McpOAuthRefreshOutcomeSchema>;
+
+export const McpOAuthRefreshedSchema = McpOAuthCompletionSchema.extend({ outcome: McpOAuthRefreshOutcomeSchema });
+export type McpOAuthRefreshed = z.infer<typeof McpOAuthRefreshedSchema>;
 
 export const McpOAuthSignedOutSchema = z.strictObject({
   component: z.string().min(1).max(256),

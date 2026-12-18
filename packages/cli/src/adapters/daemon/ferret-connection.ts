@@ -5,11 +5,17 @@
  */
 import { PluginInventorySchema } from '@ferretry/kernel/contract';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
-import { daemonUrlPinned, isLocalDaemonUrl, parseDaemonRun, resolveDaemonUrl } from '../../lib/address.ts';
+import {
+  addressOrAbsence,
+  daemonUrlPinned,
+  isLocalDaemonUrl,
+  parseDaemonRun,
+  resolveDaemonUrl,
+} from '../../lib/address.ts';
 import { InventoryCache } from '../../lib/client.ts';
 import { type Environment, ownFerretId } from '../../lib/credential.ts';
 import { DaemonRefusal, ShellError } from '../../lib/errors.ts';
-import { daemonRunPath } from '../../lib/home.ts';
+import { daemonRunPath, explicitHome } from '../../lib/home.ts';
 import type { Connection } from '../../lib/world.ts';
 import { SessionCredentialGateway } from '../agent-tools/session-credential-gateway.ts';
 import type { DaemonTransport } from '../../lib/client.ts';
@@ -26,7 +32,7 @@ export interface DaemonAddressing {
   readonly instance: () => Promise<string | undefined>;
 }
 
-export function daemonAddressing(environment: Environment, home: string): DaemonAddressing {
+export function daemonAddressing(environment: Environment, home: string, binary: string): DaemonAddressing {
   const pinned = daemonUrlPinned(environment);
   const run = async () => parseDaemonRun(await readDaemonRunDocument(daemonRunPath(home)));
   return {
@@ -36,6 +42,7 @@ export function daemonAddressing(environment: Environment, home: string): Daemon
         environment.FY_URL ?? '',
         pinned ? undefined : await run(),
         pinned ? undefined : await readHomePort(home),
+        explicitHome(environment, home, binary),
       ),
     instance: async () => {
       if (pinned) return undefined;
@@ -96,8 +103,10 @@ export interface FerretConnectionInputs {
 /** A ferret never starts a daemon: it exists because one ran. So this probes nothing and launches nothing. */
 export async function openFerretConnection(inputs: FerretConnectionInputs): Promise<Connection> {
   const { environment, addressing, restart, fetcher, bearer } = inputs;
-  const address = await addressing.baseUrl();
-  if (!isLocalDaemonUrl(address)) throw new ShellError(remoteRefusal(address));
+  // A named home whose daemon is away has no address yet. That is not a refusal: the transport reads the address again
+  // on every request and waits out the restart, so the first read is left to it. Nothing is dialled in the meantime.
+  const address = await addressOrAbsence(addressing.baseUrl);
+  if (typeof address === 'string' && !isLocalDaemonUrl(address)) throw new ShellError(remoteRefusal(address));
   const ferretId = ownFerretId(environment);
   const transport = new SessionCredentialGateway({
     baseUrl: addressing.baseUrl,
@@ -106,5 +115,9 @@ export async function openFerretConnection(inputs: FerretConnectionInputs): Prom
     restart,
     fetcher,
   });
-  return { baseUrl: address, transport, inventory: inventoryCache(transport, addressing.instance) };
+  return {
+    baseUrl: typeof address === 'string' ? address : address.home,
+    transport,
+    inventory: inventoryCache(transport, addressing.instance),
+  };
 }

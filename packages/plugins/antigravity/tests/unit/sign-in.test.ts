@@ -5,10 +5,10 @@ import { ANTIGRAVITY_VERSION } from '../../daemon/lib/release.ts';
 
 const LINK =
   'https://accounts.google.com/o/oauth2/auth?access_type=offline&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=abc';
-const MENU = 'Select login method:\r\n\r\n > 1. Google OAuth\r\n    2. Use a Google Cloud project\r\n';
+const MENU = 'Select login method:\r\n\r\n > 1. Continue with Google\r\n    2. Use enterprise SSO\r\n';
 const CODE = '4/0AVeryPrivateCode-123';
 
-/** A fake agy: a program that prints the 1.5.26 screens and records what is written to it. */
+/** A fake agy: a program that prints the 1.5.32 screens and records what is written to it. */
 function fixture(
   options: { version?: string | undefined; found?: boolean; spawnFails?: boolean; writeFails?: boolean } = {},
 ) {
@@ -69,7 +69,7 @@ function fixture(
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
-describe('Antigravity sign-in flow (fake agy printing the 1.5.26 screens)', () => {
+describe('Antigravity sign-in flow (fake agy printing the 1.5.32 screens)', () => {
   test('menu, link, one code, idle prompt: signed in, agy ended, nothing kept', async () => {
     const f = fixture();
     expect((await f.flow.start()).state).toBe('starting');

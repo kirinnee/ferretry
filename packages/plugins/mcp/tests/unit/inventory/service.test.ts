@@ -100,6 +100,7 @@ describe('McpInventoryService', () => {
           component: mcpProjectSubject('docs', PROJECT_KEY),
           state: 'signed-in',
           renewable: true,
+          origin: { kind: 'repo', name: 'app' },
           secrets: [],
         },
       ];

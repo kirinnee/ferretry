@@ -169,6 +169,7 @@ describe('the MCP sign-in', () => {
   test('S37 only a person starts a sign-in, and the only value stored is what the authorization server returned', async () => {
     for (const key of [
       'POST /v1/mcp/auth/:component',
+      'POST /v1/mcp/auth/:component/refresh',
       'POST /v1/mcp/auth/flows/:flowId',
       'DELETE /v1/mcp/auth/:component',
       'DELETE /v1/mcp/auth/flows/:flowId',
@@ -207,6 +208,23 @@ describe('the MCP sign-in', () => {
     expect(listed.headers.get('cache-control')).toBe('no-store');
     expect(listed.json()).toEqual({ connections: [] });
     expect(McpSignInChanged.name).toBe('mcp.sign-in-changed');
+  });
+
+  test('Refresh on the Sign-ins list is fleet.configure by a person, logged by name, and says what it cannot renew', async () => {
+    const key = 'POST /v1/mcp/auth/:component/refresh';
+    expect(demand(key)).toBe('fleet.configure');
+    expect(route(key)?.caller).toBe('person');
+    expect(route(key)?.audit as unknown).toEqual({ record: 'fleet.configured:mcp-refresh' });
+    const h = await host();
+    // A device that may only read the fleet, and a ferret, are refused before anything is read.
+    expect((await h.request('POST', '/v1/mcp/auth/linear/refresh', { as: as('fleet.use') })).status).toBe(403);
+    const byFerret = await h.request('POST', '/v1/mcp/auth/linear/refresh', { as: { kind: 'ferret', id: 'f1' } });
+    expect(byFerret.status).toBe(403);
+    // A device that may change it is told, in words, that there is no such sign-in.
+    const unknown = await h.request('POST', '/v1/mcp/auth/linear/refresh', { as: as('fleet.configure') });
+    expect(unknown.status).toBe(404);
+    expect(unknown.json()).toMatchObject({ code: 'mcp_auth_unknown_component' });
+    expect(h.published.filter(entry => entry.event === McpSignInChanged.name)).toEqual([]);
   });
 });
 

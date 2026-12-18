@@ -152,6 +152,19 @@ describe('the layout item', () => {
     expect(checkLayout(layout, views.installed).map(issue => issue.at)).toEqual(['top', 'panels.ferret.side']);
   });
 
+  test("a qualified panel name passes the check (it names a machine's served panel) and the engine draws nothing for it, but reports what the slot names", () => {
+    const layout = LayoutSchema.parse({
+      id: 'mine',
+      nav: { side: 'left', items: [] },
+      panels: { 'ferret.side': ['ferret-agenda', 'hello.time'] },
+    });
+    expect(checkLayout(layout, views.installed)).toEqual([]);
+    const plan = planFrame(resolveLayout(layout, 'wide'), views);
+    expect(plan.panels('ferret.side').map(panel => panel.id)).toEqual(['ferret-agenda']);
+    expect(plan.named('ferret.side')).toEqual(['ferret-agenda', 'hello.time']);
+    expect(plan.named('card.detail')).toBeUndefined();
+  });
+
   test('phone overrides apply only on a phone; a stored top, right or bar reads as the side bar with its places docked', () => {
     expect(resolveLayout(DEFAULT_LAYOUT, 'wide').nav.side).toBe('left');
     const withBar = applyOverrides(DEFAULT_LAYOUT, { phone: { nav: { side: 'bottom' } } });

@@ -7,9 +7,11 @@ import {
   ArchiveKeeps,
   AutoResumeDecide,
   CompactionHistoryHook,
+  ReplyDraftsHook,
   FerretChanged,
   FerretStopping,
   FerretStarted,
+  FerretSignal,
   FerretWake,
   FerretsChanged,
   FerretsPort,
@@ -110,6 +112,7 @@ export default definePlugin({
       { hook: QuestionOpen },
       { hook: LaunchRoots },
       { hook: CompactionHistoryHook },
+      { hook: ReplyDraftsHook },
       { hook: RuntimeStart },
       { hook: StartDecide },
       { hook: ArchiveKeeps },
@@ -120,6 +123,7 @@ export default definePlugin({
       { hook: FerretChanged },
       { hook: FerretStopping },
       { hook: FerretStarted },
+      { hook: FerretSignal },
       { hook: FerretWake },
     ],
     takes: [
@@ -133,7 +137,7 @@ export default definePlugin({
   // `imports` (read-only): the repository worktree list of a REGISTERED project reads the folders that project's own record names.
   permissions: {
     roots: ['worktrees', 'work', 'harness-history', 'sessions', 'imports'],
-    spawn: ['git', 'ps'],
+    spawn: ['git', 'ps', 'sysctl'],
     readOnlySpawn: WORKTREE_GIT_READS,
     // `fy history claim` names the runtime it is claiming for in the refusal another claimant reads (FY_RUNTIME).
     cliEnvReads: ['FY_RUNTIME'],

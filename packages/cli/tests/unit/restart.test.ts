@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { NoDaemonForHome } from '../../src/lib/address.ts';
 import {
   type Attempt,
   classifyUnreachable,
@@ -19,6 +20,7 @@ describe('waiting out a restart', () => {
   it('should classify refused and dropped connections and nothing else', () => {
     should(classifyUnreachable(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }))).equal('refused');
     should(classifyUnreachable({ cause: { code: 'ECONNRESET' } })).equal('dropped');
+    should(classifyUnreachable(new NoDaemonForHome('/h', 'fy daemon start'))).equal('refused');
     should(classifyUnreachable(new Error('timeout'))).be.undefined();
     should(classifyUnreachable(Object.assign(new Error('x'), { code: 'EACCES' }))).be.undefined();
   });

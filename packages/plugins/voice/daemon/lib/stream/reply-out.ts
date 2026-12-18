@@ -14,6 +14,8 @@ import {
   type ReplyState,
   type SpeechCut,
   ECHO_TAIL_MS,
+  isStopOnly,
+  isStopWordOnly,
   VoiceEngineError,
   decodeLineFrame,
 } from '../../../contract/index.ts';
@@ -107,6 +109,8 @@ const OWN_LINE_ID_BASE = 2_000_000_000;
 const PLAY_START_MARGIN_MS = 500;
 /** Speech that starts this close to the projected end of the sound is not certainly over it: a short answer there is kept. */
 const PLAY_END_MARGIN_MS = 300;
+/** A turn that began this close (either side) to a stop the keyword spotter heard is that same spoken stop, not a second one. */
+const SPOTTED_SLACK_MS = 600;
 /** How many runs of sound are remembered: speech onset is looked up a second or two late, never further back. */
 const RUNS_KEPT = 4;
 
@@ -142,6 +146,10 @@ export class ReplyOut {
   /** What the person has heard of the reply, and the note for the ferret when they cut it off. Words stay here, in memory. */
   readonly said: Said = createSaid();
   private replyState: ReplyState | undefined;
+  /** Where (capture clock, ms) the keyword spotter's bare stop began: its own turn owes the ferret that stop (`StopAlone`). */
+  private spottedAt: number | undefined;
+  /** The turn `dropOver` last dropped was the speech detector's own turn on that same stop: it owes the ferret nothing more. */
+  sameStop = false;
   private readonly spokenQueue: { id: number; text: string }[] = [];
   private readonly outgoing: Outgoing[] = [];
   private outgoingSamples = 0;
@@ -220,9 +228,22 @@ export class ReplyOut {
     return atMs !== undefined && this.runs.some(run => atMs >= run.start && atMs <= run.end + ECHO_TAIL_MS);
   }
 
+  /** {@link nearReply} for a moment `offsetMs` from `onsetMs` (a turn's onset; the offset may be before it): `undefined` when the onset could not be placed. */
+  nearFrom(onsetMs: number | undefined): (offsetMs: number) => boolean | undefined {
+    return offsetMs => (onsetMs === undefined ? undefined : this.nearReply(onsetMs + offsetMs));
+  }
+
   /** The words the reply's own sound said around `atMs` (the echo window): what a keyword heard there may be only the reply coming back. */
   echoWords(atMs: number | undefined): readonly string[] {
     return this.echo.recent(atMs);
+  }
+
+  /**
+   * The keyword spotter heard a bare stop that began at `onsetMs` (capture clock): its own turn carries it (the cut note, or the
+   * machine's own send of it), so the speech detector's own turn on the same audio is that stop, never a second one ({@link dropOver}).
+   */
+  spotted(onsetMs: number | undefined): void {
+    this.spottedAt = onsetMs;
   }
 
   /**
@@ -240,6 +261,12 @@ export class ReplyOut {
     /** Every word the engine heard, before the speaker lock kept only the caller's: the lock may remove words, never let an echo through. */
     whole?: string,
   ): OverReplyDrop | undefined {
+    const same =
+      this.spottedAt !== undefined &&
+      turn.onset !== undefined &&
+      Math.abs(turn.onset - this.spottedAt) <= SPOTTED_SLACK_MS;
+    this.sameStop = same && turn.purpose === 'chat' && (isStopOnly(turn.text) || isStopWordOnly(turn.text));
+    if (this.sameStop) return 'stop_word';
     const input = {
       text: turn.text,
       chat: turn.purpose === 'chat',
@@ -255,6 +282,15 @@ export class ReplyOut {
     if (drop !== undefined || whole === undefined || whole === turn.text) return drop;
     // Trimmed to the caller's words, an echo can shrink below what the check recognises ("Cedar Hall" -> "Hall"): the whole is read too.
     return overReplyDrop({ ...input, text: whole }) === 'echo' ? 'echo' : undefined;
+  }
+
+  /**
+   * Whether a finished chat turn that began at `onset` and was NOT dropped over the reply is a bare "stop" with nothing playing to
+   * cut: the person stopping the ferret (its timers and watchers), never the reply's own "stop" coming back in the tail.
+   */
+  stopsIdle(text: string, purpose: string | undefined, onset: number | undefined): boolean {
+    if (purpose !== 'chat' || !isStopOnly(text)) return false;
+    return !(this.nearReply(onset) && this.echo.recent(onset).includes('stop'));
   }
 
   private extendRun(samples: number): void {

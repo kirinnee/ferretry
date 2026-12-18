@@ -1,0 +1,385 @@
+/**
+ * SETTINGS › GENERAL › PLUGINS: every plugin this machine has, with a switch for each one that can be turned off.
+ *
+ * The page reads what the machine runs now (`GET /v1/plugins`), joins it with what this app was built with (titles, who
+ * needs whom), and turns a plugin on or off through `POST /v1/plugins/switch`. The machine picks its plugins when it starts,
+ * so a switch changes nothing until a restart: the page says so with a banner naming what starts and stops, offers
+ * "Restart now" (`POST /v1/daemon/restart`, the Updates plugin's), and then watches the machine come back until it runs the
+ * new set. It is never silent: restarting, applied, refused and waiting for the owner are each said in words.
+ * A passkey, when the machine asks for one, is raised by the shell around the call.
+ */
+import {
+  Button,
+  isCarrierOutage,
+  SettingGroup,
+  SettingRow,
+  SettingSwitch,
+  useCompiledPlugins,
+  useViewPlace,
+} from '@ferretry/app';
+import { ActionRow, Loading } from '@ferretry/app/ui';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { KernelClient } from '../lib/client.ts';
+import { reasonOf } from '../lib/client.ts';
+import { type CompiledPlugin, neededByWords, type PluginRow, buildRows, runningOf } from './lib/rows.ts';
+import { sessionFor } from './lib/session.ts';
+import {
+  bannerOf,
+  confirmAnswer,
+  confirmBody,
+  confirmedBody,
+  confirmQuestion,
+  type Direction,
+  HELD_HEAD,
+  HELD_REST,
+  needsConfirmOf,
+  type NeedsConfirm,
+  restartRefusal,
+  restartWords,
+  type SwitchState,
+  targetOf,
+  wayWords,
+} from './lib/switch.ts';
+import { type PluginSwitchAnswer, PluginSwitchAnswerSchema } from '../../contract/plugin-switch.ts';
+
+/** How often the page asks a restarting machine what it runs, and when it says the wait is long. */
+const POLL_MS = 2_000;
+const SLOW_AFTER_MS = 60_000;
+
+/** The tab, drawn from plain values so every state can be rendered without a daemon. */
+export interface PluginsViewProps {
+  readonly rows: readonly PluginRow[];
+  readonly state: SwitchState;
+  /** The plugin whose switch is being sent. */
+  readonly busy?: string;
+  /** A switch that takes others along, waiting for the person to say yes. */
+  readonly confirm?: NeedsConfirm;
+  /** A refusal or a failure, in a sentence. */
+  readonly problem?: string;
+  /** The refusal of a restart, in a sentence (it says how to restart by hand). */
+  readonly restartProblem?: string;
+  /** The restart has taken a long time. */
+  readonly slow?: boolean;
+  readonly onSwitch: (id: string, to: Direction) => void;
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+  readonly onRestart: () => void;
+  readonly onDismiss: () => void;
+}
+
+export function PluginsSettingsView({
+  rows,
+  state,
+  busy,
+  confirm,
+  problem,
+  restartProblem,
+  slow = false,
+  onSwitch,
+  onConfirm,
+  onCancel,
+  onRestart,
+  onDismiss,
+}: PluginsViewProps) {
+  const titleOf = (id: string): string => rows.find(row => row.id === id)?.title ?? id;
+  const banner = bannerOf(state);
+  const optional = rows.filter(row => !row.core);
+  const core = rows.filter(row => row.core);
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-label="Plugins" data-plugins="">
+      <p className="m-0 px-1 text-cell leading-base text-muted">
+        Turn parts of Ferretry on or off for this machine. A change starts after a restart.
+      </p>
+      {banner.kind === 'restart' ? (
+        <div
+          role="status"
+          data-plugins-banner="restart"
+          className="sticky top-0 z-10 flex flex-col gap-2 kt-panel p-panel"
+        >
+          <p className="m-0 text-ui font-semibold text-fg">Restart to apply</p>
+          <p className="m-0 text-cell leading-base text-fg">{restartWords(banner, titleOf)}</p>
+          <p className="m-0 text-meta leading-base text-muted">Running ferrets keep running through the restart.</p>
+          {restartProblem === undefined ? null : (
+            <p role="alert" className="m-0 text-meta font-semibold text-err">
+              {restartProblem}
+            </p>
+          )}
+          <Button type="button" variant="primary" className="min-h-[44px] self-start" onClick={onRestart}>
+            Restart now
+          </Button>
+        </div>
+      ) : null}
+      {banner.kind === 'restarting' ? (
+        <div
+          role="status"
+          data-plugins-banner="restarting"
+          className="sticky top-0 z-10 flex flex-col gap-2 kt-panel p-panel"
+        >
+          <p className="m-0 text-ui font-semibold text-fg">Restarting…</p>
+          <p className="m-0 text-cell leading-base text-fg">{restartWords(banner, titleOf)}</p>
+          <p className="m-0 text-meta leading-base text-muted">
+            {slow
+              ? 'This is taking longer than usual. This page keeps checking. If it never finishes, restart it on the machine: fy daemon restart'
+              : 'This page checks by itself and says when it is done.'}
+          </p>
+        </div>
+      ) : null}
+      {banner.kind === 'applied' ? (
+        <div
+          role="status"
+          data-plugins-banner="applied"
+          className="sticky top-0 z-10 flex flex-wrap items-center gap-2 kt-panel p-panel"
+        >
+          <p className="m-0 text-ui font-semibold text-ok">Applied</p>
+          <p className="m-0 text-cell text-fg">This machine now runs the plugins you chose.</p>
+          <Button type="button" className="min-h-[44px]" onClick={onDismiss}>
+            Done
+          </Button>
+        </div>
+      ) : null}
+      {confirm === undefined || state.phase === 'restarting' ? null : (
+        <div
+          role="alertdialog"
+          aria-label={confirmQuestion(confirm, titleOf)}
+          data-plugins-confirm=""
+          className="flex flex-col gap-2 kt-panel p-panel"
+        >
+          <p className="m-0 text-ui font-semibold text-fg">{confirmQuestion(confirm, titleOf)}</p>
+          <p className="m-0 text-cell leading-base text-fg">{confirmBody(confirm, titleOf)}</p>
+          <ActionRow
+            primary={
+              <Button type="button" variant="primary" onClick={onConfirm}>
+                {confirmAnswer(confirm, titleOf)}
+              </Button>
+            }
+            secondary={
+              <Button type="button" onClick={onCancel}>
+                Cancel
+              </Button>
+            }
+          />
+        </div>
+      )}
+      {state.held.map(held => (
+        <div
+          key={held.plugin}
+          role="status"
+          data-plugins-held={held.plugin}
+          className="flex flex-col gap-1 kt-panel p-panel"
+        >
+          <p className="m-0 text-ui font-semibold text-fg">{`${titleOf(held.plugin)}: ${HELD_HEAD}.`}</p>
+          <p className="m-0 text-cell leading-base text-fg">{HELD_REST}</p>
+          <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5">
+            {held.changes.map(change => (
+              <li key={change} className="text-cell leading-base text-fg">
+                {change}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {problem === undefined ? null : (
+        <p role="alert" className="m-0 px-1 text-cell font-semibold text-err">
+          {problem}
+        </p>
+      )}
+      <SettingGroup label="Plugins">
+        {optional.map(row => (
+          <PluginRowView
+            key={row.id}
+            row={row}
+            state={state}
+            busy={busy === row.id || state.phase === 'restarting'}
+            onSwitch={onSwitch}
+          />
+        ))}
+      </SettingGroup>
+      {core.length === 0 ? null : (
+        <SettingGroup label="Built in">
+          {core.map(row => (
+            <PluginRowView key={row.id} row={row} state={state} busy={false} onSwitch={onSwitch} />
+          ))}
+        </SettingGroup>
+      )}
+    </section>
+  );
+}
+
+function PluginRowView({
+  row,
+  state,
+  busy,
+  onSwitch,
+}: {
+  readonly row: PluginRow;
+  readonly state: SwitchState;
+  readonly busy: boolean;
+  readonly onSwitch: (id: string, to: Direction) => void;
+}) {
+  const needed = neededByWords(row);
+  const way = row.on === undefined ? undefined : wayWords(state, row.id, row.on);
+  const note = [needed, way, row.on === undefined && !row.core ? 'This machine does not report it.' : undefined].filter(
+    (line): line is string => line !== undefined,
+  );
+  return (
+    <SettingRow
+      name={row.title}
+      {...(row.purpose === undefined ? {} : { hint: row.purpose })}
+      dataAttributes={{ 'data-plugin': row.id }}
+      control={labelId =>
+        row.core ? (
+          <span className="flex flex-1 justify-end" data-plugin-control="">
+            <span className="text-cell font-semibold text-muted" data-plugin-always-on="">
+              Required
+            </span>
+          </span>
+        ) : row.on === undefined ? null : (
+          <span className="flex flex-1 justify-end" data-plugin-control="">
+            <SettingSwitch
+              checked={targetOf(state, row.id, row.on)}
+              labelledBy={labelId}
+              disabled={busy}
+              onChange={next => onSwitch(row.id, next ? 'on' : 'off')}
+            />
+          </span>
+        )
+      }
+    >
+      {note.length === 0 ? null : (
+        <p className="m-0 pb-3 pl-panel pr-1 text-meta leading-base text-muted" data-plugin-note="">
+          {note.join(' ')}
+        </p>
+      )}
+    </SettingRow>
+  );
+}
+
+const compiledOf = (entries: ReturnType<typeof useCompiledPlugins>): readonly CompiledPlugin[] =>
+  entries.map(entry => ({ id: entry.id, title: entry.title, core: entry.core, manifest: entry.manifest }));
+
+/** The tab: reads the machine, sends each press, and watches a restart through. */
+export function PluginsSettings({
+  client,
+  pollMs = POLL_MS,
+  slowAfterMs = SLOW_AFTER_MS,
+}: {
+  readonly client: KernelClient;
+  /** How often a restarting machine is asked, and when the wait is called long (a test makes both short). */
+  readonly pollMs?: number;
+  readonly slowAfterMs?: number;
+}) {
+  const place = useViewPlace();
+  const session = useMemo(() => sessionFor(place?.daemon ?? ''), [place?.daemon]);
+  const state = useSyncExternalStore(session.subscribe, session.get, session.get);
+  const compiled = useCompiledPlugins();
+  const [running, setRunning] = useState<ReadonlyMap<string, boolean> | undefined>(undefined);
+  const [readProblem, setReadProblem] = useState<string | undefined>(undefined);
+  const [busy, setBusy] = useState<string | undefined>(undefined);
+  const [confirm, setConfirm] = useState<NeedsConfirm | undefined>(undefined);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [restartProblem, setRestartProblem] = useState<string | undefined>(undefined);
+  const [slow, setSlow] = useState(false);
+
+  const read = useCallback(async (): Promise<ReadonlyMap<string, boolean> | undefined> => {
+    const next = runningOf(await client.call('GET /v1/plugins'));
+    if (next !== undefined) {
+      setRunning(next);
+      session.dispatch({ kind: 'running', running: next });
+    }
+    return next;
+  }, [client, session]);
+
+  useEffect(() => {
+    read().catch((cause: unknown) => setReadProblem(reasonOf(cause)));
+  }, [read]);
+
+  // A restart is on: ask what the machine runs until it is the new set. Down and coming back, the asks fail or wait.
+  const restarting = state.phase === 'restarting';
+  useEffect(() => {
+    if (!restarting) return;
+    let live = true;
+    const started = Date.now();
+    const poll = async (): Promise<void> => {
+      while (live) {
+        await new Promise<void>(resolve => setTimeout(resolve, pollMs));
+        if (!live) return;
+        try {
+          await read();
+        } catch {
+          // The machine is down or coming back: that is what a restart is.
+        }
+        if (live) setSlow(Date.now() - started > slowAfterMs);
+      }
+    };
+    void poll();
+    return () => {
+      live = false;
+    };
+  }, [restarting, read, pollMs, slowAfterMs]);
+
+  const send = useCallback(
+    async (id: string, to: Direction, body: Readonly<Record<string, unknown>>): Promise<void> => {
+      setBusy(id);
+      setProblem(undefined);
+      setConfirm(undefined);
+      try {
+        const answer: PluginSwitchAnswer = PluginSwitchAnswerSchema.parse(
+          await client.call('POST /v1/plugins/switch', { body }),
+        );
+        session.dispatch({ kind: 'answered', plugin: id, answer });
+      } catch (cause) {
+        const needs = needsConfirmOf(id, to, cause);
+        if (needs === undefined) setProblem(reasonOf(cause));
+        else setConfirm(needs);
+      } finally {
+        setBusy(undefined);
+      }
+    },
+    [client, session],
+  );
+
+  const restart = useCallback(async (): Promise<void> => {
+    setRestartProblem(undefined);
+    setSlow(false);
+    // A question left open when the restart is pressed must not be answerable while the machine restarts.
+    setConfirm(undefined);
+    session.dispatch({ kind: 'restarting' });
+    try {
+      await client.call('POST /v1/daemon/restart');
+    } catch (cause) {
+      // The machine may stop before its answer reaches this page: a call that died on the carrier is not a refusal. The
+      // restart is on, and the poll below says when the machine is back.
+      if (isCarrierOutage(cause)) return;
+      session.dispatch({ kind: 'restart-refused' });
+      setRestartProblem(restartRefusal(cause));
+    }
+  }, [client, session]);
+
+  const rows = useMemo(() => buildRows(compiledOf(compiled), running), [compiled, running]);
+  if (running === undefined)
+    return readProblem === undefined ? (
+      <Loading kind="page" label="Reading the plugins…" />
+    ) : (
+      <p role="alert" className="m-0 px-1 text-cell font-semibold text-err">
+        {readProblem}
+      </p>
+    );
+  return (
+    <PluginsSettingsView
+      rows={rows}
+      state={state}
+      slow={slow}
+      {...(busy === undefined ? {} : { busy })}
+      {...(confirm === undefined ? {} : { confirm })}
+      {...(problem === undefined ? {} : { problem })}
+      {...(restartProblem === undefined ? {} : { restartProblem })}
+      onSwitch={(id, to) => void send(id, to, { id, to })}
+      onConfirm={() => {
+        if (confirm !== undefined) void send(confirm.plugin, confirm.to, confirmedBody(confirm));
+      }}
+      onCancel={() => setConfirm(undefined)}
+      onRestart={() => void restart()}
+      onDismiss={() => session.dispatch({ kind: 'dismissed' })}
+    />
+  );
+}
