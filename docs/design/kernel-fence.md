@@ -102,3 +102,38 @@ being observed remain outside identity history; kernel writes pin their private 
 
 The memory-only testing host has no filesystem identities. Tests that need this rule use real-disk roots and the
 production adapter; their temporary ledger survives a fresh adapter just as it survives a real daemon restart.
+
+## Folders that change their inode number
+
+The fence pins a folder by `(device, inode)`. On an overlay filesystem whose layers are on different filesystems with
+`xino` off (or an inode that overflows `xino`), the kernel gives a **folder** the overlay's device and a number from
+`get_next_ino()`, and a **file** the layer's device and inode. The folder's number is not persistent: after the kernel
+drops the in-memory inode and looks the folder up again it has a new one, the stale pin names nothing, and a bind mount of
+the folder is served until the next look re-pins it (the train-3 `private-files-alias` flake had this shape).
+
+**The rule** (`host/fence-overlay.ts`, read-only: `lstat`, `readdir`, `statfs`): a pinned folder is closed when its
+`statfs` type is overlayfs (`0x794c7630`) **and** it answers a device different from a regular file with one name inside
+it (the folder's own entries, then one level of subfolders, at most 64 looks), or no such file is found or the type cannot
+be read (every doubt fails closed). Either test alone is wrong: split devices alone fire on an ordinary disk with a bind
+mounted file, and the type alone would close `xino=on` and same-filesystem overlays, whose folder inodes are persistent.
+macOS never answers the overlay type, so it is never closed.
+
+**What closing is.** One more closed tree under the real home, on the folder device and on the devices of the files seen
+(a file inside an aliased folder is judged by its own device): the same mechanism as a place past its budget. Every owner
+and work root refuses that disk, base and entries; every internal root inside the home is exempt by the existing
+`nested` rule, so the daemon's own state keeps working. The answer is asked once per disk and home and kept for the
+process; the fence, the boot log, the doctor and `fyd --check` read the same one.
+
+**Declared residuals** (each is a row in [known gaps](../security/known-gaps.md)):
+
+1. A pinned folder on a **separate overlay mount deeper in the home** (a sessions folder mounted from elsewhere) is not
+   found, because only the home, `state`, `config` and the `-before-` folders are asked.
+2. A **remount after boot** is seen at the next restart.
+3. With `xino=on`, an inode **overflow** can renumber some folders while the compared file still shows one device.
+4. **Other filesystems with non-persistent inode numbers** (FUSE without `use_ino`, `fuse-overlayfs`) are not found.
+5. An alias made **inside the home's internal roots** is not closed: they are exempt, as they are for a budget closure.
+6. A pinned folder that holds files from a **different layer** than the ones seen could keep a file device out of the
+   closed set.
+
+Pinning by an open descriptor instead was weighed and deferred: it needs one held descriptor per pinned folder for its
+whole life (up to ~70,000), and releasing one reopens the bug.

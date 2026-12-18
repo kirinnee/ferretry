@@ -103,7 +103,8 @@ export interface IndexedPlace {
 }
 
 /**
- * A private tree whose members were not all indexed: where, and the devices an alias of one of them would show. A bind
+ * A private tree whose members were not all indexed, or whose folders cannot be pinned by identity (an overlay that
+ * renumbers them, `fence-overlay.ts`): where, and the devices an alias of one of them would show. A bind
  * mount keeps the device of its SOURCE, and a disk need not give a file the device it gives the folder that holds it
  * (an overlay filesystem answers a folder with its own device and a file with the layer's), so the tree is closed on
  * EVERY device its indexed places answer with: the head's, a member folder's and a member file's.
@@ -286,6 +287,7 @@ async function build(
   memory: Memory,
   wall: () => bigint,
   previous: PrivateSnapshot | undefined,
+  unpinnable?: () => Promise<ReadonlySet<bigint>>,
 ): Promise<PrivateSnapshot> {
   const coldNs = BigInt(Math.floor(bounds.coldAfterMs ?? COLD_AFTER_MS)) * 1_000_000n;
   const batchAt = wall();
@@ -480,6 +482,10 @@ async function build(
   // What this scan did not visit is no longer watched; a failed scan (a throw above) keeps what it learned.
   for (const folder of memory.records.keys()) if (!visited.has(folder)) memory.records.delete(folder);
   memory.dirty = false;
+  // A device whose folders keep no inode number (fence-overlay.ts): closed under the home, so no pin of a folder is the only
+  // thing between an alias there and a read. It spends no budget and is no truncation, so nothing logs it as one.
+  const unpinned = (await unpinnable?.()) ?? new Set<bigint>();
+  if (unpinned.size > 0) closed.push({ path: real, devices: unpinned });
   const same =
     previous !== undefined &&
     previous.places.length === places.length &&
@@ -539,6 +545,8 @@ export interface IndexOptions {
   readonly bounds?: IndexBounds;
   /** The wall clock in nanoseconds, to tell a change that is too recent to trust from one that is not. */
   readonly wall?: () => bigint;
+  /** The devices whose folders cannot be pinned by identity (`fence-overlay.ts`): closed under the home, asked once per scan. */
+  readonly unpinnable?: () => Promise<ReadonlySet<bigint>>;
   readonly departed?: {
     hold(
       places: readonly IndexedPlace[],
@@ -582,7 +590,7 @@ export function privateIndexOf(fs: HostFs, real: string, input: IndexInput, opti
     if (kept !== undefined && now() - lookedAt < recheckMs) return kept;
     const started = now();
     const observed = wall();
-    const built = await build(fs, real, input, bounds, memory, wall, kept);
+    const built = await build(fs, real, input, bounds, memory, wall, kept, options.unpinnable);
     if (built !== kept && options.departed !== undefined) {
       try {
         const history = await options.departed.hold(built.places, input.private);

@@ -101,6 +101,19 @@ private session is moved into its work folder. The existing `fence: 'none'` spel
 hardlinks; it does not disable this fence. Normal project files, diffs, workspaces and explicitly scoped session
 media/attachments remain available through their declared roots. See [the precise openings and limits](design/kernel-fence.md).
 
+**The fence fails closed where folder inode numbers are not persistent.** It pins a folder by device and inode. An
+overlay filesystem whose layers are on different filesystems with `xino` off gives a folder the overlay's own device and
+an inode number the kernel makes up, and gives the folder a new number when it drops and reloads it, so a pin can stop
+naming the folder and a bind mount of it is served. At boot the daemon checks the folders it pins (the home, its `state`
+and `config`, and every `-before-` folder): when one is on an overlay (`statfs`) and answers a different device from a
+regular file inside it, or the check cannot prove otherwise, the fence closes that disk the way it closes a place past
+its budget. Every folder grant and file read **outside the home** on that disk is refused as fenced; the daemon's own
+internal roots inside the home keep working; a disk with persistent inode numbers (`xino=on`, one filesystem, any other
+filesystem) is never closed. The daemon starts, `fyd --check` prints a `fence` line starting with `!` and exits 1, and
+Settings › doctor shows one `kernel` fail line. The fix is to mount the overlay with `xino=on` or to set `FY_HOME` to a
+folder on another filesystem. The residuals are declared in [the kernel fence design](design/kernel-fence.md#folders-that-change-their-inode-number)
+and listed in [known gaps](security/known-gaps.md).
+
 Departed history has an integrity-checked checkpoint (`state/kernel/fence-departed.json`) and identity-bucket
 shards (`state/kernel/fence-departed/<device>-<inode-divided-by-64>.json`). Each shard has a SHA-256 checksum over
 its identities, relative paths and removal overrides. A malformed shard or checksum mismatch refuses

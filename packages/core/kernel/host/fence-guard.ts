@@ -13,6 +13,7 @@ import {
   type TruncationWatcher,
 } from './fence-index.ts';
 import { IDENTITY_FILE } from './identity.ts';
+import { HOME_FOLDERS, unpinnableDevicesOf } from './fence-overlay.ts';
 import { departedFailureSentence, departedStore } from './fence-departed.ts';
 import { INTERNAL_ROOT_FOLDERS } from '../contract/internal-roots.ts';
 
@@ -155,7 +156,7 @@ function indexOf(
         pins: stateEntries => [...PINNED_KEY_PATHS, ...internalRootPins(stateEntries)],
         private: privateFiles,
       } satisfies IndexInput,
-      { recheckMs, departed: departedOf(fs, real) },
+      { recheckMs, departed: departedOf(fs, real), unpinnable: () => unpinnableDevicesOf(fs, real) },
     );
   if (found === undefined) kept.set(key, index);
   // Whoever asks may watch: the host hands every root the one watcher, so a truncation is told once, to it.
@@ -312,9 +313,6 @@ function keysOf(snapshot: PrivateSnapshot): SnapshotKeys {
   SNAPSHOT_KEYS.set(snapshot, made);
   return made;
 }
-
-/** The folders of the home that today's fence holds beside the home itself (`NodeStateHomes([home, state, config])`). */
-const HOME_FOLDERS: readonly string[] = ['state', 'config'];
 
 /** A fence's absent entry: nothing there, or nothing a folder could be under. Anything else is a doubt. */
 const isAbsent = (error: unknown): boolean => {
