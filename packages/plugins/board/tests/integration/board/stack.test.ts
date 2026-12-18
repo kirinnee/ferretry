@@ -1,0 +1,244 @@
+/**
+ * Work wiring E23, through the real service on real SQLite: a spec's `Repos` section writes the `stack-after` row, the merge
+ * gate holds a stacked PR until the task below merged (bottom up), a dropped task below leaves the wait dangling, `undepend`
+ * waives it for good, and the lead gets one retarget note per merge.
+ */
+import { afterEach, describe, it } from 'bun:test';
+import should from 'should';
+import {
+  CardActionRequestSchema,
+  type PrLink,
+  type Task,
+  type TaskId,
+  type TaskView,
+  workSpecOf,
+} from '../../../contract/index.ts';
+import { BoardService } from '../../../daemon/lib/board/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import { StackKeeper } from '../../../daemon/lib/work/stack-keeper.ts';
+import { FakeLanes, MACHINE, world } from '../../support/board.ts';
+import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
+import { workTask } from '../../support/work.ts';
+
+const rigs: BoardDbRig[] = [];
+afterEach(async () => {
+  for (const rig of rigs.splice(0)) await rig.dispose();
+});
+
+const owner = { kind: 'owner' } as const;
+const act = (request: object) => CardActionRequestSchema.parse(request);
+const url = (number: number): string => `https://github.com/o/r/pull/${String(number)}`;
+const pr = (number: number, state: PrLink['state'] = 'open'): PrLink => ({
+  url: url(number),
+  number,
+  repo: 'o/r',
+  state,
+  draft: false,
+  checks: 'passing',
+  mergedAt: state === 'merged' ? '2026-12-01T00:00:00.000Z' : null,
+  mergeSha: state === 'merged' ? String(number).repeat(40).slice(0, 40) : null,
+  releasedIn: null,
+  polledAt: '2026-12-01T00:00:00.000Z',
+});
+const spec = (repos: string, version = 1) =>
+  workSpecOf({ version, markdown: `# Make spec\n\n## Goal\n\nx\n\n## Repos\n\n${repos}\n` });
+const made = (id: string, repos: string, branch: string | null, number: number, state: PrLink['state'] = 'open') =>
+  workTask({ spec: spec(repos) }, { id, links: { prs: [pr(number, state)], branch, commits: [], docs: [] } });
+
+const open = async () => {
+  const rig = await boardDbRig();
+  rigs.push(rig);
+  const warnings: string[] = [];
+  const service = new BoardService(
+    world({ store: rig.store as never, lanes: new FakeLanes(), serial: new KeyedSerial() }),
+  );
+  const keeper = new StackKeeper({
+    store: rig.store,
+    machineId: () => MACHINE,
+    act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
+    diagnostics: { warn: message => warnings.push(message) },
+  });
+  const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
+  /** What a spec save does: stores the new spec text and brings the stack in line. */
+  const saveSpec = async (id: string, repos: string, version: number) => {
+    await rig.store.write(id as TaskId, async current => {
+      const task = current as Task;
+      return {
+        task: { ...task, work: { ...(task.work as NonNullable<Task['work']>), spec: spec(repos, version) } },
+        result: null,
+      };
+    });
+    return await keeper.reconcile(id as TaskId);
+  };
+  /** What the watcher does when a PR merges. */
+  const merge = async (id: string, number: number) => {
+    await rig.store.write(id as TaskId, async current => {
+      const task = current as Task;
+      return { task: { ...task, links: { ...task.links, prs: [pr(number, 'merged')] } }, result: null };
+    });
+  };
+  const view = async (id: string) => (await service.card(id as TaskId)).card as TaskView;
+  const gate = async (number: number) =>
+    (await service.mergeGate(url(number))).waits.map(wait => [wait.card.id, wait.on.id, wait.until]);
+  return { service, keeper, seed, saveSpec, merge, view, gate, warnings };
+};
+
+describe('a spec that names another task’s branch', () => {
+  it('should write the stack-after wait on save, once, and show it in blockedBy', async () => {
+    // Arrange
+    const { seed, saveSpec, view } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+
+    // Act
+    const first = await saveSpec('F2', 'o/r into feature/a', 2);
+    const events = (await view('F2')).history.length;
+    const again = await saveSpec('F2', 'o/r into feature/a', 3);
+
+    // Assert
+    should(first).eql({ added: ['F1'], removed: [], problems: [] });
+    should(again).eql({ added: [], removed: [], problems: [] });
+    const stacked = await view('F2');
+    should(stacked.blockedBy).eql([{ id: 'F1' }]);
+    should(stacked.dependsOn).have.length(1);
+    should(stacked.dependsOn[0]).containEql({ until: 'stack-after', freedBy: 'merged' });
+    should(stacked.dependsOn[0]?.note).equal('stack: retarget onto the integration branch');
+    should(events).equal(stacked.history.length - 0);
+  });
+
+  it('should hold the stacked PR at the merge gate until the task below merged, and free it after', async () => {
+    // Arrange
+    const { seed, saveSpec, merge, gate } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+    await saveSpec('F2', 'o/r into feature/a', 2);
+
+    // Act / Assert
+    should(await gate(41)).eql([]);
+    should(await gate(42)).eql([['F2', 'F1', 'stack-after']]);
+    await merge('F1', 41);
+    should(await gate(42)).eql([]);
+  });
+
+  it('should merge a three-task stack only bottom up', async () => {
+    // Arrange
+    const { seed, saveSpec, merge, gate } = await open();
+    await seed(made('F1', 'o/r', 'b1', 41));
+    await seed(made('F2', 'o/r', 'b2', 42));
+    await seed(made('F3', 'o/r', 'b3', 43));
+    await saveSpec('F2', 'o/r into b1', 2);
+    await saveSpec('F3', 'o/r into b2', 2);
+
+    // Act / Assert
+    should(await gate(41)).eql([]);
+    should(await gate(42)).eql([['F2', 'F1', 'stack-after']]);
+    should(await gate(43)).eql([['F3', 'F2', 'stack-after']]);
+    await merge('F1', 41);
+    should(await gate(42)).eql([]);
+    should(await gate(43)).eql([['F3', 'F2', 'stack-after']]);
+    await merge('F2', 42);
+    should(await gate(43)).eql([]);
+  });
+
+  it('should leave the wait dangling, never silently open, when the task below is dropped', async () => {
+    // Arrange
+    const { service, seed, saveSpec, view, gate } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+    await saveSpec('F2', 'o/r into feature/a', 2);
+
+    // Act
+    await service.act('F1', act({ action: 'drop', reason: 'not needed' }), owner);
+
+    // Assert
+    const stacked = await view('F2');
+    should(stacked.blockedBy).eql([{ id: 'F1' }]);
+    should(stacked.badges).containEql('dangling');
+    should(await gate(42)).eql([['F2', 'F1', 'stack-after']]);
+  });
+
+  it('should be waived by undepend, and a later spec save never writes the waived wait back', async () => {
+    // Arrange
+    const { service, seed, saveSpec, view, gate } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+    await saveSpec('F2', 'o/r into feature/a', 2);
+
+    // Act
+    await service.act('F2', act({ action: 'undepend', task: { id: 'F1' }, reason: 'the base is stable' }), owner);
+    const again = await saveSpec('F2', 'o/r into feature/a', 3);
+
+    // Assert
+    should(again).eql({ added: [], removed: [], problems: [] });
+    should((await view('F2')).blockedBy).eql([]);
+    should(await gate(42)).eql([]);
+  });
+
+  it('should drop the wait when the spec stops naming the branch', async () => {
+    // Arrange
+    const { seed, saveSpec, view } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+    await saveSpec('F2', 'o/r into feature/a', 2);
+
+    // Act
+    const report = await saveSpec('F2', 'o/r', 3);
+
+    // Assert
+    should(report).eql({ added: [], removed: ['F1'], problems: [] });
+    should((await view('F2')).dependsOn).eql([]);
+  });
+
+  it('should refuse a stack that would close a loop, and say so', async () => {
+    // Arrange: F2 is stacked on F1; now F1 names F2's branch
+    const { seed, saveSpec } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+    await saveSpec('F2', 'o/r into feature/a', 2);
+
+    // Act
+    const report = await saveSpec('F1', 'o/r into feature/b', 2);
+
+    // Assert
+    should(report.added).eql([]);
+    should(report.problems).have.length(1);
+    should(report.problems[0]).containEql('&F1 could not wait on &F2');
+    should(report.problems[0]).containEql('cycle');
+  });
+
+  it('should tell the lead once, in a card note, where to retarget the PR after the task below merged', async () => {
+    // Arrange
+    const { keeper, seed, saveSpec, merge, view } = await open();
+    await seed(made('F1', 'o/r into main', 'feature/a', 41));
+    await seed(made('F2', 'o/r', 'feature/b', 42));
+    await saveSpec('F2', 'o/r into feature/a', 2);
+    await keeper.tick();
+    const quiet = (await view('F2')).history.filter(event => event.type === 'note');
+
+    // Act
+    await merge('F1', 41);
+    await keeper.tick();
+    await keeper.tick();
+
+    // Assert
+    const notes = (await view('F2')).history.filter(event => event.type === 'note');
+    should(quiet).eql([]);
+    should(notes).have.length(1);
+    should(notes[0]).containEql({ text: `Retarget ${url(42)} onto main: &F1 merged.` });
+    // The spent wait was freed with the note, so no later tick sees it again.
+    should((await view('F2')).dependsOn).eql([]);
+  });
+
+  it('should write the row from the sweep tick alone, so a spec saved by any path is picked up', async () => {
+    // Arrange
+    const { keeper, seed, view } = await open();
+    await seed(made('F1', 'o/r', 'feature/a', 41));
+    await seed(made('F2', 'o/r into feature/a', 'feature/b', 42));
+
+    // Act
+    await keeper.tick();
+
+    // Assert
+    should((await view('F2')).blockedBy).eql([{ id: 'F1' }]);
+  });
+});

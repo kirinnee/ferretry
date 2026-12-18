@@ -11,7 +11,7 @@
  * | `unfiledOnPurpose` | refiled to Unfiled by a person or a ferret       | the card body                        |
  * | `claims`           | file-claimed (cleared by file-released)          | `card_links` `file` rows, `state_at` |
  * | `released`         | undepended, or unblocked with `waives`           | `card_links` `undepended` rows       |
- * | `claimWaits`       | depended by the daemon with no override          | `card_links` `depends` rows, `state` |
+ * | `claimWaits`       | a SHIP wait the daemon wrote, no override        | `card_links` `depends` rows, `state` |
  *
  * Pure: no clock, no database. A leaf beside the schemas, so the store, the actions and the test builders share one fold.
  */
@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { LaneIdSchema } from './lanes.ts';
 import { BoardInstantSchema, CardRefSchema, type TaskRef, UNFILED_PROJECT_ID } from './refs.ts';
 import type { TaskEvent } from './wire.ts';
+import { isShipWait } from './work-blocks.ts';
 
 /** The `card_links.state` of a `depends` row the daemon wrote when a claim queued the card. */
 export const CLAIM_WAIT_STATE = 'claim';
@@ -91,10 +92,11 @@ export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
       return { ...facts, claims };
     }
     case 'depended':
+      // Only a ship wait is a claim-time wait (`shipped`, as the queue writes it): the daemon also keeps the `stack-after` wait a spec stands for, and that one is a block like any other.
       return {
         ...facts,
         claimWaits:
-          event.actor.kind === 'daemon' && event.override === undefined
+          event.actor.kind === 'daemon' && event.override === undefined && isShipWait(event.until)
             ? withRef(facts.claimWaits, event.task)
             : without(facts.claimWaits, event.task),
       };

@@ -83,6 +83,17 @@ describe('starting a ferret on a card', () => {
     should(started[0]?.prompt).containEql('build the board');
   });
 
+  it('should put the repos the spec names into the brief of the new ferret', async () => {
+    // Arrange
+    const { ports, started } = world({}, { reposOf: async () => [{ repo: 'o/r', base: 'feature/a' }] });
+
+    // Act
+    await startOnTask(ports, ID, OWNER);
+
+    // Assert
+    should(started[0]?.prompt).containEql('- o/r: open your PR against feature/a, not the integration branch');
+  });
+
   it("should start it in the card's own project's folder", async () => {
     // Arrange
     const { ports, started } = world();
@@ -618,6 +629,39 @@ describe('the brief of a ferret started on a card', () => {
     // Assert
     should(brief).containEql('Clarified, verbatim (owner):\nonly the phone layout');
     should(brief).containEql('returned to lead: child finished');
+  });
+
+  it('should tell the ferret where the spec says its change merges, and for a stacked task what merges first', () => {
+    // Arrange
+    const row = boardTask({
+      dependsOn: [
+        { task: { id: 'F7' }, until: 'stack-after', freedBy: 'merged', note: 'stack: retarget onto main' },
+      ] as never,
+    });
+
+    // Act
+    const brief = startOnTaskBrief(row as unknown as TaskView, lanes(), 'fy', [
+      { repo: 'o/r', base: 'feature/a' },
+      { repo: 'o/s', base: null },
+    ]);
+
+    // Assert
+    should(brief).containEql(
+      [
+        'Where it merges (from the spec):',
+        '- o/r: open your PR against feature/a, not the integration branch',
+        '- o/s: the integration branch',
+        '- &F7 merges first; when it has, retarget your PR onto main.',
+      ].join('\n'),
+    );
+  });
+
+  it('should say nothing of merging when the spec names no repo and nothing is stacked', () => {
+    // Arrange / Act
+    const brief = startOnTaskBrief(boardTask() as unknown as TaskView, lanes(), 'fy');
+
+    // Assert
+    should(brief).not.containEql('Where it merges');
   });
 
   it('should leave out a section the card does not have', () => {

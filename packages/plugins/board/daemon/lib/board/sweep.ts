@@ -284,6 +284,8 @@ export interface BoardSweepPorts {
   };
   readonly sessions: FerretLivenessSource;
   readonly guard: FerretLivenessGuard;
+  /** Keeps the stacked tasks' waits and retarget notes (`work/stack-keeper.ts`); optional so a test board need not. */
+  readonly stack?: { tick(signal?: AbortSignal): Promise<void> };
   readonly memory: SweepMemoryStore;
   readonly nudges: BoardNudgeSender;
   readonly clock: BoardClock;
@@ -368,6 +370,10 @@ export class BoardSweep {
           (error: unknown) => this.ports.diagnostics.warn(`could not return &${id} to ${lead}: ${messageOf(error)}`),
         );
     }
+    await this.ports.stack?.tick(signal).catch((error: unknown) => {
+      signal?.throwIfAborted();
+      this.ports.diagnostics.warn(`could not keep the stacked tasks: ${messageOf(error)}`);
+    });
     const marks = Object.fromEntries(nudged.map(id => [id, now]));
     await this.ports.memory.write({ ...plan.memory, seen, nudged: { ...plan.memory.nudged, ...marks } });
     return { nudged, unblocked, closed, returned };

@@ -25,6 +25,7 @@ import {
   type OrphanedTasks,
   BoardQuerySchema,
   parseGateReference,
+  parseRepos,
   parseLaneProposalReference,
   type SweepFile,
   type AnswersFile,
@@ -104,6 +105,7 @@ import {
 } from './lib/board/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { writeStamp } from './lib/board/working-index.ts';
+import { StackKeeper } from './lib/work/index.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -427,6 +429,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const startResults = new Map<string, import('../contract/index.ts').TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
+    reposOf: async id => {
+      const markdown = (await store.get(id))?.work?.spec?.markdown;
+      const read = markdown === undefined ? undefined : parseRepos(markdown);
+      return read?.ok === true ? read.repos : [];
+    },
     folderOf: async task => {
       const project = ProjectIdSchema.safeParse(task.projectId);
       return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
@@ -548,6 +555,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     board: service,
     sessions: liveness,
     guard: liveness,
+    stack: new StackKeeper({
+      store,
+      machineId: () => machineId() ?? '',
+      act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
+      diagnostics,
+    }),
     memory: sweepMemory,
     nudges: {
       send: async (ferret, message) => {

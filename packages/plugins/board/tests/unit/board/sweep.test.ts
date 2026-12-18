@@ -459,3 +459,69 @@ describe('the board sweep tick', () => {
     should(world.store.written).have.length(2);
   });
 });
+
+describe('the board sweep tick: stacked work', () => {
+  const withStack = (tick: (signal?: AbortSignal) => Promise<void>) => {
+    const warnings: string[] = [];
+    const store = new MemoryStore(EMPTY_SWEEP_MEMORY);
+    const sweep = new BoardSweep({
+      board: { sweepBoard: async () => board(), closeEndedHelper: async () => false, returnToLead: async () => false },
+      sessions: new FakeSessions(everyone),
+      guard: new FakeSessions(everyone),
+      stack: { tick },
+      memory: store,
+      nudges: { send: async () => undefined },
+      clock: { now: () => NOW },
+      diagnostics: { warn: message => warnings.push(message) },
+    });
+    return { sweep, warnings, store };
+  };
+
+  it('should keep the stack once per tick, with the tick’s own signal, before the memory is written', async () => {
+    // Arrange
+    const order: string[] = [];
+    const { sweep, store } = withStack(async signal => {
+      order.push(`stack:${String(signal?.aborted)}`);
+    });
+    const written = store.write.bind(store);
+    store.write = async memory => {
+      order.push('memory');
+      await written(memory);
+    };
+
+    // Act
+    await sweep.tick(new AbortController().signal);
+
+    // Assert
+    should(order).eql(['stack:false', 'memory']);
+  });
+
+  it('should say why the stack could not be kept and still finish the tick', async () => {
+    // Arrange
+    const { sweep, warnings, store } = withStack(async () => {
+      throw new Error('the board is busy');
+    });
+
+    // Act
+    await sweep.tick();
+
+    // Assert
+    should(warnings).eql(['could not keep the stacked tasks: the board is busy']);
+    should(store.written).have.length(1);
+  });
+
+  it('should let a stopped tick stop instead of saying the stack failed', async () => {
+    // Arrange
+    const stop = new AbortController();
+    const { sweep, warnings } = withStack(async () => {
+      stop.abort();
+      throw new Error('aborted');
+    });
+
+    // Act / Assert
+    let outcome = 'ended';
+    await sweep.tick(stop.signal).catch(() => (outcome = 'stopped'));
+    should(outcome).equal('stopped');
+    should(warnings).eql([]);
+  });
+});

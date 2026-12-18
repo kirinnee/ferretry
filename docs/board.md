@@ -1548,6 +1548,7 @@ blocks on the world per task).
 | `done-after`    | `done`     | `event`        | a person  |
 | `release-after` | `released` | `access`       | a person  |
 | `conflict`      | `merged`   | `approval`     | a person  |
+| `stack-after`   | `merged`   |                |           |
 
 Two homes, one meaning: a block on another task is a `dependsOn` entry (so "who waits on X" stays one indexed lookup; the stored
 words `shipped` and `released` read as `build-after` and `release-after`, nothing is rewritten), and a block on the world is a
@@ -1568,6 +1569,32 @@ its Work facts, any other from the category of its lane). A task with an open bl
 - **CLI.** `fy task block <id> <why…> --kind <k> [--on <task>] [--freed-by <event>] [--nudge <iso>]` (with `--on` it is the same
   as `fy task depend <id> <task> --until <k>`; without it, a block on the world), `fy task unblock <id> --kind <k> [--on <task>]`.
   One open block of a kind per task on the world. With no `--kind` the old external wait is untouched.
+
+### Stacked work merges bottom up (Work wiring E23)
+
+Owner decision (17 Dec): **each task merges into the branch its spec names under `Repos`, and a stack merges bottom up.**
+
+- **The `Repos` section** has one line per repository: `<repo> into <branch>`, or a plain `<repo>` (the project's integration
+  branch). A list mark is allowed. A spec written before the `into` form has only plain lines and reads as it did. A line the
+  parser cannot read is refused with a sentence naming it (`parseRepos`, `reposProblem`: the one check a spec save calls); the stack
+  is never guessed from a typo. A spec with no `Repos` section names no repos.
+- **Stacked** means a repo line's branch is the recorded work branch (`links.branch`) of ANOTHER open task of the same project (not
+  dropped, failed, done or merged). A branch two open tasks hold is refused with a sentence naming both: say which is the base.
+- **The stack is a stored block**, not a second rule: a `stack-after` dependency on the lower task, freed by the event `merged`
+  (the lower task's PR merged). The spec owns it: the keeper (`daemon/lib/work/stack-keeper.ts`) writes it after a spec save and on
+  every sweep tick, and takes it out when the spec stops naming the base. A `stack-after` a person wrote (no `stack:` note) is never
+  touched. `blockedBy` shows it, `undepend` waives it (and a later save never writes a waived wait back), and a lower task that
+  is dropped, superseded or failed leaves it **dangling**, never silently open.
+- **The merge gate** lists the wait on the stacked task's PR, so a stack of any depth merges only bottom up. It needs no gate rule
+  of its own: the wait is a stored row, so the clash queue and the gate read it through `queueView` like every other.
+- **When the lower task merges** the stacked task's lead gets one note on the task, `Retarget <PR> onto <the lower task's base>: &F1 merged.`
+  (once per merge, keyed by the merge). **Nothing retargets automatically in this part.** The ferret's start brief also tells the lead
+  where each repo merges, and what merges first.
+- **The daemon may `block`, `unblock` and `depend`** (it writes this wait); it still may not `undepend`. Its `stack-after` write is
+  **not a claim-time wait**: only a SHIP wait the daemon wrote counts as one (`claimWaits`).
+- **Declared gaps.** A PR's head branch is not stored on the board, so a task is found by its recorded work branch
+  (`fy task link --branch`) only. A repo name is told apart from another's by the project, not the repo: two repos of one project
+  that use one branch name need distinct names. The wait is per task, not per repo.
 
 ## Dependencies
 
