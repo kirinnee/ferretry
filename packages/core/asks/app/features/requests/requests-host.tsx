@@ -10,10 +10,14 @@
  *   it keeps reading in the meantime. The Dialog stays MOUNTED while it waits and after it closes (`open` goes false
  *   rather than the host returning nothing), so the focus goes back to where it was and never to the page body.
  * - THE LIST is every registered kind's own, read on mount, whenever a kind says it changed, and every few seconds
- *   while a card is on screen (the daemon re-observes a card's target on its own; Send comes back by itself).
+ *   while a card is on screen (the daemon re-observes a card's target on its own; Send comes back by itself). Each kind's
+ *   result is shown and kept ON ITS OWN: a kind that is slow shows nothing of its own yet and holds nobody else back, and
+ *   a kind that cannot be read right now keeps showing what it last listed.
  * - A TAP names a card: `?ask=A3` on a notification's routed address opens exactly that card (`notificationOpened`),
- *   and so does {@link openRequest}; an app opened COLD by the tap has the address instead, and the first host to mount
- *   reads it from there.
+ *   and so does the shell's `openRequest` (any plugin's app half may call it); an app opened COLD by the tap has the
+ *   address instead, and the first host to mount reads it from there. The tap stays PENDING until a kind lists the card, or
+ *   until every registered kind has listed and none had it, or a short deadline (`TAP_WAIT`) passes: a kind that registers
+ *   late (Vault, a moment after Asks) is waited for, and nothing else is shown in the meantime.
  * - A STALE CARD (older than the kind says) is observed by its kind the moment it opens, and then read again.
  * - A LOCKED MACHINE says so on the card and points at the Unlock on that machine's page: its reads wait for the
  *   unlock, and a card that quietly never refreshes is a failure nobody sees.
@@ -22,10 +26,16 @@
  *
  * The one Dialog call is below; the full-screen variant is a one-line change there.
  */
-import { type BackgroundViewProps, type RequestCard, useLockedDaemons, useRequestKinds } from '@ferretry/app';
+import {
+  type BackgroundViewProps,
+  type RequestCard,
+  type RequestKind,
+  useLockedDaemons,
+  useRequestKinds,
+} from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { chooseCard, isStale, orderCards } from './requests-model.ts';
+import { chooseCard, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
 const POLL_MS = 3_000;
@@ -49,48 +59,83 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     dismissed: new Set<string>(),
     pinnedAsk: undefined as string | undefined,
     kept: undefined as RequestCard | undefined,
-    reads: 0,
+    // Per kind (by the kind itself): the last list it gave, and which read of it is the newest.
+    byKind: new Map<RequestKind, readonly RequestCard[]>(),
+    reads: new Map<RequestKind, number>(),
+    kinds: [] as readonly RequestKind[],
+    // The kinds that have listed since the tap.
+    reported: new Set<RequestKind>(),
     alive: true,
   });
 
   const reselect = useCallback((list: readonly RequestCard[], read = true): void => {
     const now = live.current;
+    // A tap is honoured once: by the card it named, or by reads that find this machine has no such card (every registered
+    // kind has listed since the tap and none had it); until then it is held, and no other card is chosen.
+    if (read && now.pinnedAsk !== undefined) {
+      const found = orderCards(list).some(card => card.ask === now.pinnedAsk);
+      const asked = now.kinds.length > 0 && now.kinds.every(kind => now.reported.has(kind));
+      if (found || asked) {
+        // A card that was found is chosen below by this very tap; one that was not lets the queue order take over.
+        if (!found) now.pinnedAsk = undefined;
+        setTappedWait(false);
+      }
+    }
+    const pinned = now.pinnedAsk;
     const key = chooseCard({
       cards: list,
       currentKey: now.currentKey,
       settled: now.settledKey !== undefined && now.settledKey === now.currentKey,
       dismissed: now.dismissed,
-      pinnedAsk: now.pinnedAsk,
+      pinnedAsk: pinned,
     });
-    // A tap is honoured once: by the card it named, or by a READ that finds this machine has no such card.
-    if (read && now.pinnedAsk !== undefined) {
+    if (read && pinned !== undefined && list.some(card => card.key === key && card.ask === pinned))
       now.pinnedAsk = undefined;
-      setTappedWait(false);
-    }
     if (key !== now.currentKey) {
       now.currentKey = key;
       setCurrentKey(key);
     }
   }, []);
 
-  const relist = useCallback(async (): Promise<void> => {
+  /** What every registered kind last listed, kind by kind: a kind no longer registered is left out. */
+  const publish = useCallback((): void => {
     const now = live.current;
-    const read = ++now.reads;
-    // One kind that cannot be read right now shows what it last showed (nothing, here); the others are still read.
-    const lists = await Promise.all(kinds.map(kind => kind.list().catch(() => undefined)));
-    // An older read that finished late must not undo a newer one.
-    if (!now.alive || read !== now.reads) return;
-    const open = lists.flatMap(each => each ?? []);
-    // Every kind failed: keep what was last read rather than call the machine empty.
-    if (kinds.length > 0 && lists.every(each => each === undefined)) return;
+    const open = now.kinds.flatMap(kind => now.byKind.get(kind) ?? []);
     now.cards = open;
     setCards(open);
     reselect(open);
-  }, [kinds, reselect]);
+  }, [reselect]);
+
+  const relist = useCallback(async (): Promise<void> => {
+    const now = live.current;
+    now.kinds = kinds;
+    // Each kind is read and shown on its own. A kind that cannot be read right now keeps what it last listed, and one that
+    // never answers holds nobody else back.
+    await Promise.all(
+      kinds.map(async kind => {
+        const read = (now.reads.get(kind) ?? 0) + 1;
+        now.reads.set(kind, read);
+        let list: readonly RequestCard[] | undefined;
+        try {
+          list = await kind.list();
+        } catch {
+          list = undefined;
+        }
+        // An older read of this kind that finished late must not undo a newer one.
+        if (!now.alive || now.reads.get(kind) !== read) return;
+        if (list !== undefined) {
+          now.byKind.set(kind, list);
+          now.reported.add(kind);
+        }
+        publish();
+      }),
+    );
+  }, [kinds, publish]);
 
   const openAsk = useCallback(
     (ask: string): void => {
       live.current.pinnedAsk = ask;
+      live.current.reported = new Set();
       setTappedWait(true);
       // The card may already be in hand: show it now; the read below confirms (or finds the machine has no such card).
       reselect(live.current.cards, false);
@@ -117,6 +162,20 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       unsubscribe();
     };
   }, [kinds, daemon, relist, openAsk]);
+
+  // A tap is waited for a short while, and then given up (the queue order takes over). A locked machine's reads wait for the
+  // unlock, so its notice stays until the owner says "Not now".
+  useEffect(() => {
+    if (!tappedWait || locked) return;
+    const timer = setTimeout(() => {
+      const now = live.current;
+      if (now.pinnedAsk === undefined) return;
+      now.pinnedAsk = undefined;
+      setTappedWait(false);
+      reselect(now.cards, false);
+    }, TAP_WAIT.ms);
+    return () => clearTimeout(timer);
+  }, [tappedWait, locked, reselect]);
 
   const card =
     cards.find(each => each.key === currentKey) ??

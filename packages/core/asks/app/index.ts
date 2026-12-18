@@ -8,8 +8,6 @@ import { askFromUrl } from './features/requests/requests-model.ts';
 import { tappedAsks } from './features/requests/requests-seat.ts';
 import { lazyComponent } from './lazy.ts';
 
-export { type AskRef, openRequest } from './features/requests/requests-seat.ts';
-
 type Surfaces = {
   readonly asks: AppComponent<ScreenProps>;
   readonly 'ferret-asks': AppComponent<PanelProps>;

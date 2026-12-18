@@ -80,8 +80,14 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
   out: a machine with a Request joins one queue and shows when it holds the seat. The dialog stays mounted while it waits and
   after it closes, so the focus goes back to where it was.
 - **A tap names a Request.** `?ask=A3` on a notification's routed address (`notificationOpened`), an app opened cold by that
-  address, and `openRequest({ daemon, ask })` (exported from Asks' app half) all open exactly that Request. A tap on a
-  machine that cannot be read yet, or that names no Request, opens nothing; a locked machine says so, with the Unlock.
+  address, and `openRequest({ daemon, ask })` all open exactly that Request. `openRequest` is on the shell's public
+  API (`@ferretry/app`, beside `useRegisterRequestKind`), so any plugin's app half can call it; the modal consumes the same
+  dispatch. The tap stays pending until a kind lists that Request: a kind that registers late (Vault, a moment after Asks) is
+  waited for, nothing else is shown meanwhile, and it is given up once every registered kind has listed without it or after
+  a few seconds (then the queue order takes over). A machine with no such Request opens nothing; a locked machine says so,
+  with the Unlock.
+- **Each kind is read on its own.** A kind that is slow shows nothing of its own yet and holds no other kind's Requests back; a
+  kind that cannot be read right now keeps showing what it last listed.
 - **A Request older than a minute** is observed by its kind the moment it opens (`observe`), and the list is read again.
 - **Agendas are unchanged**: an agenda item is still answered on its own page; the modal is only for a Request that needs a
   typed or tapped answer now. `<html data-fy-input-modal="open">` is the one plain signal that the modal is up.

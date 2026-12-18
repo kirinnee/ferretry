@@ -5,13 +5,24 @@
  * Vault's own kind (code first, the input form) is proved in Vault's tests: the two meet only through the shell's seam.
  */
 import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
-import { type RequestCard, type RequestKind, type BackgroundViewProps, useRegisterRequestKind } from '@ferretry/app';
+import {
+  type BackgroundViewProps,
+  openRequest,
+  type RequestCard,
+  type RequestKind,
+  useRegisterRequestKind,
+} from '@ferretry/app';
 import { ensureDom, interact, mount, must, ShellContext } from '@ferretry/app/testing';
 import { RequestsHost } from '../../../app/features/requests/requests-host.tsx';
-import { askFromUrl, chooseCard, isStale, orderCards } from '../../../app/features/requests/requests-model.ts';
+import {
+  askFromUrl,
+  chooseCard,
+  isStale,
+  orderCards,
+  TAP_WAIT,
+} from '../../../app/features/requests/requests-model.ts';
 import {
   forgetColdAsk,
-  openRequest,
   REQUESTS_MODAL_ATTRIBUTE,
   takeColdAsk,
   tappedAsks,
@@ -75,6 +86,12 @@ function rig(initial: readonly RequestCard[]) {
       changed?.();
     },
   };
+}
+
+/** A kind registered on its own, apart from the host (a plugin's background view mounts when it likes). */
+function Registrar({ daemon, id, kind }: { readonly daemon: string; readonly id: string; readonly kind: RequestKind }) {
+  useRegisterRequestKind(daemon, id, kind);
+  return null;
 }
 
 function Machine({ daemon, kind }: { readonly daemon: string; readonly kind: RequestKind }) {
@@ -555,6 +572,155 @@ describe('a card that settles late', () => {
       expect(shown()).toBe('c');
       expect(document.body.querySelector('[data-requests-next]')).toBeNull();
       expect(world.state.lists).toBeGreaterThan(before);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('a kind that registers after the modal has mounted', () => {
+  it('keeps a cold tap pending until its kind has registered and listed, and opens that card, not the first in line', async () => {
+    window.history.replaceState(null, '', '/d/m/ferrets/f/chat?ask=A1');
+    forgetColdAsk();
+    // The modal mounts first and sees no kind at all: the empty read must not call the tap answered.
+    const host = await mount(<RequestsHost client={{} as never} daemon="m" />);
+    const world = rig([card('a'), code('c')]);
+    try {
+      await settle();
+      expect(window.location.search).toBe('');
+      expect(shown()).toBeNull();
+      const vault = await mount(<Registrar daemon="m" id="late" kind={world.kind} />);
+      try {
+        await settle();
+        // The higher-priority code (A3) is NOT what opens: the tapped A1 is.
+        expect(shown()).toBe('a');
+      } finally {
+        await vault.unmount();
+      }
+    } finally {
+      await host.unmount();
+    }
+  });
+
+  it('shows nothing else while a registered kind has not yet listed the tapped card, then opens it when its kind does', async () => {
+    const first = rig([code('c')]);
+    const second = rig([card('a')]);
+    second.state.hang = true;
+    const mounted = await mount(
+      <>
+        <RequestsHost client={{} as never} daemon="m" />
+        <Registrar daemon="m" id="one" kind={first.kind} />
+        <Registrar daemon="m" id="two" kind={second.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      expect(shown()).toBe('c');
+      await interact(() => tappedAsks.want('m', 'A1'));
+      await settle();
+      // The code stays on screen (never swapped for another card) while the tapped card's own kind is still slow.
+      expect(shown()).toBe('c');
+      second.state.hang = false;
+      await interact(() => second.raise(card('b')));
+      await settle();
+      expect(shown()).toBe('a');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('gives a tap up once every registered kind has listed without the card, and the queue order takes over', async () => {
+    const world = rig([card('a'), code('c')]);
+    const host = await mount(<RequestsHost client={{} as never} daemon="m" />);
+    const vault = await mount(<Registrar daemon="m" id="v" kind={world.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBe('c');
+      await interact(() => tappedAsks.want('m', 'A99'));
+      await settle();
+      expect(shown()).toBe('c');
+      await click(notNow());
+      await settle();
+      await interact(() => world.raise(code('d')));
+      await settle();
+      // The tap was given up: a card raised later comes up in the normal order.
+      expect(shown()).toBe('d');
+    } finally {
+      await vault.unmount();
+      await host.unmount();
+    }
+  });
+
+  it('gives a tap up at the deadline when a kind never answers, and shows the queue order', async () => {
+    const before = TAP_WAIT.ms;
+    TAP_WAIT.ms = 40;
+    const ready = rig([card('a'), code('c')]);
+    const stalled = rig([]);
+    stalled.state.hang = true;
+    const host = await mount(<RequestsHost client={{} as never} daemon="m" />);
+    const one = await mount(<Registrar daemon="m" id="ready" kind={ready.kind} />);
+    const two = await mount(<Registrar daemon="m" id="stalled" kind={stalled.kind} />);
+    try {
+      await settle();
+      await click(notNow());
+      await interact(() => tappedAsks.want('m', 'A99'));
+      await settle();
+      expect(shown()).toBeNull();
+      await interact(async () => {
+        await new Promise(resolve => setTimeout(resolve, 120));
+      });
+      await interact(() => ready.raise(code('d')));
+      await settle();
+      expect(shown()).toBe('d');
+    } finally {
+      TAP_WAIT.ms = before;
+      await two.unmount();
+      await one.unmount();
+      await host.unmount();
+    }
+  });
+});
+
+describe('each kind on its own', () => {
+  it('shows a ready kind’s card while a sibling kind never answers', async () => {
+    const vault = rig([code('c')]);
+    const stalled = rig([card('a')]);
+    stalled.state.hang = true;
+    const mounted = await mount(
+      <>
+        <RequestsHost client={{} as never} daemon="m" />
+        <Registrar daemon="m" id="vault" kind={vault.kind} />
+        <Registrar daemon="m" id="stalled" kind={stalled.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      expect(shown()).toBe('c');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('keeps what a kind listed earlier when its next read fails, while a sibling still reads fine', async () => {
+    const vault = rig([code('c')]);
+    const other = rig([card('a')]);
+    const mounted = await mount(
+      <>
+        <RequestsHost client={{} as never} daemon="m" />
+        <Registrar daemon="m" id="vault" kind={vault.kind} />
+        <Registrar daemon="m" id="other" kind={other.kind} />
+      </>,
+    );
+    try {
+      await settle();
+      expect(shown()).toBe('c');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('1 more waiting');
+      // Vault cannot be read now, and the sibling gains a card: the code is still the one in hand, nothing is dropped.
+      vault.state.fail = true;
+      await interact(() => other.raise(card('b')));
+      await settle();
+      expect(shown()).toBe('c');
+      expect(document.body.querySelector('[data-requests-more]')?.textContent).toBe('2 more waiting');
     } finally {
       await mounted.unmount();
     }

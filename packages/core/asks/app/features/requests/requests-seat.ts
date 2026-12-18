@@ -5,6 +5,7 @@
  *
  * Nothing here reads, keeps or logs a value: an ask id and a machine id are all a tap holds.
  */
+import { openRequest, requestOpens } from '@ferretry/app';
 import { askFromUrl } from './requests-model.ts';
 
 /**
@@ -33,43 +34,16 @@ export function holdModalSignal(): () => void {
 }
 
 /**
- * Which card a tap asked for, per machine, until the modal of that machine takes it. The tap can arrive before the modal
- * mounts (the app was starting), so it is kept here: an ask id and nothing else.
+ * Which card a tap asked for, per machine, until the modal of that machine takes it. The shell keeps it (`openRequest` and
+ * `requestOpens` in `@ferretry/app`: the one open dispatch any plugin may call, and it can come before the modal has
+ * mounted): an ask id and nothing else.
  */
-const wanted = new Map<string, string>();
-const listeners = new Set<(daemon: string) => void>();
-
 export const tappedAsks = {
-  /** A tap (or {@link openRequest}) on `daemon` named `ask`. */
-  want(daemon: string, ask: string): void {
-    wanted.set(daemon, ask);
-    for (const listener of [...listeners]) listener(daemon);
-  },
-  /** The ask `daemon`'s modal has not yet shown, handed out once. */
-  take(daemon: string): string | undefined {
-    const ask = wanted.get(daemon);
-    wanted.delete(daemon);
-    return ask;
-  },
-  subscribe(listener: (daemon: string) => void): () => void {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  },
+  /** A tap on `daemon` named `ask` (the same dispatch as the shell's `openRequest`). */
+  want: (daemon: string, ask: string): void => openRequest({ daemon, ask }),
+  take: requestOpens.take,
+  subscribe: requestOpens.subscribe,
 };
-
-/** One Request, named: the machine it waits on and the ask (`A3`) it was raised as. */
-export interface AskRef {
-  readonly daemon: string;
-  readonly ask: string;
-}
-
-/**
- * Opens the Requests modal on one Request: the entry other plugins use to show a given ask in the modal. A card the
- * machine does not list is met with nothing once the next read confirms it (the modal never invents one).
- */
-export function openRequest(askRef: AskRef): void {
-  tappedAsks.want(askRef.daemon, askRef.ask);
-}
 
 /**
  * WHO MAY SHOW A MODAL NOW. The shell mounts one modal host per paired machine, and every open dialog makes every other

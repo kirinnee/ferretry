@@ -90,3 +90,39 @@ export function useRequestKinds(daemon: string): readonly RequestKind[] {
     () => NONE,
   );
 }
+
+// ─── opening one Request ──────────────────────────────────────────────────────────────────────────────────────────
+
+/** One Request, named: the machine it waits on and the ask (`A3`) it was raised as. */
+export interface AskRef {
+  readonly daemon: string;
+  readonly ask: string;
+}
+
+const wanted = new Map<string, string>();
+const openListeners = new Set<(daemon: string) => void>();
+
+/**
+ * Opens the Requests modal on one Request: the entry any plugin's app half uses to show a given ask in the modal
+ * (a plugin may not import Asks' app half, so the dispatch lives here, on the shell's public API; Asks' host consumes it).
+ * It holds an ask id and nothing else, and it can come before the modal has mounted. A Request the machine does not list
+ * is met with nothing once the modal has read every kind (it never invents a card).
+ */
+export function openRequest(askRef: AskRef): void {
+  wanted.set(askRef.daemon, askRef.ask);
+  for (const listener of [...openListeners]) listener(askRef.daemon);
+}
+
+/** For the Requests modal only: the opens waiting on a machine, handed out once, and a way to hear the next. */
+export const requestOpens = {
+  /** The ask `daemon`'s modal has not yet shown, handed out once. */
+  take(daemon: string): string | undefined {
+    const ask = wanted.get(daemon);
+    wanted.delete(daemon);
+    return ask;
+  },
+  subscribe(listener: (daemon: string) => void): () => void {
+    openListeners.add(listener);
+    return () => openListeners.delete(listener);
+  },
+};
