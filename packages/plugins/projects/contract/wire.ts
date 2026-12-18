@@ -217,6 +217,7 @@ export const PROJECT_REFUSAL_CODES = [
   'inside_project',
   'repo_clash',
   'home_folder',
+  'different_repo',
   'gone',
   'tombstone_match',
 ] as const;
@@ -258,6 +259,13 @@ export const INSIDE_PROJECT_CODE = 'inside_project';
  */
 export const HOME_FOLDER_CODE = 'home_folder';
 
+/**
+ * The code (and 422 body) of a move onto a folder whose repository is not the one the project was set up with, without
+ * `confirmDifferent`. Its sentence names both: "This folder's repo is X; the project's was Y. Move anyway?". A person's yes
+ * (`confirmDifferent: true`) moves it: the project's account pins, SSH key and merge grants follow the id.
+ */
+export const DIFFERENT_REPO_CODE = 'different_repo';
+
 /** What the daemon and the app both say when a project would be the whole home folder (owner words, one sentence per idea). */
 export const HOME_FOLDER_WARNING =
   'This is your whole home folder. Ferrets and paired devices could see every file in it. Pick a project folder inside it instead.';
@@ -287,8 +295,20 @@ export type RenameProjectRequest = z.infer<typeof RenameProjectRequestSchema>;
 export const MoveProjectRequestSchema = z.strictObject({
   folder: ProjectPathSchema,
   confirmHome: z.boolean().optional(),
+  /** A PERSON's explicit "move anyway" to a folder whose repository is not the project's (`different_repo`). */
+  confirmDifferent: z.boolean().optional(),
 });
 export type MoveProjectRequest = z.infer<typeof MoveProjectRequestSchema>;
+
+/**
+ * What `POST /v1/projects/:id/move` answers: the project as it is now, and — after a real move — what became of the linked
+ * worktrees git could find for its repositories: how many were repaired and how many were left (a folder that is gone, or one
+ * git could not fix). Absent when the project was already there.
+ */
+export const MoveProjectAnswerSchema = ProjectInfoSchema.extend({
+  worktrees: z.strictObject({ repaired: z.number().int().min(0), left: z.number().int().min(0) }).optional(),
+});
+export type MoveProjectAnswer = z.infer<typeof MoveProjectAnswerSchema>;
 
 /** `GET /v1/projects/:id/folder`: whether the folder the project was registered at is still a folder on this machine. */
 export const ProjectFolderStatusSchema = z.strictObject({ present: z.boolean() });

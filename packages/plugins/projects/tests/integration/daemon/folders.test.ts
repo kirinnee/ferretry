@@ -133,6 +133,68 @@ describe('kernelFolders', () => {
   });
 });
 
+describe('kernelFolders and git worktree repair', () => {
+  const LISTED = [
+    'worktree /work/app',
+    'HEAD 3c10',
+    '',
+    'worktree /work/app-wt1',
+    'HEAD 3c10',
+    '',
+    'worktree /work/app-wt2',
+    'HEAD 3c10',
+    '',
+    'worktree /work/app-wt3',
+    'HEAD 3c10',
+    'prunable gitdir file points to non-existent location',
+    '',
+  ].join('\n');
+  const is = (call: Call, verb: string) => call.args.includes(verb);
+
+  test('repairs the linked worktrees git lists, with the hardened git, and counts the ones fixed and the ones left', async () => {
+    const { folders, calls } = machine(call =>
+      is(call, 'list')
+        ? { stdout: LISTED }
+        : {
+            exitCode: 1,
+            stderr: 'repair: .git file broken: /work/app-wt1\nerror: not a valid path: /work/app-wt2\n',
+          },
+    );
+    // wt1 fixed; wt2 git could not fix; wt3's folder is gone: one repaired, two left.
+    expect(await folders.repairWorktrees('/work/app')).toEqual({ repaired: 1, left: 2 });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.args).toEqual(expect.arrayContaining(['-C', '/work/app', 'worktree', 'list', '--porcelain']));
+    // Only the folders that are there are handed to `repair`, after the verb: never the main checkout, never a gone one.
+    const repair = calls[1]?.args ?? [];
+    expect(repair.slice(repair.indexOf('repair'))).toEqual(['repair', '/work/app-wt1', '/work/app-wt2']);
+    expect(calls[1]?.args).toContain('-C');
+  });
+
+  test('a repository whose linked worktrees are all gone has nothing to repair and says how many it left', async () => {
+    const gone = ['worktree /work/app', '', 'worktree /work/app-wt3', 'prunable gone', ''].join('\n');
+    const { folders, calls } = machine(() => ({ stdout: gone }));
+    expect(await folders.repairWorktrees('/work/app')).toEqual({ repaired: 0, left: 1 });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('a repository with no linked worktree, a folder git does not know and a host without git repair nothing', async () => {
+    expect(await machine(() => ({ stdout: 'worktree /work/app\n' })).folders.repairWorktrees('/work/app')).toEqual({
+      repaired: 0,
+      left: 0,
+    });
+    expect(await machine(() => ({ exitCode: 128 })).folders.repairWorktrees('/work/plain')).toEqual({
+      repaired: 0,
+      left: 0,
+    });
+    expect(await machine(() => 'throw').folders.repairWorktrees('/work/plain')).toEqual({ repaired: 0, left: 0 });
+  });
+
+  test('a git that cannot be started for the repair itself leaves every linked worktree', async () => {
+    const { folders } = machine(call => (is(call, 'list') ? { stdout: LISTED } : 'throw'));
+    expect(await folders.repairWorktrees('/work/app')).toEqual({ repaired: 0, left: 3 });
+  });
+});
+
 describe('kernelFolders and the imports root', () => {
   const rooted = (handle: Partial<RootHandle>) =>
     kernelFolders({

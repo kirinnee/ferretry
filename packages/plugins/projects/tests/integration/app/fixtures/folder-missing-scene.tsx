@@ -2,9 +2,9 @@
  * Browser entry for "Folder not found" (Projects design, "Folder moved") over FAKE data: the REAL recovery panel, driven by a
  * client that answers from a tiny fake home.
  *
- *   ?theme=<family>-<mode>&view=start|picker|refused|home
+ *   ?theme=<family>-<mode>&view=start|picker|refused|home|different
  *   start: the panel as the project page shows it; picker: after "Moved it?"; refused: the daemon's sentence under the panel;
- *   home: the home-folder question with its two choices.
+ *   home: the home-folder question with its two choices; different: "This folder's repo is X; the project's was Y. Move anyway?".
  */
 import { createRoot } from 'react-dom/client';
 import { FolderMissing } from '../../../../app/features/move-folder/folder-missing.tsx';
@@ -24,6 +24,13 @@ const HOME = '/home/sam';
 const client: ProjectsClient = {
   call: async <Answer,>(route: string, init?: { query?: Record<string, string> }): Promise<Answer> => {
     if (route === 'POST /v1/projects/:id/move') {
+      if (view === 'different')
+        throw Object.assign(
+          new Error(
+            "This folder's repo is github.com/fake-org/other; the project's was github.com/fake-org/site. Move anyway?",
+          ),
+          { status: 422, code: 'different_repo' },
+        );
       if (view === 'home')
         throw Object.assign(new Error('This is your whole home folder.'), { status: 422, code: 'home_folder' });
       throw Object.assign(new Error('moved is inside Other, which is already a project.'), {

@@ -5,11 +5,13 @@
  *   ?projects=<n>   how many projects are registered (default 2)      ?discoveries=<n>   default 2
  *   ?machines=1     the same projects on other machines too: project-1 is on this machine and "box", and on "tablet", which is away;
  *                   a third project only "box" holds (owner Q3: one row, a chip per machine)
+ *   ?missing=1      project-2's folder is not on this machine: its row says "Folder not found" (a fake daemon answers the folder reads)
  *   ?theme=<family>-<mode>
  */
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { createRoot } from 'react-dom/client';
 import { ProjectInfoSchema } from '../../../../contract/index.ts';
+import type { ProjectsClient } from '../../../../app/lib/client.ts';
 import { groupProjects, type MachineProjects } from '../../../../app/lib/machine-groups.ts';
 import { suggestedRows } from '../../../../app/lib/suggestions-model.ts';
 import type { FerretRow } from '../../../../app/lib/ferrets.ts';
@@ -99,6 +101,16 @@ const machines: readonly MachineProjects[] = [
   },
 ];
 const groups = params.get('machines') === '1' ? groupProjects(machines, 'fake') : undefined;
+// The one route the rows read: whether each project's folder is there. Project 2's is not.
+const missingClient: ProjectsClient | undefined =
+  params.get('missing') === '1'
+    ? {
+        call: async <Answer,>(route: string, init?: { params?: Record<string, string> }): Promise<Answer> => {
+          if (route !== 'GET /v1/projects/:id/folder') throw new Error(`no route ${route}`);
+          return { present: init?.params?.id !== id(2) } as Answer;
+        },
+      }
+    : undefined;
 
 (window as unknown as { __navigated: string[] }).__navigated = [];
 const root = document.getElementById('root');
@@ -113,6 +125,7 @@ if (root !== null)
           ferrets={ferrets}
           daemon="fake"
           {...(groups === undefined ? {} : { groups })}
+          {...(missingClient === undefined ? {} : { client: missingClient })}
           status={null}
           onRegister={async () => true}
           onDismiss={() => undefined}

@@ -46,6 +46,7 @@ import { activeProjectFerrets, type FerretRow, projectFerrets } from '../lib/fer
 import { archivedCount, inView, type ProjectsView } from '../features/archive/archive-model.ts';
 import { BringBackOffer } from '../features/archive/bring-back-offer.tsx';
 import { AddProjectForm } from './add-project-form.tsx';
+import { useMissingFolders } from '../features/move-folder/use-missing-folders.ts';
 import { ProjectCard } from './project-card.tsx';
 import { ProjectSuggestions } from './project-suggestions.tsx';
 
@@ -230,6 +231,11 @@ export function ProjectsHub({
   // The filter is gone once nothing is archived, so a reader is never left looking at an empty Archived view.
   const showing: ProjectsView = archivedN === 0 ? 'active' : view;
   const listed = inView(rows, showing);
+  // This machine's own rows whose folder is gone: the row says so, and its page offers to point at the new folder.
+  const missingFolders = useMissingFolders(
+    client,
+    rows.filter(row => row.here).map(row => row.project),
+  );
   const loading = slice.status === 'idle' || slice.status === 'loading';
 
   const submit = (request: RegisterProjectRequest): void => {
@@ -410,6 +416,7 @@ export function ProjectsHub({
                     href={rowHref(group, project.id, projectHref)}
                     key={key}
                     onNavigate={onNavigate}
+                    folderMissing={here && missingFolders.has(project.id)}
                     project={project}
                     group={group}
                     now={now}

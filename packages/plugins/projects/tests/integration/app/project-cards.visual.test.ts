@@ -307,6 +307,38 @@ describe('the Projects list reads as cards', () => {
     }));
 });
 
+describe('a project whose folder is gone says so on its row', () => {
+  for (const viewport of VIEWPORTS)
+    for (const scheme of ['light', 'dark'] as const)
+      it(`marks only that row "Folder not found", inside its card, on one line (${viewport.name}, ${scheme})`, () =>
+        withTab(viewport, scheme, 'projects=2&discoveries=0&missing=1', async (tab, shot) => {
+          await tab.waitForSelector('[data-project-folder-missing]', { timeout: 15_000 });
+          await shot('folder-missing');
+          const rows = await tab.evaluate(() =>
+            [...document.querySelectorAll('[data-project-card]')].map(card => {
+              const mark = card.querySelector('[data-project-folder-missing]') as HTMLElement | null;
+              const box = mark?.getBoundingClientRect();
+              const cardBox = card.getBoundingClientRect();
+              return {
+                name: card.getAttribute('data-project-card'),
+                text: mark?.innerText.trim() ?? null,
+                inside: box === undefined ? null : box.left >= cardBox.left && box.right <= cardBox.right,
+                oneLine: box === undefined ? null : box.height < 32,
+              };
+            }),
+          );
+          expect(rows).toEqual([
+            { name: 'project-1', text: null, inside: null, oneLine: null },
+            { name: 'project-2', text: 'Folder not found', inside: true, oneLine: true },
+          ]);
+          const page = await tab.evaluate(() => [
+            document.documentElement.scrollWidth,
+            document.documentElement.clientWidth,
+          ]);
+          expect(page[0], 'no sideways scroll').toBeLessThanOrEqual(page[1] as number);
+        }));
+});
+
 describe('the same project on several machines is one card with a chip each (owner Q3)', () => {
   for (const viewport of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const)

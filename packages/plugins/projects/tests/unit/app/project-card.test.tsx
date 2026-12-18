@@ -36,6 +36,31 @@ describe('projectCardMeta', () => {
   });
 });
 
+describe('ProjectCard: the folder is gone', () => {
+  const card = (folderMissing: boolean | undefined) => (
+    <ul>
+      <ProjectCard
+        activeFerrets={0}
+        href="/d/d1/projects/p1"
+        project={project()}
+        {...(folderMissing === undefined ? {} : { folderMissing })}
+      />
+    </ul>
+  );
+
+  it('says "Folder not found" on the row when the folder is not on the machine, and nothing when it is', async () => {
+    const gone = await mount(card(true));
+    expect(gone.container.querySelector('[data-project-folder-missing]')?.textContent).toBe('Folder not found');
+    expect(gone.container.querySelector('[data-project-folder-missing]')?.getAttribute('data-tone')).toBe('warn');
+    await gone.unmount();
+    for (const present of [false, undefined]) {
+      const there = await mount(card(present));
+      expect(there.container.querySelector('[data-project-folder-missing]')).toBeNull();
+      await there.unmount();
+    }
+  });
+});
+
 describe('ProjectCard', () => {
   it('is a link to the project page with Open and a start that goes to New ferret with the folder', async () => {
     const went: string[] = [];

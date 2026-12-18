@@ -3,6 +3,7 @@ import should from 'should';
 import type {
   ProjectInfo,
   ProjectList,
+  MoveProjectAnswer,
   MoveProjectRequest,
   ProjectRemovalPreview,
   RegisterProjectRequest,
@@ -53,11 +54,21 @@ class FakeRegistry implements ProjectGateway {
     return Promise.resolve(created);
   }
 
-  move(id: string, request: MoveProjectRequest): Promise<ProjectInfo> {
+  /** A refusal `move` answers with, once, as the daemon's would arrive (its `code` and its sentence). */
+  refuseMove: unknown;
+  /** What `git worktree repair` is said to have made of the linked worktrees. */
+  repaired: { repaired: number; left: number } | undefined;
+
+  move(id: string, request: MoveProjectRequest): Promise<MoveProjectAnswer> {
     this.moves.push({ id, request });
     const found = this.list.find(project => project.id === id);
     if (found === undefined) return Promise.reject(new Error('not found'));
-    const moved = { ...found, path: request.folder };
+    if (this.refuseMove !== undefined && request.confirmDifferent !== true) return Promise.reject(this.refuseMove);
+    const moved = {
+      ...found,
+      path: request.folder,
+      ...(this.repaired === undefined ? {} : { worktrees: this.repaired }),
+    };
     this.list = this.list.map(project => (project.id === id ? moved : project));
     return Promise.resolve(moved);
   }
@@ -187,6 +198,44 @@ describe('fy project move', () => {
     const yes = harness([FERRETRY]);
     await yes.controller.move('ferretry', '/home/me', { confirmHome: true });
     should(yes.gateway.moves[0]?.request).eql({ folder: '/home/me', confirmHome: true });
+  });
+
+  it('should say how the linked worktrees fared when there were any, and nothing when there were none', async () => {
+    const some = harness([FERRETRY]);
+    some.gateway.repaired = { repaired: 3, left: 0 };
+    await some.controller.move('ferretry', '/srv/a', {});
+    should(some.lines[1]).equal('linked worktrees: 3 repaired, 0 left');
+    const left = harness([FERRETRY]);
+    left.gateway.repaired = { repaired: 1, left: 2 };
+    await left.controller.move('ferretry', '/srv/a', {});
+    should(left.lines[1]).equal('linked worktrees: 1 repaired, 2 left (folder gone, or git could not fix it)');
+    const none = harness([FERRETRY]);
+    none.gateway.repaired = { repaired: 0, left: 0 };
+    await none.controller.move('ferretry', '/srv/a', {});
+    should(none.lines).have.length(1);
+  });
+
+  it('should show the daemon’s "Move anyway?" for a different repository, move nothing, and say which flag answers it', async () => {
+    const { controller, gateway, lines } = harness([FERRETRY]);
+    gateway.refuseMove = Object.assign(
+      new Error("This folder's repo is github.com/o/lib; the project's was github.com/o/app. Move anyway?"),
+      { code: 'different_repo' },
+    );
+    await should(controller.move('ferretry', '/srv/lib', {})).be.rejectedWith(
+      /github\.com\/o\/lib; the project's was github\.com\/o\/app\. Move anyway\? Nothing was moved\..*--confirm-different/u,
+    );
+    should(lines).be.empty();
+    await controller.move('ferretry', '/srv/lib', { confirmDifferent: true });
+    should(gateway.moves.at(-1)?.request).eql({ folder: '/srv/lib', confirmDifferent: true });
+    should(lines[0]).startWith('moved: ferretry');
+  });
+
+  it('should let any other refusal through as it came', async () => {
+    const { controller, gateway } = harness([FERRETRY]);
+    gateway.refuseMove = new Error('That folder does not exist.');
+    await should(controller.move('ferretry', '/srv/nope', {})).be.rejectedWith('That folder does not exist.');
+    gateway.refuseMove = 'a plain string';
+    await should(controller.move('ferretry', '/srv/nope', {})).be.rejected();
   });
 
   it('should refuse a blank project or folder, and a project nobody has, before moving anything', async () => {

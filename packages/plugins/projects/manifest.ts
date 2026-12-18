@@ -348,6 +348,10 @@ export default definePlugin({
         ],
         options: [
           { flag: '--confirm-home', help: 'say yes to making your whole home folder the project' },
+          {
+            flag: '--confirm-different',
+            help: 'say yes when the folder holds a different repository than the project was set up with',
+          },
           { flag: '--json', help: 'print the project as JSON' },
         ],
       }),

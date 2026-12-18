@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { gitEnvironment, HARDENED_GIT_ARGUMENTS } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ProjectFolders } from '../lib/ports.ts';
+import { countRepair, linkedWorktrees, NO_WORKTREES } from '../lib/worktree-repair.ts';
 import { cloneWithProgress } from './clone-progress.ts';
 import { kernelCloneInto } from './clone-into.ts';
 
@@ -117,6 +118,19 @@ export function kernelFolders(
       if (done?.exitCode !== 0) return false;
       const [bare, top, commonDirectory] = done.stdout.split('\n');
       return bare === 'false' && top === root && commonDirectory === common;
+    },
+    repairWorktrees: async root => {
+      // The same hardened Git child: the repository's own configuration runs nothing, and only paths git itself lists are touched.
+      const hardened = [...HARDENED_GIT_ARGUMENTS, '-C', root, 'worktree'];
+      const listed = await git([...hardened, 'list', '--porcelain'], gitEnvironment({}, false));
+      if (listed?.exitCode !== 0) return NO_WORKTREES;
+      const linked = linkedWorktrees(listed.stdout);
+      const asked = linked.filter(worktree => !worktree.gone).map(worktree => worktree.path);
+      const gone = linked.length - asked.length;
+      if (asked.length === 0) return { repaired: 0, left: gone };
+      // Git exits non-zero when any one path could not be fixed yet still fixes the others: its lines say which.
+      const done = await git([...hardened, 'repair', ...asked], gitEnvironment({}, false));
+      return done === undefined ? { repaired: 0, left: linked.length } : countRepair(done.stderr, asked, gone);
     },
   };
 }

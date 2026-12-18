@@ -2,21 +2,23 @@
  * "FOLDER NOT FOUND" (Projects design, "Folder moved"): the folder a project was registered at is not on this machine any more.
  * The page says so once, answer first, and offers the one way out: "Moved it? Point to the new folder" opens the folder picker,
  * and the chosen folder is sent to `POST /v1/projects/:id/move`. The project keeps its id, board and settings. A refusal is
- * shown in the daemon's own words; the home folder is asked about with its two choices, as at registration.
+ * shown in the daemon's own words; the home folder is asked about with its two choices, as at registration, and a folder with
+ * another repository than the project's is asked about the same way: the daemon's sentence names both, then "Move anyway" or
+ * "Pick another folder".
  */
 import { FolderSearch } from 'lucide-react';
 import { useState } from 'react';
-import type { ProjectInfo } from '../../../contract/index.ts';
+import type { MoveProjectAnswer, ProjectInfo } from '../../../contract/index.ts';
 import { HomeFolderWarning } from '../../views/home-folder-warning.tsx';
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
-import { isHomeFolderRefusal, moveProject } from '../../lib/projects-api.ts';
+import { isDifferentRepoRefusal, isHomeFolderRefusal, moveProject } from '../../lib/projects-api.ts';
 import { FolderPicker } from '../folder-explorer/folder-picker.tsx';
 
 export interface FolderMissingProps {
   readonly client: ProjectsClient;
   readonly project: ProjectInfo;
   /** The daemon moved the project: the page reads the registry again. */
-  readonly onMoved: () => void;
+  readonly onMoved: (answer: MoveProjectAnswer) => void;
 }
 
 export function FolderMissing({ client, project, onMoved }: FolderMissingProps) {
@@ -25,17 +27,21 @@ export function FolderMissing({ client, project, onMoved }: FolderMissingProps) 
   const [refusal, setRefusal] = useState<string | null>(null);
   // The folder the daemon asked about as the home folder: the person may say yes to exactly that one.
   const [homeAsk, setHomeAsk] = useState<string | null>(null);
+  // The folder whose repository is not the project's, with the daemon's sentence naming both: the person may say yes to exactly that one.
+  const [differentAsk, setDifferentAsk] = useState<{ readonly folder: string; readonly sentence: string } | null>(null);
 
-  const move = async (folder: string, confirmHome = false): Promise<void> => {
+  const move = async (folder: string, confirm: { home?: boolean; different?: boolean } = {}): Promise<void> => {
     setBusy(true);
     setRefusal(null);
     setHomeAsk(null);
+    setDifferentAsk(null);
     try {
-      await moveProject(client, project.id, folder, confirmHome);
+      const answer = await moveProject(client, project.id, folder, confirm);
       setPicking(false);
-      onMoved();
+      onMoved(answer);
     } catch (cause) {
       if (isHomeFolderRefusal(cause)) setHomeAsk(folder);
+      else if (isDifferentRepoRefusal(cause)) setDifferentAsk({ folder, sentence: reasonOf(cause) });
       else setRefusal(reasonOf(cause));
     } finally {
       setBusy(false);
@@ -61,8 +67,34 @@ export function FolderMissing({ client, project, onMoved }: FolderMissingProps) 
         <HomeFolderWarning
           busy={busy}
           onPickInside={() => setHomeAsk(null)}
-          onUseAnyway={() => void move(homeAsk, true)}
+          onUseAnyway={() => void move(homeAsk, { home: true })}
         />
+      )}
+      {differentAsk === null ? null : (
+        <div className="grid gap-xs" role="alert" data-folder-different-repo="">
+          <p className="m-0 text-meta leading-base text-warn">{differentAsk.sentence}</p>
+          <div className="flex flex-wrap items-center gap-sm">
+            <button
+              type="button"
+              className="kt-btn min-h-control"
+              data-variant="primary"
+              data-folder-different-pick=""
+              disabled={busy}
+              onClick={() => setDifferentAsk(null)}
+            >
+              Pick another folder
+            </button>
+            <button
+              type="button"
+              className="kt-btn min-h-control"
+              data-folder-different-anyway=""
+              disabled={busy}
+              onClick={() => void move(differentAsk.folder, { different: true })}
+            >
+              Move anyway
+            </button>
+          </div>
+        </div>
       )}
       {picking ? (
         <div className="grid gap-sm" data-folder-missing-picker="">

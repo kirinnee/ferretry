@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import type { MoveProjectAnswer } from '../../../contract/index.ts';
 import { FolderMissing } from '../../../app/features/move-folder/folder-missing.tsx';
 import { type Call, clickEvent, PROJECT, refusal, scripted } from './support/client.ts';
 
@@ -18,7 +19,7 @@ const button = (mounted: Mounted, text: string): HTMLButtonElement =>
     `the "${text}" button`,
   );
 
-const opened = async (client: ReturnType<typeof scripted>, onMoved: () => void = () => {}) => {
+const opened = async (client: ReturnType<typeof scripted>, onMoved: (answer: MoveProjectAnswer) => void = () => {}) => {
   const mounted = await mount(<FolderMissing client={client} project={PROJECT} onMoved={onMoved} />);
   await press(find(mounted, '[data-folder-missing-move]'));
   await settleUntil(
@@ -109,6 +110,60 @@ describe('FolderMissing (Folder not found)', () => {
       { folder: NEW_FOLDER },
       { folder: NEW_FOLDER, confirmHome: true },
     ]);
+    await mounted.unmount();
+  });
+
+  const DIFFERENT = "This folder's repo is github.com/o/lib; the project's was github.com/o/app. Move anyway?";
+
+  it('asks "Move anyway?" for a folder with another repository, in the daemon’s sentence; yes sends the person’s yes and tells the page what git repaired', async () => {
+    const calls: Call[] = [];
+    const told: unknown[] = [];
+    let attempts = 0;
+    const client = scripted(
+      {
+        [LIST]: listing,
+        [MOVE]: () => {
+          attempts += 1;
+          return attempts === 1
+            ? refusal(422, DIFFERENT, 'different_repo')
+            : { ...PROJECT, path: NEW_FOLDER, worktrees: { repaired: 2, left: 1 } };
+        },
+      },
+      calls,
+    );
+    const mounted = await opened(client, answer => told.push(answer));
+    await press(button(mounted, 'Use this folder'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-folder-different-repo]') !== null,
+      'the different-repository question',
+      interact,
+    );
+    expect(find(mounted, '[data-folder-different-repo]').textContent).toContain(DIFFERENT);
+    expect(mounted.container.querySelector('[data-folder-missing-refusal]')).toBeNull();
+    await press(find(mounted, '[data-folder-different-anyway]'));
+    await settleUntil(() => told.length === 1, 'the page told', interact);
+    expect(calls.filter(call => call.route === MOVE).map(call => call.body)).toEqual([
+      { folder: NEW_FOLDER },
+      { folder: NEW_FOLDER, confirmDifferent: true },
+    ]);
+    expect(told[0]).toMatchObject({ worktrees: { repaired: 2, left: 1 } });
+    await mounted.unmount();
+  });
+
+  it('"Pick another folder" drops the question, sends nothing more, and keeps the picker', async () => {
+    const calls: Call[] = [];
+    const client = scripted({ [LIST]: listing, [MOVE]: refusal(422, DIFFERENT, 'different_repo') }, calls);
+    const mounted = await opened(client);
+    await press(button(mounted, 'Use this folder'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-folder-different-repo]') !== null,
+      'the different-repository question',
+      interact,
+    );
+    await press(find(mounted, '[data-folder-different-pick]'));
+    expect(mounted.container.querySelector('[data-folder-different-repo]')).toBeNull();
+    expect(mounted.container.querySelector('[data-folder-missing-picker]')).not.toBeNull();
+    expect(calls.filter(call => call.route === MOVE)).toHaveLength(1);
     await mounted.unmount();
   });
 

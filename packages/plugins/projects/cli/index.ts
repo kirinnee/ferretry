@@ -80,6 +80,7 @@ export default implementCli(manifest, {
           await controller.move(invocation.args[0] ?? '', invocation.args[1] ?? '', {
             json: on(invocation, 'json'),
             confirmHome: on(invocation, 'confirm-home'),
+            confirmDifferent: on(invocation, 'confirm-different'),
           });
         }),
         'project remove': guarded(async invocation => {

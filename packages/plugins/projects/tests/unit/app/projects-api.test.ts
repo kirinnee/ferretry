@@ -202,7 +202,7 @@ describe('moveProject (P2)', () => {
 
   test('carries the person’s yes to the home folder only when it was given', async () => {
     const { fake, calls } = client(() => ({ ...record, path: '/home/me' }));
-    await moveProject(fake, record.id as string, '/home/me', true);
+    await moveProject(fake, record.id as string, '/home/me', { home: true });
     expect(calls[0]?.init).toEqual({
       params: { id: record.id as string },
       body: { folder: '/home/me', confirmHome: true },

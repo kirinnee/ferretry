@@ -1,6 +1,7 @@
 import type { Instant } from '@ferretry/std';
 import type { ProjectInfo, ProjectsFile, ProjectTombstone } from '../../contract/index.ts';
 import type { ReportProgress } from '../features/jobs/index.ts';
+import type { WorktreeRepair } from './worktree-repair.ts';
 
 /**
  * What the registry needs from the machine, as one port: the folder checks and the few git questions registering
@@ -48,6 +49,12 @@ export interface ProjectFolders {
    * holds a bare repository named `.git` is not one.
    */
   isCheckout(root: string, common: string): Promise<boolean>;
+  /**
+   * `git worktree repair` for the linked worktrees git can find for the repository at `root`, after the repository's folder was
+   * moved (their `.git` files still name the old place). Counts the ones fixed and the ones left (folder gone, or git could not
+   * fix it). Never throws: a host without git, or a folder that is no repository, has nothing repaired and nothing left.
+   */
+  repairWorktrees(root: string): Promise<WorktreeRepair>;
 }
 
 /** The registry file, read and updated on one serialization chain. */

@@ -31,7 +31,7 @@ import { parseGitRemote } from '../features/repos/remote.ts';
 import type { ProjectFolders, RegistryClock, RegistryStore } from './ports.ts';
 
 /** A repository address as one comparable key (`host/owner/name`, lower case), or the trimmed text when it is not one git names. */
-const addressKey = (address: string): string => {
+export const addressKey = (address: string): string => {
   const parsed = parseGitRemote(address);
   return (parsed === null ? address.trim() : `${parsed.host}/${parsed.repo}`).toLowerCase();
 };
@@ -103,9 +103,53 @@ const homeRefusal = (root: string): ProjectRefusal => ({
 /** The home folder (or one above it) asked for as a project WITHOUT a person's confirmation: the app shows two choices. */
 const homeConfirmRefusal = (): ProjectRefusal => ({ code: HOME_FOLDER_CODE, message: HOME_FOLDER_WARNING });
 
+/**
+ * Why `project` may not be moved to `root` given every project there is, or `undefined` when it may: the folder is another
+ * project's, is inside one, holds one, belongs to a repository another project owns, or overlaps a repository from elsewhere
+ * `project` holds itself. `git` is the folder's own repository, if it is one.
+ */
+const moveClash = (
+  projects: readonly ProjectInfo[],
+  project: ProjectInfo,
+  root: string,
+  git: ProjectInfo['git'] | undefined,
+  home: string,
+): ProjectRefusal | undefined => {
+  const others = projects.filter(each => each.id !== project.id);
+  const name = basename(root) || root;
+  const same = others.find(other => other.path === root);
+  const holder = projectHolding(others, root, home);
+  const holds = others.find(other => other.path !== root && isAtOrUnder(other.path, root));
+  const shares = others.find(
+    other =>
+      (other.extraRepos ?? []).some(extra => overlaps(extra.path, root)) ||
+      (git !== undefined && commonDirectoriesOf(other).includes(git.commonDirectory)),
+  );
+  if (same !== undefined) return clashRefusal(`${name} is already the folder of the project ${same.name}.`, same);
+  if (holder !== undefined) return insideRefusal(root, holder);
+  if (holds !== undefined)
+    return clashRefusal(`${name} holds the project ${holds.name}, which is already a project.`, holds);
+  if (shares !== undefined)
+    return clashRefusal(`${name} already belongs to the project ${shares.name}. Remove it there first.`, shares);
+  return (project.extraRepos ?? []).some(extra => overlaps(extra.path, root))
+    ? failure(
+        `${name} overlaps a repository from elsewhere that ${project.name} holds. Take that repository off the project first.`,
+      )
+    : undefined;
+};
+
 /** What a caller of `register` may add: only a person's route sets `confirmedHome`; the port other plugins use never does. */
 export interface RegisterOptions {
   readonly confirmedHome?: boolean;
+}
+
+/** What a person's move may add: the home-folder yes, and a look at the folder before the project is pointed at it. */
+export interface MoveOptions extends RegisterOptions {
+  /**
+   * Asked once the folder is known to be a usable folder and is not the project's own, before anything is written: the project as
+   * it is now and the folder's resolved root. A refusal it answers is the move's answer; it may throw (the route's own errors).
+   */
+  readonly vet?: (project: ProjectInfo, root: string) => Promise<ProjectRefusal | undefined>;
 }
 
 export interface RegistryDeps {
@@ -339,7 +383,7 @@ export class ProjectRegistry {
   async move(
     id: ProjectId,
     requested: string,
-    options: RegisterOptions = {},
+    options: MoveOptions = {},
   ): Promise<Result<ProjectInfo, ProjectRefusal>> {
     const parsed = ProjectPathSchema.safeParse(requested);
     if (!parsed.success) return err(failure(ProjectPathMustBeAbsoluteMessage));
@@ -360,6 +404,15 @@ export class ProjectRegistry {
       return err(refusal(error));
     }
     if (!confirmedHome && isHomeOrAbove(root, home)) return err(homeConfirmRefusal());
+    // A folder the project may not have at all is refused as that, before anyone is asked about its repository.
+    const listed = options.vet === undefined ? [] : await this.list();
+    const known = listed.find(each => each.id === id);
+    if (options.vet !== undefined && known !== undefined && known.path !== root) {
+      const clash = moveClash(listed, known, root, git, home);
+      if (clash !== undefined) return err(clash);
+      const vetoed = await options.vet(known, root);
+      if (vetoed !== undefined) return err(vetoed);
+    }
     let refused: ProjectRefusal | undefined;
     let answer: ProjectInfo | undefined;
     let wrote = false;
@@ -373,27 +426,7 @@ export class ProjectRegistry {
         answer = project;
         return current;
       }
-      const others = current.projects.filter(each => each.id !== id);
-      const name = basename(root) || root;
-      const same = others.find(other => other.path === root);
-      const holder = projectHolding(others, root, home);
-      const holds = others.find(other => other.path !== root && isAtOrUnder(other.path, root));
-      const shares = others.find(
-        other =>
-          (other.extraRepos ?? []).some(extra => overlaps(extra.path, root)) ||
-          (git !== undefined && commonDirectoriesOf(other).includes(git.commonDirectory)),
-      );
-      if (same !== undefined)
-        refused = clashRefusal(`${name} is already the folder of the project ${same.name}.`, same);
-      else if (holder !== undefined) refused = insideRefusal(root, holder);
-      else if (holds !== undefined)
-        refused = clashRefusal(`${name} holds the project ${holds.name}, which is already a project.`, holds);
-      else if (shares !== undefined)
-        refused = clashRefusal(`${name} already belongs to the project ${shares.name}. Remove it there first.`, shares);
-      else if ((project.extraRepos ?? []).some(extra => overlaps(extra.path, root)))
-        refused = failure(
-          `${name} overlaps a repository from elsewhere that ${project.name} holds. Take that repository off the project first.`,
-        );
+      refused = moveClash(current.projects, project, root, git, home);
       if (refused !== undefined) return current;
       const { git: _before, ...rest } = project;
       const next: ProjectInfo = { ...rest, path: root, ...(git === undefined ? {} : { git }) };

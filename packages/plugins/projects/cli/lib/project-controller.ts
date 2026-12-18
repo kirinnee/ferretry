@@ -1,5 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import {
+  DIFFERENT_REPO_CODE,
+  type MoveProjectAnswer,
   type MoveProjectRequest,
   TOMBSTONE_MATCH_CODE,
   TombstoneRefSchema,
@@ -38,8 +40,8 @@ const refuse = (message: string): never => {
 export interface ProjectGateway {
   projects(): Promise<ProjectList>;
   register(request: RegisterProjectRequest): Promise<ProjectInfo>;
-  /** Points the project at the folder it was moved to; it keeps its id. */
-  move(id: string, request: MoveProjectRequest): Promise<ProjectInfo>;
+  /** Points the project at the folder it was moved to; it keeps its id. Answers how its linked worktrees fared. */
+  move(id: string, request: MoveProjectRequest): Promise<MoveProjectAnswer>;
   archive(id: string): Promise<ProjectInfo>;
   unarchive(id: string): Promise<ProjectInfo>;
   removalPreview(id: string): Promise<ProjectRemovalPreview>;
@@ -122,6 +124,8 @@ export interface ProjectMoveOptions {
   readonly json?: boolean | undefined;
   /** Say yes to the whole home folder (or one above it) being the project. */
   readonly confirmHome?: boolean | undefined;
+  /** Say yes to a folder whose repository is not the one the project was set up with. */
+  readonly confirmDifferent?: boolean | undefined;
 }
 
 export interface ProjectAddOptions {
@@ -206,12 +210,27 @@ export class ProjectController {
     if (wanted === '' || target === '')
       refuse(`say which project and where it is now: ${this.binary} project move <name|id|old-path> <new-folder>`);
     const found = this.lookup(await this.gateway.projects(), wanted);
-    const moved = await this.gateway.move(found.id, {
-      folder: isAbsolute(target) ? target : resolve(this.cwd, target),
-      ...(options.confirmHome === true ? { confirmHome: true } : {}),
-    });
+    let moved: MoveProjectAnswer;
+    try {
+      moved = await this.gateway.move(found.id, {
+        folder: isAbsolute(target) ? target : resolve(this.cwd, target),
+        ...(options.confirmHome === true ? { confirmHome: true } : {}),
+        ...(options.confirmDifferent === true ? { confirmDifferent: true } : {}),
+      });
+    } catch (cause) {
+      // The daemon's own sentence names both repositories and asks "Move anyway?": answer it with the flag that says yes.
+      if (cause instanceof Error && (cause as { code?: unknown }).code === DIFFERENT_REPO_CODE)
+        return refuse(
+          `${cause.message} Nothing was moved. To move anyway: ${this.binary} project move ${wanted} ${folder} --confirm-different`,
+        );
+      throw cause;
+    }
     if (options.json === true) return this.output.success(asJson(moved));
     this.output.success(`${moved.path === found.path ? 'already there' : 'moved'}: ${renderProject(moved)}`);
+    if (moved.worktrees !== undefined && moved.worktrees.repaired + moved.worktrees.left > 0)
+      this.output.success(
+        `linked worktrees: ${moved.worktrees.repaired} repaired, ${moved.worktrees.left} left${moved.worktrees.left === 0 ? '' : ' (folder gone, or git could not fix it)'}`,
+      );
   }
 
   /** `fy project archive|unarchive <project>`: hide a project (nothing is deleted) or put it back. */

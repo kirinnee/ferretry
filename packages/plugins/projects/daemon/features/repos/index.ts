@@ -40,6 +40,6 @@ export function reposRoutes(
     'PUT /v1/projects/:id/accounts': accountsRoute(registry),
     'POST /v1/projects/:id/repos/extra': addExtraRoute(registry, listChanged),
     'DELETE /v1/projects/:id/repos/extra': removeExtraRoute(registry, listChanged),
-    'POST /v1/projects/:id/move': moveRoute(registry, scan, listChanged),
+    'POST /v1/projects/:id/move': moveRoute(registry, scan, folders, listChanged),
   };
 }

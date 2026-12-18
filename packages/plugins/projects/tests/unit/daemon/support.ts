@@ -26,6 +26,8 @@ export function fakeMachine(
     remotes = {} as Record<string, string>,
     /** A clone that fails with this sentence, as git's own would. */
     cloneFails = undefined as string | undefined,
+    /** root -> what `git worktree repair` made of that repository's linked worktrees. */
+    repairs = {} as Record<string, { repaired: number; left: number }>,
   } = {},
 ): FakeMachine {
   const dirs = new Set(directories);
@@ -77,6 +79,10 @@ export function fakeMachine(
     isCheckout: async (root, common) => {
       calls.push(`isCheckout ${root}`);
       return repos.get(root) === common && !notCheckouts.includes(root);
+    },
+    repairWorktrees: async root => {
+      calls.push(`repairWorktrees ${root}`);
+      return repairs[root] ?? { repaired: 0, left: 0 };
     },
   };
   return machine;

@@ -1,7 +1,7 @@
 /**
  * "Folder not found" in a real browser, over fake data: the recovery panel a project page shows when its folder was moved.
- * Four states, at 390 and 1280 px, light and dark: the panel, the picker it opens, the daemon's refusal and the home-folder
- * question. Each must sit inside the viewport with no sideways scroll and read at WCAG AA. Set `FY_FOLDER_MISSING_SHOTS_DIR` to
+ * Five states, at 390 and 1280 px, light and dark: the panel, the picker it opens, the daemon's refusal, the home-folder
+ * question, and the different-repository question. Each must sit inside the viewport with no sideways scroll and read at WCAG AA. Set `FY_FOLDER_MISSING_SHOTS_DIR` to
  * keep `<viewport>-<scheme>-<state>.png`.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -65,6 +65,7 @@ const READY: Readonly<Record<string, string>> = {
   picker: '[data-explorer-state="ready"]',
   refused: '[data-folder-missing-refusal]',
   home: '[data-home-folder-warning]',
+  different: '[data-folder-different-repo]',
 };
 
 describe('"Folder not found" on a project page', () => {
