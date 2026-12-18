@@ -21,6 +21,19 @@ const RLIMIT_CORE = 4;
 const UNLIMITED = 2n ** 64n - 1n;
 const UNLIMITED_DARWIN = 2n ** 63n - 1n;
 
+/**
+ * What the process asks of the host: which platform it is, which libc to call and which limit to close. The real one is
+ * `THIS_HOST`; a test hands another (a platform, a library that is absent, a limit the kernel refuses) instead of skipping.
+ */
+export interface CoreDumpHost {
+  readonly platform: string;
+  readonly libc: string;
+  readonly resource: number;
+}
+
+/** This process on this machine. */
+export const THIS_HOST: CoreDumpHost = { platform: process.platform, libc: LIBC, resource: RLIMIT_CORE };
+
 /** What the kernel says about this process right now. `undefined` where it could not be asked or the host has no such thing. */
 export interface CoreDumpState {
   readonly platform: string;
@@ -33,14 +46,14 @@ const limitOf = (value: bigint): number | 'unlimited' =>
   value === UNLIMITED || value === UNLIMITED_DARWIN ? 'unlimited' : Number(value);
 
 /** Reads the state; every failure (no libc, an unsupported platform) is `undefined` for that fact. */
-export function readCoreDumpState(): CoreDumpState {
-  const platform = process.platform;
+export function readCoreDumpState(host: CoreDumpHost = THIS_HOST): CoreDumpState {
+  const { platform } = host;
   if (platform !== 'linux' && platform !== 'darwin') return { platform, soft: undefined, hard: undefined };
   try {
-    const library = dlopen(LIBC, { getrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 } });
+    const library = dlopen(host.libc, { getrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 } });
     try {
       const limits = new BigUint64Array(2);
-      const read = library.symbols.getrlimit(RLIMIT_CORE, ptr(limits)) === 0;
+      const read = library.symbols.getrlimit(host.resource, ptr(limits)) === 0;
       return {
         platform,
         soft: read ? limitOf(limits[0] ?? UNLIMITED) : undefined,
@@ -63,13 +76,13 @@ export function coreDumpsClosed(state: CoreDumpState): boolean {
  * Closes core dumps for this process and answers what the kernel then says. Never throws: a host where it cannot be done
  * answers its state as it stands, and the caller says so (a refused boot would leave the operator without a daemon at all).
  */
-function closeCoreDumps(): CoreDumpState {
-  const platform = process.platform;
+function closeCoreDumps(host: CoreDumpHost): CoreDumpState {
+  const { platform } = host;
   if (platform === 'linux' || platform === 'darwin') {
     try {
-      const library = dlopen(LIBC, { setrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 } });
+      const library = dlopen(host.libc, { setrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 } });
       try {
-        library.symbols.setrlimit(RLIMIT_CORE, ptr(new BigUint64Array(2))); // soft 0, hard 0
+        library.symbols.setrlimit(host.resource, ptr(new BigUint64Array(2))); // soft 0, hard 0
       } finally {
         library.close();
       }
@@ -77,14 +90,14 @@ function closeCoreDumps(): CoreDumpState {
       // Reported by the read below: the state is what counts, not whether a call was made.
     }
   }
-  return readCoreDumpState();
+  return readCoreDumpState(host);
 }
 
 /**
  * What `fyd` does first after its own start-up guard: closes core dumps and, when the kernel does not confirm it, says so once on
  * `warn` (the daemon still starts: a refused boot would leave the operator with no daemon at all, and the doctor keeps saying it).
  */
-export function closeCoreDumpsAtStart(warn: (line: string) => void): void {
-  if (!coreDumpsClosed(closeCoreDumps()))
+export function closeCoreDumpsAtStart(warn: (line: string) => void, host: CoreDumpHost = THIS_HOST): void {
+  if (!coreDumpsClosed(closeCoreDumps(host)))
     warn('core dumps could not be closed; a crash could write the secrets this process holds to a core file.');
 }

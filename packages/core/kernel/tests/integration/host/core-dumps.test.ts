@@ -6,6 +6,12 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  closeCoreDumpsAtStart,
+  coreDumpsClosed,
+  readCoreDumpState,
+  THIS_HOST,
+} from '../../../host/adapters/core-dumps.ts';
 
 const KERNEL = join(import.meta.dir, '../../..');
 const ADAPTER = join(KERNEL, 'host/adapters/core-dumps.ts');
@@ -131,4 +137,70 @@ test.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')(
     expect(ran.exitCode).toBe(0);
   },
   120_000, // fyd --check loads every plugin; the child has its own 90 s limit
+);
+
+/**
+ * The same adapter, called in THIS process through its host port (platform, libc, limit) so every branch runs against the real
+ * kernel and the real libc, with nothing skipped: a platform it does not support, a libc that is not there, a limit the kernel
+ * refuses. The first test closes this test runner's own core limit, which is exactly what `fyd` does to itself.
+ */
+const supported = process.platform === 'linux' || process.platform === 'darwin';
+const warnings = (): { warn: (line: string) => void; lines: string[] } => {
+  const lines: string[] = [];
+  return { warn: line => void lines.push(line), lines };
+};
+const UNKNOWN = { soft: undefined, hard: undefined };
+
+test.skipIf(!supported)(
+  'in this process: closing core dumps says nothing and the kernel then reads soft 0, hard 0',
+  () => {
+    const { warn, lines } = warnings();
+    closeCoreDumpsAtStart(warn);
+    expect(lines).toEqual([]);
+    const state = readCoreDumpState();
+    expect(state).toEqual({ platform: process.platform, soft: 0, hard: 0 });
+    expect(coreDumpsClosed(state)).toBe(true);
+  },
+);
+
+test.skipIf(process.platform !== 'linux')(
+  'a macOS host is closed and read through the same calls (the Linux libc answers the same RLIMIT_CORE)',
+  () => {
+    const { warn, lines } = warnings();
+    const mac = { ...THIS_HOST, platform: 'darwin' };
+    closeCoreDumpsAtStart(warn, mac);
+    expect(lines).toEqual([]);
+    expect(readCoreDumpState(mac)).toEqual({ platform: 'darwin', soft: 0, hard: 0 });
+  },
+);
+
+test('a platform with no core limit to ask: the state is unknown, and closing says so once instead of throwing', () => {
+  const { warn, lines } = warnings();
+  const other = { ...THIS_HOST, platform: 'win32' };
+  expect(readCoreDumpState(other)).toEqual({ platform: 'win32', ...UNKNOWN });
+  closeCoreDumpsAtStart(warn, other);
+  expect(lines).toEqual([
+    'core dumps could not be closed; a crash could write the secrets this process holds to a core file.',
+  ]);
+});
+
+test('a libc that is not there: every fact is unknown, the close says so once and never throws', () => {
+  const { warn, lines } = warnings();
+  const missing = { ...THIS_HOST, libc: '/nonexistent/libc-for-this-test.so' };
+  expect(readCoreDumpState(missing)).toEqual({ platform: process.platform, ...UNKNOWN });
+  expect(() => closeCoreDumpsAtStart(warn, missing)).not.toThrow();
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain('core dumps could not be closed');
+});
+
+test.skipIf(!supported)(
+  'a limit the kernel refuses (setrlimit and getrlimit return non-zero): unknown, and the close says so',
+  () => {
+    const { warn, lines } = warnings();
+    const refused = { ...THIS_HOST, resource: 9999 }; // no such resource: EINVAL from the kernel, through the real libc
+    expect(readCoreDumpState(refused)).toEqual({ platform: process.platform, ...UNKNOWN });
+    closeCoreDumpsAtStart(warn, refused);
+    expect(lines).toHaveLength(1);
+    expect(coreDumpsClosed(readCoreDumpState(refused))).toBe(false);
+  },
 );
