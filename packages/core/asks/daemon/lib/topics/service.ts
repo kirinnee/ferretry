@@ -49,6 +49,7 @@ import type { AsksService } from '../service.ts';
 import { type AsksStorePort, unwrap } from '../store/ports.ts';
 import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
+import { insertMessage } from '../store/statements.ts';
 import {
   existingAgenda,
   existingPatch,
@@ -64,6 +65,7 @@ import {
   archiveTopic,
   insertObject,
   planAgendasOf,
+  planArchivedTopics,
   planDueTopics,
   planObject,
   projectionOf,
@@ -611,8 +613,23 @@ export class TopicsService {
     cutoff: string,
     limit: number,
   ): Promise<readonly { readonly id: string; readonly at: string; readonly version: number }[]> {
+    await this.reconcileArchivedTopics(cutoff);
     const rows = await this.deps.store.rows<{ id: number; due: string; version: number }>(planDueTopics(cutoff, limit));
     return rows.map(row => ({ id: idText(row.id), at: row.due, version: row.version }));
+  }
+
+  /** Re-read the desired state, including archives a crash stopped before their final activity check. */
+  async reconcileArchivedTopics(cutoff: string): Promise<void> {
+    const since = new Date(Date.parse(this.deps.clock.now()) - 7 * 86_400_000).toISOString();
+    let after = 0;
+    for (;;) {
+      const rows = await this.deps.store.rows<{ id: number; old: number }>(planArchivedTopics(since, cutoff, after));
+      for (const row of rows) {
+        if (!row.old || !(await this.#idle(row.id))) await this.#wake(row.id);
+        after = row.id;
+      }
+      if (rows.length < 200) return;
+    }
   }
 
   async isTopic(id: string): Promise<boolean> {
@@ -692,7 +709,15 @@ export class TopicsService {
         digest: digestOf('wake-topic', idText(id)),
         result: '{}',
       },
-      statements: [wakeTopic(id, this.deps.clock.now())],
+      statements: [
+        wakeTopic(id, this.deps.clock.now()),
+        insertMessage(
+          id,
+          'daemon',
+          'Topic reopened: it still has work, or its activity could not be checked.',
+          this.deps.clock.now(),
+        ),
+      ],
       changes: [mark(id)],
     });
     if (!done.ok && done.error.kind === 'stale') return;

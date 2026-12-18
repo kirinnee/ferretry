@@ -1,3 +1,4 @@
+import { clipText } from '../../../contract/v2/text.ts';
 import type { AskAbout, AskFull, AskId, AskRow } from '../../../contract/v2/index.ts';
 import { fitRow } from '../../../contract/v2/index.ts';
 
@@ -58,7 +59,7 @@ export const idText = (id: number): AskId => `A${id}` as AskId;
 export const idNumber = (id: string): number => Number(id.slice(1));
 
 /** What the summary column holds: the first words of `why`, one line. */
-export const summaryOf = (why: string): string => why.replace(/\s+/gu, ' ').trim().slice(0, 160);
+export const summaryOf = (why: string): string => clipText(why.replace(/\s+/gu, ' ').trim(), 160);
 
 const aboutOf = (kind: AskAbout['kind'], ref: string | null): AskAbout =>
   (kind === 'machine' ? { kind } : { kind, ref: ref ?? '' }) as AskAbout;

@@ -10,6 +10,14 @@ export const UNSTORABLE_TEXT_MESSAGE =
 /** Whether `value` can be stored and read back unchanged. */
 export const storableText = (value: string): boolean => !value.includes('\u0000') && value.isWellFormed();
 
+/** A prefix within a UTF-16 budget, ending between code points. Caller text is validated before deriving a prefix. */
+export function clipText(text: string, maxUnits: number): string {
+  const end = Math.max(0, Math.min(text.length, Math.floor(maxUnits)));
+  const last = text.charCodeAt(end - 1);
+  const next = text.charCodeAt(end);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff ? end - 1 : end);
+}
+
 /**
  * The path of the first string anywhere inside `value` (nested objects and arrays, keys included) that is not {@link storableText}, or
  * `undefined`. For a nested shape that is shared with readers of OLD data and so cannot carry the rule itself: the write boundary checks it.

@@ -9,6 +9,7 @@ import {
   InputRequestRecordSchema,
 } from '../../../contract/index.ts';
 import type { InputJournal } from '../../lib/inputs/ports.ts';
+import type { InputCardState } from './asks.ts';
 import {
   type AgendaId,
   INPUT_JOURNAL_EVENT_TYPES,
@@ -57,16 +58,30 @@ function raiseOf(request: InputRequest): InputRaise {
 }
 
 export class InputStateJournal implements InputJournal {
+  readonly #cards = new Map<string, InputCardState>();
+  readonly #requestOfCard = new Map<AgendaId, string>();
   constructor(
     private readonly state: Pick<StatePort, 'read' | 'write' | 'list' | 'append' | 'lines'>,
     private readonly cardOf: CardOf,
     private readonly now: () => string,
+    private readonly restoreCard?: (requestId: string) => Promise<AgendaId | undefined>,
   ) {}
 
   async publish(sessionId: string, event: InputEvent, request?: InputRequest): Promise<void> {
     const current = await this.record(event.requestId);
     const raise = request === undefined ? current?.raise : raiseOf(request);
     if (raise === undefined) return;
+    const remembered = this.#cards.get(event.requestId);
+    const card =
+      remembered === undefined
+        ? current?.card
+        : {
+            id: remembered.id,
+            generation: remembered.card.generation ?? 0,
+            title: remembered.card.title,
+            ask: remembered.card.ask,
+            blocking: remembered.card.blocking,
+          };
     const record: InputRequestRecord = {
       format: 1,
       id: event.requestId,
@@ -76,18 +91,24 @@ export class InputStateJournal implements InputJournal {
       ...(event.reason === undefined ? {} : { reason: event.reason }),
       raisedAt: (current?.raisedAt ?? request?.raisedAt ?? event.at) as InputRequestRecord['raisedAt'],
       expiresAt: (event.expiresAt ?? current?.expiresAt ?? event.at) as InputRequestRecord['expiresAt'],
+      ...(card === undefined ? {} : { card }),
     };
     await this.state.write(InputRequestFiles, InputRequestRecordSchema.parse(record), event.requestId);
+    this.#cards.delete(event.requestId);
+    if (card !== undefined && record.state !== 'pending') this.#requestOfCard.delete(card.id as AgendaId);
   }
 
   async history(replay: (state: InputEvent['state'], expiresAt: string) => boolean): Promise<readonly InputEvent[]> {
     const events: InputEvent[] = [];
-    for (const name of await this.state.list(InputRequestFiles)) {
-      const record = await this.record(name);
-      if (record === undefined || !replay(record.state, record.expiresAt)) continue;
+    for await (const record of this.records()) {
+      if (!replay(record.state, record.expiresAt)) continue;
       const sessionId = record.ferret;
-      const card = await this.cardOf(record.id);
+      // Reconcile the producer's desired generation before constructing the event, so a missing card's NEW id is restored.
+      const restored =
+        record.card !== undefined && record.state === 'pending' ? await this.restoreCard?.(record.id) : undefined;
+      const card = restored ?? (record.card?.id as AgendaId | undefined) ?? (await this.cardOf(record.id));
       if (card === undefined) continue;
+      if (record.state === 'pending') this.#requestOfCard.set(card, record.id);
       events.push({
         type: TYPE_OF_STATE[record.state],
         requestId: record.id,
@@ -151,6 +172,86 @@ export class InputStateJournal implements InputJournal {
   /** The prompt a request was raised with, for its card after a restart. */
   async promptOf(requestId: string): Promise<string | undefined> {
     return (await this.record(requestId))?.raise.prompt;
+  }
+
+  /** Restore reads the producer's prompt even when the owner's dismissal closed its card while Vault was off. */
+  async promptForCard(sessionId: string, id: AgendaId): Promise<string | undefined> {
+    const request = this.#requestOfCard.get(id);
+    if (request === undefined) return undefined;
+    const current = await this.currentCard(request);
+    return current?.pending && current.id === id && current.sessionId === sessionId ? current.card.prompt : undefined;
+  }
+
+  /** Before the service publishes its request, retain the producer's admitted card for that same journal write. */
+  async rememberCard(state: InputCardState): Promise<void> {
+    const current = await this.record(state.card.requestId);
+    if (current !== undefined)
+      await this.state.write(
+        InputRequestFiles,
+        {
+          ...current,
+          card: {
+            id: state.id,
+            generation: state.card.generation ?? 0,
+            title: state.card.title,
+            ask: state.card.ask,
+            blocking: state.card.blocking,
+          },
+        },
+        state.card.requestId,
+      );
+    this.#cards.set(state.card.requestId, state);
+  }
+
+  /** Release a transient raise when the producer ends its card, including a raise whose initial journal write failed. */
+  forgetCard(requestId: string, id: AgendaId): void {
+    if (this.#cards.get(requestId)?.id === id) this.#cards.delete(requestId);
+    this.#requestOfCard.delete(id);
+  }
+
+  /** A pure read: expiry and target checks run outside the request queue. Final records still supply the generation counter. */
+  async currentCard(requestId: string): Promise<InputCardState | null | undefined> {
+    const remembered = this.#cards.get(requestId);
+    if (remembered !== undefined) return remembered;
+    const record = await this.record(requestId);
+    if (record === undefined) return undefined;
+    const pending =
+      record.state === 'delivering' ||
+      (record.state === 'pending' && Date.parse(record.expiresAt) > Date.parse(this.now()));
+    if (record.card === undefined) {
+      return pending ? null : undefined;
+    }
+    return {
+      sessionId: record.ferret,
+      id: record.card.id as AgendaId,
+      pending,
+      card: {
+        requestId: record.id,
+        generation: record.card.generation,
+        title: record.card.title,
+        ask: record.card.ask,
+        prompt: record.raise.prompt,
+        blocking: record.card.blocking,
+        expiresAt: record.expiresAt,
+        ...(record.raise.chain === undefined ? {} : { chain: record.raise.chain }),
+      },
+    };
+  }
+
+  async pendingCards(): Promise<readonly string[]> {
+    const pending: string[] = [];
+    for await (const record of this.records()) {
+      if (record.state === 'pending' || record.state === 'delivering') pending.push(record.id);
+    }
+    return pending;
+  }
+
+  /** The boot-only producer-record stream, shared by history replay and desired-key reconciliation. */
+  private async *records(): AsyncGenerator<InputRequestRecord> {
+    for (const name of await this.state.list(InputRequestFiles)) {
+      const record = await this.record(name);
+      if (record !== undefined) yield record;
+    }
   }
 
   private async record(id: string): Promise<InputRequestRecord | undefined> {

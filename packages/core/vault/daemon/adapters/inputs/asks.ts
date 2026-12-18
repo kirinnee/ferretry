@@ -2,12 +2,14 @@ import {
   type AsksApiV2,
   AskIdSchema,
   type AskId,
-  type RaiseInput,
   RaiseKeySchema,
-  RequestIdSchema,
   RequestLine,
-  oneOffKey,
-  sweepRequests,
+  clipText,
+  unstorablePath,
+  UNSTORABLE_TEXT_MESSAGE,
+  oneOffRows,
+  reconcileOneOff,
+  type DesiredOneOff,
 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { InputAgendaPort, InputAgentNotifier, InputCard, InputCardResult } from '../../lib/inputs/ports.ts';
@@ -52,6 +54,12 @@ const BLOCKING_URGENCY = 2;
 
 /** Reads back what a card was raised with, from the Vault's own request records (values are never there). */
 export interface InputPromptSource {
+  /** null: a live legacy record whose generation was not stored; keep it until its producer ends or replaces it. */
+  currentCard?(requestId: string): Promise<InputCardState | null | undefined>;
+  pendingCards?(): Promise<readonly string[]>;
+  rememberCard?(state: InputCardState): Promise<void> | void;
+  forgetCard?(requestId: string, id: AgendaId): void;
+  promptForCard?(sessionId: string, id: AgendaId): Promise<string | undefined>;
   /** The prompt of the request a card presents, or nothing when Vault holds no such request. */
   promptOf(requestId: string): Promise<string | undefined>;
 }
@@ -76,117 +84,146 @@ export async function openInputCard(asks: Pick<AsksApiV2, 'find'>, requestId: st
  * Not carried over (Asks' port has no place for them): the closing note, the daemon's later context line (`note`),
  * and the "Part of" link to the closest open agenda (an Agenda feature).
  */
+export interface InputCardState {
+  readonly sessionId: string;
+  readonly card: InputCard;
+  readonly id: AgendaId;
+  readonly pending: boolean;
+}
+
+const familyOf = (key: string): string | undefined => {
+  const request = requestOfInputKey(key);
+  return request === undefined ? undefined : inputRaiseKey(request);
+};
+
+const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => ({
+  key: inputRaiseKey(card.requestId, card.generation ?? 0),
+  input: {
+    kind: 'input',
+    title: clipText(oneLine(card.ask), 240) || 'Input request',
+    why: clipText(card.ask.trim(), 2_048) || 'Input request',
+    context: contextOf(card),
+    howToResolve: 'Open the input and type the value in its form. Nothing is sent until you press Send.',
+    about: { kind: 'ferret', ref: sessionId },
+    urgency: card.blocking ? BLOCKING_URGENCY : 1,
+    raisedBy: 'daemon',
+  },
+  after: 'Nothing happens until you type the value in the input; Ferretry closes this when the request ends.',
+});
+
 export class InputAsksAdapter implements InputAgendaPort {
-  /**
-   * One queue per card key: a card's raise, its close and a restart's sweep of it run one at a time, and the sweep closes only a card
-   * whose request Vault does not hold (pending now, or raised by this process and not yet closed), asked when the card's turn comes.
-   */
-  readonly #line = new RequestLine({ holdsRaises: true });
+  readonly #line = new RequestLine();
+  // Producer intents admitted in this process cover the interval before its request journal is published.
+  readonly #active = new Map<string, InputCardState>();
 
   constructor(
     private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find' | 'oneOff'>,
     private readonly records: InputPromptSource,
   ) {}
 
+  async #desired(request: string): Promise<InputCardState | null | undefined> {
+    const current =
+      this.records.currentCard === undefined ? this.#active.get(request) : await this.records.currentCard(request);
+    return current === null ? null : current?.pending === true ? current : undefined;
+  }
+
   async raise(sessionId: string, card: InputCard): Promise<InputCardResult> {
-    const generation = card.generation ?? 0;
     try {
-      if (generation >= MAX_INPUT_CARDS)
-        return { ok: false, message: 'This request already had as many generations as it may' };
-      const raiseKey = RaiseKeySchema.parse(inputRaiseKey(card.requestId, generation));
-      const input: RaiseInput = {
-        kind: 'input',
-        title: oneLine(card.ask).slice(0, 240) || 'Input request',
-        why: card.ask.trim().slice(0, 2_048) || 'Input request',
-        context: contextOf(card),
-        howToResolve: 'Open the input and type the value in its form. Nothing is sent until you press Send.',
-        about: { kind: 'ferret', ref: sessionId },
-        urgency: card.blocking ? BLOCKING_URGENCY : 1,
-        raisedBy: 'daemon',
-      };
-      const ask = await this.#line.raise(raiseKey, async () => {
-        const raised = await this.asks.raise(input, {
-          requestId: RequestIdSchema.parse(`vault.raise:${raiseKey.slice(INPUT_KEY_PREFIX.length)}`),
-          raiseKey,
-        });
-        await this.#oneOff(raiseKey, input);
-        return raised;
-      });
-      return { ok: true, id: ask as string as AgendaId };
+      if (unstorablePath(card) !== undefined) throw new Error(UNSTORABLE_TEXT_MESSAGE);
+      return await this.#line.raise(
+        inputRaiseKey(card.requestId),
+        async () => {
+          const saved = await this.records.currentCard?.(card.requestId);
+          const generation = Math.max(
+            card.generation ?? 0,
+            saved == null ? 0 : (saved.card.generation ?? 0) + (saved.pending ? 0 : 1),
+          );
+          if (generation >= MAX_INPUT_CARDS)
+            return { ok: false, message: 'This request already had as many generations as it may' };
+          const current = { ...card, generation };
+          RaiseKeySchema.parse(inputRaiseKey(current.requestId, generation));
+          const id = await reconcileOneOff(
+            this.asks,
+            inputRaiseKey(card.requestId),
+            familyOf,
+            desiredOf(sessionId, current),
+          );
+          const state: InputCardState = { sessionId, card: current, id: id as string as AgendaId, pending: true };
+          await this.records.rememberCard?.(state);
+          this.#active.set(card.requestId, state);
+          return { ok: true, id: state.id };
+        },
+        result => result.ok,
+      );
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : 'Asks kept no item for this request' };
     }
   }
 
-  /**
-   * The request's own small topic and agenda (D19), once per raise key: the owner's Topics see "a code is needed" like any other work,
-   * and the topic is pruned when the request ends. The input itself stays here (typed on its own form, never an answer), and a failure
-   * to make the topic never fails the card: the card is what the owner types into.
-   */
-  async #oneOff(raiseKey: string, input: RaiseInput): Promise<void> {
-    await this.asks
-      .oneOff?.({
-        key: raiseKey,
-        title: input.title,
-        premise: input.why,
-        ...(input.context === undefined ? {} : { context: input.context }),
-        after: 'Nothing happens until you type the value in the input; Ferretry closes this when the request ends.',
-        ...(input.urgency === undefined ? {} : { urgency: input.urgency }),
+  async close(_sessionId: string, id: AgendaId, _note: string): Promise<void> {
+    const ask = askOf(id);
+    if (ask === undefined) return;
+    const key = (await this.asks.show(ask).catch(() => undefined))?.raiseKey;
+    const request = requestOfInputKey(key);
+    if (request === undefined) {
+      await this.asks.close(ask, { reason: 'withdrawn' }, { requestId: `vault.close:${ask}` }).catch(() => undefined);
+      return;
+    }
+    await this.#line
+      .end(inputRaiseKey(request), async () => {
+        const current = await this.#desired(request);
+        const desired = current == null ? undefined : desiredOf(current.sessionId, current.card);
+        if (this.#active.get(request)?.id === id) this.#active.delete(request);
+        this.records.forgetCard?.(request, id);
+        await reconcileOneOff(this.asks, inputRaiseKey(request), familyOf, desired?.key === key ? undefined : desired);
       })
       .catch(() => undefined);
   }
 
-  async close(_sessionId: string, id: AgendaId, _note: string): Promise<void> {
-    const ask = askOf(id);
-    if (ask === undefined) return;
-    const raiseKey = (await this.asks.show(ask).catch(() => undefined))?.raiseKey;
-    const end = async (): Promise<void> => {
-      await this.asks.close(ask, { reason: 'withdrawn' }, { requestId: `vault.close:${ask}` }).catch(() => undefined);
-      // The request's own agenda ends with it (its topic is then pruned like any other).
-      if (this.asks.oneOff !== undefined && raiseKey !== undefined) await this.#closeOneOff(ask, raiseKey);
-    };
-    // The close runs in the card's own queue, so it never overtakes the raise that made the card.
-    if (raiseKey === undefined) await end();
-    else await this.#line.end(raiseKey, end);
+  /** Startup considers producer requests AND all open actual pieces. Reads in a key queue never expire requests. */
+  async reconcile(request: string, pending?: (requestId: string) => Promise<boolean>): Promise<AgendaId | undefined> {
+    let card: AgendaId | undefined;
+    await this.#line.reconcile(
+      inputRaiseKey(request),
+      async () => ({
+        current: await this.#desired(request),
+        keep: this.records.currentCard === undefined && (await pending?.(request)) === true,
+      }),
+      async ({ current, keep }, cancelled) => {
+        if (current === null || (keep && current === undefined)) return;
+        const id = await reconcileOneOff(
+          this.asks,
+          inputRaiseKey(request),
+          familyOf,
+          current === undefined ? undefined : desiredOf(current.sessionId, current.card),
+          cancelled,
+        );
+        card = id as string as AgendaId | undefined;
+        if (current !== undefined && id !== undefined && id !== current.id)
+          await this.records.rememberCard?.({ ...current, id: id as string as AgendaId });
+      },
+    );
+    return card;
   }
 
-  /**
-   * Every request still open under `vault.input:` (its card, or the agenda made for it, whichever is left) whose Vault request is not
-   * pending (`pending` says by the request's id) is closed: one that expired or ended while the daemon was down, or whose close a
-   * crash stopped between its two halves. Each is decided in its own card's queue when its turn comes, so a request raised while the
-   * sweep runs (held by Vault, or raised by this process and not closed) is never one of them. Run after the inputs restore.
-   */
-  async sweep(pending: (requestId: string) => Promise<boolean>): Promise<void> {
+  async sweep(pending?: (requestId: string) => Promise<boolean>): Promise<void> {
     try {
-      await sweepRequests(
-        this.asks,
-        this.#line,
-        INPUT_KEY_PREFIX,
-        ['input'],
-        async open => {
-          const request = requestOfInputKey(open.key);
-          return request !== undefined && (await pending(request));
-        },
-        { reason: 'withdrawn' },
-        open => `vault.sweep:${open.id}`,
-      );
+      const requests = new Set((await this.records.pendingCards?.()) ?? []);
+      for (const row of await oneOffRows(this.asks, INPUT_KEY_PREFIX)) {
+        const request = requestOfInputKey(row.key);
+        if (request !== undefined) requests.add(request);
+      }
+      for (const request of requests) await this.reconcile(request, pending);
     } catch {
-      // A sweep that cannot read Asks leaves the requests for the next restart; the owner's cards are never put at risk by it.
+      // An unreadable producer/Asks state is retried on the next pass; it never means the request ended.
     }
-  }
-
-  async #closeOneOff(ask: AskId, raiseKey: string): Promise<void> {
-    const page = await this.asks.find({ key: oneOffKey(raiseKey), state: ['open'], limit: 1 }).catch(() => undefined);
-    const [agenda] = page?.rows ?? [];
-    if (agenda !== undefined)
-      await this.asks
-        .close(agenda.id, { reason: 'withdrawn' }, { requestId: `vault.close:${ask}:agenda` })
-        .catch(() => undefined);
   }
 
   async promptOf(sessionId: string, id: AgendaId): Promise<string | undefined> {
     const ask = askOf(id);
     if (ask === undefined) return undefined;
+    const durable = await this.records.promptForCard?.(sessionId, id);
+    if (durable !== undefined) return durable;
     const full = await this.asks.show(ask).catch(() => undefined);
     const request = requestOfInputKey(full?.raiseKey);
     // Only an open card of THIS ferret that Vault itself raised: a key outside Vault's namespace is never read.

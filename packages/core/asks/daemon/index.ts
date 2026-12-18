@@ -100,6 +100,11 @@ export default implementDaemon(manifest, {
       run: async () => void (await v2.wake()),
     });
     kernel.jobs.add({
+      id: 'topics-reconcile',
+      schedule: { onceAfterStart: true },
+      run: async () => await topics.reconcileArchivedTopics(new Date(clock.nowMs() - 7 * 86_400_000).toISOString()),
+    });
+    kernel.jobs.add({
       id: 'asks-sweep',
       schedule: { every: milliseconds(DB_SWEEP_MS) },
       run: async () => void (await store.db.sweep()),

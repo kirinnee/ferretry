@@ -9,6 +9,8 @@ export * from './find.ts';
 export * from './ids.ts';
 export * from './input.ts';
 export * from './one-off.ts';
+export * from './reconcile-one-off.ts';
+export { clipText, unstorablePath, UNSTORABLE_TEXT_MESSAGE } from './text.ts';
 export * from './page.ts';
 export * from './receipts.ts';
 export * from './sources.ts';

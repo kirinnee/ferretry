@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type ApiActor, ferretOf, isHumanAdminActor, parseActor } from '@ferretry/core-gate/contract';
+import { clipText } from '../../../contract/v2/text.ts';
 import {
   answerWhenChanged,
   type ApiResponse,
@@ -607,10 +608,12 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       ...(request.recommendation === undefined
         ? {}
         : {
-            recommendation: [request.recommendation.decision, request.recommendation.why]
-              .filter(part => part !== undefined)
-              .join(' — ')
-              .slice(0, 2_048),
+            recommendation: clipText(
+              [request.recommendation.decision, request.recommendation.why]
+                .filter(part => part !== undefined)
+                .join(' — '),
+              2_048,
+            ),
           }),
       ...tabsOf(request),
       // `fy notify --buzz` is a notice that asks for the phone: its urgency is the line Access buzzes from.

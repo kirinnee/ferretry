@@ -85,6 +85,15 @@ const TOPIC_FILE =
   'title: Release 5\npremise: We ship.\ntabs:\n  - { id: status, title: Status, type: status, body: ok }\n';
 
 describe('fy topic', () => {
+  test('agenda put strips only the read-only reply and refuses a misspelled round field by name', async () => {
+    const document = structuredClone(AGENDA_READ);
+    Object.assign(document.agenda.rounds[0] as object, { due: 'Tomorrow' });
+    const r = run({ 'misspelled.yaml': JSON.stringify({ etag: document.etag, agenda: document.agenda }) });
+    expect(await r.verb('topic agenda put <id>', ['A2'], { file: 'misspelled.yaml' })).toBe(1);
+    expect(r.err.join('\n')).toContain('due');
+    expect(r.err.join('\n')).toContain('agenda.rounds.0');
+    expect(r.calls).toEqual([]);
+  });
   test('new reads a bare topic or a wrapped one and sends it with a request id', async () => {
     const r = run({ 'a.yaml': TOPIC_FILE, 'b.yaml': `topic:\n  title: T\n  premise: P\n  tabs: []\nurgency: 2\n` });
     expect(await r.verb('topic new', [], { file: 'a.yaml' })).toBe(0);

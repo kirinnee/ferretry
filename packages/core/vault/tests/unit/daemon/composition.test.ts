@@ -19,6 +19,7 @@ import {
   InputTargets,
   OutputGuardPort,
   RedactionPort,
+  ScriptRecordFile,
   VaultPort,
 } from '../../../contract/index.ts';
 import { FakeInputTarget } from '../../../contract/testing/index.ts';
@@ -125,6 +126,28 @@ async function setup(beforeRestore?: (host: TestHost) => void, wrap?: (asks: Ask
 }
 
 describe('the composed Vault input half', () => {
+  test('restore reports a damaged page-script record while ordinary input remains available', async () => {
+    const { host, api, id } = await setup(host => host.state('vault').plant(ScriptRecordFile, 'damaged'));
+    expect(
+      host.logs.some(entry => entry.level === 'warn' && entry.message.includes('page-script record cannot be read')),
+    ).toBe(true);
+    expect(await api.inputState(id)).toBe('pending');
+  });
+
+  test('with Accounts off, a sealed-copy raise refuses without replacing the pending typed input', async () => {
+    const { api, id, target } = await setup();
+    const raised = await api.raiseInput(FERRET, {
+      target: { kind: 'terminal', key: 'dev' },
+      prompt: 'Paste the saved copy',
+      sensitivity: 'secret',
+      submit: 'agent',
+      source: { kind: 'sealed', name: 'missing-copy' },
+    });
+    expect(raised.ok).toBe(false);
+    expect(await api.inputState(id)).toBe('pending');
+    expect(target.live.writes()).toBe(0);
+  });
+
   test('no lock after an answer: the ferret reads the terminal at once, under every alias, and a restart changes nothing', async () => {
     const { host, deliver } = await setup();
     expect((await deliver()).status).toBe(200);
@@ -181,6 +204,9 @@ describe('the composed Vault input half', () => {
     await store.view('agenda').answer(ask, { effect: 'dismiss' }, { requestId: 'owner-dismiss-3', by: 'host' });
     const restarted = await host.restart();
     hosts.push(restarted);
+    // A startup reconciliation write can wake the feed before the producer's history has restored its pending requests.
+    restarted.emit(AsksChangedV2, { ask });
+    await restarted.settle();
     await restarted.runJob('inputs-restore');
     await restarted.settle();
     expect(await restarted.provided(VaultPort).inputState(id)).not.toBe('pending');
@@ -206,12 +232,31 @@ describe('the composed Vault input half', () => {
     expect((await view.show(card))?.state).not.toBe('open');
     expect(api).toBeDefined();
   });
-  test('a restart closes the agenda whose card was already closed, and leaves a request that is still pending', async () => {
-    const { host, store, id, request } = await setup(undefined, withOneOff);
+  test('a restart finishes the agenda close of a producer-ended request whose card close committed first', async () => {
+    let interrupt = true;
+    const { host, store, id } = await setup(undefined, real =>
+      withOneOff(
+        new Proxy(real, {
+          get: (target, name) => {
+            if (name === 'close')
+              return async (...args: Parameters<AsksApiV2['close']>) => {
+                if (interrupt && (await target.show(args[0]))?.raiseKey?.startsWith('oneoff:') === true)
+                  throw new Error('agenda close interrupted');
+                return await target.close(...args);
+              };
+            const value = Reflect.get(target, name);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        }),
+      ),
+    );
     const view = store.view('vault');
     const open = async (key: string) => (await view.find({ key, state: ['open'], limit: 1 })).rows[0];
-    // the crash: the card closed, the request's agenda never did
-    await view.close(AskIdSchema.parse(request.agendaItemId), { reason: 'withdrawn' }, { requestId: 'crash-half' });
+    // The producer's durable state ends first. A crash interrupts its actual agenda close after its card close committed.
+    expect((await host.request('POST', `/v1/ferrets/${FERRET}/input-requests/${id}/cancel`)).status).toBe(200);
+    expect(await open(`vault.input:${id}`)).toBeUndefined();
+    expect(await open(`oneoff:vault.input:${id}`)).toBeDefined();
+    interrupt = false;
     const restarted = await host.restart();
     hosts.push(restarted);
     await restarted.runJob('inputs-restore');

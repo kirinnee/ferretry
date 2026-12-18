@@ -1,4 +1,4 @@
-import { type AsksApiV2, type AskSourceV2 } from '@ferretry/core-asks/contract/v2';
+import type { AsksApiV2, AskSourceV2 } from '@ferretry/core-asks/contract/v2';
 import type { GateApi } from '@ferretry/core-gate/contract';
 import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import type { HookInvoker, ToolHandler } from '@ferretry/kernel/manifest';
@@ -140,7 +140,12 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
   };
   ctx.needs.asks.registerSource(INPUT_SOURCE);
   const cardOf = async (requestId: string) => (await openInputCard(ctx.needs.asks, requestId)) as string | undefined;
-  const journal = new InputStateJournal(state, cardOf, () => clock.now());
+  const journal = new InputStateJournal(
+    state,
+    cardOf,
+    () => clock.now(),
+    async request => await agenda.reconcile(request),
+  );
   // Who a page is signing in, as the ferret typed it: plain text it held already, for the owner's card only.
   const identities = new TypedIdentities(() => clock.nowMs());
   // Secure copies and the owner's paste rules are Accounts', provided as `input.secure-copy`: looked up on every call, so an
@@ -184,7 +189,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     new ScriptRecordOnState(state),
     sentence => log.warn(sentence),
   );
-  // Built here, before the service can raise anything: its restart sweep closes only the requests that existed by now.
+  // One request queue for raises, closes and reconciliation; the journal restores the producer's durable generation through it.
   const agenda = new InputAsksAdapter(ctx.needs.asks, journal);
   const acts = new HeardActs(observer, () => [...service.openSessions(), ...deps.quarantine.sessions()]);
   const service: InputRequestService = new InputRequestService({
@@ -234,10 +239,14 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     },
     async (ferret, ask) => await service.cardDismissed(ferret, ask as AgendaId),
   );
-  const drainAnswers = async (): Promise<void> =>
+  let restored = false;
+  const drainAnswers = async (): Promise<void> => {
+    // Reconciliation can publish AsksChanged while history is still rebuilding the producer. Keep the cursor until its requests exist.
+    if (!restored) return;
     await answerFeed
       .drain()
       .catch(error => log.warn(`vault could not read the owner's input answers: ${String(error)}`));
+  };
   // Every hold comes back before any request does (I82); then the sweep runs on its own interval.
   jobs.add({
     id: 'inputs-restore',
@@ -245,13 +254,12 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     run: async () => {
       await scripts.load();
       await service.restore();
-      // A request that expired or ended while the daemon was down is not revived: its card and its small topic's agenda are closed.
-      // The sweep only READS what Vault holds (`cardTarget` answers for an open request and sweeps nothing), from inside each card's queue:
-      // a request that expires meanwhile is still held there.
-      await agenda.sweep(async request => service.cardTarget(request) !== undefined);
+      // Reconcile durable pending generations and every open actual piece. The producer read never expires or closes a request.
+      await agenda.sweep();
       // Expiry runs here, outside every card's queue: a request past its time ends as expired and closes its card and its small
       // agenda through the line. A request that ran out of time between the restore and the sweep is ended by this, not left open.
       await service.sweep();
+      restored = true;
       await drainAnswers();
     },
   });

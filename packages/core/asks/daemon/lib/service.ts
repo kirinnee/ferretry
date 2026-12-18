@@ -1,3 +1,4 @@
+import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../contract/v2/text.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import type { Redaction } from '@ferretry/kernel/contract';
@@ -480,7 +481,7 @@ export class AsksService {
           // Never on an input card: what a person types beside it may be the secret (I109).
           ...(closing.note === undefined || closing.note.trim() === '' || row.kind === 'input'
             ? []
-            : [insertMessage(row.id, by, closing.note.trim().slice(0, MAX_MESSAGE), at)]),
+            : [insertMessage(row.id, by, clipText(closing.note.trim(), MAX_MESSAGE), at)]),
         ];
         const outbox: NonNullable<Decision['outbox']>[number][] = [];
         // The owner's (or lead's) own clear is an act in the feed with its effect, never an answer.
@@ -601,7 +602,7 @@ export class AsksService {
           ...insertAct(act),
         ];
         if (parsed.note !== undefined)
-          statements.push(insertMessage(row.id, by, parsed.note.slice(0, MAX_MESSAGE), at));
+          statements.push(insertMessage(row.id, by, clipText(parsed.note, MAX_MESSAGE), at));
         return { statements, changes: [mark(row.id)] };
       },
     });
@@ -614,6 +615,7 @@ export class AsksService {
    * AsksApiV2: only Asks' own routes hold the service, and only the ferret that raised the ask may speak on it.
    */
   async say(ref: AskRef, text: string, meta: RequestMeta & { readonly by: string }): Promise<void> {
+    if (!storableText(text)) throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = meta.by;
     await this.#act(by, requestId, 'say', ref, text, {
@@ -624,7 +626,7 @@ export class AsksService {
       decide: row => {
         if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
         return {
-          statements: [insertMessage(row.id, by, text.slice(0, MAX_MESSAGE), this.#deps.clock.now())],
+          statements: [insertMessage(row.id, by, clipText(text, MAX_MESSAGE), this.#deps.clock.now())],
           changes: [mark(row.id)],
         };
       },

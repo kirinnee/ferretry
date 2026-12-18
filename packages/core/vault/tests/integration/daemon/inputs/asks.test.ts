@@ -166,14 +166,15 @@ describe('InputAsksAdapter: the request’s own small topic and agenda (D19)', (
     const closed: string[] = [];
     const view = {
       raise: asks.raise.bind(asks),
-      show: asks.show.bind(asks),
+      show: async (id: Parameters<AsksApiV2['show']>[0]) =>
+        id === options.agenda ? ({ id, raiseKey: 'oneoff:vault.input:request1' } as never) : await asks.show(id),
       oneOff: async (input: unknown) => {
         made.push(input);
         if (options.fails === true) throw new Error('topics are down');
         return { topic: 'A90' as never, agenda: 'A91' as never };
       },
       find: async (query: Parameters<AsksApiV2['find']>[0]) =>
-        query.key?.startsWith('oneoff:') === true
+        (query.key ?? query.keyPrefix)?.startsWith('oneoff:') === true
           ? ({ rows: options.agenda === undefined ? [] : [{ id: options.agenda }], next: null } as never)
           : await asks.find(query),
       close: async (ref: string, input: never, meta: never) => {

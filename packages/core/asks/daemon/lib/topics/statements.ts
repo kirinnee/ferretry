@@ -294,3 +294,16 @@ export const planDueTopics = (cutoff: string, limit: number): Plan => ({
         ) WHERE due <= ? ORDER BY due, id LIMIT ?`,
   params: [cutoff, limit],
 });
+
+/** Recently archived topics remain candidates for reconciliation after an interrupted activity check. */
+export const planArchivedTopics = (since: string, cutoff: string, after: number): Plan => ({
+  sql: `SELECT t.id, (NOT EXISTS (
+          SELECT 1 FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id
+          WHERE c.topic_id = t.id AND a.state = 'open') AND
+          COALESCE((SELECT max(a.closed_at) FROM ask_objects c INDEXED BY ask_objects_topic
+            JOIN asks a ON a.id = c.ask_id WHERE c.topic_id = t.id), o.updated_at) <= ?) AS old
+        FROM asks t INDEXED BY asks_topics JOIN ask_objects o ON o.ask_id = t.id
+        WHERE t.kind = 'topic' AND t.state = 'archived' AND t.closed_at >= ? AND t.id > ?
+        ORDER BY t.id LIMIT 200`,
+  params: [cutoff, since, after],
+});

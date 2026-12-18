@@ -181,6 +181,16 @@ export const InputRequestRecordSchema = z.strictObject({
   reason: InputReasonSchema.optional(),
   raisedAt: InstantSchema,
   expiresAt: InstantSchema,
+  /** Producer-owned generation and wording, retained with the request rather than inferred from Asks rows. */
+  card: z
+    .strictObject({
+      id: z.string().regex(/^A[1-9][0-9]*$/u),
+      generation: z.number().int().min(0).max(15),
+      title: z.string(),
+      ask: z.string(),
+      blocking: z.boolean(),
+    })
+    .optional(),
 });
 export type InputRequestRecord = z.infer<typeof InputRequestRecordSchema>;
 

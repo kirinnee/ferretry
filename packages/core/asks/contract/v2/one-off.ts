@@ -123,6 +123,22 @@ export class RequestLine {
       return true;
     });
   }
+
+  /** A level-triggered pass. The producer read only reads; a raise during it cancels this stale pass. */
+  async reconcile<T>(
+    key: string,
+    desired: () => Promise<T>,
+    apply: (state: T, cancelled: () => boolean) => Promise<void>,
+  ): Promise<void> {
+    const state = this.#state(key);
+    const asked = state.raises;
+    await this.#enqueue(key, state, async () => {
+      if (state.raises !== asked) return;
+      const current = await desired();
+      if (state.raises !== asked) return;
+      await apply(current, () => state.raises !== asked);
+    });
+  }
 }
 
 /** A restart sweep reads at most this many pages of one request kind (each at most 200): a producer holds far fewer. */

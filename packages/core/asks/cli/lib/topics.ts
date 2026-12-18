@@ -213,11 +213,11 @@ function withoutReplies(document: unknown): unknown {
     ...doc,
     agenda: {
       ...doc.agenda,
-      rounds: rounds.map(round =>
-        round !== null && typeof round === 'object'
-          ? { action: (round as { action: unknown }).action, after: (round as { after: unknown }).after }
-          : round,
-      ),
+      rounds: rounds.map(round => {
+        if (round === null || typeof round !== 'object') return round;
+        const { reply: _reply, ...written } = round;
+        return written;
+      }),
     },
   };
 }
