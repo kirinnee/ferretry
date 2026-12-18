@@ -20,8 +20,10 @@ import {
   type PairingCodeStatusResponse,
   type PairingGrantSet,
   type PairingId,
+  STEP_UP_ACTS,
 } from '../../../../daemon/lib/wire.ts';
 import manifest from '../../../../manifest.ts';
+import { fixture, passkeyStepUp, phone } from '../../../support/daemon/step-up-fixture.ts';
 import { type CallOverrides, call, jsonBody, oneFreshProof, respond } from '../../../support/daemon/call.ts';
 
 const daemonId = `fy_daemon_${'a'.repeat(43)}`;
@@ -910,6 +912,52 @@ describe('worker registration (W1: one passkey, from the app, never from a comma
 
     should(device.status).equal(403);
     should(plain.status).equal(201);
+    should(subject.kinds).deepEqual(['device']);
+  });
+
+  /** The caller's claim answered by the REAL step-up service, registry and verifier: nothing about act matching is faked. */
+  async function realProofs() {
+    const access = fixture();
+    const prove = await passkeyStepUp(access);
+    access.registry.forgetDevice(phone.deviceId);
+    const claim = ((asked?: never) => access.service.claimFresh(phone, asked)) as never;
+    const as = (body?: string): CallOverrides => ({
+      ...fromDevice(undefined, PASSKEY_CONFIRMED),
+      ...(body === undefined ? {} : { body }),
+      standing: { claimFreshStepUp: claim },
+    });
+    return { prove, as };
+  }
+
+  it('W7 a passkey proved for registering a worker never mints a full-access device code, and stays usable for the worker', async () => {
+    const { prove, as } = await realProofs();
+    const subject = new FakePairing();
+    await prove(STEP_UP_ACTS.registerWorker);
+
+    const asDevice = await respond(mount(subject), 'POST /v1/pair/code', as());
+    const asWorker = await respond(mount(subject), 'POST /v1/pair/code', as(workerBody));
+    const workerAgain = await respond(mount(subject), 'POST /v1/pair/code', as(workerBody));
+
+    should(asDevice.status).equal(403);
+    should(jsonBody(asDevice).demand).containDeep({ act: 'add-device' });
+    should(asWorker.status).equal(201);
+    should(workerAgain.status).equal(403);
+    should(subject.kinds).deepEqual(['worker']);
+  });
+
+  it('W8 a passkey proved for adding a device never mints a worker code, and is spent by exactly one device mint', async () => {
+    const { prove, as } = await realProofs();
+    const subject = new FakePairing();
+    await prove(STEP_UP_ACTS.addDevice);
+
+    const asWorker = await respond(mount(subject), 'POST /v1/pair/code', as(workerBody));
+    const asDevice = await respond(mount(subject), 'POST /v1/pair/code', as());
+    const deviceAgain = await respond(mount(subject), 'POST /v1/pair/code', as());
+
+    should(asWorker.status).equal(403);
+    should(jsonBody(asWorker).demand).containDeep({ act: 'register-worker' });
+    should(asDevice.status).equal(201);
+    should(deviceAgain.status).equal(403);
     should(subject.kinds).deepEqual(['device']);
   });
 
