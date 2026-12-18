@@ -23,6 +23,7 @@ import {
   trainTitle,
 } from './lib/manifest.ts';
 import { dependantsOf, dependenciesOf, order, withDependsOn } from './lib/order.ts';
+import { type ProbeVerdict, probeLabel } from './lib/probe.ts';
 import { buildReport, reportText } from './lib/report.ts';
 import {
   afterBusyCheck,
@@ -42,6 +43,7 @@ import {
   type Phase,
   type PrInfo,
   type PrStateInfo,
+  type Probe,
   type Snapshot,
   type Tier,
   type TrainPrInfo,
@@ -765,26 +767,42 @@ class Run {
         minutesBetween(new Date(train.lastRunReadAt), this.now) < this.cfg.api.runPollMinutes
       )
         return;
-      const results = await Promise.all(last.runs.map(run => this.p.gh.bisectResult(run.runId)));
+      const verdicts: ProbeVerdict[] = [];
+      for (const run of last.runs)
+        verdicts.push(await this.p.gh.bisectResult(run.runId, state.files[run.tier], last.sha));
       this.patchTrain({ lastRunReadAt: this.now.toISOString() });
-      if (results.includes('running')) return;
-      if (results.includes('infra') && !results.includes('red')) {
-        // A probe that died on infrastructure proves nothing: run it again.
-        const runs = await Promise.all(
-          last.runs.map(async run => ({
-            tier: run.tier,
-            runId: await this.p.gh.dispatchBisect({
-              ref: last.sha,
-              files: state?.files[run.tier] ?? [],
-              tier: run.tier,
-            }),
-          })),
-        );
-        state = { ...state, probes: [...state.probes.slice(0, -1), { ...last, runs }] };
+      if (verdicts.includes('running')) return;
+      // One reproduced failure answers the probe. Otherwise a run that died or ran no test proves nothing: it is run
+      // again, a bounded number of times, and the search does not move until every run has said something.
+      const unsettled = verdicts.includes('red')
+        ? []
+        : last.runs.filter((_, i) => verdicts[i] === 'infra' || verdicts[i] === 'unobserved');
+      if (unsettled.length > 0) {
+        const attempts = last.attempts ?? 1;
+        if (attempts >= this.cfg.onRed.probeAttempts) return this.bisectInconclusive(train, last, verdicts);
+        const runs: { tier: Tier; runId: number }[] = [];
+        for (const run of last.runs)
+          runs.push(
+            unsettled.includes(run)
+              ? {
+                  tier: run.tier,
+                  runId: await this.p.gh.dispatchBisect({
+                    ref: last.sha,
+                    files: state.files[run.tier],
+                    tier: run.tier,
+                    label: probeLabel(train.n, last.k, run.tier, attempts + 1),
+                  }),
+                }
+              : run,
+          );
+        state = { ...state, probes: [...state.probes.slice(0, -1), { ...last, runs, attempts: attempts + 1 }] };
         this.patchTrain({ bisect: state });
+        this.log(
+          `train ${train.n}: probe ${last.k} proved nothing (${verdicts.join(', ')}): run again (attempt ${attempts + 1})`,
+        );
         return;
       }
-      const red = results.includes('red');
+      const red = verdicts.includes('red');
       state = {
         ...bisect.record(state, last.k, red),
         probes: [...state.probes.slice(0, -1), { ...last, result: red ? 'red' : 'green' }],
@@ -827,13 +845,35 @@ class Run {
     const runs: { tier: Tier; runId: number }[] = [];
     for (const tier of ['unit', 'int'] as const) {
       const files = state.files[tier];
-      if (files.length > 0) runs.push({ tier, runId: await this.p.gh.dispatchBisect({ ref: probe.sha, files, tier }) });
+      if (files.length > 0)
+        runs.push({
+          tier,
+          runId: await this.p.gh.dispatchBisect({
+            ref: probe.sha,
+            files,
+            tier,
+            label: probeLabel(train.n, k, tier, 1),
+          }),
+        });
     }
     this.patchTrain({
-      bisect: { ...state, probes: [...state.probes, { k, ref: probe.ref, sha: probe.sha, runs }] },
+      bisect: { ...state, probes: [...state.probes, { k, ref: probe.ref, sha: probe.sha, runs, attempts: 1 }] },
       lastRunReadAt: this.now.toISOString(),
     });
     this.log(`train ${train.n}: probe of the base + first ${k} member(s) dispatched`);
+  }
+
+  /** The probes proved nothing within their attempts: nobody is blamed, the train waits for a lead. */
+  private async bisectInconclusive(train: TrainRecord, probe: Probe, verdicts: readonly ProbeVerdict[]): Promise<void> {
+    this.setPhase('inconclusive');
+    await this.cleanProbes(this.st.current as TrainRecord);
+    const runs = probe.runs
+      .map((run, i) => `${run.tier}: ${verdicts[i]} https://github.com/${this.cfg.repo}/actions/runs/${run.runId}`)
+      .join('; ');
+    await this.notify(
+      'blocker',
+      `train ${train.n} is red and the targeted re-run could not tell after ${probe.attempts ?? 1} attempt(s) (${runs}); nobody is blamed. Next: \`train.ts eject <pr>\` to take a PR out, or \`train.ts abort\``,
+    );
   }
 
   private async cleanProbes(train: TrainRecord): Promise<void> {

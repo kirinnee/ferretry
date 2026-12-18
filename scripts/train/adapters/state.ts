@@ -18,6 +18,7 @@ const phase = lit(
   'red',
   'rerun-flake',
   'base-red',
+  'inconclusive',
   'attributing',
   'bisecting',
   'fixing',
@@ -33,6 +34,7 @@ const probe = obj({
   ref: str(),
   sha: str(),
   runs: list(obj({ tier, runId: num({ int: true }) })),
+  attempts: optional(num({ int: true })),
   result: optional(lit('red', 'green')),
 });
 

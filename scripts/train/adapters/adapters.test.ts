@@ -199,7 +199,12 @@ describe('GhAdapter.snapshot', () => {
       },
     });
     const runner = script([page([node(1)], true), page([node(2, { isDraft: true }), train], false)]);
-    const gh = new GhAdapter(config, new GhApi(config, runner, clock().sleeper, memoryEtags()));
+    const gh = new GhAdapter(
+      config,
+      new GhApi(config, runner, clock().sleeper, memoryEtags()),
+      runner,
+      clock().sleeper,
+    );
     const snap = await gh.snapshot();
     expect(snap.viewer).toBe('kirinnee');
     expect(snap.prs.map(p => p.number)).toEqual([1, 2]);
@@ -217,7 +222,12 @@ describe('GhAdapter.snapshot', () => {
   test('a graphql error is loud', async () => {
     const runner = script([response(200, {}, JSON.stringify({ errors: [{ message: 'bad' }] }))]);
     await expect(
-      new GhAdapter(config, new GhApi(config, runner, clock().sleeper, memoryEtags())).snapshot(),
+      new GhAdapter(
+        config,
+        new GhApi(config, runner, clock().sleeper, memoryEtags()),
+        runner,
+        clock().sleeper,
+      ).snapshot(),
     ).rejects.toThrow('bad');
   });
 });
@@ -493,5 +503,117 @@ describe('train.ts arguments', () => {
     expect(typeof parseArgs(['eject'])).toBe('string');
     expect(typeof parseArgs(['status', '--pr', 'x'])).toBe('string');
     expect(typeof parseArgs(['tick', '--wat'])).toBe('string');
+  });
+});
+
+describe('bisect dispatch: each probe is bound to its own run', () => {
+  const runList = (runs: { id: number; display_title: string }[]): RunResult =>
+    response(200, {}, JSON.stringify({ workflow_runs: runs }));
+  const title = (label: string, tier = 'unit'): string => `Train bisect ${tier} ${label} @ deadbeef`;
+  const input = (label: string, tier: 'unit' | 'int' = 'unit') => ({
+    ref: 'deadbeef',
+    files: ['packages/a/tests/unit/x.test.ts'],
+    tier,
+    label,
+  });
+  const adapter = (runner: Runner) =>
+    new GhAdapter(config, new GhApi(config, runner, clock().sleeper, memoryEtags()), runner, clock().sleeper);
+
+  test('the run id the dispatch answers with is the run; the label is sent', async () => {
+    const runner = script([
+      runList([]),
+      response(200, {}, JSON.stringify({ workflow_run_id: 777, run_url: 'u', html_url: 'h' })),
+    ]);
+    expect(await adapter(runner).dispatchBisect(input('train-12-p0-unit-a1'))).toBe(777);
+    const sent = JSON.parse(runner.inputs[1] ?? '{}');
+    expect(sent.inputs.label).toBe('train-12-p0-unit-a1');
+    expect(sent.return_run_details).toBe(true);
+    expect(runner.calls).toHaveLength(2);
+  });
+
+  test('two overlapping dispatches, the second run not listed yet: each finds its OWN run, never the first listed', async () => {
+    const unitRun = { id: 11, display_title: title('train-12-p1-unit-a1') };
+    const intRun = { id: 12, display_title: title('train-12-p1-int-a1', 'int') };
+    const noBody = response(204, {}, '');
+    const runner = script([
+      // the unit dispatch: nothing carries its label yet; it posts; then its run appears
+      runList([]),
+      noBody,
+      runList([unitRun]),
+      // the int dispatch: the unit run is listed, the int run is not yet; it posts; polls twice; then both are listed newest first
+      runList([unitRun]),
+      noBody,
+      runList([unitRun]),
+      runList([intRun, unitRun]),
+    ]);
+    const gh = adapter(runner);
+    const unit = await gh.dispatchBisect(input('train-12-p1-unit-a1'));
+    const int = await gh.dispatchBisect(input('train-12-p1-int-a1', 'int'));
+    expect([unit, int]).toEqual([11, 12]);
+  });
+
+  test('a run that already carries the label is that dispatch: nothing is posted again', async () => {
+    const runner = script([runList([{ id: 31, display_title: title('train-12-p0-unit-a1') }])]);
+    expect(await adapter(runner).dispatchBisect(input('train-12-p0-unit-a1'))).toBe(31);
+    expect(runner.calls).toHaveLength(1);
+  });
+
+  test("a label that never appears is an error, not somebody else's run", async () => {
+    const polls = Array.from({ length: 10 }, () => runList([{ id: 5, display_title: title('train-9-p0-unit-a1') }]));
+    const runner = script([...polls.slice(0, 1), response(204, {}, ''), ...polls]);
+    await expect(adapter(runner).dispatchBisect(input('train-12-p0-unit-a1'))).rejects.toThrow('no run carrying');
+  });
+});
+
+describe('bisect result: result.json is read, the conclusion is not the answer', () => {
+  const resultJson = (files: { path: string; status: string }[], over: object = {}): string =>
+    JSON.stringify({ tier: 'unit', sha: 'deadbeef', outcome: 'fail', processStatus: 0, files, ...over });
+
+  /** A runner that answers the run, its artifact list, and writes `result.json` where `gh run download` is told to. */
+  function fake(conclusion: string, json: string | undefined, hasArtifact = true): Runner & { calls: string[][] } {
+    const calls: string[][] = [];
+    return {
+      calls,
+      async run(command) {
+        calls.push([...command]);
+        const joined = command.join(' ');
+        if (joined.includes('run download')) {
+          const dir = command[command.indexOf('--dir') + 1] as string;
+          if (json !== undefined) writeFileSync(join(dir, 'result.json'), json);
+          return { status: 0, stdout: '', stderr: '' };
+        }
+        if (joined.includes('/artifacts'))
+          return response(
+            200,
+            {},
+            JSON.stringify({ artifacts: hasArtifact ? [{ name: 'train-bisect-result', expired: false }] : [] }),
+          );
+        return response(200, {}, JSON.stringify({ status: 'completed', conclusion }));
+      },
+    };
+  }
+  const read = (runner: Runner, files = ['packages/a/tests/unit/x.test.ts']) =>
+    new GhAdapter(
+      config,
+      new GhApi(config, runner, clock().sleeper, memoryEtags()),
+      runner,
+      clock().sleeper,
+    ).bisectResult(9, files, 'deadbeef');
+
+  test('a failed run whose file is absent on this tree is green (a member adds it)', async () => {
+    const json = resultJson([{ path: 'packages/a/tests/unit/x.test.ts', status: 'absent' }], {
+      outcome: 'nothing-ran',
+    });
+    expect(await read(fake('failure', json))).toBe('green');
+  });
+  test('a successful run whose only file was skipped is unobserved', async () => {
+    const json = resultJson([{ path: 'packages/a/tests/unit/x.test.ts', status: 'skipped' }], { outcome: 'pass' });
+    expect(await read(fake('success', json))).toBe('unobserved');
+  });
+  test('a failing file is red; a run with no result is infra', async () => {
+    const json = resultJson([{ path: 'packages/a/tests/unit/x.test.ts', status: 'fail' }], { processStatus: 1 });
+    expect(await read(fake('failure', json))).toBe('red');
+    expect(await read(fake('failure', undefined, false))).toBe('infra');
+    expect(await read(fake('failure', 'garbage'))).toBe('infra');
   });
 });

@@ -6,6 +6,14 @@ import { etaMinutes } from './board.ts';
 import { IllegalMove, MOVES, canMove, isEnd, move } from './machine.ts';
 import { formatManifest, landSubject, parseManifest, trainBranch, trainNumberOf, trainTitle } from './manifest.ts';
 import { bodyDependencies, dependantsOf, order, stackParent, withDependsOn } from './order.ts';
+import {
+  type FileStatus,
+  type ProbeResult,
+  parseProbeResult,
+  probeLabel,
+  readProbe,
+  runNameHasLabel,
+} from './probe.ts';
 import { buildReport, percentile } from './report.ts';
 import { bool, num, obj, read, str } from './schema.ts';
 import { classify as classifyPrs, decideCut, nextCutBy } from './select.ts';
@@ -414,5 +422,77 @@ describe('board and report', () => {
       vcpuMinutesPerLandedPr: 615,
     });
     expect(report.readyToMergedMinutes).toEqual({ p50: 60, p95: 120 });
+  });
+});
+
+describe('what a probe run says (result.json, not the conclusion)', () => {
+  const done = (conclusion: string | null) => ({ status: 'completed', conclusion });
+  const result = (files: [string, FileStatus][], over: Partial<ProbeResult> = {}): ProbeResult => ({
+    sha: 'abc123',
+    processStatus: 0,
+    files: files.map(([path, status]) => ({ path, status })),
+    ...over,
+  });
+  const ask = ['a.test.ts', 'b.test.ts'];
+
+  test('a run that has not finished is running, whatever it says', () => {
+    expect(readProbe({ status: 'in_progress', conclusion: null }, undefined, ask, 'abc123')).toBe('running');
+  });
+  test('a reproduced failure is red, even when another file passed', () => {
+    const r = result(
+      [
+        ['a.test.ts', 'pass'],
+        ['b.test.ts', 'fail'],
+      ],
+      { processStatus: 1 },
+    );
+    expect(readProbe(done('failure'), r, ask, 'abc123')).toBe('red');
+  });
+  test('files absent before a member introduces them are green, though the workflow failed (exit 3)', () => {
+    const r = result([
+      ['a.test.ts', 'absent'],
+      ['b.test.ts', 'absent'],
+    ]);
+    expect(readProbe(done('failure'), r, ask, 'abc123')).toBe('green');
+  });
+  test('all-skipped, or a file the result never mentions, is unobserved: never a pass', () => {
+    const skipped = result([
+      ['a.test.ts', 'skipped'],
+      ['b.test.ts', 'pass'],
+    ]);
+    expect(readProbe(done('success'), skipped, ask, 'abc123')).toBe('unobserved');
+    expect(readProbe(done('success'), result([['a.test.ts', 'pass']]), ask, 'abc123')).toBe('unobserved');
+  });
+  test('a run that died, left no result, ran a process that failed with every file passing, or answers for another commit is infra', () => {
+    const pass = result([
+      ['a.test.ts', 'pass'],
+      ['b.test.ts', 'pass'],
+    ]);
+    expect(readProbe(done('cancelled'), pass, ask, 'abc123')).toBe('infra');
+    expect(readProbe(done('timed_out'), undefined, ask, 'abc123')).toBe('infra');
+    expect(readProbe(done('success'), undefined, ask, 'abc123')).toBe('infra');
+    expect(readProbe(done('failure'), { ...pass, processStatus: 1 }, ask, 'abc123')).toBe('infra');
+    expect(readProbe(done('success'), { ...pass, sha: 'ffff' }, ask, 'abc123')).toBe('infra');
+    expect(readProbe(done('success'), pass, ask, 'abc123')).toBe('green');
+  });
+  test('result.json is read tolerantly (extra fields), and refused when it is not that shape', () => {
+    const text = JSON.stringify({
+      tier: 'unit',
+      sha: 'abc',
+      outcome: 'pass',
+      processStatus: 0,
+      note: 'new',
+      files: [{ path: 'a.test.ts', status: 'pass', tests: 3, failed: 0 }],
+    });
+    expect(parseProbeResult(text)?.files).toEqual([{ path: 'a.test.ts', status: 'pass' }]);
+    expect(parseProbeResult('not json')).toBeUndefined();
+    expect(parseProbeResult(JSON.stringify({ files: [{ path: 'a', status: 'weird' }] }))).toBeUndefined();
+    expect(parseProbeResult(JSON.stringify({ sha: 'x' }))).toBeUndefined();
+  });
+  test('a label names one dispatch, and is found only between its delimiters', () => {
+    const label = probeLabel(12, 1, 'unit', 1);
+    expect(label).toBe('train-12-p1-unit-a1');
+    expect(runNameHasLabel(`Train bisect unit ${label} @ deadbeef`, label)).toBe(true);
+    expect(runNameHasLabel(`Train bisect unit ${probeLabel(12, 10, 'unit', 1)} @ deadbeef`, label)).toBe(false);
   });
 });

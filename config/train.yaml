@@ -25,6 +25,7 @@ onRed:
   fixRounds: 1 # fix-hold: fix rounds before eject
   fixWaitMinutes: 120 # fix-hold: no fix pushed + `ready` re-added in this time = eject
   bisect: prefixes # base + first k members (never a half on its own); used when scope attribution names != 1 PR
+  probeAttempts: 3 # a probe that died or ran no test is dispatched at most this many times, then the train waits for a lead
 busy:
   namespaceQueuedMinutes: 3 # a queued nscloud-* job older than this = the runners are full: wait
 notify:

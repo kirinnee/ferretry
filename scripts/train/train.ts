@@ -96,7 +96,7 @@ function build(config: TrainConfig, dir: string, log: (line: string) => void): P
       bunRunner,
       scopeReader,
     ),
-    gh: new GhAdapter(config, api),
+    gh: new GhAdapter(config, api, bunRunner, sleeper),
     fy: new FyAdapter(bunRunner),
     namespace: new NamespaceAdapter(config.repo, api, () => new Date()),
     state: new FileState(dir, log, () => Date.now()),

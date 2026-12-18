@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import type { FailureReport, FailedJob } from '../lib/attribution.ts';
 import { parseConfig, type TrainConfig } from '../lib/config.ts';
 import { parseManifest } from '../lib/manifest.ts';
+import { type FileStatus, type ProbeResult, type ProbeVerdict, readProbe } from '../lib/probe.ts';
 import type { ReportInput } from '../lib/report.ts';
 import {
   type CiStatus,
@@ -82,7 +83,11 @@ interface FakeRun {
   ref: string;
   files: string[];
   tier: Tier;
-  result: 'running' | 'red' | 'green' | 'infra';
+  label: string;
+  result: ProbeVerdict;
+  conclusion: string | null;
+  /** What `result.json` would say; undefined when the run left none. */
+  probe?: ProbeResult;
 }
 
 export class World {
@@ -94,6 +99,12 @@ export class World {
   leadsDown = new Set<string>();
   /** Test files that are red on the bare base. */
   baseBreaks = new Set<string>();
+  /** A test file → the PR that ADDS it: absent from every tree without that PR. */
+  adds = new Map<string, number>();
+  /** Test files whose every test is skipped. */
+  skipFiles = new Set<string>();
+  /** The next N probe runs end cancelled, leaving no result. */
+  infraProbes = 0;
   /** Fail the next N infra reads. */
   prs = new Map<number, FakePr>();
   trains = new Map<number, FakeTrain>();
@@ -199,10 +210,29 @@ export class World {
     for (const run of this.runs.values()) {
       if (run.result !== 'running') continue;
       const members = run.ref === this.baseSha ? [] : (this.probes.get(run.ref) ?? []);
-      const red = run.files.some(
-        file => this.baseBreaks.has(file) || members.some(n => this.prs.get(n)?.breaks.includes(file)),
-      );
-      run.result = red ? 'red' : 'green';
+      if (this.infraProbes > 0) {
+        this.infraProbes--;
+        run.conclusion = 'cancelled';
+        run.result = readProbe({ status: 'completed', conclusion: 'cancelled' }, undefined, run.files, run.ref);
+        continue;
+      }
+      const files = run.files.map(path => {
+        const owner = this.adds.get(path);
+        const status: FileStatus =
+          owner !== undefined && !members.includes(owner)
+            ? 'absent'
+            : this.skipFiles.has(path)
+              ? 'skipped'
+              : this.baseBreaks.has(path) || members.some(n => this.prs.get(n)?.breaks.includes(path))
+                ? 'fail'
+                : 'pass';
+        return { path, status };
+      });
+      const failed = files.some(file => file.status === 'fail');
+      run.probe = { sha: run.ref, processStatus: failed ? 1 : 0, files };
+      // The workflow exits 3 (a failed run) when nothing it was asked about exists: the conclusion is not the answer.
+      run.conclusion = failed || files.every(file => file.status === 'absent') ? 'failure' : 'success';
+      run.result = readProbe({ status: 'completed', conclusion: run.conclusion }, run.probe, run.files, run.ref);
     }
   }
 
@@ -372,10 +402,13 @@ export class World {
             t.failure = undefined;
           }
         },
-        dispatchBisect: async ({ ref, files, tier }) => {
+        dispatchBisect: async ({ ref, files, tier, label }) => {
+          // The adapter finds a dispatch it already made by its label and never starts it twice.
+          const earlier = [...w.runs.values()].find(run => run.label === label);
+          if (earlier !== undefined) return earlier.id;
           w.write(`gh.dispatch ${ref} ${tier}`);
           const id = w.nextRun++;
-          w.runs.set(id, { id, ref, files: [...files], tier, result: 'running' });
+          w.runs.set(id, { id, ref, files: [...files], tier, label, result: 'running', conclusion: null });
           return id;
         },
         bisectResult: async runId => (w.runs.get(runId) as FakeRun).result,

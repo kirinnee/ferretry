@@ -784,3 +784,80 @@ describe('status and dry run', () => {
     for (const text of all) expect(lastLine(text)).toMatch(/^Next: `[^`]+`$/);
   });
 });
+
+describe('what a probe is allowed to prove', () => {
+  const file = 'packages/plugins/shared/tests/unit/a.test.ts';
+  /** Five ready PRs; 2 and 3 share a package, so attribution cannot name one owner and the search bisects. */
+  function shared(env: Env, breaker: number[]): void {
+    for (const n of [1, 2, 3, 4, 5]) env.w.ready(n, { waited: 100 - n });
+    for (const n of [2, 3]) {
+      const pr = env.w.prs.get(n) as NonNullable<ReturnType<typeof env.w.prs.get>>;
+      pr.plugins = [`packages/plugins/p${n}`, 'packages/plugins/shared'];
+      if (breaker.includes(n)) pr.breaks = [file];
+    }
+  }
+
+  test('a member that ADDS the only failing file is the culprit; the bare base is NOT red', async () => {
+    const env = setup();
+    const { w, tick } = env;
+    shared(env, [3]);
+    w.adds.set(file, 3);
+    await tick();
+    await settle(env, () => w.prs.get(3)?.labels.has('train-ejected') === true);
+    // base: nothing it was asked about exists (the workflow exits 3) → green; prefix 2: still absent → green; prefix 3: fails.
+    expect([...w.runs.values()].map(run => run.result)).toEqual(['green', 'green', 'red']);
+    expect([...w.runs.values()][0]?.conclusion).toBe('failure');
+    expect(w.sent.some(s => s.message.includes('bare base'))).toBe(false);
+    expect(members(w)).toEqual([1, 2, 4, 5]);
+  });
+
+  test('a probe whose tests were all skipped proves nothing: it is run again, then the train waits for a lead', async () => {
+    const env = setup();
+    const { w, tick } = env;
+    shared(env, [3]);
+    w.skipFiles.add(file);
+    await tick();
+    await settle(env, () => w.state.current?.phase === 'inconclusive');
+    // Three dispatches of the SAME probe (the base), each its own run; the search never moved on, nobody was blamed.
+    expect([...w.runs.values()].map(run => run.label)).toEqual([
+      expect.stringMatching(/-p0-unit-a1$/),
+      expect.stringMatching(/-p0-unit-a2$/),
+      expect.stringMatching(/-p0-unit-a3$/),
+    ]);
+    expect([...w.runs.values()].every(run => run.result === 'unobserved')).toBe(true);
+    expect(w.writes.some(x => x.startsWith('git.probe'))).toBe(false);
+    expect(w.sent.some(s => s.kind === 'blocker' && s.message.includes('could not tell'))).toBe(true);
+    for (const n of [1, 2, 3, 4, 5]) expect(w.prs.get(n)?.labels.has('train-ejected')).toBe(false);
+    // And it stays put: more ticks dispatch nothing.
+    const before = w.runs.size;
+    for (let i = 0; i < 3; i++) {
+      w.advance(10);
+      await tick();
+    }
+    expect(w.runs.size).toBe(before);
+    expect(w.state.current?.phase).toBe('inconclusive');
+  });
+
+  test('a probe that keeps dying on infrastructure is not redispatched without end', async () => {
+    const env = setup();
+    const { w, tick } = env;
+    shared(env, [3]);
+    w.infraProbes = 100;
+    await tick();
+    await settle(env, () => w.state.current?.phase === 'inconclusive');
+    expect(w.runs.size).toBe(loadConfig().onRed.probeAttempts);
+    expect(w.sent.some(s => s.kind === 'blocker' && s.message.includes('could not tell'))).toBe(true);
+  });
+
+  test('one infrastructure death is run again and the search then goes on as if it had not happened', async () => {
+    const env = setup();
+    const { w, tick } = env;
+    shared(env, [3]);
+    w.infraProbes = 1;
+    await tick();
+    await settle(env, () => w.prs.get(3)?.labels.has('train-ejected') === true);
+    expect([...w.runs.values()][0]?.result).toBe('infra');
+    expect([...w.runs.values()][1]?.label).toMatch(/-p0-unit-a2$/);
+    expect(w.state.current?.phase).not.toBe('inconclusive');
+  });
+});

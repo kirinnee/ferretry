@@ -27,6 +27,8 @@ export function phaseText(train: TrainRecord, config: TrainConfig, history: read
       return `red: waiting for fix #${train.fix?.pr ?? '?'} until ${train.fix === undefined ? '?' : clockText(new Date(train.fix.deadline), config.timeZone)}`;
     case 'base-red':
       return 'red: the base is red, waiting for a fix';
+    case 'inconclusive':
+      return 'red: the targeted re-run could not tell, waiting for a lead';
     case 'landed':
       return 'landed';
     case 'aborted':

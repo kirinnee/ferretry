@@ -86,6 +86,7 @@ export type Phase =
   | 'red'
   | 'rerun-flake'
   | 'base-red'
+  | 'inconclusive'
   | 'attributing'
   | 'bisecting'
   | 'fixing'
@@ -102,6 +103,8 @@ export interface Probe {
   readonly sha: string;
   /** One dispatched run per tier, by tier; empty until dispatched. */
   readonly runs: readonly { readonly tier: Tier; readonly runId: number }[];
+  /** How many times this probe was dispatched (a probe that proved nothing is run again, a bounded number of times). */
+  readonly attempts?: number;
   /** `red`, `green` once every run finished; undefined while running. */
   readonly result?: 'red' | 'green';
 }

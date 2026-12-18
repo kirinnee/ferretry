@@ -3,6 +3,7 @@
  * ports, handed to the cutter's constructor. Real implementations are `adapters/*`; tests use an in-memory world.
  */
 import type { FailureReport, MemberReach } from './lib/attribution.ts';
+import type { ProbeVerdict } from './lib/probe.ts';
 import type { ReportInput } from './lib/report.ts';
 import type { CutterState, Member, PrStateInfo, Snapshot, Tier } from './lib/types.ts';
 
@@ -66,13 +67,18 @@ export interface GhPort {
   /** vCPU-minutes the head's runs spent so far. */
   vcpuMinutes(headSha: string): Promise<number | undefined>;
   rerunFailedJobs(runId: number): Promise<void>;
-  /** Dispatches the targeted workflow (inputs: ref, files, tier) and returns the run it started. */
+  /**
+   * Dispatches the targeted workflow (inputs: ref, files, tier, label) and returns THE run it started: the id the
+   * dispatch answers with, or the run whose name echoes the unique `label`; never "the newest run".
+   */
   dispatchBisect(input: {
     readonly ref: string;
     readonly files: readonly string[];
     readonly tier: Tier;
+    readonly label: string;
   }): Promise<number>;
-  bisectResult(runId: number): Promise<'running' | 'red' | 'green' | 'infra'>;
+  /** What one dispatched run says about `files` on commit `sha`, read from its `result.json` (see `lib/probe.ts`). */
+  bisectResult(runId: number, files: readonly string[], sha: string): Promise<ProbeVerdict>;
   openTrainPr(input: OpenTrainPr): Promise<{ readonly number: number; readonly url: string }>;
   editPr(
     number: number,

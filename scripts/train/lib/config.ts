@@ -42,6 +42,7 @@ const configReader = obj({
     fixRounds: count(1, 5),
     fixWaitMinutes: count(1),
     bisect: lit('prefixes'),
+    probeAttempts: count(1, 5),
   }),
   busy: obj({ namespaceQueuedMinutes: count(0) }),
   notify: obj({ leads: list(str(/^[\w-]+$/u, 'a callsign'), { min: 1 }) }),

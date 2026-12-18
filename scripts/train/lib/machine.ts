@@ -9,7 +9,8 @@
  *   red → rerun-flake | base-red | attributing | recut | ejecting | aborted
  *   rerun-flake → testing
  *   attributing → bisecting | fixing | ejecting | red | aborted
- *   bisecting → ejecting | fixing | base-red | aborted
+ *   bisecting → ejecting | fixing | base-red | inconclusive | aborted
+ *   inconclusive → recut | ejecting | aborted   (the probes proved nothing within their attempts: a lead decides)
  *   fixing → recut | ejecting | aborted
  *   ejecting → recut | aborted
  *   recut → testing | aborted
@@ -24,7 +25,8 @@ export const MOVES: Readonly<Record<Phase, readonly Phase[]>> = {
   red: ['rerun-flake', 'base-red', 'attributing', 'recut', 'ejecting', 'aborted'],
   'rerun-flake': ['testing'],
   attributing: ['bisecting', 'fixing', 'ejecting', 'red', 'aborted'],
-  bisecting: ['ejecting', 'fixing', 'base-red', 'aborted'],
+  bisecting: ['ejecting', 'fixing', 'base-red', 'inconclusive', 'aborted'],
+  inconclusive: ['recut', 'ejecting', 'aborted'],
   fixing: ['recut', 'ejecting', 'aborted'],
   ejecting: ['recut', 'aborted'],
   recut: ['testing', 'aborted'],

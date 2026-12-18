@@ -1,7 +1,13 @@
 /** `GhPort` over `gh api`: one paged GraphQL read per tick, conditional REST reads, serial paced writes. */
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Sleeper } from './api.ts';
+import type { Runner } from './runner.ts';
 import { failureReport, type RawJob, vcpuMinutes } from './ci-report.ts';
 import type { FailureReport } from '../lib/attribution.ts';
 import type { TrainConfig } from '../lib/config.ts';
+import { type ProbeResult, type ProbeVerdict, parseProbeResult, readProbe, runNameHasLabel } from '../lib/probe.ts';
 import { trainNumberOf } from '../lib/manifest.ts';
 import type { ReportInput, RunRecord } from '../lib/report.ts';
 import { parseManifest } from '../lib/manifest.ts';
@@ -101,6 +107,8 @@ export class GhAdapter implements GhPort {
   constructor(
     private readonly config: TrainConfig,
     private readonly api: GhApi,
+    private readonly runner: Runner,
+    private readonly time: Sleeper,
   ) {
     [this.owner = '', this.name = ''] = config.repo.split('/');
   }
@@ -254,36 +262,71 @@ export class GhAdapter implements GhPort {
     readonly ref: string;
     readonly files: readonly string[];
     readonly tier: string;
+    readonly label: string;
   }): Promise<number> {
-    const since = Date.now() - 5_000;
     const workflow = this.config.workflows.bisect;
-    await this.api.write('POST', this.path(`actions/workflows/${workflow}/dispatches`), {
+    const runs = this.path(`actions/workflows/${workflow}/runs?event=workflow_dispatch&per_page=30`);
+    // A label names one dispatch for good (train, prefix, tier, attempt): a run that already carries it IS this
+    // dispatch, started by an earlier tick that died before it could record it. It is never started a second time.
+    const earlier = await this.runWithLabel(runs, input.label);
+    if (earlier !== undefined) return earlier;
+    const answer = (await this.api.write('POST', this.path(`actions/workflows/${workflow}/dispatches`), {
       ref: this.config.base,
-      inputs: { ref: input.ref, files: input.files.join('\n'), tier: input.tier },
-    });
+      inputs: { ref: input.ref, files: input.files.join('\n'), tier: input.tier, label: input.label },
+      return_run_details: true,
+    })) as { workflow_run_id?: unknown } | undefined;
+    // GitHub answers with the run it created. Where it does not, the run is found by the label it echoes in its name.
+    if (typeof answer?.workflow_run_id === 'number') return answer.workflow_run_id;
     for (let attempt = 0; attempt < 8; attempt++) {
-      await Bun.sleep(2_000);
-      const data = (await this.api.get(
-        this.path(`actions/workflows/${workflow}/runs?event=workflow_dispatch&per_page=10`),
-      )) as { workflow_runs: { id: number; created_at: string }[] };
-      const run = data.workflow_runs.find(r => new Date(r.created_at).getTime() >= since);
-      if (run !== undefined) return run.id;
+      await this.time.sleep(2_000);
+      const found = await this.runWithLabel(runs, input.label);
+      if (found !== undefined) return found;
     }
-    throw new Error(`dispatched ${workflow} but no run appeared`);
+    throw new Error(`dispatched ${workflow} (${input.label}) but no run carrying that label appeared`);
   }
 
-  async bisectResult(runId: number): Promise<'running' | 'red' | 'green' | 'infra'> {
+  private async runWithLabel(path: string, label: string): Promise<number | undefined> {
+    const data = (await this.api.get(path)) as {
+      workflow_runs: { id: number; name?: string; display_title?: string }[];
+    };
+    return data.workflow_runs.find(run => runNameHasLabel(run.display_title ?? run.name ?? '', label))?.id;
+  }
+
+  async bisectResult(runId: number, files: readonly string[], sha: string): Promise<ProbeVerdict> {
     const run = (await this.api.get(this.path(`actions/runs/${runId}`))) as {
       status: string;
       conclusion: string | null;
     };
     if (run.status !== 'completed') return 'running';
-    if (run.conclusion === 'success') return 'green';
-    if (run.conclusion === 'cancelled' || run.conclusion === 'timed_out') return 'infra';
-    const failed = (await this.jobsOf(runId)).filter(job => job.conclusion === 'failure');
-    return failed.length > 0 && failed.every(job => job.steps.every(step => step.conclusion !== 'failure'))
-      ? 'infra'
-      : 'red';
+    return readProbe(run, await this.probeResult(runId), files, sha);
+  }
+
+  /** `result.json` of the `train-bisect-result` artifact of a run; undefined when there is none or it is not readable. */
+  private async probeResult(runId: number): Promise<ProbeResult | undefined> {
+    const list = (await this.api.get(this.path(`actions/runs/${runId}/artifacts?name=train-bisect-result`))) as {
+      artifacts: { name: string; expired: boolean }[];
+    };
+    if (!list.artifacts.some(artifact => artifact.name === 'train-bisect-result' && !artifact.expired))
+      return undefined;
+    const dir = mkdtempSync(join(tmpdir(), 'fy-train-probe-'));
+    try {
+      const done = await this.runner.run([
+        'gh',
+        'run',
+        'download',
+        String(runId),
+        '--repo',
+        this.config.repo,
+        '--name',
+        'train-bisect-result',
+        '--dir',
+        dir,
+      ]);
+      const file = join(dir, 'result.json');
+      return done.status === 0 && existsSync(file) ? parseProbeResult(readFileSync(file, 'utf8')) : undefined;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   async openTrainPr(input: OpenTrainPr): Promise<{ readonly number: number; readonly url: string }> {

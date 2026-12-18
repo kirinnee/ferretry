@@ -41,7 +41,9 @@ export function dryRun(real: Ports): Ports {
       ...real.gh,
       rerunFailedJobs: async runId => say(`rerun failed jobs of run ${runId}`),
       dispatchBisect: async input => (
-        say(`dispatch the targeted run on ${input.ref.slice(0, 8)} (${input.tier}): ${input.files.length} file(s)`),
+        say(
+          `dispatch the targeted run on ${input.ref.slice(0, 8)} (${input.tier}, ${input.label}): ${input.files.length} file(s)`,
+        ),
         --counter
       ),
       openTrainPr: async input => (
