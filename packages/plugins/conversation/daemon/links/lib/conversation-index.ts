@@ -1077,8 +1077,12 @@ export class ConversationIndex {
     db.transaction(() => {
       // Only a row whose flag flips is written: `win` is in two indexes, so rewriting all 66,000 rows (almost none change) cost an
       // entry in each, 223-278 ms against 45-51 ms for the flips. `win` is only ever 0 or 1 (NOT NULL, default 1), so a flip is `1 - win`.
+      // And only a row that CAN flip is compared with its copies: one marked as a loser, one skipped (`ok = 0`), or one with another
+      // copy of its own (found by one pass over `conv_by_id_harness` alone, which holds both columns). Every other row is a lone
+      // listed winner and stays one, so the seek that compares it with its copies is never made (that seek was most of the 66,000 rows' ~57 ms).
       db.run(
-        `UPDATE conv SET win = 1 - win WHERE win IS NOT (CASE WHEN ok = 1 AND NOT EXISTS (SELECT 1 FROM conv d WHERE d.harness = conv.harness AND d.id = conv.id
+        `UPDATE conv SET win = 1 - win WHERE (win = 0 OR ok = 0 OR (id, harness) IN (SELECT id, harness FROM conv GROUP BY id, harness HAVING count(*) > 1))
+           AND win IS NOT (CASE WHEN ok = 1 AND NOT EXISTS (SELECT 1 FROM conv d WHERE d.harness = conv.harness AND d.id = conv.id
            AND d.ok = 1 AND d.rowid <> conv.rowid AND (d.last_at > conv.last_at OR (d.last_at = conv.last_at AND d.rowid < conv.rowid)))
            THEN 1 ELSE 0 END)`,
       );

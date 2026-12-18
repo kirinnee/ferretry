@@ -68,7 +68,7 @@ const HARNESS_ROWS = { codex: OWNER_ROWS / 3, 'claude-code': (OWNER_ROWS * 2) / 
  * How much search text pads each row, in bytes. The owner's live store (1,022 rows, 2026-12-18) holds search text of 201 B on
  * average (383 B at most) in rows of 674 B on average (1,065 B at most): the name and preview are capped at 120 characters, so it
  * is not the whole of what was said. The fixture's own text is ~80 B, so 500 B more makes a row ~600 B, and the harness case is
- * still red before the index (72-80 ms against its 50 ms budget).
+ * still red before the index (24-40 ms against its 15 ms budget).
  */
 const WIDE_ROW_BYTES = 500;
 

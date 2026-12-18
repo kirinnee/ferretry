@@ -315,11 +315,17 @@ const SETTLE_EVERY_ROW = `UPDATE conv SET win = CASE WHEN ok = 1 AND NOT EXISTS 
   THEN 1 ELSE 0 END`;
 
 describe('settling the winners writes only the rows that flip', () => {
-  const insert = (sqlite: ReturnType<typeof memorySqlite>, i: number, lastAt: number, path = String(i)) =>
+  const insert = (
+    sqlite: ReturnType<typeof memorySqlite>,
+    i: number,
+    lastAt: number,
+    path = String(i),
+    id = `id-${i % 60}`,
+  ) =>
     sqlite.run(
       `INSERT INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, preview, first_at, last_at,
          turns, turns_at_least, hay) VALUES (?, 'computer', 'src', ?, ?, 1, 1, 1, 'x', ?, '/p', 'p', 1, ?, 1, 0, 'p')`,
-      [i % 4 === 0 ? 'codex' : 'claude-code', `p/${path}.jsonl`, `id-${i % 60}`, i % 11 === 0 ? 0 : 1, lastAt],
+      [Math.floor(i / 60) % 2 === 0 ? 'codex' : 'claude-code', `p/${path}.jsonl`, id, i % 11 === 0 ? 0 : 1, lastAt],
     );
   const winners = (sqlite: ReturnType<typeof memorySqlite>) =>
     sqlite
@@ -341,8 +347,17 @@ describe('settling the winners writes only the rows that flip', () => {
   test('the same winners as the statement that set every row, from a wrong state, and again after newer copies arrive', async () => {
     const { index, sqlite } = indexOver([]);
     await index.refresh();
-    // 300 rows: 60 ids in 5 copies each, two harnesses, ties in time, every 11th row skipped (ok = 0).
-    for (let i = 0; i < 300; i += 1) insert(sqlite, i, 1_000 + (i % 9));
+    // 300 rows: 60 ids in 5 copies each, alternating between two harnesses (3 copies in one, 2 in the other), so every id is held
+    // by both harnesses and only the copies of the same harness compete; ties in time inside a harness (the tie goes to the
+    // earlier row), every 11th row skipped (ok = 0).
+    for (let i = 0; i < 300; i += 1) {
+      const copy = Math.floor(i / 60);
+      const tier = [0, 2, 1, 2, 1][copy] as number;
+      insert(sqlite, i, 1_000 + (i % 2 === 0 ? tier : 2 - tier));
+    }
+    // 40 conversations held once (some skipped), whose flags are as wrong as the rest: only a settle that also looks at the rows
+    // with no other copy puts them right (a loser with no rival wins again, a skipped one that was winning stops).
+    for (let i = 1_000; i < 1_040; i += 1) insert(sqlite, i, 1_000, String(i), `lone-${i}`);
     // Flags that are mostly wrong, so rows flip both ways.
     sqlite.run('UPDATE conv SET win = CASE WHEN rowid * 7 % 3 = 0 THEN 1 ELSE 0 END');
     const expected = oldWinners(sqlite);
@@ -351,7 +366,7 @@ describe('settling the winners writes only the rows that flip', () => {
     // Not vacuous: copies lose, winners remain, and a skipped row never wins.
     const won = sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv WHERE win = 1')[0]?.n ?? 0;
     expect(won).toBeGreaterThan(0);
-    expect(won).toBeLessThan(300);
+    expect(won).toBeLessThan(340);
     expect(sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv WHERE ok = 0 AND win = 1')[0]?.n).toBe(0);
 
     // Newer copies of 20 held conversations, and one skipped: the old winners stop winning, nothing else moves.
