@@ -30,6 +30,12 @@ export interface TerminalStreamService {
    * is not drawn after the terminal was quarantined. Absent, every capture may be drawn.
    */
   publishable?(sessionId: string, terminalId: string, capture: TerminalCapture): TerminalCapture;
+  /**
+   * Whether the terminal is gone for good (its shell exited, or it was closed). Asked only after a failure, so a stream
+   * that broke because the shell ended says so (and is never retried) instead of looking like a transport fault.
+   * Absent, a failure is always a plain failure.
+   */
+  ended?(sessionId: string, terminalId: string): Promise<boolean>;
 }
 
 export interface TerminalStreamDownstream {
@@ -92,6 +98,8 @@ export class TerminalStreamBridge {
     private readonly terminalId: string,
     private readonly downstream: TerminalStreamDownstream,
     private readonly scheduler: TerminalStreamScheduler,
+    /** Told once when this stream is over, whatever ended it: the viewer count's "one fewer". */
+    private readonly onEnd?: () => void,
   ) {}
 
   async open(): Promise<void> {
@@ -126,9 +134,7 @@ export class TerminalStreamBridge {
           await this.service.resize(this.sessionId, this.terminalId, cols, rows);
         }
       })
-      .catch(() =>
-        this.finish(TERMINAL_STREAM_CLOSES.operationFailed.code, TERMINAL_STREAM_CLOSES.operationFailed.reason),
-      )
+      .catch(async () => await this.fail(TERMINAL_STREAM_CLOSES.operationFailed))
       .finally(() => {
         this.queuedBytes = releaseTerminalFrame(this.queuedBytes, parsed.charged.bytes);
       });
@@ -213,8 +219,15 @@ export class TerminalStreamBridge {
       }
       this.lastSent = sent === 0 ? undefined : capture;
     } catch {
-      this.finish(TERMINAL_STREAM_CLOSES.redrawFailed.code, TERMINAL_STREAM_CLOSES.redrawFailed.reason);
+      await this.fail(TERMINAL_STREAM_CLOSES.redrawFailed);
     }
+  }
+
+  /** Ends the stream for a failure: as "ended" when the terminal itself is gone, else with the failure's own code. */
+  private async fail(failure: { readonly code: number; readonly reason: string }): Promise<void> {
+    const ended = await this.service.ended?.(this.sessionId, this.terminalId).catch(() => false);
+    const close = ended === true ? TERMINAL_STREAM_CLOSES.exited : failure;
+    this.finish(close.code, close.reason);
   }
 
   /** The capture as it may be drawn NOW: asked synchronously where it resumes, so no hold can begin between the check and the send. */
@@ -227,6 +240,7 @@ export class TerminalStreamBridge {
     this.closed = true;
     this.poll?.cancel();
     this.poll = undefined;
+    this.onEnd?.();
     if (closeDownstream) this.downstream.close(code, reason);
   }
 }

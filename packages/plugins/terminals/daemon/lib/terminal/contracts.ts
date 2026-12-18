@@ -23,6 +23,8 @@ export interface TerminalRecord extends TerminalSize {
    * is what the Vault sees in a card's facts (`paneProof.paneId`). Absent where tmux did not say.
    */
   readonly paneId?: string;
+  /** The name of the program in the pane's foreground, as listed (the shell itself when nothing runs); absent where tmux did not say. */
+  readonly foreground?: string;
 }
 
 export interface TerminalSession {
