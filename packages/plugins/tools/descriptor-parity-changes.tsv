@@ -1,0 +1,9 @@
+# Descriptor-parity changes for packages/plugins/tools. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/tools	added	new in 5.0 (Registry 4a, tools): the tool packages added and every install of them; names and pointers only
+route	GET /v1/tools/sign-ins	added	new in 5.0 (Registry 4a, tools): one row per install for the sign-in list; names and states only
+route	GET /v1/tools/:tool	added	new in 5.0 (Registry 4a, tools): one tool, its package facts and its installs
+route	POST /v1/tools/installs	added	new in 5.0 (Registry 4a, tools): a person adds an install of a tool to a project (a package folder or a tool already added); fleet configure
+route	POST /v1/tools/use	added	new in 5.0 (Registry 4a, tools): a person chooses a project's default install of a tool; fleet configure
+route	DELETE /v1/tools/installs/:tool/:install	added	new in 5.0 (Registry 4a, tools): a person removes one install; the tool goes with its last install; fleet configure
