@@ -22,10 +22,7 @@ const POOL = [
   fakeProxy('c', 'http://c.example:80'),
 ];
 
-function routing(
-  yaml: unknown,
-  options: { down?: readonly string[]; opened?: boolean; off?: boolean; pool?: typeof POOL } = {},
-) {
+function routing(yaml: unknown, options: { down?: readonly string[]; off?: boolean; pool?: typeof POOL } = {}) {
   const state = memoryState();
   const config = BrowsersConfigSchema.parse(yaml);
   const routes = new PoolRouting({
@@ -38,7 +35,6 @@ function routing(
           ? { ok: false, errorClass: 'timeout' }
           : { ok: true }) as never,
     },
-    opened: async () => options.opened ?? false,
   });
   return { routes, state };
 }
@@ -59,17 +55,39 @@ describe('the pool in a launch', () => {
   });
 
   it('should keep an identity that was opened before on the proxy it used, whatever the pool does', async () => {
-    const { routes, state } = routing({ identities: { work: {} } }, { opened: true });
+    const { routes, state } = routing({ identities: { work: { proxyMode: 'sticky' } } });
     state.box.value = { work: 'b' };
     const first = await routes.route('work');
     const again = await routes.route('work');
     should([first?.setting.url, again?.setting.url]).eql(['http://b.example:80', 'http://b.example:80']);
   });
 
-  it('should rotate an identity that was never opened, with no setting at all', async () => {
-    const fresh = routing({}, { opened: false });
-    await fresh.routes.route('new');
-    should((await fresh.routes.route('new'))?.setting.url).equal('http://b.example:80');
+  it('should leave every identity as it was while none of them opted in, whatever the pool holds', async () => {
+    const { routes, state } = routing({ identities: { work: { stealth: false } } });
+    state.box.value = { work: 'b' };
+    should(await routes.route('work')).be.undefined();
+    should(await routes.route('never-seen')).be.undefined();
+    should(state.box.value).eql({ work: 'b' });
+  });
+
+  it('should wait and say its proxy is gone, not go direct, when a sticky identity has no pool left', async () => {
+    const { routes, state } = routing({ identities: { work: { proxyMode: 'sticky' } } }, { pool: [] });
+    state.box.value = { work: 'b' };
+    const refusal = await routes.route('work').then(
+      () => undefined,
+      error => (error as Error).message,
+    );
+    should(refusal).match(/waiting.*"b" is not in the pool any more/u);
+  });
+
+  it("should wait, not go direct, when a sticky identity's Proxies plugin is turned off", async () => {
+    const { routes, state } = routing({ identities: { work: { proxyMode: 'sticky' } } }, { off: true });
+    state.box.value = { work: 'b' };
+    const refusal = await routes.route('work').then(
+      () => undefined,
+      error => (error as Error).message,
+    );
+    should(refusal).match(/Proxies plugin is off.*waits and will not go direct/u);
   });
 
   it('should refuse the launch, not go direct or elsewhere, when a sticky proxy is dead', async () => {

@@ -262,11 +262,11 @@ export const BrowserIdentitySettingSchema = z
     engine: BrowserEngineSchema.optional(),
     proxy: BrowserProxySettingSchema.optional(),
     /**
-     * How this identity uses the proxy pool (docs/proxies.md): `sticky` keeps one proxy, `rotate` takes the next one
-     * each session. Absent: sticky for an identity that has been opened before (it may hold logins), rotate for a fresh one.
+     * Turns the proxy pool ON for this identity (docs/proxies.md): `sticky` keeps one proxy, `rotate` takes the next one
+     * each session. Absent (with no `pool`): the pool is not used and the identity goes as it did before the pool.
      */
     proxyMode: BrowserProxyModeSchema.optional(),
-    /** The pool entry a sticky identity keeps. Absent: the one it used last, so a default never moves an identity. */
+    /** The pool entry a sticky identity keeps (naming one turns the pool on, sticky). Absent: the one it used last. */
     pool: BrowserPoolNameSchema.optional(),
   })
   .superRefine((value, context) => {

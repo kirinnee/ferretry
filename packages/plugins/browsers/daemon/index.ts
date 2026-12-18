@@ -161,7 +161,6 @@ export function buildBrowsers(
     proxies: () => ctx.uses.proxies.current(),
     state: kernel.state,
     probe: proxyProbe,
-    opened: async identity => (await profile.lastUsedAt(identity)) !== undefined,
   });
   const launcher =
     seams.launcher ??

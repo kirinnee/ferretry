@@ -37,13 +37,15 @@ export interface PoolPickRequest {
  */
 export async function pickPoolProxy(request: PoolPickRequest): Promise<PoolPick> {
   const { identity, members } = request;
-  if (members.length === 0)
+  // A sticky identity that has a proxy to keep says its proxy is gone, rather than that the pool is empty.
+  const keeps = request.mode === 'sticky' ? (request.named ?? request.last) : undefined;
+  if (members.length === 0 && keeps === undefined)
     return {
       kind: 'wait',
       sentence: `The ${identity} browser uses the proxy pool, and the pool is empty. Add a proxy to proxies.yaml.`,
     };
   if (request.mode === 'sticky') {
-    const target = request.named ?? request.last;
+    const target = keeps;
     if (target === undefined) return await firstWorking(request, members, 0);
     const member = members.find(found => found.name === target);
     if (member === undefined)

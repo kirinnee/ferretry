@@ -60,20 +60,23 @@ identities:
     proxyMode: rotate # the next proxy each session
 ```
 
-| Identity                        | Default                                                                                     |
-| ------------------------------- | ------------------------------------------------------------------------------------------- |
-| opened before (may hold logins) | **sticky**, on the proxy its last launch used (`proxy-last.json`): a default never moves it |
-| never opened                    | **rotate**: a different proxy from the last, round the pool in name order                   |
-| `proxyMode` or `pool` written   | what is written                                                                             |
+**The pool is off until the owner turns it on for an identity.** An identity whose `browsers.yaml` entry has neither
+`proxyMode` nor `pool` goes exactly as it did before the pool existed (its own `proxy:`, else the machine's, else
+direct), whatever `proxies.yaml` holds. Writing `proxyMode` or `pool` is the opt-in:
 
-- **A dead sticky proxy waits and tells.** If it is gone from the pool, missing a secret or not answering, the launch is
+| Written                         | The identity                                                                                          |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `proxyMode: sticky` (or `pool`) | **sticky**: the proxy it used last (`proxy-last.json`), else the named one, else the first that works |
+| `proxyMode: rotate`             | **rotate**: a different proxy from the last, round the pool in name order                             |
+
+- **A dead sticky proxy waits and tells.** If it is gone from the pool (an emptied pool included), Proxies is off, missing a secret or not answering, the launch is
   refused with a sentence naming it. It never takes another address: a logged-in account seen from a new place can be flagged.
 - **Rotate** skips an entry that is down, reuses the last only when nothing else works, and waits (never goes direct) when none does.
 - **Which wins:** the identity's own `proxy:`, then the pool for an identity that wrote `proxyMode` or `pool`, then the
-  machine-wide `proxy:` of `browsers.yaml`, then the pool as the default for every identity once it holds a proxy. With
-  Proxies off the pool is not used (an identity that asked for it refuses).
-- **Held for the owner:** an identity newly set to `rotate`, or newly aimed at a pool entry (`pool:` set or changed).
-  Rotate to sticky, and naming nothing, apply at once. Secrets come only through Proxies' port (`ProxiesApi.pool()`),
+  machine-wide `proxy:` of `browsers.yaml`. With Proxies off an identity that opted in refuses; it never goes direct.
+- **Held for the owner:** any change of which proxy an identity uses, except onto a stricter setting: the pool newly on
+  (leaving the machine proxy or direct), the pool off again, an identity newly `rotate`, a pool entry newly named or
+  changed. Rotate to sticky, and sticky dropping its named entry, apply at once. Secrets come only through Proxies' port (`ProxiesApi.pool()`),
   revealed inside the daemon.
 - `proxyMode` or `pool` together with `proxy:` on one identity is refused; so is `pool` with `rotate`.
 - Liveness is one probe through the proxy (`TunnelProxyProbe`), made only for the entry about to be used.

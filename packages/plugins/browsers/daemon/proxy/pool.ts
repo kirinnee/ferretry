@@ -14,8 +14,6 @@ export interface PoolRoutingPorts {
   readonly state: Pick<StatePort, 'update'>;
   /** Whether a proxy answers: one probe through it. */
   readonly probe: ProxyProbe;
-  /** Whether this identity's profile has been opened before: it may hold logins, so it is treated as one that does. */
-  readonly opened: (identity: string) => Promise<boolean>;
 }
 
 const reasonOf = (resolution: Extract<ProxyResolution, { ok: false }>): string =>
@@ -24,10 +22,11 @@ const reasonOf = (resolution: Extract<ProxyResolution, { ok: false }>): string =
 /**
  * WHICH POOL PROXY AN IDENTITY'S BROWSER GOES THROUGH, AT EACH LAUNCH (docs/proxies.md, "Browser profiles").
  *
- * The pool applies to an identity that names `proxyMode` or `pool`, and — when neither the identity nor the machine
- * named a proxy of its own in `browsers.yaml` — to every identity once the pool holds a proxy. An identity's own
- * `proxy:` and the file's machine-wide one always win, so nothing configured before the pool changes. Secrets arrive
- * only through Proxies' port. A launch that has to wait refuses with the sentence; it never goes direct or elsewhere.
+ * The pool is OFF until the owner turns it on for an identity: it applies only to an identity whose `browsers.yaml`
+ * names `proxyMode` or `pool`. An identity with neither goes exactly as before the pool existed (its own `proxy:`,
+ * else the machine's, else direct), whatever `proxies.yaml` holds. An identity's own `proxy:` still wins. Secrets
+ * arrive only through Proxies' port. For an identity that opted in, a launch that has to wait (Proxies off, pool empty,
+ * its proxy gone or down) refuses with the sentence; it never goes direct or to another address.
  */
 export class PoolRouting {
   constructor(private readonly ports: PoolRoutingPorts) {}
@@ -36,21 +35,16 @@ export class PoolRouting {
   async route(identity: string): Promise<ResolvedBrowserProxy | undefined> {
     const config = this.ports.config();
     const setting = config?.identities?.[identity];
-    if (setting?.proxy !== undefined) return undefined;
-    const explicit = setting?.proxyMode !== undefined || setting?.pool !== undefined;
-    if (!explicit && config?.proxy !== undefined) return undefined;
+    if (setting === undefined || setting.proxy !== undefined) return undefined;
+    if (setting.proxyMode === undefined && setting.pool === undefined) return undefined;
     const proxies = this.ports.proxies();
-    if (proxies === undefined) {
-      if (!explicit) return undefined;
+    if (proxies === undefined)
       throw new BrowserControlError(
         'launch_failed',
-        `The ${identity} browser uses the proxy pool, and the Proxies plugin is off. Turn it on, or remove proxyMode and pool from browsers.yaml.`,
+        `The ${identity} browser uses the proxy pool, and the Proxies plugin is off. It waits and will not go direct. Turn Proxies on, or remove proxyMode and pool from browsers.yaml.`,
       );
-    }
     const pool = await proxies.pool();
-    if (pool.length === 0 && !explicit) return undefined;
-    const mode: BrowserProxyMode =
-      setting?.proxyMode ?? (setting?.pool !== undefined || (await this.ports.opened(identity)) ? 'sticky' : 'rotate');
+    const mode: BrowserProxyMode = setting.proxyMode ?? 'sticky';
     const resolved = new Map(pool.map(entry => [entry.ok ? entry.proxy.name : entry.unusable.name, entry]));
     const members: PoolMember[] = [...resolved.entries()].map(([name, entry]) =>
       entry.ok ? { name, usable: true } : { name, usable: false, why: reasonOf(entry) },
@@ -58,7 +52,7 @@ export class PoolRouting {
     const pick = await pickPoolProxy({
       identity,
       mode,
-      named: setting?.pool,
+      named: setting.pool,
       last: await this.last(identity),
       members,
       alive: async name => await this.alive(resolved.get(name)),

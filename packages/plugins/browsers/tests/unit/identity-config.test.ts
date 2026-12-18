@@ -75,7 +75,27 @@ describe('the proxy pool in browsers.yaml', () => {
     should(browsersLoosens(stickyUs1, stickyUs2)).have.length(1);
     should(browsersLoosens(stickyUs1, stickyUs1)).deepEqual([]);
     should(browsersLoosens(rotate, stickyUs1)).have.length(1); // newly named entry is still a re-aim
-    should(browsersLoosens(stickyUs1, none)).deepEqual([]);
     should(browsersLoosens(stickyUs1, at({ proxyMode: 'sticky' }))).deepEqual([]);
+    should(browsersLoosens(rotate, at({ proxyMode: 'sticky' }))).deepEqual([]); // onto a stricter setting
+  });
+
+  it('should hold turning the pool on for an identity that was on the machine proxy, or direct', () => {
+    const machine = { url: 'http://x.example:1' };
+    const was = BrowsersConfigSchema.parse({ proxy: machine, identities: { work: {} } });
+    const sticky = BrowsersConfigSchema.parse({ proxy: machine, identities: { work: { proxyMode: 'sticky' } } });
+    should(browsersLoosens(was, sticky)).eql([
+      'the work browser identity now goes through the proxy pool, keeping to one proxy',
+    ]);
+    should(browsersLoosens(undefined, sticky)).have.length(2); // the machine proxy, and the pool
+    const direct = BrowsersConfigSchema.parse({ identities: { work: {} } });
+    const directSticky = BrowsersConfigSchema.parse({ identities: { work: { proxyMode: 'sticky' } } });
+    should(browsersLoosens(direct, directSticky)).have.length(1);
+  });
+
+  it('should hold taking an identity out of the pool, which moves its exit address too', () => {
+    const on = BrowsersConfigSchema.parse({ identities: { work: { proxyMode: 'sticky', pool: 'us1' } } });
+    const off = BrowsersConfigSchema.parse({ identities: { work: {} } });
+    should(browsersLoosens(on, off)).eql(['the work browser identity now leaves the proxy pool']);
+    should(browsersLoosens(on, BrowsersConfigSchema.parse({}))).have.length(1);
   });
 });

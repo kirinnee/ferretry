@@ -26,13 +26,22 @@ const proxyMoved = (was: BrowserProxySetting | undefined, proxy: BrowserProxySet
   !(was !== undefined && was.url === proxy.url && was.username === proxy.username && was.password === proxy.password);
 
 /**
- * The pool is the same act as a proxy of its own: the proxy sees every host the identity visits. Making an identity
- * rotate (a new address each session) or aiming it at another pool entry is held for the owner; a sticky identity that
- * stays where it was, or moving from rotate to sticky, hands an agent nothing.
+ * Which proxy an identity uses is the pool's whole point, and the proxy sees every host the identity visits, so ANY
+ * change of that route is held for the owner unless it moves onto a stricter setting:
+ * - the pool newly on (`proxyMode` or `pool` where there was neither): the identity leaves the machine proxy, or
+ *   direct, for the pool — a new exit address for an account that may hold logins;
+ * - the pool off again (both dropped): it falls back to the machine proxy or direct, also a new exit address;
+ * - rotating newly, or a pool entry newly named or changed: a re-aim.
+ * Rotate to sticky, and sticky dropping its named entry (it keeps the one it used last), only narrow, so apply at once.
  */
 const poolMoved = (was: BrowserIdentitySetting | undefined, now: BrowserIdentitySetting): string | undefined => {
-  if (now.proxyMode === 'rotate' && was?.proxyMode !== 'rotate') return 'rotates through the proxy pool';
-  if (now.pool !== undefined && now.pool !== was?.pool) return `keeps to the proxy "${now.pool}" of the pool`;
+  const wasOn = was?.proxyMode !== undefined || was?.pool !== undefined;
+  const nowOn = now.proxyMode !== undefined || now.pool !== undefined;
+  if (wasOn && !nowOn) return 'now leaves the proxy pool';
+  if (!nowOn) return undefined;
+  if (now.proxyMode === 'rotate' && was?.proxyMode !== 'rotate') return 'now rotates through the proxy pool';
+  if (now.pool !== undefined && now.pool !== was?.pool) return `now keeps to the proxy "${now.pool}" of the pool`;
+  if (!wasOn) return 'now goes through the proxy pool, keeping to one proxy';
   return undefined;
 };
 
@@ -46,9 +55,10 @@ export const browsersLoosens: Loosens<BrowsersConfig> = (before, after) => {
       sentences.push(
         `the ${identity} browser identity now sends its traffic through the proxy at ${setting.proxy.url}`,
       );
-  for (const [identity, setting] of Object.entries(after.identities ?? {})) {
-    const moved = poolMoved(before?.identities?.[identity], setting);
-    if (moved !== undefined) sentences.push(`the ${identity} browser identity now ${moved}`);
+  // An identity dropped from the file altogether leaves the pool too.
+  for (const identity of new Set([...Object.keys(before?.identities ?? {}), ...Object.keys(after.identities ?? {})])) {
+    const moved = poolMoved(before?.identities?.[identity], after.identities?.[identity] ?? {});
+    if (moved !== undefined) sentences.push(`the ${identity} browser identity ${moved}`);
   }
   if (after.captcha !== undefined && before?.captcha === undefined) sentences.push(CAPTCHA_SENTENCE);
   const machineNewlyOn = stealthOn(after) && (before === undefined || !stealthOn(before));
