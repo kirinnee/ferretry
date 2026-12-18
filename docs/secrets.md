@@ -370,28 +370,39 @@ statement of `main()` in `fyd`), on every launch path: the systemd user unit, th
 | What                                            | Daemon | Plugin child | Where                                                   |
 | ----------------------------------------------- | ------ | ------------ | ------------------------------------------------------- |
 | `RLIMIT_CORE` soft and hard set to 0            | yes    | yes          | Linux and macOS, `setrlimit`, before any secret is read |
-| `prctl(PR_SET_DUMPABLE, 0)`                     | yes    | no           | Linux only                                              |
 | `LimitCORE=0` in the generated unit             | yes    | inherited    | `packages/cli/src/lib/daemon/unit-file.ts`              |
 | `Soft/HardResourceLimits` `Core` 0 in the plist | yes    | inherited    | the same file                                           |
 
-The hard limit goes to 0 too, so nothing the daemon starts can raise it again, and every child inherits it. The dumpable flag
-is the daemon's alone: the kernel resets it on `exec`, so a ferret or a plugin child is dumpable again, and the daemon reads
-its children in `/proc` (a non-dumpable process hides its `exe`, `cwd` and `fd` from other processes of the same user).
-Where the flag is off, the kernel also refuses a same-user `ptrace` and `/proc/<pid>/mem` read of the daemon.
+The hard limit goes to 0 too, so nothing the daemon starts can raise it again, and every child inherits it: a ferret in a
+tmux pane, a `systemd-run --scope` wrapper, the browser worker, Chrome and every plugin child.
 
-The state is **read back from the kernel**, never remembered. `fyd --check` prints a `core dumps` line (a `!` failure, exit 1,
-if it is not closed) and the doctor has a `core dumps` row (`ok`, or a warning that says a crash could write the secrets to a
-core file). A host where it cannot be closed still starts the daemon and says so on stderr: a refused boot would leave nobody
-with a daemon at all.
+**There is no `prctl(PR_SET_DUMPABLE, 0)`, on purpose.** A non-dumpable process makes `/proc/<pid>/fd` root-owned, and the
+kernel hands a pinned folder to a child as its working directory spelled `/proc/<daemon-pid>/fd/<n>`. A non-dumpable daemon
+could therefore start no child in a pinned folder (every ferret worktree, project clone, file view and relocate step would
+fail with EACCES), and could no longer read another `fyd`'s descriptors, which the terminals' secret-input check does. An
+integration test runs a pinned spawn in a process that has closed core dumps, and the same spawn after a
+`PR_SET_DUMPABLE` of 0 as the control that fails.
+
+The state is **read back from the kernel**, never remembered. The doctor has a `core dumps` row (`ok`, or a warning that
+says a crash could write the secrets to a core file); it runs inside the daemon, so it names the running daemon's own limit.
+`fyd --check` prints a `core dumps` line too (a `!` failure, exit 1, if it is not closed), but it reads the check process,
+which has just closed its own dumps: it says what **this binary** does at start, not that a daemon already running is closed.
+A host where it cannot be closed still starts the daemon and says so on stderr: a refused boot would leave nobody with a
+daemon at all.
 
 **What this does not protect against:**
 
 - **A ferret's own process.** A ferret is a child with limit 0 (so it writes no core file) but is dumpable, and the secret a
   `use` puts in its environment is readable by the same user through `/proc/<pid>/environ` and `ptrace` as it is today.
-- **A plugin child on Linux.** It has limit 0 and no flag. Whether a core dump to a pipe handler (`core_pattern` starting
-  with `|`) honours a limit of 0 depends on the kernel: that is declared here, not measured by a test.
-- **Anyone who can read the daemon's memory without a crash** — `root`, or a same-user process on a host where `ptrace` is
-  allowed and the flag cannot hold (a debugger started before the daemon, `CAP_SYS_PTRACE`).
+- **A core dump to a pipe handler.** Whether a `core_pattern` starting with `|` honours a limit of 0 depends on the kernel
+  and the handler, and so for the daemon and its children alike: declared here, not measured by a test.
+- **A tmux server older than this change.** The server outlives daemon restarts in its own scope, so one started by a daemon
+  from before this change keeps its old limit until it restarts, and ferrets it starts are not covered until then.
+- **Chrome's crash reporter.** Crashpad minidumps do not depend on `RLIMIT_CORE`, and Chrome is not started with
+  `--disable-crash-reporter`; proxy credentials live in that process.
+- **macOS crash reports.** ReportCrash `.ips` reports (stack and registers, not full memory) are written whatever the limit.
+- **Anyone who can read the daemon's memory without a crash**: `root`, or a same-user process on a host where `ptrace` is
+  allowed (the daemon stays dumpable and ptrace-able by the same user).
 - **Swap, hibernation images and memory snapshots of a virtual machine.** Those are the host's, not the process's.
 
 ### What the state-home fence refuses

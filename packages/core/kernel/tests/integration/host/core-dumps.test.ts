@@ -31,40 +31,83 @@ const startOpen = (command: readonly string[]): { stdout: string; stderr: string
 const coreRow = (limits: string): readonly string[] =>
   (limits.split('\n').find(line => line.startsWith('Max core file size')) ?? '').trim().split(/\s{2,}/u);
 
-test.skipIf(!linux)(
-  'what fyd runs first leaves the kernel holding core limit 0 (soft and hard) and not dumpable',
-  () => {
-    const script = `
+test.skipIf(!linux)('what fyd runs first leaves the kernel holding core limit 0 (soft and hard)', () => {
+  const script = `
     import { closeCoreDumpsAtStart, readCoreDumpState } from ${JSON.stringify(ADAPTER)};
     import { readFileSync } from 'node:fs';
-    closeCoreDumpsAtStart(false, line => console.error(line));
+    closeCoreDumpsAtStart(line => console.error(line));
     console.log(JSON.stringify({ limits: readFileSync('/proc/self/limits', 'utf8'), state: readCoreDumpState() }));
   `;
-    const ran = startOpen(['bun', '-e', script]);
-    expect(ran.stderr).toBe('');
-    const { limits, state } = JSON.parse(ran.stdout) as { limits: string; state: unknown };
-    expect(coreRow(limits).slice(1, 3)).toEqual(['0', '0']); // soft, hard
-    expect(state).toEqual({ platform: 'linux', soft: 0, hard: 0, dumpable: false });
+  const ran = startOpen(['bun', '-e', script]);
+  expect(ran.stderr).toBe('');
+  const { limits, state } = JSON.parse(ran.stdout) as { limits: string; state: unknown };
+  expect(coreRow(limits).slice(1, 3)).toEqual(['0', '0']); // soft, hard
+  expect(state).toEqual({ platform: 'linux', soft: 0, hard: 0 });
+});
+
+/**
+ * A pinned spawn: the child's cwd is `/proc/<this pid>/fd/<n>`, which is how the kernel hands a held folder to a child
+ * (`ProcfsSessionRootPinner`). Run in a process that has closed core dumps; `dumpable` first clears the flag the way a
+ * `prctl(PR_SET_DUMPABLE, 0)` does, which is the control that proves this spawn can fail.
+ */
+const pinnedSpawn = (dumpable: boolean): { stdout: string; stderr: string; exitCode: number | null } => {
+  const script = `
+    import { dlopen, FFIType } from 'bun:ffi';
+    import { openSync, statSync } from 'node:fs';
+    import { closeCoreDumpsAtStart } from ${JSON.stringify(ADAPTER)};
+    closeCoreDumpsAtStart(line => console.error(line));
+    if (${String(!dumpable)}) {
+      const libc = dlopen('libc.so.6', { prctl: { args: [FFIType.i32, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64], returns: FFIType.i32 } });
+      libc.symbols.prctl(4, 0n, 0n, 0n, 0n); // PR_SET_DUMPABLE, 0
+    }
+    const fd = openSync('/tmp', 'r');
+    const alias = \`/proc/\${process.pid}/fd/\${fd}\`;
+    const owner = statSync('/proc/self/fd').uid;
+    try {
+      const child = Bun.spawnSync(['pwd'], { cwd: alias });
+      console.log(JSON.stringify({ owner, uid: process.getuid?.(), exit: child.exitCode, out: child.stdout.toString().trim() }));
+    } catch (error) {
+      console.log(JSON.stringify({ owner, uid: process.getuid?.(), threw: String(error) }));
+    }
+  `;
+  return startOpen(['bun', '-e', script]);
+};
+
+test.skipIf(!linux)('a pinned spawn (cwd = /proc/<daemon>/fd/<n>) still works once core dumps are closed', () => {
+  const ran = pinnedSpawn(true);
+  expect(ran.stderr).toBe('');
+  const result = JSON.parse(ran.stdout) as { owner: number; uid: number; exit?: number; out?: string; threw?: string };
+  expect(result.threw).toBeUndefined();
+  expect(result).toMatchObject({ exit: 0, out: '/tmp' });
+  expect(result.owner).toBe(result.uid); // /proc/<pid>/fd stays the daemon's own, not root's
+});
+
+test.skipIf(!linux || process.getuid?.() === 0)(
+  'the same spawn FAILS with EACCES once the process is made non-dumpable (the regression this test guards)',
+  () => {
+    const result = JSON.parse(pinnedSpawn(false).stdout) as { owner: number; uid: number; threw?: string };
+    expect(result.owner).toBe(0); // root-owned: a PR_SET_DUMPABLE of 0 is what turned it so
+    expect(result.threw).toContain('EACCES');
   },
 );
 
 test.skipIf(!linux)(
-  'a plugin child gets the limit and keeps the dumpable flag (the daemon reads its children in /proc)',
+  'a plugin child gets the same close: the daemon reads its children in /proc, so none is made non-dumpable',
   () => {
     const script = `
     import { closeCoreDumpsAtStart, readCoreDumpState } from ${JSON.stringify(ADAPTER)};
-    closeCoreDumpsAtStart(true, line => console.error(line));
+    closeCoreDumpsAtStart(line => console.error(line));
     console.log(JSON.stringify(readCoreDumpState()));
   `;
     const ran = startOpen(['bun', '-e', script]);
-    expect(JSON.parse(ran.stdout)).toEqual({ platform: 'linux', soft: 0, hard: 0, dumpable: true });
+    expect(JSON.parse(ran.stdout)).toEqual({ platform: 'linux', soft: 0, hard: 0 });
   },
 );
 
 test.skipIf(!linux)('the limit cannot be raised again by the process that closed it', () => {
   const script = `
     import { closeCoreDumpsAtStart } from ${JSON.stringify(ADAPTER)};
-    closeCoreDumpsAtStart(false, () => {});
+    closeCoreDumpsAtStart(() => {});
     const raised = Bun.spawnSync(['sh', '-c', 'ulimit -S -c unlimited 2>&1; ulimit -c']);
     console.log(raised.stdout.toString().trim().split('\\n').at(-1));
   `;
@@ -84,7 +127,7 @@ test.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')(
     );
     const ran = startOpen(['env', `FY_HOME=${home}`, 'FY_PORT=0', 'bun', FYD, '--check']);
     expect(ran.stdout).toContain('core dumps   core limit 0 bytes (hard 0 bytes)');
-    expect(ran.stdout).toContain('(closed at every start)');
+    expect(ran.stdout).toContain('(this binary closes core dumps at start)');
     expect(ran.exitCode).toBe(0);
   },
   120_000, // fyd --check loads every plugin; the child has its own 90 s limit

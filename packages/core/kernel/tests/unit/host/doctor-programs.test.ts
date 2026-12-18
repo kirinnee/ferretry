@@ -4,7 +4,7 @@ import { doctorReport } from '../../../host/doctor-report.ts';
 import { hostProgramLines } from '../../../host/doctor-programs.ts';
 
 /** The core-dump read of a host that closed them: the row is the same wherever the suite runs. */
-const CLOSED = () => ({ platform: 'linux', soft: 0, hard: 0, dumpable: false });
+const CLOSED = () => ({ platform: 'linux', soft: 0, hard: 0 });
 
 /** A host whose PATH holds exactly the programs named (each at /usr/bin/<name>). */
 const hostWith =

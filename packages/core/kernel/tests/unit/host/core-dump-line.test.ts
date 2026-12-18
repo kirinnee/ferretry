@@ -3,26 +3,22 @@ import { coreDumpsClosed, type CoreDumpState } from '../../../host/adapters/core
 import { coreDumpCheckLine, coreDumpLine, coreDumpSummary } from '../../../host/core-dump-line.ts';
 import { hostProgramLines } from '../../../host/doctor-programs.ts';
 
-const closed: CoreDumpState = { platform: 'linux', soft: 0, hard: 0, dumpable: false };
-const open: CoreDumpState = { platform: 'linux', soft: 'unlimited', hard: 'unlimited', dumpable: true };
+const closed: CoreDumpState = { platform: 'linux', soft: 0, hard: 0 };
+const open: CoreDumpState = { platform: 'linux', soft: 'unlimited', hard: 'unlimited' };
 
-test('closed means limit 0 soft and hard, and on Linux not dumpable; a plugin child needs only the limit', () => {
+test('closed means limit 0 soft and hard, on every platform', () => {
   expect(coreDumpsClosed(closed)).toBe(true);
   expect(coreDumpsClosed(open)).toBe(false);
   expect(coreDumpsClosed({ ...closed, hard: 1000 })).toBe(false); // a raisable soft limit is not closed
-  expect(coreDumpsClosed({ ...closed, dumpable: true })).toBe(false);
-  expect(coreDumpsClosed({ ...closed, dumpable: undefined })).toBe(false); // unproven is not closed
-  expect(coreDumpsClosed({ ...closed, dumpable: true }, 'limit')).toBe(true);
-  expect(coreDumpsClosed({ platform: 'darwin', soft: 0, hard: 0, dumpable: undefined })).toBe(true); // macOS has no flag
-  expect(coreDumpsClosed({ platform: 'freebsd', soft: undefined, hard: undefined, dumpable: undefined })).toBe(false);
+  expect(coreDumpsClosed({ ...closed, soft: 'unlimited' })).toBe(false);
+  expect(coreDumpsClosed({ platform: 'darwin', soft: 0, hard: 0 })).toBe(true);
+  expect(coreDumpsClosed({ platform: 'freebsd', soft: undefined, hard: undefined })).toBe(false); // unproven is not closed
 });
 
-test('the summary says what was found, and the dumpable flag only on Linux', () => {
-  expect(coreDumpSummary(closed)).toBe('core limit 0 bytes (hard 0 bytes), not dumpable');
-  expect(coreDumpSummary(open)).toBe('core limit unlimited (hard unlimited), still dumpable');
-  expect(coreDumpSummary({ platform: 'darwin', soft: 0, hard: 0, dumpable: undefined })).toBe(
-    'core limit 0 bytes (hard 0 bytes)',
-  );
+test('the summary says what was found, and nothing about a dumpable flag', () => {
+  expect(coreDumpSummary(closed)).toBe('core limit 0 bytes (hard 0 bytes)');
+  expect(coreDumpSummary(open)).toBe('core limit unlimited (hard unlimited)');
+  expect(coreDumpSummary({ platform: 'darwin', soft: 0, hard: 0 })).toBe('core limit 0 bytes (hard 0 bytes)');
 });
 
 test('the doctor row is ok when closed and a warning that names the loss when not', () => {
