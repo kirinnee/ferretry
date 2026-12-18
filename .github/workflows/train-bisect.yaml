@@ -15,12 +15,12 @@ name: Train Bisect
 # WHAT IT IS NOT. No coverage and no ledger (a slice has no meaningful one), no quarantine rerun (a flaky file must read red
 # so the cutter, not a hidden retry, decides), and NO status: it posts neither `Full CI` nor `Train CI` nor any other
 # status or comment, so it can never satisfy a merge rule. `contents: read` and nothing else. The answer is the run's
-# conclusion and the `train-bisect-result` artifact (`result.json`: per file `pass | fail | skipped | absent`).
+# conclusion and the `train-bisect-result` artifact. Read result.json: workflow success alone is not test evidence.
 #
 # THE FILE LIST is data, never a shell word: it reaches the job in an environment variable, is parsed by
 # scripts/ci/train-bisect.ts, and refused unless every line is a tracked-looking test file of the tier. An empty list is
-# refused (it would run the whole tier); a file the ref does not have is reported `absent`, and a list with nothing
-# present fails the run (exit 3) rather than going green having run nothing.
+# refused (it would run the whole tier); a file the ref does not have is reported `absent`. No non-skipped test evidence
+# means `nothing-ran` (exit 0), never pass or reproduced failure. Missing artifacts mean infrastructure failure.
 run-name: Train bisect ${{ inputs.tier }} ${{ inputs.label }} @ ${{ inputs.ref }}
 
 on:

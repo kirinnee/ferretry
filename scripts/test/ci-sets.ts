@@ -829,11 +829,19 @@ esac
 {
   const bisectText = readFileSync('.github/workflows/train-bisect.yaml', 'utf8');
   const bisect = Bun.YAML.parse(bisectText) as {
+    'run-name': string;
     on: Record<string, unknown>;
     permissions?: unknown;
     jobs: Record<string, Job & { 'timeout-minutes'?: number }>;
   };
   assert.deepEqual(Object.keys(bisect.on), ['workflow_dispatch'], 'train-bisect starts only by dispatch');
+  // A unique caller-supplied label binds a probe to its run even when unit/int dispatches overlap.
+  const renderName = (label: string) =>
+    bisect['run-name'].replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression: string) =>
+      String(evaluate(expression, {}, {}, {}, { label, tier: 'unit', ref: 'abc' })),
+    );
+  assert.ok(renderName('train-12-unit-unique').includes('train-12-unit-unique'), 'run name echoes caller label');
+  assert.notEqual(renderName('probe-a'), renderName('probe-b'), 'different probe labels produce different run names');
   assert.equal(bisect.permissions, undefined, 'permissions are the job’s own, never workflow-wide');
   assert.deepEqual(Object.keys(bisect.jobs), ['bisect'], 'one job, one runner');
   const job = jobOf(bisect as unknown as Workflow, 'bisect');

@@ -804,15 +804,49 @@ full run** (a thirty-fifth of the full-set bisect). Nothing here runs unless a c
 | Runs        | `scripts/ci/train-bisect.sh`: the tier's own offline environment, per-test budget (int: 120 s), `swept.sh` and `stall-watch.ts`, in **one** `bun test` process, **no `--coverage`**                                                                                                                                                  |
 | Not run     | No ledger (a slice has none), no quarantine rerun (a flaky file must read red here; the cutter decides), no scope, no group                                                                                                                                                                                                          |
 | Permissions | `contents: read`. It posts **no** `Full CI`, `Train CI`, status or comment, so it can never satisfy a merge rule. `scripts/test/ci-sets.ts` pins this.                                                                                                                                                                               |
-| Answer      | the run's conclusion, and the `train-bisect-result` artifact: `result.json` (`outcome`: `pass`, `fail`, `nothing-ran`; per file `pass`, `fail`, `skipped`, `absent`), `junit.xml`, `console.log`                                                                                                                                     |
-| Exit status | 0 every file that ran passed; 1 a file failed, a file did not load, or the process failed; 2 the list was refused; 3 no listed file exists in this tree                                                                                                                                                                              |
+| Answer      | Read `result.json` in `train-bisect-result`; workflow success alone is not passing test evidence. The artifact also holds `junit.xml` and `console.log` when available.                                                                                                                                                              |
+| Exit status | 0 completed probe (`pass`, `nothing-ran`, `inconclusive`); 1 reproduced testcase failure; 2 infrastructure failure or refused list. No evidence never creates a test red.                                                                                                                                                            |
 
 **The file list is data.** It reaches the job in `FY_BISECT_FILES` and is parsed by `scripts/ci/train-bisect.ts`, never by
 a shell. Every line must be a literal `packages/**/tests/unit|integration/**/*.test.ts[x]` path of the chosen tier (no
 option, glob, `..`, space or other tier); an empty list is refused because `bun test` with no file runs the whole tier;
 more than 200 files is refused. A well formed path the tree does not hold is reported `absent` (a file a pull request
-_added_ does not exist on the base, which is the answer a base check wants) and a list with nothing present exits 3 instead
-of going green having run nothing. A file whose tests all skipped reads `skipped`, never `pass`.
+_added_ does not exist on the base, which is the answer a base check wants). A list with nothing present completes with
+`nothing-ran`, exit 0. A file whose tests all skipped reads `skipped`, never `pass`; a present file with no reported
+testcase reads `unobserved`. Both supply no passing or failing evidence.
+
+**The result contract** (`scripts/ci/train-bisect.ts` exports these types):
+
+```ts
+type Result = {
+  schemaVersion: 1;
+  tier: 'unit' | 'int';
+  sha: string;
+  outcome: 'pass' | 'fail' | 'nothing-ran' | 'inconclusive' | 'infra';
+  processStatus: number;
+  files: {
+    path: string;
+    status: 'pass' | 'fail' | 'skipped' | 'absent' | 'unobserved';
+    ran: boolean; // at least one non-skipped testcase observed (including failures)
+    tests: number; // all reported cases, including skipped
+    failed: number; // reported failing cases
+  }[];
+};
+```
+
+`fail` requires a reported failing testcase. `infra` means a nonzero process exit without a reported failure, or an
+exit other than 0/1 (for example a killed process), even if a testcase failed before the kill. Setup failures produce
+an infra artifact too. A missing/unreadable artifact, checkout/install failure or job timeout is infrastructure failure;
+the caller must never infer a test verdict from the workflow conclusion alone. `nothing-ran` means zero non-skipped
+cases were observed (all absent, skipped or unobserved). `inconclusive` means some files passed but other present files
+were skipped/unobserved. `pass` requires every present file to supply passing evidence and at least one observed case.
+Absent files are kept per file, so absent+pass is `pass` for present files, and absent+fail is `fail`.
+
+**Caller correlation and go-live.** Send a unique optional `label` for each dispatch; it is echoed verbatim in
+`run-name: Train bisect <tier> <label> @ <ref>`. Match that label, then read that run's artifact. Before enabling cutter
+dispatch, register this workflow on the repository's default branch (`main`): GitHub requires the workflow file there
+even when dispatching its definition from `rebuild/5.0-after`. Landing on the rebuild branch alone does not enable it.
+Default-branch registration is a separate rollout prerequisite; this change does not edit `main`.
 
 **The int tier** installs the same pinned Codex as the integration job (the real-Codex tests skip without it, and a skipped
 file proves nothing about a red one); `ci-sets.ts` holds the two version pins equal.

@@ -7,8 +7,8 @@
  *             `run<TAB>path` or `absent<TAB>path` line per file. A list that is empty, too long, or names
  *             anything but a tracked test file of the tier is REFUSED (exit 2) and nothing is written.
  *   verdict <unit|int> <plan.tsv> <junit.xml> <process-status> <result.json> [<sha>]
- *             Reads bun's JUnit report and writes the per-file result. Exit 0 = every file that ran passed,
- *             1 = a file failed (or the process failed), 3 = no file of the list exists in this tree.
+ *             Reads bun's JUnit report and writes the per-file result. Exit 0 = completed probe (read outcome!),
+ *             1 = reproduced test failure, 2 = infrastructure/process failure. No evidence is never a test red.
  *
  * It exists because a dispatch is the one place a path comes from outside the repository (a cutter, a lead):
  * the list reaches `bun test` as arguments, so it is parsed here, strictly, never interpolated by a shell.
@@ -18,8 +18,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseCases } from './perf-junit.ts';
 
 export type Tier = 'unit' | 'int';
-export type FileStatus = 'pass' | 'fail' | 'skipped' | 'absent';
-export type Outcome = 'pass' | 'fail' | 'nothing-ran';
+export type FileStatus = 'pass' | 'fail' | 'skipped' | 'absent' | 'unobserved';
+export type Outcome = 'pass' | 'fail' | 'nothing-ran' | 'inconclusive' | 'infra';
 
 /** The directory a tier's files live in, under any package (the same split `scripts/ci/test.sh` uses). */
 const TIER_DIRECTORY: Record<Tier, string> = { unit: 'unit', int: 'integration' };
@@ -70,10 +70,13 @@ export const plan = (tier: Tier, requested: string, tracked: ReadonlySet<string>
 export type FileResult = {
   readonly path: string;
   readonly status: FileStatus;
+  /** At least one non-skipped testcase was observed, including a failing testcase. */
+  readonly ran: boolean;
   readonly tests: number;
   readonly failed: number;
 };
 export type Result = {
+  readonly schemaVersion: 1;
   readonly tier: Tier;
   readonly sha: string;
   readonly outcome: Outcome;
@@ -85,8 +88,8 @@ export type Result = {
 const normalise = (file: string): string => file.replace(/^\.\//, '');
 
 /**
- * One result per planned file. A file that RAN and has no report cannot be told from one that never loaded, and the
- * process's failure says which: with a failed process it is red, never a pass by omission.
+ * Only a reported failing testcase reproduces a failure. A missing report is unobserved; unexplained process
+ * failure is infrastructure failure. Neither skipped nor unobserved files can supply passing evidence.
  */
 export const judge = (
   tier: Tier,
@@ -97,42 +100,39 @@ export const judge = (
 ): Result => {
   const cases = parseCases(junit).map(c => ({ ...c, file: normalise(c.file) }));
   const files: FileResult[] = entries.map(({ kind, path }) => {
-    if (kind === 'absent') return { path, status: 'absent', tests: 0, failed: 0 };
+    if (kind === 'absent') return { path, status: 'absent', ran: false, tests: 0, failed: 0 };
     // bun writes the path relative to the working directory (or to `root`): either end may be the shorter one.
     const own = cases.filter(
       c => c.file !== '' && (c.file === path || c.file.endsWith(`/${path}`) || path.endsWith(`/${c.file}`)),
     );
     const failed = own.filter(c => c.verdict === 'FAIL').length;
     const ran = own.filter(c => c.verdict !== 'skip').length;
-    const status: FileStatus =
-      failed > 0
-        ? 'fail'
-        : own.length === 0
-          ? processStatus === 0
-            ? 'skipped'
-            : 'fail'
-          : ran === 0
-            ? 'skipped'
-            : 'pass';
-    return { path, status, tests: own.length, failed };
+    const status: FileStatus = failed > 0 ? 'fail' : own.length === 0 ? 'unobserved' : ran === 0 ? 'skipped' : 'pass';
+    return { path, status, ran: ran > 0, tests: own.length, failed };
   });
-  const ranAny = files.some(file => file.status !== 'absent');
-  const outcome: Outcome = !ranAny
-    ? 'nothing-ran'
-    : processStatus !== 0 || files.some(file => file.status === 'fail')
-      ? 'fail'
-      : 'pass';
-  return { tier, sha, outcome, processStatus, files };
+  const reproduced = files.some(file => file.status === 'fail');
+  const outcome: Outcome =
+    processStatus !== 0 && (processStatus !== 1 || !reproduced)
+      ? 'infra'
+      : reproduced
+        ? 'fail'
+        : !files.some(file => file.ran)
+          ? 'nothing-ran'
+          : files.some(file => file.status === 'skipped' || file.status === 'unobserved')
+            ? 'inconclusive'
+            : 'pass';
+  return { schemaVersion: 1, tier, sha, outcome, processStatus, files };
 };
 
-export const exitCodeOf = (outcome: Outcome): number => (outcome === 'pass' ? 0 : outcome === 'fail' ? 1 : 3);
+export const exitCodeOf = (outcome: Outcome): number => (outcome === 'fail' ? 1 : outcome === 'infra' ? 2 : 0);
 
-const ICON: Record<FileStatus, string> = { pass: '✅', fail: '❌', skipped: '⚠️', absent: '⚠️' };
+const ICON: Record<FileStatus, string> = { pass: '✅', fail: '❌', skipped: '⚠️', absent: '⚠️', unobserved: '⚠️' };
 const NOTE: Record<FileStatus, string> = {
   pass: 'passed',
-  fail: 'FAILED (or did not load)',
+  fail: 'FAILED (reported testcase)',
   skipped: 'ran no test (all skipped or none declared): proves nothing',
   absent: 'not in this tree',
+  unobserved: 'no testcase reported: proves nothing',
 };
 
 /** The job summary a person reads; `result.json` is what a machine reads. */
@@ -145,7 +145,10 @@ export const summarise = (result: Result): string =>
         `- ${ICON[file.status]} \`${file.path}\`: ${NOTE[file.status]}${file.tests > 0 ? ` (${file.tests} tests, ${file.failed} failed)` : ''}`,
     ),
     ...(result.processStatus !== 0 ? ['', `bun exited ${result.processStatus}`] : []),
-    ...(result.outcome === 'nothing-ran' ? ['', 'None of the listed files exists in this tree, so nothing ran.'] : []),
+    ...(result.outcome === 'nothing-ran'
+      ? ['', 'No non-skipped testcase was observed: nothing ran with evidence.']
+      : []),
+    ...(result.outcome === 'inconclusive' ? ['', 'Some selected files supplied no evidence; this is not a pass.'] : []),
   ].join('\n');
 
 const trackedFiles = (): ReadonlySet<string> => {
