@@ -488,20 +488,19 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
         if (damaged.get(at.label) !== marker) return;
         try {
           const before = await fs.info(at.path);
-          if (before?.regularFile !== true) return;
+          if (before === undefined ? def.required === true : !before.regularFile) return;
           const result = await readJson(def, at);
           if (!result.ok) {
             if (damaged.get(at.label) === marker) note(def, result.error);
             return;
           }
           const after = await fs.info(at.path);
-          // The same marker AND incarnation must still stand after the strict, bounded read.
-          if (
-            after?.regularFile === true &&
-            versionOf(before).etag === versionOf(after).etag &&
-            damaged.get(at.label) === marker
-          )
-            healthy(at.label);
+          // The same marker AND incarnation (or optional absence) must survive the strict, bounded read.
+          const sameFile =
+            before === undefined
+              ? after === undefined && result.value === undefined
+              : after?.regularFile === true && versionOf(before).etag === versionOf(after).etag;
+          if (sameFile && damaged.get(at.label) === marker) healthy(at.label);
         } catch {
           // A failed stat or an over-cap document keeps the guard; the kernel can retry later.
         }

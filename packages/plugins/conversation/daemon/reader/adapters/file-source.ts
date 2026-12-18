@@ -621,6 +621,29 @@ async function reconcileFollow(
     },
     observer,
   );
+  // Parsing yields to the loop: the pre-parse stat cannot prove that these bytes still reach EOF.
+  try {
+    afterInfo = await runtime.info(file);
+    if (
+      afterInfo !== undefined &&
+      (!afterInfo.isFile || afterInfo.identity !== info.identity || afterInfo.size < byteOffset)
+    )
+      throw new Error('transcript changed during parsing');
+  } catch {
+    const next = { ...state, initialized: true, availability: 'error' as const };
+    return {
+      state: next,
+      batch: batchOf(
+        parser,
+        file,
+        next,
+        reset,
+        [],
+        [sourceIssue(parser, file, 'source-read-failed', 'transcript metadata could not be verified after parsing')],
+      ),
+    };
+  }
+  if (afterInfo === undefined) return missingResult(parser, file, state, observer);
   const next: FollowState = {
     initialized: true,
     seekToEnd: false,

@@ -109,14 +109,82 @@ describe('StatePort: host-owned strict I/O revalidation', () => {
     expect(changes).toEqual([0]);
   });
 
-  for (const fault of ['missing', 'info', 'readTail', 'oversize', 'structural', 'replacement', 'new-marker'] as const) {
+  test('strict revalidation confirms optional absence with a bounded read and final metadata', async () => {
+    const changes: number[] = [];
+    const { port, fs } = memoryStore({ initialDamage: [io], changed: damage => changes.push(damage.length) });
+    const readTail = fs.readTail.bind(fs);
+    const caps: number[] = [];
+    fs.readTail = async (path, cap) => {
+      caps.push(cap);
+      return await readTail(path, cap);
+    };
+    await port.revalidateIoDamage();
+    expect(caps).toEqual([4 * 1024 * 1024 + 1]);
+    expect(port.damaged()).toEqual([]);
+    expect(changes).toEqual([0]);
+  });
+
+  test('a required JSON file cannot recover through absence', async () => {
+    const missingIo = damageOf('state/demo/required.json', 'io', 'one EIO');
+    const { port } = memoryStore({ initialDamage: [missingIo] });
+    await port.revalidateIoDamage();
+    expect(port.damaged()).toEqual([missingIo]);
+  });
+
+  for (const fault of [
+    'appeared',
+    'transient-file',
+    'new-marker',
+    'readTail',
+    'final-info',
+    'new-final-marker',
+  ] as const) {
+    test(`optional absence retains the I/O guard on ${fault}`, async () => {
+      const { port, fs, path } = memoryStore({ initialDamage: [io] });
+      const readTail = fs.readTail.bind(fs);
+      const info = fs.info.bind(fs);
+      let calls = 0;
+      fs.info = async file => {
+        if (++calls === 3) {
+          if (fault === 'final-info') throw new Error('EIO');
+          if (fault === 'new-final-marker') {
+            fs.readTail = async () => {
+              throw new Error('one EIO');
+            };
+            await port.read(counterFile);
+            fs.readTail = readTail;
+          }
+        }
+        return await info(file);
+      };
+      fs.readTail = async (...args) => {
+        if (fault === 'readTail') throw new Error('EIO');
+        if (fault === 'transient-file') fs.seed(path('counter.json'), '{"format":2,"count":1}');
+        const bytes = await readTail(...args);
+        if (fault === 'appeared') fs.seed(path('counter.json'), '{ broken');
+        if (fault === 'transient-file') await fs.remove(path('counter.json'));
+        if (fault === 'new-marker') {
+          fs.readTail = async () => {
+            throw new Error('one EIO');
+          };
+          await port.read(counterFile);
+          fs.readTail = readTail;
+        }
+        return bytes;
+      };
+      await port.revalidateIoDamage();
+      expect(port.damaged()).toHaveLength(1);
+      if (fault === 'new-marker' || fault === 'new-final-marker') expect(port.damaged()[0]).not.toBe(io);
+    });
+  }
+
+  for (const fault of ['info', 'readTail', 'oversize', 'structural', 'replacement', 'new-marker'] as const) {
     test(`strict revalidation retains the guard on ${fault}`, async () => {
       const { port, fs, path } = memoryStore({ initialDamage: [io] });
       fs.seed(path('counter.json'), '{"format":2,"count":1}');
       const info = fs.info.bind(fs);
       const readTail = fs.readTail.bind(fs);
-      if (fault === 'missing') await fs.remove(path('counter.json'));
-      else if (fault === 'info')
+      if (fault === 'info')
         fs.info = async () => {
           throw new Error('EIO');
         };

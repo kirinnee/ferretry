@@ -305,12 +305,12 @@ function accessFixture() {
 }
 
 describe('live host ownership (§7.1, §9.3)', () => {
-  for (const fault of ['info', 'readTail', 'structural'] as const) {
+  for (const fault of ['info', 'absent-info', 'readTail', 'structural'] as const) {
     test(`host revalidation recovers a single ${fault} fault only when it is I/O damage`, async () => {
       const w = await world();
       const saved = defineState({ ...Policy, name: 'saved', path: 'state.json' });
       const path = `${w.home}/state/warden/state.json`;
-      w.fs.seed(path, '{"format":1,"value":1}');
+      if (fault !== 'absent-info') w.fs.seed(path, '{"format":1,"value":1}');
       let state!: StatePort;
       let runs = 0;
       const warden = definePlugin({
@@ -351,7 +351,7 @@ describe('live host ownership (§7.1, §9.3)', () => {
             throw new Error('one EIO');
           }
         };
-        if (fault === 'info') {
+        if (fault === 'info' || fault === 'absent-info') {
           const original = w.fs.info.bind(w.fs);
           w.fs.info = async file => {
             failOnce(file);
