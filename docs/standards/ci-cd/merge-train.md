@@ -56,7 +56,7 @@ builds once per pull request.
 4. **Eligible.** `ready` + `Ready CI` success on the current head + base `rebuild/5.0-after`.
 5. **In a train.** The cutter comments once: "in train 12: <url>".
 6. **Landed.** The lead merges the train; GitHub marks every member merged, because its head is now in the base.
-   Its board card moves on the merge as before.
+   Its board task moves on the merge as before.
 
 The local proof is **accountability and a cost guard, not a security boundary**: an agent can type a trailer by
 hand. What a false proof hides is caught by the Ready run or the train.
@@ -221,7 +221,7 @@ a reviewed pull request ([Fact Ownership](../fact-ownership/index.md)).
 | `onRed.fixWaitMinutes`           | 120                   | `fix-hold`: time for that fix                            |
 | `busy.namespaceQueuedMinutes`    | 3                     | a job queued longer than this means the runners are full |
 | `notify.leads`                   | `[lizzette, joslynn]` | `fy send` to the first that accepts                      |
-| `board.card`                     | the Merge Train card  | the card whose status line the cutter writes             |
+| `board.task`                     | the Merge Train task  | the task whose status line the cutter writes             |
 | `land.auto`                      | false                 | the cutter merges a green train itself                   |
 | `alarms.staleReadyMinutes`       | 180                   | an eligible PR waited this long with no train open       |
 | `alarms.trainRunningMinutes`     | 180                   | a train has been open this long                          |
@@ -232,7 +232,7 @@ a reviewed pull request ([Fact Ownership](../fact-ownership/index.md)).
 
 ## What people see
 
-- **The owner:** one board card, **Merge Train**, whose status line the cutter rewrites on every change, in PT:
+- **The owner:** one board task, **Merge Train**, whose status line the cutter rewrites on every change, in PT:
   `train 12: 6 PRs, testing, ETA 4:40 PM`, `train 12: red, ejected #3601, rerunning 5 PRs`,
   `no train; 2 ready, next cut 3:00 AM`. The train PR is linked to it. ETA = cut time + the median of the last ten
   green trains (40 min until there are three). Progress never goes on the agenda.
