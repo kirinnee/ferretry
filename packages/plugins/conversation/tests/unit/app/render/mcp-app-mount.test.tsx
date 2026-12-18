@@ -80,6 +80,22 @@ const within = (value: McpAppMountContext | undefined, call: ToolCall = CALL): R
 );
 
 describe('McpAppMount', () => {
+  test('should hold the host’s place with its own empty box while the host loads, then swap in the frame (the first test to mount a host: later ones find it loaded)', async () => {
+    // The first paint, before the lazy host has arrived: the same box (one marker line), no words, no frame.
+    const tree = mountTree(within(scope()), {
+      createNodeMock: () => ({ addEventListener() {}, removeEventListener() {}, set src(_v: string) {} }),
+    });
+    mounted.push(tree);
+    const box = tree.root.findByProps({ 'data-mcp-app-loading': '' });
+    should(box.props.className).equal('fy-mcp-app');
+    should(tree.root.findAllByType('iframe')).have.length(0);
+    await runAsync(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+    should(tree.root.findAllByProps({ 'data-mcp-app-loading': '' })).have.length(0);
+    should(tree.root.findAllByType('iframe')).have.length(1);
+  });
+
   test('should draw nothing without the page’s scope, or for a call with no app', async () => {
     const none = await mount(within(undefined));
     should(none.toJSON()).be.null();

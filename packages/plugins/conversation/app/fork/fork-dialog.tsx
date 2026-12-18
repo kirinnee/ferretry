@@ -4,7 +4,7 @@
  * fork, and then offers the new ferret.
  */
 
-import { controlState, useOptionalRouter, useScreenHref, useViewPlace } from '@ferretry/app';
+import { useOptionalRouter, useScreenHref, useViewPlace } from '@ferretry/app';
 import { Button, Loading, useDialogFocus } from '@ferretry/app/ui';
 import { GitFork, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -13,17 +13,8 @@ import { useConversationClient, useConversationDaemon } from '../client.ts';
 import { type ForkChoices, postFork, readForkChoices } from './fork-api.ts';
 import { ForkForm } from './fork-form.tsx';
 
-/** The route the fork is sent to: what this device may do with it is the form's whole authority. */
-const FORK_ROUTE = 'POST /v1/ferrets/:ferretId/fork';
-
 /** What a fork says when the person dismissed the machine's unlock, so nothing was sent. */
 const NOT_UNLOCKED = 'Nothing was forked: this machine wants your passkey first.';
-
-/** What the control for the fork route may do on this device: absent a place (a suite), the daemon's own answer decides. */
-export function useForkControl(): { readonly shown: boolean; readonly enabled: boolean; readonly note?: string } {
-  const place = useViewPlace();
-  return place === null ? { shown: true, enabled: true } : controlState(place.authorityOf(FORK_ROUTE));
-}
 
 export function ForkDialog({
   ferret,

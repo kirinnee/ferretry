@@ -8,11 +8,11 @@
  * OFF (the default) shows one quiet line, not the app: an owner who never turned apps on can see that one was there and where
  * the switch is. Nothing is fetched and no frame is made while it is off.
  */
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, lazy, Suspense, useContext, useMemo } from 'react';
 import type { ToolCall } from '../chat/transcript-entries.ts';
 import { resultText } from '../chat/tool-extract.ts';
-import type { McpAppGrants } from './mcp-app-bridge.ts';
-import { McpAppHost } from './mcp-app-host.tsx';
+import type { McpAppGrants } from './mcp-app-grants.ts';
+import './mcp-app.css';
 import type { McpAppPorts } from './mcp-app-ports.ts';
 
 export interface McpAppMountContext {
@@ -28,6 +28,27 @@ export interface McpAppMountContext {
 }
 
 export const McpAppMountScope = createContext<McpAppMountContext | undefined>(undefined);
+
+/**
+ * The host (frame, bridge, consent sheet) is ~8 KB gz and only a chat that shows an app needs it, so it loads on the first
+ * app that mounts, not with the first screen.
+ */
+const McpAppHost = lazy(() => import('./mcp-app-host.tsx').then(module => ({ default: module.McpAppHost })));
+
+/**
+ * What stands where the host will be until it loads: the host's own loading box (`.fy-mcp-app` with its one-line marker), so
+ * the row does not move when the host arrives and no wrong words flash. The marker line holds a non-breaking space; the host
+ * writes the app's name into it.
+ */
+function McpAppPlaceholder() {
+  return (
+    <div className="fy-mcp-app" data-mcp-app="frame" data-mcp-app-loading="">
+      <p aria-hidden="true" className="fy-mcp-app__marker">
+        {'\u00a0'}
+      </p>
+    </div>
+  );
+}
 
 const NO_INPUT: Readonly<Record<string, unknown>> = Object.freeze({});
 
@@ -54,19 +75,21 @@ export function McpAppMount({ call }: { readonly call: ToolCall }) {
     );
   const text = call.result === undefined ? null : (resultText(call.result) ?? '');
   return (
-    <McpAppHost
-      app={app}
-      appName={app.server}
-      enabled
-      ferretActive={scope.ferretActive}
-      ferretId={scope.ferretId}
-      grants={scope.grants}
-      ports={scope.ports}
-      resultIsError={call.result?.isError === true}
-      resultText={text}
-      runId={scope.runId}
-      scheme={scope.scheme}
-      toolInput={toolInput}
-    />
+    <Suspense fallback={<McpAppPlaceholder />}>
+      <McpAppHost
+        app={app}
+        appName={app.server}
+        enabled
+        ferretActive={scope.ferretActive}
+        ferretId={scope.ferretId}
+        grants={scope.grants}
+        ports={scope.ports}
+        resultIsError={call.result?.isError === true}
+        resultText={text}
+        runId={scope.runId}
+        scheme={scope.scheme}
+        toolInput={toolInput}
+      />
+    </Suspense>
   );
 }
