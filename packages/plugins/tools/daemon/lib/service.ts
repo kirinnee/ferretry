@@ -147,7 +147,7 @@ export class ToolsService {
     // and no held edit waits on may be given a different one.
     const differs =
       given !== undefined && existing !== undefined && !(await this.#samePackage(existing.package, given));
-    if (differs && (this.#installed(pkg.name) || (await this.#anyHeld())))
+    if (differs && ((await this.#anyHeld()) || this.#installed(pkg.name)))
       throw new ToolsRefused(
         409,
         `tool ${pkg.name} is already added with a different package; remove its installs first`,
@@ -216,7 +216,7 @@ export class ToolsService {
       if (written.kind === 'held') return held(written.sentence);
       // A held edit may name this tool (the kernel never shows its text), so while any waits the package stays.
       let packageRemoved = false;
-      if (!this.#installed(tool) && !(await this.#anyHeld())) {
+      if (!(await this.#anyHeld()) && !this.#installed(tool)) {
         await this.deps.packages.remove(tool);
         packageRemoved = true;
       }
@@ -266,7 +266,7 @@ export class ToolsService {
 
   /** Whether `tool`'s package is stored only for a held edit: nothing has it installed, and some edit waits for the owner. */
   async #pending(tool: string): Promise<boolean> {
-    return !this.#installed(tool) && (await this.#anyHeld());
+    return (await this.#anyHeld()) && !this.#installed(tool);
   }
 
   /**
@@ -278,7 +278,7 @@ export class ToolsService {
     if ((await this.deps.projects()) === undefined || (await this.#anyHeld())) return;
     for (const name of await this.deps.packages.list())
       await this.#locks.run(name, async () => {
-        if (!this.#installed(name) && !(await this.#anyHeld())) await this.deps.packages.remove(name);
+        if (!(await this.#anyHeld()) && !this.#installed(name)) await this.deps.packages.remove(name);
       });
   }
 
