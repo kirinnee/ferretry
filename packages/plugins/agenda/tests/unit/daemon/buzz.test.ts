@@ -174,11 +174,28 @@ describe('buzz policy', () => {
     expect(stopBuzzWords('f1', 'build-bot', [request], '1').url).toBe('/?ask=A4');
   });
 
-  test('W0-5 a stop whose first ask is a Request never puts the ferret’s own words on the lock screen', () => {
+  test('W0-5b a stop whose first ask is a Request says only the plain Request words: no ferret, no Request words', () => {
     const request = row('A4', { title: 'Code for ClickUp (a@gmail.com)', type: 'input' });
-    const { body } = stopBuzzWords('f1', 'build-bot', [request], '1');
-    expect(body).toBe('Tap to open it in Ferretry.');
-    expect(body).not.toContain('ClickUp');
+    const later = row('A5', { title: 'Pick a colour' });
+    for (const waiting of [[request], [request, later]] as const) {
+      const words = stopBuzzWords('f1', 'build-bot', waiting, '1700000000000');
+      expect(words.title).toBe('A ferret needs your approval');
+      expect(words.body).toBe('Tap to open it in Ferretry.');
+      expect(words.kind).toBe('request');
+      expect(`${words.title} ${words.body}`).not.toMatch(/build-bot|ClickUp|stopped|need you/u);
+      expect(words.url).toBe('/?ask=A4');
+      expect(words.tag).toBe('agenda-f1');
+      expect(words.eventKey).toBe('stop:f1:1700000000000');
+    }
+  });
+
+  test('W0-5b a stop whose first ask is NOT a Request keeps its ferret title, even with a Request waiting behind it', () => {
+    const first = row('A1', { title: 'Approve the plan', urgency: 3 });
+    const request = row('A4', { title: 'Code for ClickUp', type: 'input' });
+    const words = stopBuzzWords('f1', 'build-bot', [first, request], '1');
+    expect(words.title).toBe('build-bot is stopped · 2 need you');
+    expect(words.body).toBe('Approve the plan');
+    expect(words.kind).toBeUndefined();
   });
 
   test('words a stop with the count in the title and opens the first ask', () => {
