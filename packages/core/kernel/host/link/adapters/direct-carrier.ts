@@ -46,12 +46,16 @@ const Control = z.discriminatedUnion('t', [
   }),
 ]);
 
+const AbortEnd = z.object({ code: z.number().int().min(4000).max(4999), reason: z.string() });
+
 /** Open the socket; answers a carrier once it is open, or `undefined` when it could not be (the next carrier is tried). */
 export function dialDirect(
   address: string,
   daemonId: string,
   openSocket: (url: string) => DirectSocket,
+  signal?: AbortSignal,
 ): Promise<ClientCarrier | undefined> {
+  if (signal?.aborted) return Promise.resolve(undefined);
   return new Promise(resolve => {
     let socket: DirectSocket;
     try {
@@ -69,6 +73,7 @@ export function dialDirect(
     const finish = (end: CarrierEnd): void => {
       if (ended) return;
       ended = true;
+      signal?.removeEventListener('abort', abort);
       if (!opened) resolve(undefined);
       for (const listener of [...ends]) listener(end);
       frames.clear();
@@ -78,9 +83,19 @@ export function dialDirect(
       set.add(listener);
       return () => set.delete(listener);
     };
+    const abort = (): void => {
+      const parsed = AbortEnd.safeParse(signal?.reason);
+      const end = parsed.success
+        ? parsed.data
+        : { code: SESSION_CLOSE_CODES.protocolError, reason: 'the host cancelled its dial' };
+      socket.close(end.code, end.reason);
+      finish(end);
+    };
+    signal?.addEventListener('abort', abort, { once: true });
     socket.onopen = () => undefined;
     const accept = (sessionId: NonNullable<ClientCarrier['sessionId']>): void => {
       opened = true;
+      signal?.removeEventListener('abort', abort);
       resolve({
         sessionId,
         send: bytes => socket.send(bytes),
@@ -129,5 +144,6 @@ export function dialDirect(
       finish({ code: abnormal ? ABNORMAL_CLOSURE : event.code, reason: event.reason });
     };
     socket.onerror = () => finish({ code: ABNORMAL_CLOSURE, reason: 'the connection to the daemon failed' });
+    if (signal?.aborted) abort();
   });
 }

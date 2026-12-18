@@ -4,6 +4,7 @@
  * stripped there; unrelated forwarders ignore it. Requests in either direction therefore have the same isolation as
  * their replies. A peer cannot choose another crossing by putting a namespace in its own raw id.
  */
+import { parseProcessFrame } from '../../../bus/lib/parse.ts';
 import type { BusClosed, BusCloseCode } from '../../../contract/bus/index.ts';
 import type { Cancel } from '../../../contract/ports/clock.ts';
 
@@ -70,7 +71,7 @@ const malformed: BusClosed = {
  * Bridge two live buses, rewriting ids at the crossing. `inner` is the side whose ids need a namespace; `outer` is the shared
  * engine's. It carries only EXCHANGE frames (requests, answers, cancels, events, streams): a hello, a beat or a drain belongs to
  * ONE bus and never crosses. An outward frame that cannot be rewritten (a frame with no id) closes
- * BOTH buses `malformed`; a destination that stays full past {@link FORWARD_HELD_FRAMES} frames closes both `overflow`. Neither side waits.
+ * the link `malformed`; a destination that stays full past {@link FORWARD_HELD_FRAMES} frames closes the link `overflow`. The shared engine stays up.
  */
 export class Forwarder {
   private readonly held: { inward: unknown[]; outward: unknown[] } = { inward: [], outward: [] };
@@ -88,8 +89,8 @@ export class Forwarder {
       outer.onFrame(frame => this.cross('inward', frame)),
       inner.onDrain(() => this.flush('inward')),
       outer.onDrain(() => this.flush('outward')),
-      inner.onClosed(closed => this.end(closed, outer)),
-      outer.onClosed(closed => this.end(closed, inner)),
+      inner.onClosed(closed => this.end(closed)),
+      outer.onClosed(closed => this.end(closed)),
     ];
   }
 
@@ -104,14 +105,14 @@ export class Forwarder {
       if (owner?.name !== this.name) return;
     }
     const rewritten = rewrite(this.name, direction, frame);
-    if (!rewritten.ok) {
-      this.closeBoth(malformed);
+    if (!rewritten.ok || (direction === 'outward' && parseProcessFrame(rewritten.frame) === undefined)) {
+      this.end(malformed);
       return;
     }
     const queue = this.held[direction];
     queue.push(rewritten.frame);
     this.flush(direction);
-    if (queue.length > FORWARD_HELD_FRAMES) this.closeBoth(overflow);
+    if (queue.length > FORWARD_HELD_FRAMES) this.end(overflow);
   }
 
   private flush(direction: 'outward' | 'inward'): void {
@@ -124,17 +125,12 @@ export class Forwarder {
     }
   }
 
-  private end(closed: BusClosed, other: ForwardTransport): void {
+  private end(closed: BusClosed): void {
     if (this.done) return;
     this.done = true;
     for (const stop of this.stops) stop();
     this.held.inward.length = 0;
     this.held.outward.length = 0;
-    other.close(closed);
-  }
-
-  private closeBoth(closed: BusClosed): void {
-    this.end(closed, this.outer);
     this.inner.close(closed);
   }
 }

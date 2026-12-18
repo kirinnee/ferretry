@@ -119,6 +119,34 @@ describe('rewrite', () => {
 });
 
 describe('Forwarder', () => {
+  test.each(['ended', 'malformed', 'overflow'])(
+    'one link ending %s preserves the shared transport and the other link',
+    code => {
+      // Arrange
+      const outer = new Port();
+      const one = new Port();
+      const two = new Port();
+      new Forwarder('h1', one, outer);
+      new Forwarder('h2', two, outer);
+      // Act
+      if (code === 'ended') one.close();
+      else if (code === 'malformed') one.hear({ t: 'req' });
+      else {
+        outer.answer = 'full';
+        for (let i = 0; i <= FORWARD_HELD_FRAMES; i += 1) one.hear(req(String(i)));
+        outer.answer = 'sent';
+      }
+      two.hear(req('live'));
+      outer.hear(res('h2/live'));
+      // Assert
+      expect(one.closedWith?.code).toBe(code);
+      expect(outer.closedWith).toBeUndefined();
+      expect(two.closedWith).toBeUndefined();
+      expect(outer.sent.at(-1)).toEqual(req('h2/live'));
+      expect(two.sent).toEqual([res('live')]);
+    },
+  );
+
   const setup = (name = 'h1'): { inner: Port; outer: Port; forwarder: Forwarder } => {
     const inner = new Port();
     const outer = new Port();
@@ -200,7 +228,7 @@ describe('Forwarder', () => {
     expect(outer.sent).toEqual([req('h1/1'), req('h1/2')]);
   });
 
-  test('a destination that stays full past the bound closes both buses overflow, and nothing waits', () => {
+  test('a destination that stays full past the bound closes only its link overflow, and nothing waits', () => {
     // Arrange
     const { inner, outer } = setup();
     outer.answer = 'full';
@@ -210,10 +238,10 @@ describe('Forwarder', () => {
 
     // Assert
     expect(inner.closedWith?.code).toBe('overflow');
-    expect(outer.closedWith?.code).toBe('overflow');
+    expect(outer.closedWith).toBeUndefined();
   });
 
-  test('a bus that ends takes the other with it, once, whichever ends first', () => {
+  test('an outer end closes its link, and a link end preserves the outer bus', () => {
     // Arrange
     const first = setup();
     const second = setup();
@@ -224,7 +252,7 @@ describe('Forwarder', () => {
     second.inner.hear(req('1'));
 
     // Assert
-    expect(first.outer.closedWith?.code).toBe('ended');
+    expect(first.outer.closedWith).toBeUndefined();
     expect(second.inner.closedWith?.code).toBe('too-large');
     expect(second.outer.sent).toEqual([]);
   });
@@ -357,7 +385,7 @@ describe('shared forwarding regressions', () => {
 
 describe('forwarding admission boundaries', () => {
   test.each([{ t: 'req' }, { t: 'res', id: 1 }, { t: 'stream-credit' }])(
-    'an unreadable outward exchange closes both endpoints (%j)',
+    'an unreadable outward exchange closes only its link (%j)',
     input => {
       // Arrange
       const inner = new Port();
@@ -367,7 +395,7 @@ describe('forwarding admission boundaries', () => {
       inner.hear(input);
       // Assert
       expect(inner.closedWith?.code).toBe('malformed');
-      expect(outer.closedWith?.code).toBe('malformed');
+      expect(outer.closedWith).toBeUndefined();
     },
   );
   test('unaddressed outer exchanges are not delivered or treated as failures of unrelated links', () => {

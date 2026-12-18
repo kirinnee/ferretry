@@ -1,0 +1,170 @@
+import { describe, expect, test } from 'bun:test';
+import type {
+  BusApi,
+  BusFrame,
+  BusPayload,
+  StreamEvent,
+  StreamFrom,
+  StreamVersion,
+} from '../../../contract/bus/index.ts';
+import { BusEngine, type SizedTransport, type StreamSource } from '../../../bus/index.ts';
+import { Forwarder } from '../../../host/link/lib/forward.ts';
+import { fixedClock } from '../../../testing/clock.ts';
+import { HELLO, MemoryTransport, OWNER, PRINCIPAL, settle, welcome } from '../bus/rig.ts';
+
+class Source implements StreamSource {
+  stopped = 0;
+  start(_from: StreamFrom) {
+    return { kind: 'reset' as const, version: { epoch: 1, seq: 0 }, page: 'initial', more: false };
+  }
+  read(after: StreamVersion | null, max: number) {
+    const seq = after?.seq ?? 0;
+    return Array.from({ length: Math.max(0, Math.min(max, 20 - seq)) }, (_, i) => ({
+      version: { epoch: 1, seq: seq + i + 1 },
+      body: seq + i + 1,
+    }));
+  }
+  watch(_wake: () => void) {
+    return () => {
+      this.stopped += 1;
+    };
+  }
+}
+
+describe('daemon streams through trusted link namespaces', () => {
+  test('a malformed peer frame closes only its link before reaching the shared engine', async () => {
+    // Arrange
+    const clock = fixedClock();
+    const hostPort = new MemoryTransport<BusFrame>();
+    const outer = new MemoryTransport<unknown>();
+    hostPort.peer = outer;
+    outer.peer = hostPort as MemoryTransport<unknown>;
+    const peers = [new MemoryTransport<unknown>(), new MemoryTransport<unknown>()];
+    for (let i = 0; i < peers.length; i += 1) {
+      const inner = new MemoryTransport<unknown>();
+      inner.peer = peers[i]!;
+      peers[i]!.peer = inner;
+      new Forwarder('h' + (i + 1), inner, outer);
+    }
+    const subject = new BusEngine({
+      side: 'host',
+      clock,
+      transport: hostPort as SizedTransport<never>,
+      admit: () => ({ ok: true, welcome: welcome() }),
+      methods: { 'state.read': { effect: 'none' } },
+      handlers: { 'state.read': async () => ({ ok: true, value: 'pong' }) },
+    });
+    const heard: unknown[] = [];
+    peers[1]!.onFrame(frame => heard.push(frame));
+    subject.start();
+    hostPort.receive(HELLO);
+    await settle();
+    try {
+      // Act: the id is valid, but the method breaks the real engine parser's contract.
+      peers[0]!.send({ t: 'req', id: 'bad', caller: OWNER, method: 42, body: null, deadlineMs: 1000 });
+      await settle();
+      // Assert
+      expect(subject.state).toBe('ready');
+      expect(peers[0]!.closedWith).toBeDefined();
+      expect(peers[1]!.closedWith).toBeUndefined();
+      peers[1]!.send({ t: 'req', id: 'good', caller: OWNER, method: 'state.read', body: null, deadlineMs: 1000 });
+      await settle();
+      expect(heard).toContainEqual({
+        t: 'res',
+        id: 'good',
+        caller: OWNER,
+        result: { ok: true, value: 'pong' },
+        replayed: false,
+      });
+    } finally {
+      hostPort.close();
+      peers.forEach(peer => {
+        peer.close();
+      });
+      await settle();
+    }
+  });
+
+  test('real engine ids route opens, reset, items, credit and close to their own links', async () => {
+    // Arrange
+    const clock = fixedClock();
+    const hostPort = new MemoryTransport<BusFrame>();
+    const outer = new MemoryTransport<BusFrame>();
+    hostPort.peer = outer as MemoryTransport<unknown>;
+    outer.peer = hostPort as MemoryTransport<unknown>;
+    const subject = new BusEngine({
+      side: 'host',
+      clock,
+      transport: hostPort as SizedTransport<never>,
+      admit: () => ({ ok: true, welcome: welcome({ maxStreamWindow: 4 }) }),
+      methods: {},
+      handlers: {},
+    });
+    subject.start();
+    hostPort.receive(HELLO);
+    const sources = [new Source(), new Source()];
+    const ports = [new MemoryTransport<BusFrame>(), new MemoryTransport<BusFrame>()];
+    for (let i = 0; i < 2; i += 1) {
+      const inner = new MemoryTransport<BusFrame>();
+      const processPort = ports[i]!;
+      inner.peer = processPort as MemoryTransport<unknown>;
+      processPort.peer = inner as MemoryTransport<unknown>;
+      new Forwarder(`h${i + 1}`, inner, outer);
+      const process = new BusEngine({
+        side: 'process',
+        clock,
+        transport: processPort as SizedTransport<never>,
+        hello: HELLO,
+        methods: {},
+        handlers: {},
+        sources: { tail: sources[i]! },
+      });
+      process.start();
+      processPort.receive(welcome({ maxStreamWindow: 4 }));
+    }
+    await settle();
+    const heard: StreamEvent<BusPayload, BusPayload>[][] = [[], []];
+    // Act: these ids come from the real StreamFollower, not hand-written frames.
+    const stops = ['h1', 'h2'].map((forwardName, i) =>
+      subject
+        .peer<BusApi>({ caller: OWNER, principal: PRINCIPAL, forwardName })
+        .open('tail', { epoch: 1, seq: 0 }, event => heard[i]!.push(event)),
+    );
+    await settle();
+    // Assert
+    expect(hostPort.sent.filter(frame => frame.t === 'stream-open').map(frame => String(frame.stream))).toEqual([
+      'h1/s1',
+      'h2/s2',
+    ]);
+    for (const events of heard) {
+      expect(events[0]).toEqual({ kind: 'reset', version: { epoch: 1, seq: 0 }, page: 'initial', more: false });
+      expect(events.flatMap(event => (event.kind === 'item' ? [event.body] : []))).toEqual(
+        Array.from({ length: 20 }, (_, i) => i + 1),
+      );
+    }
+    expect(hostPort.sent.filter(frame => frame.t === 'stream-credit').length).toBeGreaterThan(2);
+    stops[0]!();
+    await settle();
+    expect(sources.map(source => source.stopped)).toEqual([1, 0]);
+    stops[1]!();
+    await settle();
+    expect(sources.map(source => source.stopped)).toEqual([1, 1]);
+    expect(hostPort.closedWith).toBeUndefined();
+    hostPort.close();
+    ports.forEach(port => {
+      port.close();
+    });
+  });
+
+  test.each(['bad/name', '', 'bad name', 'n'.repeat(65)])(
+    'refuses an invalid trusted namespace %j',
+    async forwardName => {
+      // Arrange
+      const { makeRig } = await import('../bus/rig.ts');
+      const rig = await makeRig();
+      // Act + Assert
+      expect(() => rig.host.peer({ caller: OWNER, principal: PRINCIPAL, forwardName })).toThrow(RangeError);
+      rig.hostT.close();
+    },
+  );
+});
