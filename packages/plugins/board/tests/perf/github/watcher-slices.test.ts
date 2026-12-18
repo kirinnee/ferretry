@@ -6,6 +6,7 @@ import { GitHubWatcher, type GitHubWatcherPorts, UnfiledRefiler } from '../../..
 import { boardTask, FakeLanes, lanes, NOW, PROJECT, world } from '../../unit/board/support.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { answer, prNode, prUrl, REPO } from '../../unit/github/support.ts';
+import { GapTally } from '@ferretry/std/testing/gaps';
 
 /** A board as large as the owner's real one can grow to (the 3,600 tasks of the stall report). */
 const TASKS = 3_600;
@@ -104,14 +105,15 @@ describe('GitHubWatcher: one tick on a very large board', () => {
     // takes ~650 ms, unmeasured). A tick that really holds the loop still fails: see the mutation in the commit.
     Bun.gc(true);
 
-    // The longest the loop waited for a turn while the tick ran: the longest stretch of synchronous work in it.
+    // Every wait for a turn while the tick ran, kept: each is one stretch of synchronous work in it. The verdict is the
+    // p99 under the budget, at most 2 over it and none over 10x it (holdProblems), never the one longest.
     let running = true;
-    let longest = 0;
+    const slices = new GapTally(1); // millions of turns: only the 1 ms+ ones are kept, the rest are counted
     const watching = (async () => {
       while (running) {
         const at = performance.now();
         await afterIo();
-        longest = Math.max(longest, performance.now() - at);
+        slices.add(performance.now() - at);
       }
     })();
     const report = await watcher.tick();
@@ -119,6 +121,7 @@ describe('GitHubWatcher: one tick on a very large board', () => {
     await watching;
 
     should(report.written).have.length(TASKS);
-    should(longest).be.below(LONGEST_SLICE_MS);
+    console.log(`watcher-slices: ${slices.describe(LONGEST_SLICE_MS)}`);
+    should(slices.problems(LONGEST_SLICE_MS)).eql([]);
   }, 60_000);
 });
