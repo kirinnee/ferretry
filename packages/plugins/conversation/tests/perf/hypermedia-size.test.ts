@@ -138,6 +138,17 @@ describe('the transcript bundle', () => {
     expect(real.firstModules.filter(path => /\/node_modules\/yaml\//u.test(path))).toEqual([]);
   });
 
+  test('the shell barrel drags nothing the transcript does not use: no theme palette, no session client, no passkey code', () => {
+    // `@ferretry/app` is one barrel for the whole shell. Its package declares `sideEffects` (css and the zod-jitless root import
+    // only), so a transcript that imports three names from it takes those three and what they use. Without that declaration the
+    // bundler had to keep every module of the barrel that builds a schema or a store at load: all 14 palettes (+11 KB gzip with
+    // the G2 palette packs), the sealed session client and the passkey ceremony, ~27 KB gzip in a first load that draws none of them.
+    const shell = real.firstModules.filter(path =>
+      /\/packages\/app\/src\/(theme\/packs\/palette\/|session\/session-client\.ts|passkey\/)/u.test(path),
+    );
+    expect(shell).toEqual([]);
+  });
+
   test('Durian’s stylesheet IS in the first load: the plugin keeps the bare import of a side-effect-free package', () => {
     // Durian's own selectors, not ours: the animation stage's mode button and the part chrome.
     const css = real.firstStyles.map(style => style.text).join('\n');
