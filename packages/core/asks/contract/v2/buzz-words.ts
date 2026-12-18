@@ -1,11 +1,6 @@
-import {
-  type AgendaId,
-  agendaNotificationPath,
-  AGENDA_PUSH_TITLE_LENGTH,
-  ASK_LINK_PARAMETER,
-  isMachineAgendaId,
-} from '../snapshot/agenda.ts';
+import { type AgendaId, AGENDA_PUSH_TITLE_LENGTH, isMachineAgendaId } from '../snapshot/agenda.ts';
 import { clipAtWord } from '../snapshot/agenda-task.ts';
+import { agendaNotificationPath, ASK_LINK_PARAMETER, requestNotificationPath } from '../snapshot/notification-paths.ts';
 /** The most a buzz's body says: a lock screen shows a line, not a paragraph. */
 export const AGENDA_PUSH_BODY_LENGTH = 120;
 
@@ -16,8 +11,27 @@ export function oneLine(text: string): string {
 
 /** What a new paired device's alert says. Access sends it; a ferret's words must never read as it. */
 const DEVICE_PAIRED_TITLE = 'A new device was paired';
-/** What an approve-on-phone push says. A ferret's words must never read as it. */
-const PHONE_APPROVAL_TITLE = 'Approve on your phone';
+
+/**
+ * What EVERY Request's push says, and the only thing it says (owner ruling 17 Dec 2026, reversing !A171): no ferret,
+ * account, site or number reaches a lock screen. The detail is in the modal a tap opens. A ferret's words must never
+ * read as it.
+ */
+export const REQUEST_PUSH_TITLE = 'A ferret needs your approval';
+/** The one line under {@link REQUEST_PUSH_TITLE}: a push needs a body, and this one carries nothing of the ferret's. */
+export const REQUEST_PUSH_BODY = 'Tap to open it in Ferretry.';
+/** The filter key a Request's push carries: the worker never groups it and keeps it on screen until it is acted on. */
+export const REQUEST_PUSH_KIND = 'request';
+
+/** The raise-key prefixes a Request is raised under: the Vault's input cards and every Accounts approval card. */
+const REQUEST_KEY_PREFIXES = ['vault.input:', 'accounts.'] as const;
+
+/**
+ * Whether an ask is a Request, the card the owner answers in the Requests modal: an `input` ask, or one raised under the
+ * Vault's or Accounts' key (an approve-on-phone card is a notice, so its key is what says it is one).
+ */
+export const isRequestAsk = (ask: { readonly type?: string; readonly raiseKey?: string | undefined }): boolean =>
+  ask.type === 'input' || (ask.raiseKey !== undefined && REQUEST_KEY_PREFIXES.some(p => ask.raiseKey?.startsWith(p)));
 
 /** Latin look-alikes an agent could spell the reserved alert title with, folded to the letter they mimic. */
 const CONFUSABLE_LETTERS: Readonly<Record<string, string>> = {
@@ -65,14 +79,14 @@ function letterSkeleton(text: string): string {
 const RESERVED_ALERT_SKELETONS = [
   letterSkeleton(DEVICE_PAIRED_TITLE.split(' ').slice(1, 3).join(' ')),
   letterSkeleton(DEVICE_PAIRED_TITLE.split(' ').at(-1) ?? ''),
-  // A ferret's own push must never read as the daemon's approve-on-phone push, whose number the owner taps.
-  letterSkeleton(PHONE_APPROVAL_TITLE),
+  // A ferret's own push must never read as the daemon's Request push.
+  letterSkeleton(REQUEST_PUSH_TITLE),
 ].filter(skeleton => skeleton !== '');
 
 /**
  * A buzz's title: the ask's own, plain, trimmed to `AGENDA_PUSH_TITLE_LENGTH` at a word boundary.
  *
- * A ferret chooses these words, so one that READS as the daemon's own new-device alert or its approve-on-phone push, in
+ * A ferret chooses these words, so one that READS as the daemon's own new-device alert or its Request push, in
  * any letters that look like it, is labelled `Ferret “…”`, which no real alert ever opens with. Every other title is
  * the words as written.
  */
@@ -93,6 +107,8 @@ export interface BuzzWords {
   readonly title: string;
   readonly body: string;
   readonly url: string;
+  /** What the push is about, for the device's filter and the worker's rules: only a Request sets it. */
+  readonly kind?: typeof REQUEST_PUSH_KIND;
   /** Names the ONE event the buzz is about (never the `tag`, which a later event of the same ferret shares); absent: never skipped as a twin. */
   readonly eventKey?: string;
 }
@@ -108,7 +124,18 @@ export const agendaAskBuzzTag = (ferret: string, ask: string): string => `agenda
  * (`/ferrets/<ferret>/chat?ask=A3`); an ask with NO ferret (a machine notice: the machine's own ledger, or no ferret named)
  * has no chat, so it opens the machine's Agenda page AT the ask (`/agenda?ask=A3`). Never `/ferrets//chat`.
  */
-export const askBuzzPath = (ferret: string, ask: AgendaId): string =>
-  ferret.trim() === '' || isMachineAgendaId(ferret)
+export const askBuzzPath = (ferret: string, ask: AgendaId, kind?: string): string => {
+  // A Request (kind `input`) is answered in the Requests modal, which lives on the machine's home: its tap opens there.
+  if (kind === 'input') return requestNotificationPath(ask);
+  return ferret.trim() === '' || isMachineAgendaId(ferret)
     ? `/agenda?${ASK_LINK_PARAMETER}=${encodeURIComponent(ask)}`
     : agendaNotificationPath(ferret, ask);
+};
+
+/** What a Request's push says, whatever the ask's own words: the same plain line for every Request. */
+export const requestBuzzWords = (words: Pick<BuzzWords, 'tag' | 'url'>): BuzzWords => ({
+  ...words,
+  title: REQUEST_PUSH_TITLE,
+  body: REQUEST_PUSH_BODY,
+  kind: REQUEST_PUSH_KIND,
+});
