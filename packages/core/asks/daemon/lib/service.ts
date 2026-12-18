@@ -186,6 +186,11 @@ export class AsksService {
     });
   }
 
+  /** Starts the search index job (never waited for): once when the plugin starts, so marks left from before a restart are taken with no write and no search. */
+  kickSearchIndex(): void {
+    this.#search.kick();
+  }
+
   /** Waits for this service's index job before shutdown or a fixture starts measuring ready searches. */
   async settled(): Promise<void> {
     await this.#search.settled();

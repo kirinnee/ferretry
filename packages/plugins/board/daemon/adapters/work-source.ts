@@ -34,6 +34,8 @@ export interface BoardSearch {
     readonly building?: true;
   }>;
   laneSets(projects: readonly string[]): Promise<LaneSets>;
+  /** Waits for the index job in flight, if one is: for an orderly shutdown and for tests (a search never waits for it). */
+  settled?(): Promise<void>;
   /** The excerpts of these tasks, cut from the masked index, for an answer's page. A task not in the answer could not be read in time. */
   excerpts(ids: readonly string[], q: string, deadline: Deadline): Promise<ReadonlyMap<string, TaskExcerpts>>;
 }
@@ -144,6 +146,7 @@ export class BoardWorkSource implements WorkSource {
     private readonly board: BoardTasks,
     indexed?: BoardSearch,
   ) {
+    this.settled = async () => await indexed?.settled?.();
     this.excerpts =
       indexed === undefined
         ? undefined
@@ -193,6 +196,9 @@ export class BoardWorkSource implements WorkSource {
 
   /** The excerpts of the long texts that matched, cut from the masked index, for the answer's page: absent without an index. */
   readonly excerpts: ((request: WorkSourceExcerpts) => Promise<ReadonlyMap<string, RawWork['fields']>>) | undefined;
+
+  /** Waits for the task index job in flight, if one is (a search never does): for an orderly shutdown and for tests. */
+  readonly settled: () => Promise<void>;
 
   async list(): Promise<readonly RawWork[]> {
     const { cards: tasks, laneSets } = await this.board.snapshot();

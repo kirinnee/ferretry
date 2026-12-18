@@ -140,6 +140,14 @@ export default implementDaemon(manifest, {
         await world.sweepTick(signal);
       },
     });
+    // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
+    kernel.jobs.add({
+      id: 'board-search-index',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        world.kickSearchIndex();
+      },
+    });
     kernel.jobs.add({
       id: 'board-gates',
       schedule: { onceAfterStart: true },

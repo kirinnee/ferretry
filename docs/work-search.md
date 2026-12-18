@@ -97,6 +97,11 @@ in halves and then in **byte slices** of 48,000 bytes (`hex(substr(CAST(text AS 
 in the job, so it is masked as a whole and indexed: it is never skipped and never cut, and a NUL in a long field or in a short field of an oversized row loses nothing after it. A write
 is guarded by the version the job read, so a row changed meanwhile keeps its newer mark and is done again.
 
+**Nothing waits for the job, so something must start it.** The BOARD starts the task job from every write that landed (its change publication, a ferret's archive that
+moved steps, a closed task's archive) and the AGENDA from every change it publishes; each store starts its job once more when the plugin starts (`board-search-index`,
+`asks-search-index`: one job each, after start), so a mark left by a crash, or by the last writes before a stop, is taken with no write and no search. A search that
+finds the index behind starts the job too, as a last resort, and never waits for it: it answers from the index as it was.
+
 **A search therefore judges nothing at read time**: no secret guard, no long-text read, no settle loop, no partial-from-judging. A hit, its count, `olderHidden`
 and its excerpt come from masked indexed text, so what the index matched, counted and shows is what a reader may read, and a search is no way to ask the vault a
 secret one character at a time. What a hit shows of a long text is an **excerpt cut by SQLite from the masked index** (`snippet()`, then at most
@@ -131,7 +136,9 @@ one number per task id, so no two ids ever share a row.
   that word exactly as it read the stored text** (`unicode61 remove_diacritics 2`): no lower-casing, accent folding, script recomposing
   or word splitting happens on the query side, so the two cannot disagree (a Hangul syllable, a decomposed accent, Cherokee or Georgian
   letters, whose case JavaScript folds differently from SQLite). Ranking is SQLite's own rank, nothing else. Every word is a prefix, the first as well as the
-  last: `art relay` finds "artifact relay". The service only RANKS what the index returned (BM25, then open and recent, then the
+  last: `art relay` finds "artifact relay". **A one-character word is dropped** (the index keeps prefixes of 2 and 3 characters only, so a single
+  letter would walk every word that starts with it inside one statement SQLite cannot stop; the app already asks from 2 characters), and a query of nothing but such
+  words finds nothing. The service only RANKS what the index returned (BM25, then open and recent, then the
   newest id) and shows the excerpts the index cut for the final page. It judges nothing.
 - **Who may read it is asked of the index.** The Asks half indexes each ask for two audiences, at write time. The owner and a device
   search the ask whole (`ident title body tabs`). A FERRET searches the audience it reads (the rule of the per-ferret board reads,
@@ -159,7 +166,7 @@ one number per task id, so no two ids ever share a row.
   would repeat or skip hits; ask the same request again. **Cursors reach every candidate of every store** (300 per store, 600 for two): `total`
   counts exactly what the cursors can reach, and `more` and `next` are the same fact (another page exists and can be asked for), never
   one without the other. When a store's window was full (more matched than 300) the answer says `truncated: true`: the pages end at the
-  window, so narrow the query.
+  window, so narrow the query. `truncated` is about rows that were really cut: a store that answered nothing (late, busy, failed) makes the answer `partial`, never `truncated`.
 - **Counted from what the reader may read.** `total`, `more` and `next` come from the authorized, masked matches, never from a count of
   unmasked text: a word the vault removed is in no index row, so it answers exactly like a word nobody wrote, hits, count, `more` and `olderHidden` alike.
   `truncated` says so only if something survived. A page is a slice of ONE ranking that is the same for every page of an unchanged board (no candidate is
@@ -175,8 +182,7 @@ one number per task id, so no two ids ever share a row.
   busy, late or failed, the lineage read late) is never "nothing": the answer is `partial`.
 - **Bounded, under ONE deadline.** A search has one 400 ms budget; every read of every store (the lineage and Warden lookups, the
   candidate ids, the id lookup, the candidate rows and excerpts, the topic's resolution) is handed what is LEFT of it. The two lookups
-  that end on lineage reads nobody can bound each get a quarter of what is left, so one that hangs costs that and no more: a board
-  not judged in time is not read, a raiser not placed in time is the Warden's, a vault that cannot name its saved secrets or open its mask scope in time leaves that store `partial`, and the answer is `partial`. A read that answers late or finds the worker busy
+  that end on lineage reads nobody can bound (which boards a ferret may touch, which raisers it leads) are raced against that one deadline, not given a share of it: one `mayTouch` that hangs costs the AGENDA store its answer (that store is `partial`, the board's is not), and no more than the budget. A vault that cannot name its saved secrets or open its mask scope in time leaves that store `partial` too, and the answer is `partial`. A read that answers late or finds the worker busy
   keeps what the earlier reads gave and the answer says `partial` (and, while a store's index is still being filled, `building`); the CLI and the agent tool print it, and an empty
   partial answer reads "not found yet", never "nothing there". A candidate read that comes back too large for the worker's page is
   halved until it fits. A statement already inside SQLite cannot be stopped (the worker's declared gap), so the window, not the clock,
@@ -257,7 +263,7 @@ after boot, away from the boot's own reads.
 
 | Change                          | How the index sees it                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A task written by the daemon    | On every search, the service checks each task in the board store's in-memory list. A task whose object changed is re-indexed. This is a pointer comparison with no I/O.                                                                                                                                                                             |
+| A task written by the daemon    | The write marks it, and the board starts the task index job as the write lands; the next search after the job settles finds it by its new words and its new state. Nothing waits for the job.                                                                                                                                                       |
 | A task file edited by hand      | The board store watches `board/cards/` and re-reads files whose identity moved. A file that no longer parses is quarantined, as at boot. A removed file leaves the board. Search then sees the new object. A daemon write checks the file first (one stat), so it is decided on a hand edit the watch has not reported yet and never overwrites it. |
 | An agenda change                | Committed changes reach the agenda change fan-out, and the next search re-reads that session's ledger first.                                                                                                                                                                                                                                        |
 | An agenda ledger edited by hand | Every 5 s, a search starts a background sweep of every ledger. The ledger repository answers it from its cache, which it checks against each file's identity. The edit is found within one sweep.                                                                                                                                                   |

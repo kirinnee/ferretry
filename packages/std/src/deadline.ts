@@ -34,19 +34,6 @@ export const raceDeadline = async <T>(work: Promise<T>, deadline: Deadline, late
 };
 
 /**
- * A `fraction` (0 to 1) of what is left of `parent`, from now: a step that may hang (a lookup nobody can bound) is given a share of
- * the one budget, so it can never spend the rest. It never outlives `parent`. `clock` is a seam for tests.
- */
-export const deadlineShare = (
-  parent: Deadline,
-  fraction: number,
-  clock: () => number = () => performance.now(),
-): Deadline => {
-  const end = clock() + parent.remainingMs() * fraction;
-  return { remainingMs: () => Math.min(parent.remainingMs(), Math.max(0, Math.ceil(end - clock()))) };
-};
-
-/**
  * The least a read may be given to answer in. The database client restarts a worker that gives no answer for five times a call's own
  * deadline, so a call asked to answer in a few milliseconds puts the whole store at risk the moment the worker is busy with anything
  * else (the index job's batch, for one): a read with less than this left is not started and counts as late.

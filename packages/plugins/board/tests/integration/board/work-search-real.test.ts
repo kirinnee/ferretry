@@ -741,6 +741,34 @@ describe('round 5: honest paging, a resolver that cannot tell, and words as type
     expect(answer.hits.map(hit => hit.id).sort()).toEqual(['F7000', ref as string].sort());
   });
 
+  describe('a bare topic for an ask raised a moment ago (no hand kick of the agenda job)', () => {
+    test('the raise starts the agenda job itself: once it settles, the topic resolves and its task is found, never "missing"', async () => {
+      const [ref] = await seed(rig, 1, () => ({ title: 'Zinnia topic', raisedBy: 'agent', from: 'lead' }));
+      const db = boardDb();
+      put(
+        db,
+        workTask(
+          { stage: 'spec', topic: { ferret: 'lead', id: ref as string } },
+          { id: 'F7200', title: 'Zinnia schedule' },
+        ),
+      );
+      // Only the service's own job is waited for: the raise started it, a test never does.
+      await rig.service().settled();
+      const service = buildSearch({
+        asks: rig.service().view('plugin-a'),
+        redaction: vaultLikeRedaction(rig.secrets) as never,
+        sources: () => [boardSource(db)],
+        now: () => NOW_MS,
+        warn: () => undefined,
+      }).service;
+
+      const found = await service.search(query('zinnia', { topic: ref as string }));
+
+      expect(found.hits.map(hit => hit.id)).toContain('F7200');
+      expect(found).not.toHaveProperty('partial');
+    });
+  });
+
   describe('a bare topic whose lookup cannot tell', () => {
     const topicWorld = async () => {
       const [ref] = await seed(rig, 1, () => ({ title: 'Marigold topic', raisedBy: 'agent', from: 'lead' }));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { MIN_READ_MS, deadlineIn, deadlineShare, raceDeadline, readBudgetMs } from '../../src/deadline.ts';
+import { MIN_READ_MS, deadlineIn, raceDeadline, readBudgetMs } from '../../src/deadline.ts';
 
 describe('deadlineIn', () => {
   it('should say what is left of the budget, rounded up, never below zero', () => {
@@ -37,31 +37,6 @@ describe('raceDeadline', () => {
 
   it('should pass on what the work rejects with', async () => {
     await expect(raceDeadline(Promise.reject(new Error('boom')), deadlineIn(1_000), 'late')).rejects.toThrow('boom');
-  });
-});
-
-describe('deadlineShare', () => {
-  it('should give a fraction of what is left, and never more than the parent has', () => {
-    // Arrange
-    let now = 0;
-    const parent = deadlineIn(100, () => now);
-    const share = deadlineShare(parent, 0.25, () => now);
-
-    // Act + Assert
-    expect(share.remainingMs()).toBe(25);
-    now = 10;
-    expect(share.remainingMs()).toBe(15);
-    now = 30;
-    expect(share.remainingMs()).toBe(0);
-    const spent = deadlineShare({ remainingMs: () => 0 }, 0.5, () => now);
-    expect(spent.remainingMs()).toBe(0);
-    const outlived = deadlineShare({ remainingMs: () => 5 }, 1, () => now);
-    now = 31;
-    expect(outlived.remainingMs()).toBeLessThanOrEqual(5);
-  });
-
-  it('should run on the monotonic clock by default', () => {
-    expect(deadlineShare(deadlineIn(10_000), 0.5).remainingMs()).toBeGreaterThan(0);
   });
 });
 

@@ -314,7 +314,8 @@ export class TaskSearch {
 
   /**
    * Starts the index job unless one runs or one failed a moment ago (never waited for). A job never rejects: a failure is said and
-   * retried later. Called by a search that finds the index behind, and after a write.
+   * retried later. Called by a search that finds the index behind, by the board after every write that landed (its change
+   * publication, a ferret's archive and a task's archive), and once when the plugin starts for the marks a restart left.
    */
   kick(): void {
     const now = this.options.clock.nowMs();

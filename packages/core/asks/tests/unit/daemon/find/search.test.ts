@@ -258,7 +258,7 @@ describe('the agenda search', () => {
     expect(ferret.hits[0]?.tabs).toContain('wholeprobe');
     const owner = await searcher().search(ask);
     expect(owner.hits.map(hit => hit.ask.id as string).sort()).toEqual([mine, theirs].sort() as string[]);
-    expect(AskSearchQuerySchema.safeParse({ q: 'x', excerpts: ['nope'] }).success).toBe(false);
+    expect(AskSearchQuerySchema.safeParse({ q: 'xx', excerpts: ['nope'] }).success).toBe(false);
   });
 
   test('folds a plural the way the final ranking does: "alert staging" finds "Alerts staging"', async () => {
@@ -396,8 +396,8 @@ describe('the agenda search', () => {
 
   test('refuses a query that is not usable', async () => {
     expect(await refused(searcher().search({ q: '' }))).toBeInstanceOf(Error);
-    expect(await refused(searcher().search({ q: 'x', topic: 'A1' } as never))).toBeInstanceOf(Error);
-    expect(await refused(searcher().search({ q: 'x', named: 'F1' } as never))).toBeInstanceOf(Error);
+    expect(await refused(searcher().search({ q: 'xx', topic: 'A1' } as never))).toBeInstanceOf(Error);
+    expect(await refused(searcher().search({ q: 'xx', named: 'F1' } as never))).toBeInstanceOf(Error);
   });
 
   test('names the full-text index in every statement, and never scans the asks table', async () => {
@@ -413,7 +413,7 @@ describe('the agenda search', () => {
     ]) {
       const caller = 'caller' in query;
       const plans = searchPlans(
-        AskSearchQuerySchema.parse({ q: 'x', ...query }),
+        AskSearchQuerySchema.parse({ q: 'xx', ...query }),
         ['x'],
         caller ? { boards: ['sub'], wardens: ['warden-one'] } : undefined,
       );
@@ -822,18 +822,18 @@ describe('a search that runs out of time', () => {
     });
 
   test('answers partial and nothing else when the first read is late or the worker busy, and fails closed on the rest', async () => {
-    expect(await searcher(late('timeout')).search({ q: 'x' })).toEqual({
+    expect(await searcher(late('timeout')).search({ q: 'xx' })).toEqual({
       hits: [],
       more: true,
       partial: true,
     });
-    expect(await searcher(late('busy')).search({ q: 'x' })).toEqual({ hits: [], more: true, partial: true });
+    expect(await searcher(late('busy')).search({ q: 'xx' })).toEqual({ hits: [], more: true, partial: true });
     const failing = delegating({
       rows: async () => {
         throw new AskUnavailableError({ kind: 'failed', message: 'disk' });
       },
     });
-    expect(await refused(searcher(failing).search({ q: 'x' }))).toBeInstanceOf(AskUnavailableError);
+    expect(await refused(searcher(failing).search({ q: 'xx' }))).toBeInstanceOf(AskUnavailableError);
   });
 
   test('keeps what an earlier read gave when a later read is late, and says partial', async () => {

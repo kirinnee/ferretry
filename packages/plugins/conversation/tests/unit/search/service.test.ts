@@ -683,6 +683,8 @@ describe('a source with its own index', () => {
     const partial = await service.search(query('relay'));
     expect(partial).toMatchObject({ partial: true, hits: [{ id: 'A1' }] });
     expect(partial).not.toHaveProperty('more');
+    // A store that answered nothing cut nothing: the answer is partial, and does not say more matched than the search looked at.
+    expect(partial).not.toHaveProperty('truncated');
     tasks.found = { works: [], more: false, partial: false };
     tasks.searchFails = true;
     const { service: failing, warnings } = build([tasks, asks]);
@@ -690,6 +692,7 @@ describe('a source with its own index', () => {
     expect(answer.hits.map(hit => hit.id)).toEqual(['A1']);
     expect(answer).toMatchObject({ partial: true });
     expect(answer).not.toHaveProperty('more');
+    expect(answer).not.toHaveProperty('truncated');
     expect(warnings.filter(line => line.includes('cards'))).toHaveLength(1);
   });
 

@@ -19,6 +19,13 @@
 export const MAX_FTS_TERMS = 12;
 /** The longest word kept, in characters. */
 export const MAX_FTS_TERM_LENGTH = 64;
+/**
+ * The shortest word a search uses, in characters. A one-character word has no prefix index (the index keeps prefixes of 2 and 3
+ * characters), so it would walk every word that starts with that character inside one statement SQLite cannot stop: on 5,000 prose
+ * tasks twelve of them took 110 ms of the 400 ms budget. The app already asks from 2 characters; a shorter word is dropped here, so
+ * one statement stays bounded whatever a caller sends.
+ */
+export const MIN_FTS_TERM_LENGTH = 2;
 
 /** A word: letters, digits and the marks that belong to them. Everything else separates words. */
 const WORD = /[\p{L}\p{N}\p{M}]+/gu;
@@ -33,9 +40,15 @@ const ASCII_WORD = /^\p{ASCII}+$/u;
 export const foldPlural = (word: string): string =>
   ASCII_WORD.test(word) && word.length > 3 && /s$/iu.test(word) && !/ss$/iu.test(word) ? word.slice(0, -1) : word;
 
-/** The words of a search, as typed: at most {@link MAX_FTS_TERMS}, each at most {@link MAX_FTS_TERM_LENGTH} characters, plural folded. */
+/**
+ * The words of a search, as typed: each at least {@link MIN_FTS_TERM_LENGTH} and at most {@link MAX_FTS_TERM_LENGTH} characters
+ * (a shorter word is dropped), at most {@link MAX_FTS_TERMS} of them, plural folded.
+ */
 export const searchTerms = (text: string): readonly string[] =>
-  (text.match(WORD) ?? []).map(word => foldPlural(word.slice(0, MAX_FTS_TERM_LENGTH))).slice(0, MAX_FTS_TERMS);
+  (text.match(WORD) ?? [])
+    .filter(word => [...word].length >= MIN_FTS_TERM_LENGTH)
+    .map(word => foldPlural(word.slice(0, MAX_FTS_TERM_LENGTH)))
+    .slice(0, MAX_FTS_TERMS);
 
 /**
  * The `MATCH` expression for these words: every word must be there, each as the start of a word, so a half-typed word already

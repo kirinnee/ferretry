@@ -950,7 +950,7 @@ describe('the search', () => {
         { page: (async () => err({ kind })) as never, mutate: portOf(db).mutate as never },
         optionsOf(),
       );
-      expect(await first.find({ q: 'x', state: 'all', limit: 5, deadline: deadlineIn(1_000) })).toEqual({
+      expect(await first.find({ q: 'xx', state: 'all', limit: 5, deadline: deadlineIn(1_000) })).toEqual({
         rows: [],
         more: false,
         partial: true,
@@ -996,12 +996,12 @@ describe('the search', () => {
         return ok([]);
       },
     });
-    expect(await search.find({ q: 'x', state: 'all', limit: 5, deadline: { remainingMs: () => 0 } })).toEqual({
+    expect(await search.find({ q: 'xx', state: 'all', limit: 5, deadline: { remainingMs: () => 0 } })).toEqual({
       rows: [],
       more: false,
       partial: true,
     });
-    expect(await search.find({ q: 'x', state: 'all', limit: 5, deadline: { remainingMs: () => 5 } })).toEqual({
+    expect(await search.find({ q: 'xx', state: 'all', limit: 5, deadline: { remainingMs: () => 5 } })).toEqual({
       rows: [],
       more: false,
       partial: true,
@@ -1014,7 +1014,7 @@ describe('the search', () => {
       { page: (async () => err({ kind: 'failed', message: 'disk' })) as never, mutate: portOf(open()).mutate as never },
       optionsOf(),
     );
-    expect(await search.find(request('x', { limit: 5 })).catch((error: unknown) => error)).toBeInstanceOf(
+    expect(await search.find(request('xx', { limit: 5 })).catch((error: unknown) => error)).toBeInstanceOf(
       BoardUnavailableError,
     );
   });

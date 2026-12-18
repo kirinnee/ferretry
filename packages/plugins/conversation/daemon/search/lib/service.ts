@@ -41,7 +41,7 @@ const MAX_CANDIDATES = 300;
 /** How long one search may take, from its first read to its last: every read of every store shares it. */
 const WORK_SEARCH_BUDGET_MS = 400;
 /** A source that failed or could not answer: nothing was judged, and the answer says so. */
-const NO_ANSWER: WorkSourceAnswer = { works: [], more: true, partial: true };
+const NO_ANSWER: WorkSourceAnswer = { works: [], more: false, partial: true };
 
 const TASK_ID = /^[bfic][1-9][0-9]{0,8}$/iu;
 const AGENDA_ID = /^a[1-9][0-9]{0,8}$/iu;
@@ -262,7 +262,9 @@ export class WorkSearchService {
     // A PARTIAL answer names no continuation: some candidates were not judged, so its ranking is not the one a full answer has, and a
     // cursor into it would repeat or skip hits. A cursor is only ever issued from a complete page; the caller asks again.
     const total = Math.min(found.total, MAX_WORK_SEARCH_REACH);
-    const truncated = (answers.some(answer => answer.more) && found.total > 0) || found.total > total;
+    // Only rows that were really cut say `truncated`: a store that answered nothing (late, failed, busy) is `partial`, whatever its `more` says.
+    const truncated =
+      (answers.some(answer => answer.more && answer.works.length > 0) && found.total > 0) || found.total > total;
     const end = query.offset + query.limit;
     const more = !partial && total > end;
     const next = more ? workSearchCursor(query, end, nowMs) : undefined;

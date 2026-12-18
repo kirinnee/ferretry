@@ -72,6 +72,14 @@ export default implementDaemon(manifest, {
       nowMs: () => clock.nowMs(),
       warn,
     });
+    // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
+    kernel.jobs.add({
+      id: 'asks-search-index',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        v2.kickSearchIndex();
+      },
+    });
     kernel.jobs.add({
       id: 'asks-drain',
       schedule: { every: milliseconds(OUTBOX_DRAIN_MS) },

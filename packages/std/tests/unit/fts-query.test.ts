@@ -6,6 +6,7 @@ import {
   foldPlural,
   ftsMatch,
   MAX_FTS_TERM_LENGTH,
+  MIN_FTS_TERM_LENGTH,
   MAX_FTS_TERMS,
   searchTerms,
 } from '../../src/fts-query.ts';
@@ -33,6 +34,20 @@ describe('searchTerms', () => {
 
   it('should find no words in punctuation alone', () => {
     expect(searchTerms('-- ** ""')).toEqual([]);
+  });
+
+  it('should drop a one-character word, which has no prefix index, so one statement stays bounded', () => {
+    expect(searchTerms('t a s k')).toEqual([]);
+    expect(searchTerms('x')).toEqual([]);
+    expect(searchTerms('a plan b 7 ok')).toEqual(['plan', 'ok']);
+    // Two characters are two characters in any script (a pair of code points, not a pair of UTF-16 units).
+    expect(searchTerms('猫 猫猫 😀a')).toEqual(['猫猫']);
+    expect(MIN_FTS_TERM_LENGTH).toBe(2);
+  });
+
+  it('should count the twelve words after the one-character ones were dropped', () => {
+    const mixed = Array.from({ length: 20 }, (_, n) => (n % 2 === 0 ? 'a' : `w${n}`)).join(' ');
+    expect(searchTerms(mixed)).toHaveLength(10);
   });
 });
 
