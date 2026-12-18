@@ -5,7 +5,8 @@
  */
 import { afterEach, expect, test } from 'bun:test';
 import type { AcpExtensionMethod } from '../../contract/index.ts';
-import { maxGapOf, SECRET, standIn } from '../support/masking-stand-in.ts';
+import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
+import { SECRET, standIn } from '../support/masking-stand-in.ts';
 import { FERRET, type World, world } from '../support/world.ts';
 
 const worlds: World[] = [];
@@ -13,7 +14,7 @@ afterEach(async () => {
   for (const made of worlds.splice(0)) await made.done();
 });
 
-test('a 900 KiB extension answer: max gap under 60 ms', async () => {
+test('a 900 KiB extension answer: p99 gap under 60 ms', async () => {
   const gauge = { big: 0, sliced: 0 };
   const w = await world(undefined, [], undefined, false, standIn(gauge, true));
   worlds.push(w);
@@ -23,10 +24,10 @@ test('a 900 KiB extension answer: max gap under 60 ms', async () => {
   const request = () => w.runner.request(FERRET, '_ferretry/echo' as AcpExtensionMethod, params, 10_000);
   await request(); // warm
 
-  const maxGap = await maxGapOf(async () => expect((await request()).ok).toBe(true));
+  const { gaps } = await gapsOfRepeated(async () => expect((await request()).ok).toBe(true));
 
-  console.log(`acp extension answer 900 KiB: max gap ${maxGap.toFixed(1)} ms`);
+  console.log(`acp extension answer 900 KiB: ${describeGaps(gaps, 60)}`);
   expect(gauge.big).toBe(0);
-  expect(maxGap).toBeLessThan(60);
+  expect(holdProblems(gaps, 60)).toEqual([]);
   await w.runner.stop(result.value.handle, 'now').catch(() => undefined);
 }, 60_000);

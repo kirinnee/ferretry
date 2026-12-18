@@ -104,13 +104,13 @@ export type Decision =
 
 const full = (reason: string): Decision => ({ mode: 'full', reason });
 
-const isPlugin = (pkg: PackageNode): boolean => {
+export const isPlugin = (pkg: PackageNode): boolean => {
   const rest = pkg.rel.startsWith(`${PLUGIN_ROOT}/`) ? pkg.rel.slice(PLUGIN_ROOT.length + 1) : '';
   return rest !== '' && !rest.includes('/');
 };
 
 /** A path this module can reason about: relative, `/`-separated, no `..`, no empty or dot segments. */
-const cleanPath = (path: string): boolean =>
+export const cleanPath = (path: string): boolean =>
   path !== '' &&
   !path.startsWith('/') &&
   !path.includes('\\') &&
@@ -272,13 +272,21 @@ const sourceKind = (file: string): 'code' | 'css' | undefined => {
   return file.endsWith('.css') ? 'css' : undefined;
 };
 
-/** The union of the dependency sources; every package of the workspace is a node. */
-export async function readGraph(root: string): Promise<{
+/**
+ * The union of the dependency sources; every package of the workspace is a node. `includeTests: false` leaves out every TEST
+ * file's imports and every test's `scope-deps` declaration (what only a unit or integration test of a plugin reaches
+ * decides nothing for a consumer that reads its own tests, the perf scope: scripts/ci/perf-scope.ts).
+ */
+export async function readGraph(
+  root: string,
+  options: { readonly includeTests?: boolean } = {},
+): Promise<{
   readonly packages: PackageNode[];
   readonly dependsOn: Map<string, Set<string>>;
   readonly opaque: Map<string, string>;
   readonly readers: Map<string, string>;
 }> {
+  const includeTests = options.includeTests ?? true;
   // Imported lazily: scope.ts is also the module the unit tests load, and it needs no workspace to select.
   const { loadManifests, loadWorkspace } = await import('../gen/lib/workspace.ts');
   const ws = loadWorkspace(root);
@@ -346,7 +354,7 @@ export async function readGraph(root: string): Promise<{
     if (owner === undefined) continue; // under no workspace package: a change there is FULL before any graph is read
     const from = packages.find(pkg => pkg.name === owner.name) as PackageNode;
     // A platform package's tests always run, so what they import decides nothing; its own code decides who is a hub.
-    if (!isPlugin(from) && /(^|\/)tests\/|\.test\.tsx?$/.test(file)) continue;
+    if (/(^|\/)tests\/|\.test\.tsx?$/.test(file) && (!includeTests || !isPlugin(from))) continue;
     const found = kind === 'css' ? cssImports(ws, abs) : sourceImports(ws, abs);
     for (const problem of found.fatal) fatal.push(`${file}: ${problem}`);
     for (const target of found.targets) edge(from.name, target);
@@ -366,7 +374,7 @@ export async function readGraph(root: string): Promise<{
   const problems: string[] = [];
   const files = repoFiles(root);
   const cache = new Map();
-  for (const file of files) {
+  for (const file of includeTests ? files : []) {
     if (!/^packages\/plugins\/[^/]+\/.*\.test\.tsx?$/.test(file)) continue;
     const owner = ws.ownerOf(join(root, file));
     if (owner === undefined) continue;
