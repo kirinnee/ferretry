@@ -16,6 +16,7 @@ import { lazyComponent } from './lazy.ts';
 const loadScreens = (): Promise<Record<string, unknown>> => import(`./features/pr-page/${'screen'}.tsx`);
 const loadCiRun = (): Promise<Record<string, unknown>> => import(`./features/ci-run/${'screen'}.tsx`);
 const loadList = (): Promise<Record<string, unknown>> => import(`./features/list/${'screen'}.tsx`);
+const loadIssue = (): Promise<Record<string, unknown>> => import(`./features/issues/${'screen'}.tsx`);
 const loadFerretPr = (): Promise<Record<string, unknown>> => import(`./features/ferret-pr/${'screen'}.tsx`);
 
 type ScreenFactory = (client: PullsClient) => AppComponent<ScreenProps>;
@@ -27,6 +28,9 @@ const ciRunScreen = (client: CiClient) =>
   lazyComponent<ScreenProps>(async () =>
     ((await loadCiRun()).createCiRunScreen as (client: CiClient) => AppComponent<ScreenProps>)(client),
   );
+
+const issueScreen = (client: PullsClient) =>
+  lazyComponent<ScreenProps>(async () => ((await loadIssue()).createIssueScreen as ScreenFactory)(client));
 
 const listScreen = (client: ListClient) =>
   lazyComponent<ScreenProps>(async () =>
@@ -64,6 +68,7 @@ export default provideToShell(
         pull: screen('createPullScreen', client),
         'pull-ci': screen('createPullCiScreen', client),
         'ci-run': ciRunScreen(client),
+        issue: issueScreen(client),
       },
       panels: {
         'ferret-pr': lazyComponent<PanelProps>(async () =>
