@@ -116,9 +116,15 @@ describe('the just-in-time grant card', () => {
     should(open()).have.length(1);
     const [held] = open();
     should(held?.full).match({
-      raiseKey: `accounts.sign-in-grant:f1:work:${GOOGLE}`,
+      raiseKey: `accounts.sign-in-grant:f1:work:${GOOGLE}:0`,
       raisedBy: 'daemon',
       from: 'f1',
+    });
+    should(signInApprovalRefOfKey(held?.full.raiseKey)).match({
+      kind: 'sign-in-grant',
+      ferret: 'f1',
+      profile: 'work',
+      root: GOOGLE,
     });
     should(store.raiseKeys.size).equal(1);
   });
@@ -569,6 +575,38 @@ describe('a stop or a revoke wins over everything that began before it', () => {
     await revoked;
     should(w.ledger.list(w.state.now)).have.length(0);
     should(w.open()).have.length(0);
+  });
+
+  it('should raise a NEW ask for a repeat need while a revoke is still closing the old one, and grant nothing on the pre-revoke yes', async () => {
+    const w = world();
+    asked(await w.grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    const old = asked(await w.grants.need('f1', chain('work', FIGMA, VERCEL)));
+    const hold = holdClose(w, 'withdrawn');
+    const revoked = w.grants.revoke('f1', 'work');
+    await hold.inClose;
+    // The second root's old record is still open in Asks; the same need again (same words) must not be handed it back.
+    const again = asked(await w.grants.need('f1', chain('work', FIGMA, VERCEL)));
+    should(again.ask).not.equal(old.ask);
+    // The delayed pre-revoke yes, on the old view, grants nothing.
+    should((await w.grants.answer(who(FIGMA), saw(old), true, false)).kind).not.equal('granted');
+    should(w.ledger.list(w.state.now)).have.length(0);
+    hold.release();
+    await revoked;
+    should(w.ledger.list(w.state.now)).have.length(0);
+    // The fresh ask is the one that stands, and a yes on it grants.
+    should((await w.grants.answer(who(FIGMA), saw(again), true, false)).kind).equal('granted');
+  });
+
+  it('should publish nothing, and close the record, when Asks hands back a voided ask', async () => {
+    const w = world();
+    const old = asked(await w.grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    await w.grants.revoke('f1', 'work');
+    // A buggy Asks that answers every raise with the voided record.
+    w.view.raise = async () => old.ask as never;
+    const verdict = await w.grants.need('f1', chain('work', GOOGLE, GITHUB));
+    should(verdict.kind).equal('unavailable');
+    should((await w.grants.answer(who(GOOGLE), saw(old), true, false)).kind).equal('no-card');
+    should(w.ledger.list(w.state.now)).have.length(0);
   });
 
   it('should leave a card on another profile alone when one profile is revoked', async () => {

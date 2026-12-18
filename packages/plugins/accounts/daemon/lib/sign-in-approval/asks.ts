@@ -118,7 +118,8 @@ export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
 
   async raise(ferret: string, card: JustInTimeCard): Promise<Raised> {
     return await this.asks.raise(ferret, {
-      key: signInApprovalKey({ kind: 'sign-in-grant', ferret, profile: card.profile, root: card.root }),
+      // The generation closes the card's key to the record a stop or a revoke voided: a new generation is a NEW ask.
+      key: `${signInApprovalKey({ kind: 'sign-in-grant', ferret, profile: card.profile, root: card.root })}:${String(card.generation)}`,
       kind: 'task',
       standing: true,
       episode: card.episode,

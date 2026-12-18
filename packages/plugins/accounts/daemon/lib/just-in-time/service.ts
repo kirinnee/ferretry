@@ -22,6 +22,11 @@ export interface JustInTimeCard {
   readonly root: SignInId;
   /** When this card was first opened (ms and a count): what makes a card raised after the last one closed a new request. */
   readonly episode: string;
+  /**
+   * Which stop or revoke generation this card belongs to (the sum of the generations covering it). It rides in the
+   * standing raise's key, so after a revoke a repeat need can never be handed the OLD, still-open Asks record.
+   */
+  readonly generation: number;
   readonly subject: string;
   readonly context: string;
   readonly howToResolve: string;
@@ -120,6 +125,8 @@ export class JustInTimeGrants {
    * while the stamp still holds: whatever began before a bump can never outlive it.
    */
   readonly #epoch = new Map<string, number>();
+  /** Ask ids a stop or a revoke voided: never registered or answered again, whatever Asks hands back (memory only, like the grants). */
+  readonly #voided = new Set<string>();
 
   constructor(private readonly deps: JustInTimeDeps) {}
 
@@ -135,6 +142,14 @@ export class JustInTimeGrants {
     const keys = [JSON.stringify([ferret]), JSON.stringify([ferret, profile]), key];
     const taken = keys.map(each => this.#epoch.get(each) ?? 0);
     return () => keys.every((each, index) => (this.#epoch.get(each) ?? 0) === taken[index]);
+  }
+
+  /** The generation a card under (ferret, profile, key) is raised in: it moves whenever a stop or a revoke covering the card runs. */
+  #generation(ferret: string, profile: string, key: string): number {
+    return [JSON.stringify([ferret]), JSON.stringify([ferret, profile]), key].reduce(
+      (sum, each) => sum + (this.#epoch.get(each) ?? 0),
+      0,
+    );
   }
 
   #bump(key: string): void {
@@ -172,11 +187,18 @@ export class JustInTimeGrants {
       profile: chain.profile,
       root: chain.root,
       episode,
+      generation: this.#generation(ferret, chain.profile, key),
       subject: 'A ferret needs your OK to sign in',
       context: `In browser profile ${chain.profile}, one yes for: ${placesOf(nodes, covers)}. The ferret can then use every site signed in there, until it stops or 8 hours pass.`,
       howToResolve: 'Open the request and answer yes or no.',
     });
     if (!raised.ok) return { kind: 'unavailable', message: raised.message };
+    // Asks handed back a record a stop or a revoke voided (still open, its close pending): never publish it. Fail closed;
+    // the ferret's next need raises under the new generation.
+    if (this.#voided.has(raised.id)) {
+      await this.deps.asks.close(raised.id, 'source-gone', 'The ferret stopped or the grant was taken back.');
+      return { kind: 'unavailable', message: ENDED };
+    }
     // A stop or a revoke ran while the raise was in flight: the card exists in Asks now, so take it down and publish nothing.
     if (!valid()) {
       await this.deps.asks.close(raised.id, 'source-gone', 'The ferret stopped or the grant was taken back.');
@@ -219,7 +241,8 @@ export class JustInTimeGrants {
   ): Promise<JustInTimeAnswer> {
     const card = await this.#standing(key);
     // A stop or a revoke since this answer began took the card away (or it is an answer from before one): not ours to grant on.
-    if (!valid() || card === undefined || this.#open.get(key) !== card) return { kind: 'no-card' };
+    if (!valid() || card === undefined || this.#open.get(key) !== card || this.#voided.has(saw.ask))
+      return { kind: 'no-card' };
     if (card.ask !== saw.ask || !sameCovers(card.covers, saw.covers))
       return { kind: 'changed', ask: card.ask, covers: card.covers };
     if (yes && this.deps.strength() === 'passkey' && !passkeyProven) return { kind: 'passkey-needed' };
@@ -295,6 +318,7 @@ export class JustInTimeGrants {
     for (const [key, card] of [...this.#open]) {
       if (!match(card)) continue;
       this.#forget(key);
+      this.#voided.add(card.ask);
       taken.push(card);
     }
     return taken;

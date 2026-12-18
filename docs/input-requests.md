@@ -1715,6 +1715,10 @@ sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words
   A need or an answer takes the generations when it is called and may publish a request or grant only while they still hold, checked
   again after each wait on Asks: an answer on any root from before the stop (or arriving while the first close is still pending)
   grants nothing, and a raise in flight across a stop closes the request it raised and publishes no answerable one.
+  **A request a stop or a revoke dropped is voided for good, and its replacement is a NEW request.** Its ask id goes on a voided list
+  (memory only) and is never registered or answered again, and the generation rides in the request's raise key, so while the old
+  one is still open in Asks (its close pending) a repeat need cannot be handed it back: it raises a new ask. If Asks still returns a
+  voided id, the need closes it, publishes nothing and answers `unavailable`; the ferret's next need raises fresh.
 - **A yes binds the listed sign-ins only.** It covers THAT ferret in THAT profile, for those nodes, **until the ferret stops, or
   8 hours, whichever comes first** (a stopped or gone ferret ends its grants and closes its requests; a restart forgets every grant,
   so a ferret asks again, never the other way round). A node the request did not list asks again, on its own merged request; **a second yes on the same root never shortens an earlier one**: the sign-ins it already covered keep their original expiry, and only the newly approved ones get the new 8 hours. The owner
