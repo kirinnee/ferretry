@@ -86,7 +86,7 @@ What moved and what did not (M unless said):
   141,284 files. That wait and its walk are W1-2's (a request never refreshes), not this PR's. Each answer is now 50 rows instead of every row, which is what keeps the body under 256 KiB.
 - **Main busy %, scenario 2 (idle 12.3 %), scenarios 3–5 (21–27 % against 20–24 %), and the cold build (86.5 % against 86.9 %): unchanged**; they are W1-1 (title sweep), W1-2 and W1-3.
 - **Listing stall p99: 5.8 ms (scenario 3), 9.1 ms (4), 6.5 ms (5) against 6.6 / 6.9 / 5.8 BEFORE** — inside the 50 ms gate before and after, so this PR does not "earn" that gate, but it holds it and
-  the gate is now ON (`GATES.listingStallP99MsMax = 50`). The stall **max** (152 / 178 / 155 ms) is the refresh's walk and is W1-2's. The idle gate (≤ 1 %) is W1-1's and the cold-build bystander gate
+  the gate is now ON (`GATES.listingStallBudgetMs = 50`). The stall **max** (152 / 178 / 155 ms) is the refresh's walk and is W1-2's. The idle gate (≤ 1 %) is W1-1's and the cold-build bystander gate
   (`/v1/ferrets` p99 ≤ 50 ms) is already met (1.6 ms) and left to W1-3.
 - Scenario 4: the first listing after 100 appends showed 0/100 hot again (the stale answer inside the 250 ms cap): W1-2's `indexedAt`/kick.
 - Not gzipped: both routes are `guard: 'secrets'`, which the kernel never compresses (`core/kernel/host/compression.ts`); a page of at most 200 rows stays inside the 256 KiB budget.

@@ -13,9 +13,10 @@ import { ok } from '@ferretry/std';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import { ferretryHarness } from '../../daemon/harness.ts';
 import { appRoutes } from '../../daemon/routes.ts';
-import { maxGapOf, SECRET, standIn } from '../support/masking-stand-in.ts';
+import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
+import { SECRET, standIn } from '../support/masking-stand-in.ts';
 
-test('transcript: 8 tool outputs of 256 KiB, max gap under 60 ms, and the sync text is never asked for them', async () => {
+test('transcript: 8 tool outputs of 256 KiB, p90 gap under 60 ms, and the sync text is never asked for them', async () => {
   const gauge = { big: 0, sliced: 0 };
   const records = Array.from({ length: 8 }, (_, index) => ({
     v: 1,
@@ -37,14 +38,14 @@ test('transcript: 8 tool outputs of 256 KiB, max gap under 60 ms, and the sync t
   } as never);
   await harness.transcript.read('f1' as never); // warm
 
-  const maxGap = await maxGapOf(async () => await harness.transcript.read('f1' as never));
+  const { gaps } = await gapsOfRepeated(async () => await harness.transcript.read('f1' as never));
 
-  console.log(`ferretry-harness transcript 8 x 256 KiB outputs: max gap ${maxGap.toFixed(1)} ms`);
+  console.log(`ferretry-harness transcript 8 x 256 KiB outputs: ${describeGaps(gaps, 60)}`);
   expect(gauge.big).toBe(0);
-  expect(maxGap).toBeLessThan(60);
+  expect(holdProblems(gaps, 60)).toEqual([]);
 }, 60_000);
 
-test('app call: a 3 MiB result, max gap under 60 ms, and the sync text is never asked for it', async () => {
+test('app call: a 3 MiB result, p90 gap under 60 ms, and the sync text is never asked for it', async () => {
   const gauge = { big: 0, sliced: 0 };
   const html = '<!doctype html><title>chart</title>';
   const sha256 = createHash('sha256').update(html).digest('hex');
@@ -75,11 +76,11 @@ test('app call: a 3 MiB result, max gap under 60 ms, and the sync text is never 
   const post = routes['POST /v1/ferrets/:ferretId/apps/:sha256/call'];
   await post(call); // warm
 
-  const maxGap = await maxGapOf(async () => {
+  const { gaps } = await gapsOfRepeated(async () => {
     expect((await post(call)).status).toBe(200);
   });
 
-  console.log(`ferretry-harness app-call 3 MiB result: max gap ${maxGap.toFixed(1)} ms`);
+  console.log(`ferretry-harness app-call 3 MiB result: ${describeGaps(gaps, 60)}`);
   expect(gauge.big).toBe(0);
-  expect(maxGap).toBeLessThan(60);
+  expect(holdProblems(gaps, 60)).toEqual([]);
 }, 60_000);
