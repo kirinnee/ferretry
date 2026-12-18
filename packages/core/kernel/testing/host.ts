@@ -89,6 +89,7 @@ import { HOSTED_RELAY_DIRECTORY } from '../host/relay-directory.ts';
 import { DEFAULT_DAEMON_TIMINGS } from '../host/session/timings.ts';
 import {
   addedSecretReferenceSentences,
+  declaredSecrets,
   exactNetworkHosts,
   ownSecretsPort,
   secretReferencesIn,
@@ -2861,7 +2862,7 @@ async function start(world: World): Promise<TestHost> {
       // the real order: declared, named by its own config (as the test world holds it), then the Vault stand-in;
       // `send` places the value through this plugin's own fetch guard and `options.fetch`, as the real host does
       secrets: ownSecretsPort(
-        manifest.permissions?.secrets ?? [],
+        declaredSecrets(manifest.permissions),
         () => ownedReferences(manifest),
         () => (options.vault === undefined ? undefined : { resolve: async name => options.vault?.[name] }),
         {
