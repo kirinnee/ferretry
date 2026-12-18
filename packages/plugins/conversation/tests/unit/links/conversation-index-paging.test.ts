@@ -309,6 +309,64 @@ describe('the reads every page makes never scan the wide rows', () => {
   });
 });
 
+/** The statement that settled the winners before it wrote only the flips: every row set, whether or not its flag changed. */
+const SETTLE_EVERY_ROW = `UPDATE conv SET win = CASE WHEN ok = 1 AND NOT EXISTS (SELECT 1 FROM conv d WHERE d.harness = conv.harness AND d.id = conv.id
+  AND d.ok = 1 AND d.rowid <> conv.rowid AND (d.last_at > conv.last_at OR (d.last_at = conv.last_at AND d.rowid < conv.rowid)))
+  THEN 1 ELSE 0 END`;
+
+describe('settling the winners writes only the rows that flip', () => {
+  const insert = (sqlite: ReturnType<typeof memorySqlite>, i: number, lastAt: number, path = String(i)) =>
+    sqlite.run(
+      `INSERT INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, preview, first_at, last_at,
+         turns, turns_at_least, hay) VALUES (?, 'computer', 'src', ?, ?, 1, 1, 1, 'x', ?, '/p', 'p', 1, ?, 1, 0, 'p')`,
+      [i % 4 === 0 ? 'codex' : 'claude-code', `p/${path}.jsonl`, `id-${i % 60}`, i % 11 === 0 ? 0 : 1, lastAt],
+    );
+  const winners = (sqlite: ReturnType<typeof memorySqlite>) =>
+    sqlite
+      .query<{ rowid: number; win: number }>('SELECT rowid, win FROM conv ORDER BY rowid')
+      .map(row => `${row.rowid}:${row.win}`);
+  /** What the whole-table statement leaves, from the state the table is in now (restored afterwards). */
+  const oldWinners = (sqlite: ReturnType<typeof memorySqlite>) => {
+    const before = sqlite.query<{ rowid: number; win: number }>('SELECT rowid, win FROM conv');
+    sqlite.run(SETTLE_EVERY_ROW);
+    const expected = winners(sqlite);
+    for (const row of before) sqlite.run('UPDATE conv SET win = ? WHERE rowid = ?', [row.win, row.rowid]);
+    return expected;
+  };
+  const settle = async (sqlite: ReturnType<typeof memorySqlite>) => {
+    sqlite.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('winners_dirty', '1')");
+    await indexOver([], sqlite).index.refresh();
+  };
+
+  test('the same winners as the statement that set every row, from a wrong state, and again after newer copies arrive', async () => {
+    const { index, sqlite } = indexOver([]);
+    await index.refresh();
+    // 300 rows: 60 ids in 5 copies each, two harnesses, ties in time, every 11th row skipped (ok = 0).
+    for (let i = 0; i < 300; i += 1) insert(sqlite, i, 1_000 + (i % 9));
+    // Flags that are mostly wrong, so rows flip both ways.
+    sqlite.run('UPDATE conv SET win = CASE WHEN rowid * 7 % 3 = 0 THEN 1 ELSE 0 END');
+    const expected = oldWinners(sqlite);
+    await settle(sqlite);
+    expect(winners(sqlite)).toEqual(expected);
+    // Not vacuous: copies lose, winners remain, and a skipped row never wins.
+    const won = sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv WHERE win = 1')[0]?.n ?? 0;
+    expect(won).toBeGreaterThan(0);
+    expect(won).toBeLessThan(300);
+    expect(sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv WHERE ok = 0 AND win = 1')[0]?.n).toBe(0);
+
+    // Newer copies of 20 held conversations, and one skipped: the old winners stop winning, nothing else moves.
+    for (let i = 300; i < 320; i += 1) insert(sqlite, i - 300 + 1, 50_000 + i, `new-${i}`);
+    const settledBefore = winners(sqlite);
+    const expectedAfter = oldWinners(sqlite);
+    expect(expectedAfter).not.toEqual(settledBefore);
+    await settle(sqlite);
+    expect(winners(sqlite)).toEqual(expectedAfter);
+    // Settled, a second settle changes nothing.
+    await settle(sqlite);
+    expect(winners(sqlite)).toEqual(expectedAfter);
+  });
+});
+
 describe('the list routes', () => {
   const call = (query: Record<string, string>, headers: Record<string, string> = {}) =>
     ({

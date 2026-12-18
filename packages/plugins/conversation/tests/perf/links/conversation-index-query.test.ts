@@ -12,19 +12,25 @@ const OWNER_ROWS = 66_000;
 /** Calls per kind of read on the owner's store: a page on 66,000 rows is 1-5 ms and a search ~20 ms (indexed counts), so 11, judged by the p90. */
 const PAGE_CALLS = P90_CALLS;
 
-/** An index whose table holds `rows` synthetic rows, written by SQL (the updater's own reading is measured elsewhere). */
-const synthetic = async (rows = ROWS, wideBytes = 0) => {
-  const sqlite = memorySqlite();
-  const index = new ConversationIndex({
+/** An index over `sqlite`, with no source to read. */
+const indexOver = (sqlite: ReturnType<typeof memorySqlite>) =>
+  new ConversationIndex({
     sqlite: () => sqlite,
     sources: async () => [],
     ferretNames: async () => new Map(),
     parsers: PARSERS,
     nowMs: () => 0,
   });
+
+/** An index whose table holds `rows` synthetic rows, written by SQL (the updater's own reading is measured elsewhere). */
+const synthetic = async (rows = ROWS, wideBytes = 0) => (await syntheticOver(rows, wideBytes)).index;
+
+const syntheticOver = async (rows = ROWS, wideBytes = 0) => {
+  const sqlite = memorySqlite();
+  const index = indexOver(sqlite);
   await index.refresh();
-  // The padding makes each row as wide as a real conversation's (its search text is the whole of what was said), so a read that
-  // visits a row to test one column costs what it costs on the owner's store.
+  // The padding makes each row as wide as a real conversation's search text (~200 B of it, ~600 B a row on the owner's store), so
+  // a read that visits a row to test one column costs what it costs there.
   const wide = 'x'.repeat(wideBytes);
   const kinds = ['computer', 'ferret-home', 'pool'] as const;
   sqlite.transaction(() => {
@@ -52,14 +58,26 @@ const synthetic = async (rows = ROWS, wideBytes = 0) => {
       );
     }
   });
-  return index;
+  return { index, sqlite };
 };
 
 /** A third of the fixture's rows are `codex`'s, the rest `claude-code`'s. */
 const HARNESS_ROWS = { codex: OWNER_ROWS / 3, 'claude-code': (OWNER_ROWS * 2) / 3 } as const;
 
-/** How wide the rows are in the owner's store, in bytes of search text (a conversation is about 4 KB; half is enough to read them). */
-const WIDE_ROW_BYTES = 2_000;
+/**
+ * How much search text pads each row, in bytes. The owner's live store (1,022 rows, 2026-12-18) holds search text of 201 B on
+ * average (383 B at most) in rows of 674 B on average (1,065 B at most): the name and preview are capped at 120 characters, so it
+ * is not the whole of what was said. The fixture's own text is ~80 B, so 500 B more makes a row ~600 B, and the harness case is
+ * still red before the index (72-80 ms against its 50 ms budget).
+ */
+const WIDE_ROW_BYTES = 500;
+
+/**
+ * The budget of the harness case, tighter than the 50 ms every page holds to. At the owner's real row width a harness page that
+ * reads every row of the harness (before the index) is 26-36 ms on 66,000 in-memory rows: under 50 ms, so only a budget it can
+ * break proves the index. After it the same calls are 1-4 ms, so 15 ms leaves 4x for a loaded runner and fails the scan every time.
+ */
+const HARNESS_BUDGET_MS = 15;
 
 const median = (samples: number[]): number =>
   [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)] as number;
@@ -128,7 +146,33 @@ describe('querying a big index', () => {
     ).toEqual([]);
   });
 
-  test(`on ${OWNER_ROWS} wide rows a listing of one harness (its count, its first page, its cursor page) and a lookup by id alone take under 50 ms`, async () => {
+  test(`on ${OWNER_ROWS} rows one settle of the winners, with a few dozen conversations changed, takes under 150 ms`, async () => {
+    const { sqlite } = await syntheticOver(OWNER_ROWS, WIDE_ROW_BYTES);
+    const settle = async (): Promise<number> => {
+      // A run that stopped before it settled (the marker) is what the next open settles: the daemon's main thread is held for it.
+      sqlite.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('winners_dirty', '1')");
+      const reopened = indexOver(sqlite);
+      const start = performance.now();
+      await reopened.refresh();
+      return performance.now() - start;
+    };
+    await settle(); // the first settle flips every duplicate of the fixture; it is the one-time cost, not a refresh's
+    const durations: number[] = [];
+    for (let run = 0; run < PAGE_CALLS; run += 1) {
+      // 50 conversations written again later, each the newer copy of a held one: the old copy stops winning.
+      sqlite.run(
+        `INSERT INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, preview, first_at, last_at, turns, turns_at_least, hay)
+         SELECT harness, kind, label, path || '.' || ?, id, size, mtime_ms, scanned, head_sha, ok, project, preview, first_at,
+           last_at + 1000000000 + ? * 1000, turns, turns_at_least, hay FROM conv WHERE win = 1 AND rowid % 1300 = ? LIMIT 50`,
+        [run, run, 7 + run],
+      );
+      durations.push(await settle());
+    }
+    console.info(`settle: ${describeCalls(durations, 150)}`);
+    expect(callProblems(durations, 150)).toEqual([]);
+  });
+
+  test(`on ${OWNER_ROWS} wide rows a listing of one harness (its count, its first page, its cursor page) and a lookup by id alone take under ${HARNESS_BUDGET_MS} ms`, async () => {
     const index = await synthetic(OWNER_ROWS, WIDE_ROW_BYTES);
     const calls = (read: () => unknown): readonly number[] => {
       read(); // warm the statement cache
@@ -149,10 +193,11 @@ describe('querying a big index', () => {
     // A conversation by its id, whichever harness wrote it (no harness to seek by).
     expect(index.get(undefined, 'id-1001')?.row.id).toBe('id-1001');
     timings['get(no harness)'] = calls(() => index.get(undefined, 'id-1001'));
-    for (const [page, durations] of Object.entries(timings)) console.info(`${page}: ${describeCalls(durations, 50)}`);
+    for (const [page, durations] of Object.entries(timings))
+      console.info(`${page}: ${describeCalls(durations, HARNESS_BUDGET_MS)}`);
     expect(
       Object.entries(timings).flatMap(([page, durations]) =>
-        callProblems(durations, 50).map(problem => `${page}: ${problem}`),
+        callProblems(durations, HARNESS_BUDGET_MS).map(problem => `${page}: ${problem}`),
       ),
     ).toEqual([]);
   });

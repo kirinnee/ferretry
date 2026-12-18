@@ -1075,10 +1075,12 @@ export class ConversationIndex {
     if (!this.#changed) return;
     const db = this.#open();
     db.transaction(() => {
+      // Only a row whose flag flips is written: `win` is in two indexes, so rewriting all 66,000 rows (almost none change) cost an
+      // entry in each, 223-278 ms against 45-51 ms for the flips. `win` is only ever 0 or 1 (NOT NULL, default 1), so a flip is `1 - win`.
       db.run(
-        `UPDATE conv SET win = CASE WHEN ok = 1 AND NOT EXISTS (SELECT 1 FROM conv d WHERE d.harness = conv.harness AND d.id = conv.id
+        `UPDATE conv SET win = 1 - win WHERE win IS NOT (CASE WHEN ok = 1 AND NOT EXISTS (SELECT 1 FROM conv d WHERE d.harness = conv.harness AND d.id = conv.id
            AND d.ok = 1 AND d.rowid <> conv.rowid AND (d.last_at > conv.last_at OR (d.last_at = conv.last_at AND d.rowid < conv.rowid)))
-           THEN 1 ELSE 0 END`,
+           THEN 1 ELSE 0 END)`,
       );
       db.run("DELETE FROM meta WHERE k = 'winners_dirty'");
     });
