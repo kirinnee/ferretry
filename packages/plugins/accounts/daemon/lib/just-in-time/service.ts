@@ -43,6 +43,8 @@ export interface JustInTimeAsksPort {
    * the call failed. Total: unknown is false. An answer grants only when this is true.
    */
   closeIfRevision(id: string, revision: number, reason: CloseReason, note: string): Promise<boolean>;
+  /** The revision (Asks' `version`) and raise time of an OPEN card, as the owner would read it now; none when it is not open. Total. */
+  read(id: string): Promise<{ readonly revision: number; readonly raisedAt: string } | undefined>;
   /** Whether Asks still shows this card as open (a card the owner dismissed elsewhere, or retention closed, is not). Total: unknown is false. */
   isOpen(id: string): Promise<boolean>;
   /** The grant cards Asks still holds open, whoever raised them: after a restart none is answerable. */
@@ -76,6 +78,24 @@ export type JustInTimeAnswer =
    */
   | { readonly kind: 'changed'; readonly ask: string; readonly covers: readonly SignInId[] }
   | { readonly kind: 'no-card' };
+
+/** One open card as the Requests modal draws it: who asked, the sign-ins it covers (root first, with their accounts) and the revision to answer. */
+export interface JustInTimeCardView {
+  readonly ask: string;
+  readonly revision: number;
+  readonly raisedAt: string;
+  readonly ferret: string;
+  readonly profile: string;
+  readonly root: SignInId;
+  /** The nodes the card lists, in the order the yes covers them: root first. */
+  readonly nodes: readonly SignInTreeNode[];
+}
+
+/**
+ * The passkey proof of an answer: a verdict, or a claim made only if and when it is needed (a stale answer, or one at
+ * a strength that asks none, must not spend a proof).
+ */
+export type PasskeyProof = boolean | (() => boolean);
 
 /**
  * What the owner saw when they answered: the card's ask, the revision (Asks' `version`) they read and the sign-ins it
@@ -224,7 +244,7 @@ export class JustInTimeGrants {
     who: { readonly ferret: string; readonly profile: string; readonly root: SignInId },
     saw: JustInTimeSeen,
     yes: boolean,
-    passkeyProven: boolean,
+    passkeyProven: PasskeyProof,
   ): Promise<JustInTimeAnswer> {
     const key = cardKey(who.ferret, who.profile, who.root);
     const valid = this.#stamp(who.ferret, who.profile, key);
@@ -236,7 +256,7 @@ export class JustInTimeGrants {
     who: { readonly ferret: string; readonly profile: string; readonly root: SignInId },
     saw: JustInTimeSeen,
     yes: boolean,
-    passkeyProven: boolean,
+    passkeyProven: PasskeyProof,
     valid: () => boolean,
   ): Promise<JustInTimeAnswer> {
     const card = await this.#standing(key);
@@ -245,7 +265,12 @@ export class JustInTimeGrants {
       return { kind: 'no-card' };
     if (card.ask !== saw.ask || !sameCovers(card.covers, saw.covers))
       return { kind: 'changed', ask: card.ask, covers: card.covers };
-    if (yes && this.deps.strength() === 'passkey' && !passkeyProven) return { kind: 'passkey-needed' };
+    if (
+      yes &&
+      this.deps.strength() === 'passkey' &&
+      !(typeof passkeyProven === 'function' ? passkeyProven() : passkeyProven)
+    )
+      return { kind: 'passkey-needed' };
     const consumed = await this.deps.asks.closeIfRevision(
       card.ask,
       saw.revision,
@@ -262,6 +287,22 @@ export class JustInTimeGrants {
     if (!valid()) return { kind: 'no-card' };
     if (!yes) return { kind: 'declined' };
     return { kind: 'granted', grant: this.deps.ledger.grant(who, card.covers, this.deps.nowMs()) };
+  }
+
+  /**
+   * The open cards, as the modal reads them: each with the revision Asks holds now. A card Asks no longer shows as open is
+   * dropped here and forgotten. The nodes are in cover order, so the chain reads root first.
+   */
+  async cards(): Promise<readonly JustInTimeCardView[]> {
+    const views: JustInTimeCardView[] = [];
+    for (const [key, card] of [...this.#open]) {
+      const read = await this.deps.asks.read(card.ask).catch(() => undefined);
+      // Gone, or replaced while Asks was read: not this card to show.
+      if (read === undefined || this.#open.get(key) !== card) continue;
+      const nodes = card.covers.flatMap(id => this.#nodes.get(key)?.find(node => node.signIn === id) ?? []);
+      views.push({ ask: card.ask, ferret: card.ferret, profile: card.profile, root: card.root, nodes, ...read });
+    }
+    return views.toSorted((a, b) => a.raisedAt.localeCompare(b.raisedAt) || a.ask.localeCompare(b.ask));
   }
 
   /** The owner took a grant back (and withdraws a card waiting for the same chain). */

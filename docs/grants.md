@@ -1079,6 +1079,10 @@ chain in one browser profile**, for at most 8 hours or until the ferret stops. T
 
 - **No passkey by default.** A governed device's unlock is the step-up, and where the unlock is on, the yes sits inside it. The yes
   itself asks only that the phone is unlocked, unless the owner set `signInApproval: passkey` in `accounts.yaml`.
+- **The passkey, at that strength, is its own act: `approve-sign-in-grant`.** The yes route (`POST /v1/sign-in-grants/:ask/answer`, `secrets.use`)
+  claims one fresh proof for exactly that act from a governed caller, and only after the request is known to be the one the owner saw, so a stale
+  yes spends nothing. A proof for another act never buys it, and this one buys no other act. The host's admin token over loopback is
+  ungoverned and is the check itself, as for `approve-connector`.
 - **Turning it down is a loosening.** Lowering that setting (towards `off`) takes a passkey like any loosening; raising it is free.
 - **The acts that outlast one login always take a passkey** (`stepUpOnActions` and the five lasting acts, W0-9), whatever the grant says.
 

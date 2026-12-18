@@ -446,6 +446,26 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
+      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
+      route('GET /v1/sign-in-grants', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/sign-in-grants/:ask/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { ...USE.secrets, act: STEP_UP_ACTS.approveSignInGrant },
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'an answered request is closed: a repeat finds it gone and grants nothing; a yes never extends an earlier one',
+      }),
       route('GET /v1/ferrets/:ferretId/copies', {
         minimum: 'operator',
         caller: 'person',

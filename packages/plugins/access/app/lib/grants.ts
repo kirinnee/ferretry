@@ -127,6 +127,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'test-browser-proxy': 'test the browser proxy',
   'show-sign-in-plans': 'show sign-in plans',
   'approve-connector': 'approve a Claude connector',
+  'approve-sign-in-grant': 'let a ferret sign in',
 };
 
 /**

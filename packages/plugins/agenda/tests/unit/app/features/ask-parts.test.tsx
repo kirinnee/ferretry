@@ -195,10 +195,11 @@ describe('who draws an ask’s own part', () => {
     expect(approved?.slot).toBe('plan');
   });
 
-  it('hands the renderer the raise key as DATA, with the ask’s words and who it is from', () => {
+  it('hands the renderer the raise key as DATA, with the ask’s id, words and who it is from', () => {
     const ask = { ...full(2, { context: 'Because', projectId: 'p1' } as never), raiseKey: 'k:1', raiser: 'accounts' };
     const drawn = askRendererFor(ask, { ...from, projectId: 'p1' });
     expect(drawn?.value).toEqual({
+      ask: 'A2',
       ref: { kind: 'ask' },
       raiseKey: 'k:1',
       subject: 'Ask 2',

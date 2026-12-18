@@ -8,8 +8,16 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy, task-plan and phone-approval routes", () => {
-    expect(routes).toHaveLength(65);
+  test("declares today's account, rule, secure-copy, task-plan and phone-approval routes and the two just-in-time grant routes", () => {
+    expect(routes).toHaveLength(67);
+  });
+  test("the just-in-time grant's yes needs secrets use and its own fresh passkey act; reading its cards never does (W1-9)", () => {
+    const read = routes.find(entry => entry.key === 'GET /v1/sign-in-grants');
+    const answer = routes.find(entry => entry.key === 'POST /v1/sign-in-grants/:ask/answer');
+    expect(read?.capability).toEqual(USE.secrets);
+    expect(read?.caller).toBe('person');
+    expect(answer?.capability).toEqual({ ...USE.secrets, act: STEP_UP_ACTS.approveSignInGrant });
+    expect(answer?.caller).toBe('person');
   });
   test('the removed saved-login routes and secret entry verbs are not declared (S84)', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);

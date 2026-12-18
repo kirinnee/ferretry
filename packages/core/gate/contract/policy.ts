@@ -261,6 +261,7 @@ export const STEP_UP_ACT_NAMES = [
   'test-browser-proxy',
   'show-sign-in-plans',
   'approve-connector',
+  'approve-sign-in-grant',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -294,6 +295,7 @@ export const STEP_UP_ACTS = {
   testBrowserProxy: act('test-browser-proxy'),
   showSignInPlans: act('show-sign-in-plans'),
   approveConnector: act('approve-connector'),
+  approveSignInGrant: act('approve-sign-in-grant'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
