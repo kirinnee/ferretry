@@ -189,3 +189,41 @@ describe('pair --limited', () => {
     should(text).not.match(/\bfy device/u);
   });
 });
+
+describe('pair --worker', () => {
+  it('W21 asks the daemon for a worker code and carries its refusal sentence to the person, drawing nothing', async () => {
+    // Arrange: the host admin token is refused by the daemon with the sentence that names the app.
+    const sentence = 'a worker machine is registered from the app, with your passkey';
+    const gateway = new ScriptedPairGateway([expired], new Error(sentence));
+    const screen = new CapturingScreen();
+    const controller = new PairController({
+      gateway,
+      screen,
+      progress: new RecordingProgress(),
+      exit: new CapturingExit(),
+      clock: new FakeClock(),
+      qr: new StubQrEncoder(),
+      terminal: new FixedTerminalSize(100),
+      browser: new RecordingBrowserOpener(),
+      redirectSweeper: new RecordingRedirectSweeper(),
+      binaryName: 'fy',
+    });
+
+    // Act + Assert
+    await should(controller.pair({ worker: true, wait: false })).be.rejectedWith(sentence);
+    should(gateway.mintedKinds).eql(['worker']);
+    should(screen.writes).be.empty();
+  });
+
+  it('W21b parses --worker as a switch of the pair verb', async () => {
+    const { code, gateway } = run(['--worker', '--no-wait']);
+    await code;
+    should(gateway.mintedKinds).eql(['worker']);
+  });
+
+  it('W22 mints a device unless --worker is named', async () => {
+    const { code, gateway } = run(['--no-wait']);
+    await code;
+    should(gateway.mintedKinds).eql(['device']);
+  });
+});
