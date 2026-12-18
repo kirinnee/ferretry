@@ -6,7 +6,13 @@
  * says really happened. The audio is the scenario's rendered track, so the ground truth is exact.
  */
 import type { SocketDownstream } from '@ferretry/kernel/contract';
-import { UNIT_SAMPLES, decodeDownlinkUnit, encodeUplinkUnit } from '../../../contract/index.ts';
+import {
+  type ReplySpeakerApi,
+  UNIT_SAMPLES,
+  decodeDownlinkUnit,
+  encodeSpeakFrame,
+  encodeUplinkUnit,
+} from '../../../contract/index.ts';
 import type { SpeakerAnswer } from '../../../contract/speaker.ts';
 import { encodeSpeakerFrame } from '../../../contract/speaker-frame.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
@@ -25,8 +31,21 @@ export type AnswerPolicy = (ask: {
   readonly atS: number;
 }) => { readonly answer: SpeakerAnswer; readonly afterS: number } | undefined;
 
+/**
+ * The machine's reply voice playing during a call (the reply cell): the lines the page asks it to speak and when (seconds into the call).
+ * The phone is simulated as the product's page is: it plays the sound it gets in real time and marks every uplink unit it captures while
+ * that sound plays as `heard` (the stream declared `timeline`). The microphone track carries no echo of it (a perfect echo canceller):
+ * the real-sound tier owns the echo.
+ */
+export interface ReplyPlan {
+  readonly engine: ReplySpeakerApi;
+  readonly lines: readonly { readonly atS: number; readonly id: number; readonly text: string }[];
+}
+
 export interface CallOptions {
   readonly engines: Pick<Engines, 'speech'>;
+  /** The machine's reply voice speaking during the call (the reply cell); none: nothing is ever played. */
+  readonly reply?: ReplyPlan;
   readonly scenario: Scenario;
   /** The `speaker` field of the start record; `undefined` sends none (an older page). */
   readonly lock: 'on' | 'off' | undefined;
@@ -62,6 +81,8 @@ export interface CallResult {
   /** The audio the phone sent up, decoded (the rig: after the browser's own processing), when the tier keeps it. */
   readonly uplinkPcm?: Float32Array;
   readonly judged: Readonly<Record<number, Readonly<Record<string, string | number | boolean>>>>;
+  /** When the phone was playing the machine's reply, as runs of seconds into the call (the reply cell). */
+  readonly replyRuns?: readonly { readonly fromS: number; readonly toS: number }[];
 }
 
 export const UNIT_MS = (UNIT_SAMPLES / RATE) * 1000;
@@ -75,11 +96,21 @@ export async function runCall(options: CallOptions): Promise<CallResult> {
   const sent: { at: number; message: string; sendId: string }[] = [];
   let unitNow = 0;
   const pendingAnswers: { id: number; answer: SpeakerAnswer; atUnit: number }[] = [];
+  // The reply as the phone plays it: sound arriving is queued behind what is already playing, at 40 ms a packet.
+  const replyRuns: { fromS: number; toS: number }[] = [];
+  let playUntil = 0;
+  let callStart = 0;
 
   const downstream: SocketDownstream = {
     send: frame => {
       const bytes = frame as Uint8Array;
-      const { snapshot } = decodeDownlinkUnit(linkClass, bytes);
+      const { snapshot, packets } = decodeDownlinkUnit(linkClass, bytes);
+      if (packets.length > 0) {
+        const at = now();
+        if (at >= playUntil) replyRuns.push({ fromS: (at - callStart) / 1000, toS: (at - callStart) / 1000 });
+        playUntil = Math.max(playUntil, at) + packets.length * UNIT_MS;
+        (replyRuns.at(-1) as { toS: number }).toS = (playUntil - callStart) / 1000;
+      }
       const raised = tracker.onSnapshot(snapshot, unitNow, now());
       if (raised !== undefined) {
         const decision = options.answer?.({ id: raised.id, atS: (unitNow * UNIT_MS) / 1000 });
@@ -101,6 +132,7 @@ export async function runCall(options: CallOptions): Promise<CallResult> {
     clock: realClock as never,
     codecs: realCodecs(),
     downstream,
+    ...(options.reply === undefined ? {} : { reply: options.reply.engine }),
     streamId: `gate-${options.label}`.slice(0, 60),
     nonce: newNonce,
     send: async (_ferret, message, sendId) => {
@@ -131,6 +163,7 @@ export async function runCall(options: CallOptions): Promise<CallResult> {
       ferretId: 'gate-ferret',
       timeline: 1,
       ...(options.lock === undefined ? {} : { speaker: options.lock }),
+      ...(options.reply === undefined ? {} : { reply: 'machine' }),
     }),
   );
 
@@ -138,6 +171,8 @@ export async function runCall(options: CallOptions): Promise<CallResult> {
   const track = options.scenario.track;
   const total = track.length + Math.round((options.tailS ?? 6) * RATE);
   const startAt = now();
+  callStart = startAt;
+  const lines = [...(options.reply?.lines ?? [])].sort((a, b) => a.atS - b.atS);
   for (let at = 0, unit = 0; at < total; at += UNIT_SAMPLES, unit += 1) {
     unitNow = unit;
     const pcm = new Int16Array(UNIT_SAMPLES);
@@ -145,8 +180,17 @@ export async function runCall(options: CallOptions): Promise<CallResult> {
       const sample = at + index < track.length ? (track[at + index] as number) : 0;
       pcm[index] = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
     }
+    while (lines.length > 0 && (lines[0] as (typeof lines)[number]).atS * 1000 <= unit * UNIT_MS) {
+      const line = lines.shift() as (typeof lines)[number];
+      stream.fromClient(encodeSpeakFrame({ t: 'speak', id: line.id, text: line.text }));
+    }
     stream.fromClient(
-      encodeUplinkUnit(linkClass, { packet: phone.encode(pcm), control: 'none', echo: tracker.lastNonce }),
+      encodeUplinkUnit(linkClass, {
+        packet: phone.encode(pcm),
+        control: 'none',
+        echo: tracker.lastNonce,
+        ...(now() < playUntil ? { heard: true } : {}),
+      }),
     );
     for (const due of pendingAnswers.splice(0)) {
       if (due.atUnit > unit) {
@@ -176,5 +220,6 @@ export async function runCall(options: CallOptions): Promise<CallResult> {
     snapshots: tracker.snapshots,
     recent: tracker.recent,
     judged,
+    ...(options.reply === undefined ? {} : { replyRuns }),
   };
 }

@@ -35,6 +35,9 @@ export interface Segment {
   /** Seconds from the start of the track. */
   readonly startS: number;
   readonly endS: number;
+  /** The reply cell's tags (see reply-scenario.ts): the episode this segment belongs to and the words it says (as the engine heard them clean). */
+  readonly episode?: string;
+  readonly text?: string;
 }
 
 export interface Scenario {
@@ -56,7 +59,7 @@ interface Levels {
 
 const DEFAULT_LEVELS: Levels = { ownerDb: -23, otherDb: -24, tvBelowDb: 12, noiseDb: -52 };
 
-const ROOMS = {
+export const ROOMS = {
   owner: { rt60: 0.25, reverbDb: -14, delayMs: 0 },
   other: { rt60: 0.35, reverbDb: -9, delayMs: 8 },
   tv: { rt60: 0.45, reverbDb: -5, delayMs: 12 },
@@ -82,9 +85,10 @@ interface Placed {
   readonly startS: number;
 }
 
-const pick = <T>(items: readonly T[], random: () => number): T => items[Math.floor(random() * items.length)] as T;
+export const pick = <T>(items: readonly T[], random: () => number): T =>
+  items[Math.floor(random() * items.length)] as T;
 
-const between = (random: () => number, low: number, high: number): number => low + random() * (high - low);
+export const between = (random: () => number, low: number, high: number): number => low + random() * (high - low);
 
 export interface CallOptions {
   readonly owner: string;
@@ -116,7 +120,7 @@ export interface CallOptions {
 }
 
 /** The TV: other voices back to back, `seconds` long, as a podcast runs (short gaps, no long silence). */
-function tvRun(
+export function tvRun(
   library: Library,
   speakers: readonly string[],
   seconds_: number,
