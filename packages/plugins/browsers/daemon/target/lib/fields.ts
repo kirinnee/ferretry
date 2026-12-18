@@ -1,5 +1,6 @@
-import { bestCodeBoxes, isCodeBox, type PageFieldFacts } from '@ferretry/core-vault/contract';
+import { isCodeBox, type PageFieldFacts } from '@ferretry/core-vault/contract';
 import { recogniseBrowserChallenge } from '../../challenges/recognise.ts';
+import { codeBoxes } from './code-boxes.ts';
 import { boundedAction } from './form-action.ts';
 import {
   BROWSER_INPUT_SHOT_MARGIN,
@@ -969,29 +970,6 @@ async function lookAlikes(
   return { matches, disturbed };
 }
 
-/**
- * Every visible input of the page's own frame that could be the code box the card showed, found by what it is FOR
- * (`bestCodeBoxes`: purpose, then role, then attributes, then form) and not by being the same element: a page that redrew its
- * code box with other attributes is still found. Those tied for the best score are returned; one is a clear winner. The search
- * is `disturbed` as {@link lookAlikes} is: too many inputs, or one that could not be proved.
- */
-async function codeBoxes(
-  subject: InputSubject,
-  want: PageFieldFacts,
-): Promise<{ readonly matches: PageFieldFacts[]; readonly disturbed: boolean }> {
-  const inputs = subject.page.locator('css=input');
-  const count = await inputs.count().catch(() => 0);
-  let disturbed = count > INPUT_REFIND_MAX_CANDIDATES;
-  const seen: PageFieldFacts[] = [];
-  for (let index = 0; index < Math.min(count, INPUT_REFIND_MAX_CANDIDATES); index += 1) {
-    const found = await observeLocated(subject, want.fieldId, inputs.nth(index)).catch(() => undefined);
-    if (found === undefined || seen.some(other => sameNodeAs(other, found))) disturbed = true;
-    else seen.push(found);
-  }
-  const own = seen.filter(found => found.visible && found.frameOrigin === want.frameOrigin);
-  return { matches: bestCodeBoxes(want.field, own), disturbed };
-}
-
 /** One field of a re-find: the facts to use, and whether they are only what the card SHOWS (`ambiguous`: never typed). */
 interface Refound {
   readonly field: PageFieldFacts;
@@ -1010,9 +988,16 @@ async function refindField(
   pointer: BrowserInputFieldPointer | undefined,
 ): Promise<Refound | 'missing'> {
   const exact = await lookAlikes(subject, want);
-  // A code box the page redrew with other attributes has no look-alike: it is found by what it is for.
   const { matches, disturbed } =
-    exact.matches.length === 0 && isCodeBox(want.field) ? await codeBoxes(subject, want) : exact;
+    exact.matches.length === 0 && isCodeBox(want.field)
+      ? await codeBoxes({
+          inputs: subject.page.locator('css=input'),
+          want,
+          maxCandidates: INPUT_REFIND_MAX_CANDIDATES,
+          observe: input => observeLocated(subject, want.fieldId, input),
+          sameNode: sameNodeAs,
+        })
+      : exact;
   const approved = matches.find(found => sameNodeAs(found, want));
   if (approved !== undefined) return { field: approved, ambiguous: disturbed };
   const [first, ...more] = matches;
@@ -1040,7 +1025,7 @@ async function refindField(
  * disturbed, or two fields landing on one node is `ambiguous`: the facts are one candidate to SHOW, flagged, and nothing is
  * chosen to be written. It never types: the card is redrawn (or, for exactly one proved candidate, the Vault decides) and the
  * owner sends again. A CODE box with no look-alike (the page redrew it with other attributes) is found by what it is for
- * ({@link codeBoxes}): the best score wins, and two equally good boxes are `ambiguous`.
+ * (`codeBoxes`, in `code-boxes.ts`): the best score wins, and two equally good boxes are `ambiguous`.
  */
 export async function refindInputFields(
   subject: InputSubject,

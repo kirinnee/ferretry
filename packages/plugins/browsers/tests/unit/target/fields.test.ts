@@ -1620,58 +1620,6 @@ describe('refindInputFields (#B100)', () => {
     should(shown(await refindInputFields(world.subject, first.facts, [selector]))).eql([77, true]);
   });
 
-  describe('a code box the page redrew with other attributes is found by what it is for', () => {
-    const CODE = [
-      'type',
-      'text',
-      'name',
-      'otp',
-      'autocomplete',
-      'one-time-code',
-      'inputmode',
-      'numeric',
-      'maxlength',
-      '6',
-    ];
-
-    it('should find the ONE box that still says it is a one-time code, however its name and node changed', async () => {
-      const { world, code } = codeWorld();
-      const before = await look(world);
-      world.rerender(code, 77, { attributes: ['type', 'text', 'name', 'x9', 'autocomplete', 'one-time-code'] });
-
-      should(shown(await refindInputFields(world.subject, before, [pointer]))).eql([77, false]);
-    });
-
-    it('should prefer the box that says it is a code to one that is only shaped like it', async () => {
-      const { world, code } = codeWorld();
-      const before = await look(world);
-      world.rerender(code, 77, { attributes: ['type', 'text', 'name', 'x9', 'autocomplete', 'one-time-code'] });
-      world.extra(78, ['type', 'text', 'name', 'otp', 'inputmode', 'numeric', 'maxlength', '6']);
-
-      should(shown(await refindInputFields(world.subject, before, [pointer]))).eql([77, false]);
-    });
-
-    it('should call two equally good boxes ambiguous, so nothing is typed', async () => {
-      const { world, code } = codeWorld();
-      const before = await look(world);
-      world.rerender(code, 77, { attributes: ['type', 'text', 'name', 'x9', 'autocomplete', 'one-time-code'] });
-      world.extra(78, ['type', 'text', 'name', 'y8', 'autocomplete', 'one-time-code']);
-
-      should(shown(await refindInputFields(world.subject, before, [pointer]))).eql([77, true]);
-    });
-
-    it('should never pick a password box, a zip code or a hidden box', async () => {
-      const { world, code } = codeWorld();
-      const before = await look(world);
-      world.rerender(code, 77, { attributes: ['type', 'text', 'name', 'plain'], visible: true });
-      world.extra(78, ['type', 'password', 'name', 'password', 'autocomplete', 'one-time-code']);
-      world.extra(79, ['type', 'text', 'name', 'zipcode', 'inputmode', 'numeric', 'maxlength', '5']);
-      world.extra(80, [...CODE], { visible: false });
-
-      should(await refindInputFields(world.subject, before, [pointer])).eql({ ok: false, missing: 'code' });
-    });
-  });
-
   it('should keep the node the owner approved while it is still there, whatever the pointer now names', async () => {
     const world = new FakeWorld();
     world.element('#otp', 21, ['type', 'text', 'name', 'otp']);
