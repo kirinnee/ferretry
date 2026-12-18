@@ -82,6 +82,49 @@ describe('a JSONL file at the previous format is upgraded line by line, in the b
     expect(lines.every(line => (line as { format: number }).format === 2)).toBe(true);
   });
 
+  test('the journal is held about one chunk at a time: each slice is written out before the next is read (bounded memory)', async () => {
+    const base = createMemoryHostFs();
+    // What is alive between the source and the new file at any moment: bytes read but not yet written (a line of the
+    // source is about as long as its upgraded line, so the two are comparable), and the most one write carried.
+    let read = 0;
+    let written = 0;
+    let widest = 0;
+    let backlog = 0;
+    let writes = 0;
+    const counting: MemoryHostFs = {
+      ...base,
+      streamBytes: async (path, chunkBytes, onChunk, maxLineBytes) =>
+        await base.streamBytes(
+          path,
+          chunkBytes,
+          async chunk => {
+            read += chunk.byteLength;
+            backlog = Math.max(backlog, read - written);
+            await onChunk(chunk);
+          },
+          maxLineBytes,
+        ),
+      appendText: async (path, text, mode) => {
+        writes += 1;
+        written += text.length;
+        widest = Math.max(widest, text.length);
+        await base.appendText(path, text, mode);
+      },
+    };
+    const world = upgradeWorld({ fs: counting });
+    const source = oldJournal(BIG);
+    world.fs.seed(world.path('log.jsonl'), source);
+    await world.port.records(upLog).catch(() => undefined);
+    await settle(world);
+    expect(source.length).toBeGreaterThan(UPGRADE_CHUNK_BYTES * 2.5);
+    // One write per slice, none holding more than about two chunks of text (an upgraded line is a little longer).
+    expect(writes).toBeGreaterThanOrEqual(3);
+    expect(widest).toBeLessThanOrEqual(UPGRADE_CHUNK_BYTES * 2);
+    // Read minus written never grows past a chunk and a half's worth of the journal: nothing accumulates across slices.
+    expect(backlog).toBeLessThanOrEqual(UPGRADE_CHUNK_BYTES * 2);
+    expect(linesOf(textOf(world.fs, world.path('log.jsonl')))).toHaveLength(BIG);
+  });
+
   test('a stale `.upgrading` from a crash is deleted and the upgrade restarts from line 1: no line twice', async () => {
     const world = upgradeWorld();
     world.fs.seed(world.path('log.jsonl'), oldJournal(3));
