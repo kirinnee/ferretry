@@ -158,15 +158,15 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   **No model, no network, no fetch in the turn:** `context-feed.ts` keeps one snapshot per ferret (the Conversation port's
   `transcript`, newest 8, scheduled after the first lookup returns and again once the snapshot is 8 s old; a failed read keeps
   the old snapshot; memory only, 16 ferrets, one active refresh per ferret). `context-terms.ts` does pure, bounded work on it
-  (≤ 600 heard words, runs of ≤ 8, ≤ 64 terms, candidates of ≤ 120 characters, banded edit distance; design target < 5 ms).
-  Finalized words are repaired once, then sent and displayed unchanged. Bare cut commands are protected before repair.
+  (≤ 600 heard words, runs of ≤ 8, ≤ 64 terms, candidates of ≤ 120 characters, banded edit distance, and one work budget per turn: past it the rest of the turn is copied as heard, so a turn is less repaired, never slow; design target < 5 ms). A read that never answers is given up on after 10 s.
+  Finalized words are repaired once, then sent and displayed unchanged. A stop word (stop, wait, no, pause, cancel) or stop phrase (hold on, shut up) is never rewritten and never inside a repaired run, bare or inside a phrase ("cancel that" stays as heard).
   **The rule is the glossary's: a wrong rewrite of everyday
   speech is worse than a mishearing left alone.** A heard everyday word on its own is never rewritten; a near miss is a few
   letters of \_sound* (at most a quarter of the word, none under 6 sounds), a run of several words must also keep the term's
   consonants ("cocoa row" is Kokoro's k-k-r, "coke of" is not), and a term made only of everyday words is never a target.
   A compound identifier heard as several words needs an explicit code cue: a preceding "class" / "function" / "file", a
   spoken mark, or code punctuation. "Read that reply out loud" stays as heard; "class reply out" can become `ReplyOut`.
-  A word that already is a term is left alone. Off with `voice.yaml` › `contextTerms: false` (default `true`);
+  A term with digits ("Train2") is a target only when a digit or number word was heard, and one heard word is judged by its own length, so "train" and "speaker" stay as said. A word that already is a term is left alone. Off with `voice.yaml` › `contextTerms: false` (default `true`);
   off is the glossary alone, exactly. The per-turn log line `voice.stream.context` carries NUMBERS only (`terms`, `repairs`,
   `ms`), never a word.
 - **Never stored.** Audio lives in the stream's memory for the turn and is dropped when the turn ends.

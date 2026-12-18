@@ -7,17 +7,22 @@
  * memory only: nothing here is stored or logged. At most 16 ferrets are kept; an active read keeps its slot until it finishes.
  */
 import type { Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { CONTEXT_MAX_MESSAGES, type ContextTerms, extractTerms } from './context-terms.ts';
 
 const FRESH_MS = 8_000;
 const MAX_FERRETS = 16;
+/** A read that has not answered by now is given up on, so its slot is free and the ferret is tried again after the wait. */
+const READ_TIMEOUT_MS = 10_000;
 
 export interface ContextFeedParts {
   /** A ferret's newest messages, oldest first; `undefined` when they cannot be read now. */
   readonly read: (ferretId: string) => Promise<readonly string[] | undefined>;
-  readonly clock: Pick<Clock, 'nowMs'>;
+  readonly clock: Pick<Clock, 'nowMs' | 'after'>;
   readonly ttlMs?: number;
+  /** How long one read may take before it is given up on (default 10 s). */
+  readonly readTimeoutMs?: number;
   /** The person's switch (`voice.yaml` › `contextTerms`), read at each ask. */
   readonly enabled: () => boolean;
 }
@@ -61,12 +66,19 @@ export class ContextFeed {
     entry.reading = true;
     entry.askedAt = now;
     queueMicrotask(async () => {
+      let cancel: () => void = () => undefined;
       try {
-        const messages = await this.parts.read(ferretId);
+        const gaveUp = new Promise<undefined>(resolve => {
+          cancel = this.parts.clock.after(milliseconds(this.parts.readTimeoutMs ?? READ_TIMEOUT_MS), () =>
+            resolve(undefined),
+          );
+        });
+        const messages = await Promise.race([this.parts.read(ferretId), gaveUp]);
         if (messages !== undefined) entry.terms = extractTerms(messages);
       } catch {
         // Keep what was known; the next window tries again.
       } finally {
+        cancel();
         entry.reading = false;
       }
     });

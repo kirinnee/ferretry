@@ -17,7 +17,7 @@ describe('the conversation snapshot a turn reads (never fetched in the turn path
     let invoked = false;
     let reads = 0;
     const feed = new ContextFeed({
-      clock: { nowMs: () => 0 },
+      clock: { nowMs: () => 0, after: () => () => undefined },
       enabled: () => true,
       read: async () => {
         invoked = true;
@@ -183,5 +183,30 @@ describe('how the daemon reads a ferret’s last messages', () => {
 
   test('Conversation not loaded is nothing', async () => {
     expect(await recentMessages(undefined)('fer-1')).toBeUndefined();
+  });
+});
+
+describe('a read that never answers', () => {
+  test('is given up on, frees its slot, and the ferret is read again after the wait', async () => {
+    let reads = 0;
+    const clock = fixedClock();
+    const feed = new ContextFeed({
+      clock,
+      ttlMs: 50,
+      readTimeoutMs: 5,
+      enabled: () => true,
+      read: () => {
+        reads += 1;
+        return reads === 1 ? new Promise<never>(() => undefined) : Promise.resolve(['We asked Kokoro about it.']);
+      },
+    });
+    feed.terms('fer-1');
+    await settle();
+    expect(reads).toBe(1);
+    await clock.advance(100);
+    feed.terms('fer-1');
+    await settle();
+    expect(reads).toBe(2);
+    expect(feed.terms('fer-1')?.terms.map(t => t.text)).toEqual(['Kokoro']);
   });
 });

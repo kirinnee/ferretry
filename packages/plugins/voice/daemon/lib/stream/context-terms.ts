@@ -14,13 +14,19 @@
  *  - a near miss is a few letters of SOUND ("cocoro" and "kokoro" sound alike), at most a quarter of the word, and a run of
  *    several words must also have the same consonants ("cocoa row" has Kokoro's k-k-r; "coke of" does not);
  *  - a compound identifier heard as several words needs a code cue ("class", a spoken mark or code punctuation);
+ *  - a stop word (stop, wait, no, pause, cancel) or stop phrase (hold on, shut up) is never rewritten and never inside a run:
+ *    the cut is the one thing a repair may not lose;
+ *  - a term with digits ("Train2") is a target only when the person said a digit or a number word, and a single heard word is
+ *    judged by its own length: "train" and "speaker" are everyday speech, not a mishearing of "Train2" and "speaker2";
  *  - a term that is nothing but everyday words ("user_id") is never a target, and a term the glossary would change is never one;
  *  - a word that already IS a term is left as it is; a finalized turn is repaired once, then sent and displayed unchanged;
  *  - a term that is not in the conversation can never appear: the words come from the messages, nowhere else.
- * Bounded: at most 8 messages, 2000 characters, 64 terms of 120 characters, 600 heard words, runs of at most 8 words.
+ * Bounded: at most 8 messages, 2000 characters, 64 terms of 120 characters, 600 heard words, runs of at most 8 words, and a
+ * total work budget per turn: past it the rest of the turn is copied unchanged (a turn is never slow, only less repaired).
  */
 import { COMMON_WORDS, STOPWORDS } from '../../../contract/common-words.ts';
 import { parseFerretryNotice, parseHandoffPointer, parsePeerEnvelope } from '../../../contract/cleanup/plumbing.ts';
+import { stopMarks, wordsOf } from '../../../contract/backchannel.ts';
 import { applyGlossary } from './glossary.ts';
 
 /** The newest messages read. */
@@ -33,9 +39,13 @@ const MAX_TERMS = 64;
 const MIN_TERM = 5;
 const MAX_CANDIDATE_CHARS = 120;
 const MAX_HEARD_WORDS = 600;
+
 const MAX_RUN = 8;
 /** How far a run's letters may be from a term's, longer or shorter. */
 const LENGTH_SLACK = 3;
+/** Work a whole turn may spend (a unit is one distance cell, one term looked at, or ten for sounding out one run). */
+const WORK_BUDGET = 20_000;
+const SOUND_COST = 10;
 
 /** One rare term of the conversation, with what the matching needs ready. */
 interface Term {
@@ -49,6 +59,8 @@ interface Term {
   readonly skeleton: string;
   /** Words joined by case or marks ("ReplyOut", "speaker_gate"): several heard words need a code cue. */
   readonly compound: boolean;
+  /** A digit in it ("Train2"): only a heard digit or number word can ask for it. */
+  readonly digits: boolean;
 }
 
 /** What a turn reads: the terms, ready to match. Immutable; built once per conversation snapshot. */
@@ -82,14 +94,26 @@ const skeletonOf = (sound: string): string => sound.replace(/[aeiouywh]/gu, '');
 const termOf = (text: string): Term => {
   const norm = letters(text);
   const sound = soundOf(norm);
-  return { text, norm, sound, skeleton: skeletonOf(sound), compound: text.split(PARTS).length > 1 };
+  return {
+    text,
+    norm,
+    sound,
+    skeleton: skeletonOf(sound),
+    compound: text.split(PARTS).length > 1,
+    digits: /\p{N}/u.test(text),
+  };
 };
 
 /** Edits a near miss may have: none under 6 sounds, then a quarter, never more than 3. */
 const allowedEdits = (length: number): number => (length < 6 ? 0 : Math.min(3, Math.floor(length / 4)));
 
+/** What is left of a turn's work budget. */
+interface Work {
+  left: number;
+}
+
 /** Levenshtein inside the allowed-edit band. The caller already rejects lengths outside it; at most seven cells per row. */
-const distance = (a: string, b: string, limit: number): number => {
+const distance = (a: string, b: string, limit: number, work: Work): number => {
   const outside = limit + 1;
   let previous = new Array<number>(b.length + 1).fill(outside);
   let current = new Array<number>(b.length + 1).fill(outside);
@@ -97,6 +121,7 @@ const distance = (a: string, b: string, limit: number): number => {
   for (let row = 1; row <= a.length; row += 1) {
     const start = Math.max(1, row - limit);
     const end = Math.min(b.length, row + limit);
+    work.left -= end - start + 1;
     current[start - 1] = row <= limit ? row : outside;
     current[end + 1] = outside;
     let best = outside;
@@ -208,6 +233,37 @@ const indexOf = (terms: readonly Term[]): ContextTerms => {
 // -------------------------------------------------------------------- repair
 
 /** Words people say for a mark in a name: they take no letters in it. */
+const NUMBER_WORDS = new Set([
+  'zero',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'eleven',
+  'twelve',
+  'thirteen',
+  'fourteen',
+  'fifteen',
+  'sixteen',
+  'seventeen',
+  'eighteen',
+  'nineteen',
+  'twenty',
+  'thirty',
+  'forty',
+  'fifty',
+  'sixty',
+  'seventy',
+  'eighty',
+  'ninety',
+  'hundred',
+]);
 const SPOKEN_MARKS = new Set(['dot', 'dash', 'hyphen', 'slash', 'underscore']);
 const CODE_CUES = new Set([
   'class',
@@ -232,12 +288,30 @@ interface Heard {
   readonly norm: string;
   readonly mark: boolean;
   readonly codeCue: boolean;
+  /** A stop word, or a word of a stop phrase: never rewritten, never inside a run. */
+  readonly stop: boolean;
 }
 
+/** The stops of the first words, read the way playback reads them: punctuation and hyphens split a word ("cancel-it" holds "cancel"). */
+const stopWords = (raws: readonly string[]): readonly boolean[] => {
+  const pieces = raws.flatMap((raw, owner) => wordsOf(raw).map(word => ({ word, owner })));
+  const marks = stopMarks(pieces.map(piece => piece.word));
+  const stops = raws.map(() => false);
+  pieces.forEach((piece, at) => {
+    if (marks[at] === true) stops[piece.owner] = true;
+  });
+  return stops;
+};
+
 const heardWords = (text: string): readonly Heard[] => {
-  const words: Heard[] = [];
+  const matches: RegExpExecArray[] = [];
   for (const match of text.matchAll(/\S+/gu)) {
-    if (words.length >= MAX_HEARD_WORDS) break;
+    if (matches.length >= MAX_HEARD_WORDS) break;
+    matches.push(match);
+  }
+  const stops = stopWords(matches.map(match => match[0]));
+  const words: Heard[] = [];
+  for (const [at, match] of matches.entries()) {
     const raw = match[0];
     const lead = /^[^\p{L}\p{N}_]*/u.exec(raw)?.[0] ?? '';
     const rest = raw.slice(lead.length);
@@ -252,6 +326,7 @@ const heardWords = (text: string): readonly Heard[] => {
       core,
       trail,
       norm: core.length > MAX_CANDIDATE_CHARS ? '' : letters(core),
+      stop: stops[at] === true,
       mark: SPOKEN_MARKS.has(core.toLowerCase()),
       codeCue:
         previous !== undefined &&
@@ -273,15 +348,16 @@ const better = (a: Pick | undefined, b: Pick): Pick =>
   a === undefined || b.edits < a.edits || (b.edits === a.edits && b.size > a.size) ? b : a;
 
 /** The best term for the run of heard words starting at `from`, if any run there is a near miss of one. */
-const matchAt = (words: readonly Heard[], from: number, context: ContextTerms): Pick | undefined => {
+const matchAt = (words: readonly Heard[], from: number, context: ContextTerms, work: Work): Pick | undefined => {
   const first = words[from];
-  if (first === undefined || first.core === '' || first.mark) return undefined;
+  if (first === undefined || first.core === '' || first.mark || first.stop) return undefined;
   let best: Pick | undefined;
   let norm = '';
   let spoken = 0;
   for (let size = 1; size <= MAX_RUN && from + size <= words.length; size += 1) {
     const word = words[from + size - 1];
-    if (word === undefined || word.norm === '') break;
+    // A stop never joins a run: the cut must reach the ferret as it was said.
+    if (word === undefined || word.norm === '' || word.stop) break;
     // A run is one stretch of speech: no punctuation between its words.
     if (size > 1 && (words[from + size - 2]?.trail !== '' || word.lead !== '' || word.core === '')) break;
     if (!word.mark) {
@@ -290,7 +366,8 @@ const matchAt = (words: readonly Heard[], from: number, context: ContextTerms): 
     }
     if (norm.length > MAX_CANDIDATE_CHARS) break;
     if (word.mark || norm.length < 4 || norm.length > context.longest + LENGTH_SLACK) continue;
-    const found = nearest(words.slice(from, from + size), norm, spoken, context, first.codeCue);
+    if (work.left <= 0) break;
+    const found = nearest(words.slice(from, from + size), norm, spoken, context, first.codeCue, work);
     if (found !== undefined) best = better(best, found);
   }
   return best;
@@ -302,7 +379,9 @@ const nearest = (
   spoken: number,
   context: ContextTerms,
   codeCue: boolean,
+  work: Work,
 ): Pick | undefined => {
+  work.left -= SOUND_COST;
   const sound = soundOf(norm);
   const bucket = context.bySound.get(sound.charAt(0));
   if (bucket === undefined) return undefined;
@@ -311,11 +390,17 @@ const nearest = (
   if (spoken === 1 && (everyday(norm) || norm.length < 4)) return undefined;
   if (context.spelled.has(surface)) return undefined;
   const skeleton = skeletonOf(sound);
+  // A digit or a number word was heard, or no term with digits can be meant: "train" is not "Train2".
+  const counted = run.some(word => /\p{N}/u.test(word.core) || NUMBER_WORDS.has(word.norm));
   let best: Pick | undefined;
   for (const term of bucket) {
-    if (Math.abs(term.sound.length - sound.length) > allowedEdits(Math.max(term.sound.length, sound.length))) continue;
-    const edits = distance(sound, term.sound, allowedEdits(Math.max(term.sound.length, sound.length)));
-    if (edits > allowedEdits(Math.max(term.sound.length, sound.length))) continue;
+    work.left -= 1;
+    if (term.digits && !counted) continue;
+    // One heard word is judged by its own length; several words by the longer side.
+    const limit = allowedEdits(spoken === 1 ? sound.length : Math.max(term.sound.length, sound.length));
+    if (Math.abs(term.sound.length - sound.length) > limit) continue;
+    const edits = distance(sound, term.sound, limit, work);
+    if (edits > limit) continue;
     // Several words must keep the term's consonants: "cocoa row" is Kokoro's k-k-r, "coke of" is not.
     if (spoken > 1 && skeleton !== term.skeleton) continue;
     if (
@@ -340,8 +425,10 @@ export function repairWithTerms(
   let out = '';
   let copied = 0;
   let repairs = 0;
-  for (let at = 0; at < words.length; ) {
-    const pick = matchAt(words, at, context);
+  const work: Work = { left: WORK_BUDGET };
+  // Past the work budget the rest of the turn is copied as it was: a long turn is less repaired, never slow.
+  for (let at = 0; at < words.length && work.left > 0; ) {
+    const pick = matchAt(words, at, context, work);
     const first = words[at];
     const last = words[at + (pick?.size ?? 1) - 1];
     if (pick === undefined || first === undefined || last === undefined) {
