@@ -63,10 +63,13 @@ export function confineHostMethods(
 ): { readonly methods: Record<string, EngineMethod>; readonly handlers: Record<string, RawHandler> } {
   const granted = new Set<string>(hostMethodsFor(declaration));
   const refused: RawHandler = async () => fail('not-granted');
-  const confined = { methods: {} as Record<string, EngineMethod>, handlers: {} as Record<string, RawHandler> };
+  const confined = {
+    methods: Object.create(null) as Record<string, EngineMethod>,
+    handlers: Object.create(null) as Record<string, RawHandler>,
+  };
   for (const name of HOST_METHODS) {
-    const method = methods[name];
-    const handler = handlers[name];
+    const method = Object.hasOwn(methods, name) ? methods[name] : undefined;
+    const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined;
     if (granted.has(name) && method !== undefined && handler !== undefined) {
       confined.methods[name] = method;
       confined.handlers[name] = handler;

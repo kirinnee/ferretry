@@ -30,12 +30,12 @@ Later, background jobs and terminals will too.
 
 ## Who a process is
 
-| Field      | Meaning                                                          |
-| ---------- | ---------------------------------------------------------------- |
-| `kind`     | What it is (`tails`, `work`, `plugin-host`, …): registered, open |
-| `owner`    | The plugin it works for. Its grants come from that manifest      |
-| `instance` | Which one of that kind and owner (`main`, one per plugin, …)     |
-| `epoch`    | This start. Every restart gets a larger number, never reused     |
+| Field      | Meaning                                                                           |
+| ---------- | --------------------------------------------------------------------------------- |
+| `kind`     | What it is (`tails`, `work`, `plugin-host`, …): registered, open                  |
+| `owner`    | The plugin it works for. Its grants come from that manifest                       |
+| `instance` | Which one of that kind and owner (`main`, one per plugin, …)                      |
+| `epoch`    | This start. Grows within a supervisor; [restart caveat below](#what-hosting-does) |
 
 The build hash is this `fyd`'s for a kernel process.
 For a code plugin, it is the hash of the approved bundle.
@@ -290,7 +290,9 @@ says hello, beats, and drains when asked. The code is `host/hosted/`; the superv
   **unconfined and the plan says why** (`limits not enforced: …`), never a start that fails with no process. **macOS is a stub**: no launchd path is
   built, so it runs unconfined with a sentence that says so.
 - **Identity.** The process learns who it is from one environment variable (`FYD_HOSTED`: kind, owner, instance, epoch, build). It
-  repeats that in its hello. An epoch is the clock's millisecond count at least, and always above the last one, so it never repeats across a daemon restart.
+  repeats that in its hello. An epoch is at least the clock's millisecond count and always above this supervisor's last one.
+  No persisted counter guarantees uniqueness across daemon restarts; wall-clock rollback can reuse an earlier epoch.
+  Admission compares the hello to the identity of the child launched on its private pipe.
 - **Hello.** Checked in this order: parked, protocol, identity (kind, owner, instance), epoch (older → `stale-epoch`, newer → `unknown-process`),
   build. The welcome carries the kind's beat pair, the grants and the host methods.
 - **Grants.** A process gets only the host methods its owner's manifest `tail` half names, and `fetch`, `spawn` and `secret.use` also need the
@@ -299,12 +301,14 @@ says hello, beats, and drains when asked. The code is `host/hosted/`; the superv
   name that is not a host method answers `unknown-method`. Inside a granted method each handler narrows its own arguments (declared hosts,
   programs, secret names); the grant list does not.
 - **Stop while starting.** An owner stop that arrives during the probe or the start waits for it, ends the new child if there is one, and
-  settles as a stop: never counted, never restarted.
+  settles as a stop: never counted, never restarted. Before hello it ends the live child immediately; during crash teardown it joins
+  the child's exit and cancels the pending restart. An owner start during teardown joins that exit before replacing the child.
 - **Confinement.** The latest plan's confinement is on the supervisor's status, so the sentence of an unconfined start (`limits not enforced: …`)
   is there for the doctor to show.
 - **Crashes.** Every end the host did not ask for counts: an exit, missed beats (the hello timeout too), `unwell`, `overflow`, a refused
   hello and a broken wire. A stop on request never counts. A restart waits 1 s, doubling to 30 s, and **waits for the old process to exit first**
   (a new Tail host started while the old one was being torn down died on a locked database). The third crash in ten minutes parks it.
+  A pipe close gets a 1 s grace for the real exit code; a child still alive after that is ended and reaped as a counted `pipe-closed` crash.
 - **Numbers (S4).** The Tail host's slice: `MemoryHigh` 1.5 GiB and `MemoryMax` 2 GiB (G: one worst-case probe-load peak was 1.31 GB, never run
   in a slice), the default beat (the longest loop stall seen was ~110 ms, M). Lanes `translate 5, send 5, approval 2, mcp 3, stop 4` (G): the lanes
   other than `stop` add up to less than the 16 per caller, so a caller's own `stop` always has a slot. The Work host's numbers are guesses until it runs something.

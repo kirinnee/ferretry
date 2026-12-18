@@ -8,7 +8,7 @@ import {
   type ProcessKind,
 } from '../../../contract/bus/index.ts';
 import { backoffMs, counts, exitSentence, HostedBudget, type RunEnd } from '../../../host/hosted/lib/budget.ts';
-import { grantsFor, hostMethodsFor } from '../../../host/hosted/lib/grants.ts';
+import { confineHostMethods, grantsFor, hostMethodsFor } from '../../../host/hosted/lib/grants.ts';
 import { admitHello, type HelloContext } from '../../../host/hosted/lib/hello.ts';
 import {
   HOSTED_KINDS,
@@ -140,6 +140,32 @@ describe('the crash budget of a hosted process', () => {
 });
 
 describe('what the owner’s manifest hands a hosted process', () => {
+  test('only own method and handler registrations survive, and the result has no inherited names', () => {
+    // Arrange
+    const method = { effect: 'none' as const };
+    const handler = async () => ({ ok: true as const, value: null });
+    const declaration = { hostMethods: ['state.read'] };
+
+    // Act
+    const inheritedMethod = confineHostMethods(declaration, Object.create({ 'state.read': method }), {
+      'state.read': handler,
+    });
+    const inheritedHandler = confineHostMethods(
+      declaration,
+      { 'state.read': method },
+      Object.create({ 'state.read': handler }),
+    );
+    const own = confineHostMethods(declaration, { 'state.read': method }, { 'state.read': handler });
+
+    // Assert
+    expect(inheritedMethod.methods['state.read']).toBeUndefined();
+    expect(inheritedHandler.handlers['state.read']).toBeUndefined();
+    expect(own.methods['state.read']).toBe(method);
+    expect(own.handlers['state.read']).toBe(handler);
+    expect(Object.getPrototypeOf(own.methods)).toBeNull();
+    expect(Object.getPrototypeOf(own.handlers)).toBeNull();
+  });
+
   test('nothing by default: no host method, no root, no state, no masks', () => {
     expect(hostMethodsFor({})).toEqual([]);
     expect(grantsFor({})).toEqual({ roots: [], masks: false, state: [] });

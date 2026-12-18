@@ -29,6 +29,9 @@ import { closedPeer } from './closed-peer.ts';
 import type { HostedKind } from './kinds.ts';
 import type { Confinement, LaunchPlan } from './launch.ts';
 
+/** A pipe may close just before exit delivers the real code; a disconnected live child gets only this grace. */
+const PIPE_EXIT_GRACE_MS = 1_000;
+
 /** One started process, as the supervisor sees it: the bytes to and from it, when it is gone, and a way to end it. */
 export interface HostedChild {
   readonly link: ByteLink;
@@ -87,7 +90,7 @@ export class HostedSupervisor {
   private confinement: Confinement | undefined;
   /** The start in flight, if any: a stop that arrives during it waits for it to notice. */
   private starting: Promise<void> | undefined;
-  /** An owner stop came in while a start was in flight: that start ends itself at its next step. */
+  /** The owner's latest intent, including while a probe, spawn or exit is in flight. */
   private stopAsked = false;
 
   constructor(private readonly options: SupervisorOptions) {
@@ -96,6 +99,18 @@ export class HostedSupervisor {
 
   /** Starts it (the owner's yes). A parked process gets a clean slate; one already running is left alone. */
   async start(): Promise<void> {
+    const ending = this.run;
+    if (ending?.phase === 'ending') {
+      // An explicit start replaces an ending run, but cannot overlap the child it is replacing.
+      this.stopAsked = false;
+      await ending.finished;
+      if (this.stopAsked) return;
+      if (this.current === 'restarting') {
+        this.timer?.();
+        this.timer = undefined;
+        this.current = 'stopped';
+      }
+    }
     if (this.current === 'parked') this.budget.reset();
     else if (this.current !== 'stopped') return;
     await this.launch();
@@ -103,23 +118,29 @@ export class HostedSupervisor {
 
   /** Stops it on request: drain it, then end it once it has said it is done (or the drain ran out). Never counted. */
   async stop(): Promise<void> {
-    const run = this.run;
+    this.stopAsked = true;
     this.timer?.();
     this.timer = undefined;
-    if (this.current === 'starting') {
-      // The start in flight (the probe, or the program being started) has not made a run yet: tell it, and wait for it.
-      this.stopAsked = true;
+    if (this.starting !== undefined) {
+      // Join the probe/spawn before inspecting the live run it may have produced.
       await this.starting;
-      return;
     }
-    if (run === undefined || run.over) {
+    const run = this.run;
+    if (run === undefined) {
       if (this.current !== 'parked') this.current = 'stopped';
       return;
     }
     run.asked = true;
     this.current = 'draining';
-    // `drain` closes the bus either way (`drained`), which finishes the run: the process is then ended and waited for.
-    await this.engine?.drain();
+    if (run.phase === 'ending') {
+      await run.finished;
+      return;
+    }
+    if (run.phase === 'pre-hello' || run.exitGrace !== undefined) this.finish(run, { cause: 'asked' });
+    else {
+      // `drain` closes the bus either way (`drained`), then the process is ended and waited for.
+      await this.engine?.drain();
+    }
     await run.finished;
   }
 
@@ -160,7 +181,8 @@ export class HostedSupervisor {
 
   private async begin(): Promise<void> {
     const { options } = this;
-    // An epoch is larger than every earlier one, across daemon restarts too: the clock's own millisecond count.
+    // Monotone within this supervisor. Wall time seeds it, but there is no persisted counter: a daemon restart,
+    // especially after wall-clock rollback, can reuse an epoch. Admission compares this child's private launch.
     this.epoch = Math.max(this.epoch + 1, options.clock.nowMs());
     const launched: Launched = {
       identity: {
@@ -213,7 +235,10 @@ export class HostedSupervisor {
           budget: this.budget.state,
           parked: this.budget.parked,
         });
-        if (admission.ok) this.current = 'up';
+        if (admission.ok) {
+          run.phase = 'up';
+          this.current = 'up';
+        }
         return admission;
       },
       ...confineHostMethods(declaration, options.methods ?? {}, options.handlers ?? {}),
@@ -226,10 +251,14 @@ export class HostedSupervisor {
     });
     this.engine = engine;
     engine.onClosed(closed => {
-      if (run.over) return;
+      if (run.phase === 'ending') return;
       const end = endOf(closed.code, run.asked, unwell.said);
       // `ended` is the pipe closing: the exit that follows says why. Anything else ends the run now, and the process with it.
       if (end !== undefined) this.finish(run, end);
+      else
+        run.exitGrace = options.clock.after(milliseconds(PIPE_EXIT_GRACE_MS), () =>
+          this.finish(run, { cause: 'exit', code: 'pipe-closed' }),
+        );
     });
     void child.exited.then(code =>
       this.finish(run, run.asked ? { cause: 'asked' } : unwell.said ? { cause: 'unwell' } : { cause: 'exit', code }),
@@ -238,13 +267,18 @@ export class HostedSupervisor {
   }
 
   private finish(run: Run, end: RunEnd): void {
-    if (run.over) return;
-    run.over = true;
+    if (run.phase === 'ending') return;
+    run.phase = 'ending';
+    run.exitGrace?.();
     this.engine?.close('ended');
     run.child.kill();
     void run.child.exited.then(() => {
+      // A stop received during teardown wins over its earlier crash. Only this run can settle the supervisor.
+      if (this.run === run) {
+        this.run = undefined;
+        this.settle(run.asked || this.stopAsked ? { cause: 'asked' } : end);
+      }
       run.settleFinished();
-      this.settle(end);
     });
   }
 
@@ -263,8 +297,9 @@ export class HostedSupervisor {
 }
 
 class Run {
-  over = false;
+  phase: 'pre-hello' | 'up' | 'ending' = 'pre-hello';
   asked = false;
+  exitGrace: Cancel | undefined;
   readonly finished: Promise<void>;
   settleFinished!: () => void;
 

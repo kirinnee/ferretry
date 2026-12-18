@@ -1,6 +1,6 @@
 import { GatePort } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
   CONFIGURE_FLEET,
   GUARD_LOGS,
@@ -67,7 +67,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
-  kinds: ['command'],
+  kinds: ['command', 'view'],
 
   needs: { gate: GatePort, asks: AsksPortV2 },
 
@@ -160,6 +160,10 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
     ],
+  },
+
+  ui: {
+    settings: [settingsTab('plugins', { icon: 'plug-zap', group: 'machine', label: 'Plugins', order: 63 })],
   },
 
   data: {

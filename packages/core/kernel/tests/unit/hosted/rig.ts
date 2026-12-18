@@ -97,7 +97,10 @@ export class FakeSpawn implements HostedSpawn {
   readonly starts: Started[] = [];
   failNext = false;
 
-  constructor(private readonly behave: (started: Started) => void) {}
+  constructor(
+    private readonly behave: (started: Started) => void,
+    private readonly exitOnKill = true,
+  ) {}
 
   async start(plan: LaunchPlan): Promise<HostedChild> {
     if (this.failNext) {
@@ -126,7 +129,7 @@ export class FakeSpawn implements HostedSpawn {
       exited,
       kill: () => {
         killed = true;
-        started.exit('SIGKILL');
+        if (this.exitOnKill) started.exit('SIGKILL');
       },
     };
   }
