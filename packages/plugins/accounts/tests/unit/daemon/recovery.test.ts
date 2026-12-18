@@ -104,6 +104,18 @@ describe('the next step of a login page', () => {
     ]);
   });
 
+  it('should answer a probe the same but log no press, since nothing is pressed yet', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+
+    const act = await guide.next({
+      ...ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] })),
+      probe: true,
+    });
+
+    should(act).eql({ do: 'click', selector: 'a:nth-of-type(1)', origins: ['https://idp.example'], provider: true });
+    should(presses).eql([]);
+  });
+
   it('should press nothing when the log cannot be written', async () => {
     const { guide } = recovery([edge(1, 'work')], {
       audit: async () => {

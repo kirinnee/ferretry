@@ -37,9 +37,9 @@ function world(pages: readonly BrowserLoginFacts[], script: readonly BrowserReco
   const guide: BrowserIdentityGuide = {
     identityFor: async () => ({ none: true }),
     names: async () => ['gee'],
-    next: async () => {
+    next: async ask => {
       const act = script[Math.min(at, script.length - 1)] as BrowserRecoveryAct;
-      seen.push(JSON.stringify(act));
+      if (ask.probe !== true) seen.push(JSON.stringify(act));
       return act;
     },
   };
@@ -430,20 +430,25 @@ describe('one login at a time per profile, in the recovery loop', () => {
     return refused === undefined ? { release: () => void log.push('release') } : { refused };
   };
 
-  it('should wait for its turn before reading the page, and release it when the recovery ends', async () => {
-    const { ports, control, reads } = world([facts('site.example')], [{ do: 'none' }]);
+  it('should take no turn for a page that needs nothing, and take it, then release it, for a login wall', async () => {
+    const quiet = world([facts('site.example')], [{ do: 'none' }]);
+    const quietLog: string[] = [];
+    const quietBase = quiet.ports(async () => 'refused');
+    const quietGuide = { ...quietBase.guide(), beginSignIn: lease(quietLog) } as BrowserIdentityGuide;
+    await new LoginRecovery({ ...quietBase, guide: () => quietGuide }).recover(asked, quiet.control);
+    should(quietLog).eql([]);
+    should(quiet.reads()).equal(1);
+
+    const wall = world([facts('site.example')], [{ do: 'raise', signIn: 'si_1' }, { do: 'none' }]);
     const log: string[] = [];
-    const base = ports(async () => 'refused');
+    const base = wall.ports(async () => 'filled');
     const guide = { ...base.guide(), beginSignIn: lease(log) } as BrowserIdentityGuide;
-
-    await new LoginRecovery({ ...base, guide: () => guide }).recover(asked, control);
-
+    await new LoginRecovery({ ...base, guide: () => guide }).recover(asked, wall.control);
     should(log).eql(['begin', 'release']);
-    should(reads()).equal(1);
   });
 
   it('should release the turn when the recovery throws', async () => {
-    const { ports, control } = world([facts('site.example')], [{ do: 'none' }]);
+    const { ports, control } = world([facts('site.example')], [{ do: 'raise', signIn: 'si_1' }]);
     const log: string[] = [];
     const base = ports(async () => 'refused');
     const guide = {
@@ -473,7 +478,7 @@ describe('one login at a time per profile, in the recovery loop', () => {
     const said = await new LoginRecovery({ ...base, guide: () => guide }).recover(asked, control);
 
     should(said).equal('Another sign-in is running.');
-    should(reads()).equal(0);
+    should(reads()).equal(1); // the page was read only to see it shows a login wall; nothing after the refusal
     should(raised).have.length(0);
     should(log).eql(['begin']);
   });
@@ -572,10 +577,15 @@ describe('two ferrets on one profile, with the owner answering the first one’s
     const aGuide = { ...aPorts.guide(), beginSignIn: turns.begin } as BrowserIdentityGuide;
     await new LoginRecovery({ ...aPorts, guide: () => aGuide }).recover(asked, a.control);
 
-    // Ferret B: its turn must not come while the card is open; no second card is raised.
+    // Ferret B sees a login wall, so it queues; no second card is raised. Once it has its turn the page is signed in.
     const b = world([facts('site.example')], [{ do: 'none' }]);
     const bPorts = b.ports(async () => 'filled');
-    const bGuide = { ...bPorts.guide(), beginSignIn: turns.begin } as BrowserIdentityGuide;
+    let asks = 0;
+    const bGuide = {
+      ...bPorts.guide(),
+      next: async () => (asks++ === 0 ? { do: 'raise', signIn: 'si_1' } : { do: 'none' }),
+      beginSignIn: turns.begin,
+    } as BrowserIdentityGuide;
     let bDone = false;
     const second = new LoginRecovery({ ...bPorts, guide: () => bGuide }).recover(asked, b.control).then(said => {
       bDone = true;
@@ -583,14 +593,42 @@ describe('two ferrets on one profile, with the owner answering the first one’s
     });
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
     should(bDone).equal(false);
-    should(b.reads()).equal(0);
+    should(b.reads()).equal(1);
     should(b.raised).have.length(0);
 
     // The owner answers: the card settles, B takes its turn, reads the page again and finds it signed in.
     card.done();
     await second;
     should(bDone).equal(true);
-    should(b.reads()).equal(1);
+    should(b.reads()).equal(2);
+    should(asks).equal(2);
     should(b.raised).have.length(0);
+  });
+
+  it('should return at once, with no turn, for a page that needs nothing while the owner’s card is open', async () => {
+    const turns = queue();
+    const card = (() => {
+      let done: () => void = () => undefined;
+      return { settled: new Promise<void>(resolve => (done = resolve)), done };
+    })();
+    const a = world([facts('site.example')], [{ do: 'raise', signIn: 'si_1' }]);
+    const aPorts = a.ports(async () => ({ outcome: 'asked', settled: card.settled }));
+    const aGuide = { ...aPorts.guide(), beginSignIn: turns.begin } as BrowserIdentityGuide;
+    await new LoginRecovery({ ...aPorts, guide: () => aGuide }).recover(asked, a.control);
+
+    // Ferret C: a held site that is already signed in. It must not call beginSignIn and must not wait.
+    const c = world([facts('github.example')], [{ do: 'none' }]);
+    const cPorts = c.ports(async () => 'filled');
+    const begun: string[] = [];
+    const cGuide = {
+      ...cPorts.guide(),
+      beginSignIn: async (...args: Parameters<typeof turns.begin>) => (begun.push('begin'), turns.begin(...args)),
+    } as BrowserIdentityGuide;
+    const said = await new LoginRecovery({ ...cPorts, guide: () => cGuide }).recover(asked, c.control);
+
+    should(said).equal(undefined);
+    should(begun).eql([]);
+    should(c.raised).have.length(0);
+    card.done();
   });
 });

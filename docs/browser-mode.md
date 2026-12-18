@@ -204,13 +204,14 @@ A browser profile is shared: every ferret in it gets its own pages and uses the 
 design is the sign-in page of the Secrets plan). Two rules keep that safe.
 
 - **One login at a time per profile.** When Accounts signs a page back in (a login wall on a site it holds), that sign-in
-  takes the profile's turn first. A second sign-in on the same profile **waits**, in order, then reads its page again
+  takes the profile's turn — **only when the page really shows a login wall**: the page is read and Accounts asked first, with
+  no turn, and a page that needs nothing (already signed in) returns at once and never waits, whoever holds the turn. A second sign-in on the same profile **waits**, in order, then reads its page again
   and finds the profile signed in. **The turn lasts while the owner is the one acting**: past the owner's input request (no
   standing rule covers the login) it is released only when that request is delivered, refused, expired or cancelled, and past a
   page handed over (a passkey, "verify it's you") only when the page is handed back or closed — so the second sign-in never
   raises a second request for a login the owner has not yet answered. A crash or an error releases it at once. The turn is keyed by the profile Browsers reports for the ferret's own page
   (`BrowserProfileScopePort.profileOf`); an incognito or throwaway page has none, so it takes no turn and never waits.
-  The wait is bounded (2 minutes): past it the second sign-in is refused with a sentence ("This sign-in waited 120 seconds behind
+  The wait is bounded (2 minutes; retry after `input_wait`): past it the second sign-in is refused with a sentence ("This sign-in waited 120 seconds behind
   another sign-in on the same browser profile…"), and nothing is typed. A holder that never finishes, an unanswered request
   included, is dropped after 10 minutes so one stuck sign-in cannot lock a profile for good; the drop is logged
   ("a sign-in held its browser profile for over 10 minutes and was dropped"), and a holder dropped this way may still be running

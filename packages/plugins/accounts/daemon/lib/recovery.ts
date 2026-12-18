@@ -131,6 +131,7 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     step: 'provider-button' | 'account-chooser',
     signIn: string,
   ): Promise<void> {
+    if (ask.probe === true) return;
     await this.deps.audit({ ferret: ask.ferret, identity: ask.identity, host: ask.facts.host, step, signIn });
   }
 }

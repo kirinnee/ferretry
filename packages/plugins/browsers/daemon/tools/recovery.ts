@@ -23,6 +23,9 @@ import {
  * It never reads a field's value, never runs for a page the ferret did not open, and stops at the first step it cannot
  * take, at a card that waits for the owner, or after {@link MAX_STEPS}.
  *
+ * THE PROFILE'S TURN IS TAKEN LAZILY: a page whose next step is none returns at once, with no lock and no wait. Only a login
+ * wall takes the turn, and it reads the page and asks again once it has it.
+ *
  * THE PROFILE'S TURN IS KEPT while the owner is the one acting: past a card that waits for them or a page handed over, the
  * turn is released only when that settles (answered, refused, expired, cancelled, handed back), still capped by Accounts'
  * hold limit. A crash releases it at once.
@@ -132,7 +135,10 @@ export class LoginRecovery {
   async recover(ask: LoginRecoveryAsk, control: RecoveryControl): Promise<string | undefined> {
     const guide = this.ports.guide();
     if (guide === undefined) return undefined;
-    // One login at a time per profile: this one starts when its turn comes, or says why it did not.
+    // A page that needs nothing neither waits for the profile's turn nor takes it: only a login wall queues.
+    if (!(await this.needsSignIn(guide, ask, control))) return undefined;
+    // One login at a time per profile: this one starts when its turn comes, or says why it did not. It reads the page
+    // and asks again once it has the turn, so a ferret that waited finds a profile the other one signed in.
     const turn = (await guide.beginSignIn?.({ ferret: ask.sessionId, page: ask.page }).catch(() => undefined)) ?? {
       release: () => undefined,
     };
@@ -145,6 +151,32 @@ export class LoginRecovery {
       if (hold.until === undefined) turn.release();
       else void hold.until.then(turn.release, turn.release);
     }
+  }
+
+  /**
+   * Whether the page shows something to sign in to, asked WITHOUT the profile's turn. A page that cannot be read or
+   * verified here goes on to the turn and the full recovery, which says why. Nothing is pressed or raised.
+   */
+  private async needsSignIn(
+    guide: BrowserIdentityGuide,
+    ask: LoginRecoveryAsk,
+    control: RecoveryControl,
+  ): Promise<boolean> {
+    const names = await guide.names({ identity: ask.identity, from: ask.from }).catch(() => []);
+    const snapshot = await this.settled(
+      new RecoveryPage(this.ports.browser, this.ports.act, ask, control),
+      names,
+      undefined,
+    );
+    if (snapshot === undefined) return true;
+    const act = await guide.next({
+      ferret: ask.sessionId,
+      identity: ask.identity,
+      from: ask.from,
+      facts: snapshot.facts,
+      probe: true,
+    });
+    return act.do !== 'none';
   }
 
   private async signBackIn(
@@ -192,9 +224,10 @@ export class LoginRecovery {
       await page.check(snapshot);
       const raised = await this.ports.raise(ask.sessionId, this.card(ask, facts, act));
       destination = undefined;
-      if (raised.outcome === 'asked') hold.until = raised.settled;
-      if (raised.outcome === 'asked')
+      if (raised.outcome === 'asked') {
+        hold.until = raised.settled;
         return `Sign-in recovery reached the login at ${facts.host}. No standing rule covers it, so the owner has an input request to answer; wait with input_wait. Nothing was typed.`;
+      }
       if (raised.outcome === 'refused')
         return `Sign-in recovery stopped at ${facts.host}: the input request was refused.`;
     }

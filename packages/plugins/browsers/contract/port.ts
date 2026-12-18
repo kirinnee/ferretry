@@ -183,13 +183,15 @@ export interface BrowserIdentityGuide {
   names(ask: { readonly identity: string; readonly from: string }): Promise<readonly string[]>;
   /**
    * The next step for a page in `identity` that began at `from` (the site the ferret opened) and now shows `facts`; only for
-   * an identity and host the graph already proved. Every click it asks for is on the security log before it is answered.
+   * an identity and host the graph already proved. Every click it asks for is on the security log before it is answered —
+   * except a `probe`, which only asks whether anything is to be done (taken without the profile's turn) and logs nothing.
    */
   next(ask: {
     readonly ferret: string;
     readonly identity: string;
     readonly from: string;
     readonly facts: BrowserLoginFacts;
+    readonly probe?: true;
   }): Promise<BrowserRecoveryAct>;
   /**
    * Asked once before a page is signed back in, and answered when this sign-in's turn on the page's browser profile comes
