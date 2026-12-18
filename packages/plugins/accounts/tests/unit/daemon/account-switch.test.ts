@@ -1,0 +1,204 @@
+import { describe, it } from 'bun:test';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { ownerStanding, ownerStandingWithPasskey, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
+import { ferret, testHost } from '@ferretry/kernel/testing';
+import should from 'should';
+import {
+  accountSwitchDifferences,
+  accountSwitchOf,
+  repointAccountSwitches,
+  withAccountSwitch,
+} from '../../../contract/account-switch.ts';
+import { withAccountDefault } from '../../../contract/routes/index.ts';
+import accounts from '../../../daemon/index.ts';
+
+/**
+ * THE ACCOUNT SWITCH (W1-10, owner ruling 17 Dec): Use automatically / Ask first / Never per account. Pure rules first
+ * (the upgrade reading, what a rename or a merge does, what counts as a loosening), then the routes through the kernel:
+ * a passkey ONLY when an account is turned to Use automatically, and never when it is turned down.
+ */
+
+describe('the account switch rules', () => {
+  it('should read an account with no entry as Ask first, and one a default line names as Use automatically (the upgrade)', () => {
+    const file = withAccountDefault({}, { scope: 'sites', key: 'github.com' }, 'GITHUB');
+    should(accountSwitchOf(file, 'GITHUB')).equal('auto');
+    should(accountSwitchOf(file, 'GITLAB')).equal('ask-first');
+    should(accountSwitchOf(undefined, 'GITHUB')).equal('ask-first');
+  });
+
+  it('should let the owner’s own entry beat the upgrade reading, in either direction', () => {
+    const file = withAccountDefault({}, { scope: 'sites', key: 'github.com' }, 'GITHUB');
+    should(accountSwitchOf(withAccountSwitch(file, 'GITHUB', 'never'), 'GITHUB')).equal('never');
+    should(accountSwitchOf(withAccountSwitch(file, 'GITHUB', 'ask-first'), 'GITHUB')).equal('ask-first');
+    should(accountSwitchOf(withAccountSwitch({}, 'GITLAB', 'auto'), 'GITLAB')).equal('auto');
+  });
+
+  it('should keep the switches through an edit of the default lines', () => {
+    const file = withAccountSwitch({}, 'GITLAB', 'never');
+    const edited = withAccountDefault(file, { scope: 'sites', key: 'github.com' }, 'GITHUB');
+    should(edited.switches).eql({ GITLAB: 'never' });
+    should(withAccountDefault(edited, { scope: 'sites', key: 'github.com' }, null).switches).eql({ GITLAB: 'never' });
+  });
+
+  it('should count only a turn TO Use automatically as a loosening, never a turn down or the upgrade reading', () => {
+    should(accountSwitchDifferences({}, { switches: { GITHUB: 'auto' } })).eql(['lets ferrets use GITHUB with no ask']);
+    should(accountSwitchDifferences({ switches: { GITHUB: 'never' } }, { switches: { GITHUB: 'auto' } })).have.length(
+      1,
+    );
+    should(accountSwitchDifferences({ switches: { GITHUB: 'auto' } }, { switches: { GITHUB: 'auto' } })).eql([]);
+    should(accountSwitchDifferences({ switches: { GITHUB: 'auto' } }, { switches: { GITHUB: 'ask-first' } })).eql([]);
+    should(accountSwitchDifferences({ switches: { GITHUB: 'auto' } }, {})).eql([]);
+  });
+
+  it('should move Never and Ask first with a rename, pause Use automatically, and hand nothing to a new handle', () => {
+    const file = { switches: { A: 'never', B: 'auto', C: 'ask-first' } } as const;
+    should(repointAccountSwitches(file, [{ kind: 'rename', from: 'A', to: 'A2' }]).switches).eql({
+      A2: 'never',
+      B: 'auto',
+      C: 'ask-first',
+    });
+    should(repointAccountSwitches(file, [{ kind: 'rename', from: 'B', to: 'B2' }]).switches).eql({
+      A: 'never',
+      C: 'ask-first',
+    });
+    should(repointAccountSwitches(file, [{ kind: 'fresh', handle: 'A' }]).switches).eql({ B: 'auto', C: 'ask-first' });
+    should(repointAccountSwitches(file, [{ kind: 'remove', handle: 'A' }]).switches).eql({ B: 'auto', C: 'ask-first' });
+    should(
+      repointAccountSwitches({ switches: { A: 'never' } }, [{ kind: 'remove', handle: 'A' }]).switches,
+    ).be.undefined();
+  });
+
+  it('should keep Never on a merge and pause a kept Use automatically', () => {
+    const file = { switches: { KEEP: 'auto', FROM: 'never' } } as const;
+    should(repointAccountSwitches(file, [{ kind: 'merge', keep: 'KEEP', from: 'FROM' }]).switches).eql({
+      KEEP: 'never',
+    });
+    const both = { switches: { KEEP: 'auto', FROM: 'auto' } } as const;
+    should(repointAccountSwitches(both, [{ kind: 'merge', keep: 'KEEP', from: 'FROM' }]).switches).be.undefined();
+  });
+});
+
+describe('the account switch routes', () => {
+  /** `passkey`: whether the owner in this call holds a passkey. The judge applies only a passkey-backed write, as Gate's rule does. */
+  const world = async () => {
+    const state = { passkey: true };
+    const gate = Object.assign(
+      new StandInAdmission(() => (state.passkey ? ownerStandingWithPasskey() : ownerStanding())),
+      {
+        judgeConfigWrite: () => (state.passkey ? ('apply' as const) : ('hold' as const)),
+      },
+    );
+    const h = await testHost({
+      plugins: [accounts],
+      gate,
+      fakes: {
+        gate: { audit: async () => undefined },
+        vault: new FakeVault(),
+        asks: new StubAsksV2Store().view('accounts'),
+        sealed: new FakeSealedDocuments(),
+      },
+    });
+    for (const [id, site] of [
+      ['GITHUB', 'github.com'],
+      ['GITLAB', 'gitlab.com'],
+    ] as const) {
+      await h.request('PUT', `/v1/accounts/${id}`, { body: { label: id } });
+      await h.request('POST', `/v1/accounts/${id}/sign-ins`, {
+        body: { place: { kind: 'site', domains: [site], match: [site] } },
+      });
+    }
+    const read = async () =>
+      (await h.request('GET', '/v1/accounts/switches')).json<{ switches: Record<string, string> }>().switches;
+    const put = async (id: string, value: string) =>
+      await h.request('PUT', `/v1/accounts/${id}/switch`, { body: { switch: value } });
+    return { h, state, read, put };
+  };
+
+  it('should start every account on Ask first', async () => {
+    const { read } = await world();
+    should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
+  });
+
+  it('should refuse a ferret before the body is read, changing nothing', async () => {
+    // The kernel's own gate stand-in treats `as: ferret` as a ferret; the world's owner-only gate would not.
+    const h = await testHost({
+      plugins: [accounts],
+      fakes: {
+        gate: { audit: async () => undefined },
+        vault: new FakeVault(),
+        asks: new StubAsksV2Store().view('accounts'),
+        sealed: new FakeSealedDocuments(),
+      },
+    });
+    const refused = await h.request('PUT', '/v1/accounts/GITHUB/switch', { body: 'nonsense', as: ferret('F1') });
+    should(refused.status).equal(403);
+    should(refused.json<{ code: string }>().code).equal('owner_only');
+    should(h.state('accounts').files.size).equal(0);
+  });
+
+  it('should turn an account to Use automatically on the owner’s passkey, and say so on the next read', async () => {
+    const { put, read } = await world();
+    const set = await put('GITHUB', 'auto');
+    should(set.status).equal(200);
+    should(set.json<{ switches: unknown }>().switches).eql({ GITHUB: 'auto', GITLAB: 'ask-first' });
+    should(await read()).eql({ GITHUB: 'auto', GITLAB: 'ask-first' });
+  });
+
+  it('should refuse Use automatically from the machine itself (no passkey to prove), in words that say to use the app', async () => {
+    const { put, read, state } = await world();
+    state.passkey = false;
+    const refused = await put('GITHUB', 'auto');
+    should(refused.status).equal(403);
+    should(refused.json<{ error: string }>().error).containEql('using an account automatically needs a passkey');
+    should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
+  });
+
+  it('should never ask a passkey to turn an account down: Ask first and Never work at the machine', async () => {
+    const { put, read, state } = await world();
+    should((await put('GITHUB', 'auto')).status).equal(200);
+    state.passkey = false;
+    should((await put('GITHUB', 'never')).status).equal(200);
+    should((await put('GITLAB', 'never')).status).equal(200);
+    should(await read()).eql({ GITHUB: 'never', GITLAB: 'never' });
+    should((await put('GITHUB', 'ask-first')).status).equal(200);
+    should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'never' });
+  });
+
+  it('should not ask again for an account already on Use automatically, and a turn from Never back up asks the passkey', async () => {
+    const { put, state } = await world();
+    should((await put('GITHUB', 'auto')).status).equal(200);
+    state.passkey = false;
+    should((await put('GITHUB', 'auto')).status).equal(200);
+    should((await put('GITHUB', 'never')).status).equal(200);
+    should((await put('GITHUB', 'auto')).status).equal(403);
+  });
+
+  it('should upgrade an account the owner already marked always-use to Use automatically with no new passkey', async () => {
+    const { h, put, read, state } = await world();
+    should(
+      (
+        await h.request('PUT', '/v1/accounts/defaults', {
+          body: { scope: 'sites', key: 'github.com', account: 'GITHUB' },
+        })
+      ).status,
+    ).equal(200);
+    state.passkey = false;
+    // The reading is the owner's earlier proof: nothing is written and nothing asks again.
+    should(await read()).eql({ GITHUB: 'auto', GITLAB: 'ask-first' });
+    should((await put('GITHUB', 'auto')).status).equal(200);
+    // Turning it down is free and is an entry of its own: it stays down even though the line still names it.
+    should((await put('GITHUB', 'ask-first')).status).equal(200);
+    should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
+  });
+
+  it('should keep Never through a rename, pause Use automatically on one, and refuse an account that is not there', async () => {
+    const { h, put, read } = await world();
+    await put('GITHUB', 'never');
+    await put('GITLAB', 'auto');
+    should((await h.request('POST', '/v1/accounts/GITHUB/rename', { body: { to: 'GITHUB_HOME' } })).status).equal(200);
+    should((await h.request('POST', '/v1/accounts/GITLAB/rename', { body: { to: 'GITLAB_HOME' } })).status).equal(200);
+    should(await read()).eql({ GITHUB_HOME: 'never', GITLAB_HOME: 'ask-first' });
+    should((await put('NOPE', 'never')).status).equal(404);
+  });
+});

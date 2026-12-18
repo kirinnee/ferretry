@@ -1,5 +1,6 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { accountSwitchDifferences } from './contract/account-switch.ts';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
 import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
@@ -233,6 +234,23 @@ export default definePlugin({
           'an account signs in at a place once; a repeat is refused as already there and adds nothing',
       }),
       route('PUT /v1/accounts/defaults', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: NARROW_CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SET,
+      }),
+      route('GET /v1/accounts/switches', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('PUT /v1/accounts/:id/switch', {
         minimum: 'operator',
         caller: 'person',
         capability: NARROW_CONFIGURE.secrets,
@@ -1175,6 +1193,7 @@ export default definePlugin({
         // Only an ADDED or CHANGED line is a lasting choice made in the owner's name; removing one never is.
         loosens: (before, after) => [
           ...accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
+          ...accountSwitchDifferences(before ?? {}, after),
           ...signInApprovalDifferences(before ?? {}, after),
         ],
       }) as ConfigDef,

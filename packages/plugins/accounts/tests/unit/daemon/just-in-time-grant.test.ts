@@ -9,6 +9,7 @@ import manifest from '../../../manifest.ts';
 import { JustInTimeGrantAsksAdapter, SignInApprovalAsks } from '../../../daemon/lib/sign-in-approval/asks.ts';
 import { GRANT_CAP_MS, JustInTimeLedger } from '../../../daemon/lib/just-in-time/ledger.ts';
 import { JustInTimeGrants } from '../../../daemon/lib/just-in-time/service.ts';
+import type { AccountSwitch } from '../../../contract/index.ts';
 
 /**
  * THE JUST-IN-TIME GRANT (W1-8): one yes per ferret, profile and chain root; the card is standing and merges a second
@@ -70,12 +71,13 @@ function world(strength: SignInApprovalStrength = 'app') {
     notes.push(input.note ?? '');
     return await closeIfRevision(ref, revision, input, meta);
   };
-  const state = { now: 1_000_000, strength };
+  const state = { now: 1_000_000, strength, switches: {} as Record<string, AccountSwitch> };
   const ledger = new JustInTimeLedger();
   const grants = new JustInTimeGrants({
     ledger,
     asks: new JustInTimeGrantAsksAdapter(asks, view),
     strength: () => state.strength,
+    switchOf: account => state.switches[account] ?? 'ask-first',
     nowMs: () => state.now,
   });
   current = store;
@@ -291,6 +293,7 @@ describe('a yes is bound to the card the owner saw', () => {
       ledger: new JustInTimeLedger(),
       asks: adapter,
       strength: () => 'app',
+      switchOf: () => 'ask-first',
       nowMs: () => old.state.now,
     });
     await restarted.closeOrphans();
@@ -661,6 +664,63 @@ describe('a stop or a revoke wins over everything that began before it', () => {
     should((await queued).kind).equal('unavailable');
     await ended;
     should(w.open()).have.length(0);
+  });
+});
+
+/** Chain account ids are `ACC_<last two hex digits of the sign-in id>`: google 01, github 02, figma 03. */
+const ACCOUNT = { google: 'ACC_01', github: 'ACC_02', figma: 'ACC_03' } as const;
+
+describe('the account switch in the just-in-time matcher (W1-10)', () => {
+  it('should ask nothing for an account set to Use automatically, and say it cleared by that', async () => {
+    const { grants, open, state } = world();
+    state.switches[ACCOUNT.google] = 'auto';
+    state.switches[ACCOUNT.github] = 'auto';
+    should(await grants.need('f1', chain('work', GOOGLE, GITHUB))).eql({ kind: 'clear', because: 'automatic' });
+    should(open()).have.length(0);
+  });
+
+  it('should still ask for the accounts that are not automatic, and list only those on the card', async () => {
+    const { grants, state } = world();
+    state.switches[ACCOUNT.google] = 'auto';
+    const card = asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    should(card.covers).eql([GITHUB]);
+  });
+
+  it('should ask as it always did for an account set to Ask first', async () => {
+    const { grants, open } = world();
+    asked(await grants.need('f1', chain('work', GOOGLE, GITHUB)));
+    should(open()).have.length(1);
+  });
+
+  it('should refuse the whole chain, raising no card, when ANY account on it is set to Never', async () => {
+    const { grants, open, state } = world();
+    state.switches[ACCOUNT.github] = 'never';
+    const verdict = await grants.need('f1', chain('work', GOOGLE, GITHUB));
+    should(verdict.kind).equal('refused');
+    should((verdict as { message: string }).message).containEql('github.example');
+    should((verdict as { message: string }).message).not.containEql('ACC_02');
+    should(open()).have.length(0);
+  });
+
+  it('should refuse Never even when the strength is off, and even when an earlier grant covered the chain', async () => {
+    const { grants, state } = world('off');
+    state.switches[ACCOUNT.google] = 'never';
+    should((await grants.need('f1', chain('work', GOOGLE))).kind).equal('refused');
+    state.strength = 'app';
+    const first = asked(await grants.need('f1', chain('work', FIGMA)));
+    await grants.answer(who(FIGMA), saw(first), true, false);
+    should(await grants.need('f1', chain('work', FIGMA))).eql({ kind: 'clear', because: 'granted' });
+    state.switches[ACCOUNT.figma] = 'never';
+    should((await grants.need('f1', chain('work', FIGMA))).kind).equal('refused');
+  });
+
+  it('should take effect at once when the owner changes the switch', async () => {
+    const { grants, open, state } = world();
+    state.switches[ACCOUNT.google] = 'auto';
+    should((await grants.need('f1', chain('work', GOOGLE))).kind).equal('clear');
+    state.switches[ACCOUNT.google] = 'ask-first';
+    asked(await grants.need('f1', chain('work', GOOGLE)));
+    should(open()).have.length(1);
   });
 });
 

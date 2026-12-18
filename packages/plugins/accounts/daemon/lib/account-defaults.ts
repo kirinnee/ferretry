@@ -10,8 +10,11 @@
  * The lines are READ through the kernel's config port. The owner's own amendment is the kernel's config write
  * (`ConfigPort.write`), behind the {@link AccountDefaultsWriter} injected here.
  */
+import { accountSwitchesOf, repointAccountSwitches, withAccountSwitch } from '../../contract/account-switch.ts';
+import type { AccountSwitch } from '../../contract/wire.ts';
 import {
   type AccountDefaultLine,
+  type AccountSwitchesView,
   type AccountDefaultsFile,
   type AccountDefaultsRepoint,
   type AccountId,
@@ -46,6 +49,14 @@ export class AccountDefaultsFileBroken extends Error {
   ) {
     super(said ?? `${DEFAULTS_PATH} does not check, so it was not changed; fix it first`);
     this.name = 'AccountDefaultsFileBroken';
+  }
+}
+
+/** The switch is for an account that does not exist. */
+export class AccountSwitchUnknown extends Error {
+  constructor(readonly account: string) {
+    super(`there is no account ${account}`);
+    this.name = 'AccountSwitchUnknown';
   }
 }
 
@@ -106,6 +117,38 @@ export class AccountDefaults {
   }
 
   /**
+   * The owner sets what ferrets may do with `account` (W1-10). Answers every switch in effect AFTER the write, as the
+   * daemon now reads them. Turning it to Use automatically is the lasting act: the ROUTE claims the passkey first and
+   * Gate's judge holds the write without it; turning it down is never held.
+   */
+  async setSwitch(account: AccountId, value: AccountSwitch): Promise<AccountSwitchesView> {
+    if (!(await this.deps.listing()).accounts.some(each => each.id === account))
+      throw new AccountSwitchUnknown(account);
+    await this.deps.writer.amend(file => withAccountSwitch(file, account, value), 'refuse');
+    return await this.switches();
+  }
+
+  /** Every account's switch in effect (the owner's entry, else the upgrade reading), by handle. */
+  async switches(): Promise<AccountSwitchesView> {
+    const listing = await this.deps.listing();
+    return {
+      switches: accountSwitchesOf(
+        this.deps.inEffect(),
+        listing.accounts.map(each => each.id),
+      ),
+    };
+  }
+
+  /** The switch in effect for one account: what the just-in-time matcher consults. Total: an unreadable file is Ask first. */
+  switchOf(account: AccountId): AccountSwitch {
+    try {
+      return accountSwitchesOf(this.deps.inEffect(), [account])[account] ?? 'ask-first';
+    } catch {
+      return 'ask-first';
+    }
+  }
+
+  /**
    * The lines in effect, for the card's order ({@link chosenSignIn}): what the owner confirmed, never a ferret's
    * held suggestion. The file that cannot be read is no lines, so a card is never lost to it.
    */
@@ -123,7 +166,11 @@ export class AccountDefaults {
    */
   async repoint(changes: readonly AccountDefaultsRepoint[]): Promise<void> {
     try {
-      await this.deps.writer.amend(file => repointAccountDefaults(file, changes), 'record', true);
+      await this.deps.writer.amend(
+        file => repointAccountSwitches(repointAccountDefaults(file, changes), changes),
+        'record',
+        true,
+      );
       this.#failed = undefined;
     } catch (error) {
       // The account directory keeps the account change and swallows this; the owner reads it in the status instead.

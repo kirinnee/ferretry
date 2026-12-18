@@ -28,7 +28,7 @@ const issuesOf = (outcome: Extract<ConfigWriteOutcome, { kind: 'refused' }>): re
     message: issue.message,
   }));
 
-const SECTIONS = ['sites', 'projects', 'folders'] as const;
+const SECTIONS = ['sites', 'projects', 'folders', 'switches'] as const;
 
 /**
  * Only the lines `after` changes from `before`, as a patch that merges each section into the file's own mapping
@@ -89,7 +89,17 @@ export class KernelAccountDefaultsWriter implements AccountDefaultsWriter {
         undefined,
         status.state === 'held'
           ? changedLines(before, after)
-          : { patch: { sites: after.sites, projects: after.projects, folders: after.folders } },
+          : {
+              patch: {
+                sites: after.sites,
+                projects: after.projects,
+                folders: after.folders,
+                // The switches are written only when this edit changed them: a lines-only edit never touches them.
+                ...(JSON.stringify(before.switches) === JSON.stringify(after.switches)
+                  ? {}
+                  : { switches: after.switches }),
+              },
+            },
       )
       .finally(() => release?.());
     switch (outcome.kind) {

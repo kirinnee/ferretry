@@ -961,7 +961,9 @@ needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner'
 **The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
 [ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
 never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
-for an account** (`approve-account-default`, bound to that one line; `PUT /v1/accounts/defaults` claims it before it
+for an account** (`approve-account-default`, bound to that one line — or, for the account switch, to that one account:
+`PUT /v1/accounts/:id/switch` to `auto` claims the SAME act, never a second gate, and turning an account down asks nothing; see
+[input-requests.md](input-requests.md#the-account-switch); `PUT /v1/accounts/defaults` claims it before it
 writes, so an ADDED or CHANGED default asks a fresh passkey of EVERY caller, the admin token at the machine included —
 which holds none, so `fy` is refused in words that say to do it from the app. `PUT /v1/config/file` writes a bare
 `accounts.yaml` line HELD from the host, and `confirm` of it is refused from the host and asks a fresh `loosen-config`

@@ -52,6 +52,8 @@ import {
   loginHintSite,
   PatchTwoFactorKeyRequestSchema,
   PutAccountDefaultRequestSchema,
+  PutAccountSwitchRequestSchema,
+  type AccountSwitchesView,
   type PutAccountDefaultRequest,
   type PutAccountDefaultResult,
   PutAccountRequestSchema,
@@ -72,7 +74,12 @@ import {
   TwoFactorStageIdSchema,
 } from '../../contract/routes/index.ts';
 import { AccountDefaultsNotWritten } from '../adapters/kernel-defaults-writer.ts';
-import { AccountDefaultNotUsable, type AccountDefaults, AccountDefaultsFileBroken } from '../lib/account-defaults.ts';
+import {
+  AccountDefaultNotUsable,
+  type AccountDefaults,
+  AccountDefaultsFileBroken,
+  AccountSwitchUnknown,
+} from '../lib/account-defaults.ts';
 import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
 import { resolveIdentity } from '../lib/identity-graph.ts';
@@ -136,6 +143,7 @@ const ACCOUNT_DEFAULTS_FILE = 'accounts.yaml';
 /**
  * What a ferret is told when it tries to set a place's default account: only the owner does, and how a ferret asks.
  */
+const ACCOUNT_SWITCH_OWNER_ONLY = `${ownerOnlyWords('sets what ferrets may do with an account')}: say which account and why on an agenda item`;
 const ACCOUNT_DEFAULT_OWNER_ONLY = `${ownerOnlyWords('chooses the default account for a place')}: say which account and why on an agenda item, or, where "Ferretry settings" is on, write the line with config_write to ${ACCOUNT_DEFAULTS_FILE}, where it waits for them`;
 
 /** A domain failure's HTTP answer. A damaged store is a 500: the caller did nothing wrong. */
@@ -341,10 +349,14 @@ function widenRefusal(governance: CallerGovernance | undefined): ApiResponse | u
  * (scope, place, key, account), so a proof for one line puts that line into effect and no other.
  */
 function accountDefaultSubject(change: PutAccountDefaultRequest): `ad_${string}` {
-  const digest = createHash('sha256')
-    .update(JSON.stringify([change.scope, change.within ?? null, change.key, change.account]))
-    .digest('hex');
-  return `ad_${digest.slice(0, 24)}`;
+  return subjectOf([change.scope, change.within ?? null, change.key, change.account]);
+}
+
+/** Turning ONE account to Use automatically is the same lasting act (one gate, never a second): its proof is bound to that account. */
+const accountSwitchSubject = (account: AccountId): `ad_${string}` => subjectOf(['switch', account, 'auto']);
+
+function subjectOf(parts: readonly unknown[]): `ad_${string}` {
+  return `ad_${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)}`;
 }
 
 /**
@@ -359,13 +371,15 @@ function accountDefaultSubject(change: PutAccountDefaultRequest): `ad_${string}`
  * generic `PUT /v1/config/file` holds such a line the same way.
  */
 function defaultProofRefusal(call: Call, change: PutAccountDefaultRequest): ApiResponse | undefined {
-  const subject = accountDefaultSubject(change);
+  return proofRefusal(call, accountDefaultSubject(change), 'choosing a default account');
+}
+
+function proofRefusal(call: Call, subject: `ad_${string}`, what: string): ApiResponse | undefined {
   if (claimEveryCallerProof(call, STEP_UP_ACTS.approveAccountDefault, subject)) return undefined;
   if (call.governance?.governed !== true)
     return jsonResponse(
       {
-        error:
-          'choosing a default account needs a passkey, which this machine cannot prove: do it from the app on a paired device (the "Use automatically" button), where you confirm it with your passkey',
+        error: `${what} needs a passkey, which this machine cannot prove: do it from the app on a paired device (the "Use automatically" button), where you confirm it with your passkey`,
         code: 'forbidden',
       },
       403,
@@ -565,6 +579,40 @@ export function accountRoutes(deps: AccountRoutesDeps) {
               if (error instanceof AccountDefaultsFileBroken)
                 throw new ApiError(409, error.message, 'defaults_file_invalid');
               if (error instanceof AccountDefaultNotUsable) throw new ApiError(409, error.message, 'no_sign_in_here');
+              if (error instanceof AccountDefaultsNotWritten)
+                throw new ApiError(409, error.message, error.outcome === 'held' ? 'held_for_owner' : 'conflict');
+              return reraise(error);
+            }
+          }) satisfies Handler),
+    // THE ACCOUNT SWITCH (W1-10): what ferrets may do with each account. Reading it is the owner's; setting it to Use
+    // automatically claims the SAME `approve-account-default` passkey as a default line, bound to this one account, and is
+    // refused to the machine's admin token; Ask first and Never only narrow and ask the grant alone.
+    'GET /v1/accounts/switches':
+      defaults === undefined
+        ? unavailable('cannot read account switches yet')
+        : owned('see what ferrets may do with each account', async () => await defaults.switches()),
+    'PUT /v1/accounts/:id/switch':
+      defaults === undefined
+        ? unavailable('cannot write account switches yet')
+        : ((async (call: Call) => {
+            if (isFerretCall(call)) throw new ApiError(403, ACCOUNT_SWITCH_OWNER_ONLY, OWNER_ONLY_CODE);
+            const id = pathAccountId(call);
+            const { switch: value } = await parseBody(call.request, PutAccountSwitchRequestSchema);
+            const now = await defaults.switches();
+            // Already in effect (an account the owner marked "always use" before the switch existed): nothing changes, so no passkey.
+            if (value === now.switches[id]) return jsonResponse(now satisfies AccountSwitchesView);
+            const refused =
+              value === 'auto'
+                ? (widenRefusal(call.governance) ??
+                  proofRefusal(call, accountSwitchSubject(id), 'using an account automatically'))
+                : undefined;
+            if (refused !== undefined) return refused;
+            try {
+              return jsonResponse((await defaults.setSwitch(id, value)) satisfies AccountSwitchesView);
+            } catch (error) {
+              if (error instanceof AccountSwitchUnknown) throw new ApiError(404, error.message, 'unknown_login');
+              if (error instanceof AccountDefaultsFileBroken)
+                throw new ApiError(409, error.message, 'defaults_file_invalid');
               if (error instanceof AccountDefaultsNotWritten)
                 throw new ApiError(409, error.message, error.outcome === 'held' ? 'held_for_owner' : 'conflict');
               return reraise(error);

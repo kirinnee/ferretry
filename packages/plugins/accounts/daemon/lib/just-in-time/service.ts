@@ -1,5 +1,12 @@
 import type { CloseReason } from '@ferretry/core-asks/contract/v2';
-import { placeWords, type SignInChain, type SignInId, type SignInTreeNode } from '../../../contract/routes/index.ts';
+import type { AccountSwitch } from '../../../contract/wire.ts';
+import {
+  type AccountId,
+  placeWords,
+  type SignInChain,
+  type SignInId,
+  type SignInTreeNode,
+} from '../../../contract/routes/index.ts';
 import { type SignInApprovalStrength } from '../../../contract/sign-in-strength.ts';
 import { chainAsk } from '../identity-graph.ts';
 import { type JustInTimeGrant, type JustInTimeLedger } from './ledger.ts';
@@ -11,6 +18,9 @@ import { type JustInTimeGrant, type JustInTimeLedger } from './ledger.ts';
  * - **One card per ferret, profile and root, and it is standing.** A second site on the same root, asked while the card
  *   is open, is MERGED into the card's `covers`; the yes binds to the listed nodes only. A yes closes the card, so a
  *   root that expires or a ferret that stops is a NEW card next time.
+ * - **The account switch** (W1-10, {@link JustInTimeDeps.switchOf}): each account that must sign in is read first. Never
+ *   refuses the whole chain (nothing is asked, whatever the strength says); Use automatically asks nothing for its own
+ *   sign-in (a chain of other accounts still asks for those); Ask first is the card below.
  * - **Strength** ({@link SignInApprovalStrength}): `app` takes the owner's yes; `passkey` also needs a passkey proof the
  *   caller verified; `off` raises no card and lets an Ask-first account be used.
  * - THE ASK APPROVES NOTHING: the owner's answer arrives through {@link JustInTimeGrants.answer}, not Asks' generic one.
@@ -54,13 +64,17 @@ export interface JustInTimeDeps {
   readonly asks: JustInTimeAsksPort;
   /** The strength in effect now, read each time so a change applies at once. */
   readonly strength: () => SignInApprovalStrength;
+  /** What the owner set for an account (the account switch), read each time so a change applies at once. Total. */
+  readonly switchOf: (account: AccountId) => AccountSwitch;
   readonly nowMs: () => number;
 }
 
 /** What a ferret's sign-in may do next. */
 export type JustInTimeVerdict =
   /** Go ahead: nothing to sign in, already granted, or the owner turned asks off. */
-  | { readonly kind: 'clear'; readonly because: 'signed-in' | 'granted' | 'off' }
+  | { readonly kind: 'clear'; readonly because: 'signed-in' | 'granted' | 'off' | 'automatic' }
+  /** An account on this chain is set to Never for ferrets: nothing is filled and nothing is asked. */
+  | { readonly kind: 'refused'; readonly message: string }
   /** Wait for the owner's yes on this card, which lists exactly these sign-ins. */
   | { readonly kind: 'asked'; readonly ask: string; readonly covers: readonly SignInId[] }
   | { readonly kind: 'unavailable'; readonly message: string };
@@ -171,9 +185,21 @@ export class JustInTimeGrants {
     if (!valid()) return { kind: 'unavailable', message: ENDED };
     const ask = chainAsk(chain);
     if (ask === undefined) return { kind: 'clear', because: 'signed-in' };
+    const switchOf = (id: SignInId): AccountSwitch => {
+      const node = chain.nodes.find(each => each.signIn === id);
+      return node === undefined ? 'ask-first' : this.deps.switchOf(node.account.id);
+    };
+    const never = ask.covers.find(id => switchOf(id) === 'never');
+    if (never !== undefined)
+      return {
+        kind: 'refused',
+        message: `Signing in ${placesOf(chain.nodes, [never]) || 'here'} is set to Never for ferrets, so nothing was filled. Ask the owner to change it if you need it.`,
+      };
     if (this.deps.strength() === 'off') return { kind: 'clear', because: 'off' };
     const now = this.deps.nowMs();
-    const uncovered = ask.covers.filter(id => !this.deps.ledger.covers(ferret, chain.profile, id, now));
+    const asking = ask.covers.filter(id => switchOf(id) !== 'auto');
+    if (asking.length === 0) return { kind: 'clear', because: 'automatic' };
+    const uncovered = asking.filter(id => !this.deps.ledger.covers(ferret, chain.profile, id, now));
     if (uncovered.length === 0) return { kind: 'clear', because: 'granted' };
     const known = await this.#standing(key);
     if (!valid()) return { kind: 'unavailable', message: ENDED };
