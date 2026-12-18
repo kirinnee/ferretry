@@ -205,7 +205,7 @@ including related pages, frames and popups. Clearing a field, opening another pa
 not make an opaque file safe. Restart that identity's browser to reset the in-memory taint; other identities are
 unaffected. Downloads generated in a protected context are cancelled and permanently unclaimable, and staging paths
 never contain page-provided names. An isolated new context has its own guard.
-The terminal quarantine remains 120 seconds. Normal answered input requests still add **zero seconds** of read delay.
+There is no terminal quarantine (removed 2026-12-17 on top of !A607): an answered input request adds **zero seconds** of read delay, for a terminal and for a page.
 Five seconds is the submitted-fill cleanup deadline, never permission to export unsafe bytes. A submitted plan/rule
 password fill clears two seconds before it, after about three seconds (previously about eight or 118). An unsubmitted
 fill (`submit=agent`) keeps the 120-second deadline and clears after about 118 seconds, so the agent can still submit.
