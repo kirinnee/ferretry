@@ -14,6 +14,7 @@
  * render the real message appears: no duplicate, no flicker, no gap.
  */
 import { applyDraftPiece, type SessionReplyDraft } from '@ferretry/core-ferrets/contract';
+import { isSpokenSend } from './ledger-placement.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
 
 /** What the chat holds of one draft. */
@@ -127,9 +128,14 @@ export interface DrawnRows {
   readonly memory: DraftMemory;
 }
 
-/** The index to put the draft at: after the last row that is not an undelivered send's ledger row. */
+/**
+ * The index to put the draft at: after the last row that is not an undelivered send's ledger row — except a SPOKEN turn's
+ * (`isSpokenSend`), which is part of the conversation: the reply to it is always below it, a draft included.
+ */
 const draftSlot = (entries: readonly TranscriptEntry[]): number =>
-  entries.findLastIndex(entry => entry.kind !== 'ledger') + 1;
+  entries.findLastIndex(
+    entry => entry.kind !== 'ledger' || (entry.ledger !== undefined && isSpokenSend(entry.ledger)),
+  ) + 1;
 
 /**
  * The rows to draw. `entries` are the transcript's (with the send ledger placed in them); `draft` is what the chat holds;

@@ -1,4 +1,5 @@
 import { type HandoffPointer, parseFerretryNotice, parseMessageAttachments } from '@ferretry/core-mailbox/contract';
+import { readVoiceMessage } from '../../contract/voice-markers.ts';
 import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
 import { markReplies } from './peer-delivery.ts';
 import { peerFrom } from './peer-message.ts';
@@ -384,21 +385,23 @@ export const placeLedgerRows = (
   const settled = unplaced
     .filter(record => isSettledUndelivered(record) && keepsItsRow(record, nowMs, view.expanded))
     .reverse();
-  const trailing = unplaced
+  const travelling = unplaced
     .filter(
       record =>
         !isSettledUndelivered(record) && (keepsItsRow(record, nowMs) || stillLanding(record, entries, worn, nowMs)),
     )
     .reverse();
+  const trailing = travelling.filter(record => !isSpokenSend(record));
   const conversation = entries.map((entry, index) => {
     const send = worn.get(index);
     return send === undefined ? entry : { ...entry, id: sendRowId(send.sendId), send };
   });
+  const timeline = settled.reduce(
+    (rows, record) => withSettledNote(rows, record, settledForm(record, nowMs, view.expanded)),
+    conversation,
+  );
   return markReplies([
-    ...settled.reduce(
-      (rows, record) => withSettledNote(rows, record, settledForm(record, nowMs, view.expanded)),
-      conversation,
-    ),
+    ...travelling.filter(isSpokenSend).reduce(withSpokenTurn, timeline),
     ...trailing.map(
       (record): TranscriptEntry => ({
         id: sendRowId(record.sendId),
@@ -409,6 +412,27 @@ export const placeLedgerRows = (
       }),
     ),
   ]);
+};
+
+/**
+ * Puts a SPOKEN turn that is still travelling into the timeline at the moment it was SAID: before the first row written
+ * after it was accepted, so the reply the ferret gives it (or the tool calls it runs for it) is always below it, however
+ * the browser learns of the send, the reply and the transcript row, and the same again after a reload. Every other
+ * travelling send stays under the conversation (it is queued behind what the agent is doing). Spoken turns arrive oldest
+ * first, so two keep the order they were said in; rows with no time stay where they are.
+ */
+const withSpokenTurn = (rows: readonly TranscriptEntry[], record: LedgerSendRecord): TranscriptEntry[] => {
+  const sentAt = instant(record.acceptedAt);
+  const after = sentAt === undefined ? -1 : rows.findIndex(row => row.at !== undefined && row.at > sentAt);
+  const index = after === -1 ? rows.length : after;
+  const turn: TranscriptEntry = {
+    id: sendRowId(record.sendId),
+    kind: 'ledger',
+    text: record.message,
+    ledger: record,
+    placement: 'chronological',
+  };
+  return [...rows.slice(0, index), turn, ...rows.slice(index)];
 };
 
 /**
@@ -449,6 +473,10 @@ export const isOwnSend = (record: LedgerSendRecord): boolean =>
   !isFerretryNoticeSend(record) &&
   ferretryFeatureOf(record) === undefined &&
   peerFrom(record.message).from === null;
+
+/** Is this the reader's own SPOKEN turn (voice mode sent it: `(voice) words`, with or without a cut note or the ON marker)? */
+export const isSpokenSend = (record: LedgerSendRecord): boolean =>
+  readVoiceMessage(record.message) !== null && isOwnSend(record);
 
 /** Ferretry's own notice, never the reader's words: a daemon sender, or text that reads as a notice. */
 export const isFerretryNoticeSend = (record: LedgerSendRecord): boolean =>
