@@ -1,6 +1,6 @@
 import { parseProcessFrame, parseHostFrame } from '../../../bus/lib/parse.ts';
 import { describe, expect, test } from 'bun:test';
-import type { BusClosed } from '../../../contract/bus/index.ts';
+import { BUS_ERROR_SENTENCES, type BusClosed } from '../../../contract/bus/index.ts';
 import {
   FORWARD_HELD_FRAMES,
   Forwarder,
@@ -418,5 +418,115 @@ describe('forwarding admission boundaries', () => {
     expect(parseProcessFrame({ t: 'stream-close', stream: prefixed('n', 's'.repeat(65)) })).toBeUndefined();
     expect(parseProcessFrame({ t: 'stream-close', stream: prefixed('bad name', 's'.repeat(64)) })).toBeUndefined();
     expect(splitId('name/part/last')).toEqual({ name: 'name', id: 'part/last' });
+  });
+});
+
+describe('streams a link leaves open in the shared engine', () => {
+  const open = (stream: string): unknown => ({
+    t: 'stream-open',
+    stream,
+    caller: 'work',
+    topic: 'tail',
+    from: 'none',
+    window: 4,
+  });
+  const closedEnd = (stream: string): unknown => ({
+    t: 'stream-end',
+    stream,
+    error: { code: 'closed', sentence: BUS_ERROR_SENTENCES.closed },
+  });
+  const streams = (): { inner: Port; outer: Port } => {
+    const inner = new Port();
+    const outer = new Port();
+    new Forwarder('h1', inner, outer);
+    return { inner, outer };
+  };
+
+  test('ending the link closes each stream the engine serves for it and ends each one the engine follows through it', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    inner.hear(open('s1'));
+    inner.hear(open('s2'));
+    outer.hear(open('h1/e1'));
+    outer.hear(open('h1/e2'));
+    outer.sent.length = 0;
+    // Act
+    inner.close();
+    // Assert
+    expect(outer.sent).toEqual([
+      { t: 'stream-close', stream: 'h1/s1' },
+      { t: 'stream-close', stream: 'h1/s2' },
+      closedEnd('h1/e1'),
+      closedEnd('h1/e2'),
+    ]);
+    expect(outer.closedWith).toBeUndefined();
+  });
+
+  test('the same settling happens when the shared transport is what closed, and only once', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    inner.hear(open('s1'));
+    outer.sent.length = 0;
+    // Act
+    outer.close();
+    inner.close();
+    // Assert
+    expect(outer.sent).toEqual([{ t: 'stream-close', stream: 'h1/s1' }]);
+  });
+
+  test('a stream either side already finished is not settled again', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    inner.hear(open('s1')); // the follower closes it
+    inner.hear({ t: 'stream-close', stream: 's1' });
+    inner.hear(open('s2')); // the engine ends it
+    outer.hear({ t: 'stream-end', stream: 'h1/s2' });
+    outer.hear(open('h1/e1')); // the engine closes its follow
+    outer.hear({ t: 'stream-close', stream: 'h1/e1' });
+    outer.hear(open('h1/e2')); // the inner server ends it
+    inner.hear({ t: 'stream-end', stream: 'e2' });
+    outer.sent.length = 0;
+    // Act
+    inner.close();
+    // Assert
+    expect(outer.sent).toEqual([]);
+  });
+
+  test('a link never settles a stream that belongs to another link', () => {
+    // Arrange
+    const outer = new Port();
+    const one = new Port();
+    const two = new Port();
+    new Forwarder('h1', one, outer);
+    new Forwarder('h2', two, outer);
+    two.hear(open('s1'));
+    outer.hear(open('h2/e1'));
+    outer.sent.length = 0;
+    // Act
+    one.close();
+    // Assert
+    expect(outer.sent).toEqual([]);
+    expect(two.closedWith).toBeUndefined();
+  });
+
+  test('a peer that opens a stream id the engine still holds open closes its link malformed', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    inner.hear(open('s1'));
+    // Act
+    inner.hear(open('s1'));
+    // Assert
+    expect(inner.closedWith?.code).toBe('malformed');
+    expect(outer.sent.at(-1)).toEqual({ t: 'stream-close', stream: 'h1/s1' });
+  });
+
+  test('a full shared transport drops the settling frames without throwing', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    inner.hear(open('s1'));
+    outer.answer = 'full';
+    // Act + Assert
+    expect(() => inner.close()).not.toThrow();
+    expect(inner.closedWith).toBeDefined();
   });
 });

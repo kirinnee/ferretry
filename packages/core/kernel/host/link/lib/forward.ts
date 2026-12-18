@@ -4,6 +4,7 @@
  * stripped there; unrelated forwarders ignore it. Requests in either direction therefore have the same isolation as
  * their replies. A peer cannot choose another crossing by putting a namespace in its own raw id.
  */
+import { fail } from '../../../bus/lib/answers.ts';
 import { parseProcessFrame } from '../../../bus/lib/parse.ts';
 import type { BusClosed, BusCloseCode } from '../../../contract/bus/index.ts';
 import type { Cancel } from '../../../contract/ports/clock.ts';
@@ -72,9 +73,18 @@ const malformed: BusClosed = {
  * engine's. It carries only EXCHANGE frames (requests, answers, cancels, events, streams): a hello, a beat or a drain belongs to
  * ONE bus and never crosses. An outward frame that cannot be rewritten (a frame with no id) closes
  * the link `malformed`; a destination that stays full past {@link FORWARD_HELD_FRAMES} frames closes the link `overflow`. The shared engine stays up.
+ *
+ * The shared engine outlives this link, so a stream this link opened there must not outlive it. The forwarder therefore keeps
+ * the engine-side ids of the streams crossing it, per direction, and when the link ends it settles each one: a stream the
+ * engine SERVES for the link (the inner side follows it) is closed, and a stream the engine FOLLOWS through the link (the
+ * inner side serves it) is ended `closed`, so no source watcher, caps slot or waiting consumer stays behind.
  */
 export class Forwarder {
   private readonly held: { inward: unknown[]; outward: unknown[] } = { inward: [], outward: [] };
+  /** Engine-side ids of streams the engine serves for this link (the inner side follows them). */
+  private readonly served = new Set<string>();
+  /** Engine-side ids of streams the engine follows through this link (the inner side serves them). */
+  private readonly followed = new Set<string>();
   private stops: Cancel[] = [];
   private done = false;
 
@@ -109,10 +119,28 @@ export class Forwarder {
       this.end(malformed);
       return;
     }
+    if (!this.track(direction, direction === 'outward' ? rewritten.frame : frame)) {
+      this.end(malformed);
+      return;
+    }
     const queue = this.held[direction];
     queue.push(rewritten.frame);
     this.flush(direction);
     if (queue.length > FORWARD_HELD_FRAMES) this.end(overflow);
+  }
+
+  /** Note the stream lifecycle on the engine's ids. False: the peer reused a stream id the engine still holds open. */
+  private track(direction: 'outward' | 'inward', frame: unknown): boolean {
+    const { t, stream } = frame as { readonly t: string; readonly stream?: string };
+    if (stream === undefined) return true;
+    // Outward, the inner side is the follower of `served` streams and the server of `followed` ones; inward is the mirror.
+    const [mine, theirs] = direction === 'outward' ? [this.served, this.followed] : [this.followed, this.served];
+    if (t === 'stream-open') {
+      if (mine.has(stream)) return false;
+      mine.add(stream);
+    } else if (t === 'stream-close') mine.delete(stream);
+    else if (t === 'stream-end') theirs.delete(stream);
+    return true;
   }
 
   private flush(direction: 'outward' | 'inward'): void {
@@ -131,6 +159,10 @@ export class Forwarder {
     for (const stop of this.stops) stop();
     this.held.inward.length = 0;
     this.held.outward.length = 0;
+    for (const stream of this.served) this.outer.send({ t: 'stream-close', stream });
+    for (const stream of this.followed) this.outer.send({ t: 'stream-end', stream, error: fail('closed').error });
+    this.served.clear();
+    this.followed.clear();
     this.inner.close(closed);
   }
 }

@@ -156,6 +156,78 @@ describe('daemon streams through trusted link namespaces', () => {
     });
   });
 
+  test('a link that ends settles its streams in the shared engine, so a sibling link still gets caps', async () => {
+    // Arrange: one caller may hold two streams on the shared engine, so a leaked pair would starve the sibling.
+    const clock = fixedClock();
+    const hostPort = new MemoryTransport<BusFrame>();
+    const outer = new MemoryTransport<BusFrame>();
+    hostPort.peer = outer as MemoryTransport<unknown>;
+    outer.peer = hostPort as MemoryTransport<unknown>;
+    const limits = { maxStreamWindow: 4, maxStreamsPerCaller: 2 };
+    const hostSource = new Source();
+    const subject = new BusEngine({
+      side: 'host',
+      clock,
+      transport: hostPort as SizedTransport<never>,
+      admit: () => ({ ok: true, welcome: welcome(limits) }),
+      methods: {},
+      handlers: {},
+      sources: { tail: hostSource },
+    });
+    subject.start();
+    hostPort.receive(HELLO);
+    const processSources = [new Source(), new Source()];
+    const ports = [new MemoryTransport<BusFrame>(), new MemoryTransport<BusFrame>()];
+    const processes = ports.map((processPort, i) => {
+      const inner = new MemoryTransport<BusFrame>();
+      inner.peer = processPort as MemoryTransport<unknown>;
+      processPort.peer = inner as MemoryTransport<unknown>;
+      new Forwarder(`h${i + 1}`, inner, outer);
+      const process = new BusEngine({
+        side: 'process',
+        clock,
+        transport: processPort as SizedTransport<never>,
+        hello: HELLO,
+        methods: {},
+        handlers: {},
+        sources: { tail: processSources[i]! },
+      });
+      process.start();
+      processPort.receive(welcome(limits));
+      return process;
+    });
+    await settle();
+    const heard = (): StreamEvent<BusPayload, BusPayload>[] => [];
+    const servedByEngine = heard();
+    const followedByEngine = heard();
+    const siblingServed = heard();
+    // Act: h1 follows the engine's stream and the engine follows h1's; then h1's link ends.
+    processes[0]!.peer<BusApi>({ caller: OWNER }).open('tail', 'none', event => servedByEngine.push(event));
+    subject
+      .peer<BusApi>({ caller: OWNER, principal: PRINCIPAL, forwardName: 'h1' })
+      .open('tail', 'none', event => followedByEngine.push(event));
+    await settle();
+    const before = { watching: hostSource.stopped, served: servedByEngine.length, followed: followedByEngine.length };
+    ports[0]!.close();
+    await settle();
+    processes[1]!.peer<BusApi>({ caller: OWNER }).open('tail', 'none', event => siblingServed.push(event));
+    await settle();
+    // Assert
+    expect(before.watching).toBe(0);
+    expect(before.served).toBeGreaterThan(0);
+    expect(before.followed).toBeGreaterThan(0);
+    expect(hostSource.stopped).toBe(1);
+    expect(followedByEngine.at(-1)).toMatchObject({ kind: 'end', error: { code: 'closed' } });
+    expect(siblingServed[0]).toMatchObject({ kind: 'reset' });
+    expect(siblingServed.some(event => event.kind === 'end')).toBe(false);
+    expect(hostPort.closedWith).toBeUndefined();
+    hostPort.close();
+    ports.forEach(port => {
+      port.close();
+    });
+    await settle();
+  });
+
   test.each(['bad/name', '', 'bad name', 'n'.repeat(65)])(
     'refuses an invalid trusted namespace %j',
     async forwardName => {
