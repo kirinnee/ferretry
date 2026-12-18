@@ -48,6 +48,14 @@ const DEATH: LeadCause = {
   outcome: { status: 'left', why: { code: 'hourly_cap', times: 3, cap: 3 } },
 };
 
+/** The death cause, at another instant. */
+const diedAt = (at: string): LeadCause => ({
+  kind: 'died',
+  dying: 'died because the agent crashed (exit 2)',
+  diedAt: at,
+  outcome: { status: 'left', why: { code: 'hourly_cap', times: 3, cap: 3 } },
+});
+
 const request = (overrides: Partial<LeadRequest> = {}): LeadRequest => ({
   sessionId: 'child',
   cause: DEATH,
@@ -876,6 +884,102 @@ describe('a lead that never reads its notice', () => {
       should(h.notes).have.length(0);
       should(Object.values(h.stored())[0]?.to).equal('lead');
     }
+  });
+
+  /** `count` told causes (each its own key), delivered to the lead, whose receipts are then 31 minutes old. */
+  async function agedCauses(count: number, state: State) {
+    const h = harness(FLEET());
+    const asked: string[] = [];
+    h.ports.passiveRead = async (_lead, sendId) => {
+      asked.push(sendId);
+      return state;
+    };
+    for (let index = 1; index <= count; index++)
+      await h.teller.tell(request({ causeKey: `child@${index}`, cause: diedAt(`2026-12-18T17:${index}:00.000Z`) }));
+    while (Object.values(h.stored()).some(record => record.pending === true)) await h.teller.reconcile();
+    h.advance(31 * MIN);
+    return { h, asked };
+  }
+
+  it('should remember an absent answer, and never ask about that notice again', async () => {
+    // Arrange
+    const { h, asked } = await agedCauses(1, 'absent');
+
+    // Act
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+
+    // Assert
+    should(asked).have.length(1);
+    should(h.notes).have.length(0);
+  });
+
+  it('should ask again after a failed answer, since a failure is not knowledge', async () => {
+    // Arrange
+    const { h, asked } = await told('throws');
+
+    // Act
+    h.advance(31 * MIN);
+    await h.teller.reconcile();
+    await h.teller.reconcile();
+
+    // Assert
+    should(asked).have.length(2);
+    should(h.notes).have.length(0);
+  });
+
+  it('should ask at most eight questions in one drain, and the rest on the next ones', async () => {
+    // Arrange
+    const { h, asked } = await agedCauses(10, 'absent');
+
+    // Act
+    await h.teller.reconcile();
+    const first = asked.length;
+    await h.teller.reconcile();
+    const second = asked.length;
+    await h.teller.reconcile();
+
+    // Assert: each notice is asked once; none is asked twice.
+    should(first).equal(8);
+    should(second).equal(10);
+    should(asked.length).equal(10);
+    should(new Set(asked).size).equal(10);
+  });
+
+  it('should not let a probe spend the delivery budget, nor deliver past the budget of eight', async () => {
+    // Arrange: one aged notice that was never read, listed AFTER eight reports still to be told.
+    const { h } = await agedCauses(1, 'unread');
+    const [old] = Object.entries(h.stored());
+    for (let index = 1; index <= 8; index++)
+      await h.teller.tell(
+        request({ causeKey: `child@fresh${index}`, cause: diedAt(`2026-12-18T17:5${index}:00.000Z`) }),
+      );
+    await h.ports.memory.write(
+      Object.fromEntries([...Object.entries(h.stored()).filter(([key]) => key !== old?.[0]), old!]),
+    );
+
+    // Act
+    await h.teller.reconcile();
+    const early = h.notes.length;
+    await h.teller.reconcile();
+
+    // Assert: the eight deliveries used the budget, so the owner fallback waited one drain; it is not lost.
+    should(early).equal(0);
+    should(h.notes).have.length(1);
+    should(h.notes[0]?.why).containEql('did not read its notice');
+  });
+
+  it('should not ask more than eight questions even when each answer is "unread"', async () => {
+    // Arrange
+    const { h, asked } = await agedCauses(10, 'unread');
+
+    // Act
+    await h.teller.reconcile();
+
+    // Assert
+    should(asked).have.length(8);
+    should(h.notes).have.length(8);
   });
 
   it('should not probe a cause that is no longer open, or a lead that has finished (that is the handoff)', async () => {

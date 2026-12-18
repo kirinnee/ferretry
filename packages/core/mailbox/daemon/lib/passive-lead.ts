@@ -102,9 +102,9 @@ export async function passiveSend(
   return { ferret, disposition: 'delivered', sendId, fate: 'delivered' };
 }
 
-/** A turn that was withdrawn, cancelled or never proven to land did not carry what it was offered. */
+/** A turn that was withdrawn, cancelled, proven absent (timed out) or never proven to land did not carry what it was offered. */
 const carried = (row: SendRecord): boolean =>
-  row.fate !== 'withdrawn' && row.fate !== 'cancelled' && row.fate !== 'unaccounted';
+  row.fate !== 'withdrawn' && row.fate !== 'cancelled' && row.fate !== 'unaccounted' && row.fate !== 'timed_out';
 
 /**
  * The pending passive notices, as ONE daemon-authored block that follows the sender's own words. The block is stored on
@@ -129,8 +129,12 @@ export const carriedFields = (
 ): Pick<SendRecord, 'passiveBlock' | 'passiveNotices'> =>
   carry === undefined || carry.notices.length === 0 ? {} : { passiveBlock: carry.block, passiveNotices: carry.notices };
 
-/** Whether the lead has read a passive notice: a carrying turn that landed, or not yet. `absent`: no such notice. */
+/**
+ * Whether the lead has read a passive notice: only a carrying turn that LANDED (`delivered`) counts. An in-flight
+ * (`accepted`/`queued`) turn has taken the notice for `passiveBlock` but has not been read yet. `absent`: no such notice.
+ */
 export function passiveState(rows: readonly SendRecord[], sendId: string): 'read' | 'unread' | 'absent' {
-  if (rows.filter(carried).some(row => row.passiveNotices?.includes(sendId) === true)) return 'read';
+  if (rows.some(row => carried(row) && row.fate === 'delivered' && row.passiveNotices?.includes(sendId) === true))
+    return 'read';
   return rows.some(row => row.sendId === sendId && row.passive === true) ? 'unread' : 'absent';
 }

@@ -35,6 +35,9 @@ import type { WardenSessionView } from './types.ts';
 /** How long a lead may leave a passive notice unread before the owner gets the quiet fallback. */
 const LEAD_UNREAD_MS = 30 * 60_000;
 
+/** At most this many "was it read?" questions per drain; they never spend the delivery budget. */
+const MAX_PROBES = 8;
+
 /** How long a resolved receipt is remembered. Pending and unresolved incidents survive until reconciliation. */
 export const LEAD_TOLD_RETENTION_MS = 24 * 60 * 60_000;
 
@@ -206,6 +209,8 @@ export class WardenLeadTeller {
   /** Tellings run one at a time, so two paths seeing the same cause at once tell it once. */
   private chain: Promise<unknown> = Promise.resolve();
   private draining = false;
+  /** Notices whose receipt is gone from the lead's ledger (`absent`): asked once, never again each drain. */
+  private readonly absentProbes = new Set<string>();
 
   constructor(private readonly ports: WardenLeadTellerPorts) {}
 
@@ -329,8 +334,9 @@ export class WardenLeadTeller {
       // ONE read of the fleet for the whole drain, outside the chain: a remedy's tell queues behind nothing slow.
       const fleet = await this.ports.fleet();
       let budget = 8;
+      let probes = MAX_PROBES;
       for (const key of keys) {
-        if (budget === 0) break;
+        if (budget === 0 && probes === 0) break;
         const plan = this.chain.then(async () => {
           let memory = pruneLeadTold(parseLeadToldMemory(await this.ports.memory.read()), this.ports.nowMs());
           const record = memory[key];
@@ -362,6 +368,7 @@ export class WardenLeadTeller {
             return record.to === 'lead' &&
               record.read !== true &&
               record.lead !== undefined &&
+              !this.absentProbes.has(key + ':' + record.lead) &&
               waited >= LEAD_UNREAD_MS &&
               this.ports.passiveRead !== undefined
               ? { payload, memory, probe: record.lead }
@@ -373,10 +380,17 @@ export class WardenLeadTeller {
         const next = await plan;
         if (next === undefined) continue;
         if (next.probe !== undefined) {
-          const state = await this.ports.passiveRead?.(next.probe, leadSendId(key, next.probe)).catch(() => 'absent');
+          // A probe spends the PROBE budget, not the delivery budget: one drain asks at most MAX_PROBES questions.
+          if (probes === 0) continue;
+          probes--;
+          const state = await this.ports
+            .passiveRead?.(next.probe, leadSendId(key, next.probe))
+            .catch((): 'failed' => 'failed');
           if (state === 'read') await this.markRead(key);
+          if (state === 'absent') this.absentProbes.add(key + ':' + next.probe);
           if (state !== 'unread') continue;
         }
+        if (budget === 0) continue;
         budget--;
         await this.deliver(key, next.payload, next.memory, fleet, next.probe);
       }

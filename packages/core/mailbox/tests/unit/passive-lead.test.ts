@@ -37,7 +37,7 @@ describe('passive lead inbox', () => {
   });
   test('a turn that was withdrawn, cancelled or never proven to land leaves the notices pending', () => {
     const normal: SendRecord = { ...receipt, passive: undefined, sendId: 'normal', passiveNotices: ['incident'] };
-    for (const fate of ['withdrawn', 'cancelled', 'unaccounted'] as const)
+    for (const fate of ['withdrawn', 'cancelled', 'unaccounted', 'timed_out'] as const)
       expect(passiveBlock([receipt, { ...normal, fate }]).notices).toEqual(['incident']);
     expect(passiveBlock([receipt, { ...normal, fate: 'accepted' }]).notices).toEqual([]);
   });
@@ -51,6 +51,13 @@ describe('passive lead inbox', () => {
     expect(passiveState([receipt], 'incident')).toBe('unread');
     expect(passiveState([receipt, { ...normal, fate: 'unaccounted' }], 'incident')).toBe('unread');
     expect(passiveState([receipt, { ...normal, fate: 'withdrawn' }], 'incident')).toBe('unread');
+    // Proven absent: not carried, so not read — the notice is re-offered and the owner fallback still applies.
+    expect(passiveState([receipt, { ...normal, fate: 'timed_out' }], 'incident')).toBe('unread');
+    // In flight has taken the notice (passiveBlock) but a turn that has not landed has not been read.
+    for (const fate of ['accepted', 'queued'] as const) {
+      expect(passiveState([receipt, { ...normal, fate }], 'incident')).toBe('unread');
+      expect(passiveBlock([receipt, { ...normal, fate }]).notices).toEqual([]);
+    }
     expect(passiveState([receipt, normal], 'incident')).toBe('read');
   });
   test('quiet callers never revive, and say what they are', () => {
