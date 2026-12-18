@@ -57,6 +57,7 @@ export function resolveChannel(
   }
   if (asked === 'typed') return { channel: 'typed' };
   if (asked === 'protocol') return { channel: 'protocol' };
+  if (protocol.defaultChannel === 'typed') return { channel: 'typed' };
   return { channel: liveRepliesOn ? 'protocol' : 'typed' };
 }
 

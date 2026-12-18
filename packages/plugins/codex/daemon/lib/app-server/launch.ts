@@ -38,7 +38,7 @@ const OVERRIDE_FLAGS: ReadonlySet<string> = new Set(['-c', '--config']);
 
 /**
  * The configuration overrides of a Codex argv, in order, each as the pair of words that spells it (`-c` then its value,
- * `--config` then its value, or the one-word `--config=value`). Nothing else: the TUI's own flags (`--model`, the
+ * `--config` then its value, or the one-word `--config=value` / `-ckey=value`). Nothing else: the TUI's own flags (`--model`, the
  * permission switches, `--add-dir`, `--no-alt-screen`) are not the server's. The executable (index 0) and a `resume
  * <id>` are never read as one.
  */
@@ -49,28 +49,91 @@ export function configOverrides(argv: readonly string[]): readonly string[] {
     if (OVERRIDE_FLAGS.has(word) && at + 1 < argv.length) {
       kept.push(word, argv[at + 1] as string);
       at += 1;
-    } else if (word.startsWith('--config=')) kept.push(word);
+    } else if (word.startsWith('--config=') || (word.startsWith('-c') && word.length > 2)) kept.push(word);
   }
   return kept;
+}
+
+/** Remote TUIs refuse workspace roots and, on resume, permission overrides. The server retains both. */
+export function protocolWorkspaceArguments(
+  argv: readonly string[],
+  configuredRoots: unknown = [],
+): {
+  readonly argv: readonly string[];
+  readonly roots: readonly string[];
+} {
+  const rootsOf = (value: unknown): string[] => {
+    if (!Array.isArray(value) || !value.every(root => typeof root === 'string'))
+      throw new Error('Codex workspace writable_roots must be an array of paths');
+    return value;
+  };
+  let roots = rootsOf(configuredRoots);
+  const additions: string[] = [];
+  const kept: string[] = [];
+  const resuming = argv[1] === 'resume';
+  for (let at = 0; at < argv.length; at++) {
+    const word = argv[at] as string;
+    if (resuming && /^(?:--ask-for-approval|--sandbox)(?:=|$)/u.test(word)) {
+      if (!word.includes('=')) at++;
+      continue;
+    }
+    if (word === '--add-dir') {
+      const path = argv[++at];
+      if (path === undefined) throw new Error('Codex --add-dir needs a path');
+      additions.push(path);
+      continue;
+    }
+    if (word.startsWith('--add-dir=')) {
+      additions.push(word.slice('--add-dir='.length));
+      continue;
+    }
+    const paired = OVERRIDE_FLAGS.has(word);
+    const assignment = paired
+      ? argv[at + 1]
+      : word.startsWith('--config=')
+        ? word.slice('--config='.length)
+        : word.startsWith('-c') && word.length > 2
+          ? word.slice(2).replace(/^=/u, '')
+          : undefined;
+    const key = assignment?.split('=', 1)[0]?.replace(/["'\s]/gu, '');
+    if (resuming && (key === 'approval_policy' || key === 'sandbox_mode')) {
+      if (paired) at++;
+      continue;
+    }
+    if (key === 'sandbox_workspace_write.writable_roots' || key === 'sandbox_workspace_write') {
+      const parsed = Bun.TOML.parse(assignment as string) as { sandbox_workspace_write: { writable_roots?: unknown } };
+      const declared = parsed.sandbox_workspace_write.writable_roots;
+      if (declared !== undefined) {
+        roots = rootsOf(declared);
+        if (paired) at++;
+        continue;
+      }
+    }
+    kept.push(word);
+    if (paired && assignment !== undefined) kept.push(argv[++at] as string);
+  }
+  return { argv: kept, roots: [...new Set([...roots, ...additions])] };
 }
 
 /**
  * The words that run a protocol launch, to follow the `env` (and the pinned `PATH` prefix) a launch is wrapped in:
  * `sh -c <script>`. The script starts the app-server in the background with its output in a log file, waits at most
- * {@link APP_SERVER_WAIT_LOOKS} looks for its socket, and then `exec`s the TUI (the argv it was given, `--remote` in it)
- * in the same process, so the pane's one pid is the TUI's and the server is its child: ending the pane ends both.
+ * {@link APP_SERVER_WAIT_LOOKS} looks for its socket, then supervises the TUI and server as children. Exit or HUP terminates both, with KILL after one second. A live
+ * socket is never unlinked; a bounded proxy probe must fail before a stale socket is removed.
  *
  * `argv` is the TUI's whole argv, the executable first.
  */
 export function protocolPaneCommand(input: {
   readonly argv: readonly string[];
   readonly home: string;
+  /** Original argv, before removing workspace flags the remote TUI refuses. */
+  readonly serverArgv?: readonly string[];
   /** Configuration the SERVER alone takes (`-c key=value` pairs), after the ones the TUI argv carries. */
   readonly serverOverrides?: readonly string[];
   /** How many looks for the socket, one {@link APP_SERVER_WAIT_STEP_SECONDS} apart. Absent: {@link APP_SERVER_WAIT_LOOKS}. */
   readonly looks?: number;
 }): readonly string[] {
-  const { argv, home, serverOverrides = [], looks = APP_SERVER_WAIT_LOOKS } = input;
+  const { argv, home, serverArgv = argv, serverOverrides = [], looks = APP_SERVER_WAIT_LOOKS } = input;
   const executable = argv[0] as string;
   const socket = appServerSocketPath(home);
   const folder = `${home}/${APP_SERVER_FOLDER}`;
@@ -79,17 +142,49 @@ export function protocolPaneCommand(input: {
     // A shell trace would print the environment into the pane.
     'set +x',
     `mkdir -p ${q(folder)} && chmod 700 ${q(folder)} || exit 1`,
-    // A socket an earlier server left must never read as this one's.
+    // Probe through Codex itself. EOF closes a successful proxy; a bounded probe that hangs is treated as live.
+    `if [ -S ${q(socket)} ]; then`,
+    `  ${q(executable)} app-server proxy --sock ${q(socket)} </dev/null >/dev/null 2>&1 &`,
+    '  fy_probe=$!',
+    '  (sleep 1; kill -KILL "$fy_probe" 2>/dev/null) &',
+    '  fy_guard=$!',
+    '  wait "$fy_probe"; fy_probe_status=$?',
+    '  kill "$fy_guard" 2>/dev/null; wait "$fy_guard" 2>/dev/null',
+    '  if [ "$fy_probe_status" -eq 0 ] || [ "$fy_probe_status" -ge 128 ]; then',
+    "    echo 'codex app-server socket is still live; refusing to replace it' >&2",
+    '    exit 1',
+    '  fi',
+    'fi',
     `rm -f ${q(socket)}`,
     [
       q(executable),
       'app-server',
       '--listen',
       q(remoteAddress(socket)),
-      ...[...configOverrides(argv), ...serverOverrides].map(q),
+      ...[...configOverrides(serverArgv), ...serverOverrides].map(q),
       `</dev/null >>${q(`${folder}/${APP_SERVER_LOG}`)} 2>&1 &`,
     ].join(' '),
     'fy_app=$!',
+    'fy_tui=',
+    'fy_cleanup() {',
+    '  trap "" HUP INT TERM',
+    '  kill -TERM "$fy_app" 2>/dev/null',
+    '  [ -z "$fy_tui" ] || kill -TERM "$fy_tui" 2>/dev/null',
+    '  fy_grace=0',
+    '  while kill -0 "$fy_app" 2>/dev/null || { [ -n "$fy_tui" ] && kill -0 "$fy_tui" 2>/dev/null; }; do',
+    '    fy_grace=$((fy_grace + 1))',
+    '    [ "$fy_grace" -le 10 ] || break',
+    '    sleep 0.1',
+    '  done',
+    '  kill -KILL "$fy_app" 2>/dev/null',
+    '  [ -z "$fy_tui" ] || kill -KILL "$fy_tui" 2>/dev/null',
+    '  wait "$fy_app" 2>/dev/null',
+    '  [ -z "$fy_tui" ] || wait "$fy_tui" 2>/dev/null',
+    '}',
+    'trap fy_cleanup EXIT',
+    "trap 'exit 129' HUP",
+    "trap 'exit 130' INT",
+    "trap 'exit 143' TERM",
     'fy_looks=0',
     `while [ ! -S ${q(socket)} ]; do`,
     '  fy_looks=$((fy_looks + 1))',
@@ -101,7 +196,11 @@ export function protocolPaneCommand(input: {
     '  fi',
     `  sleep ${APP_SERVER_WAIT_STEP_SECONDS}`,
     'done',
-    `exec ${argv.map(q).join(' ')}`,
+    `${argv.map(q).join(' ')} <&0 &`,
+    'fy_tui=$!',
+    'wait "$fy_tui"',
+    'fy_status=$?',
+    'exit "$fy_status"',
   ].join('\n');
   return ['sh', '-c', script];
 }

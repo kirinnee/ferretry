@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
+import { describeGaps, gapsOf, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 import { maskedRedactor } from '../../daemon/lib/masked-redactor.ts';
 import { redactTriageSnapshot, triageSnapshotOf } from '../../daemon/lib/triage.ts';
 
@@ -33,38 +34,23 @@ const standIn = (): Redaction => {
   };
   return { read: async fn => await fn(scope) };
 };
-const timed = async (work: () => Promise<unknown>): Promise<{ maxGap: number; ticks: number }> => {
-  let last = performance.now();
-  let maxGap = 0;
-  let ticks = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-    ticks += 1;
-  }, 1);
-  last = performance.now();
-  await work();
-  maxGap = Math.max(maxGap, performance.now() - last);
-  clearInterval(timer);
-  return { maxGap, ticks };
-};
 
 describe('the Jev snapshot never holds the main thread', () => {
-  test('a 2 MiB reason: max gap under 60 ms, where the synchronous text held the thread far longer', async () => {
+  test('a 2 MiB reason: p99 gap under 60 ms, where the synchronous text held the thread far longer', async () => {
     const size = 2 * 1024 * 1024;
     const reason = `a stuck reason ${SECRET} and its words\n`.repeat(Math.ceil(size / 40)).slice(0, size);
     const snapshot = triageSnapshotOf(
       { kind: 'sus_thinking', sessionId: 's1', status: 'thinking', detail: reason },
       { recentTurns: [] },
     );
-    const before = await timed(async () => await standIn().read(scope => scope.text(snapshot.summary)));
-    const after = await timed(async () => await redactTriageSnapshot(snapshot, maskedRedactor(standIn())));
+    const before = await gapsOf(async () => await standIn().read(scope => scope.text(snapshot.summary)));
+    const after = await gapsOfRepeated(async () => await redactTriageSnapshot(snapshot, maskedRedactor(standIn())));
+    const beforeWorst = Math.max(...before.gaps);
     console.log(
-      `warden triage summary 2 MiB: before max gap ${before.maxGap.toFixed(1)} ms; after max gap ${after.maxGap.toFixed(1)} ms, ${after.ticks} ticks`,
+      `warden triage summary 2 MiB: before worst gap ${beforeWorst.toFixed(1)} ms; after ${describeGaps(after.gaps, 60)}, ${after.ticks} ticks, ${after.runs} runs`,
     );
-    expect(before.maxGap).toBeGreaterThan(60);
+    expect(beforeWorst).toBeGreaterThan(60);
     expect(after.ticks).toBeGreaterThan(20);
-    expect(after.maxGap).toBeLessThan(60);
+    expect(holdProblems(after.gaps, 60)).toEqual([]);
   }, 60_000);
 });

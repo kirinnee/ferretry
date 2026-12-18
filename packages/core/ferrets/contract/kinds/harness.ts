@@ -326,6 +326,8 @@ export interface HarnessProtocolFact {
   readonly streams: boolean;
   /** Whether a pane route exists to fall back to ("use it normally"). `false`: the protocol is the only route. */
   readonly typedRoute: boolean;
+  /** An offered protocol may stay opt-in until its production consumers are wired. Absent: follow Live replies. */
+  readonly defaultChannel?: 'typed';
   /** One line: the version, the date and the numbers that make `streams` true or false. */
   readonly evidence: string;
 }

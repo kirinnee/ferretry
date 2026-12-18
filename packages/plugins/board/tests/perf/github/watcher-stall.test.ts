@@ -5,6 +5,7 @@ import { GitHubWatcher, UnfiledRefiler } from '../../../daemon/lib/github/index.
 import { boardTask, FakeLanes, ferretActor, lanes, NOW, PROJECT, world } from '../../unit/board/support.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { answer, prNode, prUrl } from '../../unit/github/support.ts';
+import { GapTally } from '@ferretry/std/testing/gaps';
 
 /**
  * The stall family (a live board of ~3,600 tasks answered /healthz over 250 ms while the watcher wrote tasks): the
@@ -154,13 +155,13 @@ describe('the watcher tick on a 3,600-card board', () => {
     // counts every moment a loaded shared runner took the CPU away (here, 96 busy processes on 32 cores stretched a
     // ~30 ms slice to 136 ms with the same code). A slice that really holds the loop burns CPU for the whole gap, so it
     // still fails; a preempted one does not.
-    let longestSlice = 0;
+    const slices = new GapTally(1); // millions of turns: only the 1 ms+ ones are kept, the rest are counted
     let sampling = true;
     const sampler = (async () => {
       while (sampling) {
         const from = cpuMs();
         await yieldToLoop();
-        longestSlice = Math.max(longestSlice, cpuMs() - from);
+        slices.add(cpuMs() - from);
       }
     })();
     const report = await watcher.tick();
@@ -168,6 +169,7 @@ describe('the watcher tick on a 3,600-card board', () => {
     await sampler;
 
     should(report.written.length).equal(TASKS);
-    should(longestSlice).be.below(MAX_SLICE_MS);
+    console.log(`watcher-stall: ${slices.describe(MAX_SLICE_MS)} (CPU ms)`);
+    should(slices.problems(MAX_SLICE_MS)).eql([]);
   }, 120_000);
 });

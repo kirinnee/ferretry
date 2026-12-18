@@ -7,6 +7,8 @@ import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/ke
 import { ok } from '@ferretry/std';
 import should from 'should';
 import { CODEX_OFFLINE_LAUNCH_ERROR, codexLaunchFailure } from '@ferretry/plugin-runtimes/contract';
+import { resolveChannel } from '../../../runtimes/contract/channel.ts';
+import { CODEX_FACTS } from '../../daemon/lib/facts.ts';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
 import { realClock } from '../support/ports.ts';
 import { codexCompactPrompt, tomlString, tomlTables } from '../../daemon/lib/index.ts';
@@ -711,6 +713,70 @@ describe('the Codex harness: the channel a launch runs on', () => {
   ] as const;
 
   for (const [name, launch] of launches) {
+    it(`a protocol runtime's ${name} merges settings-document roots with add-dir paths`, async () => {
+      const items = new Map([
+        [
+          'workspace',
+          {
+            settings: { sandbox_workspace_write: { writable_roots: ['/work/config'] } },
+            flags: ['--add-dir=/work/shared'],
+          },
+        ],
+      ]);
+      const protocol = harnessOver(LOCATED, 'auto', undefined, items, undefined, undefined, async () => 'protocol');
+      const run = fakeRunner();
+      await launch(protocol.harness, run.runner);
+      const script = scriptOf(run.seen[0]?.spec.command ?? []);
+      should(script).containEql(
+        `sandbox_workspace_write.writable_roots=["/work/config","/work/shared","${HOME}/codex-correlation/unreachable"]`,
+      );
+    });
+    it(`a protocol runtime's ${name} keeps configured roots and settings flags on the right process`, async () => {
+      const items = new Map([
+        [
+          'workspace',
+          {
+            settings: { sandbox_workspace_write: { writable_roots: ['/work/config'] } },
+            flags: [
+              '--add-dir',
+              '/work/shared',
+              '-c',
+              'sandbox_workspace_write.writable_roots=["/work/override"]',
+              '-cmodel_catalog_json="/work/catalog.json"',
+            ],
+          },
+        ],
+      ]);
+      const protocol = harnessOver(LOCATED, 'auto', undefined, items, undefined, undefined, async () => 'protocol');
+      const run = fakeRunner();
+      await launch(protocol.harness, run.runner);
+      const script = scriptOf(run.seen[0]?.spec.command ?? []);
+      const tui = script.split('\n').find(line => line.endsWith(' <&0 &')) ?? '';
+      should(tui).not.containEql('--add-dir');
+      should(tui).not.containEql('writable_roots');
+      should(tui).containEql('-cmodel_catalog_json');
+      const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
+      should(server).containEql('-cmodel_catalog_json');
+      should(server).containEql(
+        `sandbox_workspace_write.writable_roots=["/work/override","/work/shared","${HOME}/codex-correlation/unreachable"]`,
+      );
+    });
+    it(`a default runtime's ${name} launch stays byte-identical with Live replies on`, async () => {
+      const bare = harnessOver(LOCATED, 'auto');
+      const normal = harnessOver(
+        LOCATED,
+        'auto',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        async () => resolveChannel('default', CODEX_FACTS.protocol, true).channel,
+      );
+      const [one, two] = [fakeRunner(), fakeRunner()];
+      await launch(bare.harness, one.runner);
+      await launch(normal.harness, two.runner);
+      should(two.seen[0]?.spec.command).eql(one.seen[0]?.spec.command);
+    });
     it(`a typed runtime's ${name} argv is byte-identical to a launch that was never told a channel`, async () => {
       const bare = harnessOver(LOCATED, 'auto');
       const typed = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () => 'typed');
@@ -740,15 +806,25 @@ describe('the Codex harness: the channel a launch runs on', () => {
       should(command.slice(3, 5)).eql(['sh', '-c']);
       should(command).have.length(6);
       // The TUI is the typed argv with --remote after the resume pair; every other word is the typed launch's.
-      const tui = script
-        .slice(script.lastIndexOf('exec ') + 5)
+      const tui = (script.split('\n').find(line => line.endsWith(' <&0 &')) ?? '')
+        .slice(0, -7)
         .split("' '")
         .map(word => word.replace(/^'|'$/gu, '').replaceAll("'\\''", "'"));
       const withoutRemote = tui.filter((word, at) => !(word === '--remote' || tui[at - 1] === '--remote'));
       // …but for `--add-dir`: a TUI joined to a server refuses it, and the SERVER declares the correlation root instead.
       const typedWithoutAddDir = plain
         .slice(3)
-        .filter((word, at, all) => !(word === '--add-dir' || all[at - 1] === '--add-dir'));
+        .filter((word, at, all) => !(word === '--add-dir' || all[at - 1] === '--add-dir'))
+        .filter(
+          (word, at, all) =>
+            name !== 'resume' ||
+            !(
+              word.startsWith('--ask-for-approval=') ||
+              word.startsWith('--sandbox=') ||
+              /^(approval_policy|sandbox_mode)=/u.test(word) ||
+              (word === '-c' && /^(approval_policy|sandbox_mode)=/u.test(all[at + 1] ?? ''))
+            ),
+        );
       should(plain.slice(3)).containEql('--add-dir');
       should(withoutRemote).eql(typedWithoutAddDir);
       should(tui).not.containEql('--add-dir');
@@ -762,7 +838,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
       should(script).containEql(`'/opt/bin/codex' app-server --listen 'unix://${SOCKET}' `);
       should(script).containEql('\'mcp_servers.ferretry.command="fy"\'');
       should(script).containEql('\'approval_policy="on-request"\'');
-      should(script.split('--ask-for-approval')).have.length(2);
+      should(script.split('--ask-for-approval')).have.length(name === 'resume' ? 1 : 2);
       should(script.match(/app-server --listen[^\n]*/u)?.[0]).not.containEql('--sandbox');
       // Nothing of the launch is spelled twice outside the one builder: the typed words each appear in the exec line once.
       should(script.split('--no-alt-screen')).have.length(2);

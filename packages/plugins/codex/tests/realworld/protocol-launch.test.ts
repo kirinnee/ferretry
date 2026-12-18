@@ -31,6 +31,7 @@ import { CodexAppServerLink } from '../../daemon/adapters/app-server-link.ts';
 import type { CodexEvent } from '../../daemon/lib/app-server/events.ts';
 import { realClock } from '../support/ports.ts';
 import { selectEverything } from '../support/selected.ts';
+import { CODEX_SETTINGS } from '../../contract/index.ts';
 
 const binary = process.env.CODEX_SIT_BINARY;
 const tmux = Bun.spawnSync(['tmux', '-V']).exitCode === 0;
@@ -229,9 +230,28 @@ screen_reader_detection_done = true
         redaction: {
           read: async (fn: (scope: never) => unknown) => await fn({ text: (s: string) => s } as never),
         } as never,
-        config: { collection: () => new Map() } as never,
+        config: {
+          collection: (definition: unknown) =>
+            definition === CODEX_SETTINGS
+              ? new Map([
+                  [
+                    'workspace',
+                    {
+                      settings: {},
+                      flags: [
+                        '--add-dir',
+                        join(root, 'shared'),
+                        '-c',
+                        `sandbox_workspace_write.writable_roots=[${JSON.stringify(join(root, 'configured-root'))}]`,
+                      ],
+                    },
+                  ],
+                ])
+              : new Map(),
+        } as never,
       };
       const harness = codexHarness({
+        fyCommand: '/bin/false',
         selected: selectEverything,
         kernel: kernel as never,
         // `skip` (no sandbox): bubblewrap cannot make user namespaces on every CI box, and the server refuses to start without them.
@@ -253,50 +273,53 @@ screen_reader_detection_done = true
     };
     const harness = harnessFor(home);
     let command: readonly string[] = [];
+    const launchPane = async (spec: RunSpec) => {
+      command = spec.command;
+      if (process.env.CODEX_SIT_OUT !== undefined)
+        writeFileSync(`${process.env.CODEX_SIT_OUT}.command.json`, JSON.stringify(spec.command));
+      const made = sh([
+        'tmux',
+        '-L',
+        socket,
+        '-f',
+        '/dev/null',
+        'new-session',
+        '-d',
+        '-s',
+        spec.ferret,
+        '-x',
+        '180',
+        '-y',
+        '50',
+        '-c',
+        work,
+        '-e',
+        'FAKE_KEY=x',
+        '-e',
+        'OTEL_SDK_DISABLED=true',
+        '-e',
+        'DO_NOT_TRACK=1',
+        '-e',
+        `HOME=${root}`,
+        '-e',
+        `FY_HOME=${join(root, 'fy-home')}`,
+        ...spec.command,
+      ]);
+      if (made.exitCode !== 0) throw new Error(made.stderr.toString());
+      return ok({ handle: '%0', startedAt: new Date().toISOString() });
+    };
     const runner = {
       key: 'tmux',
-      start: async (spec: RunSpec) => {
-        command = spec.command;
-        if (process.env.CODEX_SIT_OUT !== undefined)
-          writeFileSync(`${process.env.CODEX_SIT_OUT}.command.json`, JSON.stringify(spec.command));
-        const made = sh([
-          'tmux',
-          '-L',
-          socket,
-          '-f',
-          '/dev/null',
-          'new-session',
-          '-d',
-          '-s',
-          spec.ferret,
-          '-x',
-          '180',
-          '-y',
-          '50',
-          '-c',
-          work,
-          '-e',
-          'FAKE_KEY=x',
-          '-e',
-          'OTEL_SDK_DISABLED=true',
-          '-e',
-          'DO_NOT_TRACK=1',
-          '-e',
-          `HOME=${root}`,
-          ...spec.command,
-        ]);
-        if (made.exitCode !== 0) throw new Error(made.stderr.toString());
-        return ok({ handle: '%0', startedAt: new Date().toISOString() });
-      },
-      resume: async () => ok({ handle: '%0', startedAt: new Date().toISOString() }),
+      start: launchPane,
+      resume: launchPane,
       stop: async () => undefined,
     } as unknown as Runner;
     const pane = (): string => sh(['tmux', '-L', socket, 'capture-pane', '-p', '-t', 'f1']).stdout.toString();
     // Enter a moment AFTER the text: Codex reads text and Enter that arrive together as a paste, and a pasted Enter is a newline.
-    const type = async (text: string): Promise<void> => {
-      sh(['tmux', '-L', socket, 'send-keys', '-t', 'f1', '-l', text]);
+    const type = async (text: string, target = 'f1'): Promise<void> => {
+      sh(['tmux', '-L', socket, 'send-keys', '-t', target, '-l', text]);
       await Bun.sleep(700);
-      sh(['tmux', '-L', socket, 'send-keys', '-t', 'f1', 'Enter']);
+      sh(['tmux', '-L', socket, 'send-keys', '-t', target, 'Enter']);
     };
     const key = (name: string): void => void sh(['tmux', '-L', socket, 'send-keys', '-t', 'f1', name]);
     const specFor = (name: string, at: string): LaunchSpec =>
@@ -324,6 +347,11 @@ screen_reader_detection_done = true
       observed.command = command.map(word => (word.length > 400 ? `${word.slice(0, 400)}…` : word));
       const sock = join(home, 'fy', 'app.sock');
       await until('the app-server socket', () => existsSync(sock));
+      const duplicate = sh(command, { cwd: work, env: { HOME: root, FY_HOME: join(root, 'fy-home'), FAKE_KEY: 'x' } });
+      expect(duplicate.exitCode).toBe(1);
+      expect(duplicate.stderr.toString()).toContain('socket is still live');
+      observed.liveSocketPreserved = existsSync(sock);
+      expect(observed.liveSocketPreserved).toBe(true);
       await until('the TUI to draw', () => pane().trim() !== '', 60_000);
       await Bun.sleep(4000);
       observed.paneAtStart = pane();
@@ -390,6 +418,9 @@ screen_reader_detection_done = true
           lines.map(line => JSON.parse(line) as Json).find(entry => entry.type === 'session_meta') ?? {},
         ).slice(0, 800),
       };
+      expect(
+        lines.some(line => line.includes(join(root, 'shared')) && line.includes(join(root, 'configured-root'))),
+      ).toBe(true);
 
       // ── M11: Escape in the --remote TUI interrupts the shared turn ──────────────────────────────────────────────
       await type('SLOW third prompt');
@@ -437,6 +468,7 @@ screen_reader_detection_done = true
           CODEX_SQLITE_HOME: home,
           FAKE_KEY: 'x',
           HOME: root,
+          FY_HOME: join(root, 'fy-home'),
           OTEL_SDK_DISABLED: 'true',
         },
         stdout: 'ignore',
@@ -455,6 +487,21 @@ screen_reader_detection_done = true
         .map(event => event.type)
         .slice(0, 40);
 
+      // A fresh pane must also resume the existing remote thread without forbidden permission overrides.
+      await link.stop();
+      link = undefined;
+      sh(['tmux', '-L', socket, 'kill-session', '-t', 'f1']);
+      server.kill('SIGKILL');
+      await server.exited;
+      server = undefined;
+      expect((await harness.resume(spec, runner, {} as never, thread)).ok).toBe(true);
+      await until('the resumed TUI', () => pane().includes('LONG first prompt'), 30_000);
+      const beforeResumePrompt = served;
+      await type('resumed parity prompt');
+      await until('a prompt on the resumed remote thread', () => served > beforeResumePrompt, 30_000);
+      observed.remoteResumeRanPrompt = true;
+      expect(pane()).not.toContain('Permission overrides are not supported');
+
       // ── no managed daemon beside the pane's own server, and nothing left when the pane dies ─────────────────────
       observed.appServerDaemonFolders = named(home, 'app-server-daemon');
       expect(observed.appServerDaemonFolders).toEqual([]);
@@ -465,6 +512,11 @@ screen_reader_detection_done = true
       writeConfig(home2);
       expect((await harnessFor(home2).start(specFor('f2', home2), runner, {} as never)).ok).toBe(true);
       await until('the second socket', () => existsSync(join(home2, 'fy', 'app.sock')));
+      await Bun.sleep(4000);
+      const servedBeforeDeath = served;
+      await type('SLOW pane death mid-turn', 'f2');
+      await until('the second pane to be mid-turn', () => served > servedBeforeDeath);
+      observed.paneDeathMidTurn = true;
       const alive = (): string[] => {
         const found = sh(['pgrep', '-f', join(home2, 'fy', 'app.sock')])
           .stdout.toString()
@@ -472,7 +524,7 @@ screen_reader_detection_done = true
         return found === '' ? [] : found.split('\n');
       };
       observed.beforePaneDeath = alive().length;
-      expect(alive().length).toBeGreaterThanOrEqual(2);
+      expect(alive().length).toBeGreaterThanOrEqual(3);
       sh(['tmux', '-L', socket, 'kill-session', '-t', 'f2']);
       await until('both processes to end', () => alive().length === 0, 15_000);
       observed.afterPaneDeath = alive().length;

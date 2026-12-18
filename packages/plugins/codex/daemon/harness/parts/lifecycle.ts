@@ -11,9 +11,14 @@ import {
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import { buildCodexLaunchArgv, codexCompactPrompt, codexExecChain } from '../../lib/index.ts';
-import { appServerSocketPath, protocolPaneCommand, remoteAddress } from '../../lib/app-server/launch.ts';
+import {
+  appServerSocketPath,
+  protocolPaneCommand,
+  protocolWorkspaceArguments,
+  remoteAddress,
+} from '../../lib/app-server/launch.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
-import { settingsFlags } from '../../lib/settings.ts';
+import { settingsDocument, settingsFlags } from '../../lib/settings.ts';
 import { CODEX_LAUNCH_SETTINGS, type CodexLaunchSettingsRecord, type HarnessConfig } from '../../../contract/index.ts';
 import {
   CODEX_QUESTIONS_OFF,
@@ -97,15 +102,28 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
       ...(fast === undefined ? {} : { fast }),
       ...(channel === 'protocol' ? { remote: remoteAddress(appServerSocketPath(spec.home)) } : {}),
     });
+    const workspace =
+      channel === 'protocol'
+        ? protocolWorkspaceArguments(
+            argv,
+            (settingsDocument(items).sandbox_workspace_write as { writable_roots?: unknown } | undefined)
+              ?.writable_roots,
+          )
+        : undefined;
     return [
       'env',
       `CODEX_HOME=${spec.home}`,
       `CODEX_SQLITE_HOME=${sqliteHome}`,
       // Ferretry's own copy needs its `codex-path` (rg, ...) first on PATH, as Codex's npm launcher puts it; no other copy does.
       ...pinnedLaunchPrefix(executable),
-      ...(channel === 'protocol'
-        ? protocolPaneCommand({ argv, home: spec.home, serverOverrides: codexCorrelationServerArguments(spec.home) })
-        : argv),
+      ...(workspace === undefined
+        ? argv
+        : protocolPaneCommand({
+            argv: workspace.argv,
+            serverArgv: argv,
+            home: spec.home,
+            serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
+          })),
     ];
   };
 

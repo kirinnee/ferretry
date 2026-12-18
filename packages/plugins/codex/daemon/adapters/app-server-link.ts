@@ -138,6 +138,7 @@ interface Subscription {
   readonly queue: CodexEvent[];
   /** Set while a reader that fell behind waits for a FRESH snapshot: events heard meanwhile come after it, in order. */
   resync: CodexEvent[] | undefined;
+  resyncOverflow: boolean;
   wake: (() => void) | undefined;
   closed: boolean;
 }
@@ -186,7 +187,13 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
   }
 
   events(): AsyncIterable<CodexEvent> {
-    const subscription: Subscription = { queue: [], resync: undefined, wake: undefined, closed: this.#stopped };
+    const subscription: Subscription = {
+      queue: [],
+      resync: undefined,
+      resyncOverflow: false,
+      wake: undefined,
+      closed: this.#stopped,
+    };
     this.#subscriptions.add(subscription);
     const end = (): void => {
       subscription.closed = true;
@@ -524,6 +531,12 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     if (this.#stopped || this.#connection !== connection) return;
     this.#connection = undefined;
     this.#state = 'down';
+    // A pending snapshot belongs to the dead connection. Reconnect will supply a new gap and snapshot.
+    for (const subscription of this.#subscriptions) {
+      subscription.resync = undefined;
+      subscription.resyncOverflow = false;
+      subscription.queue.length = 0;
+    }
     this.#attempts += 1;
     const { baseMs, capMs } = this.#options.backoff ?? DEFAULT_BACKOFF;
     const delayMs = Math.min(capMs, baseMs * 2 ** (this.#attempts - 1));
@@ -557,6 +570,10 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     for (const subscription of this.#subscriptions) {
       if (subscription.resync !== undefined) {
         // Waiting for a snapshot: this event belongs AFTER it.
+        if (subscription.resync.length >= limit) {
+          subscription.resync.length = 0;
+          subscription.resyncOverflow = true;
+        }
         subscription.resync.push(event);
         continue;
       }
@@ -566,10 +583,7 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
         subscription.queue.push({ type: 'reconnected', threadId: this.#options.threadId });
         this.#log({ event: 'overflow' });
         // The gap marker alone leaves the view with a thread it can no longer state: ask the server for it again.
-        if (this.#resnapshot(subscription)) {
-          subscription.resync = [event];
-          continue;
-        }
+        if (this.#resnapshot(subscription, [event])) continue;
       }
       subscription.queue.push(event);
       subscription.wake?.();
@@ -580,16 +594,28 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
    * Ask for the thread afresh, for ONE reader that lost events. Said whether the question was asked (the link is ready);
    * a link that is not ready re-states the thread by itself when it is, so this reader has nothing to wait for.
    */
-  #resnapshot(subscription: Subscription): boolean {
+  #resnapshot(subscription: Subscription, pending: CodexEvent[] = []): boolean {
     const connection = this.#connection;
     if (connection === undefined || connection.phase !== 'ready') return false;
     const { threadId } = this.#options;
+    subscription.resync = pending;
+    subscription.resyncOverflow = false;
     void this.#call(connection, 'thread/resume', { threadId }).then(resumed => {
+      if (subscription.closed || subscription.resync !== pending || connection.phase !== 'ready') return;
       const snapshot = resumed.ok ? parseThreadReply(resumed.result) : undefined;
-      if (snapshot?.type === 'thread-snapshot') subscription.queue.push(snapshot);
-      else if (snapshot !== undefined)
-        this.#log({ event: 'wire-error', method: 'thread/resume', fields: snapshot.reason });
-      subscription.queue.push(...(subscription.resync ?? []));
+      if (snapshot?.type !== 'thread-snapshot') {
+        if (snapshot !== undefined)
+          this.#log({ event: 'wire-error', method: 'thread/resume', fields: snapshot.reason });
+        this.#lost(connection, 'the overflow snapshot failed');
+        return;
+      }
+      if (subscription.resyncOverflow) {
+        // Events were lost AFTER this request began. Only a newer snapshot can fill that gap.
+        this.#resnapshot(subscription);
+        return;
+      }
+      subscription.queue.push(snapshot);
+      for (const event of pending) subscription.queue.push(event);
       subscription.resync = undefined;
       subscription.wake?.();
     });

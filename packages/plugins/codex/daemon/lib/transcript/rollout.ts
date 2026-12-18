@@ -105,6 +105,12 @@ export function codexCorrelationArguments(correlationToken: string): readonly st
  * 0.174.0), so the app-server is given the root instead; the thread it starts records it in `session_meta.runtime_workspace_roots`
  * exactly as `--add-dir` did, in a sandbox that grants nothing as well as in one that does (measured, 0.174.0).
  */
-export function codexCorrelationServerArguments(correlationToken: string): readonly string[] {
-  return ['-c', `${CODEX_WRITABLE_ROOTS}=[${tomlString(correlationRoot(correlationToken))}]`];
+export function codexCorrelationServerArguments(
+  correlationToken: string,
+  roots: readonly string[] = [],
+): readonly string[] {
+  return [
+    '-c',
+    `${CODEX_WRITABLE_ROOTS}=[${[...new Set([...roots, correlationRoot(correlationToken)])].map(tomlString).join(',')}]`,
+  ];
 }
