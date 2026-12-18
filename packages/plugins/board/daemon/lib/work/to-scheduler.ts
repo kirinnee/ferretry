@@ -14,8 +14,6 @@
  * - A project LEFT ALONE (lanes unreadable, a money figure the scheduler cannot hold) starts nothing, but its running tasks
  *   still hold their slots: they stay in the occupancy every ceiling counts, and are named `notPreemptible` so no emergency
  *   takes a slot from them (a slot is never freed by a pass that could not read that project).
- * - A DEADLINE is the task's own fact: it reaches the scheduler whatever else is true of the project, because a deadline
- *   overrides every wait and no roster, lane set, dependency or spend is an input to a fail.
  * - SPEND is read only where a limit is set. A scope with no `usdPerDay` is passed no limit and no spent figure, and a
  *   task's cost is the configured minimum only where a limit applies, so with nothing limited nothing ever stalls for money.
  */
@@ -127,7 +125,7 @@ const machineFault = (facts: PlanFacts): string | undefined => {
  * money figures the scheduler cannot hold (a spend figure the ledger gave that is no whole number of micros, a limit past the
  * contract's bound). Only projects that have a Work task are named. A machine figure that cannot be held leaves EVERY
  * project alone, since the machine ceiling is part of each project's decision.
- * Left alone means: nothing starts there, nothing is stalled, resumed or failed there, and what depends on it waits.
+ * Left alone means: nothing starts there, nothing is stalled or resumed there, and what depends on it waits.
  */
 export const closedProjects = (tasks: readonly Task[], facts: PlanFacts): ReadonlyMap<string, string> => {
   const { work } = facts;
@@ -219,7 +217,8 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       state,
       leaf,
       ...(topic === null ? {} : { topic: topicKey(topic) }),
-      deadline: task.work.deadline ?? null,
+      // Deadlines belong to the independent sweep, never to capacity planning.
+      deadline: null,
       blocks: blocksOf(task, facts, closed),
       createdAt: task.createdAt,
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)

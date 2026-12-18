@@ -240,7 +240,7 @@ describe('the planning tick on board.sqlite', () => {
     const report = await workPlanner({ ...needs, store }).tick();
 
     // Assert
-    should(report.plan?.failed).deepEqual([{ card: 'F1', why: 'deadline passed' }]);
+    should(report.plan?.failed).deepEqual([]);
     should(report.failed).deepEqual([]);
     should(await row(rig, 'F1')).deepEqual({ stage: 'work', lane: 'ready' });
   });

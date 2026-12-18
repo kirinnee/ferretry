@@ -1576,25 +1576,8 @@ scheduler who could run. **This build starts nothing.** The plan is written down
 `GET /v1/board/work/plan`), so it can be watched on a real board before a ferret is ever started from it (that is the next Work
 piece). Two things ARE written onto the tasks, both only by this job:
 
-- **`failed`** when a deadline has passed and the task is not finished, in **every stage a deadline is judged at**: `work` (ready or running) and
-  `stalled`, **whatever the stall returns to** (the move table allows `stalled -> failed`, and the Work model says a deadline that passes "while stalled
-  or running" fails the task). A task already built, proven or done is finished for its kind; one parked, dropped, superseded or failed has left the
-  schedule; one still in triage, discovery, spec or plans holds a lead's attention, not a started job. A stall's resume stays with the workflow that
-  recorded it (only a stall that returns to `work` is this job's to clear); a fail writes `failed` for every stall and drops its `resumeTo`. A note
-  says `failed: deadline passed (it was due <time>)`, and when the task was waiting it adds `; as of <time> it was waiting on <what>`: what it waited
-  on (a slot, a dependency, a block) is only the reason's words, read from the plan and labelled with the instant of that picture, and **the note is
-  bounded to the contract's note limit (2,048 characters)**: the deadline and the snapshot first, then as many items as fit, then `and N more`, so the
-  words can never veto the write (a task with the largest supported wait lists still fails). Only the scheduler writes `failed`; the stage route
-  refuses it, so one reader of the clock judges a deadline. **A deadline overrides every wait**: a task past its deadline fails whether it was running,
-  waiting for a slot, waiting on a dependency or on a block. A fail is the one write nobody can take back, so **it reads only the task's own row**: its
-  kind and stage, its `resumeTo`, its deadline and the clock, through ONE pure rule (`deadlineLapsed`). The tick writes the fails FIRST, from its own
-  read of the open rows that waits for nothing else, so the roster, the asks, who holds a slot, the spend, the lane files, the holding scan and
-  the parse of the whole board as a schedule are NOT inputs to it: any of them failing (throwing, damaged, unreadable, a refusal caused by an unrelated
-  task) closes only the stalls, the resumes and what would start, and is reported as the tick's `problem`. The store's write of a fail reads no lane
-  file either: a Work task's stored category comes from its stage, and a lane set is looked up only for a task with no `work` block. The write makes that
-  one judgement again on the row as it is read inside the write (a postponed deadline, a task dropped, finished or moved to another phase in between is
-  not failed) and commits against the task's own row version, as every task write does; if that row moved, nothing is written and the next tick plans
-  again. A tick that cannot go on after it wrote (a replan that cannot read the board) still reports what it wrote.
+**Deadline sweep.** Before any planning read, the same job reads the open Work rows once and fails each overdue task in triage, discovery, spec, plans, work or stalled (whatever its resume target). Built, proven, done, parked, failed, dropped and superseded tasks stay unchanged. Each independent write rechecks the current row and its deadline, uses the shared move table without requiring triage, and records `Deadline <deadline> passed; failed as of <now>.` A finished task or postponed deadline is skipped; one write error is reported and the sweep continues. Roster, asks, lanes, holdings and spend cannot delay these commits. The stage route still refuses `failed`.
+
 - **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
   why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
   it fits again, or is blocked or late (a stalled task is never held by anything but a slot). Waiting is not a fault. Only a stall that returns to
@@ -1620,7 +1603,7 @@ counts as working, so a helper of another project (an emergency under a parent r
 open project lends its slot to the helpers of its own tree as before. A deadline is still the task's own fact: an overdue task fails there too. Every other project plans on.
 
 Both are idempotent: a second tick over the same board writes nothing, and a reason is a note written when the wait began, not on every
-tick. A task with no triage record has no moves to read, so it is not written (the report names it). A task with no `work` block (an
+tick. A stall or resume still requires a triage record; a missing record is reported. Deadline failures do not require triage. A task with no `work` block (an
 unmarked legacy task) is not in the plan.
 
 **What a task is to the scheduler** (`daemon/lib/work/to-scheduler.ts`, one pure mapping): its state is derived from its stage and is
@@ -1640,8 +1623,7 @@ capacity read (who holds a slot, who runs) comes from that one snapshot. A roste
 bounded read (more than 64), makes capacity unknown for that tick: nothing is assigned, resumed or stalled (`problem`: roster unknown) and
 none of those is written; a deadline fail does not wait for capacity and is still written. The stage LABEL is separate: a task with a live assigned ferret reads as running whatever else is true, a spend outage included, so a
 stalled task a ferret was started on returns to `work` in the same tick. A long-lived lead assigned a finished task is a live ferret and holds one
-slot until it stops. A running task is never one an emergency may pause unless it is really running, and a
-deadline is judged only on a task at `work` or `stalled` (whatever it returns to), never on a ferret on another stage (a lead writing a spec). A topic shared across projects counts as a new lead in each project (accepted,
+slot until it stops. A running task is never one an emergency may pause unless it is really running. A topic shared across projects counts as a new lead in each project (accepted,
 B14). A dependency cycle is refused when it is written (E4), so the plan has no cycle badge to show.
 
 **Capacity counts every ferret.** Each live ferret is one entry per scope (`oneEntryPerFerret`; a helper task outranks a lead task, the heaviest

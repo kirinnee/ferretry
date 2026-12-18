@@ -6,12 +6,20 @@ import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { ProjectIdSchema, type ProjectsApi } from '@ferretry/plugin-projects/contract';
 import type { UsageApi } from '@ferretry/plugin-usage/contract';
-import { BoardChanged, type BoardConfig, DEFAULT_WORK_CONFIG, type RoundRolesSource } from '../contract/index.ts';
+import {
+  BoardChanged,
+  type BoardConfig,
+  DEFAULT_WORK_CONFIG,
+  type RoundRolesSource,
+  type Task,
+} from '../contract/index.ts';
 import { UsageSpend } from './adapters/usage-spend.ts';
 import { type BoardService, type BoardStore, readAtOneRevision, type TaskObligations } from './lib/board/index.ts';
 import { openWorking } from './lib/board/working-index.ts';
 import { BoardIndex } from './lib/board/graph.ts';
 import { rosterHolds } from './lib/work/roster-holds.ts';
+import { DeadlineSweep } from './lib/work/deadline-sweep.ts';
+import { WorkPlanJob } from './lib/work/plan-job.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
 
 export interface WorkPlannerNeeds {
@@ -30,12 +38,23 @@ export interface WorkPlannerNeeds {
   readonly zone: string;
 }
 
-export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanner => {
+export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanJob => {
   const { kernel } = needs;
   const diagnostics = { warn: (message: string): void => kernel.log.warn(message) };
-  return new WorkPlanner({
-    // A deadline fail's rows: the open board's cards and nothing else, so no roster, lane file or holding scan can stop one.
+  const shared = {
+    now: () => kernel.clock.now() as string,
+    changed: (tasks: readonly Task[]): void => {
+      for (const task of tasks) kernel.events.publish(BoardChanged, { projectId: task.projectId, taskIds: [task.id] });
+    },
+    diagnostics,
+  };
+  const deadlines = new DeadlineSweep({
+    ...shared,
     candidates: async () => (await needs.store.read('open')).cards,
+    write: async (id, decide) => await needs.store.write(id, decide),
+  });
+  const planner = new WorkPlanner({
+    ...shared,
     board: async live =>
       // The open board and the roster's holdings are ONE snapshot: no card was written while they were read (a board that keeps
       // changing is refused, and the planner then plans nothing). The snapshot is named by the board's change counter, which a
@@ -91,10 +110,6 @@ export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanner => {
     },
     work: () => needs.config()?.work ?? DEFAULT_WORK_CONFIG,
     write: async (id, decide, guard) => await needs.store.write(id, decide, undefined, guard),
-    now: () => kernel.clock.now() as string,
-    changed: tasks => {
-      for (const task of tasks) kernel.events.publish(BoardChanged, { projectId: task.projectId, taskIds: [task.id] });
-    },
-    diagnostics,
   });
+  return new WorkPlanJob(deadlines, planner);
 };

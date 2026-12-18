@@ -491,7 +491,7 @@ describe('a deadline overrides every wait, on the real store', () => {
     should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('failed');
   });
 
-  it('should fail an overdue task that waits on an OPEN dependency, and say what it waited on', async () => {
+  it('should fail an overdue task that waits on an OPEN dependency, with a row-only note', async () => {
     const { planner, rig } = await world(
       [named('F1'), named('F2', { deadline: NOW }, { dependsOn: dependency })],
       {},
@@ -500,9 +500,7 @@ describe('a deadline overrides every wait, on the real store', () => {
 
     should((await planner.tick()).failed).deepEqual(['F2']);
     const note = (await rig.store.get('F2' as TaskId))?.history.at(-1) as { text: string };
-    should(note.text).equal(
-      `failed: deadline passed (it was due ${NOW}); as of ${LATER} it was waiting on done-after F1`,
-    );
+    should(note.text).equal(`Deadline ${NOW} passed; failed as of ${LATER}.`);
   });
 
   it('should carry no board counter in a fail: its own row version is all it commits against', async () => {
@@ -1160,7 +1158,7 @@ describe('a deadline fail on the ASSEMBLED store and the real files (GPT r9 #1-#
     should(report.refused).deepEqual([]);
     const note = ((await store.get('F1' as TaskId)) as Task).history.at(-1) as { text: string };
     should(note.text.length).be.belowOrEqual(2048);
-    should(note.text).match(/, and \d+ more$/);
+    should(note.text).equal(`Deadline ${NOW} passed; failed as of ${LATER}.`);
   });
 });
 
