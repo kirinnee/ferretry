@@ -1,5 +1,5 @@
 /**
- * WHAT HOLDS A WORK TASK BACK, READ FROM RECORDED FACTS (Work wiring E2). A hold is never a dependency edge: an edge is
+ * WHAT HOLDS A WORK TASK BACK, READ FROM RECORDED FACTS (Work wiring E2). A hold is never a stored dependency edge: an edge is
  * something a person can delete (`undepend`) and something the build rule can free (a `make` blocker is "shipped" once it is
  * built, not once it is done). The three holds a triage or a discovery makes are read from what was STORED when they were
  * made, so none of them can be released by editing the edges:
@@ -12,7 +12,10 @@
  * A child that ended without being done (dropped, failed, superseded) no longer holds anything: its work will never finish,
  * and the task it held must not wait for ever.
  */
-import { endedUnbuilt, type Task, type TaskId, type TaskRef } from '../../../contract/index.ts';
+import { endedUnbuilt, kindOfUntil, type Task, type TaskId, type TaskRef } from '../../../contract/index.ts';
+import type { BoardIndex } from '../board/graph.ts';
+import { freedEventOf } from './open.ts';
+import type { SchedulerBlock } from './types.ts';
 
 /** The tasks still holding a task back, by what holds them. Each list is empty when nothing of that kind is unfinished. */
 export interface Holds {
@@ -55,4 +58,39 @@ export const holdsOf = (
     // A task the discovery names that cannot be read still holds it: nothing says it finished.
     fanned: [...unfinished(fanned), ...fannedOut.filter(id => !known.has(id)).map(id => ({ id }))],
   };
+};
+
+/**
+ * The effective edges for BOTH dependency writers: live dependency rows plus unfinished recorded Work holds.
+ * Deleting or overriding a visible wait does not release its recorded hold. Only dependency rows explicitly freed
+ * or overridden disappear; a derived event may be undone, so its dependency still participates in cycle refusal.
+ */
+export const effectiveBlocks = (
+  task: Task,
+  index: BoardIndex,
+  closed: (child: Task) => boolean,
+): readonly SchedulerBlock[] => {
+  const resolve = (ids: readonly TaskId[]): readonly Task[] => ids.flatMap(id => index.get({ id }) ?? []);
+  const outcome = task.work?.discovery?.outcome;
+  const fannedOut = outcome?.outcome === 'fanned-out' ? outcome.children : [];
+  const holds = holdsOf(task, resolve(task.work?.made ?? []), fannedOut, resolve(fannedOut), closed);
+  return [
+    ...task.dependsOn
+      .filter(
+        dependency =>
+          index.isLocal(dependency.task) && dependency.freedAt === undefined && dependency.override === undefined,
+      )
+      .map(dependency => ({
+        kind: kindOfUntil(dependency.until),
+        on: dependency.task.id,
+        freedBy: freedEventOf(dependency.until, dependency.freedBy),
+        open: true,
+      })),
+    ...[...holds.mitigation, ...holds.scoping, ...holds.fanned].map(held => ({
+      kind: 'done-after',
+      on: held.id,
+      freedBy: 'done',
+      open: true,
+    })),
+  ];
 };

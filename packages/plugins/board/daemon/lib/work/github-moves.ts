@@ -8,26 +8,30 @@
  * dependency rule the stage service applies (`waitingOn`, asked here of the task the write holds): a refusal there (the
  * task is not where this expects it, or it still waits on something) leaves the outcome as it was.
  */
-import { specSectionLines, type Task, workLaneOfTask } from '../../../contract/index.ts';
+import { type Task, workLaneOfTask } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
 import { stagedWork } from './stage-rules.ts';
 
 /** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed). */
-const MERGED_GREEN = /^ {0,3}merged green\.?\s*$/i;
-
-/** The spec section the criterion is read from. */
-const BUILT_CHECK = 'Built check';
+const MERGED_GREEN = /^merged green\.?\s*$/i;
 
 /**
- * Whether the built check has exactly one non-blank source line, the phrase with at most three leading spaces.
- * Every line counts, including comments, fences and indented examples. Any other content leaves the move to a person.
+ * A strict raw-line opt-in: one canonical heading anywhere in the source, then exactly one unindented criterion line.
+ * Comments anywhere and unusual headings refuse the automatic move. This deliberately does not parse Markdown.
  */
 export const asksMergedGreen = (markdown: string | undefined): boolean => {
-  const lines =
-    markdown === undefined ? undefined : specSectionLines(markdown, BUILT_CHECK)?.filter(line => line.trim() !== '');
-  return lines?.length === 1 && MERGED_GREEN.test(lines[0] ?? '');
+  if (markdown === undefined || markdown.includes('<!--')) return false;
+  const lines = markdown.split('\n');
+  const headings = lines.flatMap((line, index) => (/^\s*#{1,6}\s*built check\b/i.test(line) ? [index] : []));
+  if (headings.length !== 1) return false;
+  const start = headings[0]!;
+  if (!/^## Built check *$/.test(lines[start]!)) return false;
+  const after = lines.slice(start + 1);
+  const boundary = after.findIndex(line => /^#{1,6}(\s|$)/.test(line));
+  const content = (boundary === -1 ? after : after.slice(0, boundary)).filter(line => line.trim() !== '');
+  return content.length === 1 && MERGED_GREEN.test(content[0]!);
 };
 
 /**

@@ -69,7 +69,7 @@ describe('asksMergedGreen', () => {
   it.each([
     ['plain line', 'merged green', true],
     ['case and final period', 'MeRgEd GrEeN.', true],
-    ['three spaces', '   merged green', true],
+    ['three spaces', '   merged green', false],
     ['four spaces', '    merged green', false],
     ['tab', '\tmerged green', false],
     ['blank edges', '\n\nmerged green\n\n', true],
@@ -95,7 +95,7 @@ describe('asksMergedGreen', () => {
     should(asksMergedGreen(elsewhere)).equal(false);
     should(asksMergedGreen(commented)).equal(false);
     should(asksMergedGreen(undefined)).equal(false);
-    should(asksMergedGreen('## BUILT CHECK ##\nMerged Green')).equal(true);
+    should(asksMergedGreen('## BUILT CHECK ##\nMerged Green')).equal(false);
   });
 
   it('should ask for the merge ONLY when the section says exactly that: another check, a negation or other words leave it to a person', () => {
@@ -103,7 +103,7 @@ describe('asksMergedGreen', () => {
     const section = (words: string): string => SPEC.replace('merged green', words);
 
     // Act / Assert
-    should(asksMergedGreen(section('  merged green  '))).equal(true);
+    should(asksMergedGreen(section('  merged green  '))).equal(false);
     should(asksMergedGreen(section('MERGED GREEN'))).equal(true);
     should(asksMergedGreen(section('Do not mark built when merged green. Run the local smoke test first.'))).equal(
       false,
@@ -142,6 +142,38 @@ describe('asksMergedGreen: an example in a code block is not the criterion', () 
 });
 
 describe('githubMoved', () => {
+  it.each([
+    [
+      'round 7 comment-glued heading',
+      '## Built check\nmerged green\n<!-- Draft note --> ## Rollback\nRun the staging smoke test.',
+    ],
+    ['round 7 list-nested heading', '## Scope\n- Rejected example:\n  ## Built check\n  merged green'],
+    ['round 1 negation', '## Built check\nnot merged green yet'],
+    ['round 5 indented example', '## Built check\nmerged green\n\n    bun test'],
+    ['round 6 indented continuation', '## Built check\nmerged green\n    and the staging smoke test passes.'],
+    ['setext boundary', '## Built check\nmerged green\n---'],
+    ['hashtag is content', '## Built check\nmerged green\n#hashtag'],
+    ['second heading', '## Built check\nmerged green\n## Built check\nmerged green'],
+    ['second heading in a fence', '## Built check\nmerged green\n## Rollback\n```\n## Built check\n```'],
+    ['second indented heading', '## Built check\nmerged green\n## Rollback\n  ## Built check'],
+    ['comment elsewhere', '<!-- draft -->\n## Built check\nmerged green'],
+    ['noncanonical heading', '### Built check\nmerged green'],
+    ['noncanonical capitalization', '## BUILT CHECK\nmerged green'],
+    ['heading suffix', '## Built check later\nmerged green'],
+  ])('should leave the automatic build to a human: %s', async (_name, spec) => {
+    const task = makeTask({}, [pr()], spec);
+    should((await moved(task)).task).equal(null);
+    should(task.work?.stage).equal('work');
+  });
+
+  it.each(['## Rollback', '#', '###### Rollback'])(
+    'should accept a plain criterion before the raw heading %s',
+    async heading => {
+      const task = makeTask({}, [pr()], `## Built check  \n\nmerged green\n\n${heading}\nRevert.`);
+      should((await moved(task)).task?.work?.stage).equal('built');
+    },
+  );
+
   it('should move a make task at work to built when every PR is merged green and the spec asks for it', async () => {
     // Arrange
     const task = makeTask();

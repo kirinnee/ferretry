@@ -435,8 +435,13 @@ export class WorkService {
     const fresh = outcome.children.filter(child => heldWait(task, child) === undefined);
     // The whole open board and every task the new edges reach: a cycle through tasks far from this one is found too.
     const index = await workingIndex(this.ports.store, this.requireMachine(), task.id, fresh);
+    const laneSets = new Map<BoardProjectId, LaneSet>();
+    for (const project of new Set(index.cards.filter(each => each.work === undefined).map(each => each.projectId))) {
+      const laneSet = await this.ports.lanes.laneSet(project);
+      if (laneSet !== null) laneSets.set(project, laneSet);
+    }
     for (const child of fresh) {
-      const cycle = blockCycle(index, task.id, { id: child });
+      const cycle = blockCycle(index, task.id, { id: child }, each => taskCategory(each, laneSets) === 'closed');
       if (cycle !== null) throw new BoardError('invalid', `waiting on &${child} would close a loop: ${cycle}`);
     }
     return fresh.flatMap(child => found.get(child) ?? []);

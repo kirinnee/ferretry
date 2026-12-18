@@ -37,6 +37,7 @@ import { defaultFreedBy } from './blocks.ts';
 import { freedEventOf } from './open.ts';
 import { wouldCycle } from './graph.ts';
 import type { SchedulerCard } from './types.ts';
+import { effectiveBlocks } from './holds.ts';
 
 /** A block on the world, as asked: its kind, the words that say what it waits for, and optionally the event and a nudge date. */
 export interface WorldBlockInput {
@@ -204,7 +205,7 @@ export const freeDependency = (
  * would then wait forever. A dangling one counts too: it still holds. The
  * scheduler's own mapper (E5) fills every field and shares this block mapping.
  */
-const blockGraph = (index: BoardIndex): readonly SchedulerCard[] =>
+const blockGraph = (index: BoardIndex, closed: (child: Task) => boolean): readonly SchedulerCard[] =>
   index.cards.map(task => ({
     id: task.id,
     parent: task.parent?.id ?? null,
@@ -215,19 +216,17 @@ const blockGraph = (index: BoardIndex): readonly SchedulerCard[] =>
     leaf: true,
     deadline: null,
     createdAt: InstantSchema.parse(task.createdAt),
-    blocks: task.dependsOn
-      .filter(dependency => index.isLocal(dependency.task))
-      .map(dependency => ({
-        kind: kindOfUntil(dependency.until),
-        on: dependency.task.id,
-        freedBy: freedEventOf(dependency.until, dependency.freedBy),
-        open: dependency.freedAt === undefined && dependency.override === undefined,
-      })),
+    blocks: [...effectiveBlocks(task, index, closed)],
   }));
 
 /** The loop a block of `from` on `to` would close, as `&F1 -> &F2 -> &F1`, or `null` when the graph stays acyclic. */
-export const blockCycle = (index: BoardIndex, from: Task['id'], to: TaskRef): string | null => {
+export const blockCycle = (
+  index: BoardIndex,
+  from: Task['id'],
+  to: TaskRef,
+  closed: (child: Task) => boolean = () => false,
+): string | null => {
   if (!index.isLocal(to)) return null;
-  const path = wouldCycle(blockGraph(index), { card: from, on: to.id });
+  const path = wouldCycle(blockGraph(index, closed), { card: from, on: to.id });
   return path === null ? null : path.map(id => formatTaskRef({ id })).join(' -> ');
 };

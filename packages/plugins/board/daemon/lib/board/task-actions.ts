@@ -73,7 +73,7 @@ import {
 import { queueHolds, settleClashes } from './clash-queue.ts';
 import { writesDependencyGraph } from './working-index.ts';
 import { BoardError } from './errors.ts';
-import { type BoardIndex, blockedBy, dependencyCycle, type LaneSets, parentLoop } from './graph.ts';
+import { type BoardIndex, blockedBy, type LaneSets, parentLoop, taskCategory } from './graph.ts';
 import {
   blockCycle,
   freeDependency,
@@ -639,11 +639,13 @@ const depend = (
     }
   }
   if (override === undefined) {
-    // A block kind (Work) is judged on the OPEN blocks (B's wouldCycle); the older
-    // `shipped`/`released` spelling keeps the walk over every dependency. Every write whose entry is open is judged.
-    const cycle = isStoredUntil(action.until)
-      ? dependencyCycle(context.index, boardTask.id, task)
-      : blockCycle(context.index, boardTask.id, task);
+    // Both spellings use the effective graph, including recorded Work holds after undepend.
+    const cycle = blockCycle(
+      context.index,
+      boardTask.id,
+      task,
+      child => taskCategory(child, context.laneSets) === 'closed',
+    );
     if (cycle !== null) throw new BoardError('cycle', `that dependency would close a cycle: ${cycle}`);
   }
   const kept = override ?? existing?.override;

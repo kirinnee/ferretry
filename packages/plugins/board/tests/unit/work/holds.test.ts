@@ -1,7 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { TaskId } from '../../../contract/index.ts';
-import { childFinished, holdsOf } from '../../../daemon/lib/work/holds.ts';
+import { childFinished, effectiveBlocks, holdsOf } from '../../../daemon/lib/work/holds.ts';
+import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
 import { boardTask } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -51,5 +52,56 @@ describe('holdsOf', () => {
     should(holds.scoping).deepEqual([{ id: 'F3' }]);
     // F7 is built, not done; F8 cannot be read, and nothing says it finished
     should(holds.fanned).deepEqual([{ id: 'F7' }, { id: 'F8' }]);
+  });
+});
+
+describe('effectiveBlocks', () => {
+  it('should combine live dependencies and all recorded holds despite missing or overridden visible waits', () => {
+    const parent = workTask(
+      {
+        made: ['F2', 'F3'],
+        discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F4', 'F5'] } },
+      },
+      {
+        dependsOn: [
+          {
+            task: { id: 'F2' },
+            until: 'done-after',
+            override: { by: 'owner', at: 'now', reason: 'waive visible wait' },
+          },
+          { task: { id: 'F3' }, until: 'done-after', freedAt: 'now' },
+          { task: { id: 'F6' }, until: 'build-after' },
+          { task: { id: 'F7', machineId: 'remote' }, until: 'done-after' },
+        ],
+      },
+    );
+    const index = new BoardIndex(
+      [
+        parent,
+        child('F2', { origin: { kind: 'mitigation', of: 'F1' } }),
+        child('F3', { origin: { kind: 'scoping', of: 'F1' } }),
+        child('F4', { stage: 'built' }),
+      ],
+      'local',
+    );
+    should(effectiveBlocks(parent, index, () => false).map(block => block.on)).deepEqual([
+      'F6',
+      'F2',
+      'F3',
+      'F4',
+      'F5',
+    ]);
+  });
+
+  it('should omit finished holds, including closed legacy tasks, and accept a task without Work', () => {
+    const parent = workTask({
+      made: ['F2'],
+      discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F3'] } },
+    });
+    const done = child('F2', { stage: 'done', origin: { kind: 'mitigation', of: 'F1' } });
+    const legacy = boardTask({ id: 'F3' });
+    const index = new BoardIndex([parent, done, legacy], 'local');
+    should(effectiveBlocks(parent, index, () => true)).deepEqual([]);
+    should(effectiveBlocks(legacy, index, () => false)).deepEqual([]);
   });
 });

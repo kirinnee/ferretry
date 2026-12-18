@@ -345,7 +345,20 @@ describe('the actions', () => {
     ).toThrow('&F1 -> &F2 -> &F1');
   });
 
-  test('the older spelling keeps its own full-graph cycle walk', () => {
+  test.each(['done-after', 'shipped'])(
+    'the %s writer sees a stored hold after undepend, until the legacy child closes',
+    until => {
+      const parent = workTask({
+        discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F2'] } },
+      });
+      const child = boardTask({ id: 'F2' });
+      const action = { action: 'depend', task: { id: 'F1' }, until };
+      expect(() => run(child, action, [parent])).toThrow('&F2 -> &F1 -> &F2');
+      expect(run({ ...child, laneId: 'closed' }, action, [parent]).dependsOn).toHaveLength(1);
+    },
+  );
+
+  test('the older spelling shares the effective cycle walk', () => {
     const f2Waits = boardTask({ id: 'F2', dependsOn: [dep('F1', 'shipped')] });
     expect(() => run(boardTask({ id: 'F1' }), { action: 'depend', task: { id: 'F2' } }, [f2Waits])).toThrow('cycle');
   });
