@@ -20,14 +20,15 @@
  * (the read, the refusal, the ask) passes the Vault's redactor first, every field of it.
  */
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
-import type {
-  McpCatalogStateFile,
-  RepoFileEntry,
-  RepoFilesApproved,
-  RepoFilesChanges,
-  RepoFilesRead,
-  RepoFilesState,
-  RepoFilesWaiting,
+import {
+  type McpCatalogStateFile,
+  REPO_FILES_CONTENT_BOUNDARY,
+  type RepoFileEntry,
+  type RepoFilesApproved,
+  type RepoFilesChanges,
+  type RepoFilesRead,
+  type RepoFilesState,
+  type RepoFilesWaiting,
 } from '../../../contract/index.ts';
 import { type RepoFacts, repoIdentity } from '../catalog/repo-identity.ts';
 import { coversOf } from '../catalog/trust.ts';
@@ -150,9 +151,8 @@ function offLine(entries: readonly RepoFileEntry[], changed: boolean): string {
   return `${changed ? 'Changed since you approved them: ' : ''}${plural(entries.length, 'item', 'items')} (${kinds.join(', ')}) in ${files} would run or change what this ferret starts with, so it did not start.`;
 }
 
-/** What approving also does for Claude: the repository becomes trusted, so its own skills, agents and commands load (docs/repo-trust.md). */
-const TRUST_WORDS =
-  ' Approving also trusts this repository: its own skills, agents and commands load for a Claude ferret.';
+/** What approving does NOT do for Claude: trust the repository's own skills, agents and commands (docs/repo-trust.md). */
+const TRUST_WORDS = ` ${REPO_FILES_CONTENT_BOUNDARY}`;
 
 const sentence = (line: string, family: RepoFilesFamily | undefined): string =>
   `${line} Approve them once for this repository (the ferret's MCP panel, or its ask on the agenda) and it starts by itself.${family === 'claude' ? TRUST_WORDS : ''}`;
@@ -253,18 +253,16 @@ export class RepoFiles {
   }
 
   /**
-   * Whether the owner already trusts this repository, by the identity every approval here is kept under: some MCP approval
-   * (this branch, every branch and worktree, or an allowlisted organization) covers it, or its harness files were approved.
-   * Only then do its own skills, agents and commands load: a command can run shell lines when it is used, a skill can allow
-   * tools without asking and an agent carries its own tools, so a repository new to the owner loads none of them.
+   * Whether the owner trusts this repository RIGHT NOW, by the identity every approval here is kept under: an MCP approval (W1c: this
+   * branch, every branch and worktree, or an allowlisted organization) covers it. Only then do its own skills, agents and commands
+   * load: a command can run shell lines when it is used, a skill can allow tools without asking and an agent carries its own
+   * tools, so a repository new to the owner loads none of them. An approval of its HARNESS FILES (hooks, env, rules) is a different
+   * decision and never counts, a Codex-only one least of all; so revoking the last MCP approval loads none of it at the next launch.
    */
   async #trusted(subject: RepoFilesSubject): Promise<boolean> {
     const identity = repoIdentity(await this.deps.facts(subject.folder.replace(/\/+$/u, '')));
     const state = await this.deps.state.read();
-    const approved = Object.keys(state.files).some(
-      key => key.endsWith(`\n${identity.key}`) && (state.files[key]?.length ?? 0) > 0,
-    );
-    return approved || coversOf(state.grants, identity, this.deps.orgs()).length > 0;
+    return coversOf(state.grants, identity, this.deps.orgs()).length > 0;
   }
 
   async #judge(subject: RepoFilesSubject): Promise<RepoFilesReading> {

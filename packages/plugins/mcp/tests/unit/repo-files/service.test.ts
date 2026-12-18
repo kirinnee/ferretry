@@ -552,7 +552,9 @@ describe('the launch gate', () => {
     expect(refused).toBeInstanceOf(LaunchRefusal);
     expect((refused as Error).message).toContain('.claude/settings.json');
     expect((refused as Error).message).toContain('it starts by itself');
-    expect((refused as Error).message).toContain('its own skills, agents and commands load for a Claude ferret');
+    expect((refused as Error).message).toContain(
+      "Approving these files does not trust the repository's own skills, agents and commands",
+    );
     expect(w.raised).toHaveLength(1);
     expect(w.raised[0]).toMatchObject({
       ferret: 'ferret-1',
@@ -567,8 +569,8 @@ describe('the launch gate', () => {
         plugin: 'mcp',
         documents: [{ ...HOOK, model: 'sonnet' }],
         directories: [FOLDER],
-        // Its files were approved: the repository is trusted, so its own skills, agents and commands load.
-        content: true,
+        // Its hooks were approved, and nothing else: no MCP approval covers it, so its own skills, agents and commands do not load.
+        content: false,
       },
     ]);
   });
@@ -631,17 +633,31 @@ describe('the launch gate', () => {
       expect(await trustedBy({ aaaaaaaaaaaaaaaa: grant('org') }, [])).toMatchObject({ content: false });
     });
 
-    test('approved harness files trust it (the same identity, any family), and an emptied approval list does not', async () => {
+    test('approved harness files never trust it: a hooks approval without an MCP approval loads none, a Codex-only one neither', async () => {
       const { files, w } = world({ settings: { '.claude/settings.json': { model: 'opus' } } });
-      const key = 'claude\ngithub.com/owner/app';
+      const approved = [{ digest: DIGEST, entries: [], at: '2026-12-18T00:00:00.000Z' }] as never;
+      const claude = { ferret: 'ferret-1', harness: 'claude-code', folder: FOLDER } as never;
+      const gate = new RepoFilesGate(files);
+      for (const family of ['claude', 'codex']) {
+        w.state = { ...EMPTY_MCP_CATALOG_STATE, files: { [`${family}\ngithub.com/owner/app`]: approved } };
+        expect((await gate.parts(claude))[0]).toMatchObject({ content: false });
+      }
       w.state = {
         ...EMPTY_MCP_CATALOG_STATE,
-        files: { [key]: [{ digest: DIGEST, entries: [], at: '2026-12-18T00:00:00.000Z' }] } as never,
+        files: { 'claude\ngithub.com/owner/app': approved, 'codex\ngithub.com/owner/app': approved },
       };
+      expect((await gate.parts(claude))[0]).toMatchObject({ content: false });
+    });
+
+    test('trust is the CURRENT MCP approval: revoking the last one loads none of it at the next launch, whatever files were approved', async () => {
+      const { files, w } = world({ settings: { '.claude/settings.json': { model: 'opus' } } });
       const gate = new RepoFilesGate(files);
       const claude = { ferret: 'ferret-1', harness: 'claude-code', folder: FOLDER } as never;
+      const approved = [{ digest: DIGEST, entries: [], at: '2026-12-18T00:00:00.000Z' }] as never;
+      const files_ = { 'claude\ngithub.com/owner/app': approved, 'codex\ngithub.com/owner/app': approved };
+      w.state = { ...EMPTY_MCP_CATALOG_STATE, files: files_, grants: { aaaaaaaaaaaaaaaa: grant('repo') } as never };
       expect((await gate.parts(claude))[0]).toMatchObject({ content: true });
-      w.state = { ...EMPTY_MCP_CATALOG_STATE, files: { [key]: [] } };
+      w.state = { ...EMPTY_MCP_CATALOG_STATE, files: files_, grants: {} };
       expect((await gate.parts(claude))[0]).toMatchObject({ content: false });
     });
   });

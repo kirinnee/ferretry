@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { Mounted } from '@ferretry/app/testing';
-import type { RepoFilesRead } from '../../../contract/index.ts';
+import { REPO_FILES_CONTENT_BOUNDARY, type RepoFilesRead } from '../../../contract/index.ts';
 import { RepoFilesBanner } from '../../../app/views/repo-files-banner.tsx';
 import { repoFileGroups, repoFilesApprovedWords, repoFilesApproveLabel } from '../../../app/lib/repo-files-model.ts';
 import { type Call, scriptedClient } from './mcp-fixtures.ts';
@@ -62,6 +62,8 @@ describe('the repository-files banner', () => {
     expect(review).toContain('.claude/settings.local.json');
     expect(review).toContain('Sets a variable for everything the harness starts');
     expect(text(root, '[data-repo-files-approve]')).toBe('Approve 2 items for this repository');
+    // The approval says what it does NOT trust (a repository's own skills, agents and commands are the MCP approval's).
+    expect(text(root, '[data-repo-files-boundary]')).toBe(REPO_FILES_CONTENT_BOUNDARY);
   });
 
   it('approves exactly the digest it read, tells how many waiting ferrets started, and asks the panel to read again', async () => {

@@ -5,7 +5,12 @@
  */
 import { Button, cn, type PlainFailure, plainFailure, useContextRead } from '@ferretry/app/ui';
 import { useCallback, useState } from 'react';
-import type { RepoFileEntry, RepoFilesApproved, RepoFilesRead } from '../../contract/index.ts';
+import {
+  REPO_FILES_CONTENT_BOUNDARY,
+  type RepoFileEntry,
+  type RepoFilesApproved,
+  type RepoFilesRead,
+} from '../../contract/index.ts';
 import { PlainFailureText } from './server-row.tsx';
 import { approveRepoFiles, type McpClient, readRepoFiles } from '../lib/client.ts';
 import { changeRefusalSentence } from '../lib/refusal.ts';
@@ -155,6 +160,9 @@ export function RepoFilesBanner({
           <p className="m-0 text-meta text-faint">
             This covers the repository: every branch and worktree, until one of these files changes. A ferret waiting
             for it starts by itself.
+          </p>
+          <p className="m-0 text-meta text-faint" data-repo-files-boundary="">
+            {REPO_FILES_CONTENT_BOUNDARY}
           </p>
           {failure === undefined ? null : <PlainFailureText failure={failure} spot="repo-files" />}
           {canControl && read.digest !== undefined ? (

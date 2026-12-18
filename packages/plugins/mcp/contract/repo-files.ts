@@ -93,6 +93,15 @@ export const RepoFilesReadSchema = z.strictObject({
 });
 export type RepoFilesRead = z.infer<typeof RepoFilesReadSchema>;
 
+/**
+ * What approving harness files does NOT do, said wherever an approval is asked for (the refusal, the review): it trusts nothing
+ * else. A Claude ferret loads the repository's own skills, agents and commands only while an approval of one of its MCP servers
+ * (this branch, every branch, or an allowlisted organization; W1c) covers it — never because these files were approved, and never
+ * because a Codex ferret's rules were (docs/repo-trust.md).
+ */
+export const REPO_FILES_CONTENT_BOUNDARY =
+  "Approving these files does not trust the repository's own skills, agents and commands: a Claude ferret loads those only while one of its MCP servers is approved.";
+
 export const RepoFilesApproveRequestSchema = z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/u) });
 export type RepoFilesApproveRequest = z.infer<typeof RepoFilesApproveRequestSchema>;
 

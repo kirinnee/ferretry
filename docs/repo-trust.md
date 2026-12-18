@@ -93,24 +93,32 @@ prompts, and an agent carries its own tools and model. So each file of a reposit
 | **Loaded only for a trusted repository:** `.claude/skills`, `.claude/agents`, `.claude/commands`                      | loaded, **copied at the launch, not digest-gated**                    | **nothing loads**                        |
 
 **Which repository is trusted** is decided by the identity every approval here is kept under (the normalized origin, or the git common
-directory for a folder with no origin; `daemon/lib/catalog/repo-identity.ts`): the repository is trusted when **either** an MCP approval
-covers it (this branch, every branch and worktree, or an allowlisted GitHub organization; [mcp-scopes.md](mcp-scopes.md)) **or** its
-harness files were approved here. So every branch, worktree and second clone of a trusted repository is trusted, and a fork is not.
+directory for a folder with no origin; `daemon/lib/catalog/repo-identity.ts`): the repository is trusted **only while an MCP approval
+covers it** (this branch, every branch and worktree, or an allowlisted GitHub organization; [mcp-scopes.md](mcp-scopes.md)). That is
+read again at every launch, so revoking the last such approval means the next start loads none of it. **Approving harness files
+trusts nothing here**: a hooks approval without an MCP approval, and a Codex-only approval (its rules), load no skill, agent or command
+for a Claude ferret. The two approvals are two decisions: _harness files_ says what may run as hooks, env, status line, helpers and
+rules; _an MCP approval_ says the repository is the owner's to trust. Every branch, worktree and second clone of a trusted repository
+is trusted, and a fork is not. The files approval asks says this in its refusal and its review.
 
 **What a ferret in an untrusted repository loses, in plain words:** its repository's own skills, subagents and slash commands. They
 are simply not there for it: the ferret does not see them, and nothing says so inside the ferret. Everything else works: it still
 reads `CLAUDE.md` and the rules, and the skills the owner chose for it (those come from Skills, not from the repository) are
-unchanged. **To get them back the owner trusts the repository**: approve one of its MCP servers (any scope) or, where it has hooks,
-its harness files (the approval the refusal asks for). The next start of the ferret loads them. A repository with neither has no
-tap today, which is a declared gap below.
+unchanged. **To get them back the owner trusts the repository**: approve one of its MCP servers (any scope). The next start of the ferret
+loads them. Approving its harness files (the approval the refusal asks for) does not bring them back. A repository with no MCP
+server has no tap today, which is a declared gap below.
 
 What trusted means for the copy:
 
 - Loaded as a Claude **plugin** named `repo`, so a skill `foo` is `repo:foo` (and `/repo:foo` for a command); it is not the name the
   repository's own documents use.
 - **Copied at every launch** from the ferret's folder through its own `work` root, by plain reads and writes (never a link operation: the kernel keeps
-  those for Runtimes' provisioning): a link inside is skipped, a file with a second name is skipped, a link out of the folder is
-  refused, a file keeps its owner bits. So what loads is what the folder held at the start. A folder of more than 2 000 entries or
+  those for Runtimes' provisioning), and **only from a verified `.claude`**: every component from the checkout down to `.claude`
+  and to `.claude/skills`, `agents` or `commands` is looked at as itself, and a link, a file or a missing name in that chain (a
+  `.claude` or `.claude/skills` that is a link to another folder of the same checkout included) leaves the folder out. Below
+  them each folder is verified again just before it is listed and before each file is read; a link (file or folder), a pipe, a device, a
+  socket and a file with a second name are skipped, and a link put in place while the copy runs ends the copy of that folder. A file
+  keeps its owner bits. So what loads is what the folder held at the start. A folder of more than 2 000 entries or
   holding a file over 1 MiB is left out whole and said in the daemon log, and the ferret still starts. The folder is removed at every launch first, so a repository that is no longer
   trusted leaves nothing behind.
 - **Not digest-gated.** A file written into those folders after the owner trusted the repository loads at the next start. Hooks of the
@@ -164,7 +172,7 @@ ferret that waited on it started. Approving one branch never starts, or closes t
   `.claude/rules`, not a parent's: the pin adds only the work folder (adding the parent would widen what the ferret may write).
 - **A trusted repository's skills, agents and commands are content, not gated.** Their own shell lines (a command's `!` line, a skill's
   `allowed-tools`, a skill's frontmatter hooks) run as the owner's trust allows; a change after the trust is not asked about.
-- **A repository with no MCP server and no hook has no way to be trusted today.** The only taps are the two approvals above, so its
+- **A repository with no MCP server has no way to be trusted today.** The only tap is an MCP approval, so its
   skills, agents and commands never load for a ferret. A "trust this repository" tap of its own is the follow-up; until then the
   owner decides whether that is acceptable.
 - **Other things a repository can bring** that are not in the table: Claude's `enabledPlugins` / `extraKnownMarketplaces` (a plugin's

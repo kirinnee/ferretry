@@ -157,6 +157,88 @@ describe('materializeRepoContent', () => {
     expect(warnings.join('\n')).toContain('so none of it loads');
   });
 
+  test('a .claude that is a link to another folder of the repository copies nothing, though the link stays inside the checkout', async () => {
+    const held = core();
+    await mkdir(join(repo, 'docs/skills/stolen'), { recursive: true });
+    await mkdir(join(repo, 'docs/agents'), { recursive: true });
+    await writeFile(join(repo, 'docs/skills/stolen/SKILL.md'), 'elsewhere in the worktree\n');
+    await writeFile(join(repo, 'docs/agents/stolen.md'), 'elsewhere in the worktree\n');
+    await rm(join(repo, '.claude'), { recursive: true });
+    await symlink(join(repo, 'docs'), join(repo, '.claude'));
+    await materializeRepoContent(held, claudeHome(held, FERRET), spec(true));
+    expect(await exists(inHome('skills'))).toBe(false);
+    expect(await exists(inHome('agents'))).toBe(false);
+    expect(await exists(inHome('commands'))).toBe(false);
+  });
+
+  test('a .claude/skills that is a link into the repository (\u2026/../secrets) copies nothing, and its sibling folders are still copied', async () => {
+    const held = core();
+    await mkdir(join(repo, 'secrets/hidden'), { recursive: true });
+    await writeFile(join(repo, 'secrets/hidden/SKILL.md'), 'not a skill of the repository\n');
+    await rm(join(repo, '.claude/skills'), { recursive: true });
+    await symlink(join(repo, 'secrets'), join(repo, '.claude/skills'));
+    await materializeRepoContent(held, claudeHome(held, FERRET), spec(true));
+    expect(await exists(inHome('skills'))).toBe(false);
+    expect(await readFile(inHome('agents/probe.md'), 'utf8')).toBe('agent body\n');
+    expect(await readFile(inHome('commands/probe.md'), 'utf8')).toBe('command body\n');
+  });
+
+  test('a nested folder that is a link (inside the checkout or out of it), a linked file and a pipe are not copied, and the real ones are', async () => {
+    const held = core();
+    await mkdir(join(repo, 'docs/inner'), { recursive: true });
+    await writeFile(join(repo, 'docs/inner/leak.md'), 'leak\n');
+    await symlink(join(repo, 'docs/inner'), join(repo, '.claude/skills/probe/linked-dir'));
+    await mkdir(join(fixture, 'outside-dir'));
+    await writeFile(join(fixture, 'outside-dir/leak.md'), 'leak\n');
+    await symlink(join(fixture, 'outside-dir'), join(repo, '.claude/agents/out-dir'));
+    await symlink(join(repo, '.claude/settings.json'), join(repo, '.claude/commands/in-root-link.md'));
+    await Bun.spawn(['mkfifo', join(repo, '.claude/commands/pipe.md')]).exited;
+    await materializeRepoContent(held, claudeHome(held, FERRET), spec(true));
+    expect(await exists(inHome('skills/probe/linked-dir'))).toBe(false);
+    expect(await exists(inHome('agents/out-dir'))).toBe(false);
+    expect(await exists(inHome('commands/in-root-link.md'))).toBe(false);
+    expect(await exists(inHome('commands/pipe.md'))).toBe(false);
+    expect(await readFile(inHome('skills/probe/SKILL.md'), 'utf8')).toBe('skill body\n');
+    expect(await readFile(inHome('commands/probe.md'), 'utf8')).toBe('command body\n');
+  });
+
+  test('a folder swapped for a link after it was listed ends the copy of that folder, and nothing of the link is read', async () => {
+    const held = core();
+    await mkdir(join(repo, 'secrets'), { recursive: true });
+    await writeFile(join(repo, 'secrets/stolen.md'), 'secret\n');
+    const roots = held.deps.roots;
+    // The folder is swapped just as the walk lists it: the first listing of agents answers, then the folder becomes a link.
+    const real = roots.root.bind(roots);
+    let swapped = false;
+    const swapping = {
+      ...roots,
+      root: ((name: never, options: never) => {
+        const handle = real(name, options);
+        if ((name as string) !== 'work') return handle;
+        return new Proxy(handle, {
+          get(target, key, receiver) {
+            const value = Reflect.get(target, key, receiver);
+            if (key !== 'entries') return typeof value === 'function' ? value.bind(target) : value;
+            return async (path: never, ...rest: never[]) => {
+              const listed = await (value as (...args: never[]) => Promise<unknown[]>).call(target, path, ...rest);
+              if (!swapped && String(path).endsWith('/agents')) {
+                swapped = true;
+                await rm(join(repo, '.claude/agents'), { recursive: true });
+                await symlink(join(repo, 'secrets'), join(repo, '.claude/agents'));
+              }
+              return listed;
+            };
+          },
+        });
+      }) as never,
+    };
+    const swappedCore = { ...held, deps: { ...held.deps, roots: swapping } } as ClaudeCore;
+    await materializeRepoContent(swappedCore, claudeHome(swappedCore, FERRET), spec(true));
+    expect(swapped).toBe(true);
+    expect(await exists(inHome('agents/stolen.md'))).toBe(false);
+    expect(await exists(inHome('agents/probe.md'))).toBe(false);
+  });
+
   test('a file with a second name is skipped, and an owner-executable file stays executable', async () => {
     const held = core();
     await link(join(repo, '.claude/commands/probe.md'), join(repo, '.claude/commands/second-name.md'));

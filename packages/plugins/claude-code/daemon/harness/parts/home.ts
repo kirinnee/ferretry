@@ -78,9 +78,28 @@ export const MOST_COPIED_ENTRIES = 2_000;
 const MOST_COPIED_FILE_BYTES = 1024 * 1024;
 
 /**
+ * Whether EVERY component of `relative` (from the checkout root down: `.claude`, then `.claude/skills`, ...) is, right now, a real
+ * folder: each one is looked at as itself, never followed, and a link, a file or a missing name anywhere on the way is a no. The root
+ * resolves a path through links that stay inside the checkout, so asking only about the leaf would let `.claude` or
+ * `.claude/skills` be a link to another folder of the repository and copy THAT as content; walking the names from the top means a
+ * parent is judged before anything below it is named, so what is read lies under the literal `.claude` folder.
+ */
+async function verifiedFolder(work: RootHandle, relative: string): Promise<boolean> {
+  const names = relative.split('/');
+  for (let at = 1; at <= names.length; at += 1) {
+    const path = work.resolve(names.slice(0, at).join('/'));
+    if (!path.ok || (await work.lstat(path.value))?.kind !== 'directory') return false;
+  }
+  return true;
+}
+
+/**
  * One folder of the ferret's own `work` root copied into the home, by ordinary reads and writes (never a link operation, which only
- * Runtimes' provisioning may use): a folder is made, a plain file is read and written with its owner bits, and a link, a device
- * file or a file with a second name is skipped. Throws past the entry or file limit; the caller removes what was written.
+ * Runtimes' provisioning may use): a folder is made, a plain file is read and written with its owner bits, and a link, a pipe, a
+ * device, a socket or a file with a second name is skipped. Every folder is verified (`verifiedFolder`, the whole chain from `.claude`)
+ * just before it is listed and again before each file in it is read, and the file is looked at as itself first, so a link put in
+ * place while the walk runs is skipped (or, if it is a folder, ends the copy of this folder), never followed. Throws past the entry or
+ * file limit; the caller removes what was written.
  */
 async function copyFolder(
   work: RootHandle,
@@ -92,6 +111,7 @@ async function copyFolder(
   const source = work.resolve(from);
   const target = home.resolve(to);
   if (!source.ok || !target.ok) throw new Error(`${from} is not a path the roots accept`);
+  if (!(await verifiedFolder(work, from))) throw new Error(`${from} is not a plain folder all the way down`);
   await home.makeDirectory(target.value);
   for (const entry of await work.entries(source.value)) {
     budget.left -= 1;
@@ -102,6 +122,8 @@ async function copyFolder(
       const file = work.resolve(`${from}/${entry.name}`);
       const place = home.resolve(`${to}/${entry.name}`);
       if (!file.ok || !place.ok) continue;
+      const now = (await verifiedFolder(work, from)) ? await work.lstat(file.value) : undefined;
+      if (now?.kind !== 'file' || now.links !== 1) continue;
       await home.writeBytes(place.value, await work.readBytes(file.value, MOST_COPIED_FILE_BYTES), {
         mode: entry.mode & 0o700,
         exclusive: true,
@@ -116,8 +138,9 @@ async function copyFolder(
  * used, a skill can allow tools without asking and an agent carries its own tools, so they come back only where the owner trusts
  * the repository (the launch part says so, `content`). The folder is removed at EVERY launch, so a repository that is no longer
  * trusted (or never was) leaves nothing of the last one; for a trusted one each folder is COPIED through the ferret's own `work`
- * root (a link inside is skipped, the root refuses one that leaves the folder), so what Claude loads is what was there at the
- * start. A folder that cannot be copied (too many entries, a file over 1 MiB, a path the root refuses) is left out whole and said
+ * root, and only from a VERIFIED `.claude` (every component from the checkout down to `.claude/<kind>` is a real folder, never a link
+ * to another folder of the repository; a link, pipe, device or socket inside is skipped), so what Claude loads is what was there at
+ * the start and lies under the literal `.claude` folder. A folder that cannot be copied (too many entries, a file over 1 MiB, a path the root refuses) is left out whole and said
  * in the daemon log, never a reason to stop the ferret.
  */
 export async function materializeRepoContent(
@@ -139,8 +162,9 @@ export async function materializeRepoContent(
   );
   for (const kind of REPO_CONTENT_KINDS) {
     try {
-      const from = work.resolve(`.claude/${kind}`);
-      if (!from.ok || (await work.lstat(from.value))?.kind !== 'directory') continue;
+      // The whole chain `.claude` then `.claude/<kind>` must be real folders: a link at either, into this repository or out of it,
+      // leaves the folder out (copyFolder verifies the same chain again before it lists anything).
+      if (!(await verifiedFolder(work, `.claude/${kind}`))) continue;
       await copyFolder(work, home, `.claude/${kind}`, `${REPO_CONTENT_FOLDER}/${kind}`, { left: mostEntries });
     } catch (error) {
       const half = home.resolve(`${REPO_CONTENT_FOLDER}/${kind}`);

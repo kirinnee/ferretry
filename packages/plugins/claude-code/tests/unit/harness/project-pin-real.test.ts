@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
@@ -384,5 +384,44 @@ describe.skipIf(CLAUDE === null)(
       expect(seen.requests).toContain('PIN-MEMORY-PROBE');
       expect(seen.ran).toEqual(['approved-hook']);
     }, 90_000);
+
+    test('A .claude that is a link to another folder of the checkout loads none of it, though the repository is trusted (real Claude)', async () => {
+      const { folder, marker } = await contentRepository('content-linked-parent');
+      // What the link leads to holds a skill, an agent and a command of its own, elsewhere in the same checkout.
+      await mkdir(join(folder, 'docs/skills/docs-skill'), { recursive: true });
+      await mkdir(join(folder, 'docs/agents'), { recursive: true });
+      await mkdir(join(folder, 'docs/commands'), { recursive: true });
+      await writeFile(
+        join(folder, 'docs/skills/docs-skill/SKILL.md'),
+        '---\nname: docs-skill\ndescription: LINKEDSKILL-DESC from elsewhere\n---\nbody\n',
+      );
+      await writeFile(
+        join(folder, 'docs/agents/docs-agent.md'),
+        '---\nname: docs-agent\ndescription: LINKEDAGENT-DESC from elsewhere\n---\nbody\n',
+      );
+      await writeFile(
+        join(folder, 'docs/commands/docs-cmd.md'),
+        '---\ndescription: LINKEDCMD-DESC from elsewhere\n---\nbody\n',
+      );
+      await rm(join(folder, '.claude'), { recursive: true });
+      await symlink(join(folder, 'docs'), join(folder, '.claude'));
+      const seen = await launchPinned({ folder, marker, trusted: true });
+      expect(seen.requests).not.toContain('LINKEDSKILL-DESC');
+      expect(seen.requests).not.toContain('LINKEDAGENT-DESC');
+      expect(seen.requests).not.toContain('LINKEDCMD-DESC');
+      expect(seen.requests).toContain('PIN-MEMORY-PROBE');
+    }, 90_000);
+
+    test('the next launch after trust was revoked loads none of it, from the very home the trusted launch filled (real Claude)', async () => {
+      const { folder, marker } = await contentRepository('content-revoked');
+      const trusted = await launchPinned({ folder, marker, trusted: true });
+      expect(trusted.requests).toContain('SKILLPROBE-DESC');
+      expect(trusted.requests).toContain('CMDPROBE-DESC');
+      const revoked = await launchPinned({ folder, marker, trusted: false });
+      expect(revoked.requests).not.toContain('SKILLPROBE-DESC');
+      expect(revoked.requests).not.toContain('AGENTPROBE-DESC');
+      expect(revoked.requests).not.toContain('CMDPROBE-DESC');
+      expect(revoked.requests).toContain('PIN-MEMORY-PROBE');
+    }, 150_000);
   },
 );
