@@ -106,6 +106,8 @@ export interface DirectHit {
   readonly document: WorkDocument;
   readonly score: number;
   readonly named: boolean;
+  /** The fields whose text is the store's own excerpt around the words ITS index matched: a hit shows that line, and judges no word again. */
+  readonly excerpted?: readonly WorkField[];
 }
 
 export interface WorkSearchResult {
@@ -219,12 +221,14 @@ export class WorkIndex {
     const named = new Set(indexedNames);
     const raw = new Map(scores);
     const found: { document: WorkDocument; score: number }[] = [];
+    const excerpted = new Map<string, readonly WorkField[]>();
     for (const [key, score] of scores) {
       const indexed = this.documents.get(key);
       if (indexed !== undefined) found.push({ document: indexed.document, score });
     }
-    for (const { document, score, named: isNamed } of direct) {
+    for (const { document, score, named: isNamed, excerpted: fields } of direct) {
       raw.set(document.key, score);
+      if (fields !== undefined) excerpted.set(document.key, fields);
       if (isNamed) named.add(document.key);
       found.push({ document, score });
     }
@@ -246,7 +250,9 @@ export class WorkIndex {
       olderHidden: candidates.length - visible.length,
       hits: ranked
         .slice(query.offset, query.offset + query.limit)
-        .map(({ document, score }) => hitOf(document, score, tokens, raw.get(document.key) ?? 0)),
+        .map(({ document, score }) =>
+          hitOf(document, score, tokens, raw.get(document.key) ?? 0, excerpted.get(document.key)),
+        ),
     };
   }
 
@@ -516,17 +522,34 @@ const boosted = (score: number, document: WorkDocument, nowMs: number): number =
 };
 
 /** The answer row: who it is, and the one line that shows why it matched. */
-const hitOf = (document: WorkDocument, score: number, tokens: readonly string[], raw: number): WorkHit => {
+const hitOf = (
+  document: WorkDocument,
+  score: number,
+  tokens: readonly string[],
+  raw: number,
+  excerpted: readonly WorkField[] = [],
+): WorkHit => {
   const match =
     raw >= ID_SCORE && tokens.length <= 1
       ? { field: 'id' as const, line: snippetOf(document.identity.title) }
-      : matchOf(document, tokens);
+      : matchOf(document, tokens, excerpted);
   return { ...document.identity, match, score: Math.round(score * 100) / 100 } as WorkHit;
 };
 
-const matchOf = (document: WorkDocument, tokens: readonly string[]): WorkHit['match'] => {
+/**
+ * The line a hit shows. A field whose text is the store's own EXCERPT is shown as the store cut it: the store's index matched words in it
+ * (SQLite's own rules: its tokenizer's case and accent folding), so no second tokenizer is asked whether they are there. Any other field
+ * is read for its first line holding a word.
+ */
+const matchOf = (
+  document: WorkDocument,
+  tokens: readonly string[],
+  excerpted: readonly WorkField[],
+): WorkHit['match'] => {
   for (const field of MATCH_ORDER) {
     const found = document.fields.find(candidate => candidate.field === field);
+    if (found !== undefined && excerpted.includes(field))
+      return { field, line: snippetOf(found.text.replace(/\s+/gu, ' ')) };
     const line = found === undefined ? undefined : matchLine(found.text, tokens);
     if (line !== undefined) return { field, line };
   }

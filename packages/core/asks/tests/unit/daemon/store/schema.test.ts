@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { ASKS_SCHEMA } from '../../../../daemon/lib/store/schema.ts';
 import {
   type AskRaw,
-  ASK_INDEX_FINGERPRINT,
+  ASK_INDEX_VERSION,
   askIndexStatements,
   askRawRows,
   askReseedStatements,
@@ -125,7 +125,7 @@ test('a file that already holds asks is behind the index until its first reseed:
       { ask_id: 8, ver: 1, stale: 1 },
     ]);
     expect(db.query('SELECT name, value FROM asks_fts_state').all()).toEqual([
-      { name: ASK_INDEX_FINGERPRINT, value: 'fp:one' },
+      { name: ASK_INDEX_VERSION, value: 'fp:one' },
     ]);
     // Under another set of values every ask is stale again, one version on, and indexed asks too.
     index(db, 7, 1);

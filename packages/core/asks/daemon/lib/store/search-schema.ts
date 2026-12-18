@@ -11,7 +11,7 @@
  *   if the ask did not change since it read it. `stale = 1` says the row was masked under an OLDER set of values (or never indexed): a
  *   search says `building` until none is left. A mark with `stale = 0` is an ordinary write: the row keeps its last masked text for
  *   the moment until the job replaces it.
- * - `asks_fts_state` holds `fingerprint`: the name of the set of vault values the index was last made under.
+ * - `asks_fts_state` holds `saved-version`: the vault's DURABLE version of its saved secrets that the index was last made under (a counter the vault persists; never a digest of a value).
  * - `asks_fts` is a standalone FTS5 table whose rowid IS the ask's id, so a write finds its row by rowid. It holds each ask for
  *   TWO AUDIENCES, both written by the job and so both found by the index alone:
  *   - the OWNER's text (`ident`, `title`, `body`, `tabs`): the ask WHOLE, masked (its title, why, recommendation, how-to-resolve,
@@ -36,8 +36,8 @@ const NOTICE = `'${Object.values(FERRET_NOTICE_SENTENCES).join(' ').replaceAll("
 /** Which asks a ferret may read as a notice (see the module comment). */
 const AUDIENCE = `CASE WHEN a.raiser = 'warden' THEN 1 WHEN a.raised_by = 'agent' AND a.from_ferret IS NOT NULL THEN 2 ELSE 0 END`;
 
-/** The fingerprint the index is held under. */
-export const ASK_INDEX_FINGERPRINT = 'fingerprint';
+/** The name of the row of `asks_fts_state` that holds the vault's saved-secrets version the index is held under. */
+export const ASK_INDEX_VERSION = 'saved-version';
 /** The most asks one batch takes (a bound on its statements; the bytes bound it further, see `indexBatchOf`). */
 const ASK_INDEX_BATCH = 200;
 
@@ -147,15 +147,15 @@ export const askIndexStatements = (
  * Marks every ask as behind the index AND stale (its text was never masked under the values now known), and records the set of values
  * the index is now held under. Reads an id and writes marks: never a text.
  */
-export const askReseedStatements = (fingerprint: string): readonly IndexStatement[] => [
+export const askReseedStatements = (version: string): readonly IndexStatement[] => [
   {
     sql: `INSERT INTO asks_fts_dirty (ask_id, ver, stale) SELECT a.id, 1, 1 FROM asks a WHERE true
   ON CONFLICT (ask_id) DO UPDATE SET ver = ver + 1, stale = 1`,
     params: [],
   },
   {
-    sql: `INSERT OR REPLACE INTO asks_fts_state (name, value) VALUES ('${ASK_INDEX_FINGERPRINT}', ?)`,
-    params: [fingerprint],
+    sql: `INSERT OR REPLACE INTO asks_fts_state (name, value) VALUES ('${ASK_INDEX_VERSION}', ?)`,
+    params: [version],
   },
 ];
 

@@ -21,7 +21,7 @@ export interface AsksRig {
   readonly published: { answered: { ask: string; answerId: string; raiser: string }[]; changed: { ask: string }[] };
   readonly leads: Map<string, string>;
   /**
-   * The values the rig's vault masks, READ AT EVERY USE: push one and what is masked, and the vault's fingerprint, change from then on.
+   * The values the rig's vault masks, READ AT EVERY USE: push one and what is masked, and the vault's saved-secrets version, change from then on.
    * Every redaction a test builds over the rig should read THIS list (`vaultLikeRedaction(rig.secrets)`), or the service's own index job
    * and the test's would make the index again, each under its own idea of the vault's values.
    */

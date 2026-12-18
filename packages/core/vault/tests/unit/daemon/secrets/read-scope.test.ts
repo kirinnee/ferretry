@@ -294,6 +294,8 @@ describe('what the types refuse', () => {
     const uses = [...composition.matchAll(/(?<![.\w'"/-])vault(?![\w-])(?!\s*:)/gu)].length - 1; // minus its declaration
     const holders = {
       redactor: /combinedValues\(\s*vault\b/u,
+      // The saved-secrets view an index is made under: the vault's matches and its durable version, never a value.
+      'saved-secrets view': /savedRedaction\(\s*vault\b/u,
       'use executor': /new\s+SecretUseService\(\s*vault\b/u,
       'outbound provider authorizer': /new\s+OutboundProviderAuthorizer\(\s*vault\b/u,
       'secret export': /new\s+SecretExportService\(\{[^}]*\bvault\b[^}]*\}\)/u,

@@ -1,7 +1,7 @@
 /**
  * Searching the board's tasks (Work wiring E22): indexed reads of `tasks_fts` on the board's database worker.
  *
- * - **The index holds MASKED text.** A task's text enters `tasks_fts` only after the vault masked the whole of each field, written by
+ * - **The index holds MASKED text** (masked under the vault's SAVED secrets; a typed value is masked in the answer, not here). A task's text enters `tasks_fts` only after the vault masked the whole of each field, written by
  *   a background JOB (below). A search therefore judges nothing: the hits, their count and their excerpts come from masked indexed
  *   text, so a search is no way to ask the vault a secret one character at a time.
  * - **Indexed.** Every query names the FTS table (`MATCH`) and so costs the tasks that match, never the tasks there are. A
@@ -13,7 +13,7 @@
  *   stopped (the worker's declared gap), which is why the window, not the clock, is what keeps one query small.
  * - **The job** ({@link TaskSearch.kick}) keeps the index current in short batches bounded by WORK (`indexBatchOf`), one transaction each,
  *   the worker given back between them. No search or read ever runs it or waits for it. A trigger only marks a task as changed; the
- *   job masks and writes it. When the vault's set of values moves (`fingerprint`), the job marks every task stale; until none is
+ *   job masks and writes it. When the vault's saved secrets move (their durable `version`), the job marks every task stale; until none is
  *   left a search answers empty, `partial` and `building` (its other store's hits kept), and the first search starts the job.
  * - **A candidate finder.** Rows carry only the columns the answer needs; the page's excerpts are read from the masked index
  *   ({@link TaskSearch.excerpts}) once the service has chosen the page.
@@ -21,13 +21,14 @@
 import {
   type Deadline,
   excerptSql,
-  fingerprintOf,
   ftsMatch,
   indexBatchOf,
-  maskWhole,
+  maskForIndex,
   milliseconds,
+  raceDeadline,
   readBudgetMs,
   readSliced,
+  savedVersionOf,
   searchTerms,
 } from '@ferretry/std';
 import type { IndexMask } from '@ferretry/std';
@@ -38,7 +39,7 @@ import {
   type IndexStatement,
   type TaskMasked,
   type TaskRaw,
-  TASK_INDEX_FINGERPRINT,
+  TASK_INDEX_VERSION,
   dirtyPage,
   reseedStatements,
   taskIndexStatements,
@@ -193,11 +194,11 @@ export interface TaskSearchOptions {
   readonly warn?: (message: string) => void;
   /** The kernel's clock: the retry delay of a failed job, and the turn of the event loop that gives the worker back between batches. */
   readonly clock: Pick<Clock, 'nowMs' | 'sleep'>;
-  /** The vault's read-scoped redaction: the job masks the whole text of every field with it, and a search names the set of values it holds. */
+  /** The vault's redaction over its SAVED secrets: the job masks the whole text of every field with it, and a search reads their durable version from it. */
   readonly mask: IndexMask;
 }
 
-/** What the index says of itself: the values it was made under, and what is behind it. */
+/** What the index says of itself: the saved-secrets version it was made under, and what is behind it. */
 interface IndexState {
   readonly fp: string | null;
   readonly stale: 0 | 1;
@@ -218,18 +219,21 @@ export class TaskSearch {
   async find(request: TaskSearchRequest): Promise<TaskHits> {
     const match = ftsMatch(searchTerms(request.q));
     if (match === undefined) return NONE;
-    // The index is trusted only when it was made under the values the vault holds NOW and no task is waiting to be masked again.
-    const state = await this.#read<IndexState>(
-      {
-        sql: `SELECT (SELECT value FROM tasks_fts_state WHERE name = ?) AS fp,
+    // The index is trusted only when it was made under the saved secrets the vault holds NOW and no task is waiting to be masked again.
+    const [state, version] = await Promise.all([
+      this.#read<IndexState>(
+        {
+          sql: `SELECT (SELECT value FROM tasks_fts_state WHERE name = ?) AS fp,
        EXISTS (SELECT 1 FROM tasks_fts_dirty WHERE stale = 1) AS stale, EXISTS (SELECT 1 FROM tasks_fts_dirty) AS dirty LIMIT 1`,
-        params: [TASK_INDEX_FINGERPRINT],
-      },
-      request.deadline,
-    );
+          params: [TASK_INDEX_VERSION],
+        },
+        request.deadline,
+      ),
+      this.#version(request.deadline),
+    ]);
     const at = state.ok ? state.value[0] : undefined;
-    if (at === undefined) return { rows: [], more: false, partial: true };
-    if (at.fp === null || at.stale === 1) return this.#building();
+    if (at === undefined || version === undefined) return { rows: [], more: false, partial: true };
+    if (at.fp === null || at.stale === 1 || at.fp !== version) return this.#building();
     // A task written a moment ago is masked by the job, started now, and keeps its last masked text meanwhile.
     if (at.dirty === 1) this.kick();
     const plans = taskSearchPlans(request, match);
@@ -250,9 +254,12 @@ export class TaskSearch {
       ranked.size === 0
         ? { rows: new Map<string, TaskCandidate>(), late: false }
         : await this.#candidates([...ranked.keys()], request.deadline);
-    // The values the vault holds are named AFTER the reads: what the index matched was masked under the values it was made under, and
-    // is shown only if those are still the values now. A value saved while this search ran makes it `building`, never a hit.
-    if ((await this.#fingerprint()) !== at.fp) return this.#building();
+    // The saved secrets are named AFTER the reads: what the index matched was masked under the secrets it was made under, and is shown only
+    // if those are still the saved secrets now. A secret saved while this search ran makes it `building`, never a hit. A vault that cannot
+    // name them in the search's time leaves the answer incomplete (nothing is shown that was not checked).
+    const current = await this.#version(request.deadline);
+    if (current === undefined) return { rows: [], more: false, partial: true };
+    if (current !== at.fp) return this.#building();
     // The window's own order, the named task first: the same for every page.
     const rows = [...ranked.values()].flatMap(({ id, rank }): TaskHit[] => {
       const candidate = read.rows.get(id);
@@ -283,10 +290,14 @@ export class TaskSearch {
     return { rows: [], more: false, partial: true, building: true };
   }
 
-  /** The name of the set of values the vault holds now. A vault that cannot open fails the search closed. */
-  async #fingerprint(): Promise<string> {
+  /**
+   * The durable version of the vault's saved secrets, in the search's time: `undefined` when it cannot be read before the deadline. A vault
+   * that cannot name it fails the search closed.
+   */
+  async #version(deadline: Deadline): Promise<string | undefined> {
+    if (readBudgetMs(deadline) <= 0) return undefined;
     try {
-      return await this.options.mask.read(scope => fingerprintOf(scope));
+      return await raceDeadline<string | undefined>(savedVersionOf(this.options.mask), deadline, undefined);
     } catch (error) {
       throw new BoardUnavailableError(
         `the task search could not name the vault's values: ${error instanceof Error ? error.message : String(error)}`,
@@ -321,7 +332,7 @@ export class TaskSearch {
   /**
    * Until nothing is behind: take the next marked tasks (stale ones first) that fit ONE batch (`indexBatchOf`, bounded by the text
    * they index), read them UNMASKED, have the vault mask the WHOLE text of every field inside one read-scoped redaction, and write the
-   * masked text in ONE short transaction; then give the worker back. When the vault's set of values is not the one the index was made
+   * masked text in ONE short transaction; then give the worker back. When the vault's saved-secrets version is not the one the index was made
    * under, nothing is written: every task is marked stale instead and the batches start over. A read queued behind the job waits for
    * one bounded batch, never for the board, however long the briefs are.
    */
@@ -329,31 +340,30 @@ export class TaskSearch {
     for (;;) {
       const stored = (
         await this.#rows<{ value: string }>('SELECT value FROM tasks_fts_state WHERE name = ? LIMIT 1', [
-          TASK_INDEX_FINGERPRINT,
+          TASK_INDEX_VERSION,
         ])
       )[0]?.value;
-      const page = await this.#rows<{ id: string; ver: number; weight: number }>(dirtyPage().sql, []);
-      const taken = indexBatchOf(page);
-      const raw = taken.length === 0 ? new Map<string, TaskRaw>() : await this.#raw(taken.map(row => row.id));
-      const done = await this.options.mask.read(async scope => {
-        const fp = fingerprintOf(scope);
-        if (fp !== stored) return { fp, masked: new Map<string, TaskMasked>() };
-        const masked = new Map<string, TaskMasked>();
-        for (const row of raw.values())
-          if (row.indexable === 1)
-            masked.set(row.id, {
-              title: await maskWhole(scope, row.title),
-              summary: await maskWhole(scope, row.summary),
-              body: await maskWhole(scope, row.body),
-              notes: await maskWhole(scope, row.notes),
-            });
-        return { fp, masked };
-      });
-      if (done.fp !== stored) {
-        await this.#write(`task-index-reseed:${crypto.randomUUID()}`, reseedStatements(done.fp));
+      // The version is read BEFORE the masks open: a secret saved in between only makes the next pass see a newer version and start over.
+      const version = await savedVersionOf(this.options.mask);
+      if (version !== stored) {
+        await this.#write(`task-index-reseed:${crypto.randomUUID()}`, reseedStatements(version));
         continue;
       }
+      const page = await this.#rows<{ id: string; ver: number; weight: number }>(dirtyPage().sql, []);
+      const taken = indexBatchOf(page);
       if (taken.length === 0) return;
+      const raw = await this.#raw(taken.map(row => row.id));
+      const done = new Map<string, TaskMasked>();
+      await this.options.mask.read(async scope => {
+        for (const row of raw.values())
+          if (row.indexable === 1)
+            done.set(row.id, {
+              title: await maskForIndex(scope, row.title),
+              summary: await maskForIndex(scope, row.summary),
+              body: await maskForIndex(scope, row.body),
+              notes: await maskForIndex(scope, row.notes),
+            });
+      });
       await this.#write(
         `task-index:${crypto.randomUUID()}`,
         taken.flatMap(({ id, ver }) =>
@@ -371,7 +381,7 @@ export class TaskSearch {
               indexable: 0,
             },
             ver,
-            done.masked.get(id),
+            done.get(id),
           ),
         ),
       );

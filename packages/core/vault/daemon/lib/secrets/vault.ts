@@ -14,6 +14,7 @@
  * property; adding a getter here quietly deletes it.
  */
 
+import { createHash } from 'node:crypto';
 import type { Clock } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import { MAX_SECRETS_PER_DAEMON, type SecretName, type SecretSummary } from '../../../contract/index.ts';
@@ -286,6 +287,18 @@ export class SecretVault {
     const stored = await this.store.read();
     if (stored === undefined) return new Map();
     return await this.cipher.openAll(requireCipherMatch(stored, this.cipher.algorithm).entries);
+  }
+
+  /**
+   * The durable name of the SAVED secrets: it changes whenever one is added, changed or deleted and is the same after a restart of the daemon.
+   * Nothing typed and nothing a provider contributes is in it, and it is never a digest of a value (it may be written to a file). A store that is
+   * damaged raises, as {@link values}.
+   */
+  async savedVersion(): Promise<string> {
+    if (this.store.revision !== undefined) return await this.store.revision();
+    return createHash('sha256')
+      .update(signatureOf(await this.store.read()))
+      .digest('hex');
   }
 
   /**

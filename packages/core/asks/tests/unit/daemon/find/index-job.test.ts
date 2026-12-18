@@ -99,17 +99,20 @@ describe('a search that cannot trust the index', () => {
     const search = make();
     await search.search({ q: 'numbat' });
     await search.settled();
-    let learned = false;
+    let reads = 0;
+    const base = vaultLikeRedaction(rig.secrets);
     const learning = {
-      read: async <T>(use: (scope: never) => Promise<T>): Promise<T> =>
-        await vaultLikeRedaction(rig.secrets).read(async scope => {
-          // The vault learns a value once the search has named the values the index was made under, before it shows anything.
-          if (!learned) {
-            learned = true;
-            rig.secrets.push('learned-during-the-search');
-          }
-          return await use(scope as never);
-        }),
+      ...base,
+      saved: {
+        ...base.saved,
+        // The vault learns a value after the search named the saved secrets the index was made under (its first read), before it shows
+        // anything: the second read, after the candidates were read, finds another version.
+        version: async (): Promise<string> => {
+          reads += 1;
+          if (reads === 2) rig.secrets.push('learned-during-the-search');
+          return await base.saved.version();
+        },
+      },
     };
     const during = make({ redaction: learning as never });
     try {
@@ -178,6 +181,84 @@ describe('the index job', () => {
     const quiet = make({ store: failing(new Error('disk')) });
     quiet.kick();
     await quiet.settled();
+  });
+});
+
+describe('what the index is made under: the saved secrets, never a typed value', () => {
+  test('a value typed into a ferret moves nothing: no rebuild, the word is findable, and an answer masks it in the title and the excerpt', async () => {
+    const word = 'typedtoken99';
+    const id = await insert(`Ocelot ${word} plan`, `the line has ${word} in it`);
+    const typed: string[] = [];
+    const search = make({ redaction: vaultLikeRedaction(rig.secrets, typed) as never });
+    await search.search({ q: 'ocelot' });
+    await search.settled();
+    typed.push(word);
+    const answer = await search.search({ q: word, excerpts: [`A${String(id)}`] });
+    // Not building (nothing was made again), and the typed word was never masked into the index: it is a word like any other there.
+    expect(answer.building).toBeUndefined();
+    expect(answer.hits).toHaveLength(1);
+    const rows = await rig
+      .db()
+      .read<{ c: number }>('SELECT count(*) AS c FROM asks_fts WHERE asks_fts MATCH ?', [`"${word}"`]);
+    expect(rows.ok ? rows.value : []).toEqual([{ c: 1 }]);
+    // The ANSWER is masked with the live scope: the title and the excerpt show the marker, never the typed word.
+    expect(answer.hits[0]?.ask.title).toBe('Ocelot [masked] plan');
+    expect(answer.hits[0]?.body).toContain('[masked]');
+    expect(JSON.stringify(answer)).not.toContain(word);
+  });
+
+  test('a new daemon process with the same saved secrets finds the index current: the version is durable, not a per-process digest', async () => {
+    await insert('Serval census');
+    const first = make();
+    await first.search({ q: 'serval' });
+    await first.settled();
+    const second = make();
+    expect(titles(await second.search({ q: 'serval' }))).toEqual(['Serval census']);
+    const state = await rig
+      .db()
+      .read<{ value: string }>("SELECT value FROM asks_fts_state WHERE name = 'saved-version'");
+    expect(state.ok ? state.value[0]?.value : undefined).toBe(await vaultLikeRedaction(rig.secrets).saved.version());
+  });
+});
+
+describe('the index job reads text that holds a NUL or a control character', () => {
+  /** A text of `chars` control characters: tiny in bytes, six bytes each once it is JSON, so a row holding it does not fit the worker's page. */
+  const heavy = (chars: number): string => `replace(hex(zeroblob(${String(chars / 2)})), '0', char(1))`;
+
+  test('keeps what follows a NUL, in a long field and in a short field of an oversized row', async () => {
+    const long = await insert('Quartz long', 'plain');
+    await write(rig, [
+      {
+        sql: `INSERT INTO ask_tabs (ask_id, tab, ord, body) VALUES (?, 'Heavy', 0, ${heavy(50_000)} || char(0) || char(10) || 'visiblequartztail')`,
+        params: [long],
+      },
+    ]);
+    const short = await insert('Azalea short', 'Before\u0000 visibleazalea');
+    await write(rig, [
+      {
+        sql: `INSERT INTO ask_tabs (ask_id, tab, ord, body) VALUES (?, 'Heavy', 0, ${heavy(50_000)})`,
+        params: [short],
+      },
+    ]);
+    const search = make();
+    await search.search({ q: 'quartz' });
+    await search.settled();
+    expect(titles(await search.search({ q: 'visiblequartztail' }))).toEqual(['Quartz long']);
+    expect(titles(await search.search({ q: 'visibleazalea' }))).toEqual(['Azalea short']);
+  });
+
+  test('cuts an excerpt around the match SQLite found: a control character before a far match cannot take the marker’s place, and SQLite’s own equivalences find it', async () => {
+    const id = await insert('Maple notes', `Before \u0001 ${'界'.repeat(2000)}\nvisiblemapletail`);
+    const sigma = await insert('Sigma notes', 'the word μέσος is here');
+    const search = make();
+    await search.search({ q: 'maple' });
+    await search.settled();
+    const far = await search.search({ q: 'visiblemapletail', excerpts: [`A${String(id)}`] });
+    expect(far.hits[0]?.body).toContain('visiblemapletail');
+    const greek = await search.search({ q: 'μέσοσ', excerpts: [`A${String(sigma)}`] });
+    expect(greek.hits[0]?.body).toContain('μέσος');
+    // A column no word matched in has no excerpt: an excerpt says which column the words were in.
+    expect(greek.hits[0]?.tabs).toBe('');
   });
 });
 

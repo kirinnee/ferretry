@@ -74,17 +74,30 @@ const clock = {
  * The board's tasks as a source over a real index. Its index job is run to its end before every search (the daemon runs it in the
  * background; a search never runs or waits for it), without the stand-in latency; the search and the excerpts then run under it.
  */
-const boardSource = (db: Database, latencyMs = 0) => {
+const boardSource = (db: Database, late?: Promise<unknown>, hungVersion = false) => {
   let slow = false;
+  const saved = vaultLikeRedaction(rig.secrets).saved;
   const search = new TaskSearch(
     {
       page: async (sql, params) => {
-        if (slow && latencyMs > 0) await new Promise(resolve => setTimeout(resolve, latencyMs));
+        // A board that is late answers what the worker answers once a read's time is gone: `timeout`. It is let go by `late` (an event the test
+        // controls), never by a wall clock, so the answer does not depend on how busy the machine is.
+        if (slow && late !== undefined) {
+          await late;
+          return err({ kind: 'timeout' } as never);
+        }
         return ok(db.query(sql).all(...((params ?? []) as never[])) as never);
       },
       mutate: mutateOf(db) as never,
     },
-    { clock: systemClock(), mask: vaultLikeRedaction(rig.secrets) as never },
+    {
+      clock: systemClock(),
+      // A vault that never names its saved secrets once the index job is done (a search asks; the job already has what it needs).
+      mask: {
+        ...saved,
+        version: () => (slow && hungVersion ? new Promise<never>(() => undefined) : saved.version()),
+      } as never,
+    },
   );
   return new BoardWorkSource(noBoard, {
     find: async request => {
@@ -136,14 +149,37 @@ const asksPort = (): Required<Pick<AsksApiV2, 'find' | 'show' | 'search'>> => {
   const view = rig.service().view('plugin-a');
   return { ...view, search: askSearch({ reach: REACH }).search } as never;
 };
-const serviceOf = (db: Database, options: { redaction?: FakeRedaction; latencyMs?: number; budgetMs?: number } = {}) =>
-  new WorkSearchService({
-    sources: [asksSource(asksPort()), boardSource(db, options.latencyMs)],
+const serviceOf = (
+  db: Database,
+  options: { redaction?: FakeRedaction; boardLate?: boolean; boardHungVersion?: boolean; budgetMs?: number } = {},
+) => {
+  // The board is late until the agenda has answered: the agenda's hits are then in the answer whatever the load, and the board's are not.
+  let agendaAnswered: () => void = () => undefined;
+  const answered = new Promise<void>(resolve => {
+    agendaAnswered = resolve;
+  });
+  const asks = asksPort();
+  const agenda = asksSource({
+    ...asks,
+    search: async (q, o) => {
+      try {
+        return await asks.search(q, o);
+      } finally {
+        agendaAnswered();
+      }
+    },
+  });
+  return new WorkSearchService({
+    sources: [
+      agenda,
+      boardSource(db, options.boardLate === true ? answered : undefined, options.boardHungVersion === true),
+    ],
     redaction: options.redaction ?? new FakeRedaction(),
     now: () => NOW_MS,
     warn: () => undefined,
     ...(options.budgetMs === undefined ? {} : { budgetMs: options.budgetMs }),
   });
+};
 const close = (ref: string, raisedDaysAgo: number, closedDaysAgo: number) =>
   write(rig, [
     {
@@ -496,9 +532,21 @@ describe('one deadline carries every read, and what was read before is kept', ()
     await seed(rig, 1, () => ({ title: 'Gharial deadline ask' }));
     const db = boardDb();
     put(db, boardTask({ id: 'F50', title: 'Gharial deadline task' }));
-    const service = serviceOf(db, { latencyMs: 80, budgetMs: 60 });
+    // A generous budget: nothing here depends on the clock. The board answers `timeout` once the agenda has answered.
+    const service = serviceOf(db, { boardLate: true, budgetMs: 30_000 });
     const answer = await service.search(query('gharial'));
-    expect(answer.hits.some(hit => hit.kind === 'ask')).toBe(true);
+    expect(answer.hits.map(hit => hit.kind)).toEqual(['ask']);
+    expect(answer).toMatchObject({ partial: true });
+  });
+
+  test('a board whose vault never names its saved secrets does not hold the answer past its budget: the agenda’s finished hits are kept, and the answer is incomplete', async () => {
+    await seed(rig, 1, () => ({ title: 'Wyvern gate ask' }));
+    const db = boardDb();
+    put(db, boardTask({ id: 'F52', title: 'Wyvern gate task' }));
+    const service = serviceOf(db, { boardHungVersion: true, budgetMs: 400 });
+    // The board's version never answers: only the deadline ends its wait, so an answer at all is the proof.
+    const answer = await service.search(query('wyvern'));
+    expect(answer.hits.map(hit => hit.kind)).toEqual(['ask']);
     expect(answer).toMatchObject({ partial: true });
   });
 

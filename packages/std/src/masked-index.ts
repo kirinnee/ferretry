@@ -1,13 +1,14 @@
 /**
  * What a store needs of the vault to keep a MASKED full-text index (docs/work-search.md § Indexed search).
  *
- * THE INDEX HOLDS MASKED TEXT ONLY. A store's index job reads the text of a piece of work, has the vault mask the WHOLE text of each
- * field (a secret is replaced by its marker, never cut through), and writes only the masked text into the index: a secret never
- * enters it, so a search judges nothing at read time. A hit, its count and its excerpt all come from masked indexed text.
+ * THE INDEX HOLDS MASKED TEXT ONLY, masked under the vault's SAVED secrets only. A store's index job reads the text of a piece of work,
+ * has the vault mask the WHOLE text of each field (a secret is replaced by its marker, never cut through), and writes only the masked
+ * text into the index: a saved secret never enters it, so a search judges nothing at read time. A hit, its count and its excerpt all come
+ * from masked indexed text. A value TYPED into a ferret is never masked into the index (it is masked in the ANSWER, with the live scope).
  *
- * The values the vault masks change (a secret is saved, a value is typed). {@link fingerprintOf} names the set the masking used; the
- * index records it, and an index built under another set is not trusted: it is built again in the background and a search says
- * `building` until it has been.
+ * The saved set changes only when a secret is added, changed or deleted. {@link savedVersionOf} names it by a DURABLE token the vault
+ * persists (never a digest of the values, never anything per process); the index records it, and an index built under another version is not
+ * trusted: it is built again in the background and a search says `building` until it has been.
  */
 
 /** The part of the vault's read scope an index needs: structurally the kernel's `RedactionScope`, so the vault's own scope fits. */
@@ -16,24 +17,36 @@ export interface IndexMaskScope {
   text(text: string): string;
   /** {@link text} for a text of any size, sliced by work with the event loop handed back between slices. */
   textAsync?(text: string): Promise<string>;
-  /** Names the set of values this scope masks: equal exactly when the set is. Absent on a redactor that cannot say. */
-  fingerprint?(): string;
 }
 
-/** The vault's read-scoped redaction, as an index needs it: structurally the kernel's `Redaction`. */
+/** The vault's SAVED-secrets redaction, as an index needs it: structurally the kernel's `SavedRedaction` (or its `Redaction`). */
 export interface IndexMask {
   read<T>(fn: (scope: IndexMaskScope) => T | Promise<T>): Promise<T>;
+  /** The durable name of the set of saved secrets this mask holds (see the kernel's `SavedRedaction`). Absent on a redactor that cannot say. */
+  version?(): Promise<string>;
 }
 
-/** The fingerprint of a redactor that cannot name its set of values: the index is then built once and trusted until it is rebuilt by hand. */
+/** The version of a redactor that cannot name its set of values: the index is then built once and trusted until it is rebuilt by hand. */
 export const UNVERSIONED = 'unversioned';
 
-/** The name of the set of values `scope` masks. */
-export const fingerprintOf = (scope: IndexMaskScope): string => scope.fingerprint?.() ?? UNVERSIONED;
+/** The durable name of the set of saved secrets `mask` masks. A mask that cannot be read rejects: the caller fails closed. */
+export const savedVersionOf = async (mask: IndexMask): Promise<string> => (await mask.version?.()) ?? UNVERSIONED;
 
 /** One text masked WHOLE (a long one sliced by work). A text that cannot be masked throws: the raw text is never the fallback. */
 export const maskWhole = async (scope: IndexMaskScope, text: string): Promise<string> =>
   text.length === 0 ? '' : scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
+
+/** Every C0 control character except tab and newline. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching them IS the purpose
+const CONTROLS = /[\u0000-\u0008\u000B-\u001F]/gu;
+
+/**
+ * One text as the index WRITES it: masked whole, then every C0 control character except tab and newline made a space. A control is never
+ * part of a word, so nothing searchable is lost, and the excerpt's own match marker (SQLite's `snippet` marks the match with two controls)
+ * can never be mistaken for a character of the text.
+ */
+export const maskForIndex = async (scope: IndexMaskScope, text: string): Promise<string> =>
+  (await maskWhole(scope, text)).replace(CONTROLS, ' ');
 
 /**
  * The most text one batch of an index job masks and writes (the sum of the bytes of what its pieces of work index): one short
@@ -56,14 +69,18 @@ export const indexBatchOf = <T extends { readonly weight: number }>(rows: readon
   return taken;
 };
 
-/** The characters one slice of an oversized text is read in: at most 3 bytes each in UTF-8, so a slice is far inside the worker's page. */
-export const SLICE_CHARS = 32_000;
+/** The BYTES one slice of an oversized text is read in: its hex is twice that, far inside the worker's page. */
+export const SLICE_BYTES = 48_000;
 
 /**
  * One text read in slices, for a text that does not fit ONE worker page (the contract allows a tab set of 200,000 characters, which is
  * more than 256 KiB in a script of three-byte characters). `expression` is SQL for the text and `from` the rest of a statement that
- * selects the one row (`FROM tasks r WHERE r.id = ?`), `params` its values. The text is put together here and masked WHOLE by the caller,
- * so a secret is never masked in pieces. A row that changed between the slices is caught by the job's version guard when it writes.
+ * selects the one row (`FROM tasks r WHERE r.id = ?`), `params` its values.
+ *
+ * THE TEXT IS SLICED AS BYTES: SQLite's `substr` of a TEXT stops at a NUL, so a NUL anywhere in a field would end the read there and
+ * silently drop the rest. A BLOB is cut by byte and carries NUL like any other byte; each slice comes back as hex, the slices are joined
+ * as bytes (a slice may end inside a character) and the whole is decoded ONCE, so a character is never cut. The text is masked WHOLE by
+ * the caller, so a secret is never masked in pieces. A row that changed between the slices is caught by the job's version guard when it writes.
  */
 export const readSliced = async (
   read: (sql: string, params: readonly unknown[]) => Promise<readonly { readonly part: string | null }[]>,
@@ -71,16 +88,18 @@ export const readSliced = async (
   from: string,
   params: readonly unknown[],
 ): Promise<string> => {
-  const parts: string[] = [];
-  for (let start = 1; ; start += SLICE_CHARS) {
-    const part =
+  const parts: Buffer[] = [];
+  for (let start = 1; ; start += SLICE_BYTES) {
+    const part = Buffer.from(
       (
-        await read(`SELECT substr(${expression}, ?, ${String(SLICE_CHARS)}) AS part ${from} LIMIT 1`, [
-          start,
-          ...params,
-        ])
-      )[0]?.part ?? '';
+        await read(
+          `SELECT hex(substr(CAST(${expression} AS BLOB), ?, ${String(SLICE_BYTES)})) AS part ${from} LIMIT 1`,
+          [start, ...params],
+        )
+      )[0]?.part ?? '',
+      'hex',
+    );
     parts.push(part);
-    if ([...part].length < SLICE_CHARS) return parts.join('');
+    if (part.length < SLICE_BYTES) return Buffer.concat(parts).toString('utf8');
   }
 };

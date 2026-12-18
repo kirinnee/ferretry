@@ -65,6 +65,7 @@ import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
 import { DeclaredMaskSource } from './lib/secrets/mask-source.ts';
 import { combinedValues, SecretRedactor } from './lib/secrets/redaction.ts';
+import { savedRedaction } from './lib/secrets/saved-redaction.ts';
 import { UnknownSecretError } from './lib/secrets/types.ts';
 import { SecretUseError, SecretUseService } from './lib/secrets/use.ts';
 import { allowedDestination, optionalSecretReferenceOf, secretReferencesIn } from '../contract/index.ts';
@@ -126,7 +127,9 @@ export default implementDaemon(manifest, {
     // The vault is matched by digest (one matcher per vault version); only the contributed values are opened per read.
     const maskSources = combinedValues(vault, contributedMasks);
     const masks = new EphemeralAwareRedactor(new SecretRedactor(maskSources), values);
-    const redaction = new VaultRedaction(maskSources, scrub => masks.scope(scrub));
+    // An index of masked text is made under the SAVED secrets only: no typed value, no contributed login, and a durable version that moves
+    // exactly when a saved secret is added, changed or deleted. Typed values are masked in the answer, by the live redaction below.
+    const redaction = new VaultRedaction(maskSources, scrub => masks.scope(scrub), savedRedaction(vault));
     const redact = async (text: string): Promise<string> => await masks.redact(text);
     const secretStore = directory;
     // Ferrets already needs Vault: lifecycle events carry status without a reverse needs edge (I108).

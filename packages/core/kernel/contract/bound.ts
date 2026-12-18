@@ -287,6 +287,24 @@ export interface RedactionScope {
  */
 export interface Redaction {
   read<T>(fn: (scope: RedactionScope) => T | Promise<T>): Promise<T>;
+  /**
+   * The same redaction over the vault's SAVED secrets ONLY (never a typed value, never a login or a seed a provider contributes), with a
+   * durable name of that set. What a store keeping a MASKED full-text index needs: it masks what it writes with {@link SavedRedaction.read}
+   * and keeps {@link SavedRedaction.version} beside it, so it is made again exactly when a saved secret is added, changed or deleted, and
+   * never for a value that was typed or for a daemon that restarted. Absent on a redactor that cannot say: nothing then names a set of
+   * values and an index is built once.
+   */
+  readonly saved?: SavedRedaction;
+}
+
+/** What a masked index keeps of the vault: the mask of its saved secrets, and the durable name of the set that mask was made from. */
+export interface SavedRedaction extends Pick<Redaction, 'read'> {
+  /**
+   * The durable name of the set of saved secrets: it moves whenever one is saved, changed or deleted, and it is the same after a restart of the
+   * daemon. It is an opaque token the vault persists beside its secrets and draws afresh on every write, never a digest of a value: it may be written to a file. A read that fails
+   * rejects (the caller then refuses, fail closed).
+   */
+  version(): Promise<string>;
 }
 
 export const RedactionPort = defineBoundPort<Redaction>('redaction', 'vault');

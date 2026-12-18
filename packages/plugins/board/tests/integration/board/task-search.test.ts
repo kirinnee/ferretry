@@ -25,14 +25,14 @@ const open = async (): Promise<BoardDbRig> => {
 const put = async (rig: BoardDbRig, task: Task): Promise<void> => {
   await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
 };
-/** A vault that knows no secret: the job masks with it, and a search names its fingerprint. */
+/** A vault that knows no secret: the job masks with it, and a search reads its (constant) saved-secrets version. */
 const vault = {
   read: async <T>(use: (scope: never) => Promise<T>): Promise<T> =>
     await use({
       text: (text: string) => text,
       textAsync: async (text: string) => text,
-      fingerprint: () => 'fp:',
     } as never),
+  version: async () => 'v0:',
 };
 const options = { clock: systemClock(), mask: vault as never };
 /** The index made current by the job (a search never runs it), then the search. */

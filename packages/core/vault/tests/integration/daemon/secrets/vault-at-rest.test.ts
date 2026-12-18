@@ -92,6 +92,27 @@ describe('the vault at rest', () => {
     should((await stat(join(folder, SECRETS_KEY))).mode & 0o777).equal(0o600);
   });
 
+  it('names the saved secrets by a durable revision: empty, moved by every write, kept across a restart, and never a digest of a value', async () => {
+    // Arrange
+    const first = await vault('revision');
+    should(await first.documents.revision()).equal('empty');
+    should(await first.vault.savedVersion()).equal('empty');
+
+    // Act
+    await first.directory.put('TOKEN', TOKEN);
+    const one = await first.documents.revision();
+    await first.directory.put('OTHER', 'another-long-enough-value');
+    const two = await first.documents.revision();
+    const restarted = reopen(first);
+
+    // Assert
+    should(one).not.equal('empty');
+    should(two).not.equal(one);
+    should(await restarted.documents.revision()).equal(two);
+    should(JSON.parse(await readFile(join(first.folder, SECRETS_DOCUMENT), 'utf8')).revision).equal(two);
+    should(two).not.containEql(TOKEN);
+  });
+
   it('should round-trip a value through real AES-GCM', async () => {
     // Arrange
     const { directory, vault: opened } = await vault('roundtrip');

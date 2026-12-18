@@ -68,6 +68,11 @@ export interface SecretVaultDocument {
   /** The algorithm the entries were sealed with, so a future change can refuse rather than guess. */
   readonly cipher: string;
   readonly entries: Readonly<Record<string, SealedSecret>>;
+  /**
+   * An opaque token the store draws afresh on EVERY write, kept in the document so it survives a restart: the durable name of the set of
+   * saved secrets (see {@link SecretDocumentStore.revision}). Never a digest of a value. Absent on a document written before it existed.
+   */
+  readonly revision?: string;
 }
 
 /**
@@ -86,6 +91,11 @@ export interface SecretDocumentStore {
    * say leaves this out and is read and compared instead.
    */
   version?(): number;
+  /**
+   * The durable name of the saved secrets: the document's own `revision` token, which changes on every write and is the same after a
+   * restart. A store that cannot say leaves this out and the vault names the set by the seal nonces of its entries (also durable).
+   */
+  revision?(): Promise<string>;
 }
 
 /**

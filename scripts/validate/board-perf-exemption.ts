@@ -1,22 +1,26 @@
 import type { ImportEdge } from '../gen/lib/imports.ts';
 
-/** The two board tests that drive Work search over BOTH real indexed stores (Work wiring E22). */
+/** The three board tests that drive Work search over BOTH real indexed stores (Work wiring E22). */
 const SEARCH_TESTS: readonly string[] = [
   'packages/plugins/board/tests/integration/board/work-search-real.test.ts',
   'packages/plugins/board/tests/perf/work/work-search.perf.test.ts',
+  'packages/plugins/board/tests/integration/board/work-search-vault.test.ts',
 ];
 
 /**
  * Exemption of `context-imports`: the combined Work search proof needs the agenda's real store and the search service over it
- * together with the board's real store, and no package owns both. Exactly those two named board tests may reach Asks (daemon,
- * its test rig) and Conversation (daemon, its test support).
+ * together with the board's real store, and no package owns both. Exactly those named board tests may reach Asks (daemon,
+ * its test rig) and Conversation (daemon, its test support); the vault one also drives the REAL Vault redaction and its saved
+ * secrets (core-vault daemon and its test support) so "a typed value moves nothing" is proved on the real composition.
  */
 function boardSearchExemption(edge: ImportEdge): boolean {
   return (
     edge.fromArea === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-board' &&
     SEARCH_TESTS.some(path => edge.from.endsWith(path)) &&
-    (edge.toPkg?.name === '@ferretry/core-asks' || edge.toPkg?.name === '@ferretry/plugin-conversation') &&
+    (edge.toPkg?.name === '@ferretry/core-asks' ||
+      edge.toPkg?.name === '@ferretry/plugin-conversation' ||
+      edge.toPkg?.name === '@ferretry/core-vault') &&
     (edge.toArea === 'daemon' || edge.toArea === 'tests')
   );
 }

@@ -10,7 +10,7 @@
  * words are added to it so a hit can show the line it matched on.
  */
 import type { RankedWork, WorkSource, WorkSourceAnswer } from '../../../contract/index.ts';
-import { type RawWork, type ScrubText, type WorkDocument, scrubbedWorkDocument } from './documents.ts';
+import { type RawWork, type ScrubText, type WorkDocument, type WorkField, scrubbedWorkDocument } from './documents.ts';
 import { type DirectHit, ID_SCORE } from './work-index.ts';
 
 /** What an answer's best match scores once its relevance is read against its own best: a store's BM25 is comparable only within the store. */
@@ -21,6 +21,8 @@ export interface Entry {
   readonly source: WorkSource;
   readonly ranked: RankedWork;
   readonly document: WorkDocument;
+  /** The fields whose text is the store's own excerpt: the store's index matched words in them (an excerpt is empty where nothing matched). */
+  readonly excerpted?: readonly WorkField[];
 }
 
 /** The candidates of every store as documents masked for display. */
@@ -39,8 +41,9 @@ export const entriesOf = async (
 export const hitsOf = (entries: readonly Entry[]): readonly DirectHit[] => {
   const best = new Map<WorkSource, number>();
   for (const { source, ranked } of entries) best.set(source, Math.max(best.get(source) ?? 0, ranked.relevance));
-  return entries.map(({ source, ranked, document }) => ({
+  return entries.map(({ source, ranked, document, excerpted }) => ({
     document,
+    ...(excerpted === undefined ? {} : { excerpted }),
     named: ranked.named === true,
     score:
       ranked.named === true
@@ -73,6 +76,7 @@ export const excerpted = async (
         : undefined;
       if (found === undefined) return entry;
       const work: RawWork = { ...entry.ranked.work, fields: withExcerpts(entry.ranked.work.fields, found) };
-      return { ...entry, document: await scrubbedWorkDocument(work, scrub) };
+      const matched = found.filter(([, text]) => (text ?? '').trim().length > 0).map(([field]) => field);
+      return { ...entry, document: await scrubbedWorkDocument(work, scrub), excerpted: matched };
     }),
   );

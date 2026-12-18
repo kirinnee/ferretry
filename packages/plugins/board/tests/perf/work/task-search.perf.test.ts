@@ -56,14 +56,14 @@ beforeAll(async () => {
 }, 600_000);
 afterAll(async () => await rig.dispose());
 
-/** A vault that knows no secret: the job masks with it, and a search names its fingerprint. */
+/** A vault that knows no secret: the job masks with it, and a search reads its (constant) saved-secrets version. */
 const vault = {
   read: async <T>(use: (scope: never) => Promise<T>): Promise<T> =>
     await use({
       text: (text: string) => text,
       textAsync: async (text: string) => text,
-      fingerprint: () => 'fp:',
     } as never),
+  version: async () => 'v0:',
 };
 
 const p99Of = (samples: readonly number[]): number =>

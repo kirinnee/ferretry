@@ -115,7 +115,7 @@ beforeAll(async () => {
       startedByWarden: async () => false,
     },
   });
-  const taskSearch = new TaskSearch(board.db, { clock: systemClock(), mask: vaultLikeRedaction([]) as never });
+  const taskSearch = new TaskSearch(board.db, { clock: systemClock(), mask: vaultLikeRedaction([]).saved as never });
   // Both indexes are made before a search is timed: a search never runs or waits for the job.
   askSearch.kick();
   taskSearch.kick();

@@ -783,12 +783,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     nowMs: () => kernel.clock.nowMs(),
   });
 
-  // The index job masks every field's whole text with the vault's redaction before it writes it, and a search names the set of values the vault holds.
+  // The index job masks every field's whole text with the vault's SAVED-secrets redaction before it writes it, and a search reads that set's durable version.
   const taskSearch = new TaskSearch(cardsDb, {
     clock: kernel.clock,
     warn: message => diagnostics.warn(message),
     // read-scoped: none — the job opens each read itself and writes only text the vault already masked
-    mask: kernel.redaction,
+    mask: kernel.redaction.saved ?? kernel.redaction,
   });
 
   return {

@@ -4,11 +4,12 @@ import {
   deadlineIn,
   deadlineShare,
   excerptSql,
-  fingerprintOf,
   ftsMatch,
   raceDeadline,
   readBudgetMs,
+  savedVersionOf,
   searchTerms,
+  type IndexMask,
 } from '@ferretry/std';
 import { FERRET_NOTICE_SENTENCES } from '../../contract/ferret-notice.ts';
 import {
@@ -22,7 +23,7 @@ import type { FerretReach } from '../lib/routes/visibility.ts';
 import { AskUnavailableError, type AsksStorePort } from '../lib/store/ports.ts';
 import type { Plan } from '../lib/store/queries.ts';
 import { toRow } from '../lib/store/rows.ts';
-import { ASK_INDEX_FINGERPRINT } from '../lib/store/search-schema.ts';
+import { ASK_INDEX_VERSION } from '../lib/store/search-schema.ts';
 import { AskIndexJob } from './index-job.ts';
 import { FIND_COLUMNS } from './plans.ts';
 import { type FoundDb, maskRow } from './reader.ts';
@@ -66,8 +67,11 @@ export interface AskSearchDeps {
     /** The kernel clock's timer: the turn of the event loop the index job gives back between batches. */
     after(delayMs: number, fn: () => void): () => void;
   };
-  /** The vault's read-scoped redaction: the index job masks the whole text of every field with it, and every answer leaves it masked. */
-  readonly redaction: Pick<Redaction, 'read'>;
+  /**
+   * The vault's read-scoped redaction. The index job masks the whole text of every field with its `saved` view (the saved secrets only,
+   * with their durable version); every answer leaves masked with the live scope (a typed value included).
+   */
+  readonly redaction: Pick<Redaction, 'read' | 'saved'>;
   /** Said when the index job fails. */
   readonly warn?: (message: string) => void;
   /** Who is in whose lineage and who the Warden started: what a FERRET caller's audience is made of. Absent: a ferret sees nothing. */
@@ -93,7 +97,7 @@ type Candidate = FoundDb & {
   readonly closed_at: string | null;
 };
 
-/** What the index says of itself: the values it was made under, and what is behind it. */
+/** What the index says of itself: the saved-secrets version it was made under, and what is behind it. */
 interface IndexState {
   readonly fp: string | null;
   readonly stale: 0 | 1;
@@ -262,11 +266,14 @@ const isTooLarge = (error: unknown): boolean =>
  */
 export class AskSearch {
   readonly #job: AskIndexJob;
+  /** The saved secrets' view of the vault: what the index is made under and the durable version it names. */
+  readonly #saved: IndexMask;
 
   constructor(private readonly deps: AskSearchDeps) {
+    this.#saved = deps.redaction.saved ?? deps.redaction;
     this.#job = new AskIndexJob({
       store: deps.store,
-      mask: deps.redaction,
+      mask: this.#saved,
       clock: deps.clock,
       ...(deps.warn === undefined ? {} : { warn: deps.warn }),
     });
@@ -288,10 +295,10 @@ export class AskSearch {
     const terms = searchTerms(query.q);
     if (ftsMatch(terms) === undefined) return NONE;
     const deadline = options.deadline ?? deadlineIn(this.deps.budgetMs ?? ASK_SEARCH_BUDGET_MS);
-    // The index is trusted only when it was made under the values the vault holds NOW and no ask is waiting to be masked again.
-    const state = await this.#state(deadline);
-    if (state === undefined) return { hits: [], more: true, partial: true };
-    if (state.fp === null || state.stale === 1) return this.#building();
+    // The index is trusted only when it was made under the saved secrets the vault holds NOW and no ask is waiting to be masked again.
+    const [state, version] = await Promise.all([this.#state(deadline), this.#version(deadline)]);
+    if (state === undefined || version === undefined) return { hits: [], more: true, partial: true };
+    if (state.fp === null || state.stale === 1 || state.fp !== version) return this.#building();
     // An ask written a moment ago is masked by the job, started now, and keeps its last masked text meanwhile.
     if (state.dirty === 1) {
       this.#job.kick();
@@ -322,9 +329,10 @@ export class AskSearch {
             deadline,
           );
     late ||= read.late;
-    // The values the vault holds are named AFTER the reads: what the index matched was masked under the values it was made under, and
-    // is shown only if those are still the values now. A value saved while this search ran makes it `building`, never a hit.
-    const kept = await this.#shown(cut, read.rows, namedIds, state.fp);
+    // The saved secrets are named AFTER the reads: what the index matched was masked under the secrets it was made under, and is shown only
+    // if those are still the saved secrets now. A secret saved while this search ran makes it `building`, never a hit.
+    const kept = await this.#shown(cut, read.rows, namedIds, state.fp, deadline);
+    if (kept === 'late') return { hits: [], more: true, partial: true };
     if (kept === undefined) return this.#building();
     // `more` says the window held asks beyond the page, or that a read ran out of time before they were all read.
     return {
@@ -349,7 +357,7 @@ export class AskSearch {
         await this.deps.store.rows<IndexState>({
           sql: `SELECT (SELECT value FROM asks_fts_state WHERE name = ?) AS fp,
        EXISTS (SELECT 1 FROM asks_fts_dirty WHERE stale = 1) AS stale, EXISTS (SELECT 1 FROM asks_fts_dirty) AS dirty LIMIT 1`,
-          params: [ASK_INDEX_FINGERPRINT],
+          params: [ASK_INDEX_VERSION],
           deadlineMs: left,
         })
       )[0];
@@ -360,18 +368,35 @@ export class AskSearch {
   }
 
   /**
-   * The candidates in the order of `matches`, masked for display, or `undefined` when the vault no longer holds the values the index was
-   * made under (`fp`): then nothing the index matched may be shown.
+   * The durable version of the vault's saved secrets, in the search's time: `undefined` when it cannot be read before the deadline. A vault that
+   * cannot name it fails the search closed.
+   */
+  async #version(deadline: Deadline): Promise<string | undefined> {
+    if (readBudgetMs(deadline) <= 0) return undefined;
+    try {
+      return await raceDeadline<string | undefined>(savedVersionOf(this.#saved), deadline, undefined);
+    } catch {
+      throw new AskUnavailableError({ kind: 'failed', message: 'the vault could not name its saved secrets' });
+    }
+  }
+
+  /**
+   * The candidates in the order of `matches`, masked for display with the LIVE scope (a typed value too: its title and its excerpts), or
+   * `undefined` when the saved secrets are no longer the version the index was made under (`version`): then nothing the index matched may be
+   * shown. `'late'` when the version or the scope could not be had before the deadline: the answer is then incomplete.
    */
   async #shown(
     matches: readonly Match[],
     rows: ReadonlyMap<number, Candidate>,
     namedIds: ReadonlySet<number>,
-    fp: string,
-  ): Promise<AskSearchHit[] | undefined> {
+    version: string,
+    deadline: Deadline,
+  ): Promise<AskSearchHit[] | undefined | 'late'> {
     const now = this.deps.clock.now();
-    return await this.#masked(async scope => {
-      if (fingerprintOf(scope) !== fp) return undefined;
+    const current = await this.#version(deadline);
+    if (current === undefined) return 'late';
+    if (current !== version) return undefined;
+    const shown = await this.#masked(async scope => {
       const kept: AskSearchHit[] = [];
       for (const match of matches) {
         const row = rows.get(match.id);
@@ -381,15 +406,18 @@ export class AskSearch {
         kept.push({
           ask: toRow(masked, now),
           // A notice is fixed public words, which a ferret reads in the ask's place; every other text is the index's own (masked) excerpt.
-          body: notice ? `${FERRET_NOTICE_SENTENCES.why} ${FERRET_NOTICE_SENTENCES.howToResolve}` : (match.fbody ?? ''),
-          tabs: notice ? '' : (match.ftabs ?? ''),
+          body: notice
+            ? `${FERRET_NOTICE_SENTENCES.why} ${FERRET_NOTICE_SENTENCES.howToResolve}`
+            : scope.text(match.fbody ?? ''),
+          tabs: notice ? '' : scope.text(match.ftabs ?? ''),
           updatedAt: row.closed_at ?? row.raised_at,
           relevance: Math.max(0, -match.rank),
           ...(namedIds.has(match.id) ? { named: true as const } : {}),
         });
       }
       return kept;
-    });
+    }, deadline);
+    return shown ?? 'late';
   }
 
   /** The matches a statement names (ids and ranks, no text), in its order; one that is late or finds the worker busy names none and says so. */
@@ -521,8 +549,16 @@ export class AskSearch {
     return { rows, late };
   }
 
-  /** Runs `body` inside one redaction read; a vault that cannot open fails the search closed as `unavailable`. */
-  async #masked<T>(body: (scope: RedactionScope) => Promise<T>): Promise<T> {
+  /**
+   * Runs `body` inside one redaction read, in the search's time: `undefined` when the scope cannot open before the deadline. A vault that cannot
+   * open fails the search closed as `unavailable`.
+   */
+  async #masked<T>(body: (scope: RedactionScope) => Promise<T>, deadline: Deadline): Promise<T | undefined> {
+    if (readBudgetMs(deadline) <= 0) return undefined;
+    return await raceDeadline<T | undefined>(this.#maskedUntimed(body), deadline, undefined);
+  }
+
+  async #maskedUntimed<T>(body: (scope: RedactionScope) => Promise<T>): Promise<T> {
     let inner: { readonly value: T } | { readonly error: unknown } | undefined;
     try {
       await this.deps.redaction.read(async scope => {

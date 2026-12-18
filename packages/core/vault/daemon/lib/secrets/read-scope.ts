@@ -23,7 +23,7 @@
  * replaced once.
  */
 
-import type { CellGrid, Redaction, RedactionScope } from '@ferretry/kernel/contract';
+import type { CellGrid, Redaction, RedactionScope, SavedRedaction } from '@ferretry/kernel/contract';
 import { coverageOf, mergeRanges, type TextRange } from './policy.ts';
 import {
   maskSourcesOf,
@@ -38,6 +38,8 @@ export class VaultRedaction implements Redaction {
   constructor(
     private readonly source: MaskInput,
     private readonly compose: (scrub: Scrub) => Scrub = scrub => scrub,
+    /** The same masks over the SAVED secrets only, with their durable version (see {@link Redaction.saved}); absent: this one cannot say. */
+    readonly saved?: SavedRedaction,
   ) {}
 
   async read<T>(fn: (scope: RedactionScope) => T | Promise<T>): Promise<T> {

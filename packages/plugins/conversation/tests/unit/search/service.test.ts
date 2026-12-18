@@ -892,6 +892,30 @@ describe('a hit shows the line its words are on, cut by the store’s index from
     expect(tasks.excerptsAsked.at(-1)?.q).toBe('sunflowerdiagram');
   });
 
+  test('the line the store cut is shown as it cut it: no second tokenizer is asked whether SQLite’s match is there (a final sigma), and a line is one line', async () => {
+    const tasks = new IndexedSource('cards', 'card');
+    longTask('F1', 'Sigma', 'the word μέσος is\nhere', tasks);
+    // The store's index matched it (SQLite folds a final sigma as the tokenizer does; this fake's own matcher would not).
+    tasks.search = async () => ({
+      works: [{ work: taskWork({ id: 'F1', title: 'Sigma' }), relevance: 1 }],
+      more: false,
+      partial: false,
+    });
+    const { service } = build([tasks]);
+    const found = await service.search(query('μέσοσ'));
+    expect(found.hits[0]).toMatchObject({ id: 'F1', match: { field: 'brief', line: 'the word μέσος is here' } });
+    // A field the store cut nothing in (an empty excerpt: its index matched no word there) is not shown.
+    const none = new IndexedSource('cards', 'card');
+    longTask('F2', 'Quokka plan', '', none);
+    none.search = async () => ({
+      works: [{ work: taskWork({ id: 'F2', title: 'Quokka plan' }), relevance: 1 }],
+      more: false,
+      partial: false,
+    });
+    const title = await build([none]).service.search(query('quokka'));
+    expect(title.hits[0]).toMatchObject({ id: 'F2', match: { field: 'title', line: 'Quokka plan' } });
+  });
+
   test('a hit never shows a line longer than 300 characters, not even a long title', async () => {
     const tasks = new IndexedSource('cards', 'card', [taskWork({ id: 'F1', title: `marigold ${'t'.repeat(900)}` })]);
     const { service } = build([tasks]);

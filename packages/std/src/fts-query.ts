@@ -60,13 +60,15 @@ export const EXCERPT_LEAD = 100;
  * SQL for an EXCERPT of one indexed column of a row the statement MATCHed: the stretch of the (already masked) indexed text around the
  * first word that matched, at most {@link EXCERPT_CHARS} long, with {@link EXCERPT_LEAD} characters before it. SQLite cuts the fragment by
  * TOKENS, and one token can be longer than any bound (an inline image, a hash, a run of CJK), so the fragment is cut again around the
- * matched word (marked with control characters that are removed): a word is never lost behind a long token. It reads the index and never
- * the stored text, so a cut can never land inside a secret: the index holds only text the vault already masked. Valid only in a statement
+ * matched word, found by SQLite's OWN marker (`char(1)` before it, `char(2)` after): the index never holds a control character
+ * (`maskForIndex` writes each as a space), so the marker cannot be a character of the text. A column in which no word matched has no
+ * marker and answers EMPTY, so a non-empty excerpt says which column matched, from the one matcher. It reads the index and never the
+ * stored text, so a cut can never land inside a secret: the index holds only text the vault already masked. Valid only in a statement
  * that names the table's `MATCH`.
  *
  * `index` is the column's position in the FTS5 table (the first column is 0).
  */
 export const excerptSql = (table: string, index: number): string => {
   const fragment = `snippet(${table}, ${String(index)}, char(1), char(2), '…', ${String(EXCERPT_TOKENS)})`;
-  return `replace(replace(substr(${fragment}, max(1, instr(${fragment}, char(1)) - ${String(EXCERPT_LEAD)}), ${String(EXCERPT_CHARS)}), char(1), ''), char(2), '')`;
+  return `CASE WHEN instr(${fragment}, char(1)) = 0 THEN '' ELSE replace(replace(substr(${fragment}, max(1, instr(${fragment}, char(1)) - ${String(EXCERPT_LEAD)}), ${String(EXCERPT_CHARS)}), char(1), ''), char(2), '') END`;
 };

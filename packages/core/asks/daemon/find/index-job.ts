@@ -1,8 +1,8 @@
-import { type IndexMask, fingerprintOf, indexBatchOf, maskWhole, readSliced } from '@ferretry/std';
+import { type IndexMask, indexBatchOf, maskForIndex, readSliced, savedVersionOf } from '@ferretry/std';
 import { type AsksStorePort, AskUnavailableError } from '../lib/store/ports.ts';
 import {
   ASK_DIRTY_PAGE,
-  ASK_INDEX_FINGERPRINT,
+  ASK_INDEX_VERSION,
   ASK_TEXTS,
   type AskMasked,
   type AskRaw,
@@ -17,7 +17,7 @@ const RETRY_JOB_MS = 30_000;
 /** What the job needs of its host. */
 export interface AskIndexJobDeps {
   readonly store: Pick<AsksStorePort, 'rows' | 'writeIndex'>;
-  /** The vault's read-scoped redaction: the whole text of every field is masked with it before it is written. */
+  /** The vault's redaction over its SAVED secrets, with their durable version: the whole text of every field is masked with it before it is written. */
   readonly mask: IndexMask;
   readonly clock: {
     nowMs(): number;
@@ -33,7 +33,7 @@ export interface AskIndexJobDeps {
  * A trigger only MARKS an ask as changed (`asks_fts_dirty`); this job takes the marked asks (stale ones first) that fit ONE batch
  * (`indexBatchOf`, bounded by the text they index), reads them UNMASKED, has the vault mask the WHOLE text of every field inside one
  * read-scoped redaction, and writes the masked text in ONE short transaction, then gives the worker back. When the vault's set of
- * values is not the one the index was made under, nothing is written: every ask is marked stale instead and the batches start over.
+ * saved secrets are not the version the index was made under, nothing is written: every ask is marked stale instead and the batches start over.
  * No search runs it or waits for it; a read queued behind it waits for one bounded batch, never for the agenda.
  */
 export class AskIndexJob {
@@ -69,34 +69,33 @@ export class AskIndexJob {
       const stored = (
         await this.deps.store.rows<{ value: string }>({
           sql: 'SELECT value FROM asks_fts_state WHERE name = ? LIMIT 1',
-          params: [ASK_INDEX_FINGERPRINT],
+          params: [ASK_INDEX_VERSION],
         })
       )[0]?.value;
+      // The version is read BEFORE the masks open: a secret saved in between only makes the next pass see a newer version and start over.
+      const version = await savedVersionOf(this.deps.mask);
+      if (version !== stored) {
+        await this.deps.store.writeIndex(askReseedStatements(version));
+        continue;
+      }
       const page = await this.deps.store.rows<{ id: number; ver: number; weight: number }>({
         sql: ASK_DIRTY_PAGE,
         params: [],
       });
       const taken = indexBatchOf(page);
       const raw = taken.length === 0 ? new Map<number, AskRaw>() : await this.#raw(taken.map(row => row.id));
-      const done = await this.deps.mask.read(async scope => {
-        const fp = fingerprintOf(scope);
-        const masked = new Map<number, AskMasked>();
-        if (fp !== stored) return { fp, masked };
+      if (taken.length === 0) return;
+      const masked = new Map<number, AskMasked>();
+      await this.deps.mask.read(async scope => {
         for (const row of raw.values())
           masked.set(row.id, {
-            title: await maskWhole(scope, row.title),
-            body: await maskWhole(scope, row.body),
-            tabs: await maskWhole(scope, row.tabs),
+            title: await maskForIndex(scope, row.title),
+            body: await maskForIndex(scope, row.body),
+            tabs: await maskForIndex(scope, row.tabs),
           });
-        return { fp, masked };
       });
-      if (done.fp !== stored) {
-        await this.deps.store.writeIndex(askReseedStatements(done.fp));
-        continue;
-      }
-      if (taken.length === 0) return;
       await this.deps.store.writeIndex(
-        taken.flatMap(({ id, ver }) => askIndexStatements(id, ver, raw.get(id), done.masked.get(id))),
+        taken.flatMap(({ id, ver }) => askIndexStatements(id, ver, raw.get(id), masked.get(id))),
       );
       await new Promise<void>(resolve => this.deps.clock.after(0, resolve));
     }

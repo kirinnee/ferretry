@@ -206,7 +206,13 @@ describe('the search over an agenda with its own index', () => {
       search: async (request: Record<string, unknown>, options: unknown) => {
         seen.push({ query: request, options });
         // The named lookup that resolves a bare topic answers the ask itself; the search answers it too.
-        return { hits: [hit], more: false, partial: false };
+        // The index cuts an excerpt of the column the words were found in, and of that one only (an empty one where nothing matched).
+        const found = String(request.q);
+        return {
+          hits: [{ ...hit, body: found === 'decide' ? hit.body : '', tabs: found === 'draft' ? hit.tabs : '' }],
+          more: false,
+          partial: false,
+        };
       },
     } as never,
     redaction: {

@@ -13,8 +13,8 @@
  *   only if the task did not change since it read it. `stale = 1` says the row's text was masked under an OLDER set of values (or was
  *   never indexed): the index cannot be trusted for it, so a search says `building` until none is left. A mark with `stale = 0` is an
  *   ordinary write: the row keeps its last masked text for the moment until the job replaces it.
- * - `tasks_fts_state` holds `fingerprint`: the name of the set of vault values the index was last made under. When the vault's set
- *   moves, the job marks every task `stale` and records the new one; a search that finds the two names apart says `building`.
+ * - `tasks_fts_state` holds `saved-version`: the vault's DURABLE version of its saved secrets that the index was last made under (a counter the
+ *   vault persists; never a digest of a value). When the vault's version moves, the job marks every task `stale` and records the new one; a search that finds the two apart says `building`.
  * - `tasks_fts` is a STANDALONE FTS5 table (`tasks` is WITHOUT ROWID: it has no rowid, so it cannot be an external-content table).
  *   Its rowid is the REAL integer rowid of `tasks_fts_ids`, a table that gives each indexed task id one number once, so a write
  *   finds its row by that exact number and no two ids can ever share one (no cast of an id, no collision). The indexed columns are
@@ -50,8 +50,8 @@ const INDEXABLE = 'json_valid(r.body)';
 const MARK = (id: string): string =>
   `INSERT INTO tasks_fts_dirty (task_id, ver, stale) VALUES (${id}, 1, 0) ON CONFLICT (task_id) DO UPDATE SET ver = ver + 1`;
 
-/** The fingerprint the index is held under. */
-export const TASK_INDEX_FINGERPRINT = 'fingerprint';
+/** The row of `tasks_fts_state` that holds the vault's saved-secrets version the index was made under. */
+export const TASK_INDEX_VERSION = 'saved-version';
 /** The most tasks one batch takes (a bound on its statements; the bytes bound it further, see `indexBatchOf`). */
 const TASK_INDEX_BATCH = 200;
 
@@ -161,7 +161,7 @@ export const taskIndexStatements = (
  * Marks every task that could be indexed as behind the index AND stale (its text was never masked under the values now known), and
  * records the set of values the index is now held under. Reads an id and writes marks: never a body.
  */
-export const reseedStatements = (fingerprint: string): readonly IndexStatement[] => [
+export const reseedStatements = (version: string): readonly IndexStatement[] => [
   {
     sql: `INSERT INTO tasks_fts_dirty (task_id, ver, stale) SELECT r.id, 1, 1 FROM tasks r WHERE r.archived_at IS NULL
   ON CONFLICT (task_id) DO UPDATE SET ver = ver + 1, stale = 1`,
@@ -175,8 +175,8 @@ export const reseedStatements = (fingerprint: string): readonly IndexStatement[]
     params: [],
   },
   {
-    sql: `INSERT OR REPLACE INTO tasks_fts_state (name, value) VALUES ('${TASK_INDEX_FINGERPRINT}', ?)`,
-    params: [fingerprint],
+    sql: `INSERT OR REPLACE INTO tasks_fts_state (name, value) VALUES ('${TASK_INDEX_VERSION}', ?)`,
+    params: [version],
   },
 ];
 

@@ -46,7 +46,7 @@ const portOf = (db: Database) => ({
     }
   },
 });
-/** A vault that knows `secrets` (read at each use, so a secret pushed onto the list changes what is masked AND the fingerprint). */
+/** A vault that knows `secrets` (read at each use, so a secret pushed onto the list changes what is masked AND the saved-secrets version). */
 const vault = (secrets: readonly string[] = []): ConstructorParameters<typeof RealTaskSearch>[1]['mask'] => {
   const mask = (text: string): string => secrets.reduce((out, secret) => out.split(secret).join('[masked]'), text);
   return {
@@ -54,8 +54,8 @@ const vault = (secrets: readonly string[] = []): ConstructorParameters<typeof Re
       await fn({
         text: mask,
         textAsync: async (text: string) => mask(text),
-        fingerprint: () => `fp:${secrets.join('\u0000')}`,
       } as never),
+    version: async () => `v${String(secrets.length)}:${secrets.join('\u0000')}`,
   };
 };
 const nowhere = async (): Promise<void> => undefined;
@@ -87,7 +87,7 @@ class TaskSearch extends RealTaskSearch {
       {
         page: ((sql: string, params?: readonly unknown[], options?: { deadlineMs?: number }) =>
           sql.includes('tasks_fts_state')
-            ? Promise.resolve(ok([{ fp: 'fp:', stale: 0, dirty: 0 }]))
+            ? Promise.resolve(ok([{ fp: 'v0:', stale: 0, dirty: 0 }]))
             : port.page(sql, params, options)) as never,
         mutate: (async () => err({ kind: 'failed', message: 'not built here' })) as never,
       },
@@ -539,6 +539,7 @@ describe('a file that already holds tasks when the index is added', () => {
     const strange = new RealTaskSearch(portOf(db) as never, {
       ...optionsOf({ warn: message => void warnings.push(message) }),
       mask: {
+        ...vault(),
         read: async () => {
           throw 'vault locked';
         },
@@ -595,6 +596,26 @@ describe('a file that already holds tasks when the index is added', () => {
     expect(sizes.slice(0, 5)).toEqual([3, 2, 1, 1, 1]);
     expect(indexed(db)).toBe(3);
     expect((await small.find(request('lastwordofthebrief2'))).rows.map(row => row.id)).toEqual(['F2']);
+  });
+
+  it('should keep what follows a NUL when a task is read in slices, in a long field and in a short field of an oversized task', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Quartz long', brief: `${'界'.repeat(30_000)} \u0000\nvisiblequartztail` }));
+    put(db, boardTask({ id: 'F2', title: 'Before\u0000 visibleazalea', brief: 'x'.repeat(40_000) }));
+    const small = new RealTaskSearch(
+      {
+        page: (async (sql: string, params?: readonly unknown[]) =>
+          sql.includes('FROM tasks r WHERE r.id IN') && sql.includes('json_extract')
+            ? err({ kind: 'too-large', bytes: 9, cap: 1 })
+            : await portOf(db).page(sql, params)) as never,
+        mutate: portOf(db).mutate as never,
+      },
+      optionsOf(),
+    );
+    small.kick();
+    await small.settled();
+    expect((await small.find(request('visiblequartztail'))).rows.map(row => row.id)).toEqual(['F1']);
+    expect((await small.find(request('visibleazalea'))).rows.map(row => row.id)).toEqual(['F2']);
   });
 
   it('should leave a task that was deleted while its text was read in slices out, and say nothing of it', async () => {
@@ -682,6 +703,46 @@ describe('a value the vault learns', () => {
     expect((await search.find(request('quokka'))).rows.map(row => row.id).toSorted()).toEqual(['F1', 'F2']);
   });
 
+  it('should answer incomplete, on time, when the vault cannot name its saved secrets before the deadline, and never wait for it', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Pika gate' }));
+    await indexedBy(db);
+    const gated = new RealTaskSearch(portOf(db) as never, {
+      ...optionsOf(),
+      mask: { ...vault(), version: () => new Promise<never>(() => undefined) },
+    });
+    // The vault never answers: only the deadline can end the read, so an answer at all is the proof.
+    expect(await gated.find({ ...request('pika'), deadline: deadlineIn(60) })).toEqual({
+      rows: [],
+      more: false,
+      partial: true,
+    });
+  });
+
+  it('should answer incomplete, never a hit, when the budget is spent before the vault is asked again after the reads', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Pika again' }));
+    await indexedBy(db);
+    let spent = false;
+    const base = vault();
+    const search = new RealTaskSearch(portOf(db) as never, {
+      ...optionsOf(),
+      mask: {
+        ...base,
+        version: async () => {
+          const named = await base.version?.();
+          // The first answer is on time; the budget is gone by the time the search asks again, after its reads.
+          queueMicrotask(() => {
+            spent = true;
+          });
+          return named ?? '';
+        },
+      },
+    });
+    const deadline = { remainingMs: () => (spent ? 5 : 1_000) };
+    expect(await search.find({ ...request('pika'), deadline })).toEqual({ rows: [], more: false, partial: true });
+  });
+
   it('should fail the search, not guess, when the vault cannot say what it holds', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'Pika one' }));
@@ -692,6 +753,9 @@ describe('a value the vault learns', () => {
         read: async () => {
           throw new Error('locked');
         },
+        version: async () => {
+          throw new Error('locked');
+        },
       },
     });
     const refused = await closed.find(request('pika')).catch((error: unknown) => error);
@@ -700,6 +764,9 @@ describe('a value the vault learns', () => {
       ...optionsOf(),
       mask: {
         read: async () => {
+          throw 'plain words';
+        },
+        version: async () => {
           throw 'plain words';
         },
       },
@@ -985,6 +1052,30 @@ describe('what a hit shows is cut from the masked index', () => {
     // A word at the very end of a text the length of a book is found, and shown, like any other.
     const end = await search.excerpts(['F1'], 'tailmarker', deadlineIn(10_000));
     expect(end.get('F1')?.fbody).toContain('tailmarker');
+  });
+
+  it('should cut the excerpt around the match SQLite found: a control character before a far match cannot take the marker’s place, and SQLite’s own equivalences find it', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Maple', brief: `Before \u0001 ${'界'.repeat(2_000)}\nvisiblemapletail` }));
+    put(db, boardTask({ id: 'F2', title: 'Sigma', brief: 'the word μέσος is here' }));
+    const search = await indexedBy(db);
+    const far = await search.excerpts(['F1'], 'visiblemapletail', deadlineIn(10_000));
+    expect(far.get('F1')?.fbody).toContain('visiblemapletail');
+    const greek = await search.excerpts(['F2'], 'μέσοσ', deadlineIn(10_000));
+    expect(greek.get('F2')?.fbody).toContain('μέσος');
+    // The column no word matched in has no excerpt: a non-empty one says which column the words were in.
+    expect(greek.get('F2')?.fnotes).toBe('');
+  });
+
+  it('should write no control character into the index: each is a space, so a word on either side of one is two words', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Controls', brief: 'left\u0001right and\u0000another' }));
+    await indexedBy(db);
+    const row = db.query('SELECT body FROM tasks_fts').get() as { body: string };
+    expect(row.body).toContain('left right and another');
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the point of the test
+    expect(row.body).not.toMatch(/[\u0000-\u0008\u000B-\u001F]/u);
+    expect(held(db, 'left')).toBe(1);
   });
 
   it('should ask for nothing when there are no tasks or no words, and leave an excerpt out when its read is late or too large', async () => {

@@ -915,6 +915,20 @@ describe('a search that runs out of time', () => {
     const answer = await searcher().search({ q: 'ocelot' }, { deadline: dying });
     expect(answer.partial).toBe(true);
     expect(answer.hits).toEqual([]);
+    // However many readings the version, the window and the masks take first, the budget can end before the candidates are
+    // read: every spot it can end at answers partial, and none reads on.
+    let partials = 0;
+    for (let ok = 0; ok < 12; ok += 1) {
+      let calls = 0;
+      const ending = { remainingMs: () => (calls++ < ok ? 1_000 : 0) };
+      const result = await searcher().search({ q: 'ocelot' }, { deadline: ending });
+      // Either the budget outlived every read (the one hit, whole) or it answered partial with nothing guessed.
+      if (result.partial === true) {
+        partials += 1;
+        expect(result.hits).toEqual([]);
+      } else expect(result.hits).toHaveLength(1);
+    }
+    expect(partials).toBeGreaterThan(3);
   });
 
   test('a read with less than the least a read may be given is not started: partial, nothing guessed', async () => {
@@ -944,6 +958,45 @@ describe('a search that runs out of time', () => {
     expect(seen.every(ms => ms !== undefined && ms > 0)).toBe(true);
   });
 
+  test('a saved-secrets version or a scope that never answers makes the answer incomplete, on time, and never holds the search past its deadline', async () => {
+    await seed(rig, 1, () => ({ title: 'lemur gate' }));
+    await indexed();
+    const base = vaultLikeRedaction(rig.secrets);
+    const never = new Promise<never>(() => undefined);
+    const gated = [
+      { ...base, saved: { ...base.saved, version: () => never } },
+      { ...base, read: () => never },
+    ];
+    for (const redaction of gated) {
+      // Neither promise ever settles: an answer at all is the deadline ending it.
+      const answer = await new AskSearch({ store: rig.store(), clock, redaction: redaction as never }).search(
+        { q: 'lemur' },
+        { deadline: deadlineIn(60) },
+      );
+      expect(answer).toEqual({ hits: [], more: true, partial: true });
+    }
+  });
+
+  test('a version that changes between the first read and the last is building, and a spent budget before the check is incomplete', async () => {
+    await seed(rig, 1, () => ({ title: 'ibis gate' }));
+    await indexed();
+    const base = vaultLikeRedaction(rig.secrets);
+    let reads = 0;
+    const moving = {
+      ...base,
+      saved: { ...base.saved, version: async () => (reads++ === 0 ? await base.saved.version() : 'another-version') },
+    };
+    const moved = new AskSearch({ store: rig.store(), clock, redaction: moving as never });
+    expect(await moved.search({ q: 'ibis' })).toEqual({ hits: [], more: false, partial: true, building: true });
+    // The job it started made the index under the version it saw: the vault's own version brings the index back for the tests that follow.
+    await moved.settled();
+    await indexed();
+    // The deadline runs out after the version was first read and before the check that follows the reads.
+    let left = 0;
+    const floor = { remainingMs: () => (left++ < 6 ? 1_000 : 5) };
+    expect(await make().search({ q: 'ibis' }, { deadline: floor })).toMatchObject({ hits: [], partial: true });
+  });
+
   test('fails closed when the vault cannot open, and passes on an error of its own', async () => {
     await seed(rig, 1, () => ({ title: 'tapir' }));
     await indexed();
@@ -951,25 +1004,40 @@ describe('a search that runs out of time', () => {
       store: rig.store(),
       clock,
       redaction: {
+        ...vaultLikeRedaction(rig.secrets),
         read: async () => {
           throw new Error('locked');
         },
       },
     });
     expect(await closed.search({ q: 'tapir' }).catch((error: unknown) => error)).toBeInstanceOf(AskUnavailableError);
+    const unnamed = new AskSearch({
+      store: rig.store(),
+      clock,
+      redaction: {
+        ...vaultLikeRedaction(rig.secrets),
+        saved: {
+          ...vaultLikeRedaction(rig.secrets).saved,
+          version: async () => {
+            throw new Error('vault.json is damaged');
+          },
+        },
+      },
+    });
+    expect(await unnamed.search({ q: 'tapir' }).catch((error: unknown) => error)).toBeInstanceOf(AskUnavailableError);
     const silent = new AskSearch({
       store: rig.store(),
       clock,
-      redaction: { read: (async () => undefined) as never },
+      redaction: { ...vaultLikeRedaction(rig.secrets), read: (async () => undefined) as never },
     });
     expect(await silent.search({ q: 'tapir' }).catch((error: unknown) => error)).toBeInstanceOf(AskUnavailableError);
     const broken = new AskSearch({
       store: rig.store(),
       clock,
       redaction: {
+        ...vaultLikeRedaction(rig.secrets),
         read: async fn =>
           await fn({
-            fingerprint: () => `fp:${rig.secrets.join('\u0000')}`,
             text: () => {
               throw new RangeError('too large');
             },
