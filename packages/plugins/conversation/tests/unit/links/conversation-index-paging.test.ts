@@ -218,7 +218,71 @@ describe('the reads every page makes never scan the wide rows', () => {
         sqlite,
         "SELECT 1 FROM conv e WHERE e.harness = 'claude-code' AND e.id = 'x' AND e.kind = 'computer' AND e.ok = 1",
       ),
-    ).toContain('conv_by_id');
+    ).toContain('conv_by_id_harness');
+  });
+
+  test('a listing of one harness counts and pages from an index alone, and a lookup by id alone seeks', async () => {
+    const { sources } = store(8);
+    const { index, sqlite } = indexOver(sources);
+    await index.refresh();
+    const count = plan(sqlite, "SELECT count(*) AS n FROM conv c WHERE c.ok = 1 AND c.harness = 'codex' AND c.win = 1");
+    expect(count).toContain('COVERING INDEX conv_by_win_ok_harness');
+    const page = plan(
+      sqlite,
+      "SELECT c.* FROM conv c WHERE c.ok = 1 AND c.harness = 'codex' AND c.win = 1 ORDER BY c.last_at DESC, c.rowid LIMIT 51",
+    );
+    expect(page).toContain('conv_by_win_ok_harness');
+    // Already in order: nothing is sorted after the seek.
+    expect(page).not.toContain('TEMP B-TREE');
+    // With no harness the page is ordered by the index without it, and that is still the pick.
+    const open = plan(
+      sqlite,
+      'SELECT c.* FROM conv c WHERE c.ok = 1 AND c.win = 1 ORDER BY c.last_at DESC, c.rowid LIMIT 51',
+    );
+    expect(open).toContain('conv_by_win_ok');
+    expect(open).not.toContain('conv_by_win_ok_harness');
+    expect(open).not.toContain('TEMP B-TREE');
+    expect(
+      plan(sqlite, "SELECT c.* FROM conv c WHERE c.id = 'x' AND c.ok = 1 ORDER BY c.last_at DESC, c.rowid LIMIT 1"),
+    ).toContain('conv_by_id_harness');
+  });
+
+  test('the same rows, order, counts and cursors come back with and without the harness indexes', async () => {
+    const { sources } = store(40);
+    const { index, sqlite } = indexOver(sources);
+    await index.refresh();
+    // Two harnesses: every third row is codex's.
+    sqlite.run("UPDATE conv SET harness = 'codex' WHERE rowid % 3 = 0");
+    const reads = () => {
+      const pages = (harness: string | undefined) => {
+        const out: unknown[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = index.query({
+            limit: 7,
+            ...(harness === undefined ? {} : { harness }),
+            ...(cursor === undefined ? {} : { cursor }),
+          });
+          out.push(page);
+          cursor = page.next;
+        } while (cursor !== undefined);
+        return out;
+      };
+      return JSON.stringify([
+        pages('codex'),
+        pages('claude-code'),
+        pages(undefined),
+        index.get(undefined, idOf(5)),
+        index.get('claude-code', idOf(5)),
+        index.get('codex', idOf(6)),
+      ]);
+    };
+    const withIndexes = reads();
+    expect(JSON.parse(withIndexes)[0]).toHaveLength(2); // 13 codex rows over pages of 7
+    sqlite.run('DROP INDEX conv_by_win_ok_harness');
+    sqlite.run('DROP INDEX conv_by_id_harness');
+    sqlite.run('CREATE INDEX conv_by_id ON conv (harness, id)');
+    expect(reads()).toBe(withIndexes);
   });
 
   test('an index built before these indexes existed gains them and drops the one they replace', async () => {
@@ -228,6 +292,9 @@ describe('the reads every page makes never scan the wide rows', () => {
     sqlite.run('DROP INDEX conv_by_win_ok');
     sqlite.run('DROP INDEX conv_skipped');
     sqlite.run('CREATE INDEX conv_by_win ON conv (win, last_at DESC)');
+    sqlite.run('DROP INDEX conv_by_win_ok_harness');
+    sqlite.run('DROP INDEX conv_by_id_harness');
+    sqlite.run('CREATE INDEX conv_by_id ON conv (harness, id)');
     const { index: reopened } = indexOver(sources, sqlite);
     expect(reopened.query({ limit: 50 }).matched).toBe(8);
     const names = sqlite
@@ -235,7 +302,83 @@ describe('the reads every page makes never scan the wide rows', () => {
       .map(row => row.name);
     expect(names).toContain('conv_by_win_ok');
     expect(names).toContain('conv_skipped');
+    expect(names).toContain('conv_by_win_ok_harness');
+    expect(names).toContain('conv_by_id_harness');
     expect(names).not.toContain('conv_by_win');
+    expect(names).not.toContain('conv_by_id');
+  });
+});
+
+/** The statement that settled the winners before it wrote only the flips: every row set, whether or not its flag changed. */
+const SETTLE_EVERY_ROW = `UPDATE conv SET win = CASE WHEN ok = 1 AND NOT EXISTS (SELECT 1 FROM conv d WHERE d.harness = conv.harness AND d.id = conv.id
+  AND d.ok = 1 AND d.rowid <> conv.rowid AND (d.last_at > conv.last_at OR (d.last_at = conv.last_at AND d.rowid < conv.rowid)))
+  THEN 1 ELSE 0 END`;
+
+describe('settling the winners writes only the rows that flip', () => {
+  const insert = (
+    sqlite: ReturnType<typeof memorySqlite>,
+    i: number,
+    lastAt: number,
+    path = String(i),
+    id = `id-${i % 60}`,
+  ) =>
+    sqlite.run(
+      `INSERT INTO conv (harness, kind, label, path, id, size, mtime_ms, scanned, head_sha, ok, project, preview, first_at, last_at,
+         turns, turns_at_least, hay) VALUES (?, 'computer', 'src', ?, ?, 1, 1, 1, 'x', ?, '/p', 'p', 1, ?, 1, 0, 'p')`,
+      [Math.floor(i / 60) % 2 === 0 ? 'codex' : 'claude-code', `p/${path}.jsonl`, id, i % 11 === 0 ? 0 : 1, lastAt],
+    );
+  const winners = (sqlite: ReturnType<typeof memorySqlite>) =>
+    sqlite
+      .query<{ rowid: number; win: number }>('SELECT rowid, win FROM conv ORDER BY rowid')
+      .map(row => `${row.rowid}:${row.win}`);
+  /** What the whole-table statement leaves, from the state the table is in now (restored afterwards). */
+  const oldWinners = (sqlite: ReturnType<typeof memorySqlite>) => {
+    const before = sqlite.query<{ rowid: number; win: number }>('SELECT rowid, win FROM conv');
+    sqlite.run(SETTLE_EVERY_ROW);
+    const expected = winners(sqlite);
+    for (const row of before) sqlite.run('UPDATE conv SET win = ? WHERE rowid = ?', [row.win, row.rowid]);
+    return expected;
+  };
+  const settle = async (sqlite: ReturnType<typeof memorySqlite>) => {
+    sqlite.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('winners_dirty', '1')");
+    await indexOver([], sqlite).index.refresh();
+  };
+
+  test('the same winners as the statement that set every row, from a wrong state, and again after newer copies arrive', async () => {
+    const { index, sqlite } = indexOver([]);
+    await index.refresh();
+    // 300 rows: 60 ids in 5 copies each, alternating between two harnesses (3 copies in one, 2 in the other), so every id is held
+    // by both harnesses and only the copies of the same harness compete; ties in time inside a harness (the tie goes to the
+    // earlier row), every 11th row skipped (ok = 0).
+    for (let i = 0; i < 300; i += 1) {
+      const copy = Math.floor(i / 60);
+      const tier = [0, 2, 1, 2, 1][copy] as number;
+      insert(sqlite, i, 1_000 + (i % 2 === 0 ? tier : 2 - tier));
+    }
+    // 40 conversations held once (some skipped), whose flags are as wrong as the rest: only a settle that also looks at the rows
+    // with no other copy puts them right (a loser with no rival wins again, a skipped one that was winning stops).
+    for (let i = 1_000; i < 1_040; i += 1) insert(sqlite, i, 1_000, String(i), `lone-${i}`);
+    // Flags that are mostly wrong, so rows flip both ways.
+    sqlite.run('UPDATE conv SET win = CASE WHEN rowid * 7 % 3 = 0 THEN 1 ELSE 0 END');
+    const expected = oldWinners(sqlite);
+    await settle(sqlite);
+    expect(winners(sqlite)).toEqual(expected);
+    // Not vacuous: copies lose, winners remain, and a skipped row never wins.
+    const won = sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv WHERE win = 1')[0]?.n ?? 0;
+    expect(won).toBeGreaterThan(0);
+    expect(won).toBeLessThan(340);
+    expect(sqlite.query<{ n: number }>('SELECT count(*) AS n FROM conv WHERE ok = 0 AND win = 1')[0]?.n).toBe(0);
+
+    // Newer copies of 20 held conversations, and one skipped: the old winners stop winning, nothing else moves.
+    for (let i = 300; i < 320; i += 1) insert(sqlite, i - 300 + 1, 50_000 + i, `new-${i}`);
+    const settledBefore = winners(sqlite);
+    const expectedAfter = oldWinners(sqlite);
+    expect(expectedAfter).not.toEqual(settledBefore);
+    await settle(sqlite);
+    expect(winners(sqlite)).toEqual(expectedAfter);
+    // Settled, a second settle changes nothing.
+    await settle(sqlite);
+    expect(winners(sqlite)).toEqual(expectedAfter);
   });
 });
 
