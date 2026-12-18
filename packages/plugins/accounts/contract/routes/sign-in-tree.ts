@@ -16,7 +16,7 @@ import { IdentityKeySchema } from './identity-links.ts';
 /** Most nodes one tree lists: every sign-in the index can hold. */
 const MAX_SIGN_IN_TREE_NODES = 1_024;
 /** The longest chain: the walk the graph already caps (`IdentityAnswer.via`) plus the site itself. */
-const MAX_SIGN_IN_CHAIN = 9;
+export const MAX_SIGN_IN_CHAIN = 9;
 
 const SignInTreeNodeSchema = z.strictObject({
   signIn: SignInIdSchema,
@@ -55,7 +55,14 @@ export const SignInChainSchema = z.strictObject({
 export type SignInChain = z.infer<typeof SignInChainSchema>;
 
 /** Why no chain was drawn. Each comes with words the owner or a ferret can act on. */
-const SIGN_IN_CHAIN_REFUSALS = ['unknown-site', 'ambiguous-account', 'cycle', 'no-provider', 'other-profile'] as const;
+const SIGN_IN_CHAIN_REFUSALS = [
+  'unknown-site',
+  'ambiguous-account',
+  'cycle',
+  'no-provider',
+  'other-profile',
+  'too-long',
+] as const;
 const SignInChainRefusalSchema = z.strictObject({
   code: z.enum(SIGN_IN_CHAIN_REFUSALS),
   message: z.string().min(1).max(500),

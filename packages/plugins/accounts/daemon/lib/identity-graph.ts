@@ -4,7 +4,9 @@ import {
   type IdentityAnswer,
   type IdentityLink,
   placeHosts,
+  MAX_SIGN_IN_CHAIN,
   type PlaceKey,
+  placeWords,
   type SignInChain,
   type SignInChainRefusal,
   type SignInChainResult,
@@ -232,7 +234,9 @@ const refuse = (code: SignInChainRefusal['code'], message: string): SignInChainR
  * already signed in (it, and everything above it, is skipped). Refused WITH WORDS, never guessed:
  * - no sign-in at the host, or several accounts hold it and none is the one live in the profile;
  * - the `via` links go round in a circle, or a provider has no sign-in of its own on a site;
- * - a node is signed in here through a provider that is held only in ANOTHER profile (one account per site per profile).
+ * - the chain is longer than the schema allows (`MAX_SIGN_IN_CHAIN`);
+ * - a node that must run (in `needs`) is at a site where this profile already has a DIFFERENT account live (one account
+ *   per site per profile). An edge held only in ANOTHER profile is never a reason to refuse: it stays `elsewhere`, information.
  */
 export function signInChain(
   links: readonly IdentityLink[],
@@ -255,10 +259,19 @@ export function signInChain(
   const upward: SignInSummary[] = [target];
   for (let at = target; at.method.via !== undefined; ) {
     const via = at.method.via;
-    if (seen.has(via))
+    if (seen.has(via)) {
+      const loop = upward
+        .slice(upward.findIndex(each => each.account === via))
+        .map(each => labelOf(list, each.account));
       return refuse(
         'cycle',
-        `${labelOf(list, via)} signs in through ${labelOf(list, at.account)}, which signs in through it. A sign-in tree cannot go round in a circle: change one of the "signs in with" links.`,
+        `${loop.join(' signs in through ')} signs in through ${labelOf(list, via)}: that is a circle. A sign-in tree cannot go round in a circle: change one of the "signs in with" links.`,
+      );
+    }
+    if (upward.length >= MAX_SIGN_IN_CHAIN)
+      return refuse(
+        'too-long',
+        `Signing in at ${host} goes through more than ${MAX_SIGN_IN_CHAIN - 1} providers in a row (${upward.map(each => labelOf(list, each.account)).join(' → ')} → …). Shorten the "signs in with" links.`,
       );
     const provider = providerOf(at, list);
     if (provider === undefined)
@@ -271,18 +284,23 @@ export function signInChain(
     at = provider;
   }
   const nodes = upward.map((signIn, index) => nodeOf(signIn, upward[index + 1], links, list, profile));
-  for (const [index, node] of nodes.entries()) {
-    const parent = nodes[index + 1];
-    if (parent !== undefined && node.signedIn && parent.elsewhere !== undefined)
-      return refuse(
-        'other-profile',
-        `${node.account.label} is signed in under ${profile} through ${parent.account.label}, but ${parent.account.label} is held only under ${parent.elsewhere.join(', ')}. One account per site per profile: sign ${parent.account.label} in under ${profile}, or use ${parent.elsewhere[0] ?? profile} for this site.`,
-      );
-  }
   const needing: SignInId[] = [];
   for (const node of nodes) {
     if (node.signedIn) break;
     needing.push(node.signIn);
+  }
+  for (const id of needing) {
+    const node = nodes.find(each => each.signIn === id) as SignInTreeNode;
+    const hosts = placeHosts(node.place);
+    const rival = list.signIns
+      .filter(each => each.account !== node.account.id && placeHosts(each.place).some(key => hosts.includes(key)))
+      .sort(byId)
+      .find(each => isLive(edgeIn(links, each.id, profile)));
+    if (rival !== undefined)
+      return refuse(
+        'other-profile',
+        `${node.account.label} needs to sign in ${placeWords(node.place)}, but ${profile} is already signed in there as ${labelOf(list, rival.account)}. One account per site per profile: use another profile for ${labelOf(list, target.account)}.`,
+      );
   }
   const ordered = [...nodes].reverse();
   const chain: SignInChain = {

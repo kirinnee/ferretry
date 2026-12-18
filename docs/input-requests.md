@@ -1644,8 +1644,10 @@ site that is already signed in asks nothing. The key names ids only, never an ac
 **Refused in words, never guessed.** No chain is drawn when: nobody signs in at the host (`unknown-site`); two accounts hold it and
 none is signed in under the profile (`ambiguous-account`: a second account at a site needs its own profile); the `via` links go
 round in a circle (`cycle`; saving such a link is already refused, and the walk ends anyway); a provider has no sign-in of its own
-on a site (`no-provider`); or a node is signed in under this profile through a provider that is held **only in another profile**
-(`other-profile`: one account per site per profile, so sign the provider in here or use the other profile).
+on a site (`no-provider`); the chain is longer than nine nodes (`too-long`); or a node that must run
+is at a site where this profile is **already signed in as a different account** (`other-profile`: one account per site per profile,
+so use another profile for this site). A sign-in held only in **another** profile is never a reason to refuse: the node says
+`elsewhere` as information, and a provider that is not needed (the next node down is live) is not touched at all.
 
 **Honest limits.** "Signed in" is what Accounts last saw, not a live check of the browser, so a session that ended unseen shows as
 signed in until a page says otherwise. Nothing raises this ask yet: the just-in-time grant (W1-8) is what calls `chainAsk` and

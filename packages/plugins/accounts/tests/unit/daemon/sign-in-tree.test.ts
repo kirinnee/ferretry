@@ -203,12 +203,61 @@ describe('the chain one login runs (signInChain)', () => {
     should(!result.ok && result.refusal.code).equal('no-provider');
   });
 
-  it('should refuse a node signed in here through a provider held only in another profile', () => {
-    const result = signInChain([link(3, 'work'), link(2, 'home')], WORLD, 'work', 'vercel.example');
-    should(result.ok).be.false();
+  it('should NOT refuse because of an edge in another profile alone: it stays information, and nothing is needed from it', () => {
+    // GitHub is live here, Google has an edge only in home, Netlify needs a sign-in here: Google is not needed.
+    const result = signInChain([link(2, 'work'), link(1, 'home')], WORLD, 'work', 'netlify.example');
+    should(result.ok && result.chain.needs).eql([SI(4)]);
+    const github = signInTree([link(2, 'work'), link(1, 'home')], WORLD, 'work').nodes.find(
+      node => node.signIn === SI(1),
+    );
+    should(github?.elsewhere).eql(['home']);
+  });
+
+  it('should refuse other-profile only for a real one-account-per-site conflict: a needed node at a site with ANOTHER account live here', () => {
+    const world = list(
+      [account('GOOGLE', [SI(1)]), account('GOOGLE2', [SI(9)]), account('GITHUB', [SI(2)])],
+      [
+        signIn(1, 'GOOGLE', site('accounts.google.example')),
+        signIn(9, 'GOOGLE2', site('accounts.google.example')),
+        signIn(2, 'GITHUB', site('github.example'), 'GOOGLE'),
+      ],
+    );
+    const result = signInChain([link(9, 'work')], world, 'work', 'github.example');
     should(!result.ok && result.refusal.code).equal('other-profile');
     const message = !result.ok ? result.refusal.message : '';
-    should(message).containEql('vercel').and.containEql('github').and.containEql('home').and.containEql('work');
+    should(message).containEql('google').and.containEql('google2').and.containEql('work');
+    // the same account live in another profile is not a conflict, and a live node here ends the walk before it
+    should(signInChain([link(9, 'home')], world, 'work', 'github.example').ok).be.true();
+    should(signInChain([link(9, 'work'), link(2, 'work')], world, 'work', 'github.example').ok).be.true();
+  });
+
+  it('should refuse in words a chain longer than the schema allows, never build an object its own schema rejects', () => {
+    const accounts = Array.from({ length: 12 }, (_, n) => account(`A${n}`, [SI(n + 1)]));
+    const signIns = accounts.map((_, n) =>
+      signIn(n + 1, `A${n}`, site(`a${n}.example`), n + 1 < accounts.length ? `A${n + 1}` : undefined),
+    );
+    const long = list(accounts, signIns);
+    const result = signInChain([], long, 'work', 'a0.example');
+    should(!result.ok && result.refusal.code).equal('too-long');
+    // nine nodes is the most one chain holds
+    const nine = signInChain([], long, 'work', 'a3.example');
+    should(nine.ok && SignInChainSchema.safeParse(nine.chain).success).be.true();
+  });
+
+  it('should list the whole loop in the cycle message, not only two accounts', () => {
+    const circle = list(
+      [account('A', [SI(1)]), account('B', [SI(2)]), account('C', [SI(3)])],
+      [
+        signIn(1, 'A', site('a.example'), 'B'),
+        signIn(2, 'B', site('b.example'), 'C'),
+        signIn(3, 'C', site('c.example'), 'A'),
+      ],
+    );
+    const result = signInChain([], circle, 'work', 'a.example');
+    should(!result.ok && result.refusal.code).equal('cycle');
+    should(!result.ok && result.refusal.message).containEql(
+      'a signs in through b signs in through c signs in through a',
+    );
   });
 
   it('should NOT refuse a provider held elsewhere when nothing here depends on it: it is one more sign-in to run', () => {
