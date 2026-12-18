@@ -1,6 +1,6 @@
 // Workflow-event and exact-head gate contracts. No integration tests, browsers or API writes.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { slowestTest } from '../ci/unit-timings.ts';
@@ -1122,9 +1122,32 @@ try {
     `#!/usr/bin/env bash
 set -euo pipefail
 printf '%s\\n' "$*" >>"$CI_STATUS_CALLS"
+# The real CLI refuses this before making any request. Return raw paginated
+# pages below, so the scripts must run their own standalone jq filters.
+slurp=false
+filter=false
+for arg in "$@"; do
+  case "$arg" in
+    --slurp) slurp=true ;;
+    --jq|--jq=*|-q) filter=true ;;
+  esac
+done
+if [[ $slurp == true && $filter == true ]]; then
+  echo 'gh: --slurp cannot be combined with --jq' >&2
+  exit 1
+fi
 case "$*" in
 *'/pulls/'*) printf '%s\\n' "$CI_CURRENT_HEAD" ;;
-*'/issues/'*'/events?'*) printf '%s\\n' "\${CI_NEWER_REVIEW:-false}" ;;
+*'/issues/'*'/events?'*)
+  if [[ \${CI_REVIEW_DURING_DELETE:-} == true && -e $CI_DROP_MARKER ]]; then
+    printf '%s\\n' "$CI_REVIEW_EVENTS"
+  else
+    printf '%s\\n' "$CI_ISSUE_EVENTS"
+  fi ;;
+*'--method DELETE '*'/labels/ready'*)
+  rm -f "$CI_READY_MARKER"
+  touch "$CI_DROP_MARKER" ;;
+*'--method POST '*'/labels -f labels[]=ready'*) touch "$CI_READY_MARKER" ;;
 *'/labels --jq [.[].name]'*)
   [[ \${CI_FAIL_LOOKUP:-} != labels ]] || exit 1
   printf '%s\\n' '["train","full-ci"]' ;;
@@ -1134,17 +1157,28 @@ case "$*" in
   printf '%s\\n' 'chore(train): manifest' ;;
 *'/actions/runs/17/jobs?'*)
   if [[ \${CI_WAIT_ONCE:-} == true && ! -e $CI_WAIT_MARKER ]]; then
-    printf '%s\\n' '{"status":"in_progress"}'
+    printf '%s\\n' '[{"jobs":[{"name":"Full CI","status":"in_progress"}]}]'
   else
-    printf '%s\\n' "$CI_FULL_JOB"
+    printf '%s\\n' "$CI_JOB_PAGES"
   fi ;;
 *'/actions/runs/17'*) printf '%s\\n' "$CI_SOURCE_RUN" ;;
+*'/actions/runs/16'*) printf '%s\\n' "$CI_MEMBER_RUN" ;;
 *'/actions/runs?'*) printf '%s\\n' "$CI_NEWER_RUN" ;;
 *'/labels --jq'*) printf '%s\\n' true ;;
 esac
 `,
   );
   chmodSync(gh, 0o755);
+  const invalidArgs = Bun.spawnSync(
+    [gh, 'api', '--paginate', '--slurp', 'repos/fixture/repo/issues/42/events', '--jq', '.'],
+    {
+      env: { ...process.env, CI_STATUS_CALLS: join(temporary, 'invalid-argv') },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
+  assert.notEqual(invalidArgs.exitCode, 0, 'the fake must reject the real CLI’s unsupported flag combination');
+  assert.ok(invalidArgs.stderr.toString().includes('--slurp cannot be combined with --jq'));
   const failed = { ...successful, int: { result: 'failure' } };
   const statusCalls = (needs: object, currentHead = 'tested-head', eventName = 'pull_request', newerRun = false) => {
     const calls = join(temporary, 'gh-calls');
@@ -1203,7 +1237,7 @@ esac
   }
   assert.ok(statusCalls(successful).calls.includes('repos/fixture/repo/statuses/tested-head'));
   // WHAT was proved: a pull request's success names the tree its checkout holds (the merge commit's tree, which is
-  // what every job tested), within the 140 characters a status description allows. Failures say nothing of a tree.
+  // what every job tested), within the 140 characters a status description allows. Red recovery needs that tree too.
   {
     const tree = new TextDecoder().decode(Bun.spawnSync(['git', 'rev-parse', 'HEAD^{tree}']).stdout).trim();
     assert.match(tree, /^[0-9a-f]{40}$/);
@@ -1211,10 +1245,12 @@ esac
     const proved = description(statusCalls(successful).calls);
     assert.equal(proved, `quick checks and the full set passed on this commit; tree ${tree}`);
     assert.ok(proved.length <= 140, 'a status description is at most 140 characters');
-    assert.equal(description(statusCalls(failed).calls), 'one or more checks in the full set did not succeed');
+    const red = description(statusCalls(failed).calls);
+    assert.equal(red, `one or more checks in the full set did not succeed; tree ${tree}`);
+    assert.ok(red.length <= 140);
     assert.equal(
       description(statusCalls({ ...successful, int: { result: 'skipped' } }).calls),
-      'one or more checks in the full set did not succeed',
+      `one or more checks in the full set did not succeed; tree ${tree}`,
     );
   }
   // Skipped jobs alone are not a failure of this proof.
@@ -1222,15 +1258,44 @@ esac
   assert.equal(statusCalls(successful).code, 0);
 
   const sourceUrl = 'https://github.com/fixture/repo/actions/runs/17';
-  const savedStatuses = (state: string) =>
-    JSON.stringify([[{ context: 'Full CI', state, description: 'saved verdict', target_url: sourceUrl }]]);
+  const testedTree = Bun.spawnSync(['git', 'rev-parse', 'HEAD^{tree}']).stdout.toString().trim();
+  const savedStatus = (state: string, extra: object = {}) => ({
+    context: 'Full CI',
+    state,
+    description: `saved verdict; tree ${testedTree}`,
+    target_url: sourceUrl,
+    creator: { login: 'github-actions[bot]' },
+    ...extra,
+  });
+  const savedStatuses = (state: string, extra: object = {}) => JSON.stringify([[savedStatus(state, extra)]]);
+  const sourceRun = {
+    head_sha: 'tested-head',
+    head_branch: 'train/12',
+    event: 'pull_request',
+    path: '.github/workflows/ci.yaml',
+    pull_requests: [{ number: 42, head: { sha: 'tested-head', ref: 'train/12' }, base: { ref: AFTER } }],
+  };
+  const jobPages = (status: string, conclusion: string | null) =>
+    JSON.stringify([
+      { jobs: [{ name: 'other', status: 'completed' }] },
+      { jobs: [{ name: 'Full CI', status, conclusion }] },
+    ]);
+  const issueEvents = (reviewed: boolean) =>
+    JSON.stringify([
+      [{ event: 'labeled', label: { name: 'ready' }, created_at: '2026-12-17T00:00:00Z' }],
+      [{ event: 'labeled', label: { name: reviewed ? 'ready' : 'reviewing' }, created_at: '2026-12-18T00:00:00Z' }],
+    ]);
   const waitMarker = join(temporary, 'waited');
+  const dropMarker = join(temporary, 'deleted-ready');
+  const readyMarker = join(temporary, 'ready-label');
   writeFileSync(join(temporary, 'sleep'), '#!/usr/bin/env bash\ntouch "$CI_WAIT_MARKER"\n');
   chmodSync(join(temporary, 'sleep'), 0o755);
   const mockedStatus = (script: string, mode: string, extra: Record<string, string> = {}) => {
     const calls = join(temporary, 'recovery-calls');
     writeFileSync(calls, '');
     rmSync(waitMarker, { force: true });
+    rmSync(dropMarker, { force: true });
+    writeFileSync(readyMarker, '');
     const run = Bun.spawnSync([`./scripts/ci/${script}-status.sh`, mode], {
       env: {
         ...process.env,
@@ -1249,12 +1314,12 @@ esac
         CI_CURRENT_HEAD: 'tested-head',
         CI_STATUS_CALLS: calls,
         CI_SAVED_STATUSES: savedStatuses('success'),
-        CI_SOURCE_RUN: JSON.stringify({
-          head_sha: 'tested-head',
-          event: 'pull_request',
-          path: '.github/workflows/ci.yaml',
-        }),
-        CI_FULL_JOB: JSON.stringify({ status: 'completed', conclusion: 'success' }),
+        CI_SOURCE_RUN: JSON.stringify(sourceRun),
+        CI_JOB_PAGES: jobPages('completed', 'success'),
+        CI_ISSUE_EVENTS: issueEvents(false),
+        CI_REVIEW_EVENTS: issueEvents(true),
+        CI_DROP_MARKER: dropMarker,
+        CI_READY_MARKER: readyMarker,
         CI_WAIT_MARKER: waitMarker,
         DROP_UPDATED_AT: '2026-12-18T00:00:00Z',
         MACOS_SMOKE: '',
@@ -1263,7 +1328,12 @@ esac
       stdout: 'pipe',
       stderr: 'pipe',
     });
-    return { code: run.exitCode, calls: readFileSync(calls, 'utf8'), err: run.stderr.toString() };
+    return {
+      code: run.exitCode,
+      calls: readFileSync(calls, 'utf8'),
+      err: run.stderr.toString(),
+      ready: existsSync(readyMarker),
+    };
   };
   for (const lookup of ['labels', 'commit']) {
     const broken = mockedStatus('full', 'verdict', { CI_FAIL_LOOKUP: lookup });
@@ -1274,7 +1344,7 @@ esac
   for (const state of ['success', 'failure']) {
     const recovered = mockedStatus('full', 'recover', {
       CI_SAVED_STATUSES: savedStatuses(state),
-      CI_FULL_JOB: JSON.stringify({ status: 'completed', conclusion: state }),
+      CI_JOB_PAGES: jobPages('completed', state),
     });
     assert.equal(recovered.code, 0, recovered.err);
     assert.ok(recovered.calls.includes(`context=Train CI -f state=${state}`));
@@ -1288,31 +1358,53 @@ esac
   for (const status of ['queued', 'waiting', 'pending']) {
     const notStarted = mockedStatus('full', 'recover', {
       CI_SAVED_STATUSES: savedStatuses('pending'),
-      CI_FULL_JOB: JSON.stringify({ status, conclusion: null }),
+      CI_JOB_PAGES: jobPages(status, null),
     });
     assert.equal(notStarted.code, 0, notStarted.err);
     assert.ok(!notStarted.calls.includes('--method POST'), 'the future verdict reads the newly attached train label');
   }
   for (const extra of [
-    { CI_FULL_JOB: JSON.stringify({ status: 'completed', conclusion: 'failure' }) },
+    { CI_JOB_PAGES: jobPages('completed', 'failure') },
+    { CI_SAVED_STATUSES: savedStatuses('success', { creator: { login: 'someone-else' } }) },
+    { CI_SAVED_STATUSES: savedStatuses('success', { target_url: 'https://example.com/fixture/repo/actions/runs/17' }) },
+    { CI_SAVED_STATUSES: savedStatuses('success', { target_url: 'https://github.com/other/repo/actions/runs/17' }) },
+    { CI_SAVED_STATUSES: savedStatuses('success', { target_url: `${sourceUrl}?lookalike=1` }) },
+    { CI_SAVED_STATUSES: savedStatuses('success', { target_url: '17' }) },
+    { CI_SAVED_STATUSES: savedStatuses('success', { description: `saved verdict; tree ${'0'.repeat(40)}` }) },
+    {
+      CI_SAVED_STATUSES: savedStatuses('failure', { description: 'old failure without a tested tree' }),
+      CI_JOB_PAGES: jobPages('completed', 'failure'),
+    },
+    { CI_SOURCE_RUN: JSON.stringify({ ...sourceRun, head_branch: 'feature/member' }) },
+    { CI_SOURCE_RUN: JSON.stringify({ ...sourceRun, pull_requests: [] }) },
+    { CI_SOURCE_RUN: JSON.stringify({ ...sourceRun, pull_requests: [{ ...sourceRun.pull_requests[0], number: 43 }] }) },
     {
       CI_SOURCE_RUN: JSON.stringify({
+        ...sourceRun,
+        pull_requests: [{ ...sourceRun.pull_requests[0], head: { sha: 'tested-head', ref: 'feature/member' } }],
+      }),
+    },
+    {
+      CI_SOURCE_RUN: JSON.stringify({
+        ...sourceRun,
+        pull_requests: [{ ...sourceRun.pull_requests[0], base: { ref: 'main' } }],
+      }),
+    },
+    {
+      CI_SOURCE_RUN: JSON.stringify({
+        ...sourceRun,
         head_sha: 'wrong-head',
-        event: 'pull_request',
-        path: '.github/workflows/ci.yaml',
       }),
     },
     {
       CI_SOURCE_RUN: JSON.stringify({
-        head_sha: 'tested-head',
+        ...sourceRun,
         event: 'workflow_dispatch',
-        path: '.github/workflows/ci.yaml',
       }),
     },
     {
       CI_SOURCE_RUN: JSON.stringify({
-        head_sha: 'tested-head',
-        event: 'pull_request',
+        ...sourceRun,
         path: '.github/workflows/other.yaml',
       }),
     },
@@ -1320,6 +1412,32 @@ esac
     const invalid = mockedStatus('full', 'recover', extra);
     assert.equal(invalid.code, 2);
     assert.ok(!invalid.calls.includes('--method POST'), 'invalid original-run evidence cannot become Train CI');
+  }
+  // A newer manual Full CI on another PR shares the SHA, but proves another
+  // merge tree. Ignore it and recover this train's own red (or pending) verdict.
+  const competingStatus = savedStatus('success', {
+    target_url: 'https://github.com/fixture/repo/actions/runs/16',
+    description: `competing member green; tree ${'0'.repeat(40)}`,
+  });
+  const memberRun = JSON.stringify({
+    ...sourceRun,
+    head_branch: 'feature/member',
+    pull_requests: [{ number: 43, head: { sha: 'tested-head', ref: 'feature/member' }, base: { ref: 'main' } }],
+  });
+  for (const state of ['failure', 'pending']) {
+    const shared = mockedStatus('full', 'recover', {
+      CI_SAVED_STATUSES: JSON.stringify([[competingStatus], [savedStatus(state)]]),
+      CI_MEMBER_RUN: memberRun,
+      CI_JOB_PAGES: jobPages(state === 'pending' ? 'queued' : 'completed', state === 'pending' ? null : state),
+    });
+    assert.equal(shared.code, 0, shared.err);
+    assert.ok(shared.calls.includes('/actions/runs/16') && shared.calls.includes('/actions/runs/17'));
+    assert.ok(
+      !shared.calls.includes('context=Train CI -f state=success'),
+      'a competing member green must never become Train CI',
+    );
+    if (state === 'failure') assert.ok(shared.calls.includes('context=Train CI -f state=failure'));
+    else assert.ok(!shared.calls.includes('--method POST'));
   }
   for (const extra of [{ CI_CURRENT_HEAD: 'new-head' }, { HEAD_REF: 'feature/member' }, { BASE_REF: 'main' }] as Record<
     string,
@@ -1329,7 +1447,10 @@ esac
     assert.equal(stale.code, 0);
     assert.ok(!stale.calls.includes('--method POST'));
   }
-  for (const extra of [{ CI_CURRENT_HEAD: 'new-head' }, { CI_NEWER_REVIEW: 'true' }] as Record<string, string>[]) {
+  for (const extra of [{ CI_CURRENT_HEAD: 'new-head' }, { CI_ISSUE_EVENTS: issueEvents(true) }] as Record<
+    string,
+    string
+  >[]) {
     const stale = mockedStatus('ready', 'drop', extra);
     assert.equal(stale.code, 0);
     assert.ok(!stale.calls.includes('--method DELETE') && !stale.calls.includes('--method POST'));
@@ -1337,6 +1458,16 @@ esac
   const currentDrop = mockedStatus('ready', 'drop');
   assert.equal(currentDrop.code, 0, currentDrop.err);
   assert.ok(currentDrop.calls.includes('--method DELETE') && currentDrop.calls.includes('context=Ready CI'));
+  assert.equal(currentDrop.ready, false);
+  const overlappingDrop = mockedStatus('ready', 'drop', { CI_REVIEW_DURING_DELETE: 'true' });
+  assert.equal(overlappingDrop.code, 0, overlappingDrop.err);
+  assert.ok(overlappingDrop.calls.includes('--method DELETE'));
+  assert.ok(overlappingDrop.calls.includes('--method POST repos/fixture/repo/issues/42/labels -f labels[]=ready'));
+  assert.equal(overlappingDrop.ready, true, 'a same-head re-review between the final read and DELETE keeps ready');
+  assert.ok(
+    !overlappingDrop.calls.includes('context=Ready CI'),
+    'a drop must not overwrite the restored review’s status',
+  );
 
   const configured = Bun.YAML.parse(readFileSync('.pre-commit-config.yaml', 'utf8')) as {
     repos: { hooks: { id: string; stages?: string[] }[] }[];

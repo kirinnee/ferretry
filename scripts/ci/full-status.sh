@@ -40,21 +40,34 @@ post() { # context state description
 # The train label can arrive after the opening's verdict. Reuse that exact run;
 # never schedule another suite. Waiting also closes the label/verdict lookup race.
 recover_train_verdict() {
-  local statuses saved target source_run run full_job current_head
+  local statuses saved target source_run run full_job current_head candidates matched tested_tree
+  tested_tree="$(git rev-parse 'HEAD^{tree}')"
+  [[ ${tested_tree} =~ ^[0-9a-f]{40}$ ]] || return 2
   for ((attempt = 0; attempt < 48; attempt++)); do
     current_head="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .head.sha)"
     [[ ${current_head} == "${HEAD_SHA}" ]] || return 0
     statuses="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/statuses?per_page=100")"
-    saved="$(jq -c '[.[][] | select(.context == "Full CI")] | first // empty' <<<"${statuses}")"
-    if [[ -n ${saved} ]]; then
+    # A shared head SHA can carry statuses for another PR or from another actor.
+    # Search newest-first for this train's own CI run, never that competing proof.
+    candidates="$(jq -c '.[][] | select(.context == "Full CI" and .creator.login == "github-actions[bot]")' <<<"${statuses}")"
+    matched=false
+    while IFS= read -r saved; do
+      [[ -n ${saved} ]] || continue
       target="$(jq -r .target_url <<<"${saved}")"
-      if [[ ${target} =~ /actions/runs/([0-9]+)$ ]]; then
-        source_run=${BASH_REMATCH[1]}
+      source_run=${target#"${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/"}
+      if [[ ${source_run} =~ ^[0-9]+$ && ${target} == "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${source_run}" ]]; then
         run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${source_run}")"
-        # A dispatch or another workflow is not evidence for the train opening.
-        jq -e --arg sha "${HEAD_SHA}" '.head_sha == $sha and .event == "pull_request" and .path == ".github/workflows/ci.yaml"' <<<"${run}" >/dev/null || return 2
-        full_job="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${source_run}/jobs?filter=latest&per_page=100" \
-          --jq '[.[].jobs[] | select(.name == "Full CI")] | first // {}')"
+        # A dispatch, another workflow, or a member PR on the same SHA is not
+        # evidence for this train's merge. The run must identify its PR and refs.
+        if ! jq -e --arg sha "${HEAD_SHA}" --arg head "${HEAD_REF}" --arg base "${BASE_REF}" --argjson pr "${PR_NUMBER}" '
+          .head_sha == $sha and .head_branch == $head and .event == "pull_request" and .path == ".github/workflows/ci.yaml"
+          and any(.pull_requests[]; .number == $pr and .head.sha == $sha and .head.ref == $head and .base.ref == $base)
+        ' <<<"${run}" >/dev/null; then
+          continue
+        fi
+        matched=true
+        full_job="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${source_run}/jobs?filter=latest&per_page=100" |
+          jq -c '[.[].jobs[] | select(.name == "Full CI")] | first // {}')"
         # If the verdict has not started, its fresh identity read will see this
         # label. Only an already-running verdict can have raced that read; wait
         # for that short job, rather than occupying a runner for the whole suite.
@@ -66,6 +79,10 @@ recover_train_verdict() {
           description="$(jq -r .description <<<"${saved}")"
           if [[ ${state} == success && "$(jq -r .conclusion <<<"${full_job}")" == success ]] ||
             [[ ${state} == failure && "$(jq -r .conclusion <<<"${full_job}")" == failure ]]; then
+            if [[ ${description} != *"; tree ${tested_tree}" ]]; then
+              echo '❌ infrastructure: Full CI did not test this train merge tree' >&2
+              return 2
+            fi
             # Recheck identity and head after waiting; post with the ORIGINAL evidence URL.
             train_head || return 2
             current_head="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .head.sha)"
@@ -76,10 +93,12 @@ recover_train_verdict() {
           echo '❌ infrastructure: finished Full CI job has no matching terminal verdict' >&2
           return 2
         fi
-      else
-        echo '❌ infrastructure: Full CI has no workflow evidence URL' >&2
-        return 2
+        break
       fi
+    done <<<"${candidates}"
+    if [[ ${matched} == false ]] && jq -e 'any(.[][]; .context == "Full CI")' <<<"${statuses}" >/dev/null; then
+      echo '❌ infrastructure: no Full CI evidence belongs to this train PR and head ref' >&2
+      return 2
     fi
     sleep 10
   done
@@ -138,16 +157,17 @@ verdict | judge)
   ' <<<"${NEEDS:?job results required}" >/dev/null; then
     state=success
     description='quick checks and the full set passed on this commit'
-    # Record WHAT was proved: the tree this run's checkout holds. For a pull request that is GitHub's merge
-    # commit (github.sha), exactly the tree every job tested, not the PR head's own tree. `main` reads it back
-    # (proof-reuse.sh) to skip a second run of the identical suite. No tree is no claim: the status stays
-    # success without one and is simply never reused.
-    if [[ ${EVENT_NAME:-} == pull_request ]]; then
-      if tested_tree="$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" && [[ ${tested_tree} =~ ^[0-9a-f]{40}$ ]]; then
-        description="${description}; tree ${tested_tree}"
-      else
-        echo "⚠️ could not read the tested tree; the status carries none and main will not reuse it" >&2
-      fi
+  fi
+  # Both terminal verdicts record the tested tree: late train-label recovery must
+  # bind a red verdict to the train merge just as strictly as a green verdict.
+  # For a pull request, checkout holds GitHub's merge tree, exactly what every
+  # job tested. Main can reuse a green proof; late-label recovery can copy either
+  # verdict only when that tree matches. No tree means no reusable evidence.
+  if [[ ${EVENT_NAME:-} == pull_request ]]; then
+    if tested_tree="$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" && [[ ${tested_tree} =~ ^[0-9a-f]{40}$ ]]; then
+      description="${description}; tree ${tested_tree}"
+    else
+      echo "⚠️ could not read the tested tree; the status carries none and cannot be reused" >&2
     fi
   fi
   printf 'Full CI: %s — %s\n' "${state}" "${description}" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

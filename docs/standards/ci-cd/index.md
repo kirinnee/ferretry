@@ -68,8 +68,8 @@ The merge-train doctrine (why, the cutter, the ruleset) is `docs/standards/ci-cd
   `rebuild/5.0-after`, label `train`, and a last commit that is the cutter's `chore(train): manifest` (labels and commit are read
   from GitHub at verdict time). It is the status the ruleset on the base requires; no member can carry it. A red train head
   **keeps** `full-ci` only into this exact base (the cutter's fix pushes must rerun the full set); a red member still loses it.
-- **Late train labels** recover the original full run’s verdict on GitHub’s runner. If it is still running, recovery waits for its Full CI job; lookup errors fail as infrastructure. The opening triggers the suite once.
-- **Delayed ready drops** check the current head and newer ready-label events before removing the label or posting pending. Drop-only pushes use a separate concurrency group, so a late drop cannot cancel a manual full run.
+- **Late train labels** recover the original full run’s verdict on GitHub’s runner. The source must be from `github-actions[bot]`, link to the canonical run URL, belong to this train PR and its head/base refs, and name the same tested merge tree. Another PR’s manual Full CI on a shared head SHA cannot supply that evidence. If the verdict is still running, recovery waits for its Full CI job; lookup errors fail as infrastructure. The opening triggers the suite once.
+- **Delayed ready drops** check the current head and newer ready-label events before removing the label or posting pending. If a re-review overlaps the label deletion, the drop restores `ready` and preserves the newer Ready CI run’s verdict. Drop-only pushes use a separate concurrency group, so a late drop cannot cancel a manual full run.
 - **Perf on a train head** always runs the whole tier (Perf Scope receives the full override even before labels arrive). It is report-only until the workflow env switch `FY_TRAIN_PERF_BLOCKING` is flipped to `'true'` (after the
   perf PRs 1a/1b/1c merge); then it blocks with the main rule, one automatic re-run of just the failing files.
 - **The local proof** is checked on GitHub's runner (about 30-60 s: a Bun install, then `local-proof-check.ts`; no Namespace
@@ -827,8 +827,9 @@ on proving, never on ruling out.
 `Full CI` status description: `quick checks and the full set passed on this commit; tree <40-hex>`
 (`scripts/ci/full-status.sh`). That tree is `git rev-parse HEAD^{tree}` of the `full` job's checkout, which
 for a pull request is GitHub's merge commit `github.sha` — exactly the tree every job tested, **not** the PR
-head's own tree. Failure and pending descriptions are unchanged; a tree that cannot be read leaves a
-success without one, which `main` will never reuse.
+head's own tree. Failure verdicts also append `; tree <40-hex>` so late train-label recovery can bind
+either result to the tested merge; pending descriptions are unchanged. A tree that cannot be read
+leaves a verdict without one, which neither `main` nor train recovery will reuse.
 
 **What `main` checks.** The `proof` job (`Proof Reuse`, `ubuntu-latest`, 5 minutes, read-only
 `contents`/`statuses`/`pull-requests`/`actions`) runs on every event that runs anything and `scripts/ci/proof-reuse.sh` sets
