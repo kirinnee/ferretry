@@ -46,7 +46,7 @@ export function WhereProject({ client, store, projects, connectAccount, id, valu
       <button
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="kt-btn !h-auto min-h-[44px] max-w-full justify-start gap-sm py-1 text-left"
+        className="kt-btn !h-14 min-h-[44px] max-w-full justify-start gap-sm py-1 text-left align-top"
         data-where-project-chip={selected === undefined ? 'empty' : 'set'}
         data-where-project-trigger=""
         id={id}
