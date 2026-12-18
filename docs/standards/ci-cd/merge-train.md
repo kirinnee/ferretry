@@ -5,12 +5,9 @@ title: Merge Train
 
 # Merge Train
 
-Work lands on `rebuild/5.0-after` in **trains**: a timer on the owner's machine merges up to fifteen reviewed pull
-requests into one `train/<n>` branch, runs the full CI set on it **once**, and a lead merges the train when it is
-green. A pull request in progress gets no paid CI at all; a reviewed one gets one cheap run. Owner decision
-2026-12-18 (A730). `main` is not on a train and keeps the rules in [CI/CD Workflows](./index.md). The evidence behind
-every number is [Merge Train Evidence](./merge-train-evidence.md). Settled 2026-12-18 by delorise, delegated by the
-owner on !A778: eject a culprit at once, trains of up to 15, the ruleset on at go-live, no separate diagram page.
+Work lands on `rebuild/5.0-after` in **trains**: a timer merges up to 15 reviewed PRs into one `train/<n>`, runs the
+full CI set on it **once**, and a lead merges it when green. In-progress pushes get no paid CI; a reviewed PR gets one
+cheap run. Owner decision 2026-12-18 (A730; picks delegated on A778); `main` keeps [CI/CD Workflows](./index.md).
 
 ---
 
@@ -32,8 +29,8 @@ Until a row says built, the rule it describes is the target, and [CI/CD Workflow
 
 ## Why trains
 
-Measured on 2026-12-17: a full CI run costs ~690 vCPU-minutes and its longest job ~32 min, yet six full runs took
-**~4.4 h from creation to verdict** (runner and dependency scheduling), and a pull request cost **~1,770
+Measured on 2026-12-17: a full CI run costs ~690 vCPU-minutes and its longest job ~32 min, yet six full runs took a median
+**~4.4 h from creation to verdict** (runner and dependency scheduling), and a pull request cost (modelled) **~1,770
 vCPU-minutes (~$2.66) to land**, ~800 of it CI on pushes nobody had asked to prove. A model built on 14 days of real
 merges puts that demand at **88%** of the 64-vCPU Namespace cap; with trains of up to 15 and eject at once (below)
 it gives **~362 vCPU-minutes (~$0.54) per PR, −80%**, **18%** of the cap, and a clean PR merged in **3.0 h p50 /
@@ -95,21 +92,22 @@ A repository ruleset on `rebuild/5.0-after`, with an **empty bypass list**:
 
 A member PR is still marked merged when its train lands: the ruleset governs the update of the base (the train
 PR's merge), not which commits arrive with it. Since 2026-12-15, 97 of 98 landings were already PRs and no workflow
-pushes to the base, so the rule blocks nothing in use. **It goes on at the cutter's go-live** (decided 2026-12-18, owner-delegated), check it once with a
-throwaway PR (a direct `gh pr merge` must be refused), and turn it off only for an emergency the express train
+pushes to the base, so the rule blocks nothing in use. **It goes on at the cutter's go-live** (decided 2026-12-18, owner-delegated), then prove it with three
+throwaway PRs — a green Ready member and a member with a green manual `full-ci` run are both refused by
+`gh pr merge`, a green train merges — and turn it off only for an emergency the express train
 cannot carry.
 
 ## What runs when
 
-| Event (base `rebuild/5.0-after`)                         | Runs                                                                                                                                  | Status posted                                 |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| push, no `ready`                                         | nothing                                                                                                                               | none                                          |
-| push while `ready` is on                                 | free job: drop `ready`                                                                                                                | `Ready CI` pending                            |
-| `ready` added                                            | Ready CI: local-proof, scoped Quick, Static, counters                                                                                 | `Ready CI`                                    |
-| `train/<n>` opened or pushed (labels `train`, `full-ci`) | the full set, perf **blocking** on p90 ([rule](../testing/index.md#performance-tests-the-perf-tier)) with one re-run of failing files | `Full CI` with `; tree <hex>`, and `Train CI` |
-| `full-ci` added by hand                                  | the full set (manual override, kept): a signal, never a way in                                                                        | `Full CI` only, never `Train CI`              |
-| other labels (`reviewing`, `train-ejected`, …)           | nothing                                                                                                                               | none                                          |
-| push to `rebuild/5.0-after` (a train merge)              | int-after, **skipped** when the tree equals a green train's                                                                           | int-after                                     |
+| Event (base `rebuild/5.0-after`)                         | Runs                                                                                                                                                    | Status posted                                 |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| push, no `ready`                                         | nothing                                                                                                                                                 | none                                          |
+| push while `ready` is on                                 | free job: drop `ready`                                                                                                                                  | `Ready CI` pending                            |
+| `ready` added                                            | Ready CI: local-proof, scoped Quick, Static, counters                                                                                                   | `Ready CI`                                    |
+| `train/<n>` opened or pushed (labels `train`, `full-ci`) | the full set; perf blocks on p90 once the shared helper carries the [rule](../testing/index.md#performance-tests-the-perf-tier), report-only until then | `Full CI` with `; tree <hex>`, and `Train CI` |
+| `full-ci` added by hand                                  | the full set (manual override, kept): a signal, never a way in                                                                                          | `Full CI` only, never `Train CI`              |
+| other labels (`reviewing`, `train-ejected`, …)           | nothing                                                                                                                                                 | none                                          |
+| push to `rebuild/5.0-after` (a train merge)              | int-after, **skipped** when the tree equals a green train's                                                                                             | int-after                                     |
 
 **`Train CI` is the merge gate on this base.** The verdict posts it beside `Full CI` only on a train head: head ref
 `train/<n>`, label `train`, and a last commit that is the cutter's `chore(train): manifest`. A member with a manual
@@ -141,9 +139,12 @@ Never two trains at once. It **waits** while a Namespace job has been queued mor
 runners are full) or a `hold` file exists. Machine load does not stop a cut (tests run remotely); the fixers a red
 train needs wait for load as every builder does.
 
-**Stacked PRs are retargeted first.** A PR whose base is another PR's branch is retargeted to `rebuild/5.0-after`
-(one call) before it can be cut, so its head reaches its own base when the train lands and GitHub marks it merged;
-until its parent is in the same train or merged, it waits.
+**Stacked PRs are retargeted first.** Before retargeting a PR whose base is another PR's branch, the cutter writes
+`Depends-On: #<parent>` into its body, so the edge survives on GitHub through aborts, ejections and later ticks;
+then it retargets it to `rebuild/5.0-after` (one call), so its head reaches its own base when the train lands and
+GitHub marks it merged. The base change reruns Ready CI against the new base, and the PR is eligible only once that
+run is green. It never travels without its parent: it waits until the parent is merged or in the same train, and
+leaves any train its parent is ejected from.
 
 **Order.** Stacked PRs and `After: #n` / `Depends-On: #n` lines come after what they depend on, then oldest `ready`
 first. A PR whose dependency is neither merged nor in the train waits. A PR that does not merge cleanly is left
@@ -155,8 +156,8 @@ out with a comment and keeps `ready`.
 stateDiagram-v2
   [*] --> waiting
   waiting --> testing: cut
-  testing --> green: Full CI success
-  testing --> red: Full CI failure
+  testing --> green: Train CI success
+  testing --> red: Train CI failure
   red --> testing: infra failure, rerun once
   red --> baseRed: same files red on the bare base
   baseRed --> waiting: base fixed

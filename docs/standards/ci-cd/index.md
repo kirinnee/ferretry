@@ -46,7 +46,7 @@ sections below still describe the 4.x pipeline in places; on the 5.0 tree the di
 - Gates that still name a not-yet-ported Worker or app file report it as **PENDING** by name
   (`relay-config.sh`, `pages-config.sh`, `build-checks.sh`) rather than passing it silently.
 - **Landing is moving to the merge train** (owner decision 2026-12-18): no CI while a PR is in progress, one cheap
-  `Ready CI` run once it is reviewed, and the full set only on a `train/<n>` PR, cut by a timer
+  `Ready CI` run once it is reviewed, and the full set on a `train/<n>` PR (a manual `full-ci` override stays), cut by a timer
   on the owner's machine. The rules, the cutter's `config/train.yaml`, what is built so far and the runbook are
   [Merge Train](./merge-train.md); until its status table says a part is built, this page describes what runs.
 
