@@ -727,6 +727,7 @@
         "@ferretry/plugin-catalogs": "workspace:*",
         "@ferretry/plugin-claude-code": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-kiro": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/plugin-runtimes": "workspace:*",

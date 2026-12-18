@@ -116,6 +116,8 @@ export interface McpInventoryDeps {
    * is true. Absent: nothing is known and the row is shown, as before.
    */
   toolsServer?(ferret: McpFerretView): Promise<boolean>;
+  /** Whether this harness is told to trust every folder it opens (Kiro's `trustWorkspace` setting). Absent: not known, so no. */
+  trustsWorkspace?(harness: McpHarness): Promise<boolean>;
   /**
    * The merged catalog (REG-W1): when it is given, what ONE ferret sees is the catalog's rows, since its harness reads no
    * list of its own (`--strict-mcp-config`, an untrusted Codex project). Absent: the harness's own documents are listed.
@@ -368,7 +370,7 @@ export class McpInventoryService {
       // The catalog is what the ferret gets, and the only list its harness reads: every other source is off, but for the
       // folder lists a harness cannot switch off, which are declared (`mcpGapOf`) and shown with the rest.
       const merged = await this.deps.catalog.servers(ferret, harness);
-      const gap = mcpGapOf(harness, ferret.runner);
+      const gap = mcpGapOf(harness, ferret.runner, (await this.deps.trustsWorkspace?.(harness)) ?? false);
       return [
         [...servers, ...merged.servers],
         connections,

@@ -3,7 +3,7 @@ import type { ConfigDef } from '@ferretry/kernel/contract';
 import { Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
 import { AcpPort } from '@ferretry/plugin-acp/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
-import { KIRO, KIRO_CONFIG, KIRO_HOMES, KIRO_RELEASE_HOST } from './contract/index.ts';
+import { KIRO, KIRO_CONFIG, KIRO_HOMES, KIRO_RELEASE_HOST, KiroPort } from './contract/index.ts';
 
 export default definePlugin({
   id: KIRO,
@@ -15,6 +15,7 @@ export default definePlugin({
   kinds: ['harness'],
   /** The ACP runner (optional): used only when `harness-kiro.yaml` says `acp: true`. */
   uses: { logins: LoginsPort, acp: AcpPort },
+  provides: { kiro: KiroPort },
   data: { config: [KIRO_CONFIG as ConfigDef], state: [KIRO_HOMES] },
   hooks: { takes: [{ hook: Harnesses, key: KIRO }, { hook: StartDecide }] },
   // `downloads` holds the one pinned release this plugin installs; `tar` unpacks the verified bytes (size and SHA-256 matched) from stdin.

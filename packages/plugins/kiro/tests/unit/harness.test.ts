@@ -22,7 +22,7 @@ import {
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import daemon from '../../daemon/index.ts';
 import { kiroHarness } from '../../daemon/harness.ts';
-import { KIRO_CONFIG } from '../../contract/index.ts';
+import { KIRO_CONFIG, KiroPort } from '../../contract/index.ts';
 
 const SESSION = 'kiro-session-0001';
 const at = (second: number) => `2026-12-17T09:00:${String(second).padStart(2, '0')}.000Z`;
@@ -387,6 +387,14 @@ describe('Kiro on the harness kit', () => {
     const trusted = (await launched(f, 'start')).run.command;
     expect(trusted).toContain('--trust-workspace');
     expect(trusted).not.toContain('--trust-all-tools');
+    await f.host.stop();
+  });
+  test('it tells other plugins whether a chat launch trusts the workspace, from the live setting', async () => {
+    const f = await fixture();
+    const port = f.host.provided(KiroPort);
+    expect(port.trustsWorkspace()).toBe(false);
+    f.host.setConfig('harness-kiro.yaml', { binary: FAKE_KIRO, trustWorkspace: true });
+    expect(port.trustsWorkspace()).toBe(true);
     await f.host.stop();
   });
   test('a resume id that could read as a flag is refused before anything runs', async () => {

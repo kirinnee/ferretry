@@ -11,17 +11,12 @@ const GAPS: Readonly<Record<string, McpInventoryProblem>> = {
   opencode: {
     source: 'OpenCode',
     message:
-      'OpenCode also merges the `mcp` of `opencode.json`, `opencode.jsonc` and a `.opencode/` directory in the ferret’s folder and parent folders up to the repository root over the catalog, and no setting turns that off (documented, not measured here), so a server a repository lists there starts without being approved.',
+      'OpenCode also merges the `mcp` of `opencode.json` and `opencode.jsonc`, and `.opencode/opencode.json` and `.opencode/opencode.jsonc`, in the ferret’s folder and its parent folders up to the filesystem root (a file above the repository counts too) over the catalog, and no setting turns that off (documented, pinned OpenCode 2.4.5; not measured here), so a server one of them lists starts without being approved.',
   },
   copilot: {
     source: 'Copilot',
     message:
       'Copilot also starts the folder’s own `.mcp.json` and `.github/mcp.json` servers once the folder is trusted (documented, not measured here); Ferretry cannot switch those folder lists off.',
-  },
-  kiro: {
-    source: 'Kiro',
-    message:
-      'Kiro also runs the folder’s own `.kiro/settings/mcp.json` servers: its ACP launch trusts the folder, and no setting turns workspace servers off (measured: only `--trust-workspace` decides the prompt), so a repository server starts without being approved.',
   },
   antigravity: {
     source: 'Antigravity',
@@ -30,6 +25,24 @@ const GAPS: Readonly<Record<string, McpInventoryProblem>> = {
   },
 };
 
-/** The declared gap of a ferret's harness, or `undefined` when its own lists are off (or the harness is not one of those above). */
-export const mcpGapOf = (harness: string, runner?: string): McpInventoryProblem | undefined =>
-  harness === 'kiro' && runner !== 'acp' ? undefined : GAPS[harness];
+/** Kiro loads the folder's `.kiro/settings/mcp.json` once the folder is trusted, and Ferretry cannot switch that off. */
+const KIRO_TRUSTED: McpInventoryProblem = {
+  source: 'Kiro',
+  message:
+    'Kiro also runs the folder’s own `.kiro/settings/mcp.json` servers: this ferret’s launch trusts the folder (its ACP route, or `--trust-workspace` while Kiro’s `trustWorkspace` setting is on), and no setting turns workspace servers off, so a repository server starts without being approved.',
+};
+
+/** A `kiro-cli chat` launch without `--trust-workspace`: Ferretry cannot see the trust Kiro saved from an interactive session. */
+const KIRO_IF_TRUSTED: McpInventoryProblem = {
+  source: 'Kiro',
+  message:
+    'Kiro starts the folder’s own `.kiro/settings/mcp.json` servers too if this folder was trusted in an interactive Kiro session (Ferretry cannot see that saved trust and cannot switch it off), so a repository server may start without being approved.',
+};
+
+/**
+ * The declared gap of a ferret's harness, or `undefined` when its own lists are off (or the harness is not one of those above).
+ * Kiro: the ACP route and a chat launched with `trustWorkspace` on always trust the folder; any other chat launch does only if
+ * the folder was trusted before, which is said as a condition.
+ */
+export const mcpGapOf = (harness: string, runner?: string, trustsWorkspace = false): McpInventoryProblem | undefined =>
+  harness === 'kiro' ? (runner === 'acp' || trustsWorkspace ? KIRO_TRUSTED : KIRO_IF_TRUSTED) : GAPS[harness];

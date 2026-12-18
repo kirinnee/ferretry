@@ -117,7 +117,7 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { ferrets, vault, sealed } = ctx.needs;
-    const { claudeCode, projects, runtimes } = ctx.uses;
+    const { claudeCode, kiro, projects, runtimes } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
 
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
@@ -316,6 +316,8 @@ export default implementDaemon(manifest, {
         isRecordedHarnessKey(ferret.harness) &&
         byRecordedHarnessKey(ferret.harness, { claude: () => true, codex: () => false }) &&
         ((await claudeCode.current()?.toolsServerLoaded?.(ferret.id as FerretId)) ?? false),
+      // Kiro's own switch: a chat launch carries `--trust-workspace` while it is on (off when Kiro is not running here).
+      trustsWorkspace: async harness => harness === 'kiro' && (kiro.current()?.trustsWorkspace() ?? false),
       catalog: { servers: async (ferret, harness) => await catalog.servers(ferret, harness) },
       accounts,
       components: async () => await componentsOf(items(), runtimes.current()),

@@ -143,8 +143,6 @@ describe('what a ferret’s panel says about the lists its harness keeps', () =>
     }
     expect(mcpGapOf('claude-code')).toBeUndefined();
     expect(mcpGapOf('codex')).toBeUndefined();
-    expect(mcpGapOf('kiro')).toBeUndefined();
-    expect(mcpGapOf('kiro', 'tmux')).toBeUndefined();
   });
 });
 
@@ -156,12 +154,13 @@ describe('a ferret’s MCP panel (the inventory of one ferret on these harnesses
     folder: '/work/app/src',
     runtime: 'opencode-work',
   });
-  const service = (harness: string, tools?: boolean, runner = 'acp') =>
+  const service = (harness: string, tools?: boolean, runner = 'acp', trusts?: boolean) =>
     new McpInventoryService({
       ...inventoryWorld().deps,
       ferrets: { get: async () => ferret(harness, runner) },
       catalog: { servers: async () => ({ servers: [], problems: [] }) },
       ...(tools === undefined ? {} : { toolsServer: async () => tools }),
+      ...(trusts === undefined ? {} : { trustsWorkspace: async (key: string) => key === 'kiro' && trusts }),
     });
 
   test.each(HARNESSES)('%s is listed, with its declared gap beside the catalog’s rows', async harness => {
@@ -171,11 +170,29 @@ describe('a ferret’s MCP panel (the inventory of one ferret on these harnesses
     expect(inventory.problems).toEqual([mcpGapOf(harness, 'acp') as NonNullable<ReturnType<typeof mcpGapOf>>]);
   });
 
-  test('Kiro chat with workspace trust off does not claim the ACP workspace gap', async () => {
-    expect((await service('kiro', false, 'tmux').ferret('s1')).problems).toEqual([]);
-    const acpGap = mcpGapOf('kiro', 'acp');
-    if (acpGap === undefined) throw new Error('Kiro ACP must declare its workspace gap');
-    expect((await service('kiro', false, 'acp').ferret('s1')).problems).toEqual([acpGap]);
+  test('Kiro: ACP always states the workspace gap, chat states it with trustWorkspace on, other chat names the saved-trust condition', async () => {
+    const problems = async (runner: string, trusts?: boolean) =>
+      (await service('kiro', false, runner, trusts).ferret('s1')).problems;
+    const stated = mcpGapOf('kiro', 'acp');
+    const conditional = mcpGapOf('kiro', 'tmux');
+    if (stated === undefined || conditional === undefined) throw new Error('Kiro must declare both sentences');
+    expect(stated.message).toContain('this ferret’s launch trusts the folder');
+    expect(conditional.message).toContain('if this folder was trusted in an interactive Kiro session');
+    expect(await problems('acp')).toEqual([stated]);
+    expect(await problems('acp', false)).toEqual([stated]);
+    expect(await problems('tmux', true)).toEqual([stated]);
+    expect(await problems('tmux', false)).toEqual([conditional]);
+    expect(await problems('tmux')).toEqual([conditional]);
+    expect(mcpGapOf('kiro')).toEqual(conditional);
+    expect(mcpGapOf('kiro', 'tmux', true)).toEqual(stated);
+  });
+
+  test('OpenCode’s gap names the filesystem root and the files inside .opencode, not the repository root', () => {
+    const message = mcpGapOf('opencode')?.message ?? '';
+    expect(message).toContain('parent folders up to the filesystem root');
+    expect(message).toContain('.opencode/opencode.json');
+    expect(message).toContain('.opencode/opencode.jsonc');
+    expect(message).not.toContain('repository root');
   });
 
   test('Ferretry’s own tools server is a row only where the ferret was launched with it', async () => {
