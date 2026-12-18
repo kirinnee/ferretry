@@ -148,6 +148,8 @@ mint the same id. The two headful Chrome process trees measured about 0.6 GB of 
 and about 1.3 GB each counting shared pages in every process. These numbers exclude Xvfb and the workers; the full
 window session costs more, which is why `maxRunning` exists.
 
+**A project can name its home identity.** `config/projects/<id>.yaml` holds `browser.homeProfile` (an identity key; absent is `agent`), which Projects keeps and other plugins read through `ProjectsApi.homeProfileOf`; the setting is only kept and shown for now, and `browser_open` does not read it yet (see [the Projects settings](../packages/plugins/projects/README.md#home-profile)).
+
 **Choosing the identity.** An agent names it: `browser_open` takes `identity` (a key as above), and a call that names none
 opens in `agent` — never in whichever identity the session happened to use last. `browser_list` and `browser_tabs` show each
 page's identity, and every other tool drives a page in the Chrome that holds it. The browser panel puts an identity chip on each

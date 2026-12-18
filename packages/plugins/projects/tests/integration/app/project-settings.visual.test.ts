@@ -89,9 +89,10 @@ const STATES: readonly {
     query: 'view=settings&setup=done',
     waitFor: phone => (phone ? '[data-settings-summary="defaults"]' : '[data-defaults-runtime] button'),
     check: async (page, phone) => {
-      expect(await page.locator('[data-settings-section]').count()).toBe(8);
+      expect(await page.locator('[data-settings-section]').count()).toBe(9);
       expect(await page.locator('[data-settings-section="archive"]').count(), 'the archive section').toBe(1);
       expect(await page.locator('[data-settings-section="merging"]').count(), 'the merge-consent section').toBe(1);
+      expect(await page.locator('[data-settings-section="browser"]').count(), 'the home-profile section').toBe(1);
       if (phone) {
         expect(await page.locator('[data-settings-summary="repos"]').innerText()).toBe('3 repos');
         expect(await page.locator('[data-settings-name]').count(), 'folded: no body').toBe(0);
@@ -99,6 +100,22 @@ const STATES: readonly {
         expect(await page.locator('[data-settings-name]').count()).toBe(1);
         await page.waitForSelector('[data-github-accounts]');
       }
+    },
+  },
+  {
+    name: 'home-profile',
+    query: 'view=settings&setup=done',
+    act: async (page, phone) => {
+      await page.waitForSelector(phone ? '[data-settings-toggle="browser"]' : '[data-home-profile] button');
+      await open(page, phone, 'browser');
+    },
+    waitFor: () => '[data-home-profile] button',
+    check: async page => {
+      expect(await page.locator('[data-home-profile-sentence]').innerText()).toBe(
+        'Ferrets in this project sign in from this profile.',
+      );
+      expect(await page.locator('[data-home-profile] button').first().innerText()).toContain('work');
+      expect(await page.locator('[data-save="browser"]').count()).toBe(1);
     },
   },
   {

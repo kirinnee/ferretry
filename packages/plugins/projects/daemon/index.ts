@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
+  homeProfileOf,
   mergeConsentOf,
   PROJECT_SETTINGS_CONFIG,
   ProjectAccountsChanged,
@@ -190,6 +191,7 @@ export const implementProjects = (
             remove: id => registry.remove(id),
             mergeConsent: async id => mergeConsentOf(kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
             settings: async id => kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+            homeProfileOf: async id => homeProfileOf(kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
             setAccounts: (id, accounts) => registry.setAccounts(id, accounts),
           },
         },
