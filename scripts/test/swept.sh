@@ -96,6 +96,13 @@ export FY_TEST_REAL_HOME="${FY_TEST_REAL_HOME:-${HOME}}"
 export HOME="${run_tmp}/home"
 mkdir -p "${HOME}"
 
+# NO REPOSITORY OF THE CALLER'S. A hook exports GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_COMMON_DIR … for the
+# repository being committed to or pushed, and a fixture that inherits them and runs `git init`, `commit` or
+# `fetch --depth` acts on THAT repository: one set `core.bare=true` in the shared config and moved the shared `main`.
+# Git's own list, so a newer git's variables are covered; `root_dir` is already resolved above.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
 export TMPDIR="${run_tmp}"
 export FERRETRY_TEST=1
 

@@ -42,6 +42,16 @@ export interface GitPullMerge {
 }
 
 /**
+ * The ONE GraphQL write `GitAccountsApi.enqueuePull` makes: `enqueuePullRequest`, which joins a repository's merge queue (it
+ * does not merge anything itself: GitHub's queue does, after its own checks). `pullRequestId` is the pull request's GraphQL
+ * node id; `sha` is the head the caller looked at, and GitHub refuses the join when the pull request has moved on.
+ */
+export interface GitPullEnqueue {
+  readonly pullRequestId: string;
+  readonly sha: string;
+}
+
+/**
  * Standing consent: what a project or its repository SAYS about ferrets merging (owner, point 21). It is shown to the owner
  * and offered as the default when he grants a session; it never lets a ferret merge by itself. Always shown with where it was
  * written, never implied.
