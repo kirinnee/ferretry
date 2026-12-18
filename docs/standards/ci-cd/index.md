@@ -556,6 +556,7 @@ vars.MACOS_SMOKE=skip (owner); darwin binary released unproven`.
 | CI                            | PR opened/pushed/reopened; `full-ci` or `ready` labeled; base changed; `main`; dispatch                                                   | Quick every push (into `rebuild/5.0-after`: only Ready CI, a `train/*` head or `full-ci`, see [Ready CI](#ready-ci-and-no-ci-while-in-progress)); Full on labeled PRs and every non-PR run; exact-head Full CI status                                                                                                                                                                                                                                                                                                                             |
 | Integration (5.0-after)       | dispatch (the lane lead sends one on the base head each morning; no `schedule`), and every push to `rebuild/5.0-after` (`int-after.yaml`) | the full integration set on the rebuild branch, 60 min; red includes a timeout, and a red night opens the `nightly-red` issue "Nightly full CI red" (closed when green). A push or a `gate: true` dispatch runs the set only when no run of this workflow on the branch started its integration part in the last 2 h and is green or still running (otherwise "covered by run N (started <time>)", green only if that run ends green; at most 12 runs a day); a plain dispatch always runs, and `Verdict` and `Guard` fail any other skipped push |
 | E2E Slow                      | nightly, dispatch, relevant PRs with `full-ci`                                                                                            | slow journeys, existing advisory summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Train Bisect                  | dispatch only (the merge-train cutter or a lead)                                                                                          | the named failing test files on one commit, 4x8, no ledger, no status (`train-bisect.yaml`, [Targeted re-run](#targeted-re-run))                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Realworld                     | nightly, dispatch (timing tests); `main` and relevant PRs with `full-ci` (macOS and tmux 3.8 proofs only)                                 | machine budgets (nightly), macOS proofs and pinned harness contract; advisory                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Harness Contract (latest)     | nightly, dispatch                                                                                                                         | upstream drift and issue reports                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Smoke darwin-arm64 (reusable) | called by CI and CD                                                                                                                       | existing advisory PR / required release policy                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -868,6 +869,74 @@ fires on CI `completed` + `success`, which a reused proof produces.
 **Known cost.** A reused push does not run `quick`, the job that refreshes the Namespace Nix/tsc cache from
 `main`. Those caches change only when inputs do (`flake.lock`, dependencies), and the next push whose tree
 was not proved by a PR (a conflict-resolved merge, a direct commit, the darwin switch off) refreshes them.
+
+## Targeted re-run
+
+`train-bisect.yaml` runs **only the named test files** of one tier on one commit, on one 4x8 Namespace runner. It is how
+the merge-train cutter asks "does this red file also fail on the bare base?" and "on the base plus the first _k_
+members?" without running the full set again.
+
+**The decision, with numbers.** A full train run costs ~690 unit-minutes (1 unit-minute = 1 vCPU x 1 minute). Finding a
+culprit by re-running the _full_ set on three prefixes would cost 3 x 690 = 2,070. A targeted run is one 4x8 job (4 units
+a minute): ~3 minutes of cached Nix setup plus the files, **~15 unit-minutes planned** (the train plan's estimate, not yet
+measured on a real dispatch), and a hard ceiling of **20 minutes = 80 unit-minutes** (`timeout-minutes: 20`). A base check
+plus up to three prefix steps is therefore at most ~60 unit-minutes planned (320 at the ceiling), under **a tenth of one
+full run** (a thirty-fifth of the full-set bisect). Nothing here runs unless a cutter or a lead dispatches it.
+
+| Fact        | Value                                                                                                                                                                                                                                                                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Trigger     | `workflow_dispatch` only. Dispatch it **from the base branch**: the workflow file comes from there, the code under test from `ref`.                                                                                                                                                                                                  |
+| Inputs      | `ref` (a sha, branch or tag), `files` (one repository-relative path a line), `tier` (`unit` or `int`), `label` (a tag for the caller to find the run by; only shown in the run's name)                                                                                                                                               |
+| Prefixes    | A prefix is `base + the first k members` in train order (cumulative, never an independent half). The cutter builds it as a commit, pushes it, and dispatches once per prefix with `ref` = that sha. One workflow and one `ref`: the search is sequential, so a matrix would have nothing to fan out. The base is just another `ref`. |
+| Runs        | `scripts/ci/train-bisect.sh`: the tier's own offline environment, per-test budget (int: 120 s), `swept.sh` and `stall-watch.ts`, in **one** `bun test` process, **no `--coverage`**                                                                                                                                                  |
+| Not run     | No ledger (a slice has none), no quarantine rerun (a flaky file must read red here; the cutter decides), no scope, no group                                                                                                                                                                                                          |
+| Permissions | `contents: read`. It posts **no** `Full CI`, `Train CI`, status or comment, so it can never satisfy a merge rule. `scripts/test/ci-sets.ts` pins this.                                                                                                                                                                               |
+| Answer      | Read `result.json` in `train-bisect-result`; workflow success alone is not passing test evidence. The artifact also holds `junit.xml` and `console.log` when available.                                                                                                                                                              |
+| Exit status | 0 completed probe (`pass`, `nothing-ran`, `inconclusive`); 1 reproduced testcase failure; 2 infrastructure failure or refused list. No evidence never creates a test red.                                                                                                                                                            |
+
+**The file list is data.** It reaches the job in `FY_BISECT_FILES` and is parsed by `scripts/ci/train-bisect.ts`, never by
+a shell. Every line must be a literal `packages/**/tests/unit|integration/**/*.test.ts[x]` path of the chosen tier (no
+option, glob, `..`, space or other tier); an empty list is refused because `bun test` with no file runs the whole tier;
+more than 200 files is refused. A well formed path the tree does not hold is reported `absent` (a file a pull request
+_added_ does not exist on the base, which is the answer a base check wants). A list with nothing present completes with
+`nothing-ran`, exit 0. A file whose tests all skipped reads `skipped`, never `pass`; a present file with no reported
+testcase reads `unobserved`. Both supply no passing or failing evidence.
+
+**The result contract** (`scripts/ci/train-bisect.ts` exports these types):
+
+```ts
+type Result = {
+  schemaVersion: 1;
+  tier: 'unit' | 'int';
+  sha: string;
+  outcome: 'pass' | 'fail' | 'nothing-ran' | 'inconclusive' | 'infra';
+  processStatus: number;
+  files: {
+    path: string;
+    status: 'pass' | 'fail' | 'skipped' | 'absent' | 'unobserved';
+    ran: boolean; // at least one non-skipped testcase observed (including failures)
+    tests: number; // all reported cases, including skipped
+    failed: number; // reported failing cases
+  }[];
+};
+```
+
+`fail` requires a reported failing testcase. `infra` means a nonzero process exit without a reported failure, or an
+exit other than 0/1 (for example a killed process), even if a testcase failed before the kill. Setup failures produce
+an infra artifact too. A missing/unreadable artifact, checkout/install failure or job timeout is infrastructure failure;
+the caller must never infer a test verdict from the workflow conclusion alone. `nothing-ran` means zero non-skipped
+cases were observed (all absent, skipped or unobserved). `inconclusive` means some files passed but other present files
+were skipped/unobserved. `pass` requires every present file to supply passing evidence and at least one observed case.
+Absent files are kept per file, so absent+pass is `pass` for present files, and absent+fail is `fail`.
+
+**Caller correlation and go-live.** Send a unique optional `label` for each dispatch; it is echoed verbatim in
+`run-name: Train bisect <tier> <label> @ <ref>`. Match that label, then read that run's artifact. Before enabling cutter
+dispatch, register this workflow on the repository's default branch (`main`): GitHub requires the workflow file there
+even when dispatching its definition from `rebuild/5.0-after`. Landing on the rebuild branch alone does not enable it.
+Default-branch registration is a separate rollout prerequisite; this change does not edit `main`.
+
+**The int tier** installs the same pinned Codex as the integration job (the real-Codex tests skip without it, and a skipped
+file proves nothing about a red one); `ci-sets.ts` holds the two version pins equal.
 
 ## Local proof
 
