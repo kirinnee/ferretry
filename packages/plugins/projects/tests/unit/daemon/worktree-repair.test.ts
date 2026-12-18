@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { linkedWorktrees } from '../../../daemon/lib/worktree-repair.ts';
+import { worktreeInventory } from '../../../daemon/lib/worktree-repair.ts';
 
 const PORCELAIN = [
   'worktree /work/app',
@@ -17,17 +17,20 @@ const PORCELAIN = [
   '',
 ].join('\n');
 
-describe('linkedWorktrees', () => {
-  test('lists the linked worktrees after the main checkout, and marks the ones whose folder is gone', () => {
-    expect(linkedWorktrees(PORCELAIN)).toEqual([
+describe('worktreeInventory', () => {
+  test('includes the main checkout and every linked worktree, marking missing folders', () => {
+    expect(worktreeInventory(PORCELAIN)).toEqual([
+      { path: '/work/app', gone: false },
       { path: '/work/app-wt1', gone: false },
       { path: '/work/app-wt3', gone: true },
     ]);
   });
 
-  test('a repository with no linked worktree, and a block that names no folder, list nothing', () => {
-    expect(linkedWorktrees('worktree /work/app\nHEAD 3c10\n')).toEqual([]);
-    expect(linkedWorktrees('worktree /work/app\n\nHEAD 3c10\nbare\n\nworktree \n')).toEqual([]);
-    expect(linkedWorktrees('')).toEqual([]);
+  test('a main-only inventory lists that checkout; blocks without paths list nothing', () => {
+    expect(worktreeInventory('worktree /work/app\nHEAD 3c10\n')).toEqual([{ path: '/work/app', gone: false }]);
+    expect(worktreeInventory('worktree /work/app\n\nHEAD 3c10\nbare\n\nworktree \n')).toEqual([
+      { path: '/work/app', gone: false },
+    ]);
+    expect(worktreeInventory('')).toEqual([]);
   });
 });

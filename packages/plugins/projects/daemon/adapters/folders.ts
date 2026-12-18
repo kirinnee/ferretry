@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { gitEnvironment, HARDENED_GIT_ARGUMENTS } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ProjectFolders } from '../lib/ports.ts';
-import { linkedWorktrees, NO_WORKTREES } from '../lib/worktree-repair.ts';
+import { worktreeInventory, NO_WORKTREES } from '../lib/worktree-repair.ts';
 import { commonDirOfGitFile } from '../features/repos/scan.ts';
 import { cloneWithProgress } from './clone-progress.ts';
 import { kernelCloneInto } from './clone-into.ts';
@@ -152,7 +152,7 @@ export function kernelFolders(
         }
       }
       if (directory === '') return NO_WORKTREES;
-      const report = (path: string) => ({
+      const command = (path: string) => ({
         path,
         command: `git --git-dir ${quote(directory)} worktree repair ${quote(path)}`,
       });
@@ -160,18 +160,54 @@ export function kernelFolders(
         [...HARDENED_GIT_ARGUMENTS, '--git-dir', directory, 'worktree', 'list', '--porcelain'],
         gitEnvironment({}, false),
       );
-      if (listed?.exitCode !== 0) return { repaired: 0, left: 1, reports: [report(root)] };
-      const reports: { path: string; command: string }[] = [];
-      for (const worktree of linkedWorktrees(listed.stdout)) {
+      const inventory = listed?.exitCode === 0 ? worktreeInventory(listed.stdout) : [];
+      if (inventory.length === 0)
+        return {
+          repaired: 0,
+          left: 1,
+          reports: [{ path: root, reason: 'Cannot verify the worktree inventory; no repair command offered.' }],
+        };
+      const checked: { path: string; needsRepair: boolean; reason?: string }[] = [];
+      for (const worktree of inventory) {
         const path = mapped(worktree.path);
         const check = await git(
           [...HARDENED_GIT_ARGUMENTS, '-C', path, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
           gitEnvironment({}, false),
         );
-        if (!worktree.gone && path === worktree.path && check?.exitCode === 0 && check.stdout.trim() === directory)
-          continue;
-        reports.push(report(path));
+        let owner = check?.exitCode === 0 ? check.stdout.trim() : undefined;
+        if (owner === undefined) {
+          // A broken Git link can still prove ownership through its .git file, with the same move mapping.
+          const handle = kernel.roots.root('imports', { subfolder: path });
+          const file = handle.resolve('.git');
+          try {
+            const common = file.ok ? commonDirOfGitFile(await handle.readText(file.value, 4096), path) : undefined;
+            owner = common === undefined ? undefined : mapped(common);
+          } catch {
+            // Missing or unreadable metadata proves nothing about this inventory entry.
+          }
+        }
+        checked.push({
+          path,
+          needsRepair: worktree.gone || path !== worktree.path || check?.exitCode !== 0,
+          ...(owner === directory
+            ? {}
+            : {
+                reason:
+                  owner === undefined
+                    ? 'Cannot verify which repository owns this path; no repair command offered.'
+                    : 'This path belongs to another repository; no repair command offered.',
+              }),
+        });
       }
+      const uncertain = checked.some(entry => entry.reason !== undefined);
+      const reports = uncertain
+        ? checked.map(entry => ({
+            path: entry.path,
+            reason:
+              entry.reason ??
+              'Ownership verified, but another inventory entry is uncertain; no repair command offered for this repository.',
+          }))
+        : checked.filter(entry => entry.needsRepair).map(entry => command(entry.path));
       return reports.length === 0 ? NO_WORKTREES : { repaired: 0, left: reports.length, reports };
     },
   };

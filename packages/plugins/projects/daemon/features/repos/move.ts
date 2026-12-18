@@ -8,6 +8,7 @@ import {
   type ProjectId,
   type ProjectInfo,
   type ProjectRefusal,
+  type WorktreeMoveReport,
   REPO_CLASH_CODE,
 } from '../../../contract/index.ts';
 import { parseBody } from '../../lib/body.ts';
@@ -31,12 +32,13 @@ const moveRefusal = (refusal: ProjectRefusal): ApiError => {
 /**
  * `POST /v1/projects/:id/move` `{folder, confirmHome?, confirmDifferent?}` (Projects design, "Folder moved"): the project keeps its id and points at
  * the folder it was moved to. A person's act (`filesystem.configure`), recorded in the audit log by the project id alone.
- * Before anything is written every saved repository path is verified inside the registry's serial update. Different or unknown
+ * Before anything is written the effective destination set, its Git attachment and every saved repository path are verified
+ * inside the registry's serial update. Different or unknown
  * identity is refused as `different_repo` unless the person sent `confirmDifferent`. The look is bounded as the plain scan is;
  * what the scan after the move finds is kept (a repository
  * found again keeps its account), and a scan that cannot run leaves the move done: the person can scan again from the
- * project's settings. Every discovered checkout is inspected for broken worktree links. The answer reports paths and exact
- * manual commands; automatic repair is withheld because Git can rewrite unrelated entries in its inventory.
+ * project's settings. Every discovered checkout is inspected for broken worktree links. Manual commands are offered only
+ * when ownership of the entire inventory is verified; otherwise each path carries an explanation. No repair runs automatically.
  */
 export const moveRoute =
   (
@@ -96,10 +98,13 @@ const repairWorktrees = async (
   from: string,
 ): Promise<import('../../lib/worktree-repair.ts').WorktreeRepair> => {
   const total = { repaired: 0, left: 0 };
-  const reports = new Map<string, { path: string; command: string }>();
+  const reports = new Map<string, WorktreeMoveReport>();
   for (const path of new Set([...checkouts.map(path => join(project.path, path)), project.path])) {
     const done = await folders.repairWorktrees(path, { from, to: project.path });
-    for (const report of done.reports ?? []) reports.set(report.path, report);
+    for (const report of done.reports ?? []) {
+      // A later inspection of the same path cannot replace an ownership warning with a runnable command.
+      if (!reports.has(report.path) || 'reason' in report) reports.set(report.path, report);
+    }
     total.repaired += done.repaired;
     total.left += done.left;
   }

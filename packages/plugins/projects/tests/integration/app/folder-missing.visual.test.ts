@@ -67,6 +67,7 @@ const READY: Readonly<Record<string, string>> = {
   home: '[data-home-folder-warning]',
   different: '[data-folder-different-repo]',
   report: '[data-moved-note]',
+  uncertain: '[data-moved-note]',
 };
 
 describe('"Folder not found" on a project page', () => {
@@ -99,12 +100,37 @@ describe('"Folder not found" on a project page', () => {
                 viewportWidth: window.innerWidth,
                 scrollWidth: document.documentElement.scrollWidth,
                 title: panel.querySelector('h2')?.textContent ?? panel.textContent ?? '',
+                proseWordBreak: getComputedStyle(panel.querySelector('p') ?? panel).wordBreak,
+                pathWrap:
+                  panel.querySelector('[data-moved-path]') === null
+                    ? ''
+                    : getComputedStyle(panel.querySelector('[data-moved-path]') as Element).overflowWrap,
+                commands: panel.querySelectorAll('pre code').length,
+                copyButtons: panel.querySelectorAll('button[aria-label^="Copy repair command"]').length,
               };
             });
-            expect(m.title).toContain(state === 'report' ? 'Moved.' : 'Folder not found');
+            expect(m.title).toContain(state === 'report' || state === 'uncertain' ? 'Moved.' : 'Folder not found');
+            if (state === 'uncertain') {
+              expect(m.title).toContain('belongs to another repository');
+              expect(m.title).not.toContain('git --git-dir');
+            }
+            if (state === 'report' || state === 'uncertain') {
+              expect(m.proseWordBreak).toBe('normal');
+              expect(m.pathWrap).toBe('anywhere');
+              expect(m.commands).toBe(state === 'report' ? 1 : 0);
+              expect(m.copyButtons).toBe(state === 'report' ? 1 : 0);
+            }
             expect(m.left).toBeGreaterThanOrEqual(0);
             expect(m.right).toBeLessThanOrEqual(m.viewportWidth + 0.5);
             expect(m.scrollWidth).toBeLessThanOrEqual(viewport.width);
+            if (state === 'report') {
+              const command = tab.locator('[data-moved-note] pre');
+              expect(await command.evaluate(node => getComputedStyle(node).overflowX)).toBe('auto');
+              expect(await command.getAttribute('tabindex')).toBe('0');
+              await command.focus();
+              await tab.keyboard.press('ArrowRight');
+              await tab.waitForFunction(() => (document.querySelector('[data-moved-note] pre')?.scrollLeft ?? 0) > 0);
+            }
             console.info(
               `[move] ${state} ${viewport.name} ${scheme}: x ${m.left.toFixed(1)}..${m.right.toFixed(1)} of ${m.viewportWidth}, scrollWidth ${m.scrollWidth}`,
             );

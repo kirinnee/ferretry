@@ -52,7 +52,7 @@ export interface ProjectFolders {
    */
   isCheckout(root: string, common: string): Promise<boolean>;
   /**
-   * Read-only inspection of linked worktrees after a move. Reports broken or mismatched links with manual repair commands.
+   * Read-only inspection of worktrees after a move. Offer commands only for a fully verified inventory; otherwise explain each path.
    * Never executes repair: Git can rewrite every inventory entry, including an unrelated checkout at a stale path.
    * The old/new mapping also locates moved linked checkouts. A host without Git or a non-repository reports nothing.
    */

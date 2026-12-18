@@ -300,17 +300,24 @@ export const MoveProjectRequestSchema = z.strictObject({
 });
 export type MoveProjectRequest = z.infer<typeof MoveProjectRequestSchema>;
 
+/** A manual command only when the entire inventory is verified; otherwise the path and the reason repair is withheld. */
+export const WorktreeMoveReportSchema = z.union([
+  z.strictObject({ path: z.string(), command: z.string() }),
+  z.strictObject({ path: z.string(), reason: z.string() }),
+]);
+export type WorktreeMoveReport = z.infer<typeof WorktreeMoveReportSchema>;
+
 /**
- * What `POST /v1/projects/:id/move` answers: the project as it is now, and — after a real move — what became of the linked
- * worktrees git could find for its repositories: how many were repaired and how many were left (a folder that is gone, or one
- * git could not fix). Absent when the project was already there.
+ * What `POST /v1/projects/:id/move` answers: the project as it is now and — after a real move — its worktree report.
+ * Reports offer manual commands only for a fully verified inventory; uncertain ownership carries a reason instead.
+ * No repair runs automatically. Absent when the project was already there.
  */
 export const MoveProjectAnswerSchema = ProjectInfoSchema.extend({
   worktrees: z
     .strictObject({
       repaired: z.number().int().min(0),
       left: z.number().int().min(0),
-      reports: z.array(z.strictObject({ path: z.string(), command: z.string() })).optional(),
+      reports: z.array(WorktreeMoveReportSchema).optional(),
     })
     .optional(),
 });

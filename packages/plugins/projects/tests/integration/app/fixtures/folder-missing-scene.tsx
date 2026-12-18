@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import type { MoveProjectAnswer } from '../../../../contract/index.ts';
 import { FolderMissing } from '../../../../app/features/move-folder/folder-missing.tsx';
-import { movedNote } from '../../../../app/features/move-folder/moved-note.ts';
+import { MovedNotice } from '../../../../app/features/move-folder/moved-notice.tsx';
 import { explorerViewPreference } from '../../../../app/features/folder-explorer/explorer-view-preference.ts';
 import type { ProjectsClient } from '../../../../app/lib/client.ts';
 import { PROJECT } from '../../../unit/app/support/client.ts';
@@ -27,14 +27,18 @@ const HOME = '/home/sam';
 const client: ProjectsClient = {
   call: async <Answer,>(route: string, init?: { query?: Record<string, string> }): Promise<Answer> => {
     if (route === 'POST /v1/projects/:id/move') {
-      if (view === 'report') {
+      if (view === 'report' || view === 'uncertain') {
         const path = `/home/sam/${'long-project-name-'.repeat(8)}/linked-checkout`;
         return {
           ...PROJECT,
           worktrees: {
             repaired: 0,
             left: 1,
-            reports: [{ path, command: `git --git-dir '/home/sam/project/.git' worktree repair '${path}'` }],
+            reports: [
+              view === 'uncertain'
+                ? { path, reason: 'This path belongs to another repository; no repair command offered.' }
+                : { path, command: `git --git-dir '/home/sam/project/.git' worktree repair '${path}'` },
+            ],
           },
         } as Answer;
       }
@@ -75,9 +79,7 @@ function Scene() {
           onMoved={setAnswer}
         />
       ) : (
-        <p className="kt-panel m-0 break-all p-panel text-ui text-muted" role="status" data-moved-note="">
-          {movedNote(answer)}
-        </p>
+        <MovedNotice answer={answer} />
       )}
     </div>
   );

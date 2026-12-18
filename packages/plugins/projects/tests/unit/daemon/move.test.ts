@@ -398,6 +398,132 @@ describe('POST /v1/projects/:id/move', () => {
 });
 
 describe('POST /v1/projects/:id/move — the same repository?', () => {
+  const rootCheckout = (root: string, remote: string) => {
+    const browser = listingBrowser(root, () => ['app']);
+    return {
+      browser: {
+        ...browser,
+        open: async (...args: Parameters<typeof browser.open>) => {
+          const opened = await browser.open(...args);
+          if (!opened.ok || args[0] !== root) return opened;
+          return {
+            ...opened,
+            folder: {
+              ...opened.folder,
+              lookup: async (path: string) => (path === '.git' ? ('present' as const) : opened.folder.lookup(path)),
+              readText: async (path: string, limit: number) =>
+                path === '.git/config' ? `[remote "origin"]\nurl = ${remote}\n` : opened.folder.readText(path, limit),
+            },
+          };
+        },
+      },
+    };
+  };
+
+  test('a matching saved child cannot hide a different root checkout that the registry will attach', async () => {
+    const over = await setup();
+    const root = `${HOME}/work/new`;
+    over.machine.repositories.set(root, root + '/.git');
+    const scan = rootCheckout(root, 'https://github.com/o/other');
+    await over.store.update(file => ({
+      ...file,
+      projects: file.projects.map(project =>
+        project.id === over.old
+          ? { ...project, repos: project.repos?.map(repo => ({ ...repo, account: ACCOUNT })) }
+          : project,
+      ),
+    }));
+    const before = structuredClone(over.store.file);
+    expect(
+      await failure(() => moveRoute(over.registry, scan, nobody)(callWith({ folder: root }, { id: over.old }))),
+    ).toMatchObject({ status: 422, code: 'different_repo', message: expect.stringContaining('repository at .') });
+    expect(over.store.file).toEqual(before);
+    const moved = answer(
+      await moveRoute(
+        over.registry,
+        scan,
+        nobody,
+      )(callWith({ folder: root, confirmDifferent: true }, { id: over.old })),
+    );
+    expect(moved.json).toMatchObject({ path: root, git: { commonDirectory: root + '/.git' }, accounts: [ACCOUNT] });
+    expect(moved.json.repos).toMatchObject([{ path: '.', remote: 'https://github.com/o/other' }]);
+  });
+
+  test('a root checkout recorded at the same path and identity needs no confirmation', async () => {
+    const over = await setup();
+    const root = `${HOME}/work/new`;
+    await over.registry.recordRepos(over.old, [{ path: '.', remote: 'https://github.com/o/app' }], true);
+    const got = answer(
+      await moveRoute(
+        over.registry,
+        rootCheckout(root, 'https://github.com/o/app'),
+        nobody,
+      )(callWith({ folder: root }, { id: over.old })),
+    );
+    expect(got.status).toBe(200);
+  });
+
+  test('the Git attachment the registry will write must be visible in the effective scan', async () => {
+    const over = await setup();
+    const root = `${HOME}/work/new`;
+    over.machine.repositories.set(root, '/unverified/parent/.git');
+    const scan = { browser: listingBrowser(root, () => ['app']) };
+    expect(
+      await failure(() => moveRoute(over.registry, scan, nobody)(callWith({ folder: root }, { id: over.old }))),
+    ).toMatchObject({ code: 'different_repo' });
+    expect((await over.registry.find(over.old))?.path).toBe(`${HOME}/work/old`);
+  });
+
+  test('the effective root identity is compared to the snapshot reached on the serial write chain', async () => {
+    const over = await setup();
+    const root = `${HOME}/work/new`;
+    over.machine.repositories.set(root, root + '/.git');
+    const queued = over.registry.recordRepos(over.old, [{ path: '.', remote: 'https://github.com/o/app' }], true);
+    const moving = moveRoute(
+      over.registry,
+      rootCheckout(root, 'https://github.com/o/app'),
+      nobody,
+    )(callWith({ folder: root }, { id: over.old }));
+    await queued;
+    expect(answer(await moving).status).toBe(200);
+  });
+
+  test('an additional repository in the effective destination set needs confirmation', async () => {
+    const over = await setup();
+    const scan = { browser: listingBrowser(`${HOME}/work/new`, () => ['app', 'other']) };
+    expect(
+      await failure(() =>
+        moveRoute(over.registry, scan, nobody)(callWith({ folder: `${HOME}/work/new` }, { id: over.old })),
+      ),
+    ).toMatchObject({ code: 'different_repo', message: expect.stringContaining('repository at other') });
+  });
+
+  test('a plain folder may move to a plain folder, but adopting a repository needs confirmation', async () => {
+    const old = `${HOME}/work/old`;
+    const root = `${HOME}/work/new`;
+    const over = registryOver(fakeMachine([old, root], {}, [], { home: HOME }));
+    const made = await over.registry.register({ kind: 'existing-folder', path: old });
+    if (!made.ok) throw new Error('setup');
+    expect(
+      await failure(() =>
+        moveRoute(
+          over.registry,
+          rootCheckout(root, 'https://github.com/o/app'),
+          nobody,
+        )(callWith({ folder: root }, { id: made.value.id })),
+      ),
+    ).toMatchObject({ code: 'different_repo' });
+    expect(
+      answer(
+        await moveRoute(
+          over.registry,
+          { browser: listingBrowser(root, () => []) },
+          nobody,
+        )(callWith({ folder: root }, { id: made.value.id })),
+      ).status,
+    ).toBe(200);
+  });
+
   test('one unchanged repository cannot hide a replacement at another saved path', async () => {
     const over = await setup();
     await over.registry.recordRepos(
@@ -595,6 +721,32 @@ describe('POST /v1/projects/:id/move — linked worktrees', () => {
     expect((got.json.repos as unknown[]).length).toBe(1);
     expect(calls).toEqual([`${HOME}/work/new/app`, `${HOME}/work/new/second`, `${HOME}/work/new`]);
     expect(got.json.worktrees).toEqual({ repaired: 0, left: 1, reports });
+  });
+
+  test('a warning cannot be replaced with a command when multiple inspections report the same path', async () => {
+    const over = await setup();
+    const path = '/linked/uncertain';
+    for (const warningFirst of [true, false]) {
+      await over.registry.move(over.old, `${HOME}/work/old`);
+      const got = answer(
+        await moveRoute(over.registry, scan, {
+          repairWorktrees: async root => ({
+            repaired: 0,
+            left: 1,
+            reports: [
+              root.endsWith('/app') === warningFirst
+                ? { path, reason: 'Cannot verify ownership.' }
+                : { path, command: 'git worktree repair' },
+            ],
+          }),
+        })(callWith({ folder: `${HOME}/work/new` }, { id: over.old })),
+      );
+      expect(got.json.worktrees).toEqual({
+        repaired: 0,
+        left: 1,
+        reports: [{ path, reason: 'Cannot verify ownership.' }],
+      });
+    }
   });
 
   test('git worktree repair runs for each repository of the moved project, and the answer counts them', async () => {

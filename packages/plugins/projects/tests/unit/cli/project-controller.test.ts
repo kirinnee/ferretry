@@ -224,7 +224,20 @@ describe('fy project move', () => {
     };
     await some.controller.move('ferretry', '/srv/a', {});
     should(some.lines[1]).equal(
-      "Review before repair (Git may change other links): /work/linked: git --git-dir '/work/main/.git' worktree repair '/work/linked'",
+      "Review linked worktrees (Git repair may change other links): /work/linked: git --git-dir '/work/main/.git' worktree repair '/work/linked'",
+    );
+  });
+
+  it('should explain uncertain ownership without printing a repair command', async () => {
+    const some = harness([FERRETRY]);
+    some.gateway.repaired = {
+      repaired: 0,
+      left: 1,
+      reports: [{ path: '/work/other', reason: 'This path belongs to another repository; no repair command offered.' }],
+    };
+    await some.controller.move('ferretry', '/srv/lib', {});
+    should(some.lines[1]).equal(
+      'Review linked worktrees (Git repair may change other links): /work/other: This path belongs to another repository; no repair command offered.',
     );
   });
 

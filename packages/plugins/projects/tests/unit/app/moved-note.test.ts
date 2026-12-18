@@ -3,7 +3,7 @@ import { movedNote } from '../../../app/features/move-folder/moved-note.ts';
 import { PROJECT } from './support/client.ts';
 
 describe('movedNote', () => {
-  it('shows the paths and exact manual commands when automatic repair is withheld', () => {
+  it('introduces the reports without flattening paths and commands into prose', () => {
     expect(
       movedNote({
         ...PROJECT,
@@ -15,9 +15,22 @@ describe('movedNote', () => {
           ],
         },
       }),
-    ).toBe(
-      "Moved. Review linked worktrees before running repair (Git may change other links): /work/linked: git --git-dir '/work/main/.git' worktree repair '/work/linked'",
-    );
+    ).toBe('Moved. Review these worktrees before running any repair. Git repair may change other links.');
+  });
+  it('explains uncertain ownership without offering a command', () => {
+    const note = movedNote({
+      ...PROJECT,
+      worktrees: {
+        repaired: 0,
+        left: 1,
+        reports: [
+          { path: '/work/other', reason: 'This path belongs to another repository; no repair command offered.' },
+        ],
+      },
+    });
+    expect(note).toContain('Review these worktrees');
+    expect(note).not.toContain('undefined');
+    expect(note).not.toContain('git --git-dir');
   });
   it('says how many linked worktrees were repaired, and how many were left', () => {
     expect(movedNote({ ...PROJECT, worktrees: { repaired: 3, left: 0 } })).toBe('Moved. 3 linked worktrees repaired.');

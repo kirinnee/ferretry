@@ -147,9 +147,10 @@ export interface RegisterOptions {
 export interface MoveOptions extends RegisterOptions {
   /**
    * Asked once the folder is known to be a usable folder and is not the project's own, before anything is written: the project as
-   * it is now and the folder's resolved root. A refusal it answers is the move's answer; it may throw (the route's own errors).
+   * it is now, the folder's resolved root and the Git attachment that will be written. A refusal it answers is the move's
+   * answer; it may throw (the route's own errors).
    */
-  readonly vet?: (project: ProjectInfo, root: string) => Promise<ProjectRefusal | undefined>;
+  readonly vet?: (project: ProjectInfo, root: string, git: ProjectInfo['git']) => Promise<ProjectRefusal | undefined>;
 }
 
 export interface RegistryDeps {
@@ -420,7 +421,7 @@ export class ProjectRegistry {
       }
       refused = moveClash(current.projects, project, root, git, home);
       if (refused !== undefined) return current;
-      refused = await options.vet?.(project, root);
+      refused = await options.vet?.(project, root, git);
       if (refused !== undefined) return current;
       const { git: _before, ...rest } = project;
       const next: ProjectInfo = { ...rest, path: root, ...(git === undefined ? {} : { git }) };

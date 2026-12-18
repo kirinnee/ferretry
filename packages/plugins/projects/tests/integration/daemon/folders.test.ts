@@ -4,7 +4,11 @@ import { kernelFolders } from '../../../daemon/adapters/folders.ts';
 
 type Call = { program: string; args: readonly string[]; env?: unknown };
 
-function machine(answer: (call: Call) => Partial<SpawnResult> | 'throw', directories: readonly string[] = []) {
+function machine(
+  answer: (call: Call) => Partial<SpawnResult> | 'throw',
+  directories: readonly string[] = [],
+  files: Readonly<Record<string, string>> = {},
+) {
   const calls: Call[] = [];
   const kernel = {
     spawn: {
@@ -44,8 +48,16 @@ function machine(answer: (call: Call) => Partial<SpawnResult> | 'throw', directo
     roots: {
       root: (_name: string, scope?: { subfolder?: string }) =>
         ({
-          resolve: (relative: string) => ({ ok: true, value: `${scope?.subfolder ?? ''}${relative}` }),
+          resolve: (relative: string) => ({
+            ok: true,
+            value: `${scope?.subfolder ?? ''}${relative === '' ? '' : '/' + relative}`,
+          }),
           stat: async (path: string) => (directories.includes(path) ? { kind: 'directory' } : undefined),
+          readText: async (path: string) => {
+            const text = files[path];
+            if (text === undefined) throw new Error('ENOENT');
+            return text;
+          },
         }) as unknown as RootHandle,
     },
     clock: { after: () => () => undefined },
@@ -162,13 +174,40 @@ describe('kernelFolders reports linked worktrees without automatic repair', () =
     expect(await machine(() => 'throw').folders.isCheckout('/work/app', '/work/app/.git')).toBe(false);
   });
   const LISTED = 'worktree /work/app\n\nworktree /work/linked\n\nworktree /work/gone\nprunable gone\n';
-  test('reports mismatched and missing links with the exact manual command, and runs no repair', async () => {
+  test('withholds every command when any inventory path cannot be verified, and runs no repair', async () => {
     const { folders, calls } = machine(call =>
       call.args.includes('list')
         ? { stdout: LISTED }
         : call.args.includes('/work/app')
           ? { stdout: '/work/app/.git\n' }
           : { exitCode: 128 },
+    );
+    const report = await folders.repairWorktrees('/work/app');
+    expect(report).toMatchObject({
+      repaired: 0,
+      left: 3,
+      reports: [
+        { path: '/work/app', reason: expect.stringContaining('another inventory entry is uncertain') },
+        { path: '/work/linked', reason: expect.stringContaining('Cannot verify') },
+        { path: '/work/gone', reason: expect.stringContaining('Cannot verify') },
+      ],
+    });
+    expect(report.reports?.every(entry => !('command' in entry))).toBe(true);
+    expect(calls.some(call => call.args.includes('repair'))).toBe(false);
+  });
+  test('commands are offered for broken links only after every inventory entry proves ownership', async () => {
+    const { folders } = machine(
+      call =>
+        call.args.includes('list')
+          ? { stdout: LISTED }
+          : call.args.includes('/work/app')
+            ? { stdout: '/work/app/.git\n' }
+            : { exitCode: 128 },
+      [],
+      {
+        '/work/linked/.git': 'gitdir: /work/app/.git/worktrees/linked\n',
+        '/work/gone/.git': 'gitdir: /work/app/.git/worktrees/gone\n',
+      },
     );
     expect(await folders.repairWorktrees('/work/app')).toEqual({
       repaired: 0,
@@ -178,7 +217,51 @@ describe('kernelFolders reports linked worktrees without automatic repair', () =
         { path: '/work/gone', command: "git --git-dir '/work/app/.git' worktree repair '/work/gone'" },
       ],
     });
-    expect(calls.some(call => call.args.includes('repair'))).toBe(false);
+  });
+  test('a mismatched main inventory entry suppresses the command for a verified moved linked checkout', async () => {
+    const { folders } = machine(call =>
+      call.args.includes('list')
+        ? { stdout: 'worktree /work/main\n\nworktree /work/old-linked\n' }
+        : { stdout: call.args.includes('/work/main') ? '/other/.git\n' : '/work/repo/.git\n' },
+    );
+    const report = await folders.repairWorktrees('/work/new-linked', {
+      from: '/work/old-linked',
+      to: '/work/new-linked',
+    });
+    expect(report).toMatchObject({
+      repaired: 0,
+      left: 2,
+      reports: [
+        { path: '/work/main', reason: expect.stringContaining('belongs to another repository') },
+        { path: '/work/new-linked', reason: expect.stringContaining('another inventory entry is uncertain') },
+      ],
+    });
+    expect(report.reports?.every(entry => !('command' in entry))).toBe(true);
+  });
+  test('invalid metadata does not prove ownership and an empty inventory cannot authorize repair', async () => {
+    const { folders } = machine(
+      call =>
+        call.args.includes('list')
+          ? { stdout: 'worktree /work/app\n\nworktree /work/linked\n' }
+          : call.args.includes('/work/app')
+            ? { stdout: '/work/app/.git\n' }
+            : { exitCode: 128 },
+      [],
+      {
+        '/work/linked/.git': 'not a Git file',
+      },
+    );
+    expect((await folders.repairWorktrees('/work/app')).reports).toMatchObject([
+      { path: '/work/app', reason: expect.any(String) },
+      { path: '/work/linked', reason: expect.stringContaining('Cannot verify') },
+    ]);
+    expect(
+      await machine(call => ({ stdout: call.args.includes('list') ? '' : '/work/app/.git\n' })).folders.repairWorktrees(
+        '/work/app',
+      ),
+    ).toMatchObject({
+      reports: [{ path: '/work/app', reason: expect.stringContaining('Cannot verify the worktree inventory') }],
+    });
   });
   test('a healthy link needs no report', async () => {
     const { folders } = machine(call => ({
@@ -199,7 +282,7 @@ describe('kernelFolders reports linked worktrees without automatic repair', () =
     ).toEqual({
       repaired: 0,
       left: 1,
-      reports: [{ path: '/work/app', command: "git --git-dir '/work/app/.git' worktree repair '/work/app'" }],
+      reports: [{ path: '/work/app', reason: 'Cannot verify the worktree inventory; no repair command offered.' }],
     });
     expect(await machine(() => 'throw').folders.repairWorktrees('/work/app')).toEqual({ repaired: 0, left: 0 });
   });

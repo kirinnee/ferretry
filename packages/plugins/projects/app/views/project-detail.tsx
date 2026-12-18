@@ -16,6 +16,7 @@ import { createElement, type ReactNode, useEffect, useMemo, useState } from 'rea
 import {
   isProjectsConnectAccount,
   isProjectsInsights,
+  type MoveProjectAnswer,
   type ProjectInfo,
   ProjectInfoSchema,
   PROJECTS_CONNECT_ACCOUNT_HOOK,
@@ -35,7 +36,7 @@ import { ProjectMergingLine } from '../features/project-setup/merging-line.tsx';
 import { needsSetup } from '../features/project-setup/settings-model.ts';
 import { useProjectSettings } from '../features/project-setup/use-project-settings.ts';
 import { FolderMissing } from '../features/move-folder/folder-missing.tsx';
-import { movedNote } from '../features/move-folder/moved-note.ts';
+import { MovedNotice } from '../features/move-folder/moved-notice.tsx';
 import { useFolderPresence } from '../features/move-folder/use-folder-present.ts';
 import { ProjectRepos } from '../features/clone-repo/project-repos.tsx';
 import { ProjectWorktrees } from '../features/worktrees/project-worktrees.tsx';
@@ -112,7 +113,7 @@ function ProjectDetailView({
   const [finishing, setFinishing] = useState(false);
   const folder = useFolderPresence(client, project.id, project.path);
   // What the last move said about the project's linked worktrees (repaired, left); shown once the page reads the new folder.
-  const [moveNote, setMoveNote] = useState<string | null>(null);
+  const [moveNote, setMoveNote] = useState<MoveProjectAnswer | null>(null);
   const connectProvided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
   const connectAccount = isProjectsConnectAccount(connectProvided) ? connectProvided : undefined;
   const runtime = settings.reading.phase === 'ready' ? settings.reading.settings.defaults?.runtime : undefined;
@@ -184,16 +185,12 @@ function ProjectDetailView({
           client={client}
           project={project}
           onMoved={answer => {
-            setMoveNote(movedNote(answer) ?? null);
+            setMoveNote(answer);
             onAccountsSaved();
           }}
         />
       )}
-      {moveNote === null ? null : (
-        <p className="kt-panel m-0 break-all p-panel text-ui text-muted" role="status" data-moved-note="">
-          {moveNote}
-        </p>
-      )}
+      {moveNote === null ? null : <MovedNotice answer={moveNote} />}
 
       {settings.reading.phase === 'ready' && needsSetup(settings.reading.settings) && (
         <SetupBanner

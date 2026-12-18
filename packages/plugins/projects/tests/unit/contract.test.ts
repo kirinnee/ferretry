@@ -13,11 +13,21 @@ import {
   ProjectsFileSchema,
   RegisterProjectRequestSchema,
   RenameProjectRequestSchema,
+  WorktreeMoveReportSchema,
 } from '../../contract/index.ts';
 
 projectsConformance('fakeProjects', () => fakeProjects());
 
 describe('projects wire schemas', () => {
+  test('an ownership warning cannot carry a runnable repair command', () => {
+    const path = '/work/linked';
+    const command = 'git worktree repair';
+    const reason = 'Cannot verify ownership.';
+    expect(WorktreeMoveReportSchema.safeParse({ path, command }).success).toBe(true);
+    expect(WorktreeMoveReportSchema.safeParse({ path, reason }).success).toBe(true);
+    expect(WorktreeMoveReportSchema.safeParse({ path, command, reason }).success).toBe(false);
+    expect(WorktreeMoveReportSchema.safeParse({ path }).success).toBe(false);
+  });
   test('a relative path is refused with the one message both programs share', () => {
     const parsed = RegisterProjectRequestSchema.safeParse({ kind: 'existing-folder', path: 'alpha' });
     expect(parsed.success).toBe(false);

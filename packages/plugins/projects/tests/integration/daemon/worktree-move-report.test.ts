@@ -160,8 +160,15 @@ describe('folder moves report real Git worktrees without changing links', () => 
       const before = git(['-C', linked, 'diff', '--cached']).stdout;
       const { folders, calls } = machine();
       const report = await folders.repairWorktrees(moved, { from: main, to: moved });
-      expect(report).toMatchObject({ repaired: 0, left: 1, reports: [{ path: linked }] });
-      expect(report.reports?.[0]?.command).toContain(`git --git-dir '${moved}/.git' worktree repair '${linked}'`);
+      expect(report).toMatchObject({
+        repaired: 0,
+        left: 2,
+        reports: [
+          { path: moved, reason: expect.stringContaining('another inventory entry is uncertain') },
+          { path: linked, reason: expect.stringContaining('belongs to another repository') },
+        ],
+      });
+      expect(report.reports?.every(entry => !('command' in entry))).toBe(true);
       expect(await readFile(join(linked, '.git', 'HEAD'), 'utf8')).toBe(head);
       expect(git(['-C', linked, 'diff', '--cached']).stdout).toBe(before);
       expect(calls.some(args => args.includes('repair'))).toBe(false);
@@ -187,6 +194,60 @@ describe('folder moves report real Git worktrees without changing links', () => 
         reports: [{ path: next, command: `git --git-dir '${main}/.git' worktree repair '${next}'` }],
       });
       expect(await readFile(join(next, '.git'), 'utf8')).toBe(before);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  test('one unrelated inventory entry suppresses commands even for a verified moved worktree', async () => {
+    const temp = await mkdtemp(join(tmpdir(), 'project-report-'));
+    try {
+      const old = join(temp, 'old');
+      const next = join(temp, 'next');
+      const main = join(old, 'main');
+      const linked = join(old, 'linked');
+      const occupied = join(temp, 'occupied');
+      init(main);
+      expect(git(['-C', main, 'worktree', 'add', '-b', 'linked', linked]).exitCode).toBe(0);
+      expect(git(['-C', main, 'worktree', 'add', '-b', 'other', occupied]).exitCode).toBe(0);
+      await rename(occupied, join(temp, 'saved'));
+      init(occupied);
+      await rename(old, next);
+      const file = join(next, 'linked', '.git');
+      const before = await readFile(file, 'utf8');
+      const { folders, calls } = machine();
+      const report = await folders.repairWorktrees(join(next, 'main'), { from: old, to: next });
+      expect(report).toMatchObject({ repaired: 0, left: 3 });
+      expect(report.reports).toEqual(
+        expect.arrayContaining([
+          { path: occupied, reason: expect.stringContaining('belongs to another repository') },
+          { path: join(next, 'linked'), reason: expect.stringContaining('another inventory entry is uncertain') },
+        ]),
+      );
+      expect(report.reports?.every(entry => !('command' in entry))).toBe(true);
+      expect(await readFile(file, 'utf8')).toBe(before);
+      expect(calls.some(args => args.includes('repair'))).toBe(false);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  test('an inventory path that is missing cannot authorize a repair command', async () => {
+    const temp = await mkdtemp(join(tmpdir(), 'project-report-'));
+    try {
+      const main = join(temp, 'main');
+      const linked = join(temp, 'linked');
+      init(main);
+      expect(git(['-C', main, 'worktree', 'add', '-b', 'linked', linked]).exitCode).toBe(0);
+      await rename(linked, join(temp, 'saved'));
+      const { folders, calls } = machine();
+      const report = await folders.repairWorktrees(main);
+      expect(report.reports).toMatchObject([
+        { path: main, reason: expect.stringContaining('another inventory entry is uncertain') },
+        { path: linked, reason: expect.stringContaining('Cannot verify') },
+      ]);
+      expect(report.reports?.every(entry => !('command' in entry))).toBe(true);
+      expect(calls.some(args => args.includes('repair'))).toBe(false);
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
