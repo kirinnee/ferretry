@@ -6,7 +6,13 @@
 export type ProcPidFile = 'stat' | 'status' | 'comm' | 'cmdline' | 'cgroup' | 'statm';
 
 /** A machine-wide file under `/proc/` that `hostFacts.procSystemFile` reads. */
-export type ProcSystemFile = 'stat' | 'meminfo' | 'sys/kernel/pid_max' | 'net/tcp' | 'net/tcp6';
+export type ProcSystemFile =
+  | 'stat'
+  | 'meminfo'
+  | 'sys/kernel/pid_max'
+  | 'sys/kernel/random/boot_id'
+  | 'net/tcp'
+  | 'net/tcp6';
 
 /** A cgroup-v2 interface file under `/sys/fs/cgroup/<path>/` that `hostFacts.cgroupFile` reads. */
 export type CgroupFile =

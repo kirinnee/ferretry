@@ -2,11 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import {
+  FerretCauseFiles,
   FerretDetailsFile,
   FerretFiles,
   FerretLaunchEnvironmentFiles,
   FerretLaunchSecretFiles,
   FerretLaunchSectionsFiles,
+  FerretOwnerStopFiles,
   FerretPinsFile,
   FerretSummaryFiles,
   FerretWaitFiles,
@@ -36,6 +38,8 @@ const fid = (id: string) => id as FerretId;
 const ALL_FILES = [
   ...SESSION_STORE_FILES,
   FerretFiles,
+  FerretCauseFiles,
+  FerretOwnerStopFiles,
   FerretPinsFile,
   FerretDetailsFile,
   FerretSummaryFiles,

@@ -89,12 +89,11 @@ describe('Avatar', () => {
 });
 
 describe('Prose', () => {
-  it('draws a card text as the card detail does: bold, code, lists and a card reference as a link', async () => {
-    const root = await show(<Prose text={'**bold** words and `code`\n\n- one\n- two\n\nSee &F12'} />);
+  it('draws a task text with the one Work prose view: bold, code and lists (references: work-prose.test.tsx)', async () => {
+    const root = await show(<Prose text={'**bold** words and `code`\n\n- one\n- two'} />);
     expect(root.querySelector('strong')?.textContent).toBe('bold');
     expect(root.querySelector('code')?.textContent).toBe('code');
     expect([...root.querySelectorAll('li')].map(item => item.textContent)).toEqual(['one', 'two']);
-    expect(root.querySelector('[data-card-reference]')?.getAttribute('data-card-reference')).toBe('F12');
   });
 });
 
@@ -307,6 +306,38 @@ describe('DependsLine', () => {
     expect(root.querySelector('.fy-board-chip')).not.toBeNull();
     expect(root.querySelector('form, input, [data-action="add-dependency"], .fy-board-chip__x')).toBeNull();
     expect(root.textContent).not.toContain('Add dependency');
+  });
+});
+
+describe('LinksSection of a card across several repos', () => {
+  const across = (repo: string, number: number, extra: Parameters<typeof pr>[1] = {}) => ({
+    ...pr(number, extra),
+    repo,
+    url: `https://github.com/${repo}/pull/${String(number)}`,
+  });
+  const task = () =>
+    boardTask('F1', {
+      links: links({
+        prs: [across('acme/argon', 4), across('acme/zinc', 3, { state: 'closed' }), across('acme/argon', 2)],
+      }),
+    });
+
+  it('lists the PRs in the project repo order, with how many merged above them', async () => {
+    const root = await show(<LinksSection repoOrder={['acme/zinc', 'acme/argon']} runningOn={[]} task={task()} />);
+    const rows = [...root.querySelectorAll('li')].map(item => item.textContent?.replace(/\s+/gu, ' ').trim());
+    expect(rows).toEqual([
+      '0 of 2 merged · merge top to bottom',
+      'acme/zinc#3 · Closed',
+      'acme/argon#2 · Open',
+      'acme/argon#4 · Open',
+    ]);
+  });
+
+  it('tells repos apart by name when no order is known, and says nothing extra for one repo', async () => {
+    const root = await show(<LinksSection runningOn={[]} task={task()} />);
+    expect(root.querySelector('[data-kind="pr-set"]')).not.toBeNull();
+    const one = await show(<LinksSection runningOn={[]} task={boardTask('F1', { links: links({ prs: [pr(1)] }) })} />);
+    expect(one.querySelector('[data-kind="pr-set"]')).toBeNull();
   });
 });
 

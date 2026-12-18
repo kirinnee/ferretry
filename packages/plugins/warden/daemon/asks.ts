@@ -21,7 +21,7 @@ import type {
 import type { AgendaSource } from './lib/protocol.ts';
 import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from './lib/machine-notices.ts';
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
-import { type MoveProposal, type MoveProposalWords, proposalKey } from './lib/move-proposal.ts';
+import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
 
 const ONE_LINE = /[\r\n]+/gu;
 
@@ -214,7 +214,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
             howToResolve: request.howToResolve,
             context: request.context,
           },
-          request.ping,
+          request.ping === true,
         ),
       );
       return 'created';
@@ -246,6 +246,17 @@ export class AsksWardenAgenda implements WardenAgendaPort {
     );
   }
 
+  /**
+   * Closes the move approvals still open on this ferret: it moved by itself, so "Move it to X?" has no answer left to give.
+   * Total: an ask that will not close stays open, and the answer then refuses a move that is no longer wanted.
+   */
+  async withdrawMoveProposals(sessionId: string): Promise<void> {
+    for (const ask of await this.openOn(sessionId)) {
+      const key = (await this.asks.show(ask.id))?.raiseKey;
+      if (proposalOfKey(key)?.sessionId === sessionId) await this.close([ask]);
+    }
+  }
+
   /** A plain notice on one ferret's board that no flag stands behind (the auto-revive breaker's). */
   async notice(sessionId: string, notice: WardenNotice): Promise<WardenAgendaWrite> {
     return (await this.noticeOutcome(sessionId, notice)).write;
@@ -268,15 +279,16 @@ export class AsksWardenAgenda implements WardenAgendaPort {
 
   /**
    * The ONE item on the machine board that lists every orphaned card nobody can be messaged about (a standing raise
-   * keyed `warden.orphans`): the same item while the list changes, nothing written when it is the same. It pings, because
-   * only the owner can act on those cards. `undefined` closes it. An item that is not open (the owner tapped "Got it") is raised again only for `announce`: a card joined
+   * keyed `warden.orphans`): the same item while the list changes, nothing written when it is the same. It never pings:
+   * a card whose lead can be told is told there (`orphans.ts`), so what is listed is only what has no lead above it, and the
+   * design buzzes the phone for owner-only things alone. `undefined` closes it. An item that is not open (the owner tapped "Got it") is raised again only for `announce`: a card joined
    * the list. A refusal throws: the sweep says why and tries again next time.
    */
   async standingOrphans(item: OrphanItem | undefined, announce: boolean): Promise<void> {
     const key = RaiseKeySchema.parse(ORPHANS_ENTRY);
     if (item === undefined) return await this.close(await this.openByKey(key));
     if (!announce && (await this.openByKey(key)).length === 0) return;
-    await this.raiseStanding(key, this.noticeInput({ kind: 'machine' }, { ...item }, true));
+    await this.raiseStanding(key, this.noticeInput({ kind: 'machine' }, { ...item }, false));
   }
 
   /**

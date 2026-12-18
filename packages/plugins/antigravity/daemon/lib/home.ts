@@ -1,6 +1,7 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
+import { ANTIGRAVITY_TOKEN_FILE } from '../../contract/index.ts';
 import { isolatedEnvironment } from './environment.ts';
 
 /** Where agy reads each thing, below the ferret's private HOME (`<home>/home`): its documented global paths. */
@@ -12,7 +13,7 @@ export const ANTIGRAVITY_FACTS = {
   instructionFile: 'GEMINI.md',
   skillsDir: 'skills',
   mcp: { format: 'json' as const, file: 'mcp_config.json' },
-  // agy documents no transcript file, so no byte parser exists for this id.
+  // agy documents no transcript file, so no byte parser exists for this id (an ACP ferret's transcript is Ferretry's own `acp-v1` record, read through the ACP port).
   transcriptFormat: 'antigravity-none',
   catalogHalf: 'antigravity',
 };
@@ -52,6 +53,11 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
   const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
   return {
     homeFor,
+    /** Whether agy's own sign-in token file is in the ferret's private HOME. Names a file only: its contents are never read. */
+    async hasToken(ferret: FerretId): Promise<boolean> {
+      const home = root(ferret);
+      return (await home.fileIdentity(resolve(home, `home/${ANTIGRAVITY_TOKEN_FILE}`))) !== undefined;
+    },
     async prepareHome(spec: LaunchSpec) {
       if (spec.home !== (await homeFor(spec.ferret)))
         throw new LaunchRefusal('The launch home is not this ferret’s Antigravity home');

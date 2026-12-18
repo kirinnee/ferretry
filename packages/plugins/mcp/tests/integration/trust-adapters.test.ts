@@ -182,7 +182,13 @@ describe('what git says about a folder', () => {
     await run(['init', '-b', 'main'], join(scratch, 'fork'));
     await run(['remote', 'add', 'origin', 'https://github.com/someone/app.git'], join(scratch, 'fork'));
     const roots = ['app', 'app-wt', 'fork'].map(name => join(scratch, name));
-    const entry = { mcpServers: { build: { command: '/usr/bin/build-mcp' } } };
+    // An address server rides; a server that runs a repository file (`local`: `server.js`) is approved for the one place it was approved.
+    const entry = {
+      mcpServers: {
+        build: { type: 'http', url: 'https://machine.example.test/mcp' },
+        local: { command: '/usr/bin/local-mcp', args: ['server.js'] },
+      },
+    };
     let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
     const catalog = new McpCatalog({
       folders: new KnownAndFerretFolders(
@@ -207,16 +213,18 @@ describe('what git says about a folder', () => {
     });
     const live = async (folder: string) =>
       (await catalog.live({ id: 'f', harness: 'claude-code', folder, runtime: 'rt' })).repo.map(item => item.name);
-    const digest =
-      (
-        await catalog.servers(
-          { id: 'f', harness: 'claude-code', folder: roots[0] as string, runtime: 'rt' },
-          'claude-code',
-        )
-      ).servers[0]?.catalog?.digest ?? '';
+    const rows = (
+      await catalog.servers(
+        { id: 'f', harness: 'claude-code', folder: roots[0] as string, runtime: 'rt' },
+        'claude-code',
+      )
+    ).servers;
+    const digestOf = (name: string) => rows.find(row => row.declaration?.name === name)?.catalog?.digest ?? '';
 
-    await catalog.approve(roots[0] as string, 'build', digest, { scope: 'repo', rides: true });
+    await catalog.approve(roots[0] as string, 'build', digestOf('build'), { scope: 'repo', rides: true });
+    await catalog.approve(roots[0] as string, 'local', digestOf('local'), { scope: 'repo', rides: true }, true);
 
+    expect(await live(roots[0] as string)).toEqual(['build', 'local']);
     expect(await live(roots[1] as string)).toEqual(['build']);
     expect(await live(roots[2] as string)).toEqual([]);
   });

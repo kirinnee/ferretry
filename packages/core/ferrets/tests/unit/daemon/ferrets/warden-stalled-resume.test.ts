@@ -47,13 +47,18 @@ describe('c58-55 resume with replaceLiveTerminal is the Warden’s alone', () =>
   test('the Warden’s is forwarded with the flag, and a plain resume from anyone carries none', async () => {
     const w = spy();
     const asked = { origin: PERSON_ORIGIN, automatic: true, actor: 'warden', replaceLiveTerminal: true } as const;
+    const board = { kind: 'plugin', id: 'board' } as const;
     expect((await w.port('warden').resume(F1, 'back', asked)).ok).toBe(true);
     expect((await w.port('board').resume(F1, 'back', { origin: PERSON_ORIGIN })).ok).toBe(true);
     // `false` is no request at all: it is not forwarded, so the service never sees a flag a consumer did not mean.
     expect((await w.port('board').resume(F1, 'back', { origin: PERSON_ORIGIN, replaceLiveTerminal: false })).ok).toBe(
       true,
     );
-    expect(w.reached.map(r => r.args[2])).toEqual([asked, { origin: PERSON_ORIGIN }, { origin: PERSON_ORIGIN }]);
+    expect(w.reached.map(r => r.args[2])).toEqual([
+      { ...asked, causeActor: { kind: 'warden' } },
+      { origin: PERSON_ORIGIN, causeActor: board },
+      { origin: PERSON_ORIGIN, causeActor: board },
+    ]);
   });
 });
 

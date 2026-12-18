@@ -6,7 +6,7 @@ import {
   PERSON_ORIGIN,
   type SitrepLine,
 } from '@ferretry/core-ferrets/contract';
-import { ProjectIdSchema } from '@ferretry/plugin-projects/contract';
+import { ProjectIdSchema, type ProjectId } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
 import {
@@ -63,7 +63,7 @@ import { BoardWorkSource } from './adapters/work-source.ts';
 import { SqliteFerretFocus } from './adapters/store/focus-store.ts';
 import { SqliteRequestReceipts } from './adapters/store/request-receipts.ts';
 import { SqliteRetentionStore } from './adapters/store/retention-db.ts';
-import { archiveStepsOnFerretArchive, boardTaskArchivable } from './lib/retention/index.ts';
+import { archiveStepsOnFerretArchive, boardTaskArchivable, settlingSteps } from './lib/retention/index.ts';
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { CountsReader, FindReader } from './find/index.ts';
@@ -346,6 +346,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     gates: { written: async id => await gateItems?.written(id) },
     moving: needs.moving,
     moved: needs.moved,
+    // An archived project's board is read-only (Projects, "Archived"): the project record says so.
+    archived: async projectId => {
+      const found = await needs.projects()?.find(projectId as unknown as ProjectId);
+      return found?.archivedAt === undefined ? undefined : found.name;
+    },
   });
   board = service;
 
@@ -807,7 +812,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     applyAnswer,
     drainAnswers: async signal => await drainWithoutHalting(signal),
     archivable: boardTaskArchivable(retention, () => kernel.clock.now() as string),
-    ferretArchived: archiveStepsOnFerretArchive({ store: retention, now: () => kernel.clock.now() as string }),
+    // A ferret's archive takes its open steps out of the board the clash queue reads (and a revive gives them back): it settles the queue.
+    ferretArchived: settlingSteps(
+      archiveStepsOnFerretArchive({ store: retention, now: () => kernel.clock.now() as string }),
+      { settle: async () => await service.settleAfterWrite() },
+    ),
     sweepTick: async signal => {
       await sweep.tick(signal);
       await drainWithoutHalting(signal);

@@ -244,6 +244,7 @@ function publishedModels(derived: RuntimeModels): {
         ...(derived.catalog === undefined ? {} : { displayName: model.label }),
         ...(model.tier === undefined ? {} : { tier: model.tier }),
         ...(model.context === undefined ? {} : { context: model.context }),
+        ...(model.contextOwn === undefined ? {} : { contextOwn: model.contextOwn }),
         ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
         ...(derived.catalog === undefined ? {} : { efforts: model.efforts }),
         ...(model.defaultEffort === undefined ? {} : { defaultEffort: model.defaultEffort }),

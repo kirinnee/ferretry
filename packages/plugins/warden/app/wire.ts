@@ -243,7 +243,10 @@ export const WARDEN_REVIVE_ACTIONS: readonly WardenStatActionKind[] = ['revive',
 export const WARDEN_REVIVE_PROGRESS_MINUTES = 10;
 
 export type WardenJevCheckWhy = z.infer<typeof WardenJevCheckWhySchema>;
-type WardenJevAct = Exclude<WardenActionKind, 'bless' | 'close_leftover' | 'revive'>;
+type WardenJevAct = Exclude<
+  WardenActionKind,
+  'bless' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command'
+>;
 
 type WardenJevPathStep = z.infer<typeof WardenJevPathStepSchema>;
 

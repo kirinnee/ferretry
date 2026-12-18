@@ -47,6 +47,8 @@ export interface Dropped {
   readonly reason: DropReason;
   /** One sentence naming what it ran into (the finding it duplicates, or the ruling and who made it). */
   readonly detail: string;
+  /** For a `duplicate`: the id of the finding it was merged into (the group's kept finding, which carries its evidence). */
+  readonly mergedInto?: string;
 }
 
 export interface SeverityAdjustment {
@@ -138,7 +140,12 @@ const dedupe = (findings: readonly Finding[]): { kept: readonly Group[]; dropped
     });
     for (const f of group) {
       if (f !== lead)
-        dropped.push({ finding: f, reason: 'duplicate', detail: `same issue, file, line and lens as ${lead.id}` });
+        dropped.push({
+          finding: f,
+          reason: 'duplicate',
+          detail: `same issue, file, line and lens as ${lead.id}`,
+          mergedInto: lead.id,
+        });
     }
   }
   return { kept, dropped };

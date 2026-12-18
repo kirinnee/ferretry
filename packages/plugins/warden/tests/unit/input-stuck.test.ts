@@ -181,6 +181,19 @@ describe('what the Warden does about it', () => {
     ).be.empty();
   });
 
+  it('should notice again a ferret whose told lead is gone, and leave one whose lead still lives', () => {
+    const memory = { annabeth: { sendId: 'send-63', press: 'submitted' as const, noticedAt: iso(NOW), lead: 'boss' } };
+
+    should(planStuckInput({ stuck, memory, enabled: true, leadGone: lead => lead === 'boss' }).steps).eql([
+      { kind: 'notice', sessionId: 'annabeth', sendId: 'send-63', press: 'submitted' },
+    ]);
+    should(planStuckInput({ stuck, memory, enabled: true, leadGone: () => false }).steps).be.empty();
+    should(planStuckInput({ stuck, memory, enabled: true }).steps).be.empty();
+    // On the owner list there is no lead to lose.
+    const owner = { annabeth: { sendId: 'send-63', noticedAt: iso(NOW) } };
+    should(planStuckInput({ stuck, memory: owner, enabled: true, leadGone: () => true }).steps).be.empty();
+  });
+
   it('should treat a different stuck send as a new episode, and clear a ferret no longer flagged', () => {
     const plan = planStuckInput({
       stuck,

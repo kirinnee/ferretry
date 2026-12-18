@@ -2855,4 +2855,42 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     await writeHome(TRANSCRIPT, `${assistant('2026-12-17T10:00:05.000Z', 'something else')}\n`);
     expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
   });
+
+  test('a record the harness wrote (the summary after a mid-turn compaction, a meta record) is not a turn start', async () => {
+    const harnessUser = (at: string, flags: Record<string, unknown>) =>
+      JSON.stringify({
+        type: 'user',
+        uuid: `h-${at}`,
+        timestamp: at,
+        ...flags,
+        message: { content: 'This session is being continued from a previous conversation.' },
+      });
+    // The pane still paints the block that already landed (the screen is not repainted by a compaction).
+    const { harness, writeHome } = build({ replyPane: async () => pane(screen('● Let me look around first.')) });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    const landed = `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:03.000Z', 'Let me look around first.')}\n`;
+    await writeHome(TRANSCRIPT, landed);
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    for (const flags of [
+      { isCompactSummary: true },
+      { isMeta: true },
+      { isSidechain: true },
+      { isVisibleInTranscriptOnly: true },
+      { origin: { kind: 'task-notification' } },
+    ]) {
+      await writeHome(TRANSCRIPT, `${landed}${harnessUser('2026-12-17T10:00:05.000Z', flags)}\n`);
+      // Still the same turn and the same landed block: it is not drafted again.
+      expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    }
+    // The next block of the same turn is drafted under the turn's own id, with the landed count unchanged by the summary.
+    const { harness: next, writeHome: writeNext } = build({
+      replyPane: async () => pane(screen('● Two files found.')),
+    });
+    await next.start(spec(), runner({}), { names: [] } as never);
+    await writeNext(TRANSCRIPT, `${landed}${harnessUser('2026-12-17T10:00:05.000Z', { isCompactSummary: true })}\n`);
+    expect(await next.replyDraft(FERRET, live)).toEqual({ id: '2026-12-17T10:00:00.000Z:1', text: 'Two files found.' });
+    // A person's message after the compaction starts the next turn as ever.
+    await writeNext(TRANSCRIPT, `${landed}${user('2026-12-17T10:01:00.000Z')}\n`);
+    expect(await next.replyDraft(FERRET, live)).toEqual({ id: '2026-12-17T10:01:00.000Z:0', text: 'Two files found.' });
+  });
 });

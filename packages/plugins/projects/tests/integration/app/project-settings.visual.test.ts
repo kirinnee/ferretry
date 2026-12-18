@@ -89,7 +89,8 @@ const STATES: readonly {
     query: 'view=settings&setup=done',
     waitFor: phone => (phone ? '[data-settings-summary="defaults"]' : '[data-defaults-runtime] button'),
     check: async (page, phone) => {
-      expect(await page.locator('[data-settings-section]').count()).toBe(6);
+      expect(await page.locator('[data-settings-section]').count()).toBe(7);
+      expect(await page.locator('[data-settings-section="archive"]').count(), 'the archive section').toBe(1);
       expect(await page.locator('[data-settings-section="merging"]').count(), 'the merge-consent section').toBe(1);
       if (phone) {
         expect(await page.locator('[data-settings-summary="repos"]').innerText()).toBe('3 repos');
@@ -98,6 +99,25 @@ const STATES: readonly {
         expect(await page.locator('[data-settings-name]').count()).toBe(1);
         await page.waitForSelector('[data-github-accounts]');
       }
+    },
+  },
+  {
+    name: 'repo-order',
+    query: 'view=settings&setup=done',
+    act: async (page, phone) => {
+      await page.waitForSelector(phone ? '[data-settings-toggle="repos"]' : '[data-repo-order]');
+      await open(page, phone, 'repos');
+      await page.waitForSelector('[data-repo-order-row]');
+      // The first repo moves down one place: the list follows the daemon's answer.
+      await page.click('[data-repo-order-down]');
+    },
+    waitFor: () => '[data-repo-order-row]:nth-child(1)[data-repo-order-row="fake-org/nitroso.docs"]',
+    check: async page => {
+      const rows = await page
+        .locator('[data-repo-order-row]')
+        .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-repo-order-row')));
+      expect(rows).toEqual(['fake-org/nitroso.docs', 'fake-org/nitroso.zinc', 'fake-org/nitroso.infra']);
+      expect(await page.locator('[data-repo-order-up]').first().isDisabled(), 'the first cannot move up').toBe(true);
     },
   },
   {

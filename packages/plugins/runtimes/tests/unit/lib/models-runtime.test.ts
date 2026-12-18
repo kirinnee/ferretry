@@ -55,6 +55,26 @@ describe('runtimeModels', () => {
     should(runtimeModels({ harness: 'codex', modelSet: undefined, catalog: zai }).models).be.empty();
   });
 
+  it('should carry the owner’s own window as the model’s window and mark it, and the list’s as the list’s', () => {
+    const owned = catalogOf({
+      claude: {
+        models: [
+          model('big', { context: 500_000, ownContext: 300_000, default: true }),
+          model('plain', { context: 128_000 }),
+          model('bare'),
+        ],
+        tiers: { opus: 'big', sonnet: 'big', haiku: 'bare' },
+      },
+    });
+
+    const derived = runtimeModels({ harness: 'claude', modelSet: undefined, catalog: owned });
+
+    should(derived.models[0]).match({ id: 'big', context: 300_000, contextOwn: true });
+    should(derived.models[1]).match({ id: 'plain', context: 128_000 });
+    should(derived.models[1]).not.have.property('contextOwn');
+    should(derived.models[2]).not.have.property('context');
+  });
+
   it("should offer exactly the catalog, launch on its default, and pin Claude Code's tier slots", () => {
     // Act
     const derived = runtimeModels({ harness: 'claude', modelSet: modelSet('claude-opus-5'), catalog: zai });

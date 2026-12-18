@@ -85,6 +85,11 @@ export class VaultRedaction implements Redaction {
           }),
         linesAsync: async (lines, minimumValueLength) =>
           await maskLinesAsync(lines, text => scrub.coverAsync(text, undefined, minimumValueLength)),
+        // How much of a growing text's tail could still be the start of a value (a reply draft holds it back).
+        heldBack: text => {
+          current();
+          return scrub.heldBack(text);
+        },
         // The digest of what this scope masks, typed values included, so a caller may keep a verdict until it moves.
         fingerprint: () => {
           current();

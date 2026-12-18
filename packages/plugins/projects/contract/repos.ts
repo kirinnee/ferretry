@@ -135,3 +135,58 @@ export const accountLinks = (
   const known = new Set(existing);
   return (linked ?? []).map(id => ({ id, removed: !known.has(id) }));
 };
+
+// ─── the order a card's pull requests merge in (owner design: "one card, three repos") ─────────────────────────────
+
+/** A repository as a pull request names it: `owner/name`, any letter case. */
+const REPO_ADDRESS = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+
+/** One repository address (`owner/name`) in a project's merge order. */
+export const RepoAddressSchema = z.string().max(200).regex(REPO_ADDRESS, 'a repository as owner/name');
+
+/** The most addresses one project's merge order lists: every repository it can hold. */
+export const MAX_REPO_ORDER = MAX_PROJECT_REPOS + MAX_EXTRA_REPOS;
+
+/** `PUT /v1/projects/:id/repo-order`: the whole list, first merges first. An empty list goes back to the order the repositories were found in. */
+export const SetRepoOrderRequestSchema = z.strictObject({
+  order: z.array(RepoAddressSchema).max(MAX_REPO_ORDER),
+});
+export type SetRepoOrderRequest = z.infer<typeof SetRepoOrderRequestSchema>;
+
+/** The `owner/name` a repository's `https://<host>/<owner>/<name>` remote names, in lower case; `undefined` for none. Total. */
+export const repoAddressOf = (remote: string | undefined): string | undefined => {
+  if (remote === undefined || !URL.canParse(remote)) return undefined;
+  const [owner, name, ...rest] = new URL(remote).pathname.split('/').filter(part => part !== '');
+  if (owner === undefined || name === undefined || rest.length > 0) return undefined;
+  const address = `${owner}/${name.replace(/\.git$/iu, '')}`.toLowerCase();
+  return REPO_ADDRESS.test(address) ? address : undefined;
+};
+
+/**
+ * The order a project's repositories merge in, as lower-case `owner/name` addresses, first merges first: the owner's
+ * saved order (as far as it names anything), then every found repository the saved order does not name, in the order the
+ * scan found them. Nothing saved reads as the found order. Total; an address appears once.
+ */
+export const repoMergeOrder = (
+  found: readonly Pick<ProjectRepo, 'remote'>[] | undefined,
+  saved: readonly string[] | undefined,
+): readonly string[] => {
+  const order: string[] = [];
+  const add = (address: string | undefined): void => {
+    if (address !== undefined && !order.includes(address)) order.push(address);
+  };
+  for (const address of saved ?? []) add(address.toLowerCase());
+  for (const repo of found ?? []) add(repoAddressOf(repo.remote));
+  return order;
+};
+
+/** Where a repository stands in a merge order: its place in the list; one the list does not name comes after all that it names. */
+export const repoRank = (order: readonly string[], repo: string): number => {
+  const place = order.indexOf(repo.toLowerCase());
+  return place === -1 ? order.length : place;
+};
+
+/** Which of two repositories merges first under an order: negative when `left` does. Unnamed ones are told apart by name, so the answer is total. */
+export const compareRepos = (order: readonly string[], left: string, right: string): number =>
+  repoRank(order, left) - repoRank(order, right) ||
+  (left.toLowerCase() < right.toLowerCase() ? -1 : left.toLowerCase() > right.toLowerCase() ? 1 : 0);

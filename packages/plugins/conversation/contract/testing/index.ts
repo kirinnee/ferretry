@@ -6,6 +6,7 @@ import {
   type ConversationApi,
   conversationFor,
   type KeepResult,
+  pendingToolUseIn,
   type TranscriptEvent,
   type WorkHit,
 } from '../index.ts';
@@ -136,6 +137,7 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
       const all = events.get(ferret) ?? [];
       return ok({ v: 1, ferret, events: options?.limit === undefined ? all : all.slice(-options.limit) });
     },
+    pendingToolUse: async ferret => pendingToolUseIn(events.get(ferret) ?? []),
     transcriptLog: async (ferret, options) => {
       const all = events.get(ferret) ?? [];
       const tail = options?.limit === undefined ? all : all.slice(-options.limit);

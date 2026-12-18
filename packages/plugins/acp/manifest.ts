@@ -14,6 +14,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['runner'],
   /** Terminals (optional): the Placement port that puts each agent child in its ferret's own slice (docs/ferret-limits.md). */
   uses: { placement: PlacementPort },

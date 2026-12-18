@@ -22,6 +22,7 @@ const PROC_SYSTEM_FILES: ReadonlySet<ProcSystemFile> = new Set([
   'stat',
   'meminfo',
   'sys/kernel/pid_max',
+  'sys/kernel/random/boot_id',
   'net/tcp',
   'net/tcp6',
 ]);

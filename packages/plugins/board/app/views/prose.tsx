@@ -1,95 +1,29 @@
 /**
- * A task's text as the task detail draws it: paragraphs, bullet and numbered lists, `code`, **bold**, links, and a
- * `&F12` task reference as a link to that task. This is the small renderer the Board needs of its own; the chat's full
- * Markdown (fy-render blocks, every reference kind) belongs to Conversation and the shell.
+ * A task's text as the task detail draws it. There is no renderer of the Board's own: the text goes through the one Work
+ * prose view (`WorkProse`), so a task's brief, spec, clarifications and progress are drawn by the same Durian hypermedia
+ * as the chat and the agenda — Markdown, tables, `terminal` parts, the same proof before a `&F12` link. A reference links
+ * only where `TaskReferences` (`task-references.tsx`) proved it.
  */
 
+import { type ProseTerm, WorkProse } from '@ferretry/app';
 import type { ReactNode } from 'react';
-import { boardTaskPath } from '../lib/paths.ts';
-
-const INLINE = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\)|(?<![\w&])&[BFIC][1-9][0-9]{0,8}(?!\w))/gu;
-const BULLET = /^\s*(?:[-*•])\s+(.*)$/u;
-const NUMBERED = /^\s*\d+[.)]\s+(.*)$/u;
 
 /** A function that draws a text: what a section takes so a host can draw it another way. */
 export type ProseRenderer = (text: string) => ReactNode;
 
-const inline = (text: string): ReactNode[] =>
-  text.split(INLINE).map((part, index) => {
-    if (part === '') return null;
-    const key = index;
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2)
-      return <code key={key}>{part.slice(1, -1)}</code>;
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4)
-      return <strong key={key}>{part.slice(2, -2)}</strong>;
-    const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/u.exec(part);
-    if (link?.[1] !== undefined && link[2] !== undefined && /^(https?:\/\/|#|\/)/u.test(link[2]))
-      return (
-        <a href={link[2]} key={key} rel="noreferrer" target={link[2].startsWith('http') ? '_blank' : undefined}>
-          {link[1]}
-        </a>
-      );
-    if (/^&[BFIC][1-9][0-9]{0,8}$/u.test(part))
-      return (
-        <a
-          data-card-reference={part.slice(1).toUpperCase()}
-          href={boardTaskPath(undefined, part.slice(1).toUpperCase())}
-          key={key}
-        >
-          {part}
-        </a>
-      );
-    return part;
-  });
+/** The text, drawn by the one Work prose view. */
+export const taskProse: ProseRenderer = text => <WorkProse className="fy-seg" text={text} />;
 
-/** The text, drawn: blank lines separate paragraphs; a run of bullet or numbered lines is a list. */
-export const taskProse: ProseRenderer = text => {
-  const blocks: ReactNode[] = [];
-  let list: { readonly ordered: boolean; readonly items: string[] } | null = null;
-  let paragraph: string[] = [];
-  const flushParagraph = (): void => {
-    if (paragraph.length > 0) blocks.push(<p key={`p${String(blocks.length)}`}>{inline(paragraph.join(' '))}</p>);
-    paragraph = [];
-  };
-  const flushList = (): void => {
-    if (list === null) return;
-    const items = list.items.map((item, index) => (
-      // biome-ignore lint/suspicious/noArrayIndexKey: list items keep their order
-      <li key={index}>{inline(item)}</li>
-    ));
-    blocks.push(
-      list.ordered ? (
-        <ol key={`l${String(blocks.length)}`}>{items}</ol>
-      ) : (
-        <ul key={`l${String(blocks.length)}`}>{items}</ul>
-      ),
-    );
-    list = null;
-  };
-  for (const line of text.split(/\r?\n/u)) {
-    const bullet = BULLET.exec(line)?.[1];
-    const numbered = NUMBERED.exec(line)?.[1];
-    const item = bullet ?? numbered;
-    if (item !== undefined) {
-      flushParagraph();
-      const ordered = bullet === undefined;
-      if (list !== null && list.ordered !== ordered) flushList();
-      list = list ?? { ordered, items: [] };
-      list.items.push(item);
-    } else if (line.trim() === '') {
-      flushParagraph();
-      flushList();
-    } else {
-      flushList();
-      paragraph.push(line.trim());
-    }
-  }
-  flushParagraph();
-  flushList();
-  return <div className="md fy-seg">{blocks}</div>;
-};
+/**
+ * The task's text drawn WITH ITS GLOSSARY: each use of one of the task's terms in the prose is a term the reader can ask
+ * about. The terms go to the one Work prose view, which hands them to Durian as a host inline: nothing is marked in the page
+ * afterwards. A task with no terms draws as `taskProse` does.
+ */
+export const termedProse =
+  (terms: readonly ProseTerm[]): ProseRenderer =>
+  text => <WorkProse className="fy-seg" terms={terms} text={text} />;
 
-/** Text in point form: a bullet list when it is written as bullets, a paragraph otherwise. */
+/** Text in point form: the Work prose view in a box that may shrink and wrap. */
 export function PointForm({
   text,
   className = '',

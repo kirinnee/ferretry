@@ -176,7 +176,7 @@ describe('useRestartRefusal — a smaller context window', () => {
   it('says it without numbers when an older daemon sent none', async () => {
     const root = await show();
     await holdDowngrade(async () => ferretSummary('a'), null);
-    expect(text(root)).toContain('a smaller window, so part of it would be cut off.');
+    expect(text(root)).toContain('might be smaller; part of this conversation could be cut off.');
   });
 
   it('Cancel asks nothing; the explicit button asks once, publishes and closes', async () => {

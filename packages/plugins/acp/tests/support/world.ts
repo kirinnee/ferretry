@@ -23,6 +23,8 @@ export interface Script {
   readonly session?: string;
   readonly newError?: boolean;
   readonly replay?: readonly unknown[];
+  /** Replay a `session/load` sends after its answer: each update `after` ms from the request. */
+  readonly lateReplay?: readonly { readonly after: number; readonly update: unknown }[];
   readonly stderr?: string;
   readonly prompts?: readonly Record<string, unknown>[][];
   /** Where the fake agent writes the pid of a descendant it leaves running (step `orphan`). */

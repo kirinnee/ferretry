@@ -55,9 +55,9 @@ export function tailTypeChecks(feed: TailFeed, ferret: FerretId, translator: Tra
   // @ts-expect-error the version is the tail log's to assign, not the translator's
   ({ recordId: 'r1', kind: 'user', version: { epoch: 1, seq: 1 } }) satisfies UnifiedRecord;
 
-  translator.translate({ bytes: new Uint8Array(), source: 'transcript' });
+  translator.translate({ input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' } });
   // @ts-expect-error a translator reads the transcript or the pane
-  translator.translate({ bytes: new Uint8Array(), source: 'socket' });
+  translator.translate({ input: { source: 'socket', bytes: new Uint8Array() } });
 
   'protocol' satisfies Channel;
   'default' satisfies RuntimeChannel;

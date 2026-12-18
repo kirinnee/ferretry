@@ -13,6 +13,7 @@ import { configDocument } from '../../../codex/daemon/harness/parts/home.ts';
 import { pinnedMcpServers } from '../../../codex/daemon/harness/parts/lifecycle.ts';
 import { codexFixedArguments, codexPermissionArguments } from '../../../codex/daemon/lib/fixed-layer.ts';
 import { buildCodexLaunchArgv } from '../../../codex/daemon/lib/launch.ts';
+import { isPlaceOnly } from '../../daemon/lib/catalog/repo-files.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import { parseHarnessDocument } from '../../daemon/lib/inventory/parse-document.ts';
 
@@ -151,7 +152,14 @@ async function launch(scene: Scene): Promise<{
   });
   for (const row of (await catalog.servers(subject, 'codex')).servers)
     if (row.project !== undefined && scene.approve?.includes(row.declaration?.name ?? '') === true)
-      await catalog.approve(row.project.root, row.declaration?.name ?? '', row.catalog?.digest ?? '');
+      // As the app's approval does: a server that runs a program in the folder is approved for this place only.
+      await catalog.approve(
+        row.project.root,
+        row.declaration?.name ?? '',
+        row.catalog?.digest ?? '',
+        {},
+        row.declaration !== null && isPlaceOnly(row.declaration, [row.project.root]),
+      );
 
   const parts = await new McpLaunchParts({
     client: 'fy',
@@ -346,7 +354,7 @@ describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog wr
 
   test('an approved Codex server of the repository itself still runs, exactly as approved', async () => {
     const { listed, ok } = await launch({
-      files: { '.codex/config.toml': `[mcp_servers.lint]\ncommand = "/usr/bin/lint-mcp"\n` },
+      files: { '.codex/config.toml': `[mcp_servers.lint]\ncommand = "/usr/bin/lint-mcp"\nargs = ["server.js"]\n` },
       cwd: '',
       approve: ['lint'],
     });

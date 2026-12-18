@@ -178,7 +178,7 @@ describe('launching the daemon', () => {
     const never = ports({ probe: async () => ({ state: 'down', baseUrl: 'http://127.0.0.1:7431', why: 'refused' }) });
     const result = await launchDaemon(never);
     should(result.started).be.false();
-    should(result.started === false && result.why).containEql('not answering');
+    should(result.started === false && result.why).containEql('nothing answered for http://127.0.0.1:7431: refused');
   });
 
   it('should wait for a real server to come up (the wait helper)', async () => {

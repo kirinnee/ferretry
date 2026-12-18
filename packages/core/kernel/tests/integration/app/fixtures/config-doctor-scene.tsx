@@ -3,13 +3,14 @@
  *
  *   ?theme=<family>-<mode>
  *   ?view=files | editor | files-empty | doctor | doctor-missing | doctor-unavailable | host-checks |
- *         host-checks-checking | host-checks-unreachable
+ *         host-checks-checking | host-checks-unreachable | simple-off | simple-on | simple-held
  */
 import { createRoot } from 'react-dom/client';
 import { ConfigFilesPanel } from '../../../../app/config-files/panel.tsx';
 import { ConfigFileEditor } from '../../../../app/config-files/editor.tsx';
 import { DoctorReportView, DoctorSettings } from '../../../../app/doctor/doctor-settings.tsx';
 import { HostChecksView } from '../../../../app/doctor/host-checks.tsx';
+import { SimpleSettingsView } from '../../../../app/simple-settings.tsx';
 import type { DoctorReport } from '../../../../contract/index.ts';
 import type { KernelClient } from '../../../../app/lib/client.ts';
 
@@ -180,6 +181,18 @@ function Scene() {
           refreshing={false}
           refresh={() => undefined}
           fingerprint="fy_daemon_LhGT7RTh8wRuBminOE2wLDWDga0Nj57qdemo"
+        />
+      );
+    case 'simple-off':
+    case 'simple-on':
+    case 'simple-held':
+      return (
+        <SimpleSettingsView
+          on={view !== 'simple-off'}
+          busy={false}
+          onToggle={() => undefined}
+          onConfirm={() => undefined}
+          {...(view === 'simple-held' ? { held: ['turns simple mode off (every plugin starts again)'] } : {})}
         />
       );
     case 'host-checks':
