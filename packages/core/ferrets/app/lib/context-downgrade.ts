@@ -13,7 +13,7 @@ const numberText = (tokens: number): string => tokens.toLocaleString('en-US');
 /** "200,000 tokens instead of 1,000,000" — or the plain sentence when the numbers are unknown. */
 export const downgradeSentence = (downgrade: ContextDowngrade | null, doing = 'Restarting'): string =>
   downgrade === null
-    ? `${doing} would give this conversation a smaller window, so part of it would be cut off.`
+    ? "The new model's window can't be read, so it might be smaller; part of this conversation could be cut off."
     : `${doing} would give this conversation a smaller window — ${numberText(downgrade.targetWindow)} tokens instead of ${numberText(downgrade.currentWindow)} — so part of it would be cut off.`;
 
 /** The mounted daemon's own prose: `<agent> serves <model> with a N-token window and this session is running in M`. */

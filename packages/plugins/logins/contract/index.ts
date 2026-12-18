@@ -17,6 +17,7 @@ import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
+import { modelCatalogLoosens } from './model-loosening.ts';
 import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
 import {
@@ -56,6 +57,7 @@ export * from './wire.ts';
 export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';
+export { modelCatalogLoosens } from './model-loosening.ts';
 export * from './notices-state.ts';
 export * from './slots.ts';
 export * from './env-import.ts';
@@ -380,12 +382,18 @@ const raised = (before: number, after: number, what: string): readonly string[] 
  */
 export function loginLoosening(
   id: string,
-  before: Pick<LoginFile, 'budget'> | undefined,
-  after: Pick<LoginFile, 'budget'> | undefined,
+  before: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
+  after: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
 ): readonly string[] {
-  if (before === undefined) return [];
+  // The mark "allowed for automatic moves" widens what the Warden does on its own: turning it on (absent or false → true)
+  // waits for the owner, a NEW file that carries it included. Turning it off, or deleting the file, only tightens.
+  const marked =
+    after?.allowAutoMove === true && before?.allowAutoMove !== true
+      ? [`login "${id}" is allowed for automatic moves (the Warden may move ferrets to and from it by itself)`]
+      : [];
+  if (before === undefined) return marked;
   if (after === undefined) return before.budget === undefined ? [] : loginLoosening(id, before, {});
-  return BUDGET_PERIODS.flatMap(period =>
+  const budget = BUDGET_PERIODS.flatMap(period =>
     (['trigger', 'hard'] as const).flatMap(level => {
       const was = before.budget?.[period]?.[level];
       const now = after.budget?.[period]?.[level];
@@ -394,6 +402,7 @@ export function loginLoosening(
       return now === undefined ? [`${what} is removed (was ${String(was)})`] : raised(was, now, what);
     }),
   );
+  return [...marked, ...budget];
 }
 
 /** The `loosens` of the collection: the leaf's rule gets no file name, so the sentence says "this login". */
@@ -423,14 +432,14 @@ export const ENDPOINTS_CONFIG = configDef(
   }),
 );
 
-/** `config/models/<name>.yaml`: model catalogs. A catalog says which model suits which work; it widens nothing. */
+/** `config/models/<name>.yaml`: model catalogs. A catalog says which model suits which work; it widens nothing, except an `ownContext` raised above the list (`modelCatalogLoosens`). */
 export const MODELS_CONFIG = configDef(
   defineConfig({
     collection: 'models',
     name: LOGIN_NAME,
     schema: ModelCatalogFileSchema,
     axis: 'configure',
-    loosens: neverLoosens,
+    loosens: modelCatalogLoosens,
   }),
 );
 

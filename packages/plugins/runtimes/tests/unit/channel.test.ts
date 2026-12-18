@@ -1,0 +1,123 @@
+/**
+ * The one place a runtime's `channel` is decided (contract/channel.ts): the table row by row, the plain line a harness with
+ * nothing to switch shows, and the view the Replies control reads. Owner order: only a measured streaming protocol is ever
+ * offered, and it can always be turned off.
+ */
+import { describe, expect, test } from 'bun:test';
+import type { HarnessProtocolFact } from '@ferretry/core-ferrets/contract';
+import { channelViewOf, noSwitchLine, resolveChannel } from '../../contract/channel.ts';
+
+const CODEX: HarnessProtocolFact = { kind: 'app-server', streams: true, typedRoute: true, evidence: 'measured' };
+const ACP_STREAMS: HarnessProtocolFact = { kind: 'acp', streams: true, typedRoute: false, evidence: 'measured' };
+const ACP_COARSE: HarnessProtocolFact = { kind: 'acp', streams: false, typedRoute: false, evidence: 'measured' };
+const NO_STREAM_WITH_PANE: HarnessProtocolFact = {
+  kind: 'acp',
+  streams: false,
+  typedRoute: true,
+  evidence: 'measured',
+};
+
+describe('resolveChannel', () => {
+  test('typed is always typed where the harness has a normal route', () => {
+    expect(resolveChannel('typed', CODEX, true)).toEqual({ channel: 'typed' });
+    expect(resolveChannel('typed', CODEX, false)).toEqual({ channel: 'typed' });
+    expect(resolveChannel('typed', undefined, true)).toEqual({ channel: 'typed' });
+  });
+
+  test('default follows Live replies for a streaming protocol with a normal route', () => {
+    expect(resolveChannel('default', CODEX, true)).toEqual({ channel: 'protocol' });
+    expect(resolveChannel(undefined, CODEX, true)).toEqual({ channel: 'protocol' });
+    expect(resolveChannel('default', CODEX, false)).toEqual({ channel: 'typed' });
+  });
+
+  test('an explicit protocol beats the Live replies switch', () => {
+    expect(resolveChannel('protocol', CODEX, false)).toEqual({ channel: 'protocol' });
+    expect(resolveChannel('protocol', CODEX, true)).toEqual({ channel: 'protocol' });
+  });
+
+  test('a harness with no protocol, or one that does not stream, is typed and says why when protocol was asked', () => {
+    expect(resolveChannel('default', undefined, true)).toEqual({ channel: 'typed' });
+    expect(resolveChannel('default', NO_STREAM_WITH_PANE, true)).toEqual({ channel: 'typed' });
+    expect(resolveChannel('protocol', undefined, true, 'Kiro')).toEqual({
+      channel: 'typed',
+      why: "Kiro's protocol does not stream, so it runs normally.",
+    });
+    expect(resolveChannel('protocol', NO_STREAM_WITH_PANE, true).why).toBe(
+      "This harness's protocol does not stream, so it runs normally.",
+    );
+  });
+
+  test('a harness whose protocol is its only route is never typed, streaming or not', () => {
+    for (const protocol of [ACP_STREAMS, ACP_COARSE]) {
+      expect(resolveChannel('default', protocol, false)).toEqual({ channel: 'protocol' });
+      expect(resolveChannel('protocol', protocol, true)).toEqual({ channel: 'protocol' });
+      expect(resolveChannel('typed', protocol, true, 'dsh')).toEqual({
+        channel: 'protocol',
+        why: 'dsh has no normal route, so it runs on its protocol.',
+      });
+    }
+  });
+});
+
+describe('noSwitchLine', () => {
+  test('says the protocol is the only route, and whether it streams', () => {
+    expect(noSwitchLine('ferretry-free', 'Ferretry Free', ACP_STREAMS)).toBe(
+      'Replies always stream live for this harness.',
+    );
+    expect(noSwitchLine('dsh', 'DeepSeek dsh', ACP_COARSE)).toBe('dsh sends its reply when it is finished.');
+  });
+
+  test('says where Claude Code’s live text comes from, and that nothing else can stream', () => {
+    expect(noSwitchLine('claude-code', 'Claude Code', undefined)).toBe(
+      'Claude Code shows live text from its screen; there is no protocol to switch.',
+    );
+    expect(noSwitchLine('kiro', 'Kiro', undefined)).toBe(
+      'Kiro has no live route in Ferretry yet, so it runs normally.',
+    );
+    expect(noSwitchLine('kiro', 'Kiro', NO_STREAM_WITH_PANE)).toBe(
+      'Kiro has no live route in Ferretry yet, so it runs normally.',
+    );
+  });
+});
+
+describe('channelViewOf', () => {
+  const view = (input: Partial<Parameters<typeof channelViewOf>[0]>) =>
+    channelViewOf({
+      asked: undefined,
+      harnessKey: 'codex',
+      displayName: 'Codex',
+      protocol: CODEX,
+      liveRepliesOn: true,
+      ...input,
+    });
+
+  test('offers the choice for a measured streaming protocol with a normal route, and says what default means now', () => {
+    expect(view({})).toEqual({
+      asked: 'default',
+      resolved: 'protocol',
+      replies: { control: 'choice', protocol: 'app-server', defaultsTo: 'protocol', liveRepliesOn: true },
+    });
+    expect(view({ asked: 'typed', liveRepliesOn: false })).toEqual({
+      asked: 'typed',
+      resolved: 'typed',
+      replies: { control: 'choice', protocol: 'app-server', defaultsTo: 'typed', liveRepliesOn: false },
+    });
+  });
+
+  test('gives every other harness one plain line and never a choice', () => {
+    expect(view({ harnessKey: 'claude-code', displayName: 'Claude Code', protocol: undefined }).replies).toEqual({
+      control: 'line',
+      line: 'Claude Code shows live text from its screen; there is no protocol to switch.',
+    });
+    expect(view({ protocol: ACP_COARSE, harnessKey: 'dsh', displayName: 'DeepSeek dsh' }).replies).toEqual({
+      control: 'line',
+      line: 'dsh sends its reply when it is finished.',
+    });
+  });
+
+  test('carries the sentence when the asked channel is not the one used', () => {
+    const answer = view({ asked: 'protocol', protocol: undefined, displayName: 'Kiro', harnessKey: 'kiro' });
+    expect(answer.resolved).toBe('typed');
+    expect(answer.why).toBe("Kiro's protocol does not stream, so it runs normally.");
+  });
+});

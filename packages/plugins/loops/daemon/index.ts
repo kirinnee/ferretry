@@ -22,7 +22,9 @@ import { RoundStore } from './lib/round-store.ts';
 import { RoundsService } from './lib/rounds-service.ts';
 import { LoopsStore } from './lib/store.ts';
 import { loopRoutes } from './routes.ts';
+import { buildRounds } from './lib/rounds/wiring.ts';
 import { roundRoutes } from './routes-rounds.ts';
+import { roundRunRoutes } from './routes-round-runs.ts';
 import { watchRoutes } from './routes-watch.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
 
@@ -32,13 +34,13 @@ const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.u
 /**
  * Loops (daemon half, L1): the definition side. It holds the `loops.sqlite` rows on a worker thread (the main thread posts and
  * decodes; it keeps nothing that grows), keeps each loop's row in step with its file (`Reconciler`) and answers the `fy loop`
- * verbs. There is no runner here: nothing starts a ferret yet (L2). The start gate the runner will ask (`halt` row first, then
- * the two files' standing) is already built and tested.
+ * verbs, and (E10) drives a make task's rounds: `lib/rounds/`. The start gate it asks (`halt` row first, then the two files'
+ * standing) is `Reconciler.startGate`.
  */
 export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) =>
   implementDaemon(manifest, {
     workers: { 'loops-db': LOOPS_DB_WORKER_URL },
-    build: ({ needs, kernel, uses }) => {
+    build: ({ needs, uses, kernel }) => {
       const opening = openDb(kernel);
       // A damaged file is told once, here; every call after it answers `damaged` through the lazy handle.
       opening.catch((error: unknown) => kernel.log.error('loops.sqlite could not be opened', { error: String(error) }));
@@ -89,6 +91,21 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         );
       });
 
+      // E10: the round runner. A plugin that is off answers its port with a throw, so a tick leaves a run where it is.
+      const runner = buildRounds({
+        kernel,
+        db,
+        store,
+        rounds,
+        ferrets: needs.ferrets,
+        reconciler,
+        board: () => uses.board.current(),
+        pulls: () => uses.pulls.current(),
+        conversation: () => uses.conversation.current(),
+        placement: () => uses.placement.current(),
+        runtimes: () => uses.runtimes.current(),
+      });
+
       const watches = buildWatches({
         kernel,
         db: lazyDb(opening),
@@ -97,6 +114,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         placement: () => uses.placement.current(),
         started: task => kernel.events.publish(LoopsWatchStartedV1, { task }),
       });
+
       const api = createLoopsApi(service, store, nowMs);
       return {
         routes: {
@@ -107,6 +125,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
             runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
           }),
           ...roundRoutes(roundsService),
+          ...roundRunRoutes(runner.service),
           ...watchRoutes(watches.service),
         },
         provides: { loops: api },

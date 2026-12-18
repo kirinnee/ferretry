@@ -14,6 +14,7 @@ import {
   isInBoardState,
   type LaneCategory,
   type PrLink,
+  waitsOnWorld,
 } from '../../../contract/index.ts';
 import { BoardError } from './errors.ts';
 import { taskVisibility } from './visibility.ts';
@@ -51,7 +52,7 @@ const inState = (query: Pick<BoardQuery, 'state'>, scoped: ScopedView): boolean 
 const matchesActivity = (filter: NonNullable<BoardQuery['activity']>, scoped: ScopedView): boolean => {
   switch (filter) {
     case 'blocked':
-      return scoped.view.blocked !== null || scoped.view.blockedBy.length > 0;
+      return waitsOnWorld(scoped.view) || scoped.view.blockedBy.length > 0;
     default:
       return scoped.view.activity === filter;
   }

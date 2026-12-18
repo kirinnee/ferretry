@@ -44,3 +44,9 @@ export function isolatedCommand(home: string, binary: string, args: readonly str
     ...args,
   ];
 }
+
+/** The variables the ACP runner may be told to set on a launch (it accepts an assignment only of a name a harness registered). */
+export const ANTIGRAVITY_SETTABLE_NAMES: readonly string[] = [
+  ...Object.keys(ANTIGRAVITY_HOME_ENV),
+  'AGY_CLI_DISABLE_AUTO_UPDATE',
+];

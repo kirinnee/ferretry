@@ -22,6 +22,7 @@ function facts(
     readonly logins?: LoginFactsApi | undefined;
     readonly usage?: UsageHeadroomApi | undefined;
     readonly ferrets?: () => Promise<readonly FerretPaneLimit[]>;
+    readonly staleAfterMs?: () => Promise<number | undefined>;
   } = {},
 ) {
   const runtimes: Runtimes | undefined =
@@ -38,12 +39,27 @@ function facts(
     () => parts.usage,
     parts.ferrets ?? (async () => []),
     () => NOW,
+    ...(parts.staleAfterMs === undefined ? [] : [parts.staleAfterMs]),
   ).facts();
 }
 
 describe('the fleet facts the Warden moves a ferret from (the real adapter)', () => {
   test('refuses to choose a login blind when Runtimes is not there', async () => {
     await expect(facts({ runtimes: undefined })).rejects.toThrow('no login can be chosen');
+  });
+
+  test('carries the age a usage reading may have, and leaves it to the default when it cannot be read', async () => {
+    expect((await facts({ staleAfterMs: async () => 45_000 })).staleAfterMs).toBe(45_000);
+    expect('staleAfterMs' in (await facts({ staleAfterMs: async () => undefined }))).toBe(false);
+    expect(
+      'staleAfterMs' in
+        (await facts({
+          staleAfterMs: async () => {
+            throw new Error('the file could not be read');
+          },
+        })),
+    ).toBe(false);
+    expect('staleAfterMs' in (await facts())).toBe(false);
   });
 
   test('reads the runtimes, the tools and the logins, and stamps the time', async () => {
@@ -153,6 +169,17 @@ describe('the self-renewing login facts the adapter reads at the boundary', () =
       signInCounter: 3,
       expectedEndAt: NOW,
     } as never);
+  });
+
+  test('only an explicit true is the owner’s mark: false, absent and anything else read as unmarked', async () => {
+    expect(await read({ allowAutoMove: true })).toEqual({
+      id: 'l1',
+      status: { word: 'ready' },
+      allowAutoMove: true,
+    } as never);
+    for (const unmarked of [{ allowAutoMove: false }, { allowAutoMove: 'true' }, { allowAutoMove: 1 }, {}]) {
+      expect(await read(unmarked)).toEqual({ id: 'l1', status: { word: 'ready' } } as never);
+    }
   });
 
   test('a malformed one is absent, and the row is never rejected for it', async () => {

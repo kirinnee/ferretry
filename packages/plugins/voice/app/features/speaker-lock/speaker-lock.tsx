@@ -18,6 +18,7 @@ import { type PanelSlotProps, voiceModeSettingsRows, voiceModeSlots } from '../.
 import { type VoiceModeStore, useVoiceMode } from '../../lib/voice-mode/voice-mode-store.ts';
 import { Button, SettingRow, SettingSwitch } from '../../shell-voice.ts';
 import './speaker-lock.css';
+import { attachClaimSender } from './claim.ts';
 import { ASK_ANSWERS, SPEAKER_ASK_SENTENCE, UNAVAILABLE_SENTENCE, speakerView } from './speaker-view.ts';
 
 /** "Speaker lock": this device's choice, kept in this browser. On by default; read when a voice-mode stream starts. */
@@ -81,6 +82,12 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
       if (snapshot.speaker?.lock === 'unavailable') setNote(current => (current === 'idle' ? 'shown' : current));
     });
   }, [stream]);
+
+  // "That was me" on a greyed bubble (drawn in the chat, not here) reaches this stream through this registration.
+  useEffect(
+    () => (stream === null ? undefined : attachClaimSender(ferretId, turn => stream.claimTurn(turn))),
+    [stream, ferretId],
+  );
 
   const view = speakerView(speaker, answered, relearning);
   const ask = view.ask;

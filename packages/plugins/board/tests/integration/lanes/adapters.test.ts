@@ -28,7 +28,7 @@ import {
   UNFILED_PROJECT_NAME,
 } from '../../../daemon/lib/lanes/index.ts';
 import manifest from '../../../manifest.ts';
-import { FERRETRY_ID, project } from '../../unit/lanes/support.ts';
+import { DOCS_ID, FERRETRY_ID, project } from '../../unit/lanes/support.ts';
 
 // ─── git, through the spawn port ─────────────────────────────────────────────────────────────────────────────────
 
@@ -159,6 +159,7 @@ describe('UsedProjects', () => {
     const used = new UsedProjects(() => undefined);
 
     should(await used.projects()).eql([]);
+    should(await used.repoOrder(FERRETRY_ID)).eql([]);
     await used.register({ kind: 'confirmed-discovery', path: '/work/x' }).then(
       () => {
         throw new Error('registered with Projects off');
@@ -186,6 +187,33 @@ describe('UsedProjects', () => {
       },
       error => should((error as Error).message).equal('no such folder'),
     );
+  });
+});
+
+describe('UsedProjects repo order', () => {
+  const found = project(FERRETRY_ID, '/work/ferretry');
+  const withRepos = {
+    ...found,
+    repos: [
+      { path: 'a', remote: 'https://github.com/o/argon' },
+      { path: 'z', remote: 'https://github.com/o/zinc' },
+    ],
+  };
+  const api = (settings: unknown) =>
+    ({
+      find: async (id: string) => (id === FERRETRY_ID ? withRepos : undefined),
+      settings: async () => settings,
+    }) as unknown as ProjectsApi;
+
+  it('should read the saved order first, then the repos a scan found', async () => {
+    const used = new UsedProjects(() => api({ repos: { order: ['o/zinc'] } }));
+    should(await used.repoOrder(FERRETRY_ID)).eql(['o/zinc', 'o/argon']);
+  });
+
+  it('should read the found order when nothing is saved, and nothing for a project Projects does not know', async () => {
+    const used = new UsedProjects(() => api(undefined));
+    should(await used.repoOrder(FERRETRY_ID)).eql(['o/argon', 'o/zinc']);
+    should(await used.repoOrder(DOCS_ID)).eql([]);
   });
 });
 
@@ -217,7 +245,13 @@ const board = () => {
   const moves: Array<Readonly<Record<string, string>>> = [];
   const service = new LaneSetService(
     new LaneSetFiles(files),
-    new UsedProjects(() => ({ list: async () => [project(FERRETRY_ID, '/work/ferretry')] }) as unknown as ProjectsApi),
+    new UsedProjects(
+      () =>
+        ({
+          list: async () => [project(FERRETRY_ID, '/work/ferretry')],
+          find: async () => undefined,
+        }) as unknown as ProjectsApi,
+    ),
     { projectOf: async () => FERRETRY_ID },
     new AsksLaneProposals(asks),
     {

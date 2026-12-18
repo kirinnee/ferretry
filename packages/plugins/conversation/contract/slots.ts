@@ -82,6 +82,12 @@ export interface ConversationRowEntry {
   /** True on a `user` row another ferret sent (a peer), not the person: it is never the person's own message. */
   readonly peer?: true;
   /**
+   * The row id of the growing reply draft this row replaced (`draft:<id>`; `docs/reply-streaming.md`). A reader that follows a
+   * reply by row (Voice speaking `<voice>` lines) keys the row by `speechId ?? id`, so the draft and its covering message are
+   * one reply and nothing is said twice. The draft row itself has id `draft:<id>` and no `speechId`.
+   */
+  readonly speechId?: string;
+  /**
    * A `tool` row's shell calls whose whole script is exactly one plain command of a program named `fy`, and what they
    * printed, for a contributor that reads what a ferret asked of it (Packs draws the helpers a ferret started). Only a
    * call to a shell tool (Bash, exec_command, shell, local_shell) is offered, only when the script is that one command

@@ -1526,6 +1526,7 @@ const MCP_VIEW = {
         signedInAt: agoReal(12 * 24 * 60),
         expiresAt: agoReal(-18 * 24 * 60),
         renewable: true,
+        origin: { kind: 'global' },
         secrets: ['GITHUB_MCP_TOKEN'],
       },
     },
@@ -1569,9 +1570,10 @@ const MCP_AUTH_VIEW = {
       signedInAt: agoReal(12 * 24 * 60),
       expiresAt: agoReal(-18 * 24 * 60),
       renewable: true,
+      origin: { kind: 'global' },
       secrets: ['GITHUB_MCP_TOKEN'],
     },
-    { component: 'linear', state: 'needs-sign-in', renewable: false, secrets: [] },
+    { component: 'linear', state: 'needs-sign-in', renewable: false, origin: { kind: 'global' }, secrets: [] },
   ],
 };
 
@@ -1703,6 +1705,7 @@ const WARDEN_CONFIG = {
   maxAssignedWardens: 1,
   assignedCooldownMinutes: 30,
   blessMinutes: 15,
+  staleAfterMs: 30_000,
 };
 const WARDEN_CONFIG_VIEW = {
   config: WARDEN_CONFIG,

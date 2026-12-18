@@ -562,7 +562,7 @@ export default definePlugin({
         ],
       }),
       verb('task block', {
-        summary: 'block a task on something outside',
+        summary: 'block a task on something outside, or (with --kind) on a kind of wait',
         args: [
           { name: 'id', help: 'the task id: &F21 (or F21)' },
           { name: 'why', help: 'what it is waiting on', variadic: true },
@@ -570,6 +570,16 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
+          {
+            flag: '--kind <kind>',
+            help: 'a block kind: build-after, decision, owner-action, someone-else, or your own',
+          },
+          { flag: '--on <task>', help: 'with --kind: the task it waits on (else it waits on the world)' },
+          {
+            flag: '--freed-by <event>',
+            help: 'what frees it: approved | built | proven | done | released | merged, or your own',
+          },
+          { flag: '--nudge <date>', help: 'when to nudge the lead if it is still open (an ISO instant)' },
         ],
       }),
       verb('task unblock', {
@@ -579,10 +589,12 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--reason <why>', help: 'what changed' },
+          { flag: '--kind <kind>', help: 'clear the open block of this kind' },
+          { flag: '--on <task>', help: 'with --kind: the task it waited on' },
         ],
       }),
       verb('task depend', {
-        summary: 'a task waits on another until it ships or is released',
+        summary: 'a task waits on another until it ships, is released, or another kind of event',
         args: [
           { name: 'id', help: 'the task id: &F21 (or F21)' },
           { name: 'dependency', help: 'the task it waits on' },
@@ -590,7 +602,11 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--until <when>', help: 'shipped | released (default shipped)' },
+          {
+            flag: '--until <kind>',
+            help: 'shipped (default) | released | a block kind: spec-after, build-after, proven-after, done-after, release-after',
+          },
+          { flag: '--freed-by <event>', help: "what frees it, when the kind's own event is not meant" },
           { flag: '--override <why>', help: 'owner only: let it advance although the dependency is not done' },
         ],
       }),

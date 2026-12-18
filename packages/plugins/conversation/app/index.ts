@@ -144,6 +144,10 @@ export default provideToShell(
       outbox: lazyComponent<BackgroundViewProps>(
         async () => (await import('./composer/outbox-host.ts')).OutboxHost,
       ) as NonNullable<ShellProvides['background']>[string],
+      // The Durian worker that reads Work text too, started at idle so the first Work view waits for no load (r12 H11: no parser on the page).
+      'durian-warmup': lazyComponent<BackgroundViewProps>(
+        async () => (await import('./hypermedia/durian-warmup-host.ts')).DurianWarmupHost,
+      ) as NonNullable<ShellProvides['background']>[string],
     },
     // How a ferret's text is drawn for a surface that is not the chat's (the agenda): Durian hypermedia, loaded on
     // first draw so this file still holds no view code. The shell shows its Markdown until it arrives.

@@ -15,6 +15,7 @@ import { WORK_PLUGINS } from './ids.ts';
 /** `config/plugins.yaml` as a reader of it sees it: the kernel's own strict schema is what refuses a bad write. */
 export const PluginsFileSchema = z.looseObject({
   work: z.enum(['on', 'off']).optional(),
+  simple: z.enum(['on', 'off']).optional(),
   plugins: z.record(z.string(), z.enum(['on', 'off'])).default({}),
 });
 export type PluginsFile = z.infer<typeof PluginsFileSchema>;
@@ -171,6 +172,53 @@ export function switchedPluginsText(existing: string, ids: readonly string[], to
   return { kind: 'text', text: editConfigText(existing, after, before, undefined) };
 }
 
+/** Whether `plugins.yaml` says `simple: on`; `undefined` when it cannot be read as the file. */
+export function simpleModeOf(text: string): boolean | undefined {
+  const file = parsePluginsFile(text);
+  return file === undefined ? undefined : file.simple === 'on';
+}
+
+/**
+ * `plugins.yaml` with simple mode turned `to`, editing only that key (comments stay). Simple mode is one key, not a
+ * plugin: it is not part of `planSwitch`. Turning it ON tightens (immediate); OFF loosens (the kernel holds it).
+ */
+export function switchedSimpleText(existing: string, to: 'on' | 'off'): SwitchedText {
+  const before = parsePluginsFile(existing);
+  if (before === undefined) return { kind: 'unreadable' };
+  const after = { ...before, simple: to };
+  if (to === 'off' && before.simple === undefined) return { kind: 'same' };
+  if (sameConfigValue(before, after)) return { kind: 'same' };
+  return { kind: 'text', text: editConfigText(existing, after, before, undefined) };
+}
+
+/** What a person is told when a plugin is switched while simple mode is on: the line is written, and changes nothing yet. */
+export const SIMPLE_MODE_ON_NOTE = 'simple mode is on — this has no effect until you turn it off';
+
+/** A plugin as simple mode reads it: its title, whether it is core or in the chat set, and whether it runs now. */
+export interface SimpleModeSubject {
+  readonly id: string;
+  readonly title: string;
+  readonly core?: boolean;
+  readonly chatSet?: boolean;
+  readonly on: boolean;
+}
+
+/** What turning simple mode ON does: the running plugins that go off, and the core and chat-set plugins that stay. */
+export interface SimpleModePlan {
+  readonly goesOff: readonly { readonly id: string; readonly title: string }[];
+  readonly stays: readonly { readonly id: string; readonly title: string }[];
+}
+
+/** The one list the confirm in Settings and `fy daemon simple on` both show, so the two cannot disagree. */
+export function simpleModePlan(plugins: readonly SimpleModeSubject[]): SimpleModePlan {
+  const kept = (plugin: SimpleModeSubject): boolean => plugin.core === true || plugin.chatSet === true;
+  const named = (plugin: SimpleModeSubject) => ({ id: plugin.id, title: plugin.title });
+  return {
+    goesOff: plugins.filter(plugin => plugin.on && !kept(plugin)).map(named),
+    stays: plugins.filter(kept).map(named),
+  };
+}
+
 // ─── the wire of `POST /v1/plugins/switch` ──────────────────────────────────────────────────────────────────────────
 
 /** The body: which plugin, which way, and the two confirmations a switch that takes others with it needs. */
@@ -196,6 +244,8 @@ export const PluginSwitchAnswerSchema = z.strictObject({
   shown: z.array(z.string()),
   restartNeeded: z.boolean(),
   etag: z.string().optional(),
+  /** Simple mode is on: the line was written but changes nothing until simple mode is turned off (`SIMPLE_MODE_ON_NOTE`). */
+  simpleMode: z.boolean().optional(),
   /** `pending` only: what the owner is asked to confirm. */
   changes: z.array(z.string()).optional(),
 });
@@ -206,3 +256,9 @@ export const PLUGIN_SWITCH_NEEDS_CONFIRM = {
   'needed-by': 'plugin_needed_by',
   'needs-off': 'plugin_needs_off',
 } as const;
+
+/** `GET /v1/plugins/simple`: what turning simple mode on would stop and what it keeps (`simpleModePlan`). */
+export const SimpleModePlanSchema = z.strictObject({
+  goesOff: z.array(z.strictObject({ id: z.string(), title: z.string() })),
+  stays: z.array(z.strictObject({ id: z.string(), title: z.string() })),
+});

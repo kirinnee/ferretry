@@ -383,7 +383,8 @@ test('a revive through the consumer port as a person of an owner-started ferret 
   try {
     const before = runner.starts;
     const answer = await h
-      .provided(FerretsPort, 'warden')
+      // The person's own message through the Mailbox: the lead was stopped by the owner, and only the owner starts it again.
+      .provided(FerretsPort, 'mailbox')
       .resume(leadId as FerretId, undefined, { origin: { kind: 'person' } });
     expect(answer.ok).toBe(true);
     expect(runner.starts).toBe(before + 1);
@@ -505,8 +506,9 @@ test('a record with NO birth is fenced on a person’s revive, even for the lead
     f.runner.reboot();
     h = await h.restart();
     const before = f.runner.starts;
+    // Through the Mailbox as the person (the owner stopped this lead, so only the owner's revive reaches the folder check).
     const answer = await h
-      .provided(FerretsPort, 'warden')
+      .provided(FerretsPort, 'mailbox')
       .resume(f.leadId as FerretId, undefined, { origin: { kind: 'person' } });
     expect(answer.ok).toBe(false);
     if (!answer.ok) expect(answer.error.reason).toContain('does not say who first started it');

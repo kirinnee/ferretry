@@ -32,6 +32,7 @@ import { TaskEmbed } from './embed.tsx';
 import { BoardDetail } from './detail/board-detail.tsx';
 import { useLocationSearch } from './location.ts';
 import { taskProse } from './prose.tsx';
+import { TaskReferences } from './task-references.tsx';
 import { type BoardRuntime, boardRuntimeOf, type FerretRow } from './runtime.ts';
 
 const MACHINE = { connection: THIS_MACHINE, name: 'This machine' } as const;
@@ -211,14 +212,20 @@ const taskProgress = (runtime: BoardRuntime): AppComponent<PanelProps> =>
     const parts = writtenProgressParts(state.task.progress);
     if (parts.length === 0) return <p role="status">{formatTaskRef({ id })} has no progress yet.</p>;
     return (
-      <section aria-label={`Progress of ${formatTaskRef({ id })}`} className="fy-card__status" data-card-progress={id}>
-        {parts.map(part => (
-          <div className="fy-card__status-part" data-progress-part={part.key} key={part.key}>
-            <h5 className="fy-card__status-label">{part.label}</h5>
-            {taskProse(part.text)}
-          </div>
-        ))}
-      </section>
+      <TaskReferences connection={THIS_MACHINE} onNavigate={navigateTo} store={runtime.store}>
+        <section
+          aria-label={`Progress of ${formatTaskRef({ id })}`}
+          className="fy-card__status"
+          data-card-progress={id}
+        >
+          {parts.map(part => (
+            <div className="fy-card__status-part" data-progress-part={part.key} key={part.key}>
+              <h5 className="fy-card__status-label">{part.label}</h5>
+              {taskProse(part.text)}
+            </div>
+          ))}
+        </section>
+      </TaskReferences>
     );
   };
 

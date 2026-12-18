@@ -147,3 +147,55 @@ describe('the appended columns on a file that already holds tasks', () => {
     db.close();
   });
 });
+
+describe('blocks on board.sqlite (Work wiring E4)', () => {
+  it('should keep a dependency of any kind with its event, and who waits on whom stays one indexed lookup', async () => {
+    // Arrange
+    const rig = await open();
+    const waiter = boardTask({
+      id: 'F1',
+      dependsOn: [
+        {
+          task: { id: 'F2' },
+          until: 'done-after',
+          freedBy: 'built',
+          since: '2026-12-16T10:00:00.000Z',
+          note: 'needs it',
+        },
+        { task: { id: 'F3' }, until: 'shipped' },
+      ],
+      worldBlocks: [
+        { kind: 'decision', on: null, freedBy: 'owner-decision', since: '2026-12-16T10:00:00.000Z', note: 'pick one' },
+      ],
+    });
+
+    // Act
+    await rig.store.write('F1' as TaskId, async () => ({ task: waiter, result: null }));
+    const back = await rig.store.get('F1' as TaskId);
+    const waiting = await rig.db.read<{ card_id: string }>(
+      "SELECT card_id FROM card_links WHERE kind = 'depends' AND ref = ? ORDER BY card_id",
+      ['F2'],
+    );
+
+    // Assert
+    should(back?.dependsOn).deepEqual(waiter.dependsOn);
+    should(back?.worldBlocks).deepEqual(waiter.worldBlocks);
+    should(waiting.ok && waiting.value.map(row => row.card_id)).deepEqual(['F1']);
+  });
+
+  it('should read a task stored before block kinds with no world blocks and the old until untouched', async () => {
+    // Arrange
+    const rig = await open();
+    await rig.store.write('F1' as TaskId, async () => ({
+      task: boardTask({ id: 'F1', dependsOn: [{ task: { id: 'F2' }, until: 'released' }] }),
+      result: null,
+    }));
+
+    // Act
+    const back = await rig.store.get('F1' as TaskId);
+
+    // Assert
+    should(back?.worldBlocks).be.undefined();
+    should(back?.dependsOn).deepEqual([{ task: { id: 'F2' }, until: 'released' }]);
+  });
+});

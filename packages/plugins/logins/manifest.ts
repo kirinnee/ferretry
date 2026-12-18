@@ -43,6 +43,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   // `item`: an endpoint preset is a data item kind (§4.9), shareable through Catalogs.
   kinds: ['login', 'item', 'command', 'view'],
   words: LOGINS_WORDS,

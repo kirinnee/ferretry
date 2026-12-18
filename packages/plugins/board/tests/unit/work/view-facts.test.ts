@@ -52,6 +52,7 @@ describe('workViewFacts', () => {
     category: undefined,
     index: index(task),
     blockedBy: [],
+    dangling: false,
     openAsks: [],
     now: NOW,
     ...extra,
