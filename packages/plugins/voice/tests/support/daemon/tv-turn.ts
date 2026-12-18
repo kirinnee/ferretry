@@ -98,6 +98,8 @@ export async function world(options: {
   timed: boolean;
   runtime: 'native' | 'wasm';
   working?: boolean;
+  /** No reply is playing when the TV's turn opens (the ferret is idle, or its work runs silently). */
+  idle?: boolean;
   tv?: readonly string[];
   /** The TV's words with their own times (ms into the turn): replaces `tv`, one word every 450 ms. */
   tvAt?: readonly Said[];
@@ -122,7 +124,7 @@ export async function world(options: {
   fake.pick = undefined;
   await turn(r, fake, CALLER);
   expect(r.snapshot().speaker?.lock).toBe('locked');
-  r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LONG }));
+  if (options.idle !== true) r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LONG }));
   await r.talk(1_000);
   live.tv = true;
   const base = fake.calls.length;

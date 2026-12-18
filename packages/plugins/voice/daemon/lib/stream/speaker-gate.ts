@@ -20,7 +20,7 @@ import {
 import { type Claim, DroppedTurns, type DroppedWindow } from '../speaker/dropped.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
 import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
-import { heldByCaller, type StopSpan, stopCount, stopSpansOf, tiedToCaller } from '../speaker/stop-spans.ts';
+import { heldByCaller, type StopSpan, stopCount, stopSpansOf, tiedToCaller, workStops } from '../speaker/stop-spans.ts';
 import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stretch.ts';
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
@@ -211,7 +211,8 @@ export class SpeakerGate {
     const found = stopCount(text);
     if (decoded?.words !== undefined) this.stops = [...stopSpansOf(decoded.words)];
     else if (found > this.stopsHeard)
-      this.stops.push({ startMs: decoded?.fromMs ?? this.heardAtMs, endMs: decoded?.toMs ?? this.fedMs });
+      // a span of audio, not a word's time: it ties the AUDIO cut only (`tie`), never the work (`timedStops`), so it carries no text
+      this.stops.push({ startMs: decoded?.fromMs ?? this.heardAtMs, endMs: decoded?.toMs ?? this.fedMs, text: '' });
     this.stopsHeard = found;
     this.heardAtMs = this.fedMs;
     this.tie();
@@ -400,7 +401,15 @@ export class SpeakerGate {
     }
     // A turn dropped as another voice's that holds the caller's stop word (a window of hers holds it whole by the engine's word times): she stopped the
     // ferret, once, through the same path as a bare stop. The turn's words stay unsent; the window tie alone (`tie`) never gets here.
-    if (code !== undefined && wasLocked && !isStopWordOnly(words) && heldByCaller(this.windows, this.timedStops)) {
+    // Only over or just after the reply, and only for words that would stop the work said alone (`workStops`): a TV in the room never changes what her words mean.
+    const nearOrOver = this.overReply || this.nearReply;
+    if (
+      code !== undefined &&
+      wasLocked &&
+      nearOrOver &&
+      !isStopWordOnly(words) &&
+      heldByCaller(this.windows, workStops(this.timedStops, this.overReply))
+    ) {
       this.parts.log.info(
         'voice.stream.bare_stop',
         bareStopFields(this.parts.streamId, this.turn, 'in_other_turn', best, true),
