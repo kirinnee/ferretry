@@ -9,6 +9,7 @@ import {
   skillRefusal,
   type ToolAddAnswer,
   type ToolAddRequest,
+  type ToolHeldAnswer,
   type ToolInstall,
   type ToolInstallRow,
   type ToolListAnswer,
@@ -22,13 +23,15 @@ import {
 } from '../../contract/index.ts';
 import {
   type InstallFiles,
-  type InstallWrite,
   type KnownProject,
   type PackageFiles,
   type ProjectDirectory,
   ToolsRefused,
 } from './ports.ts';
+import { KeyedLock } from './keyed-lock.ts';
 import { knownProjects, projectOfFolder, resolveProject } from './projects.ts';
+
+const held = (sentence: string): ToolHeldAnswer => ({ held: true, sentence });
 
 export interface ToolsServiceDeps {
   readonly packages: PackageFiles;
@@ -42,27 +45,38 @@ export interface ToolsServiceDeps {
  * holds pointers into the secret store, and running and expiry watching are 4b and 4c.
  */
 export class ToolsService {
+  /** One act at a time per tool: an add or a removal checks, awaits and then writes, and two on one tool would both pass the check. */
+  readonly #locks = new KeyedLock();
+
   constructor(private readonly deps: ToolsServiceDeps) {}
 
   // ─── reads ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   async list(projectRef?: string): Promise<ToolListAnswer> {
     const project = projectRef === undefined ? undefined : await resolveProject(this.deps.projects, projectRef);
+    await this.#sweep();
     const packages = await this.#packages();
     const rows = await this.#rows(packages, project?.id);
+    const waiting = await this.#anyHeld();
     const counts = new Map<string, number>();
     for (const file of this.deps.installs.all().values())
       for (const [tool, entry] of Object.entries(file.tools))
         counts.set(tool, (counts.get(tool) ?? 0) + Object.keys(entry.installs).length);
     return {
       packages: [...packages.values()].map(found =>
-        summary(found.package, found.skillFiles, counts.get(found.package.name) ?? 0),
+        summary(
+          found.package,
+          found.skillFiles,
+          counts.get(found.package.name) ?? 0,
+          waiting && !this.#installed(found.package.name),
+        ),
       ),
       installs: rows,
     };
   }
 
   async show(tool: string, projectRef?: string): Promise<ToolShowAnswer> {
+    await this.#sweep();
     const found = await this.deps.packages.read(tool);
     if (found === undefined) throw new ToolsRefused(404, `no tool ${tool}; \`fy tool ls\` lists the tools added`);
     const project = projectRef === undefined ? undefined : await resolveProject(this.deps.projects, projectRef);
@@ -70,7 +84,7 @@ export class ToolsService {
     let installs = 0;
     for (const file of this.deps.installs.all().values())
       installs += Object.keys(file.tools[tool]?.installs ?? {}).length;
-    return { package: summary(found.package, found.skillFiles, installs), installs: rows };
+    return { package: summary(found.package, found.skillFiles, installs, await this.#pending(tool)), installs: rows };
   }
 
   async signInRows(): Promise<readonly ToolSignInRow[]> {
@@ -101,14 +115,27 @@ export class ToolsService {
 
   // ─── writes ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  async add(request: ToolAddRequest): Promise<ToolAddAnswer> {
+  async add(request: ToolAddRequest): Promise<ToolAddAnswer | ToolHeldAnswer> {
     const project = await resolveProject(this.deps.projects, request.project);
+    const name = request.package?.manifest.name ?? (request.tool as string);
+    await this.#sweep();
+    return await this.#locks.run(name, async () => await this.#add(project, name, request));
+  }
+
+  async #add(project: KnownProject, name: string, request: ToolAddRequest): Promise<ToolAddAnswer | ToolHeldAnswer> {
     const given = request.package;
-    const existing = await this.deps.packages.read(given?.manifest.name ?? (request.tool as string));
+    const existing = await this.deps.packages.read(name);
     if (given === undefined && existing === undefined)
       throw new ToolsRefused(
         404,
-        `no tool ${String(request.tool)} has been added yet; give its package folder (\`fy tool add <folder> --as …\`)`,
+        `no tool ${name} has been added yet; give its package folder (\`fy tool add <folder> --as …\`)`,
+      );
+    // A package only a held edit names is stored for that edit's sake alone: nothing is added from it by name until the owner
+    // has confirmed the edit, or the edit is discarded and the package goes.
+    if (given === undefined && (await this.#pending(name)))
+      throw new ToolsRefused(
+        409,
+        `tool ${name} waits for the owner to confirm its first add; add it again by name once that is confirmed, or give its package folder`,
       );
     const pkg = given?.manifest ?? (existing as { package: ToolPackage }).package;
     if (given !== undefined) {
@@ -126,22 +153,24 @@ export class ToolsService {
         `tool ${pkg.name} is already added with a different package; remove its installs first`,
       );
     const install = this.#install(pkg, request);
-    const file = this.deps.installs.all().get(project.id) ?? { tools: {} };
-    const entry = file.tools[pkg.name] ?? { installs: {} };
-    if (entry.installs[request.as] !== undefined)
-      throw new ToolsRefused(
-        409,
-        `${installLabel(pkg.name, request.as)} is already installed in ${project.name}; remove it first or choose another name`,
-      );
-    const etag = await this.deps.installs.etag(project.id);
-    // The package lands first (its manifest last), the install file second. A REFUSED install file takes a package this add
-    // brought back out, so a failed add leaves nothing of itself behind; a HELD one keeps it, because the kernel keeps the
-    // held edit and on confirm the install must find its tool.
+    // The package lands first (its manifest last), the install file second. A REFUSED add takes a package this add brought
+    // back out, so a failed add leaves nothing of itself behind; a HELD one keeps it, because the kernel keeps the held edit and
+    // on confirm the install must find its tool.
     const store = given !== undefined && (existing === undefined || differs);
     if (store) await this.deps.packages.put(pkg, given.skill);
-    let written: InstallWrite;
     try {
-      written = await this.deps.installs.write(
+      // The etag is read BEFORE the file, with nothing awaited between, so a write that lands meanwhile moves the etag and
+      // this one is refused as changed, never applied over the newer file.
+      const etag = await this.deps.installs.etag(project.id);
+      this.#refuseIfHeld(project);
+      const file = this.deps.installs.all().get(project.id) ?? { tools: {} };
+      const entry = file.tools[pkg.name] ?? { installs: {} };
+      if (entry.installs[request.as] !== undefined)
+        throw new ToolsRefused(
+          409,
+          `${installLabel(pkg.name, request.as)} is already installed in ${project.name}; remove it first or choose another name`,
+        );
+      const written = await this.deps.installs.write(
         project.id,
         {
           tools: {
@@ -154,64 +183,104 @@ export class ToolsService {
         },
         etag,
       );
+      if (written.kind === 'held') return held(written.sentence);
+      const row = this.#row(project, pkg, request.as, install, (entry.default ?? request.as) === request.as);
+      return { install: row, packageStored: store };
     } catch (error) {
       if (store && existing === undefined) await this.deps.packages.remove(pkg.name).catch(() => undefined);
       throw error;
     }
-    if (written.kind === 'held') throw new ToolsRefused(409, written.sentence);
-    const row = this.#row(project, pkg, request.as, install, (entry.default ?? request.as) === request.as);
-    return { install: row, packageStored: store };
   }
 
-  async remove(tool: string, install: string, projectRef?: string): Promise<ToolRemoveAnswer> {
-    const project = await this.#holder(tool, install, projectRef);
-    const file = this.deps.installs.all().get(project.id) as ProjectToolsFile;
-    const entry = file.tools[tool] as NonNullable<ProjectToolsFile['tools'][string]>;
-    const { [install]: _gone, ...left } = entry.installs;
-    const remaining = Object.keys(left);
-    const defaultNow = entry.default === install ? (remaining.length === 1 ? remaining[0] : undefined) : entry.default;
-    const { [tool]: _tool, ...otherTools } = file.tools;
-    const tools =
-      remaining.length === 0
-        ? otherTools
-        : { ...otherTools, [tool]: { ...(defaultNow === undefined ? {} : { default: defaultNow }), installs: left } };
-    const written = await this.deps.installs.write(
-      project.id,
-      Object.keys(tools).length === 0 ? undefined : { tools },
-      await this.deps.installs.etag(project.id),
-    );
-    if (written.kind === 'held') throw new ToolsRefused(409, written.sentence);
-    // A held edit may name this tool (the kernel never shows its text), so while any waits the package stays.
-    let packageRemoved = false;
-    if (!this.#installed(tool) && !(await this.#anyHeld())) {
-      await this.deps.packages.remove(tool);
-      packageRemoved = true;
-    }
-    return {
-      project: { id: project.id, name: project.name },
-      tool,
-      install,
-      ...(defaultNow === undefined ? {} : { defaultNow }),
-      packageRemoved,
-    };
-  }
-
-  async use(request: ToolUseRequest): Promise<ToolUseAnswer> {
-    const project = await this.#holder(request.tool, request.install, request.project);
-    const file = this.deps.installs.all().get(project.id) as ProjectToolsFile;
-    const entry = file.tools[request.tool] as NonNullable<ProjectToolsFile['tools'][string]>;
-    if (entry.default !== request.install) {
+  async remove(tool: string, install: string, projectRef?: string): Promise<ToolRemoveAnswer | ToolHeldAnswer> {
+    return await this.#locks.run(tool, async () => {
+      const project = await this.#holder(tool, install, projectRef);
+      const etag = await this.deps.installs.etag(project.id);
+      this.#refuseIfHeld(project);
+      const file = this.deps.installs.all().get(project.id) as ProjectToolsFile;
+      const entry = file.tools[tool] as NonNullable<ProjectToolsFile['tools'][string]>;
+      const { [install]: _gone, ...left } = entry.installs;
+      const remaining = Object.keys(left);
+      const defaultNow =
+        entry.default === install ? (remaining.length === 1 ? remaining[0] : undefined) : entry.default;
+      const { [tool]: _tool, ...otherTools } = file.tools;
+      const tools =
+        remaining.length === 0
+          ? otherTools
+          : { ...otherTools, [tool]: { ...(defaultNow === undefined ? {} : { default: defaultNow }), installs: left } };
       const written = await this.deps.installs.write(
         project.id,
-        { tools: { ...file.tools, [request.tool]: { ...entry, default: request.install } } },
-        await this.deps.installs.etag(project.id),
+        Object.keys(tools).length === 0 ? undefined : { tools },
+        etag,
       );
-      if (written.kind === 'held') throw new ToolsRefused(409, written.sentence);
-    }
-    return { project: { id: project.id, name: project.name }, tool: request.tool, install: request.install };
+      if (written.kind === 'held') return held(written.sentence);
+      // A held edit may name this tool (the kernel never shows its text), so while any waits the package stays.
+      let packageRemoved = false;
+      if (!this.#installed(tool) && !(await this.#anyHeld())) {
+        await this.deps.packages.remove(tool);
+        packageRemoved = true;
+      }
+      return {
+        project: { id: project.id, name: project.name },
+        tool,
+        install,
+        ...(defaultNow === undefined ? {} : { defaultNow }),
+        packageRemoved,
+      };
+    });
+  }
+
+  async use(request: ToolUseRequest): Promise<ToolUseAnswer | ToolHeldAnswer> {
+    return await this.#locks.run(request.tool, async () => {
+      const project = await this.#holder(request.tool, request.install, request.project);
+      const etag = await this.deps.installs.etag(project.id);
+      this.#refuseIfHeld(project);
+      const file = this.deps.installs.all().get(project.id) as ProjectToolsFile;
+      const entry = file.tools[request.tool] as NonNullable<ProjectToolsFile['tools'][string]>;
+      if (entry.default !== request.install) {
+        const written = await this.deps.installs.write(
+          project.id,
+          { tools: { ...file.tools, [request.tool]: { ...entry, default: request.install } } },
+          etag,
+        );
+        if (written.kind === 'held') return held(written.sentence);
+      }
+      return { project: { id: project.id, name: project.name }, tool: request.tool, install: request.install };
+    });
   }
 
   // ─── private ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * A project's tools file with an edit held is not written again until the owner has confirmed or discarded that edit. The
+   * writer would make this change to BOTH versions with the whole `tools` key, and the held edit's tool would be dropped without
+   * a word; a file the kernel can only patch at a top-level key cannot carry two people's changes to it at once.
+   */
+  #refuseIfHeld(project: KnownProject): void {
+    if (this.deps.installs.held(project.id))
+      throw new ToolsRefused(
+        409,
+        `an earlier change to the tools of ${project.name} waits for the owner; confirm or discard it first`,
+      );
+  }
+
+  /** Whether `tool`'s package is stored only for a held edit: nothing has it installed, and some edit waits for the owner. */
+  async #pending(tool: string): Promise<boolean> {
+    return !this.#installed(tool) && (await this.#anyHeld());
+  }
+
+  /**
+   * Takes out the packages nothing installs and no held edit waits on: what a held add left behind and the owner then
+   * discarded. Each is re-checked under its own tool's lock, so a package an add has just stored and not yet installed is never
+   * taken. With the Projects plugin off a held edit of a project with no file cannot be seen, so nothing is taken.
+   */
+  async #sweep(): Promise<void> {
+    if ((await this.deps.projects()) === undefined || (await this.#anyHeld())) return;
+    for (const name of await this.deps.packages.list())
+      await this.#locks.run(name, async () => {
+        if (!this.#installed(name) && !(await this.#anyHeld())) await this.deps.packages.remove(name);
+      });
+  }
 
   /** Whether any project has an install of `tool` in effect. */
   #installed(tool: string): boolean {
@@ -335,7 +404,7 @@ export class ToolsService {
   }
 }
 
-function summary(pkg: ToolPackage, skillFiles: number, installs: number): ToolPackageSummary {
+function summary(pkg: ToolPackage, skillFiles: number, installs: number, pending: boolean): ToolPackageSummary {
   return {
     name: pkg.name,
     ...(pkg.title === undefined ? {} : { title: pkg.title }),
@@ -348,5 +417,6 @@ function summary(pkg: ToolPackage, skillFiles: number, installs: number): ToolPa
     selfMaintaining: pkg.selfMaintaining,
     skillFiles,
     installs,
+    pending,
   };
 }

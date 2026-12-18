@@ -9,6 +9,22 @@ import {
 } from '../../daemon/lib/ports.ts';
 import { ToolsService } from '../../daemon/lib/service.ts';
 
+/**
+ * The service as most tests use it: an act answers its own result. An act the writer HOLDS answers `{ held, sentence }` at run
+ * time; the tests that mean that one say so with `toMatchObject({ held: true })`, which accepts either shape.
+ */
+type AnsweringService = Omit<ToolsService, 'add' | 'remove' | 'use'> & {
+  add: (
+    ...args: Parameters<ToolsService['add']>
+  ) => Promise<Exclude<Awaited<ReturnType<ToolsService['add']>>, { held: true }>>;
+  remove: (
+    ...args: Parameters<ToolsService['remove']>
+  ) => Promise<Exclude<Awaited<ReturnType<ToolsService['remove']>>, { held: true }>>;
+  use: (
+    ...args: Parameters<ToolsService['use']>
+  ) => Promise<Exclude<Awaited<ReturnType<ToolsService['use']>>, { held: true }>>;
+};
+
 export const LOCK = `sha256-${'A'.repeat(43)}=`;
 export const ID_A = '11111111-1111-4111-8111-111111111111';
 export const ID_B = '22222222-2222-4222-8222-222222222222';
@@ -76,6 +92,8 @@ class FakeInstalls implements InstallFiles {
   /** Projects whose next write is HELD for the owner: the file in effect stays as it was, and the project reads as held. */
   holdNext = new Set<string>();
   heldProjects = new Set<string>();
+  /** When set, every write waits for it first: the point at which two acts on one tool would interleave. */
+  pause: Promise<void> | undefined;
   held(project: string) {
     return this.heldProjects.has(project);
   }
@@ -86,6 +104,7 @@ class FakeInstalls implements InstallFiles {
     return this.files.has(project) ? `etag-${String(this.writes)}` : 'absent';
   }
   async write(project: string, file: ProjectToolsFile | undefined): Promise<InstallWrite> {
+    await this.pause;
     if (this.refuse !== undefined) throw this.refuse;
     if (this.holdNext.has(project)) {
       this.holdNext.delete(project);
@@ -108,7 +127,7 @@ export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
     projects: async () => (projects === 'off' ? undefined : projects),
     now: () => NOW,
   });
-  return { packages, installs, service };
+  return { packages, installs, service: service as unknown as AnsweringService };
 }
 
 export const addRequest = (over: Record<string, unknown> = {}) =>

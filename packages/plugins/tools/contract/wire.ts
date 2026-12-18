@@ -70,6 +70,8 @@ export const ToolPackageSummarySchema = z.strictObject({
   selfMaintaining: z.boolean(),
   skillFiles: z.number().int().nonnegative(),
   installs: z.number().int().nonnegative(),
+  /** Only a held edit names it: stored so a confirmed install finds its tool, but nothing can be added from it until the owner confirms. */
+  pending: z.boolean(),
 });
 export type ToolPackageSummary = z.infer<typeof ToolPackageSummarySchema>;
 
@@ -102,6 +104,14 @@ export const ToolRemoveAnswerSchema = z.strictObject({
   packageRemoved: z.boolean(),
 });
 export type ToolRemoveAnswer = z.infer<typeof ToolRemoveAnswerSchema>;
+
+/**
+ * What an add, a removal or a default change answers (202) when the writer HELD it for the owner: the change is kept and nothing in
+ * effect moved, so it is neither done nor refused.
+ */
+export const ToolHeldAnswerSchema = z.strictObject({ held: z.literal(true), sentence: z.string().min(1) });
+export type ToolHeldAnswer = z.infer<typeof ToolHeldAnswerSchema>;
+export const isToolHeld = (answer: object): answer is ToolHeldAnswer => 'held' in answer;
 
 export const ToolUseAnswerSchema = z.strictObject({
   project: ProjectRefSchema,

@@ -1,6 +1,7 @@
 import {
   expiryWords,
   type ToolAddAnswer,
+  type ToolHeldAnswer,
   type ToolInstallRow,
   type ToolListAnswer,
   type ToolPackageSummary,
@@ -19,7 +20,9 @@ export function renderList(answer: ToolListAnswer): string {
     return 'No tools added. Add one: fy tool add <package folder> --project <project> --as <name>\n';
   const lines = [`Tools (${String(answer.packages.length)})`];
   for (const pkg of answer.packages)
-    lines.push(`  ${pkg.name}  ${String(pkg.installs)} install${pkg.installs === 1 ? '' : 's'}  ${pkg.flake.ref}`);
+    lines.push(
+      `  ${pkg.name}  ${String(pkg.installs)} install${pkg.installs === 1 ? '' : 's'}  ${pkg.flake.ref}${pkg.pending ? '  (waits for the owner)' : ''}`,
+    );
   lines.push('', answer.installs.length === 0 ? 'No installs.' : `Installs (${String(answer.installs.length)})`);
   for (const row of answer.installs) lines.push(rowLine(row));
   return `${lines.join('\n')}\n`;
@@ -27,7 +30,7 @@ export function renderList(answer: ToolListAnswer): string {
 
 function packageLines(pkg: ToolPackageSummary): string[] {
   return [
-    `${pkg.title ?? pkg.name} (${pkg.name})`,
+    `${pkg.title ?? pkg.name} (${pkg.name})${pkg.pending ? '  (waits for the owner)' : ''}`,
     ...(pkg.describe === undefined ? [] : [`  ${pkg.describe}`]),
     `  flake      ${pkg.flake.ref}  (locked ${pkg.flake.lock})`,
     `  skill      ${String(pkg.skillFiles)} file${pkg.skillFiles === 1 ? '' : 's'}`,
@@ -66,6 +69,9 @@ export function renderAdd(answer: ToolAddAnswer): string {
     lines.push('Sign-in: needed. It waits on the sign-in list until you sign in (or skip it with --skip-sign-in).');
   return `${lines.join('\n')}\n`;
 }
+
+/** The writer kept the change for the owner: it is neither done nor refused. */
+export const renderHeld = (answer: ToolHeldAnswer): string => `${answer.sentence}\n`;
 
 export function renderRemove(answer: ToolRemoveAnswer): string {
   const lines = [`Removed ${answer.tool} · ${answer.install} from ${answer.project.name}.`];

@@ -38,9 +38,13 @@ const projects = definePlugin({
   provides: { projects: ProjectsPort },
 });
 
+/** What Gate's judge says of the next config write: `apply` puts it into effect, `hold` keeps it for the owner. */
+const verdict: { current: 'apply' | 'hold' } = { current: 'apply' };
+
 const homes: string[] = [];
 const hosts: RunningHost[] = [];
 afterEach(async () => {
+  verdict.current = 'apply';
   for (const host of hosts.splice(0)) await host.stop();
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
@@ -54,7 +58,7 @@ async function boot(home: string): Promise<RunningHost> {
         build: () => ({
           provides: {
             admission: Object.assign(new StandInAdmission(() => ownerStanding()), {
-              judgeConfigWrite: () => 'apply' as const,
+              judgeConfigWrite: () => verdict.current,
             }),
           },
         }),
@@ -222,5 +226,40 @@ describe('a daemon with tools', () => {
     await Bun.sleep(400);
     const row = (await call(host, 'GET', '/v1/tools')).json.installs[0];
     expect(row.secrets.every((secret: { reference: string }) => secret.reference.startsWith('${secret:'))).toBe(true);
+  }, 60_000);
+
+  test('a held add answers 202, its package waits for the owner, and no later add can drop it (the real writer, a real held file)', async () => {
+    const home = await newHome();
+    const host = await boot(home);
+    verdict.current = 'hold';
+    const held = await call(host, 'POST', '/v1/tools/installs', {
+      project: 'ferretry',
+      as: 'personal',
+      package: { manifest: manifest(), skill: skill() },
+    });
+    expect(held.status, JSON.stringify(held.json)).toBe(202);
+    expect(held.json).toMatchObject({ held: true, sentence: expect.stringContaining('waits for the owner') });
+    verdict.current = 'apply';
+
+    // Nothing is in effect, the package is stored and PENDING, and a by-name add of it is refused.
+    const listed = (await call(host, 'GET', '/v1/tools')).json;
+    expect(listed.installs).toEqual([]);
+    expect(listed.packages).toMatchObject([{ name: 'aws', installs: 0, pending: true }]);
+    const byName = await call(host, 'POST', '/v1/tools/installs', { project: 'ferretry', as: 'work', tool: 'aws' });
+    expect(byName.status).toBe(409);
+    expect(byName.json.message ?? byName.json.error).toContain('waits for the owner');
+
+    // A second add to the project would be written to BOTH versions with the whole tools key and drop the held aws: refused.
+    const jq = {
+      manifest: manifest({ name: 'jq', setup: { kind: 'none' }, expiry: 'never', secrets: [] }),
+      skill: skill(),
+    };
+    const second = await call(host, 'POST', '/v1/tools/installs', { project: 'ferretry', as: 'one', package: jq });
+    expect(second.status).toBe(409);
+    expect(second.json.message ?? second.json.error).toContain('waits for the owner');
+    const file = await readFile(join(home, 'config/tool-installs', `${PROJECT.id}.yaml`), 'utf8');
+    expect(file).toContain('aws:');
+    expect(file).not.toContain('jq:');
+    expect(await readdir(join(home, 'state/tools/packages'))).toEqual(['aws']);
   }, 60_000);
 });

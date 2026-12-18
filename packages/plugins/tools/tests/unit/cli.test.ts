@@ -43,7 +43,7 @@ class FakeFolder implements PackageFolder {
 
 /** A client that answers each route from the daemon's real service, so the verbs are checked against real answers. */
 function harness(folder: PackageFolder = new FakeFolder()) {
-  const { service } = world();
+  const { service, installs } = world();
   const out: string[] = [];
   const err: string[] = [];
   const calls: { route: string; init: unknown }[] = [];
@@ -73,7 +73,7 @@ function harness(folder: PackageFolder = new FakeFolder()) {
   const verbs = buildToolVerbs(client, io, folder);
   const run = async (verb: keyof typeof verbs, args: string[], options: VerbInvocation['options'] = {}) =>
     await verbs[verb]({ args, options } as VerbInvocation);
-  return { run, out, err, calls };
+  return { run, out, err, calls, installs };
 }
 
 describe('fy tool add', () => {
@@ -186,6 +186,34 @@ describe('the other verbs', () => {
     await run('tool rm', ['aws', 'personal']);
     expect(out.join('')).toContain('so aws and its skill were removed');
     expect(err).toEqual([]);
+  });
+
+  test('a change the writer held for the owner is said as it is, exit 0, never as done', async () => {
+    const { run, out, installs } = harness();
+    installs.holdNext.add(ID_A);
+    expect(await run('tool add', ['/pkg'], { project: 'ferretry', as: 'personal' })).toBe(0);
+    expect(out.join('')).toContain('waits for the owner');
+    expect(out.join('')).not.toContain('Installed');
+    out.length = 0;
+    await run('tool ls', []);
+    expect(out.join('')).toContain('aws  0 installs');
+    expect(out.join('')).toContain('(waits for the owner)');
+    out.length = 0;
+    await run('tool show', ['aws']);
+    expect(out.join('')).toContain('AWS (aws)  (waits for the owner)');
+    installs.heldProjects.clear();
+    await run('tool add', ['/pkg'], { project: 'ferretry', as: 'personal' });
+    await run('tool add', ['aws'], { project: 'ferretry', as: 'work' });
+    installs.heldProjects.clear();
+    installs.holdNext.add(ID_A);
+    out.length = 0;
+    expect(await run('tool use', ['aws', 'work'])).toBe(0);
+    expect(out.join('')).toContain('waits for the owner');
+    installs.heldProjects.clear();
+    installs.holdNext.add(ID_A);
+    out.length = 0;
+    expect(await run('tool rm', ['aws', 'work'], { json: true })).toBe(0);
+    expect(JSON.parse(out.join(''))).toMatchObject({ held: true });
   });
 
   test('a missing name is a usage error', async () => {
