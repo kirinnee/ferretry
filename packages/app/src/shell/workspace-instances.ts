@@ -6,7 +6,7 @@ export interface WorkspaceInstance {
 }
 export interface InstanceActions {
   select(): void;
-  /** Rejecting keeps the tab open. T3/T5 can insert their close policy here. */
+  /** Rejecting, or resolving `false` (the person declined), keeps the tab open. T3/T5 insert their close policy here. */
   close(): unknown;
 }
 export class WorkspaceInstances {
@@ -59,7 +59,7 @@ export class WorkspaceInstances {
     else this.#emit();
   }
   async close(key: string): Promise<void> {
-    await this.#actions.get(key)?.close();
+    if ((await this.#actions.get(key)?.close()) === false) return;
     this.remove(key);
   }
 }

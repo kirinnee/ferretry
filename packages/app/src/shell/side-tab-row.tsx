@@ -92,7 +92,7 @@ export function SideTabRow({
           role="tablist"
           aria-label={label}
           aria-orientation="horizontal"
-          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
+          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] max-md:-my-2 max-md:py-2"
           data-tab-list=""
           ref={row}
         >
@@ -130,7 +130,7 @@ export function SideTabRow({
                   type="button"
                   aria-label={`Close ${tab.label}`}
                   disabled={closing.has(tab.key)}
-                  className="kt-tab w-6 shrink-0 justify-center !px-0"
+                  className="kt-tab w-6 shrink-0 justify-center !px-0 max-md:-my-2 max-md:!h-11 max-md:!w-11"
                   onClick={() => void close(tab.key)}
                   data-close-instance={tab.key}
                 >

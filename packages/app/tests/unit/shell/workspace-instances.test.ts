@@ -60,6 +60,15 @@ describe('per-ferret instance tabs', () => {
     subject.remove(tab.key);
     expect(other.list()).toEqual([tab]);
   });
+  it('keeps the tab, without an error, when the panel declines the close', async () => {
+    // Arrange
+    const subject = new WorkspaceInstances();
+    subject.open(tab, { select: () => {}, close: () => false });
+    // Act
+    await subject.close(tab.key);
+    // Assert
+    expect(subject.list()).toEqual([tab]);
+  });
   it('notifies subscribers, preserves snapshots on unchanged reads and selects the neighbour on close', async () => {
     // Arrange
     const subject = new WorkspaceInstances();
