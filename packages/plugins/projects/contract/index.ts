@@ -8,6 +8,7 @@ export * from './port.ts';
 export * from './repos.ts';
 export * from './removal.ts';
 export * from './settings.ts';
+export * from './settings-copy.ts';
 export * from './state-def.ts';
 export * from './suggestions.ts';
 export * from './wire.ts';

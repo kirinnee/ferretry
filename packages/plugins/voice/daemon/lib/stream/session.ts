@@ -487,7 +487,9 @@ export class VoiceStream implements SocketHandler {
     const upTo = Math.min(at, this.lastSpeechEnd + LEAD_IN);
     if (upTo <= this.pushedTo) return;
     const piece = this.speaker.feed(this.samples.slice(this.pushedTo, upTo));
-    const heard = await (await this.stream()).push(piece);
+    const stream = await this.stream();
+    const heard = await stream.push(piece);
+    this.speaker.heard(heard, stream.decoded);
     this.pushedTo = upTo;
     if (this.phase === 'hearing' && heard !== undefined)
       this.setWords(this.keywords?.withKeyword(heard) ?? heard, false);

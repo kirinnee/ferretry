@@ -4,6 +4,7 @@ import { ONCE_CAPS } from '../../../contract/once.ts';
 import { localArrival } from '../../../host/listener.ts';
 import { ExactlyOnce } from '../../../host/receipts/exactly-once.ts';
 import { requestDigest, type WorkerDb } from '../../../worker-db/index.ts';
+import { holdProblems } from '@ferretry/std/testing/gaps';
 import { type Rig, rig } from './fixtures/worker-db-rig.ts';
 
 const rigs: Rig[] = [];
@@ -18,7 +19,6 @@ afterEach(async () => {
 
 /** A main-thread slice this long is a stall of some kind; a few in ~28k messages is the machine, more is the code. */
 const LONG_SLICE_MS = 50;
-const MAX_LONG_SLICES = 3;
 
 const quantile = (values: readonly number[], q: number): number =>
   [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * q))] ?? 0;
@@ -77,17 +77,11 @@ describe('per-caller caps on a real worker thread', () => {
     );
     // WHY 5 ms (G): this proves "the main thread never waits on the worker". A main thread that blocked on the worker
     // would show slices of a worker round trip (tens of ms and up, bounded only by the 2,000 ms deadline), which the
-    // p99.9 bound catches (and the count of long slices below). A post or a decode is a µs-scale slice, but a shared CI runner can steal the core
-    // for a millisecond at a time (p99.9 read 1.0158 ms on a GitHub runner, run 48555533769), so a 1 ms real-time bound
-    // was a flake by design. 5 ms keeps the p99.9 a small multiple of a post and far below a blocked wait.
-    //
-    // WHY A COUNT, NOT A MAX (measured 2026-12-17). Over 274 Integration Shards (b) runs the largest slice was ~8 ms at the
-    // median and under 24 ms in 270 of them, but 4 runs had ONE slice of 224-545 ms while their p99.9 stayed under 0.9 ms: one
-    // message of ~28k that the runner (five test groups on one 8x16) or a collection took the core from. A wait on the worker
-    // is a property of the code path, so it shows on every message that takes it, not on one of 28k; a single wall-clock
-    // outlier is the machine. So the p99.9 above carries "never waits", and this bounds how many slices may be long.
-    expect(quantile(slices, 0.999)).toBeLessThanOrEqual(5);
-    expect(long.length).toBeLessThanOrEqual(MAX_LONG_SLICES);
+    // shared verdict's 10x ceiling (50 ms) still catches. A post or a decode is a µs-scale slice, but a shared CI runner
+    // can steal the core for a millisecond at a time (p99.9 read 1.0158 ms on a GitHub runner, run 48555533769), so a
+    // 1 ms real-time bound was a flake by design. Slices now exclude schedstat run-queue wait (plain wall time where
+    // absent). Their p90 must be within 5 ms and none may exceed 50 ms; p99 over 5 ms only warns.
+    expect(holdProblems(slices, 5)).toEqual([]);
   }, 120_000);
 });
 

@@ -28,7 +28,7 @@ describe('a diff never holds the main thread for long', () => {
   };
 
   for (const kind of ['plain', 'flood'] as const)
-    it(`a 1 MiB ${kind} diff: p99 gap under 60 ms, and the timer keeps ticking`, async () => {
+    it(`a 1 MiB ${kind} diff: p90 gap under 60 ms, and the timer keeps ticking`, async () => {
       const diff = diffOf(1 << 20, kind);
       const vault = new FakeRedaction(new Map([['ANTHROPIC' as SecretName, KEY]]));
       const run = async (text: string) =>

@@ -114,7 +114,7 @@ describe('a healthy tunnel and a stalled one', () => {
     expect(r.network.sent.get(RELAY_HOST) ?? []).toEqual([]);
     const choice = r.router.choice(r.fx.daemonId);
     expect(choice).toMatchObject({ ok: true, method: { kind: 'tunnel' }, passedOver: [] });
-    expect(choice?.reason).toBe('Connected over Cloudflare tunnel.');
+    expect(choice?.reason).toBe('Connected over Cloudflare tunnel — it answered first when this page opened.');
     // Nothing is held for later: the head start timer firing now would dial nothing.
     r.timers.fireExactly(HEAD_START_MS);
     await pause();
@@ -331,7 +331,7 @@ describe('Auto races the tunnel and the relay after direct and WebRTC', () => {
   });
 });
 
-describe('the remembered winner, within one page', () => {
+describe('the remembered winner, within one page (the sticky winner: carrier-sticky-winner.test.ts)', () => {
   test('a remembered relay is tried alone: a dead tunnel does not add its head start to every request', async () => {
     const { r, ask } = await open({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
     const first = ask();
@@ -344,13 +344,12 @@ describe('the remembered winner, within one page', () => {
     r.fx.layer.close();
   });
 
-  test('a remembered tunnel is raced again, tunnel first', async () => {
+  test('a remembered tunnel is tried alone too: the page does not race again while it carries', async () => {
     const { r, ask } = await open({ [TUNNEL_HOST]: carries('tunnel'), [RELAY_HOST]: carries('relay') });
     expect(await ask()).toBe(200);
     const dialledBefore = r.network.dialled.length;
     expect(await ask()).toBe(200);
     expect(hostsOf(r.network.dialled.slice(dialledBefore))).toEqual([TUNNEL_HOST]);
-    expect(r.timers.pending.map(timer => timer.ms)).toContain(HEAD_START_MS);
     r.fx.layer.close();
   });
 });

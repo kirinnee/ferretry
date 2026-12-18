@@ -35,6 +35,11 @@ export interface LoaderSnapshot {
 }
 
 export interface DaemonLoaderPorts {
+  /**
+   * Whether the daemon may be asked for its list NOW. Read at the start of every run, the queued one included, because the
+   * daemon's standing can change while a read is in flight: one blocked whole since the refresh was asked is not asked.
+   */
+  readonly mayRead: () => boolean;
   readonly read: () => Promise<unknown>;
   readonly verify: (body: unknown) => Promise<ListVerdict>;
   readonly resolve: (list: VerifiedPluginList) => Promise<ReadonlyMap<string, Resolution>>;
@@ -87,6 +92,8 @@ export class DaemonLoader {
   }
 
   async #once(): Promise<void> {
+    // The one read boundary every run passes: a daemon that may not be asked now is not asked, and nothing held changes.
+    if (!this.ports.mayRead()) return;
     let body: unknown;
     try {
       body = await this.ports.read();
