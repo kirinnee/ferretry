@@ -169,7 +169,6 @@ export const readsOpenBoard = (request: TaskActionRequest): boolean => {
     case 'snooze':
     case 'visibility':
     case 'drop':
-    case 'reopen':
     case 'clarify':
     case 'adopt':
       return false;
@@ -193,6 +192,8 @@ export const writesDependencyGraph = (request: TaskActionRequest): boolean => {
   switch (request.action) {
     case 'depend':
     case 'undepend':
+    // A reopen of a dropped task brings its recorded Work holds back: it is judged on the whole graph, alone.
+    case 'reopen':
     case 'reparent':
       return true;
     case 'block':

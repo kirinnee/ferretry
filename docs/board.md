@@ -1605,7 +1605,8 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` section (read by the spec contract: `specSectionLines`) has
   **exactly one** non-blank source line in total and it is "merged green" (any case, an optional final
   full stop, at most three leading spaces, no leading tab). Comments, fence delimiters, indented examples and continuations
-  all count; another non-blank line leaves the move to a person. And every pull request the task still has (one closed without merging is let go) is
+  all count; another non-blank line leaves the move to a person. Line endings are read as LF (CRLF and a lone CR are normalised first), and the section ends only at
+  a CommonMark heading boundary: `#` to `######` followed by a space, a tab or the end of the line (never a non-breaking space or a vertical tab). And every pull request the task still has (one closed without merging is let go) is
   merged with its checks passing **on the head** (the checks rollup is of the PR's head commit, carried as `checksRevision`; a rollup of
   another commit, or none, is not green), and the task waits on nothing (the shared dependency rule). Any other words, a second check or
   a negation leave the move to a person. The watcher judges a Work task at `work` on a stable cache too, and keeps polling a
@@ -1646,10 +1647,14 @@ its Work facts, any other from the category of its lane). A task with an open bl
 (spec-after): unblock it first`) and the existing wait stays; `shipped` may still swap for `released`.
 - **The old external wait** (`blocked`) reads as a `someone-else` block, and `unblock --kind someone-else` frees it; nothing is rewritten
   until that write. `shipped` and `released` are the older spellings of kinds that wait on a task, so they are not kinds of the world.
-- **Cycles.** A block on a task is judged on every write that leaves it open, and a loop of open blocks is refused, naming the loop
+- **Cycles.** ONE rule, `blockCycle` over `effectiveBlocks` (`work/holds.ts`), judges EVERY write that can add or revive an edge: `depend` (either
+  spelling), a fan-out, the clash queue (the wait it would add, and the shipping-unit walk) and `reopen`. A loop of open blocks is refused, naming the loop
   (`&F1 -> &F2 -> &F1`). Only an edge a person or the owner freed (`freedAt`, an override) is history: one freed by a DERIVED event
-  (built, done, a release, an approval) still counts, because that event can un-happen (a task moved back out of Merged). A loop through `spec-after` is refused too, though it need not deadlock; say what is waited for with
-  another kind or `--freed-by`. The older `shipped`/`released` spelling keeps its walk over every dependency.
+  (built, done, a release, an approval) still counts, because that event can un-happen (a task moved back out of Merged). A recorded Work hold
+  (a fan-out, a mitigation, a scoping task) stays an edge when its visible wait was deleted and when its child is closed, because closing is
+  reversible; it leaves the graph only when the parent replaces the outcome, the child is dropped or ended unbuilt, or the owner overrides or frees it.
+  A `reopen` of a dropped fan-out child brings its hold back, so it is refused with the same sentence as `depend` when that would close a loop. A loop
+  through `spec-after` is refused too, though it need not deadlock; say what is waited for with another kind or `--freed-by`.
 - **CLI.** `fy task block <id> <why…> --kind <k> [--on <task>] [--freed-by <event>] [--nudge <iso>]` (with `--on` it is the same
   as `fy task depend <id> <task> --until <k>`; without it, a block on the world), `fy task unblock <id> --kind <k> [--on <task>]`.
   One open block of a kind per task on the world. With no `--kind` the old external wait is untouched.
@@ -1690,7 +1695,7 @@ for that feature to be built before merging."_ (&I38; the design is
 - **Never queued:** a task in the same shipping unit — the same shipping task, an umbrella lead and the tasks under
   it, or a PR in flight they both link (an old merged PR they both kept does not count, and a child with its own PR
   is a separate merge from its lead's) — a task it already depends on, one it took out of its queue with
-  `fy task undepend`, and a wait that would close a cycle between tasks or between two PRs' units (that clash leaves
+  `fy task undepend`, and a wait that would close a cycle between tasks (the one `blockCycle` rule, recorded Work holds included) or between two PRs' units (that clash leaves
   a note instead). The rule is `ShippingUnits` in `packages/daemon/src/lib/board/shipping-unit.ts`.
 - **One invariant, enforced at the end of every write that changed what the queue judges.** There is ONE view of a task,
   `queueView` in `queue-view.ts`: the task with only what is known to be unread taken out (its event window, its prose, its display

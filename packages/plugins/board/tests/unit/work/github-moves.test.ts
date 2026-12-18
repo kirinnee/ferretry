@@ -160,10 +160,22 @@ describe('githubMoved', () => {
     ['noncanonical heading', '### Built check\nmerged green'],
     ['noncanonical capitalization', '## BUILT CHECK\nmerged green'],
     ['heading suffix', '## Built check later\nmerged green'],
+    ['round 8 NBSP heading', '## Built check\nmerged green\n##\u00a0Verification\nRun the staging smoke test.'],
+    ['round 8 vertical-tab heading', '## Built check\nmerged green\n#\vVerification\nRun the staging smoke test.'],
+    ['round 8 CRLF heading boundary', '## Built check\r\nmerged green\r\n\u2003## Verification\r\nRun the smoke test.'],
+    ['round 8 lone CR line', '## Built check\rmerged green\rRun the staging smoke test.'],
   ])('should leave the automatic build to a human: %s', async (_name, spec) => {
     const task = makeTask({}, [pr()], spec);
     should((await moved(task)).task).equal(null);
     should(task.work?.stage).equal('work');
+  });
+
+  it('should build on a CRLF merge-only spec like its LF twin (round 8)', async () => {
+    const spec =
+      '## Goal\r\n\r\nShip it.\r\n\r\n## Built check\r\n\r\nmerged green\r\n\r\n## Rollback\r\nRevert the change.';
+    should(asksMergedGreen(spec)).equal(true);
+    should(asksMergedGreen(spec.replaceAll('\r\n', '\n'))).equal(true);
+    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
   });
 
   it.each(['## Rollback', '#', '###### Rollback'])(

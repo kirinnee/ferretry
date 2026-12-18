@@ -61,36 +61,51 @@ export const holdsOf = (
 };
 
 /**
- * The effective edges for BOTH dependency writers: live dependency rows plus unfinished recorded Work holds.
- * Deleting or overriding a visible wait does not release its recorded hold. Only dependency rows explicitly freed
- * or overridden disappear; a derived event may be undone, so its dependency still participates in cycle refusal.
+ * The tasks recorded holds keep `task` waiting on, for the one cycle rule: an unfinished hold, and a hold on a child whose
+ * lane is closed (closing is reversible, so the edge still counts: "an edge freed by a derived event still counts, because
+ * that event can un-happen"). A child that was dropped or ended unbuilt, or a Work child at `done`, holds nothing. The
+ * hold leaves this list only when the parent replaces the outcome, or the owner overrides or frees the visible wait.
  */
-export const effectiveBlocks = (
-  task: Task,
-  index: BoardIndex,
-  closed: (child: Task) => boolean,
-): readonly SchedulerBlock[] => {
+export const recordedHolds = (task: Task, index: BoardIndex): readonly TaskRef[] => {
   const resolve = (ids: readonly TaskId[]): readonly Task[] => ids.flatMap(id => index.get({ id }) ?? []);
   const outcome = task.work?.discovery?.outcome;
   const fannedOut = outcome?.outcome === 'fanned-out' ? outcome.children : [];
-  const holds = holdsOf(task, resolve(task.work?.made ?? []), fannedOut, resolve(fannedOut), closed);
-  return [
-    ...task.dependsOn
-      .filter(
-        dependency =>
-          index.isLocal(dependency.task) && dependency.freedAt === undefined && dependency.override === undefined,
-      )
-      .map(dependency => ({
-        kind: kindOfUntil(dependency.until),
-        on: dependency.task.id,
-        freedBy: freedEventOf(dependency.until, dependency.freedBy),
-        open: true,
-      })),
-    ...[...holds.mitigation, ...holds.scoping, ...holds.fanned].map(held => ({
-      kind: 'done-after',
-      on: held.id,
-      freedBy: 'done',
+  const holds = holdsOf(task, resolve(task.work?.made ?? []), fannedOut, resolve(fannedOut), () => false);
+  return [...holds.mitigation, ...holds.scoping, ...holds.fanned];
+};
+
+/**
+ * The tasks whose recorded fan-out names `child`. Reopening a dropped child brings that hold back. Only a legacy child (no Work
+ * block) can be reopened by lane, so the holds a triage records on its own children (mitigation, scoping) never come back this way.
+ */
+export const holdersOf = (child: Task, index: BoardIndex): readonly Task[] =>
+  index.cards.filter(task => {
+    const outcome = task.work?.discovery?.outcome;
+    return task.id !== child.id && outcome?.outcome === 'fanned-out' && outcome.children.includes(child.id);
+  });
+
+/**
+ * The effective edges for EVERY write that can add or revive an edge (`depend`, fan-out, the clash queue, `reopen`): live
+ * dependency rows plus the recorded Work holds. Deleting or overriding a visible wait does not release its recorded hold.
+ * Only dependency rows explicitly freed or overridden disappear; a derived event may be undone, so its dependency still
+ * participates in cycle refusal.
+ */
+export const effectiveBlocks = (task: Task, index: BoardIndex): readonly SchedulerBlock[] => [
+  ...task.dependsOn
+    .filter(
+      dependency =>
+        index.isLocal(dependency.task) && dependency.freedAt === undefined && dependency.override === undefined,
+    )
+    .map(dependency => ({
+      kind: kindOfUntil(dependency.until),
+      on: dependency.task.id,
+      freedBy: freedEventOf(dependency.until, dependency.freedBy),
       open: true,
     })),
-  ];
-};
+  ...recordedHolds(task, index).map(held => ({
+    kind: 'done-after',
+    on: held.id,
+    freedBy: 'done',
+    open: true,
+  })),
+];

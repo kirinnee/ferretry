@@ -23,13 +23,13 @@ const MERGED_GREEN = /^merged green\.?\s*$/i;
  */
 export const asksMergedGreen = (markdown: string | undefined): boolean => {
   if (markdown === undefined || markdown.includes('<!--')) return false;
-  const lines = markdown.split('\n');
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const headings = lines.flatMap((line, index) => (/^\s*#{1,6}\s*built check\b/i.test(line) ? [index] : []));
   if (headings.length !== 1) return false;
   const start = headings[0]!;
   if (!/^## Built check *$/.test(lines[start]!)) return false;
   const after = lines.slice(start + 1);
-  const boundary = after.findIndex(line => /^#{1,6}(\s|$)/.test(line));
+  const boundary = after.findIndex(line => /^#{1,6}([ \t]|$)/.test(line));
   const content = (boundary === -1 ? after : after.slice(0, boundary)).filter(line => line.trim() !== '');
   return content.length === 1 && MERGED_GREEN.test(content[0]!);
 };

@@ -22,7 +22,9 @@ import {
   endedUnbuilt,
   isShipWait,
 } from '../../../contract/index.ts';
-import { BoardIndex, blockerDone, dependencyCycle, dependencyStatus, type LaneSets } from './graph.ts';
+import { BoardIndex, blockerDone, dependencyStatus, type LaneSets } from './graph.ts';
+import { blockCycle } from '../work/blocks-service.ts';
+import { recordedHolds } from '../work/holds.ts';
 import { ClaimOrder } from './claim-order.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 import { queueBoard } from './queue-view.ts';
@@ -139,6 +141,11 @@ const unitWaits = (index: BoardIndex, laneSets: LaneSets, units: ShippingUnits):
       if (blockerDone(blocker, dependency.until, laneSets, undefined, dependency.freedBy)) continue;
       for (const from of units.rides(task)) addEdge(edges, from, units.key(blocker));
     }
+    // A recorded Work hold is an edge too (the one cycle rule, `effectiveBlocks`): a closed child still counts, it can reopen.
+    for (const held of recordedHolds(task, index)) {
+      const target = index.get(held);
+      if (target !== undefined) for (const from of units.rides(task)) addEdge(edges, from, units.key(target));
+    }
   }
   return edges;
 };
@@ -209,7 +216,7 @@ export const planClashes = (
         ...pair,
       };
       edges ??= unitWaits(index, laneSets, units);
-      const cycle = dependencyCycle(index, task.id, clash.card);
+      const cycle = blockCycle(index, task.id, clash.card);
       if (cycle !== null) {
         unqueued.push({ ...clash, why: `${formatTaskRef(target)} already waits on this task (${cycle})` });
       } else if (reaches(edges, key, units.rides(task))) {
