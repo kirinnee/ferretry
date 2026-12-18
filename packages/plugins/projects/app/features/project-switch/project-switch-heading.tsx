@@ -12,6 +12,7 @@ import type { ProjectsClient } from '../../lib/client.ts';
 import { projectsStoreFor } from '../../views/context.ts';
 import { useProjectPins } from './pins-store.ts';
 import { ProjectSwitchSheet } from './project-switch-sheet.tsx';
+import { useProjectOpened } from './opened-store.ts';
 
 export function ProjectSwitchHeading({
   client,
@@ -34,6 +35,7 @@ export function ProjectSwitchHeading({
   const [open, setOpen] = useState(false);
   const projects = useProjects(projectsStoreFor(client));
   const { pins, toggle } = useProjectPins();
+  const opened = useProjectOpened(daemon, project.id);
   const phone = useLayoutMode() === 'drawer';
   return (
     <>
@@ -58,6 +60,7 @@ export function ProjectSwitchHeading({
         presentation={phone ? 'sheet' : 'dialog'}
         projects={projects}
         pins={pins}
+        opened={opened}
         daemon={daemon}
         currentId={project.id}
         onTogglePin={toggle}

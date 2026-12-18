@@ -233,10 +233,22 @@ export function ProjectsHub({
   const archivedN = archivedCount(rows);
   // The filter is gone once nothing is archived, so a reader is never left looking at an empty Archived view.
   const showing: ProjectsView = archivedN === 0 ? 'active' : view;
-  // The pin belongs to the machine the row opens, as the sheet's does.
-  const keyOf = (row: ListedProject): string =>
-    pinKey(row.group === undefined ? (daemon ?? '') : row.group.primary.daemon, row.project.id);
-  const listed = pinnedFirst(inView(rows, showing), row => pins?.keys.indexOf(keyOf(row)) ?? -1);
+  // Any machine's pin pins the grouped row; its board and main link still open their own machine.
+  const keysOf = (row: ListedProject): readonly string[] =>
+    row.group === undefined
+      ? [pinKey(daemon ?? '', row.project.id)]
+      : row.group.chips.map(chip => pinKey(chip.daemon, chip.project.id));
+  const pinPlace = (row: ListedProject): number => pins?.keys.findIndex(key => keysOf(row).includes(key)) ?? -1;
+  const toggleRow = (row: ListedProject): void => {
+    if (pins === undefined) return;
+    const pinned = pins.keys.filter(key => keysOf(row).includes(key));
+    if (pinned.length > 0) {
+      for (const key of pinned) pins.toggle(key);
+    } else {
+      pins.toggle(pinKey(row.group?.primary.daemon ?? daemon ?? '', row.project.id));
+    }
+  };
+  const listed = pinnedFirst(inView(rows, showing), pinPlace);
   const loading = slice.status === 'idle' || slice.status === 'loading';
 
   const submit = (request: RegisterProjectRequest): void => {
@@ -420,10 +432,8 @@ export function ProjectsHub({
                     project={project}
                     group={group}
                     now={now}
-                    pinned={pins?.keys.includes(keyOf({ key, project, group, here })) === true}
-                    onTogglePin={
-                      pins === undefined ? undefined : () => pins.toggle(keyOf({ key, project, group, here }))
-                    }
+                    pinned={pinPlace({ key, project, group, here }) >= 0}
+                    onTogglePin={pins === undefined ? undefined : () => toggleRow({ key, project, group, here })}
                   />
                 ))}
               </ul>

@@ -3,6 +3,7 @@ import { Icon } from './icons.tsx';
 import { type NavTarget, useNavTargets } from './nav-targets.ts';
 import { useShell } from './context.tsx';
 import { Link } from './pages.tsx';
+import { BottomNavShortcuts } from './nav-shortcuts.tsx';
 
 /**
  * THE APP'S DESTINATIONS, once, in the places they are drawn: DOCKED at the foot of the left drawer (the default, r11 S1: a row
@@ -120,6 +121,7 @@ export function BottomNav({ daemon }: { readonly daemon: string | undefined }) {
           </Link>
         );
       })}
+      <BottomNavShortcuts />
     </nav>
   );
 }

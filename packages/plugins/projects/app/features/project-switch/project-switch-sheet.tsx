@@ -21,6 +21,7 @@ export interface ProjectSwitchSheetProps {
   readonly presentation: 'sheet' | 'dialog';
   readonly projects: readonly ProjectInfo[];
   readonly pins: readonly string[];
+  readonly opened?: Readonly<Record<string, number>>;
   readonly daemon: string;
   readonly currentId: string;
   readonly onPick: (projectId: string) => void;
@@ -65,12 +66,12 @@ function Row({
   );
 }
 
-function Body({ projects, pins, daemon, currentId, onPick, onTogglePin }: ProjectSwitchSheetProps) {
+function Body({ projects, pins, opened, daemon, currentId, onPick, onTogglePin }: ProjectSwitchSheetProps) {
   const [query, setQuery] = useState('');
-  const sections = switchSections({ projects, pins, daemon, currentId, query });
+  const sections = switchSections({ projects, pins, opened, daemon, currentId, query });
   return (
-    <div className="grid min-h-0 flex-1 content-start gap-sm px-panel pb-panel" data-switch-body="">
-      <label className="relative block">
+    <div className="flex min-h-0 flex-1 flex-col gap-sm px-panel pb-panel" data-switch-body="">
+      <label className="relative block shrink-0">
         <span className="sr-only">Search projects</span>
         <Search
           className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
@@ -87,7 +88,7 @@ function Body({ projects, pins, daemon, currentId, onPick, onTogglePin }: Projec
           data-switch-search=""
         />
       </label>
-      <div className="min-h-0 overflow-y-auto" data-switch-list="">
+      <div className="min-h-0 flex-1 overflow-y-auto" data-switch-list="">
         {sections.length === 0 ? (
           <p className="m-0 text-meta text-faint" role="status" data-switch-empty="">
             {query.trim() === '' ? 'No projects to switch to yet.' : `No project matches “${query.trim()}”.`}
@@ -154,11 +155,11 @@ function SwitchDialog(props: ProjectSwitchSheetProps) {
         onKeyDown={onKeyDown}
         className="kt-panel relative flex max-h-[min(86dvh,640px)] w-full max-w-md flex-col overflow-hidden p-0 shadow-popover focus:outline-none"
       >
-        <header className="flex min-w-0 items-center gap-sm border-b border-border-soft px-panel py-3">
+        <header className="flex min-w-0 shrink-0 items-center gap-sm border-b border-border-soft px-panel py-3">
           <Heading id={titleId} />
           <CloseButton onClose={onClose} />
         </header>
-        <div className="pt-panel">
+        <div className="flex min-h-0 flex-1 flex-col pt-panel">
           <Body {...props} />
         </div>
       </div>

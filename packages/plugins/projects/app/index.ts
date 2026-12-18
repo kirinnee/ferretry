@@ -11,6 +11,7 @@ import { readManagedCheckouts } from './features/worktrees/worktrees-api.ts';
 import { browserScopeNavigation } from './lib/project-scope.ts';
 import { workProjectNamesList } from './lib/work-project-names.ts';
 import { projectsStoreFor } from './views/context.ts';
+import { projectNavShortcuts } from './features/project-switch/nav-shortcuts.ts';
 
 /** Conversation's hook (`CONVERSATION_WORK_PROJECT_NAMES_HOOK`), given by name: the name and the shape are the whole agreement. */
 const WORK_PROJECT_NAMES_HOOK = 'conversation.work-project-names';
@@ -100,6 +101,7 @@ export default provideToShell(
   }),
   {
     commands: projectsCommands,
+    navShortcuts: ({ client, daemon }) => projectNavShortcuts(projectsStoreFor(client), daemon),
     // Conversation's work search names a card's project: the one list of project names, read once per daemon.
     hooks: {
       [WORK_PROJECT_NAMES_HOOK]: ({ client }) => workProjectNamesList(client),

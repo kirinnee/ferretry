@@ -6,6 +6,8 @@ import { ProjectSwitchHeading } from '../../../app/features/project-switch/proje
 import { ProjectSwitchSheet } from '../../../app/features/project-switch/project-switch-sheet.tsx';
 import { pinKey } from '../../../app/features/project-switch/switch-model.ts';
 import { projectsStoreFor } from '../../../app/views/context.ts';
+import { deviceOpened } from '../../../app/features/project-switch/opened-store.ts';
+import { groupProjects } from '../../../app/lib/machine-groups.ts';
 import { ProjectCard } from '../../../app/views/project-card.tsx';
 import { ProjectsHub } from '../../../app/views/projects-hub.tsx';
 import { clickEvent, PROJECT, scripted, typeInto } from './support/client.ts';
@@ -150,6 +152,7 @@ describe('ProjectSwitchHeading', () => {
       </RouterProvider>,
     );
     const opener = must(mounted.container.querySelector('[data-project-switch-open]'), 'the name button');
+    expect(deviceOpened.snapshot()[pinKey('d1', ALPHA.id)]).toBeGreaterThan(0);
     expect(opener.textContent).toBe('alpha');
     expect(mounted.container.querySelector('h1')).not.toBeNull();
     await press(opener);
@@ -264,6 +267,53 @@ describe('a pin on the Projects list', () => {
       />,
     );
     expect(mounted.container.querySelector('[data-project-pin]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('pins a two-machine group from either copy and unpins all its keys without changing its board routes', async () => {
+    const copied = {
+      ...CHARLIE,
+      repos: [{ path: '.', remote: 'https://github.com/fake-org/shared', provider: 'github' as const }],
+    };
+    const remote = ProjectInfoSchema.parse({ ...copied, id: id(4), name: 'remote-charlie' });
+    const groups = groupProjects(
+      [
+        { daemon: 'laptop', machine: 'Laptop', reachable: true, readAt: 1, projects: [ALPHA, copied] },
+        { daemon: 'box', machine: 'Box', reachable: true, readAt: 1, projects: [remote] },
+      ],
+      'laptop',
+    );
+    const toggled: string[] = [];
+    const keys = [pinKey('box', remote.id), pinKey('laptop', copied.id)];
+    const hub = (keys: readonly string[]) => (
+      <ProjectsHub
+        slice={{ projects: [ALPHA, copied], status: 'ready', error: null, readAt: 1 }}
+        groups={groups}
+        suggestions={[]}
+        suggestionsError={null}
+        status={null}
+        onRegister={() => Promise.resolve(true)}
+        onDismiss={() => {}}
+        now={0}
+        daemon="laptop"
+        pins={{ keys, toggle: key => toggled.push(key) }}
+      />
+    );
+    const mounted = await mount(hub([keys[0] as string]));
+    expect(
+      [...mounted.container.querySelectorAll('[data-project-card]')].map(card =>
+        card.getAttribute('data-project-card'),
+      ),
+    ).toEqual(['charlie', 'alpha']);
+    const card = must(mounted.container.querySelector('[data-project-card="charlie"]'), 'the group');
+    const pin = must(card.querySelector('[data-project-pin]'), 'the group pin');
+    expect(pin.getAttribute('aria-pressed')).toBe('true');
+    const hrefs = [...card.querySelectorAll('a')].map(link => link.getAttribute('href'));
+    expect(hrefs.some(href => href?.includes(`/d/box/projects/${remote.id}`))).toBe(true);
+    expect(hrefs.some(href => href?.includes(`/d/laptop/projects/${copied.id}`))).toBe(true);
+    await mounted.render(hub(keys));
+    await press(pin);
+    expect(toggled).toEqual(keys);
     await mounted.unmount();
   });
 });

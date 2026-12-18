@@ -17,6 +17,9 @@ import { ProjectDetailPage } from '../../../../app/views/project-detail.tsx';
 import { ProjectsHub } from '../../../../app/views/projects-hub.tsx';
 import { useProjectsSlice } from '../../../../app/hooks/use-projects.ts';
 import { projectsStoreFor } from '../../../../app/views/context.ts';
+import { CORE, renderSettingsShellOf } from '@ferretry/app/testing/settings-shell';
+import projectsApp from '../../../../app/index.ts';
+import manifest from '../../../../manifest.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -33,7 +36,6 @@ const PROJECTS = Array.from({ length: count }, (_, index) =>
     path: `/fake/work/${NAMES[index] ?? `project-${index + 1}`}`,
     source: 'existing-folder',
     createdAt: '2026-08-01T10:00:00.000Z',
-    ...(index % 2 === 0 ? { lastActivity: `2026-09-${String(10 + index).padStart(2, '0')}T10:00:00.000Z` } : {}),
     ...(index % 3 === 0
       ? { repos: [{ path: '.', remote: `https://github.com/fake-org/repo-${index}`, provider: 'github' }] }
       : {}),
@@ -41,7 +43,7 @@ const PROJECTS = Array.from({ length: count }, (_, index) =>
 );
 
 for (const project of PROJECTS.slice(Math.max(0, PROJECTS.length - pinned))) {
-  const key = pinKey('fake', project.id);
+  const key = pinKey(view === 'nav' ? 'ws' : 'fake', project.id);
   if (!devicePins.snapshot().includes(key)) devicePins.toggle(key);
 }
 
@@ -73,7 +75,36 @@ function List() {
 }
 
 const root = document.getElementById('root');
-if (root !== null)
+if (view === 'nav') {
+  window.history.replaceState({}, '', `/d/ws/projects/${id(1)}${window.location.search}`);
+  renderSettingsShellOf(
+    [
+      ...CORE,
+      {
+        id: manifest.id,
+        title: manifest.title,
+        core: false,
+        contract: 'fake-projects',
+        consumes: [],
+        manifest,
+        app: projectsApp,
+      },
+    ],
+    {
+      deviceLayout: {
+        nav: { items: ['daemons', 'projects.projects', 'settings'] },
+        'composer.tools': [],
+        panels: { 'ferret.side': [] },
+        side: { holds: 'none' },
+        phone: { nav: { side: 'bottom' } },
+      },
+      answer: request => {
+        const body = request.path === '/v1/projects' ? PROJECTS : request.path === '/v1/ferrets' ? [] : undefined;
+        return body === undefined ? undefined : { status: 200, headers: {}, body };
+      },
+    },
+  );
+} else if (root !== null)
   createRoot(root).render(
     <div data-scene-ready="" style={{ height: '100dvh' }}>
       {view === 'list' ? (

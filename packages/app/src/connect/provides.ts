@@ -304,6 +304,19 @@ export interface NavBadge {
   readonly subscribe: (changed: () => void) => () => void;
 }
 
+/** One optional link a plugin supplies to the phone's bottom bar. */
+export interface NavShortcut {
+  readonly key: string;
+  readonly label: string;
+  readonly to: string;
+}
+
+/** A plugin's live bottom-bar links; snapshots keep their identity until the links change. */
+export interface NavShortcutsSource {
+  readonly subscribe: (changed: () => void) => () => void;
+  readonly snapshot: () => readonly NavShortcut[];
+}
+
 /** What a plugin app half may hand the shell. Each part is a factory over the {@link ConnectPorts}. */
 export interface ShellProvides {
   /**
@@ -331,6 +344,8 @@ export interface ShellProvides {
    * is allowed: a blocked, paused, skeleton or locked machine adds 0, and a machine never opened still counts.
    */
   readonly navBadges?: Readonly<Record<string, (ctx: AppHookContext) => NavBadge>>;
+  /** Any plugin: live bottom-bar links, built per allowed machine over its own background client, like nav badges. */
+  readonly navShortcuts?: (ctx: AppHookContext) => NavShortcutsSource;
   /**
    * Browsers only (`LINK_TAKERS`): where a tap on an external link opens, built PER DAEMON like an app hook, over
    * Browsers' own client there. `destination(href)` says what a tap will do ON THAT MACHINE before it happens (the
@@ -723,6 +738,17 @@ export function registeredNavBadges(surfaces: readonly SurfaceEntry[]): readonly
     return Object.entries(shellProvidesOf(entry)?.navBadges ?? {}).flatMap(([screen, provide]) =>
       withNav.has(screen) ? [{ plugin: entry.id, screen, provide }] : [],
     );
+  });
+}
+
+/** Every compiled half's optional bottom-bar source; a skeleton half contributes nothing. */
+export function registeredNavShortcuts(surfaces: readonly SurfaceEntry[]): readonly {
+  readonly plugin: string;
+  readonly provide: (ctx: AppHookContext) => NavShortcutsSource;
+}[] {
+  return surfaces.flatMap(entry => {
+    const provide = shellProvidesOf(entry)?.navShortcuts;
+    return provide === undefined ? [] : [{ plugin: entry.id, provide }];
   });
 }
 

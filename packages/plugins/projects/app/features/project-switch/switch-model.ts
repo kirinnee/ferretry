@@ -53,8 +53,6 @@ const byName = (a: SwitchRow, b: SwitchRow): number =>
   a.project.name.localeCompare(b.project.name, undefined, { sensitivity: 'base' }) ||
   a.project.id.localeCompare(b.project.id);
 
-const lastActive = (row: SwitchRow): number => Date.parse(row.project.lastActivity ?? '') || 0;
-
 const matches = (row: SwitchRow, query: string): boolean =>
   [row.project.name, row.line, row.project.path].some(text => text.toLowerCase().includes(query));
 
@@ -62,6 +60,7 @@ const matches = (row: SwitchRow, query: string): boolean =>
 export const switchSections = (input: {
   readonly projects: readonly ProjectInfo[];
   readonly pins: readonly string[];
+  readonly opened?: Readonly<Record<string, number>>;
   readonly daemon: string;
   readonly currentId: string;
   readonly query: string;
@@ -85,6 +84,8 @@ export const switchSections = (input: {
     return found.length === 0 ? [] : [{ id: 'results', title: 'Results', rows: found }];
   }
   const rest = rows.filter(row => !row.pinned);
+  const lastActive = (row: SwitchRow): number =>
+    Math.max(Date.parse(row.project.lastActivity ?? '') || 0, input.opened?.[row.key] ?? 0);
   const recent = rest
     .filter(row => lastActive(row) > 0)
     .sort((a, b) => lastActive(b) - lastActive(a))

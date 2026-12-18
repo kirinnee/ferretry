@@ -6,9 +6,10 @@
  * storage the pins still hold for this page, they just do not survive a reload. Live across this tab (a change event) and
  * every other tab (the storage event).
  */
-import { type KeyValueStore, localKey, readRecord, writeRecord } from '@ferretry/app';
+import { type KeyValueStore, localKey } from '@ferretry/app';
 import { useSyncExternalStore } from 'react';
 import { PinsSchema, togglePin } from './switch-model.ts';
+import { browserStorage, devicePreference } from './device-preference.ts';
 
 export interface PinsStore {
   readonly subscribe: (onChange: () => void) => () => void;
@@ -20,47 +21,16 @@ export interface PinsStore {
 export const PINS_KEY = localKey('projects', 'pins');
 const NO_PINS: readonly string[] = Object.freeze([]);
 
-/** Browser privacy settings may make even touching localStorage throw. */
-const browserStorage = (): KeyValueStore | null => {
-  try {
-    return typeof globalThis.localStorage === 'undefined' ? null : globalThis.localStorage;
-  } catch {
-    return null;
-  }
-};
-
 export const createPinsStore = (
   storage: () => KeyValueStore | null = browserStorage,
   key: string = PINS_KEY,
 ): PinsStore => {
-  const changeEvent = `ferretry:pins-change:${key}`;
-  /** Null until read, and again after another tab wrote. */
-  let held: readonly string[] | null = null;
-  const snapshot = (): readonly string[] => {
-    if (held === null) held = readRecord(storage(), key, PinsSchema) ?? NO_PINS;
-    return held;
+  const record = devicePreference<readonly string[]>(PinsSchema, NO_PINS, storage, key);
+  return {
+    subscribe: record.subscribe,
+    snapshot: record.snapshot,
+    toggle: pinKey => record.update(pins => togglePin(pins, pinKey)),
   };
-  const subscribe = (onChange: () => void): (() => void) => {
-    // A subscription is made by an effect, which runs in a browser only.
-    const target = window;
-    const onStorage = (event: StorageEvent): void => {
-      if (event.key !== null && event.key !== key) return;
-      held = null;
-      onChange();
-    };
-    target.addEventListener(changeEvent, onChange);
-    target.addEventListener('storage', onStorage);
-    return () => {
-      target.removeEventListener(changeEvent, onChange);
-      target.removeEventListener('storage', onStorage);
-    };
-  };
-  const toggle = (pinKey: string): void => {
-    held = togglePin(snapshot(), pinKey);
-    writeRecord(storage(), key, held);
-    window.dispatchEvent(new Event(changeEvent));
-  };
-  return { subscribe, snapshot, toggle };
 };
 
 /** This device's one pins store. */

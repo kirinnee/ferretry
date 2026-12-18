@@ -165,5 +165,52 @@ describe('Switch project and pins', () => {
           await noSideways(tab);
           await shot('list-pinned');
         }));
+
+      it(`a 24-project ${surface} scrolls to its last row (${viewport.name}, ${scheme})`, () =>
+        withTab(viewport, scheme, async (tab, open, shot) => {
+          await open('view=project&projects=24', '[data-project-switch-open]');
+          await tab.locator('[data-project-switch-open]').click();
+          await tab.waitForSelector(`[data-project-switch="${surface}"]`);
+          await tab.waitForTimeout(450);
+          const list = tab.locator('[data-switch-list]');
+          const sizes = await list.evaluate(element => ({
+            client: element.clientHeight,
+            scroll: element.scrollHeight,
+          }));
+          expect(sizes.scroll).toBeGreaterThan(sizes.client);
+          expect(await tab.locator('[data-switch-row]').count()).toBe(24);
+          const last = tab.locator('[data-switch-row]').last();
+          await last.scrollIntoViewIfNeeded();
+          const bounds = await list.boundingBox();
+          const row = await last.boundingBox();
+          expect(row?.y ?? -1).toBeGreaterThanOrEqual(bounds?.y ?? 0);
+          expect((row?.y ?? 0) + (row?.height ?? 0)).toBeLessThanOrEqual((bounds?.y ?? 0) + (bounds?.height ?? 0) + 1);
+          await noSideways(tab);
+          await shot('long-last-row');
+        }));
+
+      if (viewport.phone)
+        it(`pin and unpin update the real phone bottom bar (${scheme})`, () =>
+          withTab(viewport, scheme, async (tab, open, shot) => {
+            await open('view=nav&projects=7', '[data-project-switch-open]');
+            const shortcuts = tab.locator('.fy-nav--bottom .fy-nav__shortcut');
+            expect(await shortcuts.count()).toBe(0);
+            await tab.locator('[data-project-switch-open]').click();
+            await tab.locator('[data-switch-row="docs"] [data-switch-pin]').click();
+            await tab.getByRole('button', { name: 'Close the project switcher', exact: true }).click();
+            await tab.waitForSelector('.fy-nav--bottom .fy-nav__shortcut');
+            expect(await shortcuts.allTextContents()).toEqual(['docs']);
+            expect(await shortcuts.first().getAttribute('href')).toContain('/d/ws/projects/');
+            expect((await shortcuts.first().boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+            await noSideways(tab);
+            await shot('phone-pinned-nav');
+            await shortcuts.first().click();
+            await tab.waitForSelector('[data-project-switch-open][aria-label="docs, switch project"]');
+            await tab.locator('[data-project-switch-open]').click();
+            await tab.locator('[data-switch-row="docs"] [data-switch-pin]').click();
+            await tab.getByRole('button', { name: 'Close the project switcher', exact: true }).click();
+            expect(await shortcuts.count()).toBe(0);
+            await shot('phone-unpinned-nav');
+          }));
     }
 });

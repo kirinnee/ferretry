@@ -57,10 +57,11 @@
 .fy-nav--bottom {
   gap: 0;
   padding-inline: 4px;
+  overflow-x: auto;
 }
 .fy-nav--bottom .fy-nav__item {
   flex: 1 1 0;
-  min-width: 0;
+  min-width: 44px;
   overflow: hidden;
   padding: 14px 2px 6px; /* the label sits under the count's corner, never beside it */
   text-align: center;
@@ -77,6 +78,11 @@
   padding: 0 4px;
   font-size: calc(var(--fy-text-scale, 1) * 0.6875rem);
   line-height: 1.4;
+}
+.fy-nav--bottom .fy-nav__shortcut {
+  flex: 0 0 auto;
+  max-width: 9rem;
+  padding-inline: var(--gap-sm);
 }
 
 .fy-nav__item {

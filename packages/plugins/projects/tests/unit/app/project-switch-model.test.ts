@@ -3,6 +3,7 @@ import { memoryStore } from '@ferretry/app';
 import { ensureDom } from '@ferretry/app/testing';
 import { ProjectInfoSchema } from '../../../contract/index.ts';
 import { createPinsStore, PINS_KEY } from '../../../app/features/project-switch/pins-store.ts';
+import { createOpenedStore, OPENED_KEY } from '../../../app/features/project-switch/opened-store.ts';
 import {
   MAX_PINS,
   pinKey,
@@ -84,6 +85,22 @@ describe('switchSections', () => {
     expect(sections.map(s => s.title)).toEqual(['Recent', 'All']);
   });
 
+  it('uses real device visits when the registry has no activity, merged with newer daemon activity', () => {
+    const storage = memoryStore();
+    const visits = createOpenedStore(() => storage);
+    visits.mark(pinKey('d1', id(1)), Date.parse(day(3)));
+    visits.mark(pinKey('d1', id(2)), Date.parse(day(4)));
+    const projects = [
+      project(1, 'alpha'),
+      project(2, 'bravo'),
+      project(3, 'charlie', { lastActivity: day(5) }),
+      project(4, 'delta'),
+    ];
+    const sections = switchSections({ ...base, projects, pins: [], opened: visits.snapshot() });
+    expect(sections[0]?.rows.map(row => row.project.name)).toEqual(['charlie', 'bravo', 'alpha']);
+    expect(sections[1]?.rows.map(row => row.project.name)).toEqual(['delta']);
+  });
+
   it('a search is one flat list: pinned first, then by name, matching name, repository or folder', () => {
     const projects = [
       project(1, 'zeta-site'),
@@ -113,6 +130,44 @@ describe('switchSections', () => {
 });
 
 describe('createPinsStore', () => {
+  it('preserves A, B and C after a tab writes while Projects is closed, and refreshes on return', () => {
+    ensureDom();
+    const storage = memoryStore();
+    const first = createPinsStore(() => storage);
+    const second = createPinsStore(() => storage);
+    let stop = first.subscribe(() => {});
+    first.toggle('d1/a');
+    stop();
+    second.toggle('d1/b');
+    expect(first.snapshot()).toEqual(['d1/a']);
+    stop = first.subscribe(() => {});
+    expect(first.snapshot()).toEqual(['d1/a', 'd1/b']);
+    stop();
+    second.toggle('d1/d');
+    first.toggle('d1/c');
+    expect(first.snapshot()).toEqual(['d1/a', 'd1/b', 'd1/d', 'd1/c']);
+    expect(createPinsStore(() => storage).snapshot()).toEqual(first.snapshot());
+  });
+
+  it('keeps in-memory edits through subscriptions and storage events when reads or writes are refused', () => {
+    ensureDom();
+    for (const blocked of ['get', 'set']) {
+      const storage = memoryStore();
+      const port = {
+        ...storage,
+        [blocked === 'get' ? 'getItem' : 'setItem']: () => {
+          throw new Error('refused');
+        },
+      };
+      const store = createPinsStore(() => port);
+      store.toggle('a');
+      const off = store.subscribe(() => {});
+      window.dispatchEvent(new StorageEvent('storage', { key: null }));
+      store.toggle('b');
+      expect(store.snapshot()).toEqual(['a', 'b']);
+      off();
+    }
+  });
   it('starts empty, remembers pins in storage and answers the same array until something changes', () => {
     const storage = memoryStore();
     const store = createPinsStore(() => storage);
@@ -184,5 +239,21 @@ describe('createPinsStore', () => {
     stop();
     store.toggle('d1/b');
     expect(heard).toBe(2);
+  });
+});
+
+describe('opened projects', () => {
+  it('persists visits beside pins and updates an existing visit', () => {
+    ensureDom();
+    const storage = memoryStore();
+    const visits = createOpenedStore(() => storage);
+    visits.mark('d1/a', 10);
+    visits.mark('d1/b', 20);
+    visits.mark('d1/a', 30);
+    expect(createOpenedStore(() => storage).snapshot()).toEqual({ 'd1/a': 30, 'd1/b': 20 });
+    expect(storage.getItem(OPENED_KEY)).not.toBeNull();
+    expect(storage.getItem(PINS_KEY)).toBeNull();
+    const off = visits.subscribe(() => {});
+    off();
   });
 });
