@@ -127,7 +127,7 @@ describe('the push of a phone approval, through Access', () => {
         tag: `pa-${ID}`,
         title: 'Approve on your phone',
         body: words.body,
-        url: '/ferrets/lizzette/chat?ask=ask-1',
+        url: '/?ask=ask-1',
         urgency: 'high',
         ferret: 'lizzette',
         ttlSeconds: 90,

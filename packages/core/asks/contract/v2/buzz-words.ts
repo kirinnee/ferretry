@@ -4,6 +4,7 @@ import {
   AGENDA_PUSH_TITLE_LENGTH,
   ASK_LINK_PARAMETER,
   isMachineAgendaId,
+  requestNotificationPath,
 } from '../snapshot/agenda.ts';
 import { clipAtWord } from '../snapshot/agenda-task.ts';
 /** The most a buzz's body says: a lock screen shows a line, not a paragraph. */
@@ -108,7 +109,10 @@ export const agendaAskBuzzTag = (ferret: string, ask: string): string => `agenda
  * (`/ferrets/<ferret>/chat?ask=A3`); an ask with NO ferret (a machine notice: the machine's own ledger, or no ferret named)
  * has no chat, so it opens the machine's Agenda page AT the ask (`/agenda?ask=A3`). Never `/ferrets//chat`.
  */
-export const askBuzzPath = (ferret: string, ask: AgendaId): string =>
-  ferret.trim() === '' || isMachineAgendaId(ferret)
+export const askBuzzPath = (ferret: string, ask: AgendaId, kind?: string): string => {
+  // A Request (kind `input`) is answered in the Requests modal, which lives on the machine's home: its tap opens there.
+  if (kind === 'input') return requestNotificationPath(ask);
+  return ferret.trim() === '' || isMachineAgendaId(ferret)
     ? `/agenda?${ASK_LINK_PARAMETER}=${encodeURIComponent(ask)}`
     : agendaNotificationPath(ferret, ask);
+};

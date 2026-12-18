@@ -77,7 +77,15 @@ sign-in no rule was ever about. The daemon instead asks `AgendaBuzz` to look at 
 (`AgendaBuzz.unquieted`), exactly as its edit would have, so the input still makes its one push. A suspension a fill
 caused raises no input in the ferret's session either: the owner sees it in Settings and on the input's reason line.
 
-Each push opens the ferret's chat at the item that triggered it (`?attention=<id>`): the first blocking item
+**A Request's push opens the modal, not the chat.** A push about a Request (an ask of kind `input`, or an
+approve-on-phone approval; [input requests](input-requests.md#the-requests-modal)) names the machine's home AT the ask
+(`/?ask=A3`, so `/d/<machine>?ask=A3` once the push worker has put it under its machine). Whether the app is closed,
+open on another page or open on another machine, the tap lands on that machine's home with the Requests modal open on
+that Request: the owner never hunts for it. A Request that has expired or been answered has nothing to open (the modal
+shows nothing for it) and its push is taken down by the clear below. Every other push is unchanged: an agenda item still
+opens the ferret's chat at its ask.
+
+Each other push opens the ferret's chat at the item that triggered it (`?attention=<id>`): the first blocking item
 for a stop, else the oldest. **The item opens AT ITS ASK**: its view scrolls to "What I need from you" and focuses it
 ([agenda.md](agenda.md#the-item-view)), so the owner lands on what to do.
 
@@ -356,7 +364,8 @@ and Agenda writes version 2 of the document with it. A tag outside the kernel's 
 sent untagged by Access, never refused: the line is shown, but not replaced or cleared by tag.
 
 The daemon names a ferret's page relative to the machine's own pages — `/ferrets/<id>/chat?ask=A3`
-(`agendaNotificationPath`; `ask` is `ASK_LINK_PARAMETER`), or `/agenda?ask=A3` for a machine ask (`askBuzzPath`) — since
+(`agendaNotificationPath`; `ask` is `ASK_LINK_PARAMETER`), or `/agenda?ask=A3` for a machine ask (`askBuzzPath`), or `/?ask=A3` for a Request
+(`requestNotificationPath`: the machine's home, where the Requests modal opens) — since
 it never knows which name a browser files the machine under. The machine's per-machine push worker places the path under
 that machine and parses it with the shell's own route parse. Only these open, rebuilt from the parsed route (the query
 keeps `ask` and nothing else; the fragment is dropped):
@@ -365,7 +374,8 @@ keeps `ask` and nothing else; the fragment is dropped):
   (`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, Ferrets' `FerretIdSchema`) and `ask` an Agenda id (`^A[1-9][0-9]*$`, Asks'
   `AgendaIdSchema`); a unit test beside each plugin pins the worker's copy to its schema;
 - the machine's Agenda page, `/d/<daemonId>/agenda` with an optional `?ask=<id>`;
-- the machine's home, `/d/<daemonId>`.
+- the machine's home, `/d/<daemonId>`, with an optional `?ask=<id>` — a Request's tap: the Requests modal opens on that ask
+  (a bare `/` with no `ask` names nothing and falls back as any unknown page does).
 
 **Anything else opens the app, `/app/`:** another origin, `javascript:`, `//host`, a backslash, literal or encoded
 traversal (`..`, `%2e%2e`), an encoded slash in a segment, another machine's page, an unknown route (the old `/session/`

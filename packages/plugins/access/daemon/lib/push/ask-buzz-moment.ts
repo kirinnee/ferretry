@@ -42,6 +42,6 @@ export function askBuzzWords(ask: BuzzableAsk): BuzzWords {
     tag: agendaAskBuzzTag(ferret, ask.id),
     title: buzzTitle(ask.title),
     body: buzzBody(ask.title),
-    url: askBuzzPath(ferret, ask.id),
+    url: askBuzzPath(ferret, ask.id, ask.type),
   };
 }

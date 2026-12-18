@@ -79,8 +79,9 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
 - **One modal at a time, app-wide.** Every open dialog makes the page inert, so two machines' modals would lock each other
   out: a machine with a Request joins one queue and shows when it holds the seat. The dialog stays mounted while it waits and
   after it closes, so the focus goes back to where it was.
-- **A tap names a Request.** `?ask=A3` on a notification's routed address (`notificationOpened`), an app opened cold by that
-  address, and `openRequest({ daemon, ask })` all open exactly that Request. `openRequest` is on the shell's public
+- **A tap names a Request.** A Request's push names the machine's home at the ask (`/d/<machine>?ask=A3`; an agenda ask's
+  push still names the ferret's chat), so the tap lands on the machine's home, not the chat. `?ask=A3` on a notification's
+  routed address (`notificationOpened`), an app opened cold by that address, and `openRequest({ daemon, ask })` all open exactly that Request. `openRequest` is on the shell's public
   API (`@ferretry/app`, beside `useRegisterRequestKind`), so any plugin's app half can call it; the modal consumes the same
   dispatch. The tap stays pending until a kind lists that Request and nothing else is opened meanwhile. A tap the app was
   opened with (cold, or made before the modal mounted) cannot know every kind has registered (Vault registers a moment after

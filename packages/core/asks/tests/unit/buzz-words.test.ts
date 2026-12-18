@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { askBuzzPath, buzzBody, buzzTitle, clipAtWord } from '../../contract/index.ts';
+import { requestNotificationPath } from '../../contract/v2/index.ts';
 
 describe('clipAtWord', () => {
   test('keeps a short line whole and one-lines it', () => {
@@ -48,5 +49,10 @@ describe('where a buzz opens', () => {
   test('a machine ask opens the Agenda page at the ask, never /ferrets//chat', () => {
     expect(askBuzzPath('', 'A12' as never)).toBe('/agenda?ask=A12');
     expect(askBuzzPath('f1', 'A3' as never)).toBe('/ferrets/f1/chat?ask=A3');
+    // A Request (kind input) opens the modal on the machine's home, whatever ferret raised it.
+    expect(askBuzzPath('f1', 'A3' as never, 'input')).toBe('/?ask=A3');
+    expect(askBuzzPath('', 'A3' as never, 'input')).toBe('/?ask=A3');
+    expect(askBuzzPath('f1', 'A3' as never, 'yesno')).toBe('/ferrets/f1/chat?ask=A3');
+    expect(requestNotificationPath('A12' as never)).toBe('/?ask=A12');
   });
 });

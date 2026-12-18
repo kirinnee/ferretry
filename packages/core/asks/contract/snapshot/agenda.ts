@@ -2170,6 +2170,13 @@ export const ASK_LINK_PARAMETER = 'ask';
  */
 export const sessionNotificationPath = (sessionId: string): string => `/ferrets/${encodeURIComponent(sessionId)}/chat`;
 
+/**
+ * Where a REQUEST's notification opens (an ask of kind `input`, or an approve-on-phone card): the machine's own home, with
+ * the Requests modal open on that ask (`/?ask=A3`, relative to the machine). Never the ferret's chat: the owner answers
+ * a Request in the modal and must not have to hunt for it.
+ */
+export const requestNotificationPath = (id: AgendaId): string => `/?${ASK_LINK_PARAMETER}=${encodeURIComponent(id)}`;
+
 /** Where an Agenda notification opens: the ferret's chat, AT the ask (`/ferrets/<ferret>/chat?ask=A3`). */
 export const agendaNotificationPath = (sessionId: string, id: AgendaId): string =>
   `${sessionNotificationPath(sessionId)}?${ASK_LINK_PARAMETER}=${encodeURIComponent(id)}`;

@@ -52,6 +52,10 @@ describe('what the buzz says and where a tap opens', () => {
     });
   });
 
+  test('a Request opens the Requests modal on the machine’s home, not the ferret’s chat', () => {
+    expect(askBuzzWords(ask({ type: 'input', about: { kind: 'ferret', ref: 'f1' } })).url).toBe('/?ask=A7');
+  });
+
   test("an ask raised by a ferret about something else still opens that ferret's chat", () => {
     expect(askBuzzWords(ask({ raisedBy: 'agent', from: 'f2' })).url).toBe('/ferrets/f2/chat?ask=A7');
   });

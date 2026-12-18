@@ -169,6 +169,11 @@ describe('buzz policy', () => {
     expect(askBuzzPath('f1', 'A12' as AgendaId)).toBe('/ferrets/f1/chat?ask=A12');
   });
 
+  test('a stop whose first ask is a Request opens the Requests modal on the machine’s home', () => {
+    const request = row('A4', { title: 'A code is needed', type: 'input' });
+    expect(stopBuzzWords('f1', 'build-bot', [request], '1').url).toBe('/?ask=A4');
+  });
+
   test('words a stop with the count in the title and opens the first ask', () => {
     const first = row('A1', { title: 'Approve the plan' });
     const second = row('A2', { title: 'Pick a colour' });

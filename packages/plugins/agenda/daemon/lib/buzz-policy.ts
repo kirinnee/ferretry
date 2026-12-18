@@ -49,7 +49,7 @@ export function stopBuzzWords(
     tag: agendaStopBuzzTag(ferret),
     title: `${shown} is stopped · ${count === 1 ? '1 needs you' : `${count} need you`}`,
     body: buzzBody(first.title),
-    url: askBuzzPath(ferret, first.id),
+    url: askBuzzPath(ferret, first.id, first.type),
     eventKey: stopBuzzKey(ferret, stoppedAt),
   };
 }
