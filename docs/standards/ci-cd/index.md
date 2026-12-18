@@ -838,6 +838,45 @@ fires on CI `completed` + `success`, which a reused proof produces.
 `main`. Those caches change only when inputs do (`flake.lock`, dependencies), and the next push whose tree
 was not proved by a PR (a conflict-resolved merge, a direct commit, the darwin switch off) refreshes them.
 
+## Local proof
+
+**`task ci:prove` proves the head commit on the author's machine and records it as a trailer.** It is the first half of
+the merge train's "no CI while in progress" rule ([Merge Train](./merge-train.md), which owns why); this section owns
+what is built. **Built, not wired:** nothing in `ci.yaml` reads the trailer yet (a later change adds the `local-proof` job
+to Ready CI), so a pull request today is gated exactly as before.
+
+| Piece                                                | What it does                                                                                                                                   |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task ci:prove` (`scripts/ci/local-proof.sh`)        | Refuses a dirty tree. Runs every hook on the files changed since `origin/rebuild/5.0-after`, then the scoped unit set. Then adds the trailer.  |
+| `scripts/ci/scope.ts --list`                         | The unit test files CI would run for this base and head, sorted, one per line (FULL lists every unit file). Same allowlist; any doubt is FULL. |
+| `scripts/ci/local-proof-check.ts`                    | Pure parse and compare (zod) of the trailer, then the git reads. `check`, `trailer` (builds the value) and `digest` are its commands.          |
+| `task pr:ready -- <n>` (`scripts/local/pr-label.sh`) | Checks the head carries a proof of its own tree (printing the fix if not), removes `reviewing`, adds `ready`.                                  |
+| `task pr:reviewing -- <n>`                           | Adds `reviewing` and removes `ready`: a PR in a review round is not eligible for a train.                                                      |
+
+The trailer is one line on the head commit:
+
+```text
+Local-Proof: v1 tree=<tree> base=<merge-base sha> scope=<sha256 of the selected list> hooks=pass unit=pass:<files>/<tests> by=<session> at=<UTC time>
+```
+
+**Two forms, so history is never rewritten.** An unpushed head is amended (`git commit --amend --no-edit --trailer …`, the
+tree stays). A head already on the remote branch gets an empty `chore(proof): local proof` commit that carries the trailer.
+
+**The check** reads the trailer from the head, or from the newest commit in `base..head` whose tree equals the head's, and
+requires: `tree` equals the head's tree; `base` is an ancestor of the current base; `scope` equals the sha256 of
+`scope.ts --list` for this head (an error or a mismatch fails). Every failure prints the same sentence, with the reason on
+the next line:
+
+```text
+no local proof for tree <T>: run task ci:prove and push
+```
+
+`task pr:ready` runs the same check with the scope digest left uncompared (it has no checkout of the head to list in); Ready
+CI compares it.
+
+**Accountability and a cost guard, not a security boundary.** An agent can type a trailer by hand. What a false proof hides is
+caught by the Ready run (unit, lint, typecheck) or by the train.
+
 ## Release gating
 
 **`Release` waits on `CI` and nothing else.** It fires on the `workflow_run` of `CI` on `main`
