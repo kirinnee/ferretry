@@ -126,6 +126,37 @@ describe('TmuxTerminalRuntime', () => {
     should(absent).deepEqual([]);
   });
 
+  it("should read the pane's foreground program from the same listing, and none when tmux did not say", async () => {
+    // Arrange
+    const row = (foreground: string): string =>
+      [
+        terminal.tmuxSession,
+        terminal.ownerId,
+        terminal.id,
+        terminal.title,
+        '1970-01-01T00:00:01.000Z',
+        terminal.root,
+        '',
+        '',
+        '2',
+        '100',
+        '30',
+        '%3',
+        '4242',
+        foreground,
+      ].join('\t');
+    const fake = new FakeTmux([ok(row('bun')), ok(row(''))]);
+    const subject = new TmuxTerminalRuntime(fake, () => 9_000, plainShell);
+
+    // Act
+    const running = await subject.list();
+    const unnamed = await subject.list();
+
+    // Assert
+    should(running[0]?.foreground).equal('bun');
+    should(unnamed[0]).not.have.property('foreground');
+  });
+
   it('should never report activity before creation when tmux rounds a fresh terminal to a whole second', async () => {
     // TWO CLOCKS AT TWO PRECISIONS. The creation stamp is our own ISO string with
     // MILLISECONDS; `#{session_activity}` is a UNIX time in WHOLE SECONDS. A
