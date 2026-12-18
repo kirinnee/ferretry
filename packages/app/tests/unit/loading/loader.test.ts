@@ -141,10 +141,85 @@ describe('DaemonLoader', () => {
     release();
     await first;
     expect(calls).toBe(1);
-    // Nothing held changes because of the skipped run; a later refresh still asks nothing.
-    expect(r.loader.snapshot.status).toBe('ready');
+    // The run in flight stops too, and neither it nor the skipped one changes what is held; a later refresh asks nothing.
+    expect(r.loader.snapshot.status).toBe('unread');
+    expect(r.running).toEqual([]);
     await r.loader.refresh();
     expect(calls).toBe(1);
+  });
+
+  test('a daemon blocked whole while its list was being verified is asked for no half and runs nothing', async () => {
+    let askable = true;
+    let halves = 0;
+    const r = rig({
+      mayRead: () => askable,
+      // The block is learned while the list is verified: the run had already passed the read boundary.
+      verify: async () => {
+        askable = false;
+        return { ok: true, list: list('hello') };
+      },
+      resolve: async () => {
+        halves += 1;
+        return new Map();
+      },
+    });
+    await r.loader.refresh();
+    expect(halves).toBe(0);
+    expect(r.running).toEqual([]);
+    expect(r.loader.snapshot.status).toBe('unread');
+  });
+
+  test('a daemon blocked whole while its halves were being fetched runs none of them and changes nothing held', async () => {
+    let askable = true;
+    const r = rig({
+      mayRead: () => askable,
+      resolve: async l => {
+        askable = false;
+        return new Map(
+          l.entries.map(e => [e.id, { kind: 'fetched', hash: HASH_A, code: 'x', from: 'daemon' } as const]),
+        );
+      },
+    });
+    await r.loader.refresh();
+    expect(r.running).toEqual([]);
+    expect(r.loader.snapshot.status).toBe('unread');
+  });
+
+  test('a daemon blocked whole while its list was being read is asked for no half and runs nothing', async () => {
+    let askable = true;
+    let halves = 0;
+    const r = rig({
+      mayRead: () => askable,
+      // The block is learned while the list is still being verified; the run had already passed the read boundary.
+      verify: async () => {
+        askable = false;
+        return { ok: true, list: list('hello') };
+      },
+      resolve: async () => {
+        halves += 1;
+        return new Map();
+      },
+    });
+    await r.loader.refresh();
+    expect(halves).toBe(0);
+    expect(r.running).toEqual([]);
+    expect(r.loader.snapshot.status).toBe('unread');
+  });
+
+  test('a daemon blocked whole while its halves were being fetched runs nothing and changes nothing held', async () => {
+    let askable = true;
+    const r = rig({
+      mayRead: () => askable,
+      resolve: async l => {
+        askable = false;
+        return new Map(
+          l.entries.map(e => [e.id, { kind: 'fetched', hash: HASH_A, code: 'x', from: 'daemon' } as const]),
+        );
+      },
+    });
+    await r.loader.refresh();
+    expect(r.running).toEqual([]);
+    expect(r.loader.snapshot.status).toBe('unread');
   });
 
   test('a half described once keeps its description across refreshes of the same hash and loses it for a new one', async () => {

@@ -100,3 +100,24 @@ describe('a reconnect that changed no standing', () => {
     expect(builds).toEqual(['board', 'board']);
   });
 });
+
+describe('a daemon that turns out blocked whole', () => {
+  test('stops every fetched half sending anything: the client is told none runs', async () => {
+    const overrides: { current: Record<string, { on?: boolean; contract?: string } | null> } = { current: {} };
+    const { runtime, reread } = await connected(overrides);
+    const held = runtime.connection('d1');
+    if (held.kind !== 'connected') throw new Error('not connected');
+    const told: (readonly string[])[] = [];
+    const real = held.client.setFetched.bind(held.client);
+    held.client.setFetched = ids => {
+      const list = [...ids];
+      told.push(list);
+      real(list);
+    };
+    // The core contract changes: the whole daemon is blocked, so no half fetched from it may send a frame any more.
+    overrides.current = { kernel: { contract: 'a-contract-this-app-does-not-have' } };
+    await reread();
+    expect(held.client.standing('kernel')).toEqual({ state: 'blocked', reason: 'core' });
+    expect(told).toEqual([[]]);
+  });
+});
