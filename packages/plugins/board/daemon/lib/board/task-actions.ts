@@ -76,6 +76,7 @@ import { BoardError } from './errors.ts';
 import { type BoardIndex, blockedBy, type LaneSets, parentLoop } from './graph.ts';
 import {
   blockCycle,
+  cycleCheck,
   freeDependency,
   freeWorldBlock,
   putExternalWait,
@@ -363,8 +364,9 @@ const reopen = (
   }
   // A dropped child holds nothing; reopening it brings back the holds recorded on its holders. The one cycle rule (`blockCycle`).
   if (task.dropped !== null) {
+    const cycleOf = cycleCheck(context.index);
     for (const holder of holdersOf(task, context.index)) {
-      const cycle = blockCycle(context.index, holder.id, { id: task.id });
+      const cycle = cycleOf(holder.id, { id: task.id });
       if (cycle !== null) throw new BoardError('cycle', `that dependency would close a cycle: ${cycle}`);
     }
   }

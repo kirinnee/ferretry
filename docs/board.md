@@ -1602,15 +1602,17 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   `staged` event (from, to, why, lane). They are their own events because `moved` is a lane move and refuses one that changes
   no lane, while two stages share a lane. Both set the task's landing fact like any move.
 - **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
-  (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` section (read by the spec contract: `specSectionLines`) has
-  **exactly one** non-blank source line in total and it is "merged green" (any case, an optional final
-  full stop, at most three leading spaces, no leading tab). Comments, fence delimiters, indented examples and continuations
-  all count; another non-blank line leaves the move to a person. Line endings are read as LF (CRLF and a lone CR are normalised first), and the section ends only at
-  a CommonMark heading boundary: `#` to `######` followed by a space, a tab or the end of the line (never a non-breaking space or a vertical tab). And every pull request the task still has (one closed without merging is let go) is
-  merged with its checks passing **on the head** (the checks rollup is of the PR's head commit, carried as `checksRevision`; a rollup of
-  another commit, or none, is not green), and the task waits on nothing (the shared dependency rule). Any other words, a second check or
-  a negation leave the move to a person. The watcher judges a Work task at `work` on a stable cache too, and keeps polling a
-  merged pull request of a make task until it leaves `work`. A repository with more pull requests than one query holds is
+  (`daemon/lib/work/github-moves.ts`) when the spec is PLAIN and two readers agree on its `Built check` (the rule is `asksMergedGreen` in `github-moves.ts`; the
+  automatic move is a convenience, the safe default is a human move). Plain: no line, after at most three spaces, opens a fence
+  (``` or ~~~), an HTML block or comment (`<`), a blockquote (`>`), or is a setext underline or `---`line. Exactly one line in the
+whole spec names a Built check (ATX at any level, or a setext title) and it is`## Built check`at column 0; the lines under it up to the
+next heading hold **exactly one** non-blank line, "merged green" at column 0 (any case, an optional final full stop). And the shared
+reader`specSection(markdown, 'Built check')`finds that same line. Indented examples and continuations all count; another non-blank line leaves the move to a person. Line endings are read as LF (CRLF and a lone CR are normalised first), and the section ends only at
+a CommonMark heading boundary:`#`to`######`followed by a space, a tab or the end of the line (never a non-breaking space or a vertical tab). And every pull request the task still has (one closed without merging is let go) is
+merged with its checks passing **on the head** (the checks rollup is of the PR's head commit, carried as`checksRevision`; a rollup of
+another commit, or none, is not green), and the task waits on nothing (the shared dependency rule). Any other words, a second check or
+a negation leave the move to a person. The watcher judges a Work task at `work`on a stable cache too, and keeps polling a
+merged pull request of a make task until it leaves`work`. A repository with more pull requests than one query holds is
   asked in turns, round and round, so none is starved. The old lane triggers never move a Work task.
 
 ## Block kinds (Work wiring E4)
@@ -1647,12 +1649,13 @@ its Work facts, any other from the category of its lane). A task with an open bl
 (spec-after): unblock it first`) and the existing wait stays; `shipped` may still swap for `released`.
 - **The old external wait** (`blocked`) reads as a `someone-else` block, and `unblock --kind someone-else` frees it; nothing is rewritten
   until that write. `shipped` and `released` are the older spellings of kinds that wait on a task, so they are not kinds of the world.
-- **Cycles.** ONE rule, `blockCycle` over `effectiveBlocks` (`work/holds.ts`), judges EVERY write that can add or revive an edge: `depend` (either
+- **Cycles.** ONE rule, `cycleCheck` (`blockCycle` is one question of it) over `effectiveBlocks` (`work/holds.ts`), judges EVERY write that can add or revive an edge: `depend` (either
   spelling), a fan-out, the clash queue (the wait it would add, and the shipping-unit walk) and `reopen`. A loop of open blocks is refused, naming the loop
   (`&F1 -> &F2 -> &F1`). Only an edge a person or the owner freed (`freedAt`, an override) is history: one freed by a DERIVED event
   (built, done, a release, an approval) still counts, because that event can un-happen (a task moved back out of Merged). A recorded Work hold
   (a fan-out, a mitigation, a scoping task) stays an edge when its visible wait was deleted and when its child is closed, because closing is
-  reversible; it leaves the graph only when the parent replaces the outcome, the child is dropped or ended unbuilt, or the owner overrides or frees it.
+  reversible; it leaves the graph only when the parent replaces the outcome or the child is dropped or ended unbuilt (a Work child at `done` is terminal). Deleting, freeing or overriding the visible wait does NOT release it (an owner's reverse wait passes because `depend --override` skips the check, not because the hold went).
+  The graph is a LAZY view built once per judgement (once per `planClashes`, once per fan-out or reopen): a question walks from its target and reads a task's blocks the first time it is reached, so a settle scan over a 1000-task board stays far inside the 200 ms event-loop budget (bound in `tests/perf/work/clash-settle.perf.test.ts`; 75-150 ms at load 50).
   A `reopen` of a dropped fan-out child brings its hold back, so it is refused with the same sentence as `depend` when that would close a loop. A loop
   through `spec-after` is refused too, though it need not deadlock; say what is waited for with another kind or `--freed-by`.
 - **CLI.** `fy task block <id> <why…> --kind <k> [--on <task>] [--freed-by <event>] [--nudge <iso>]` (with `--on` it is the same

@@ -10,7 +10,14 @@ import {
   targetEvents,
   type TaskContext,
 } from '../../../daemon/lib/board/index.ts';
-import { blockCycle, freeDependency, freeWorldBlock, putWorldBlock } from '../../../daemon/lib/work/blocks-service.ts';
+import {
+  blockCycle,
+  cycleCheck,
+  freeDependency,
+  freeWorldBlock,
+  putWorldBlock,
+} from '../../../daemon/lib/work/blocks-service.ts';
+import { effectiveBlocks } from '../../../daemon/lib/work/holds.ts';
 import { boardTask, lanes, MACHINE, NOW, PROJECT } from '../board/support.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -279,6 +286,36 @@ describe('a cycle of open blocks is refused at write', () => {
       boardTask({ id: 'F2' }),
     ];
     expect(blockCycle(index(...tasks), 'F2', { id: 'F1' })).toBeNull();
+  });
+});
+
+describe('the cycle rule is one lazy view per board (round 9)', () => {
+  test('a card is read at most once however many questions are asked, and a card no walk reaches is never read', () => {
+    // Arrange: F1 -> F2 -> F3, and F4..F50 that nothing reaches.
+    const tasks = [
+      boardTask({ id: 'F1', dependsOn: [dep('F2', 'build-after')] }),
+      boardTask({ id: 'F2', dependsOn: [dep('F3', 'done-after')] }),
+      boardTask({ id: 'F3' }),
+      ...Array.from({ length: 47 }, (_, n) => boardTask({ id: `F${String(n + 4)}` as Task['id'] })),
+    ];
+    const read: string[] = [];
+    const check = cycleCheck(index(...tasks), (task, board) => {
+      read.push(task.id);
+      return effectiveBlocks(task, board);
+    });
+
+    // Act
+    const answers = [
+      check('F3', { id: 'F1' }),
+      check('F3', { id: 'F1' }),
+      check('F1', { id: 'F3' }),
+      check('F9', { id: 'F2' }),
+      check('F3', { id: 'nothing' as Task['id'] }),
+    ];
+
+    // Assert
+    expect(answers).toEqual(['&F3 -> &F1 -> &F2 -> &F3', '&F3 -> &F1 -> &F2 -> &F3', null, null, null]);
+    expect(read.toSorted()).toEqual(['F1', 'F2', 'F3']);
   });
 });
 

@@ -47,7 +47,7 @@ import { DEPENDENCY_SECTION, type BoardServiceDependencies } from '../board/serv
 import { newTask, requireStanding, withEvent } from '../board/task-actions.ts';
 import { workingIndex, writeStamp } from '../board/working-index.ts';
 import { defaultFreedBy } from './blocks.ts';
-import { blockCycle } from './blocks-service.ts';
+import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
 import { stagedWork, triageChildOf, triagedWork, type TriageChild, type WorkRefusal } from './stage-rules.ts';
@@ -435,8 +435,9 @@ export class WorkService {
     const fresh = outcome.children.filter(child => heldWait(task, child) === undefined);
     // The whole open board and every task the new edges reach: a cycle through tasks far from this one is found too.
     const index = await workingIndex(this.ports.store, this.requireMachine(), task.id, fresh);
+    const cycleOf = cycleCheck(index);
     for (const child of fresh) {
-      const cycle = blockCycle(index, task.id, { id: child });
+      const cycle = cycleOf(task.id, { id: child });
       if (cycle !== null) throw new BoardError('invalid', `waiting on &${child} would close a loop: ${cycle}`);
     }
     return fresh.flatMap(child => found.get(child) ?? []);

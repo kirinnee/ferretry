@@ -10,7 +10,7 @@
  *
  * One block per (task, target): a second kind on the same target is refused, never swapped in silently.
  *
- * Cycles: a block on a task is refused when it would close a loop of OPEN blocks (B's `wouldCycle`, shown as
+ * Cycles: a block on a task is refused when it would close a loop of OPEN blocks (B's `wouldCycleOver`, shown as
  * `&F1 -> &F2 -> &F1`); only an edge a person freed is history, one a derived event freed still counts. Known limit (B4): a loop through a `spec-after` block is refused although it need not deadlock (the
  * spec could be approved before the build the other task waits for); the refusal stands, and the way out is to say what is
  * waited for with another kind or `--freed-by`.
@@ -32,11 +32,10 @@ import {
 } from '../../../contract/index.ts';
 import { BoardError } from '../board/errors.ts';
 import type { BoardIndex } from '../board/graph.ts';
-import { InstantSchema } from '@ferretry/std';
 import { defaultFreedBy } from './blocks.ts';
 import { freedEventOf } from './open.ts';
-import { wouldCycle } from './graph.ts';
-import type { SchedulerCard } from './types.ts';
+import { blockTargets, wouldCycleOver } from './graph.ts';
+import type { SchedulerBlock } from './types.ts';
 import { effectiveBlocks } from './holds.ts';
 
 /** A block on the world, as asked: its kind, the words that say what it waits for, and optionally the event and a nudge date. */
@@ -198,30 +197,39 @@ export const freeDependency = (
   return task.dependsOn.filter(dependency => dependency !== target);
 };
 
-/**
- * The tasks as the scheduler's graph rules read them: only `id` and the blocks matter to `wouldCycle`, so every other field
- * is a placeholder here. An edge is history ONLY when a person or the owner freed it (`freedAt`, `override`): one a derived event
- * freed (built, done, a release) still counts, because that event can un-happen (a task moved back out of Merged) and the loop
- * would then wait forever. A dangling one counts too: it still holds. The
- * scheduler's own mapper (E5) fills every field and shares this block mapping.
- */
-const blockGraph = (index: BoardIndex): readonly SchedulerCard[] =>
-  index.cards.map(task => ({
-    id: task.id,
-    parent: task.parent?.id ?? null,
-    project: task.projectId,
-    priority: null,
-    emergency: false,
-    state: 'ready',
-    leaf: true,
-    deadline: null,
-    createdAt: InstantSchema.parse(task.createdAt),
-    blocks: [...effectiveBlocks(task, index)],
-  }));
+/** The one cycle rule, asked of a board: the loop a block of `from` on `to` would close, as `&F1 -> &F2 -> &F1`, or `null`. */
+export type CycleCheck = (from: Task['id'], to: TaskRef) => string | null;
 
-/** The loop a block of `from` on `to` would close, as `&F1 -> &F2 -> &F1`, or `null` when the graph stays acyclic. */
-export const blockCycle = (index: BoardIndex, from: Task['id'], to: TaskRef): string | null => {
-  if (!index.isLocal(to)) return null;
-  const path = wouldCycle(blockGraph(index), { card: from, on: to.id });
-  return path === null ? null : path.map(id => formatTaskRef({ id })).join(' -> ');
+/**
+ * The cycle rule over the board `index` reads, built ONCE per judgement and asked as often as needed. The graph is a LAZY view: the
+ * waits of a card are read (`blocksOf`, by default `effectiveBlocks`: live rows plus recorded Work holds) the first time the
+ * walk reaches it and kept for the rest of the view's life, so a question costs the cards it reaches (a walk from the target) and
+ * never the whole board. An edge is history ONLY when a person or the owner freed it (`freedAt`, `override`): one a derived
+ * event freed (built, done, a release) still counts, because that event can un-happen (a task moved back out of Merged) and the
+ * loop would then wait forever. A dangling one counts too: it still holds. A view is only as fresh as the board it was built on:
+ * build a new one after a write.
+ */
+export const cycleCheck = (
+  index: BoardIndex,
+  blocksOf: (task: Task, index: BoardIndex) => readonly SchedulerBlock[] = effectiveBlocks,
+): CycleCheck => {
+  const waits = new Map<string, readonly string[]>();
+  const exists = (id: string): boolean => index.get({ id: id as Task['id'] }) !== undefined;
+  const waitsOf = (id: string): readonly string[] => {
+    const known = waits.get(id);
+    if (known !== undefined) return known;
+    const task = index.get({ id: id as Task['id'] });
+    const targets = task === undefined ? [] : blockTargets(blocksOf(task, index), exists);
+    waits.set(id, targets);
+    return targets;
+  };
+  return (from, to) => {
+    if (!index.isLocal(to)) return null;
+    const path = wouldCycleOver(waitsOf, { card: from, on: to.id });
+    return path === null ? null : path.map(id => formatTaskRef({ id })).join(' -> ');
+  };
 };
+
+/** One question of the cycle rule on a board read once (`cycleCheck`): use `cycleCheck` itself when several are asked of the same board. */
+export const blockCycle = (index: BoardIndex, from: Task['id'], to: TaskRef): string | null =>
+  cycleCheck(index)(from, to);

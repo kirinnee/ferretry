@@ -24,6 +24,8 @@ export interface Holds {
   readonly fanned: readonly TaskRef[];
 }
 
+const NO_REFS: readonly TaskRef[] = [];
+
 export const NO_HOLDS: Holds = { mitigation: [], scoping: [], fanned: [] };
 
 /**
@@ -64,9 +66,11 @@ export const holdsOf = (
  * The tasks recorded holds keep `task` waiting on, for the one cycle rule: an unfinished hold, and a hold on a child whose
  * lane is closed (closing is reversible, so the edge still counts: "an edge freed by a derived event still counts, because
  * that event can un-happen"). A child that was dropped or ended unbuilt, or a Work child at `done`, holds nothing. The
- * hold leaves this list only when the parent replaces the outcome, or the owner overrides or frees the visible wait.
+ * hold leaves this list only when the parent replaces the outcome: deleting, freeing or overriding the visible wait does not release it.
  */
 export const recordedHolds = (task: Task, index: BoardIndex): readonly TaskRef[] => {
+  // A task with no Work block records no hold: most of a board, read once per card by every settle.
+  if (task.work === undefined) return NO_REFS;
   const resolve = (ids: readonly TaskId[]): readonly Task[] => ids.flatMap(id => index.get({ id }) ?? []);
   const outcome = task.work?.discovery?.outcome;
   const fannedOut = outcome?.outcome === 'fanned-out' ? outcome.children : [];
@@ -86,7 +90,7 @@ export const holdersOf = (child: Task, index: BoardIndex): readonly Task[] =>
 
 /**
  * The effective edges for EVERY write that can add or revive an edge (`depend`, fan-out, the clash queue, `reopen`): live
- * dependency rows plus the recorded Work holds. Deleting or overriding a visible wait does not release its recorded hold.
+ * dependency rows plus the recorded Work holds. Deleting, freeing or overriding a visible wait does not release its recorded hold.
  * Only dependency rows explicitly freed or overridden disappear; a derived event may be undone, so its dependency still
  * participates in cycle refusal.
  */

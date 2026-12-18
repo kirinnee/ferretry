@@ -23,7 +23,7 @@ import {
   isShipWait,
 } from '../../../contract/index.ts';
 import { BoardIndex, blockerDone, dependencyStatus, type LaneSets } from './graph.ts';
-import { blockCycle } from '../work/blocks-service.ts';
+import { cycleCheck, type CycleCheck } from '../work/blocks-service.ts';
 import { recordedHolds } from '../work/holds.ts';
 import { ClaimOrder } from './claim-order.ts';
 import { ShippingUnits } from './shipping-unit.ts';
@@ -171,12 +171,16 @@ const reaches = (edges: ReadonlyMap<string, ReadonlySet<string>>, to: string, fr
  * shipping unit (they merge together), and a shipping task it already depends on or took out of its queue on purpose.
  * A clash whose wait would close a cycle between units — or between tasks — or would pass the most dependencies a task
  * may hold, is reported, not added.
+ *
+ * The task cycle rule is read through ONE lazy view built once per call (`cycleOf`, `cycleCheck` unless a test counts it), never per
+ * clash: a settle scan asks it for every claimant of a board, and the owner's budget is an event loop never blocked for 200 ms.
  */
 export const planClashes = (
   task: Task,
   claimed: readonly string[],
   board: BoardIndex,
   laneSets: LaneSets,
+  cycleOf: (index: BoardIndex) => CycleCheck = cycleCheck,
 ): ClashPlan => {
   if (claimed.length === 0) return { waits: [], unqueued: [] };
   // The queue reads the board through the one view (`queue-view.ts`), as the gate does.
@@ -190,6 +194,7 @@ export const planClashes = (
   const waits: Clash[] = [];
   const unqueued: (Clash & { why: string })[] = [];
   let edges: Map<string, Set<string>> | undefined;
+  const cycleOfTask = cycleOf(index);
   let room = MAX_BOARD_DEPENDENCIES - task.dependsOn.length;
   for (const other of index.cards) {
     if (other.id === task.id || other.dropped !== null) continue;
@@ -216,7 +221,7 @@ export const planClashes = (
         ...pair,
       };
       edges ??= unitWaits(index, laneSets, units);
-      const cycle = blockCycle(index, task.id, clash.card);
+      const cycle = cycleOfTask(task.id, clash.card);
       if (cycle !== null) {
         unqueued.push({ ...clash, why: `${formatTaskRef(target)} already waits on this task (${cycle})` });
       } else if (reaches(edges, key, units.rides(task))) {

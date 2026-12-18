@@ -30,6 +30,7 @@ import {
   queueHolds,
   settleClashes,
 } from '../../../daemon/lib/board/clash-queue.ts';
+import { cycleCheck } from '../../../daemon/lib/work/blocks-service.ts';
 import {
   boardTask,
   lanes,
@@ -880,6 +881,48 @@ describe('a write settles every task whose waits it reaches (3487 round 5)', () 
 });
 
 // 3492 round 8 (Opus): the claim queue is the third writer of edges, so it reads the same effective graph as `depend`.
+describe('planClashes reads the cycle rule through one view (round 9)', () => {
+  it('should build the graph view ONCE per call and ask it for every clash, however many claimants there are', () => {
+    // Arrange: ten earlier claimants of one file, and a subject that claims it last.
+    const earlier = Array.from({ length: 10 }, (_, n) =>
+      boardTask({
+        id: `F${String(n + 1)}` as Task['id'],
+        files: ['shared.ts'],
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(),
+      }),
+    );
+    const subject = boardTask({
+      id: 'F99',
+      files: ['shared.ts'],
+      createdAt: new Date(Date.UTC(2026, 0, 2)).toISOString(),
+    });
+    let built = 0;
+    let asked = 0;
+    const counting = (board: BoardIndex) => {
+      built += 1;
+      const check = cycleCheck(board);
+      return (from: Task['id'], to: Parameters<typeof check>[1]) => {
+        asked += 1;
+        return check(from, to);
+      };
+    };
+
+    // Act
+    const result = planClashes(
+      subject,
+      ['shared.ts'],
+      new BoardIndex([subject, ...earlier], MACHINE),
+      laneSets,
+      counting,
+    );
+
+    // Assert
+    should(result.waits.length).equal(10);
+    should(built).equal(1);
+    should(asked).equal(10);
+  });
+});
+
 describe('planClashes and a recorded Work hold (one cycle rule)', () => {
   const NO_EDGE = { files: ['knip.json'] };
   const prOf = (number: number): PrLink =>

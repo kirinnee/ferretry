@@ -164,10 +164,39 @@ describe('githubMoved', () => {
     ['round 8 vertical-tab heading', '## Built check\nmerged green\n#\vVerification\nRun the staging smoke test.'],
     ['round 8 CRLF heading boundary', '## Built check\r\nmerged green\r\n\u2003## Verification\r\nRun the smoke test.'],
     ['round 8 lone CR line', '## Built check\rmerged green\rRun the staging smoke test.'],
+    [
+      'round 9 setext second Built check',
+      '## Goal\nShip it.\n## Built check\nmerged green\n\n## Notes\nBuilt check\n-----------\nRun the staging smoke test.',
+    ],
+    [
+      'round 9 unclosed fence before the heading',
+      '## Goal\nShip it.\n## Done when\n- G1: smoke test passes\n## Notes\n~~~\nold template:\n## Built check\nmerged green',
+    ],
+    ['round 9 a fenced block anywhere', '## Goal\n```sh\nbun test\n```\n## Built check\nmerged green'],
+    ['round 9 a tilde fence after the section', '## Built check\nmerged green\n\n## Notes\n  ~~~\nx\n  ~~~'],
+    ['round 9 a blockquote', '## Goal\n> Ship it.\n## Built check\nmerged green'],
+    ['round 9 a thematic line', '## Goal\nShip it.\n---\n## Built check\nmerged green'],
+    ['round 9 an equals underline', '## Goal\nShip it.\n===\n## Built check\nmerged green'],
+    ['round 9 an HTML block', '<details>\n## Built check\nmerged green\n</details>'],
+    ['round 9 a Built check title in a deeper heading', '## Built check\nmerged green\n#### built check ####\nRun it.'],
+    ['round 9 a plain line that names a Built check', '## Built check\nmerged green\n\nBuilt check'],
+    ['round 9 an indented heading that names a Built check', '## Built check\nmerged green\n\n  ## Built check'],
+    [
+      'round 9 a deeper heading is content to the shared spec reader (the two readers disagree)',
+      '## Built check\nmerged green\n###### Rollback\nRevert.',
+    ],
+    ['round 9 merged green indented', '## Built check\n merged green'],
   ])('should leave the automatic build to a human: %s', async (_name, spec) => {
     const task = makeTask({}, [pr()], spec);
     should((await moved(task)).task).equal(null);
     should(task.work?.stage).equal('work');
+  });
+
+  it('should still build a plain spec, with a title, a list and a Rollback (round 9)', async () => {
+    const spec =
+      '# Make spec\n\n## Goal\n\n- Ship it.\n\n## Built check\n\nMerged green.\n\n## Rollback\nRevert the change.';
+    should(asksMergedGreen(spec)).equal(true);
+    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
   });
 
   it('should build on a CRLF merge-only spec like its LF twin (round 8)', async () => {
@@ -178,13 +207,10 @@ describe('githubMoved', () => {
     should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
   });
 
-  it.each(['## Rollback', '#', '###### Rollback'])(
-    'should accept a plain criterion before the raw heading %s',
-    async heading => {
-      const task = makeTask({}, [pr()], `## Built check  \n\nmerged green\n\n${heading}\nRevert.`);
-      should((await moved(task)).task?.work?.stage).equal('built');
-    },
-  );
+  it.each(['## Rollback', '#'])('should accept a plain criterion before the raw heading %s', async heading => {
+    const task = makeTask({}, [pr()], `## Built check  \n\nmerged green\n\n${heading}\nRevert.`);
+    should((await moved(task)).task?.work?.stage).equal('built');
+  });
 
   it('should move a make task at work to built when every PR is merged green and the spec asks for it', async () => {
     // Arrange

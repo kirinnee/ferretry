@@ -8,30 +8,48 @@
  * dependency rule the stage service applies (`waitingOn`, asked here of the task the write holds): a refusal there (the
  * task is not where this expects it, or it still waits on something) leaves the outcome as it was.
  */
-import { type Task, workLaneOfTask } from '../../../contract/index.ts';
+import { specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
 import { stagedWork } from './stage-rules.ts';
 
-/** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed). */
-const MERGED_GREEN = /^merged green\.?\s*$/i;
+/** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed, at column 0). */
+const MERGED_GREEN = /^merged green\.?[ \t]*$/i;
+
+/** A line that starts a fence, an HTML block or comment, a blockquote, or a setext underline (at most three spaces in): markup the raw-line reader cannot follow. */
+const MARKUP = /^ {0,3}(?:```|~~~|<|>|(?:=+|-+)[ \t]*$)/;
+
+/** The text a line names as a heading, whichever way Markdown could read it (ATX at any level, or a setext title): no leading spaces or `#`, no trailing `#` or spaces. */
+const titleOf = (line: string): string =>
+  line
+    .replace(/^[ \t#]+/, '')
+    .replace(/[ \t#]+$/, '')
+    .toLowerCase();
 
 /**
- * A strict raw-line opt-in: one canonical heading anywhere in the source, then exactly one unindented criterion line.
- * Comments anywhere and unusual headings refuse the automatic move. This deliberately does not parse Markdown.
+ * The automatic move is a convenience; the safe default is a human move. So it asks for a PLAIN spec that TWO readers agree on:
+ *
+ * 1. no line anywhere opens a fence, an HTML block or comment, a blockquote, or is a setext underline or thematic line: the raw-line
+ *    reader below does not parse Markdown, so a spec that uses any of it is left to a person;
+ * 2. exactly one line in the whole spec names a `Built check` (ATX at any level, or a setext title), and it is `## Built check` at column 0;
+ * 3. the lines up to the next CommonMark heading boundary at column 0 hold exactly one non-blank line, and it is "merged green" at column 0;
+ * 4. the shared spec reader (`specSection`, what the spec contract and the page read) finds the same one line.
  */
 export const asksMergedGreen = (markdown: string | undefined): boolean => {
   if (markdown === undefined || markdown.includes('<!--')) return false;
-  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
-  const headings = lines.flatMap((line, index) => (/^\s*#{1,6}\s*built check\b/i.test(line) ? [index] : []));
+  const text = markdown.replace(/\r\n?/g, '\n');
+  const lines = text.split('\n');
+  if (lines.some(line => MARKUP.test(line))) return false;
+  const headings = lines.flatMap((line, index) => (titleOf(line) === 'built check' ? [index] : []));
   if (headings.length !== 1) return false;
   const start = headings[0]!;
   if (!/^## Built check *$/.test(lines[start]!)) return false;
   const after = lines.slice(start + 1);
   const boundary = after.findIndex(line => /^#{1,6}([ \t]|$)/.test(line));
   const content = (boundary === -1 ? after : after.slice(0, boundary)).filter(line => line.trim() !== '');
-  return content.length === 1 && MERGED_GREEN.test(content[0]!);
+  if (content.length !== 1 || !MERGED_GREEN.test(content[0]!)) return false;
+  return MERGED_GREEN.test(specSection(text, 'Built check')?.trim() ?? '');
 };
 
 /**
