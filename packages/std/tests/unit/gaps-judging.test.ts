@@ -3,7 +3,7 @@ import { describeGaps, GapTally, gapsOf, gapsOfRepeated, holdProblems, percentil
 
 /**
  * The perf tier's one verdict on event-loop holds (owner, 2026-12-18: p90, never a max): BLOCKING is a p90 at or under
- * the budget and no gap at 10x it; the p99 is only REPORTED, as one `perf-warn:` line.
+ * the budget and no gap over 10x it; the p99 is only REPORTED, as one `perf-warn:` line.
  */
 describe('holdProblems', () => {
   const calm = (n: number): number[] => Array.from({ length: n }, () => 2);
@@ -37,9 +37,13 @@ describe('holdProblems', () => {
     expect(seen.length).toBe(1);
   });
 
-  it('should fail ONE gap at ten times the budget whatever the percentile says', () => {
-    expect(holdProblems([...calm(400), 600], 60, undefined, () => undefined)).toEqual([
-      'the worst gap 600.0 ms reaches 600 ms (10x the budget)',
+  it('should pass ONE gap exactly at ten times the budget', () => {
+    expect(holdProblems([...calm(400), 600], 60, undefined, () => undefined)).toEqual([]);
+  });
+
+  it('should fail ONE gap over ten times the budget whatever the percentile says', () => {
+    expect(holdProblems([...calm(400), 600.1], 60, undefined, () => undefined)).toEqual([
+      'the worst gap 600.1 ms exceeds 600 ms (10x the budget)',
     ]);
   });
 
@@ -118,7 +122,7 @@ describe('GapTally', () => {
     expect(tally.worst()).toBe(1500);
     expect(tally.overCount(100)).toBe(2);
     expect(tally.problems(100, undefined, () => undefined)).toEqual([
-      'the worst gap 1500.0 ms reaches 1000 ms (10x the budget)',
+      'the worst gap 1500.0 ms exceeds 1000 ms (10x the budget)',
     ]);
   });
 

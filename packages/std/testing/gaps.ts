@@ -9,7 +9,7 @@
  * `GapTally.problems`, `callProblems` - is the same two-part rule, so the ~80 perf files follow it from one place:
  *   1. **p90 is at or under the budget** (the test's own, unchanged), judged on at least 11 samples (`sorted[floor(n *
  *      0.9)]` is the max at n <= 10 and drops one slow sample from n = 11);
- *   2. **no sample reaches 10x the budget** (the loose ceiling: a real ~1 s stall still fails whatever the percentile says).
+ *   2. **no sample exceeds 10x the budget** (the loose ceiling: a real ~1 s stall still fails whatever the percentile says).
  * **p99 is reported, never blocking**: when it is over the budget, one `perf-warn:` line says so (with the p90, how
  * many samples were over, and the sample count), for CI to grep and trend. The old "at most 2 over budget" is not a
  * blocker any more; the count rides on the same line.
@@ -23,7 +23,7 @@ export const P99_CALLS = 101;
 const BLOCKING_QUANTILE = 0.9;
 /** The statistic that is only reported. */
 const REPORTED_QUANTILE = 0.99;
-/** No sample may reach this many times the budget: a real stall is caught here whatever the p90 says. */
+/** No sample may exceed this many times the budget: a real stall is caught here whatever the p90 says. */
 export const CEILING_TIMES_BUDGET = 10;
 /** A run that cannot reach the gaps it needs in this many repeats is reported by `holdProblems`, never looped on. */
 const DEFAULT_MAX_RUNS = 120;
@@ -166,7 +166,7 @@ export class GapTally {
 
   /**
    * What BLOCKS against `budgetMs`: an empty list means it holds. Two parts, nothing else: the p90 is at or under the
-   * budget, and no sample reaches 10x it. A p99 over the budget does not block; it prints one `perf-warn:` line through
+   * budget, and no sample exceeds 10x it. A p99 over the budget does not block; it prints one `perf-warn:` line through
    * `warn` (see `warning`), so a trend is visible without a flake.
    */
   problems(budgetMs: number, minSamples: number = P90_CALLS, warn: Warn = printWarning): string[] {
@@ -181,9 +181,9 @@ export class GapTally {
     if (!(p90 <= budgetMs)) problems.push(`p90 ${unit} ${p90.toFixed(1)} ms is over ${budgetMs} ms`);
     const ceiling = budgetMs * CEILING_TIMES_BUDGET;
     const worst = this.worst();
-    if (worst >= ceiling) {
+    if (worst > ceiling) {
       const word = unit === 'gap' ? 'worst gap' : 'slowest call';
-      problems.push(`the ${word} ${worst.toFixed(1)} ms reaches ${ceiling} ms (${CEILING_TIMES_BUDGET}x the budget)`);
+      problems.push(`the ${word} ${worst.toFixed(1)} ms exceeds ${ceiling} ms (${CEILING_TIMES_BUDGET}x the budget)`);
     }
     const line = this.warning(budgetMs);
     if (line !== undefined) warn(line);

@@ -63,11 +63,30 @@ function lagProbe(): { stop(): number[] } {
 }
 
 describe('worker-db on a real worker thread: never blocks the main thread', () => {
+  test('the observation clock measures posts and replies while rows keep real timestamps', async () => {
+    const r = await start();
+    let sliceTime = 0;
+    const db = await r.open({ sliceNowMs: () => (sliceTime += 0.25) });
+    const before = Date.now();
+    const request = own();
+    expect(await db.mutate({ request, statements: [] })).toMatchObject({ ok: true });
+    const saved = await db.read<{ at: number }>('SELECT at FROM requests WHERE caller = ? AND request_id = ?', [
+      request.caller,
+      request.requestId,
+    ]);
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) throw new Error(saved.error.kind);
+    expect(saved.value).toHaveLength(1);
+    expect(saved.value[0]?.at).toBeGreaterThanOrEqual(before);
+    expect(saved.value[0]?.at).toBeLessThanOrEqual(Date.now());
+    expect(new Set(r.slices.map(slice => slice.phase))).toEqual(new Set(['post', 'reply']));
+    expect(r.slices.every(slice => slice.ms === 0.25)).toBe(true);
+  });
+
   test('a 10k-write burst keeps main-thread slice p90 ≤ 1 ms and event-loop lag p90 ≤ 20 ms', async () => {
-    // THE BUDGETS ARE WALL-CLOCK, so a box that is descheduled mid-burst (six shards on one runner: CORE-70's CI run failed
-    // this alone, and it passes alone on the branch and on the base) reads slow with no code at fault. A real block of the
-    // main thread slows EVERY burst, a stall slows one: so the burst is measured up to three times, each on a fresh worker,
-    // and fails only when none of them keeps every budget. The count and the slice total are exact and judged on every one.
+    // Slices use wall time minus schedstat run-queue wait (plain wall time where absent); blocked work still counts.
+    // Event-loop lag keeps its wall clock. The burst is measured up to three times, each on a fresh worker, and fails
+    // only when none keeps every budget. The count and the slice total are exact and judged on every one.
     const burst = async () => {
       const r = await start();
       const db = await r.open();

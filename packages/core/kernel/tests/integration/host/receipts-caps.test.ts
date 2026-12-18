@@ -79,8 +79,8 @@ describe('per-caller caps on a real worker thread', () => {
     // would show slices of a worker round trip (tens of ms and up, bounded only by the 2,000 ms deadline), which the
     // shared verdict's 10x ceiling (50 ms) still catches. A post or a decode is a µs-scale slice, but a shared CI runner
     // can steal the core for a millisecond at a time (p99.9 read 1.0158 ms on a GitHub runner, run 48555533769), so a
-    // 1 ms real-time bound was a flake by design. The p90 of the slices must be within 5 ms and none may reach 50 ms; a
-    // p99 over 5 ms only warns (`@ferretry/std/testing/gaps`).
+    // 1 ms real-time bound was a flake by design. Slices now exclude schedstat run-queue wait (plain wall time where
+    // absent). Their p90 must be within 5 ms and none may exceed 50 ms; p99 over 5 ms only warns.
     expect(holdProblems(slices, 5)).toEqual([]);
   }, 120_000);
 });

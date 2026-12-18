@@ -19,7 +19,7 @@
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { callProblems } from '@ferretry/std/testing/gaps';
-import { readFileSync } from 'node:fs';
+import { sliceClockMs } from '@ferretry/std/testing/slice-clock';
 import { appendFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,18 +33,6 @@ const MIB = 1024 * 1024;
 const SIZE = 64 * MIB;
 /** One slice of the journal upgrade may hold the main thread this long (the daemon's own budget). */
 const SLICE_BUDGET_MS = 60;
-/** The main thread's run-queue wait so far, in ms; `undefined` where the kernel does not publish it. */
-const schedstatPath = `/proc/self/task/${process.pid}/schedstat`;
-const runQueueMs = ((): (() => number) | undefined => {
-  const read = (): number => Number(readFileSync(schedstatPath, 'utf8').split(' ')[1]) / 1e6;
-  try {
-    return Number.isFinite(read()) ? read : undefined;
-  } catch {
-    return undefined;
-  }
-})();
-/** Wall clock minus the main thread's run-queue wait (see the header); plain wall clock where schedstat is absent. */
-const sliceClockMs = (): number => performance.now() - (runQueueMs?.() ?? 0);
 const homes: string[] = [];
 afterAll(async () => {
   for (const home of homes) await rm(home, { recursive: true, force: true });

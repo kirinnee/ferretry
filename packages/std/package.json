@@ -15,7 +15,8 @@
     "./live-window": "./src/live-window.ts",
     "./qr": "./src/qr.ts",
     "./sealing": "./src/sealing/index.ts",
-    "./testing/gaps": "./testing/gaps.ts"
+    "./testing/gaps": "./testing/gaps.ts",
+    "./testing/slice-clock": "./testing/slice-clock.ts"
   },
   "types": "./src/index.ts",
   "dependencies": {

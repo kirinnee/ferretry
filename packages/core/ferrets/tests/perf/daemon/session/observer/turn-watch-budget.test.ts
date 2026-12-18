@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import { holdProblems } from '@ferretry/std/testing/gaps';
+import { sliceClockMs } from '@ferretry/std/testing/slice-clock';
 import should from 'should';
 import type { FerretId, RunnerHandle } from '../../../../../contract/index.ts';
 import { fleetOf as fixtureFleet, MEASURED_TICKS, WARM_TICKS } from '../../../../support/daemon/turn-watch-fleet.ts';
@@ -17,7 +18,7 @@ import { fleetOf as fixtureFleet, MEASURED_TICKS, WARM_TICKS } from '../../../..
  * About 75% of the drawing figure is that fixture's own JSON parse, which is garbage-heavy, so a collection can land
  * in a round. The idle ceiling is far above its measure; the drawing ceiling is about twice its measure and leaves
  * room for slow-runner noise, not for a regression: the old unpaced look count, a per-tick parse of every document, or
- * a p90 slice over budget or a slice at the shared stall ceiling fails.
+ * a p90 slice over budget or a slice over the shared stall ceiling fails.
  */
 const FERRETS = 30;
 /** Idle: at most one look per pane per 10 s, plus the first look of each pane (today's inline host: 30 per tick). */
@@ -32,19 +33,19 @@ const ROUNDS = 5;
 /** The synchronous-slice budget (condition 2), judged through the shared p90/stall verdict. */
 const SLICE_MS_CEILING = 5;
 
-/** The fixture fleet, with every synchronous slice between two hand-backs read off the clock. */
+/** Every synchronous slice between hand-backs: wall minus run-queue wait, plain wall where schedstat is absent. */
 async function fleetOf(turnState: 'your-turn' | 'working') {
-  let lastYield = performance.now();
+  let lastYield = sliceClockMs();
   const slices: number[] = [];
   const fleet = await fixtureFleet(turnState, FERRETS, {
     yielding: () => {
-      slices.push(performance.now() - lastYield);
+      slices.push(sliceClockMs() - lastYield);
     },
     resumed: () => {
-      lastYield = performance.now();
+      lastYield = sliceClockMs();
     },
     ticking: () => {
-      lastYield = performance.now();
+      lastYield = sliceClockMs();
     },
   });
   return {

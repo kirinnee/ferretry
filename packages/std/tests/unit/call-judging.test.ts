@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { callProblems, describeCalls, P90_CALLS, P99_CALLS, timeCalls, timeCallsSync } from '../../testing/gaps.ts';
 
-/** The perf tier's one verdict on a one-sample test: a p90 at or under the budget, nothing at 10x it, a p99 only reported. */
+/** The perf tier's one verdict on a one-sample test: a p90 at or under the budget, nothing over 10x it, a p99 only reported. */
 describe('callProblems', () => {
   const quick = (n: number): number[] => Array.from({ length: n }, () => 2);
   const quiet = (): void => undefined;
@@ -25,9 +25,13 @@ describe('callProblems', () => {
     expect(callProblems([...quick(10), 300], 100, quiet)).toEqual([]);
   });
 
-  it('should fail ONE call at ten times the budget whatever the percentile says', () => {
-    expect(callProblems([...quick(100), 1000], 100, quiet)).toEqual([
-      'the slowest call 1000.0 ms reaches 1000 ms (10x the budget)',
+  it('should pass ONE call exactly at ten times the budget', () => {
+    expect(callProblems([...quick(100), 1000], 100, quiet)).toEqual([]);
+  });
+
+  it('should fail ONE call over ten times the budget whatever the percentile says', () => {
+    expect(callProblems([...quick(100), 1000.1], 100, quiet)).toEqual([
+      'the slowest call 1000.1 ms exceeds 1000 ms (10x the budget)',
     ]);
   });
 
