@@ -52,7 +52,7 @@ export interface AcceptedLink {
 
 export interface LinkDispatchOptions {
   /** Whether this proven holder may link now (the gate's host identity, FT-5). `false` is the one refusal an unknown holder gets. */
-  readonly admit: (open: LinkOpen) => boolean | Promise<boolean>;
+  readonly admit: (open: LinkOpen, signal?: AbortSignal) => boolean | Promise<boolean>;
   /** A link was accepted: build the host end of a bus on its transport, HERE: nothing can arrive on it before this returns. */
   readonly attach: (accepted: AcceptedLink) => void;
   /** The bus's frame cap; a frame past it closes the bus `too-large` before it is allocated. Defaults to the bus's own. */
@@ -63,7 +63,7 @@ export interface LinkDispatchOptions {
 export function createLinkDispatch(options: LinkDispatchOptions): LinkDispatch {
   return {
     accept: async (open, downstream) => {
-      if (!(await options.admit(open))) return undefined;
+      if (!(await options.admit(open, downstream.signal)) || downstream.signal?.aborted) return undefined;
       const { link, endpoint } = linkEnd(downstream);
       const transport = new FramedTransport<unknown>(link, options.maxFrameBytes ?? BUS_LIMITS.maxFrameBytes);
       options.attach({ open, transport });

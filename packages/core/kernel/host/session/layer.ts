@@ -131,7 +131,7 @@ import {
 import { createIdentitySigner, signerFor } from './signer.ts';
 import * as refusal from './refusal-note.ts';
 import { answerWithMachineName } from './pair-name.ts';
-import { SessionHostLink } from './host-link.ts';
+import { LINK_RECORD_OVERHEAD_BYTES, SessionHostLink } from './host-link.ts';
 import { CarriedRequests } from './carried-requests.ts';
 
 import type { SessionLayerDeps, SessionLayerHost, SessionLayerReport } from './layer-ports.ts';
@@ -313,7 +313,7 @@ class SealedSession implements CarrierLink {
   #streamRequest: ApiRequest | undefined;
   readonly #hostLink = new SessionHostLink({
     live: () => this.#live(),
-    buffered: () => this.#buffered(),
+    buffered: () => this.#buffered() + this.#waiting.length * LINK_RECORD_OVERHEAD_BYTES,
     queue: plaintext => this.#sendEncodedRecord({ plaintext, payload: true }),
     opened: () => {
       this.#phase = 'linked';

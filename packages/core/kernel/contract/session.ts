@@ -386,6 +386,8 @@ export interface SessionMode {
  * The bytes are the process bus's own length-prefixed frames, so a bus transport sits on this unchanged. It never waits.
  */
 export interface LinkDownstream {
+  /** Aborted as soon as this session ends, including while admission is pending. */
+  readonly signal?: AbortSignal;
   /** Bytes taken, 0 to `bytes.length`; 0 is "full": the layer calls `onWritable` when it can take more. A closed session takes none. */
   write(bytes: Uint8Array): number;
   onWritable(listener: () => void): () => void;

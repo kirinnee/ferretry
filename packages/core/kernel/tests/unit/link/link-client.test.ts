@@ -72,6 +72,21 @@ const enc = (text: string): Uint8Array => new TextEncoder().encode(text);
 const waitFor = async (carrier: ScriptedCarrier): Promise<void> => until(() => carrier.sent.length > 0, 'the hello');
 
 describe('the session client, handshake', () => {
+  test('refuses data while handshake keys are still pending', async () => {
+    // Arrange
+    const carrier = new ScriptedCarrier();
+    const subject = clientOn(carrier);
+    const pending = subject.handshake();
+    await waitFor(carrier);
+    const input = frameOf(carrier, FRAME_KINDS.data, new Uint8Array(20), 1);
+    // Act
+    carrier.say(input);
+    const actual = await pending;
+    // Assert
+    expect(actual.ok).toBe(false);
+    expect(carrier.closedWith?.code).toBe(SESSION_CLOSE_CODES.protocolError);
+  });
+
   test('a crypto port that gives no session id has no session to open', async () => {
     // Arrange
     const carrier = new ScriptedCarrier();

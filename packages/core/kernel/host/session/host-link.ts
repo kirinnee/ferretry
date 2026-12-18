@@ -2,6 +2,8 @@
 import type { LinkDispatch, LinkEndpoint, LinkOpen } from '../../contract/session.ts';
 import { LINK_MAX_BUFFERED_BYTES } from './limits.ts';
 import {
+  AEAD_TAG_BYTES,
+  FRAME_HEADER_BYTES,
   type ClientRecord,
   encodeDaemonRecord,
   fromBase64Url,
@@ -15,6 +17,9 @@ import {
 /** One renewal may be queued while payload is full; its fixed nonce and ISO expiry fit in this allowance. */
 const LINK_CONTROL_RESERVE_BYTES = 256;
 
+/** Per-record wire overhead, paid even by a one-byte payload. */
+export const LINK_RECORD_OVERHEAD_BYTES = FRAME_HEADER_BYTES + AEAD_TAG_BYTES;
+
 interface HostLinkDeps {
   readonly live: () => boolean;
   readonly buffered: () => number;
@@ -25,6 +30,7 @@ interface HostLinkDeps {
 }
 
 export class SessionHostLink {
+  private readonly admission = new AbortController();
   private endpoint: LinkEndpoint | undefined;
   private linked = false;
   private blocked = false;
@@ -40,6 +46,7 @@ export class SessionHostLink {
     }
     const endpoint = await dispatch
       .accept(open, {
+        signal: this.admission.signal,
         write: bytes => this.write(bytes),
         onWritable: listener => {
           this.writable.add(listener);
@@ -71,7 +78,7 @@ export class SessionHostLink {
     this.endpoint?.receive(bytes);
   }
 
-  /** Encode before admission, so JSON and base64 overhead are inside the same strict queue bound. */
+  /** Budget the complete sealed frame, including JSON, base64, header and authentication tag. */
   private write(bytes: Uint8Array): number {
     if (bytes.length === 0 || !this.deps.live()) return 0;
     if (!this.linked) {
@@ -80,7 +87,10 @@ export class SessionHostLink {
     }
     const taken = bytes.subarray(0, MAX_DATA_BYTES);
     const plaintext = encodeDaemonRecord({ t: 'data', bytes: toBase64Url(taken) });
-    if (this.deps.buffered() + plaintext.byteLength > LINK_MAX_BUFFERED_BYTES - LINK_CONTROL_RESERVE_BYTES) {
+    if (
+      this.deps.buffered() + plaintext.byteLength + LINK_RECORD_OVERHEAD_BYTES >
+      LINK_MAX_BUFFERED_BYTES - LINK_CONTROL_RESERVE_BYTES
+    ) {
       this.blocked = true;
       return 0;
     }
@@ -107,6 +117,7 @@ export class SessionHostLink {
   }
 
   release(): void {
+    this.admission.abort();
     const endpoint = this.endpoint;
     this.endpoint = undefined;
     this.linked = false;

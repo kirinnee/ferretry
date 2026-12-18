@@ -4,7 +4,7 @@
  * the handshake, the sealing and the credit window are the real ones over real WebCrypto.
  */
 import type { CarrierKey, HolderId } from '../../../contract/ids.ts';
-import type { CarrierLink, HolderWatch, ModeProof, SessionMode } from '../../../contract/session.ts';
+import type { CarrierLink, HolderWatch, LinkDispatch, ModeProof, SessionMode } from '../../../contract/session.ts';
 import { isSessionEnd } from '../../../contract/session.ts';
 import type { ByteLink } from '../../../bus/lib/framed.ts';
 import { createLinkDispatch, type AcceptedLink, linkEnd } from '../../../host/link/lib/daemon-end.ts';
@@ -97,6 +97,7 @@ export interface LinkRig {
 export async function makeLinkRig(
   options: {
     readonly raw?: boolean;
+    readonly dispatch?: LinkDispatch;
     readonly onAccept?: (link: ByteLink) => void;
     /** Called as the link is attached, before anything can arrive on it: where a bus must be built. */
     readonly onAttach?: (link: AcceptedLink) => void;
@@ -131,7 +132,7 @@ export async function makeLinkRig(
     links: {
       accept: async (open, downstream) => {
         if (!state.links) return undefined;
-        if (options.raw !== true) return await dispatch.accept(open, downstream);
+        if (options.raw !== true) return await (options.dispatch ?? dispatch).accept(open, downstream);
         const { link, endpoint } = linkEnd(downstream);
         rawLinks.push({ open, link });
         options.onAccept?.(link);

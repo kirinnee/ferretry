@@ -13,6 +13,8 @@
 import type { Cancel } from '../../../../contract/ports/clock.ts';
 import {
   type ChannelState,
+  CREDIT_WINDOW_FRAMES,
+  isEndToEndKind,
   completeClientHandshake,
   creditToReturn,
   decodeCreditPayload,
@@ -86,6 +88,7 @@ export class SessionClient {
   private transcriptHash: Uint8Array | undefined;
   private send_: SendWindow = newSendWindow();
   private receive: ReceiveWindow = newReceiveWindow();
+  private receivedFrames = 0;
   private pumping = false;
   private ended = false;
   private inbox: Promise<void> = Promise.resolve();
@@ -95,8 +98,34 @@ export class SessionClient {
   constructor(private readonly deps: SessionClientDeps) {
     this.stops = [
       deps.carrier.onFrame(bytes => {
+        if (this.ended) return;
+        const decoded = decodeFrame(bytes);
+        if (!decoded.ok) {
+          this.end(decoded.code, decoded.reason);
+          return;
+        }
+        const frame = decoded.frame;
+        if (this.sessionId === undefined || frame.sessionId.text !== this.sessionId.text) {
+          this.end(SESSION_CLOSE_CODES.protocolError, 'a frame named another session');
+          return;
+        }
+        // Hop-by-hop work must not wait behind asynchronous record crypto.
+        if (frame.kind === FRAME_KINDS.credit) {
+          this.onCredit(frame);
+          return;
+        }
+        if (!isEndToEndKind(frame.kind)) {
+          this.end(SESSION_CLOSE_CODES.protocolError, 'a frame arrived that this session does not carry');
+          return;
+        }
+        // Reserve credit before retaining bytes or beginning asynchronous crypto work.
+        this.receivedFrames += 1;
+        if (this.receivedFrames > this.receive.credited + CREDIT_WINDOW_FRAMES) {
+          this.end(SESSION_CLOSE_CODES.flowViolation, 'the peer exceeded its credit window');
+          return;
+        }
         this.inbox = this.inbox
-          .then(() => this.handle(bytes))
+          .then(() => this.handle(frame))
           .catch(() => this.end(SESSION_CLOSE_CODES.relayInternal, 'the session failed'));
       }),
       deps.carrier.onEnd(end => this.finish(end)),
@@ -186,18 +215,8 @@ export class SessionClient {
     return { ok: false, reason };
   }
 
-  private async handle(bytes: Uint8Array): Promise<void> {
+  private async handle(frame: SessionFrame): Promise<void> {
     if (this.ended) return;
-    const decoded = decodeFrame(bytes);
-    if (!decoded.ok) {
-      this.end(decoded.code, decoded.reason);
-      return;
-    }
-    const frame = decoded.frame;
-    if (this.sessionId === undefined || frame.sessionId.text !== this.sessionId.text) {
-      this.end(SESSION_CLOSE_CODES.protocolError, 'a frame named another session');
-      return;
-    }
     if (frame.kind === FRAME_KINDS.handshake) {
       const resolve = this.awaitingHello;
       this.awaitingHello = undefined;
@@ -206,10 +225,6 @@ export class SessionClient {
         return;
       }
       resolve(frame);
-      return;
-    }
-    if (frame.kind === FRAME_KINDS.credit) {
-      this.onCredit(frame);
       return;
     }
     if (frame.kind !== FRAME_KINDS.data || this.channel === undefined) {
@@ -224,7 +239,7 @@ export class SessionClient {
     }
     // Only this direction's counter: sealing runs on its own and writing the whole channel back would rewind it.
     this.channel = { ...(this.channel ?? opened.state), receiveSequence: opened.state.receiveSequence };
-    // The client credits back as it consumes, so a daemon cannot outrun the window it was given: there is nothing to police.
+    // Admission already reserved credit; return it only after this record was consumed.
     this.receive = recordConsumed(this.receive);
     this.returnCredit();
     for (const listener of [...this.records]) listener(opened.plaintext);

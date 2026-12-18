@@ -1,3 +1,4 @@
+import { createLinkDispatch } from '../../../host/link/lib/daemon-end.ts';
 import { SessionHostLink } from '../../../host/session/host-link.ts';
 import type { LinkEndpoint, LinkOpen } from '../../../contract/session.ts';
 import { describe, expect, test } from 'bun:test';
@@ -6,8 +7,15 @@ import { FramedTransport, type ByteLink } from '../../../bus/lib/framed.ts';
 import { openHostLink } from '../../../host/link/lib/open-link.ts';
 import { SessionClient } from '../../../host/session/client/lib/client.ts';
 import {
+  AEAD_TAG_BYTES,
+  CREDIT_WINDOW_FRAMES,
   decodeFrame,
+  encodeCreditPayload,
+  FRAME_HEADER_BYTES,
+  SESSION_CLOSE_CODES,
   encodeDaemonRecord,
+  encodeFrame,
+  sealRecord,
   FRAME_KINDS,
   MAX_DATA_BYTES,
   type SessionCrypto,
@@ -40,6 +48,174 @@ function requireLink(link: ByteLink | undefined): ByteLink {
 }
 
 describe('host link safety regressions', () => {
+  test('hop credits cannot accumulate behind a pending record open', async () => {
+    // Arrange
+    let block = false;
+    let release = () => {};
+    let opening = false;
+    let decrypted = false;
+    const crypto = stubbedCrypto({
+      open: async (...args) => {
+        const held = block;
+        if (held) {
+          opening = true;
+          await new Promise<void>(resolve => {
+            release = resolve;
+          });
+        }
+        try {
+          return await relayCrypto.open(...args);
+        } finally {
+          if (held) decrypted = true;
+        }
+      },
+    });
+    const session = await open(undefined, crypto);
+    block = true;
+    requireLink(session.link).write(Uint8Array.of(7));
+    await until(() => opening, 'the held record open');
+    const bytes = session.conn.received.at(-1);
+    const decoded = bytes === undefined ? undefined : decodeFrame(bytes);
+    if (decoded === undefined || !decoded.ok) throw new Error('no held frame');
+    const input = encodeFrame({
+      kind: FRAME_KINDS.credit,
+      sessionId: decoded.frame.sessionId,
+      sequence: 0,
+      payload: encodeCreditPayload(1),
+    });
+    try {
+      // Act: grants beyond the sent frames are rejected before waiting for the held decrypt.
+      for (let i = 0; i < CREDIT_WINDOW_FRAMES; i += 1) session.conn.inject(input);
+      // Assert
+      expect(session.conn.ended?.code).toBe(SESSION_CLOSE_CODES.flowViolation);
+    } finally {
+      block = false;
+      release();
+      await until(() => decrypted, 'the pending decrypt finishing');
+      await session.rig.layer.close();
+    }
+  });
+
+  test('revocation during asynchronous admission never attaches a bus', async () => {
+    // Arrange
+    let resolveAdmission = (_accepted: boolean) => {};
+    let admitting = false;
+    const attached: unknown[] = [];
+    const dispatch = createLinkDispatch({
+      admit: () =>
+        new Promise<boolean>(resolve => {
+          admitting = true;
+          resolveAdmission = resolve;
+        }),
+      attach: accepted => attached.push(accepted),
+    });
+    const rig = await makeLinkRig({ dispatch });
+    const key = await hostKey();
+    rig.mode.keys.set(key.linkId, key.spki);
+    const conn = rig.connect();
+    const client = new SessionClient({ crypto: relayCrypto, daemonId: rig.daemonId, carrier: conn.carrier });
+    await client.handshake();
+    const pending = openHostLink(client, key, toBase64Url(new Uint8Array(16)));
+    await until(() => admitting, 'pending admission');
+    // Act
+    rig.mode.watches[0]?.revoked();
+    await until(() => conn.ended !== undefined, 'revoked session closing');
+    resolveAdmission(true);
+    await pending;
+    await Promise.resolve();
+    // Assert
+    expect(attached).toEqual([]);
+    expect(rig.layer.report().sessions).toBe(0);
+    await rig.layer.close();
+  });
+
+  test('an inbound burst past available credit closes before decrypting queued records', async () => {
+    // Arrange
+    let block = false;
+    let release = () => {};
+    let opening = false;
+    let decrypted = false;
+    let receiveKey: Uint8Array | undefined;
+    const crypto = stubbedCrypto({
+      open: async (...args) => {
+        const held = block;
+        if (held) {
+          receiveKey = args[0];
+          opening = true;
+          await new Promise<void>(resolve => {
+            release = resolve;
+          });
+        }
+        try {
+          return await relayCrypto.open(...args);
+        } finally {
+          if (held) decrypted = true;
+        }
+      },
+    });
+    const session = await open(undefined, crypto);
+    block = true;
+    requireLink(session.link).write(Uint8Array.of(7));
+    await until(() => opening, 'held record open');
+    const frame = session.conn.received.at(-1);
+    const decoded = frame === undefined ? undefined : decodeFrame(frame);
+    if (decoded === undefined || !decoded.ok || receiveKey === undefined) throw new Error('no held record');
+    let channel = {
+      sessionId: decoded.frame.sessionId,
+      sendKey: receiveKey,
+      receiveKey,
+      sendSequence: decoded.frame.sequence + 1,
+      receiveSequence: 0,
+    };
+    const frames: Uint8Array[] = [];
+    // Produce valid, consecutive sealed records while the first open is held; this daemon deliberately ignores credit.
+    for (let i = 0; i < CREDIT_WINDOW_FRAMES - 2; i += 1) {
+      const sealed = await sealRecord(relayCrypto, channel, encodeDaemonRecord({ t: 'data', bytes: 'Bw' }));
+      if (!sealed.ok) throw new Error('could not seal an overrun record');
+      channel = sealed.state;
+      frames.push(encodeFrame(sealed.frame));
+    }
+    try {
+      // Act: the first handshake, link-opened and held data record also used credit that has not been returned.
+      for (const bytes of frames.slice(0, -1)) session.conn.inject(bytes);
+      expect(session.conn.ended).toBeUndefined();
+      session.conn.inject(frames.at(-1)!);
+      // Assert
+      expect(session.conn.ended?.code).toBe(SESSION_CLOSE_CODES.flowViolation);
+    } finally {
+      block = false;
+      release();
+      await until(() => decrypted, 'the pending decrypt finishing');
+      await session.rig.layer.close();
+    }
+  });
+
+  test.each([1, 3, 16])('many small records (%s bytes) fit their complete sealed frames in the queue', async size => {
+    // Arrange
+    const session = await open();
+    session.conn.pause = true;
+    const input = new Uint8Array(size);
+    const recordBytes = encodeDaemonRecord({ t: 'data', bytes: toBase64Url(input) }).byteLength;
+    let sealedBytes = 0;
+    // Act: fill near the byte edge with four records, then admit small records until full.
+    for (const bytes of [MAX_DATA_BYTES, MAX_DATA_BYTES, MAX_DATA_BYTES, MAX_DATA_BYTES - 1024]) {
+      const chunk = new Uint8Array(bytes);
+      expect(requireLink(session.link).write(chunk)).toBe(bytes);
+      sealedBytes +=
+        encodeDaemonRecord({ t: 'data', bytes: toBase64Url(chunk) }).byteLength + FRAME_HEADER_BYTES + AEAD_TAG_BYTES;
+    }
+    let small = 0;
+    while (requireLink(session.link).write(input) > 0) {
+      sealedBytes += recordBytes + FRAME_HEADER_BYTES + AEAD_TAG_BYTES;
+      small += 1;
+    }
+    expect(small).toBeGreaterThan(5);
+    // Assert
+    expect(sealedBytes).toBeGreaterThan(LINK_MAX_BUFFERED_BYTES / 2);
+    expect(sealedBytes).toBeLessThanOrEqual(LINK_MAX_BUFFERED_BYTES);
+    await session.rig.layer.close();
+  });
+
   test('a client seal cannot rewind receives completed while it awaited crypto', async () => {
     // Arrange
     let block = false;
