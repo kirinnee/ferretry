@@ -289,6 +289,8 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
   effort: z.string().min(1).optional(),
   /** Whether it was launched in the harness's fast mode. */
   fast: z.boolean().optional(),
+  /** Whether it was started in secure browser mode: a fresh throwaway profile for every page it opens. */
+  secureBrowser: z.boolean().optional(),
   /** The task it works on, from the stored start option `task`. */
   task: FerretCardIdSchema.optional(),
   /** The former name of `task`: read for one release, never written. */

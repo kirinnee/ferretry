@@ -175,7 +175,7 @@ export interface BrowserPageClosed {
 
 /** The ferrets the browser serves: whether one exists, and the spoken name a page is grouped under (Ferrets' own). */
 export interface BrowserSessionDirectory {
-  get(sessionId: string): Promise<{ readonly name?: string } | undefined>;
+  get(sessionId: string): Promise<{ readonly name?: string; readonly secureBrowser?: boolean } | undefined>;
 }
 
 /** What can be done to ONE named page: the agent tools' browser verbs. */
@@ -371,6 +371,8 @@ export class BrowserSessionService implements BrowserSubsystem {
   private readonly serial = new Map<string, Promise<void>>();
   /** Session id → the agent's spoken name (its first name, else its task title), as last read. */
   private readonly sessionNames = new Map<string, string>();
+  /** Sessions started in secure browser mode, as Ferrets last said: every page they open is a throwaway one. */
+  private readonly secure = new Set<string>();
 
   constructor(
     private readonly sessions: BrowserSessionDirectory,
@@ -900,7 +902,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         );
       const opened = await run.driver.newPage({
         ...(options.url === undefined ? {} : { url: options.url }),
-        ...(options.incognito === true ? { incognito: true } : {}),
+        ...(options.incognito === true || this.secure.has(sessionId) ? { incognito: true } : {}),
       });
       run.owners.set(opened.actedPageId, sessionId);
       this.observe(run, pageOf(opened));
@@ -1427,6 +1429,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     if (session === undefined) throw new BrowserSessionError('not_found', 'the session does not exist');
     const name = session.name;
     if (typeof name === 'string' && name !== '') this.sessionNames.set(sessionId, name);
+    if (session.secureBrowser === true) this.secure.add(sessionId);
+    else this.secure.delete(sessionId);
   }
 
   /** Work on one page runs in order; work on different pages runs side by side. `''` is the browser. */

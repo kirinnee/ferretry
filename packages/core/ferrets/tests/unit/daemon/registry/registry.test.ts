@@ -118,6 +118,12 @@ describe('the summary carries what the ferret was launched with', () => {
     expect(bare?.effort).toBeUndefined();
     expect(bare?.fast).toBeUndefined();
   });
+  test('secureBrowser comes from its details, so Browsers can read it; a ferret without it shows none', () => {
+    const registry = new FerretRegistry([record('a'), record('b')]);
+    registry.putDetails('a' as FerretId, { options: { secureBrowser: true } });
+    expect(registry.summary('a' as FerretId)).toMatchObject({ secureBrowser: true });
+    expect(registry.summary('b' as FerretId)?.secureBrowser).toBeUndefined();
+  });
 });
 
 describe('the summary carries what the ferret was started for', () => {

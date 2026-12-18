@@ -113,6 +113,7 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
       ...(effort === undefined ? {} : { effort }),
       ...(fast === undefined ? {} : { fast }),
       ...(remoteControl === undefined ? {} : { remoteControl }),
+      ...(on(invocation, 'secure-browser') ? { secureBrowser: true } : {}),
       ...(compactAt === undefined ? {} : { compactAt }),
       ...(harnessFlags.length === 0 ? {} : { harnessFlags }),
       ...(auto ? { auto: true } : {}),

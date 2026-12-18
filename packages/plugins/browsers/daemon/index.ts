@@ -259,7 +259,9 @@ export function buildBrowsers(
         {
           get: async sessionId => {
             const ferret = await ctx.uses.ferrets.current()?.get(sessionId as FerretId);
-            return ferret === undefined ? undefined : { name: ferret.name };
+            return ferret === undefined
+              ? undefined
+              : { name: ferret.name, ...(ferret.secureBrowser === true ? { secureBrowser: true } : {}) };
           },
         },
         launcher,

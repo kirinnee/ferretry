@@ -118,6 +118,11 @@ export const StartOptionsSchema = z.strictObject({
   resumeMenuChoice: z.enum(['full', 'summary']).optional(),
   maxSnapshots: PositiveIntegerSchema.optional(),
   harnessFlags: z.array(HarnessFlagSchema).max(MAX_HARNESS_FLAGS).optional(),
+  /**
+   * `fy start --secure-browser`: every browser page this ferret opens is in a fresh, throwaway context with no saved logins,
+   * discarded when the page closes (docs/browser-mode.md, "Secure mode"). Narrows what the ferret can reach, never widens it.
+   */
+  secureBrowser: z.boolean().optional(),
   remoteControl: z.boolean().optional(),
   /** With a name: take a free callsign instead of failing when the name is held. */
   teammateFallback: z.boolean().optional(),

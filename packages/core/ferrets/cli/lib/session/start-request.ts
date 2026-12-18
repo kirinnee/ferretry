@@ -62,6 +62,8 @@ export interface StartFlags extends StartNumericFlags {
   readonly compactAt?: string;
   /** Only set when the caller actually passed `--rc`/`--no-rc`; unset leaves the daemon default. */
   readonly remoteControl?: boolean;
+  /** Only set when the caller passed `--secure-browser`: a fresh throwaway browser profile for every page. */
+  readonly secureBrowser?: boolean;
   readonly harnessFlags?: readonly string[];
   /** `fy new --auto`: let Ferretry choose the runtime. */
   readonly auto?: boolean;
@@ -186,6 +188,7 @@ export function buildStartRequest(flags: StartFlags, environment: SessionEnviron
     ...(flags.fast === undefined ? {} : { fast: flags.fast }),
     ...(compactAt?.ok === true ? { compactAt: compactAt.value } : {}),
     ...(flags.remoteControl === undefined ? {} : { remoteControl: flags.remoteControl }),
+    ...(flags.secureBrowser === true ? { secureBrowser: true } : {}),
     ...(flags.auto === true ? { auto: true } : {}),
     ...(flags.allowScratch === undefined ? {} : { allowScratch: flags.allowScratch }),
     ...(flags.harnessFlags === undefined || flags.harnessFlags.length === 0

@@ -49,6 +49,25 @@ and starts as before. **Neither mode passes an automation switch** — no `--ena
 not hide it — **unless stealth is in effect** ([Stealth](#stealth)). In a Real window `navigator.webdriver` is `false` because nothing about the browser is
 automated until an agent acts on a page.
 
+## Secure mode: a fresh profile every time
+
+The machine's agent profile is shared: every ferret in it can use every site signed in there, so a grant gates the
+profile, not a site (design: <https://ferretry-secrets.pages.dev/grant/>). **Secure mode is the
+way to give a ferret none of that.** Start it with `fy start --secure-browser` (also `fy new`):
+
+- **Every page it opens is a fresh, throwaway context** — the same context an agent's `--incognito` page gets, but the ferret
+  cannot forget to ask for it: `start`, `open` and `new-page` all land in one, and a popup stays in its opener's context.
+- **No saved logins, no sign-in tree.** Nothing the profile holds is visible to it, and nothing it does is kept.
+- **Gone with the page.** The context is discarded when its page closes, so when the ferret's last page closes nothing remains.
+- **The login lock never applies.** `BrowsersApi.profiles.profileOf` answers `undefined` for an incognito page, so Accounts has
+  no profile to lock or to take a saved login from.
+- **Kept for every relaunch.** The choice is recorded with the start options, so a Restart or revive is still secure. It only
+  narrows what the ferret can reach, so it never waits for the owner.
+
+Declared gaps: a **per-project default** is not built — nothing yet lets a project add a start option, so only a start that
+names the flag is secure; and the **app's New session form has no toggle** yet (UI later). A secure ferret's page still counts
+toward the session and machine page caps.
+
 ## Your input is your own
 
 When you take a page over, your pointer and keyboard reach Chrome the moment they arrive, as trusted
