@@ -33,7 +33,7 @@ describe('a file never holds the main thread for long', () => {
     await vault.read(async scope => await work({ ...scope, linesAsync: async (l, m) => scope.lines(l, m) }));
 
   for (const kind of ['ordinary', 'flood'] as const) {
-    it(`a 1 MiB ${kind} text file (redactedFile): p99 gap under 60 ms, and the timer keeps ticking`, async () => {
+    it(`a 1 MiB ${kind} text file (redactedFile): p90 gap under 60 ms, and the timer keeps ticking`, async () => {
       const text = fileOf(1 << 20, kind);
       await read(async scope => await redactedFile(text.slice(0, 2000), scope)); // warm
       const { gaps, total, ticks, runs } = await gapsOfRepeated(
@@ -46,7 +46,7 @@ describe('a file never holds the main thread for long', () => {
       expect(holdProblems(gaps, 60)).toEqual([]);
     }, 120_000);
 
-    it(`a 1 MiB ${kind} file read as base64 (redactedFileBase64, the four UTF-16 looks): p99 gap under 60 ms`, async () => {
+    it(`a 1 MiB ${kind} file read as base64 (redactedFileBase64, the four UTF-16 looks): p90 gap under 60 ms`, async () => {
       const base64 = Buffer.from(fileOf(1 << 20, kind)).toString('base64');
       await read(async scope => await redactedFileBase64(base64.slice(0, 2000), scope)); // warm
       const { gaps, total, ticks, runs } = await gapsOfRepeated(

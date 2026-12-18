@@ -36,7 +36,7 @@ const standIn = (): Redaction => {
 };
 
 describe('an Accounts reply never holds the main thread', () => {
-  test('1 MiB: p99 gap under 60 ms, where the synchronous text held the thread far longer', async () => {
+  test('1 MiB: p90 gap under 60 ms, where the synchronous text held the thread far longer', async () => {
     const size = 1024 * 1024;
     const big = `Unrecognized key: "${SECRET}" and its words\n`.repeat(Math.ceil(size / 40)).slice(0, size);
     const before = await gapsOf(async () => await standIn().read(scope => scope.text(big)));
