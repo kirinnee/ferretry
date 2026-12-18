@@ -136,36 +136,44 @@ export function crowdedFoldersFinding(crowded: readonly CredentialFolderCount[])
 /**
  * Tells a sweep when it may run: never while a harness child Logins started for the same folder is still running, so a
  * cache the child is writing is never pulled from under it. The child that finishes last sweeps; one that finds another
- * still running leaves it to that one. A sweep also runs before a child starts, to clear what a crash left behind.
+ * still running leaves it to that one. A sweep also runs before a child starts, to clear what a crash left behind. A child
+ * that arrives while a sweep of its folder is in flight waits for that sweep to end before it starts.
  *
- * Holds only counters, in memory: a restart forgets them, and nothing is running then.
+ * Holds only counters and the sweeps in flight, in memory: a restart forgets them, and nothing is running then.
  */
 export class ChildFolderGuard {
   readonly #running = new Map<string, number>();
+  /** The sweep in flight per folder: a child that arrives meanwhile waits for it, so it never starts under a sweep. */
+  readonly #sweeping = new Map<string, Promise<void>>();
 
   constructor(private readonly sweep: (folder: string) => Promise<void>) {}
 
   /** Runs `run` — one harness child in `folder` — with the sweeps around it. A sweep that fails never fails the child. */
   async around<T>(folder: string, run: () => Promise<T>): Promise<T> {
-    await this.#sweepIfIdle(folder);
+    for (let inflight = this.#sweeping.get(folder); inflight !== undefined; inflight = this.#sweeping.get(folder))
+      await inflight;
+    if (!this.#running.has(folder)) await this.#startSweep(folder);
     this.#running.set(folder, (this.#running.get(folder) ?? 0) + 1);
     try {
       return await run();
     } finally {
       const left = (this.#running.get(folder) ?? 1) - 1;
-      if (left === 0) this.#running.delete(folder);
-      else this.#running.set(folder, left);
-      await this.#sweepIfIdle(folder);
+      if (left === 0) {
+        this.#running.delete(folder);
+        await this.#startSweep(folder);
+      } else this.#running.set(folder, left);
     }
   }
 
-  async #sweepIfIdle(folder: string): Promise<void> {
-    if (this.#running.has(folder)) return;
-    try {
-      await this.sweep(folder);
-    } catch {
-      /* the sweep is housekeeping: what it could not remove is said by the doctor */
-    }
+  /** Starts the one sweep of `folder`, remembered until it ends. The caller has seen that none is in flight and no child is running. */
+  #startSweep(folder: string): Promise<void> {
+    const sweep = (async () => await this.sweep(folder))()
+      .catch(() => {
+        /* the sweep is housekeeping: what it could not remove is said by the doctor */
+      })
+      .finally(() => this.#sweeping.delete(folder));
+    this.#sweeping.set(folder, sweep);
+    return sweep;
   }
 }
 

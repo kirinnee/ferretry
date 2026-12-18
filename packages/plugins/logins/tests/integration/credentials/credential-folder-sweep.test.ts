@@ -159,6 +159,20 @@ describe('a harness sign-in or sign-out in the login folder', () => {
     expect(await names(home)).toEqual(KEPT);
   });
 
+  test('should still let a sign-out delete auth.json: the sweep removes the caches and never puts the login back', async () => {
+    const f = await fixture();
+    const home = folderOf(f.base, 'team');
+    await keepers(home);
+
+    await f.catalog.aroundChild((await f.catalog.entry('team')).resolution as never, async () => {
+      await writeCodexCaches(home, 500);
+      await rm(join(home, 'auth.json')); // what `codex logout` does
+    });
+
+    expect(await names(home)).toEqual(KEPT.filter(name => name !== 'auth.json'));
+    expect(await readFile(join(home, 'usage.json'), 'utf8')).toBe('{}');
+  });
+
   test('should sweep Claude’s caches out of its sign-in folder and keep its account file', async () => {
     const f = await fixture();
     const home = folderOf(f.base, 'work');

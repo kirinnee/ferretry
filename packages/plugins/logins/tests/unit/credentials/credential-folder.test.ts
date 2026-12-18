@@ -186,3 +186,72 @@ describe('the sweep around a harness child', () => {
     should(swept).have.length(4);
   });
 });
+
+describe('a child that arrives while a sweep is in flight', () => {
+  /** A guard whose sweeps each wait until the test lets that one end. */
+  const slowGuard = () => {
+    const events: string[] = [];
+    const gates: (() => void)[] = [];
+    const guard = new ChildFolderGuard(async folder => {
+      events.push(`sweep start ${folder}`);
+      await new Promise<void>(resolve => gates.push(resolve));
+      events.push(`sweep end ${folder}`);
+    });
+    return { events, gates, guard };
+  };
+  const tick = async () => await new Promise<void>(resolve => setTimeout(resolve, 0));
+
+  it('should wait for the sweep after the last child before it starts, never starting under it', async () => {
+    const { events, gates, guard } = slowGuard();
+    const first = guard.around('/c/a', async () => void events.push('first runs'));
+    await tick();
+    gates.shift()?.(); // the sweep before the first child ends
+    await tick();
+    should(events).deepEqual(['sweep start /c/a', 'sweep end /c/a', 'first runs', 'sweep start /c/a']);
+
+    const second = guard.around('/c/a', async () => void events.push('second runs')); // arrives mid-sweep
+    await tick();
+    should(events).not.containEql('second runs');
+
+    gates.shift()?.(); // the sweep after the first child ends
+    await tick();
+    should(events.slice(4, 6)).deepEqual(['sweep end /c/a', 'sweep start /c/a']); // the second's own sweep-before
+    should(events).not.containEql('second runs');
+
+    gates.shift()?.();
+    await tick();
+    gates.shift()?.(); // the sweep after the second child
+    await Promise.all([first, second]);
+    should(events.indexOf('second runs')).greaterThan(events.indexOf('sweep end /c/a'));
+    should(events.filter(event => event === 'sweep start /c/a')).have.length(4);
+  });
+
+  it('should share one sweep among children that arrive together, and start them all after it', async () => {
+    const { events, gates, guard } = slowGuard();
+    const runs = [1, 2, 3].map(n => guard.around('/c/a', async () => void events.push(`child ${n}`)));
+    await tick();
+    should(gates).have.length(1); // one sweep, not one per child
+    should(events).deepEqual(['sweep start /c/a']);
+
+    gates.shift()?.();
+    await tick();
+    should(events.slice(1, 5)).deepEqual(['sweep end /c/a', 'child 1', 'child 2', 'child 3']);
+    gates.shift()?.(); // the one sweep after the last child out
+    await Promise.all(runs);
+    should(events.filter(event => event === 'sweep start /c/a')).have.length(2);
+  });
+
+  it('should not hold a child in another folder behind it', async () => {
+    const { events, gates, guard } = slowGuard();
+    const held = guard.around('/c/a', async () => undefined);
+    await tick();
+    const other = guard.around('/c/b', async () => void events.push('b runs'));
+    await tick();
+    should(gates).have.length(2); // /c/b sweeps on its own, beside /c/a's
+    for (const open of gates.splice(0)) open();
+    await tick();
+    for (const open of gates.splice(0)) open();
+    await Promise.all([held, other]);
+    should(events).containEql('b runs');
+  });
+});
