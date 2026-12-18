@@ -13,8 +13,11 @@ import { SPEAKER_THRESHOLDS } from '../../../daemon/lib/speaker/thresholds.ts';
  * The numbers each cell reports carry their n; `report.ts` turns them into the tables.
  */
 import type { SpeakerEmbedder } from '../../../contract/speaker.ts';
-import type { AnswerPolicy, CallResult } from './call-run.ts';
-import type { Library } from './clips.ts';
+import type { AnswerPolicy, CallResult, ReplyPlan } from './call-run.ts';
+import { type Phrase, countClasses, madePhrase, phraseBank, shifted } from './phrases.ts';
+import { type ReplyScenario, buildReplyCall, episodesFor } from './reply-scenario.ts';
+import { type ReplyScore, scoreReply } from './reply-score.ts';
+import type { Clip, Library } from './clips.ts';
 import { type Scenario, buildCall } from './scenario.ts';
 import {
   type CallScore,
@@ -37,8 +40,12 @@ export interface Env {
     readonly scenario: Scenario;
     readonly lock: 'on' | 'off';
     readonly answer?: AnswerPolicy;
+    /** The machine's reply voice speaking during the call (the stream tier only; the reply cell). */
+    readonly reply?: ReplyPlan;
     readonly label: string;
   }) => Promise<CallResult>;
+  /** The machine's reply voice (the reply cell needs it; a tier without one skips the cell). */
+  readonly replyEngine?: ReplyPlan['engine'];
   /** The words the speech engine hears in a clean clip (for what leaked into a sent turn). */
   readonly transcribe: (samples: Float32Array) => Promise<string>;
   readonly log: (line: string) => void;
@@ -395,3 +402,130 @@ export const pairedDifferences = (cell: LatencyCell): number[] =>
     const other = cell.off.get(key);
     return other === undefined ? [] : [ms - other];
   });
+
+// ---- the reply cell: the machine's reply is PLAYING ---------------------------------------------------------------------
+
+export interface ReplyCell {
+  readonly calls: readonly CallResult[];
+  readonly scenarios: readonly ReplyScenario[];
+  readonly scores: readonly ReplyScore[];
+  /** How many phrases of each class each voice's bank held, by speaker. */
+  readonly banks: ReadonlyMap<string, ReturnType<typeof countClasses>>;
+  readonly bankExamples: ReadonlyMap<string, readonly string[]>;
+}
+
+/**
+ * Every owner makes one call: the opening, then one reply after another with something over it (see `reply-scenario.ts`). The phrases
+ * are real recorded phrases of the voices (`phrases.ts`). `heard` keeps what the engine heard in each phrase between runs.
+ */
+export async function replyCell(
+  env: Env,
+  owners: readonly string[],
+  seed: number,
+  heard: Map<string, string>,
+): Promise<ReplyCell> {
+  const engine = env.replyEngine;
+  if (engine === undefined) throw new Error('the reply cell needs the reply voice');
+  const banks = new Map<string, Phrase[]>();
+  const ids = [...env.library.speakers.keys()];
+  const people = ids.filter(id => !owners.includes(id)).slice(0, 6);
+  for (const [index, speaker] of [...owners, ...people].entries()) {
+    const own = owners.includes(speaker);
+    env.log(`reply: reading phrases of ${speaker} (${String(index + 1)}/${String(owners.length + people.length)})`);
+    banks.set(
+      speaker,
+      await phraseBank(env.library, speaker, env.transcribe, { clips: own ? 30 : 20, seed: seed + index }, heard),
+    );
+  }
+  const othersBank = new Map(people.map(id => [id, banks.get(id) as Phrase[]]));
+  // The words the clip folder cannot give: made by the reply voice (the gate's only voice that says a chosen sentence). The "owner" of
+  // the synthetic calls IS that voice, enrolled on its own sentences; a second person's or the TV's "Stop." is the same sound
+  // replayed at 0.75 and 1.3 of its speed (a deeper and a higher voice), which is as near to the owner as any other voice can be made.
+  const say = async (text: string): Promise<Float32Array> =>
+    Float32Array.from((await engine.speak(text)).samples, sample => sample * 0.5);
+  const kokoro = {
+    clips: await Promise.all(
+      [
+        'Hello, this is me. I am starting a call now, and I will ask you to look at the build in a moment.',
+        'Please open the failing test and tell me which line it stops on.',
+        'That is the one I meant, thank you for checking the other file as well.',
+      ].map(async (words, index) => ({
+        id: `kokoro-opening-${String(index)}`,
+        speaker: 'kokoro',
+        samples: await say(words),
+      })),
+    ),
+    bank: [
+      ...(await Promise.all(
+        ['Yes, do it.', 'No, the other one.', 'Yes please.', 'No, not that one.', 'Yes, go ahead.'].map(async words =>
+          madePhrase('kokoro', words, await say(words), 'answer'),
+        ),
+      )),
+      ...(await Promise.all(
+        ['Go ahead.', 'The second file.', 'Use the main branch.', 'Not yet.'].map(async words =>
+          madePhrase('kokoro', words, await say(words), 'short'),
+        ),
+      )),
+      madePhrase('kokoro', 'Stop.', await say('Stop.'), 'stop'),
+    ],
+  };
+  const stopSound = await say('Stop.');
+  const otherStops = [
+    madePhrase('kokoro-deep', 'Stop.', shifted(stopSound, 0.75), 'stop'),
+    madePhrase('kokoro-high', 'Stop.', shifted(stopSound, 1.3), 'stop'),
+  ];
+  const realCalls = owners.map((owner, index) => ({
+    owner,
+    seed: seed + index,
+    ownerBank: banks.get(owner) as Phrase[],
+    ownerClips: undefined as readonly Clip[] | undefined,
+  }));
+  const syntheticCalls = [0, 1, 2].map(index => ({
+    owner: `kokoro${String(index + 1)}`,
+    seed: seed + 50 + index,
+    ownerBank: kokoro.bank,
+    ownerClips: kokoro.clips as readonly Clip[] | undefined,
+  }));
+  const scenarios = [...realCalls, ...syntheticCalls].map(call =>
+    buildReplyCall(env.library, {
+      ...call,
+      othersBank,
+      otherStops,
+      episodes: episodesFor(call.ownerBank, otherStops),
+      ...(call.ownerClips === undefined ? {} : { ownerClips: call.ownerClips }),
+    }),
+  );
+  const calls = await inBatches(
+    scenarios.map(scenario => async () => {
+      env.log(
+        `reply: ${scenario.owner} starts (${scenario.durationS.toFixed(0)} s, ${String(scenario.episodes.length)} replies)`,
+      );
+      const call = await env.run({
+        scenario,
+        lock: 'on',
+        reply: { engine, lines: scenario.lines },
+        label: `reply-${scenario.owner}`,
+      });
+      env.log(`reply: ${scenario.owner} done`);
+      return call;
+    }),
+    env.parallel,
+  );
+  return {
+    calls,
+    scenarios,
+    scores: calls.map((call, index) => scoreReply(call, scenarios[index] as ReplyScenario)),
+    banks: new Map(
+      [...banks, ['kokoro', kokoro.bank]].map(([speaker, bank]) => [speaker as string, countClasses(bank as Phrase[])]),
+    ),
+    bankExamples: new Map(
+      [...banks].map(([speaker, bank]) => [
+        speaker,
+        bank
+          .filter(phrase => phrase.cls !== 'short')
+          .slice(0, 6)
+          .map(phrase => `${phrase.cls}: ${phrase.text}`),
+      ]),
+    ),
+  };
+}

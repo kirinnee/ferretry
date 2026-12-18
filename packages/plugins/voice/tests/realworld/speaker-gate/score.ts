@@ -66,7 +66,7 @@ export function coverage(
  * sequential in the audio, though a turn's outcome can arrive after the next turn has begun), or for the last turn to where its
  * outcome arrived less the end-of-turn pause. `undefined` when the machine never said where it began.
  */
-function spanOf(call: CallResult, turn: TurnRecord): [number, number] | undefined {
+export function spanOf(call: CallResult, turn: TurnRecord): [number, number] | undefined {
   if (turn.beganUnit === undefined) return undefined;
   const next = call.turns.find(
     each => each.turn > turn.turn && each.beganUnit !== undefined && each.beganUnit > (turn.beganUnit as number),
