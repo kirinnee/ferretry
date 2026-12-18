@@ -1,6 +1,7 @@
 import type { FencedPath, FerretId, RootHandle } from '@ferretry/kernel/contract';
 import type { HomePlan, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { materializeSkills } from '@ferretry/core-ferrets/contract';
+import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { seconds } from '@ferretry/std';
 import { tomlDocument, tomlTables } from '../../lib/index.ts';
 import { settingsDocument } from '../../lib/settings.ts';
@@ -38,7 +39,8 @@ export function configDocument(spec: LaunchSpec, items: ReadonlyMap<string, Sett
         servers[name] = config as Record<string, unknown>;
   }
   for (const part of spec.parts) {
-    if (part.kind !== 'mcp') continue;
+    // The reserved name is the launch's own server (pinned by `codexToolsServerArguments`): a profile never supplies it.
+    if (part.kind !== 'mcp' || part.name === FERRETRY_MCP_SERVER) continue;
     const config = part.config;
     servers[part.name] = typeof config === 'object' && config !== null && !Array.isArray(config) ? config : {};
   }
