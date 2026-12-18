@@ -140,6 +140,17 @@ describe('createRuntimesApi — list and get', () => {
     should(await runtimes.get('absent' as never)).be.undefined();
   });
 
+  it("should carry the file's channel key on the summary, and nothing when the file says none", async () => {
+    // Act
+    const actual = await api({
+      runtimes: { typed: runtimeFile({ channel: 'typed' }), bare: runtimeFile() },
+    }).list();
+
+    // Assert
+    should(actual.find(summary => summary.id === 'typed')?.channel).equal('typed');
+    should(actual.find(summary => summary.id === 'bare')).not.have.property('channel');
+  });
+
   it('should prefer the harness a runtime file names over its login', async () => {
     // Act
     const actual = await api({

@@ -75,25 +75,33 @@ function fakeAcp(options: { session?: string | undefined; runs?: boolean } = {})
   return { api, trusted, environment };
 }
 
-/** The Runtimes half as OpenCode reads it: the published list, each runtime carrying the channel Runtimes resolved for it. */
-function fakeRuntimes(options: { channels?: Record<string, 'typed' | 'protocol'>; fails?: boolean }) {
+type Asked = 'default' | 'typed' | 'protocol';
+/** Every Runtimes read OpenCode made, by member name: the route may read `channel` and nothing else (no catalog, credentials or discovery). */
+const reads: string[] = [];
+/** The Runtimes half as OpenCode reads it: only the cached narrow `channel(id)`; any other member throws, so a heavy read cannot hide. */
+function fakeRuntimes(options: { channels?: Record<string, Asked>; fails?: boolean }) {
   if (options.channels === undefined && options.fails !== true) return undefined;
-  return {
-    catalog: async () => {
-      if (options.fails === true) throw new Error('the catalog is not readable');
-      return Object.entries(options.channels ?? {}).map(([name, resolved]) => ({
-        name,
-        harness: 'opencode',
-        channel: { asked: 'default', resolved, replies: { control: 'line', line: 'x' } },
-      }));
+  return new Proxy(
+    {
+      channel: async (id: string) => {
+        if (options.fails === true) throw new Error('the channel is not readable');
+        return options.channels?.[id];
+      },
     },
-  } as unknown as RuntimesApi;
+    {
+      get(target, name) {
+        reads.push(String(name));
+        if (name === 'channel') return target.channel;
+        throw new Error(`OpenCode read Runtimes.${String(name)}: only channel(id) is allowed on the start path`);
+      },
+    },
+  ) as unknown as RuntimesApi;
 }
 
 const BINARY = '/fake/opencode';
 async function fixture(
   options: {
-    channels?: Record<string, 'typed' | 'protocol'>;
+    channels?: Record<string, Asked>;
     catalogFails?: boolean;
     noAcp?: boolean;
     acpRuns?: boolean;
@@ -223,30 +231,44 @@ describe('what OpenCode declares of its protocol (measured, not assumed)', () =>
   });
 });
 
-describe('runnerFor follows the runtime’s resolved channel', () => {
-  test('protocol → the ACP runner; typed → a pane (no answer)', async () => {
+describe('runnerFor follows the runtime’s own channel key', () => {
+  test('an explicit protocol → the ACP runner; typed → a pane; and nothing but channel(id) is read', async () => {
+    reads.length = 0;
     const f = await fixture({ channels: { live: 'protocol', normal: 'typed' } });
     expect(await f.harness.runnerFor?.('live')).toBe('acp');
     expect(await f.harness.runnerFor?.('normal')).toBeUndefined();
     expect(f.harness.runner).toBeUndefined();
+    // No catalog, credentials, discovery or roster read: only the cached narrow `channel`.
+    expect(new Set(reads)).toEqual(new Set(['channel']));
     await f.host.stop();
   });
-  test('no answer means the pane: no runtime, an unknown runtime, no Runtimes half, no ACP runner', async () => {
+  test('a runtime left on default stays a pane even with Live replies on (the default is typed until the app can switch it back)', async () => {
+    reads.length = 0;
+    const f = await fixture({ channels: { plain: 'default' } });
+    expect(await f.harness.runnerFor?.('plain')).toBeUndefined();
+    expect(new Set(reads)).toEqual(new Set(['channel']));
+    await f.host.stop();
+  });
+  test('a runtime with no channel recorded is a pane', async () => {
+    const f = await fixture({ channels: { live: 'protocol' } });
+    expect(await f.harness.runnerFor?.('other')).toBeUndefined();
+    await f.host.stop();
+  });
+  test('no answer means the pane: no runtime, no ACP runner; no Runtimes half is a failed read (Ferrets stamps its pane and says why)', async () => {
     const f = await fixture({ channels: { live: 'protocol' } });
     expect(await f.harness.runnerFor?.(undefined)).toBeUndefined();
-    expect(await f.harness.runnerFor?.('other')).toBeUndefined();
     const alone = await fixture();
-    expect(await alone.harness.runnerFor?.('live')).toBeUndefined();
+    await expect(alone.harness.runnerFor?.('live')).rejects.toThrow('not available');
     const noAcp = await fixture({ channels: { live: 'protocol' }, noAcp: true });
     expect(await noAcp.harness.runnerFor?.('live')).toBeUndefined();
     for (const x of [f, alone, noAcp]) await x.host.stop();
   });
-  test('a failed catalog read throws, so Ferrets stamps its pane and says why', async () => {
+  test('a failed channel read throws, so Ferrets stamps its pane and says why', async () => {
     const broken = await fixture({ catalogFails: true });
     await expect(broken.harness.runnerFor?.('live')).rejects.toThrow('not readable');
     await broken.host.stop();
   });
-  test('a catalog that never answers is cut off at a deadline, and the timer is always cancelled', async () => {
+  test('a channel read that never answers is cut off at a deadline, and the timer is always cancelled', async () => {
     const f = await fixture({ channels: { live: 'protocol' } });
     const timers: { fn: () => void; cancelled: boolean }[] = [];
     const kernel = {
@@ -268,7 +290,7 @@ describe('runnerFor follows the runtime’s resolved channel', () => {
       async () => ({ choices: [] }),
       undefined,
       () => fakeAcp().api,
-      () => ({ catalog: () => new Promise<never>(() => undefined) }) as unknown as RuntimesApi,
+      { asked: () => new Promise<never>(() => undefined), liveOn: () => true },
     );
     const answer = hung.runnerFor?.('live');
     expect(timers).toHaveLength(1);
@@ -281,7 +303,7 @@ describe('runnerFor follows the runtime’s resolved channel', () => {
       async () => ({ choices: [] }),
       undefined,
       () => fakeAcp().api,
-      () => fakeRuntimes({ channels: { live: 'protocol' } }),
+      { asked: async () => 'protocol', liveOn: () => true },
     );
     expect(await quick.runnerFor?.('live')).toBe('acp');
     expect(timers.map(timer => timer.cancelled)).toEqual([true, true]);
@@ -319,6 +341,24 @@ describe('the pane route is unchanged byte for byte', () => {
     expect(started.run.screenReader).toBeDefined();
     expect(f.acp.trusted).toEqual([]);
     expect(f.acp.environment).toEqual([]);
+    await f.host.stop();
+  });
+  test('a runtime left on default with Live replies on launches the pane, argv byte-identical to a typed one', async () => {
+    const f = await fixture({ channels: { plain: 'default' } });
+    expect(await f.harness.runnerFor?.('plain')).toBeUndefined();
+    const started = await launched(f, new FakeRunner());
+    if (!started.answer.ok || started.run === undefined) throw new Error('the start did not run');
+    const session = started.answer.value.harnessConversation as string;
+    expect(started.run.command).toEqual([
+      ...prefix(f.spec.home),
+      BINARY,
+      '--session',
+      session,
+      '--auto',
+      '--standalone',
+    ]);
+    expect(started.run.acp).toBeUndefined();
+    expect(f.acp.trusted).toEqual([]);
     await f.host.stop();
   });
   test('permission mode auto drops --auto, as before', async () => {

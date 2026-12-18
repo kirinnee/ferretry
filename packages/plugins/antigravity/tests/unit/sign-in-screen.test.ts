@@ -48,6 +48,20 @@ describe('agy 1.5.32 first-run screens', () => {
       kind: 'menu',
     });
   });
+  test('the screens agy 1.5.32 draws once it is signed in and has more to ask (colour scheme, folder trust) are signed in, not a 90 s wait', () => {
+    expect(
+      readSignInScreen('Welcome to Antigravity CLI!\r\nChoose your color scheme:        ╭──────╮\r\n  > terminal\r\n'),
+    ).toEqual({ kind: 'signed-in' });
+    expect(
+      readSignInScreen(
+        'Accessing workspace:\r\n/some/folder\r\nDo you trust the contents of this project?\r\n> Yes, I trust this folder\r\n',
+      ),
+    ).toEqual({ kind: 'signed-in' });
+    // Prose that merely contains the words is not a screen.
+    expect(readSignInScreen('please Do you trust the contents of this project? maybe\r\n')).toEqual({
+      kind: 'unknown',
+    });
+  });
   test('a menu that is not the one read is "changed", never pressed', () => {
     expect(
       readSignInScreen('Select login method:\r\n > 1. Use enterprise SSO\r\n  2. Continue with Google\r\n'),
