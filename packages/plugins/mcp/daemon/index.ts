@@ -276,6 +276,7 @@ export default implementDaemon(manifest, {
     };
     // ── the merged catalog: every repository of the ferret's project, merged with this machine's servers ──────────────
     const stateStore = new StateMcpCatalogStore(kernel.state);
+    const trustOrgs = new ConfigTrustOrgs(kernel.config);
     const catalog = new McpCatalog({
       folders,
       project: async root =>
@@ -287,7 +288,7 @@ export default implementDaemon(manifest, {
       store: stateStore,
       // Which repository a folder is (git's common directory, origin and branch) and which organizations are trusted.
       facts: gitRepoFacts(kernel.spawn, realFolder),
-      orgs: new ConfigTrustOrgs(kernel.config),
+      orgs: trustOrgs,
       now: () => new Date(kernel.clock.nowMs()).toISOString(),
       // Codex keys its project trust by the physical folder (a folder's name only: no repository file is read this way).
       physical: realFolder,
@@ -439,6 +440,7 @@ export default implementDaemon(manifest, {
       ),
       state: { read: () => stateStore.read(), update: change => catalog.update(change) },
       facts: gitRepoFacts(kernel.spawn, realFolder),
+      orgs: () => trustOrgs.effective(),
       family: harness => recordedFamilyOfKey(harness),
       ferrets: {
         get: async id => {

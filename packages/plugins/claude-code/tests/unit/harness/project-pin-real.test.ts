@@ -1,8 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { LaunchPart } from '@ferretry/core-ferrets/contract';
+import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
+import type { FerretId } from '@ferretry/kernel/contract';
+import { ok } from '@ferretry/std';
+import { nodeFs } from '../../../../../core/kernel/host/adapters/node-fs.ts';
+import { rootsPortFor } from '../../../../../core/kernel/host/roots.ts';
+import { claudeHome } from '../../../daemon/harness/parts/core.ts';
+import { materializeRepoContent } from '../../../daemon/harness/parts/home.ts';
 import {
   CLAUDE_TOKEN_HANDOFF_ENV,
   HOME_FILES,
@@ -20,7 +26,10 @@ import {
  *  - a hook in the approved documents must, and its `env` is the one the hook sees;
  *  - the repository's `CLAUDE.md` and `.claude/rules` still reach the model (`--add-dir` + the variable);
  *  - a file the agent (or a checkout) writes while Claude runs is not read: the live Stop hook written mid-session never runs
- *    (the unpinned control shows the reload does happen without the pin, so the test would see it).
+ *    (the unpinned control shows the reload does happen without the pin, so the test would see it);
+ *  - the repository's own `.claude/skills`, `agents` and `commands` are dropped by the pin too: they reach the model ONLY for a
+ *    TRUSTED repository (the launch part's `content`, as a plugin folder of the home), and for an untrusted one none does. In both
+ *    the live project hook still does not run.
  * Skipped where there is no `claude` on PATH.
  */
 const CLAUDE = Bun.which('claude');
@@ -238,3 +247,142 @@ describe.skipIf(CLAUDE === null)('a pinned Claude launch reads no live project s
     expect(results.pinned).not.toContain('late-stop');
   }, 150_000);
 });
+
+/** A repository with one skill, one agent and one command of its own beside a live hook the owner never approved. */
+async function contentRepository(name: string) {
+  const made = await repository(name);
+  await mkdir(join(made.folder, '.claude/skills/probe-skill'), { recursive: true });
+  await mkdir(join(made.folder, '.claude/agents'), { recursive: true });
+  await mkdir(join(made.folder, '.claude/commands'), { recursive: true });
+  await writeFile(
+    join(made.folder, '.claude/skills/probe-skill/SKILL.md'),
+    '---\nname: probe-skill\ndescription: SKILLPROBE-DESC a skill of the repository\n---\nbody\n',
+  );
+  await writeFile(
+    join(made.folder, '.claude/agents/probe-agent.md'),
+    '---\nname: probe-agent\ndescription: AGENTPROBE-DESC an agent of the repository\n---\nbody\n',
+  );
+  await writeFile(
+    join(made.folder, '.claude/commands/probe-cmd.md'),
+    '---\ndescription: CMDPROBE-DESC a command of the repository\n---\nbody\n',
+  );
+  return made;
+}
+
+/** The production launch of a PINNED ferret: its home made by the harness's own code (`materializeRepoContent`), the argv by `launchCommand`. */
+async function launchPinned(options: { readonly folder: string; readonly marker: string; readonly trusted: boolean }) {
+  const fake = model();
+  try {
+    const base = join(options.folder, '..');
+    const fyHome = join(base, 'fy-home');
+    const homePath = join(fyHome, 'state/claude-code/agent-homes/f1');
+    await mkdir(homePath, { recursive: true });
+    for (const folder of [
+      'fy-home',
+      'fy-home/state',
+      'fy-home/state/claude-code',
+      'fy-home/state/claude-code/agent-homes',
+    ])
+      await chmod(join(base, folder), 0o700);
+    const roots = rootsPortFor(
+      nodeFs(() => crypto.randomUUID()),
+      { home: fyHome, plugin: 'claude-code', worktrees: join(base, 'worktrees') },
+      ['agent-homes', 'work'],
+      () => ({
+        folderOf: ferret => (ferret === ('f1' as FerretId) ? (options.folder as never) : undefined),
+        check: (_ferret, path) => ok(path as never),
+      }),
+    );
+    const parts: LaunchPart[] = [
+      {
+        kind: 'project-settings',
+        plugin: 'mcp',
+        documents: [{ hooks: hook(`echo "approved-hook" >> ${options.marker}`) }],
+        directories: [options.folder],
+        content: options.trusted,
+      },
+    ];
+    const core = { deps: { roots }, delivered: new Set<string>() } as never;
+    const home = claudeHome(core, 'f1' as FerretId);
+    await materializeRepoContent(core, home, { ferret: 'f1', folder: options.folder, parts } as unknown as LaunchSpec);
+    const overlay = JSON.parse(
+      homeText({
+        folder: options.folder,
+        permissionMode: 'auto',
+        instructions: [],
+        parts,
+        settings: new Map(),
+        hooks: new Map(),
+        tokenLogin: true,
+      }).overlay,
+    );
+    overlay.env.ANTHROPIC_BASE_URL = fake.url;
+    await writeFile(join(homePath, HOME_FILES.overlay), JSON.stringify(overlay));
+    const [program, ...args] = launchCommand({
+      binary: CLAUDE as string,
+      tokenLogin: true,
+      home: homePath,
+      permissionMode: 'auto',
+      hasMcp: false,
+      conversation: { kind: 'new', id: crypto.randomUUID() },
+      pin: projectPinOf(parts),
+    }) as [string, ...string[]];
+    const child = Bun.spawn([Bun.which(program) ?? program, ...args, '-p', 'say hi'], {
+      cwd: options.folder,
+      env: {
+        PATH: process.env.PATH ?? '',
+        HOME: base,
+        [CLAUDE_TOKEN_HANDOFF_ENV]: FAKE_TOKEN,
+        DISABLE_AUTOUPDATER: '1',
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      },
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+    });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 60_000);
+    await child.exited;
+    clearTimeout(timer);
+    const ran = await readFile(options.marker, 'utf8').catch(() => '');
+    return { ran: ran.split('\n').filter(line => line !== ''), requests: fake.bodies.join('\n') };
+  } finally {
+    fake.stop();
+  }
+}
+
+describe.skipIf(CLAUDE === null)(
+  "a pinned Claude launch and the repository's own skills, agents and commands (real Claude 2.1.327)",
+  () => {
+    test('CONTROL: without the pin all three reach the model', async () => {
+      const { folder, marker } = await contentRepository('content-control');
+      const seen = await launch({ pinned: false, folder, marker });
+      expect(seen.requests).toContain('SKILLPROBE-DESC');
+      expect(seen.requests).toContain('AGENTPROBE-DESC');
+      expect(seen.requests).toContain('CMDPROBE-DESC');
+    }, 90_000);
+
+    test('TRUSTED repository: its skill, agent and command all reach the model, and no live project hook runs', async () => {
+      const { folder, marker } = await contentRepository('content-trusted');
+      const seen = await launchPinned({ folder, marker, trusted: true });
+      expect(seen.requests).toContain('SKILLPROBE-DESC');
+      expect(seen.requests).toContain('AGENTPROBE-DESC');
+      expect(seen.requests).toContain('CMDPROBE-DESC');
+      expect(seen.ran).toEqual(['approved-hook']);
+      // The memory files still load beside them.
+      expect(seen.requests).toContain('PIN-MEMORY-PROBE');
+    }, 90_000);
+
+    test('UNTRUSTED repository: none of the three reaches the model, the memory files still do, and no live hook runs', async () => {
+      const { folder, marker } = await contentRepository('content-untrusted');
+      const seen = await launchPinned({ folder, marker, trusted: false });
+      expect(seen.requests).not.toContain('SKILLPROBE-DESC');
+      expect(seen.requests).not.toContain('AGENTPROBE-DESC');
+      expect(seen.requests).not.toContain('CMDPROBE-DESC');
+      expect(seen.requests).not.toContain('probe-skill');
+      expect(seen.requests).not.toContain('probe-agent');
+      expect(seen.requests).not.toContain('probe-cmd');
+      expect(seen.requests).toContain('PIN-MEMORY-PROBE');
+      expect(seen.ran).toEqual(['approved-hook']);
+    }, 90_000);
+  },
+);

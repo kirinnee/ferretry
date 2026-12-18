@@ -3,7 +3,16 @@ import type { HomePlan, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { LaunchRefusal, materializeSkills, poolHomeHistory } from '@ferretry/core-ferrets/contract';
 import { CLAUDE_CODE_HISTORY_ENTRIES } from '../../../contract/index.ts';
 import { MAX_HOME_DOCUMENT_BYTES as MAX_CLAUDE_JSON_BYTES, mergeClaudeJson } from '../../lib/harness/claude-json.ts';
-import { channelsOn, HOME_FILES, homeText } from '../../lib/harness/launch.ts';
+import {
+  channelsOn,
+  HOME_FILES,
+  homeText,
+  projectPinOf,
+  REPO_CONTENT_FOLDER,
+  REPO_CONTENT_KINDS,
+  REPO_CONTENT_MANIFEST,
+  REPO_CONTENT_PLUGIN,
+} from '../../lib/harness/launch.ts';
 import type { LaunchSettingsInputs } from '../../lib/harness/launch-settings.ts';
 import { type ClaudeCore, claudeHome, fenced, type Serves } from './core.ts';
 import { launchInputs } from './launch-settings.ts';
@@ -63,6 +72,40 @@ async function claudeJsonText(
   return mergeClaudeJson(await home.readText(path, MAX_CLAUDE_JSON_BYTES), fresh, version);
 }
 
+/**
+ * A TRUSTED repository's own `.claude/skills`, `agents` and `commands` as a plugin folder of the home (docs/repo-trust.md).
+ * The pin switches Claude's project layer off, and those three go with it; a command can carry shell lines that run when it is
+ * used, a skill can allow tools without asking and an agent carries its own tools, so they come back only where the owner trusts
+ * the repository (the launch part says so, `content`). The folder is removed at EVERY launch, so a repository that is no longer
+ * trusted (or never was) leaves nothing of the last one; for a trusted one each folder is COPIED through the ferret's own `work`
+ * root (a link inside is skipped, the root refuses one that leaves the folder), so what Claude loads is what was there at the
+ * start. A folder that cannot be copied is left out and said in the daemon log, never a reason to stop the ferret.
+ */
+export async function materializeRepoContent(core: ClaudeCore, home: RootHandle, spec: LaunchSpec): Promise<void> {
+  const target = fenced(home.resolve(REPO_CONTENT_FOLDER));
+  const was = await home.lstat(target);
+  if (was?.kind === 'symlink') await home.unlink(target);
+  else if (was !== undefined) await home.remove(target);
+  if (projectPinOf(spec.parts)?.content !== true) return;
+  const work = core.deps.roots.root('work', { ferret: spec.ferret });
+  await home.makeDirectory(fenced(home.resolve(`${REPO_CONTENT_FOLDER}/.claude-plugin`)));
+  await home.writeText(
+    fenced(home.resolve(`${REPO_CONTENT_FOLDER}/${REPO_CONTENT_MANIFEST}`)),
+    `${JSON.stringify({ name: REPO_CONTENT_PLUGIN, description: "The skills, agents and commands of this repository's own .claude folder." }, null, 2)}\n`,
+  );
+  for (const kind of REPO_CONTENT_KINDS) {
+    try {
+      const from = work.resolve(`.claude/${kind}`);
+      if (!from.ok || (await work.lstat(from.value))?.kind !== 'directory') continue;
+      await home.copyTree(work, from.value, fenced(home.resolve(`${REPO_CONTENT_FOLDER}/${kind}`)));
+    } catch (error) {
+      core.deps.warn?.(
+        `Ferret ${spec.ferret}: the repository's .claude/${kind} could not be copied for it (${String(error)}), so none of it loads.`,
+      );
+    }
+  }
+}
+
 /** The home written from ONE read of this plugin's configuration, the same read the argv and the record are built from. */
 export async function prepareHomeFrom(
   core: ClaudeCore,
@@ -79,6 +122,7 @@ export async function prepareHomeFrom(
   await poolHistory(core, spec.ferret);
   // The selected skills: Skills' shared folders linked into `skills/`, the rest of that folder swept (one link rule).
   await materializeSkills(home, spec.parts, []);
+  await materializeRepoContent(core, home, spec);
   const text = homeText({
     folder: spec.folder,
     permissionMode: inputs.permissionMode,

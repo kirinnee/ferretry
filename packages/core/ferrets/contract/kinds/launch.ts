@@ -119,13 +119,16 @@ export type LaunchPart =
    * live files. `documents` are the parsed settings documents, lowest precedence first. A harness that reads project settings
    * from files of its own (Claude: `.claude/settings*.json`) reads only these instead, and still loads the repository's memory
    * files from `directories`; a harness with no such layer ignores it. A launch is refused, never started on the live files,
-   * by the same plugin's required source when it cannot be pinned.
+   * by the same plugin's required source when it cannot be pinned. `content` is set when the repository is TRUSTED by the
+   * owner: only then are its own skills, agents and commands (which can run shell lines, skip permission prompts or carry
+   * their own tools) loaded for the ferret; absent or false, none of them is.
    */
   | {
       readonly kind: 'project-settings';
       readonly plugin: string;
       readonly documents: readonly JsonValue[];
       readonly directories: readonly string[];
+      readonly content?: boolean;
     }
   /**
    * Where the harness squeezes its own conversation, in tokens (a login's `compactAt`, once it is a number: `auto` adds

@@ -1,3 +1,4 @@
 kind	path	limit	expires	reason
+oversize	app/views/server-row.tsx	700	2027-01-29	the MCP server row every row action edits (6 of the last 80 merges); split by action when W1c/W1d land
 oversize	daemon/index.ts	700	2027-01-29	the plugin composition root; every MCP wave adds a source or a route here (6 of the last 80 merges); split by feature when W1c/W1d land
 oversize	daemon/lib/catalog/service.ts	700	2027-01-29	one catalog service with one write queue; every MCP wave adds a method (9 of the last 80 merges); split by feature when W1c/W1d land

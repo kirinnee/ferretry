@@ -3,11 +3,12 @@ import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import { PIN_MEMORY_ENV, homeText, launchCommand, projectPinOf } from '../../../daemon/lib/harness/launch.ts';
 import { layerSettings, pinnedOverlay } from '../../../daemon/lib/harness/settings.ts';
 
-const pinPart = (documents: unknown[], directories: string[] = ['/work/repo']): LaunchPart => ({
+const pinPart = (documents: unknown[], directories: string[] = ['/work/repo'], content?: boolean): LaunchPart => ({
   kind: 'project-settings',
   plugin: 'mcp',
   documents: documents as never,
   directories,
+  ...(content === undefined ? {} : { content }),
 });
 
 const text = (parts: readonly LaunchPart[], tokenLogin = false) =>
@@ -113,6 +114,24 @@ describe('a launch pinned to the approved project settings', () => {
     expect(projectPinOf([pinPart([{ a: 1 }]), pinPart([{ b: 2 }], ['/x'])])).toEqual({
       documents: [{ b: 2 }],
       directories: ['/x'],
+      content: false,
     });
+  });
+
+  test("a trusted repository's own skills, agents and commands come back as a plugin folder of the home, and an untrusted one's do not", () => {
+    const argv = (content?: boolean) =>
+      launchCommand({
+        binary: '/bin/claude',
+        home: '/h',
+        permissionMode: 'auto',
+        hasMcp: false,
+        conversation: { kind: 'new', id: 'c' },
+        pin: projectPinOf([pinPart([{}], ['/work/repo'], content)]),
+      });
+    expect(projectPinOf([pinPart([{}], ['/work/repo'], true)])?.content).toBe(true);
+    expect(argv(true)).toContain('--plugin-dir=/h/repo-content');
+    expect(argv(true)).toContain('--setting-sources=user');
+    expect(argv(false).join(' ')).not.toContain('--plugin-dir');
+    expect(argv().join(' ')).not.toContain('--plugin-dir');
   });
 });

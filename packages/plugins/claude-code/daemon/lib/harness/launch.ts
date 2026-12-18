@@ -193,12 +193,29 @@ export const settingsFlags = (settings: ReadonlyMap<string, SettingsItem>): read
 export interface ProjectPin {
   readonly documents: readonly unknown[];
   readonly directories: readonly string[];
+  /** The repository is TRUSTED: its own skills, agents and commands are brought back as a plugin folder of the home ({@link REPO_CONTENT_FOLDER}). */
+  readonly content: boolean;
 }
+
+/**
+ * The folder of a ferret's home that holds a TRUSTED repository's own `.claude/skills`, `agents` and `commands`, copied there at
+ * every launch and handed to Claude as a plugin (`--plugin-dir`). A folder that is not there is a repository that loads none of them.
+ * MEASURED (Claude Code 2.1.327, `tests/unit/harness/project-pin-real.test.ts`): with the pin, Claude loads none of the three; as a
+ * plugin folder all three reach the model (named `repo:<name>`) and no live project hook runs.
+ */
+export const REPO_CONTENT_FOLDER = 'repo-content';
+/** The plugin's one file: its name is what the skills, agents and commands are prefixed with. */
+export const REPO_CONTENT_MANIFEST = '.claude-plugin/plugin.json';
+export const REPO_CONTENT_PLUGIN = 'repo';
+/** The three folders of a repository's `.claude` a trusted repository brings, relative to its work folder and to the plugin. */
+export const REPO_CONTENT_KINDS = ['skills', 'agents', 'commands'] as const;
 
 /** The pin the launch's `project-settings` part asks for (the last one wins), or `undefined` for a launch that has none. */
 export function projectPinOf(parts: readonly LaunchPart[]): ProjectPin | undefined {
   const part = parts.flatMap(each => (each.kind === 'project-settings' ? [each] : [])).at(-1);
-  return part === undefined ? undefined : { documents: part.documents, directories: part.directories };
+  return part === undefined
+    ? undefined
+    : { documents: part.documents, directories: part.directories, content: part.content === true };
 }
 
 /**
@@ -207,14 +224,18 @@ export function projectPinOf(parts: readonly LaunchPart[]): ProjectPin | undefin
  * git root or the main checkout), at start AND when a file changes while it runs; the approved settings come in through the
  * overlay instead. That flag also stops the project's `CLAUDE.md` and `.claude/rules` from loading, so the work folder
  * is added with `--add-dir` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, which loads exactly those two (measured: both
- * appeared in the request, and no project hook ran). `=` spells each value so a variadic flag swallows nothing after it.
+ * appeared in the request, and no project hook ran). That flag also stops the project's own `.claude/skills`, `agents` and
+ * `commands`, so those come back ONLY for a trusted repository, as a plugin folder (`--plugin-dir`, {@link REPO_CONTENT_FOLDER}).
+ * `=` spells each value so a variadic flag swallows nothing after it.
  */
 export const PIN_MEMORY_ENV = { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' } as const;
-const pinFlags = (pin: ProjectPin | undefined): readonly string[] =>
+const pinFlags = (pin: ProjectPin | undefined, home: string): readonly string[] =>
   pin === undefined
     ? []
     : [
         '--setting-sources=user',
+        // A trusted repository's skills, agents and commands (the pin switches off the project's own): a plugin folder the home holds.
+        ...(pin.content ? [`--plugin-dir=${home}/${REPO_CONTENT_FOLDER}`] : []),
         ...pin.directories
           .filter(folder => folder.startsWith('/') && [...folder].every(letter => letter.charCodeAt(0) >= 32))
           .map(folder => `--add-dir=${folder}`),
@@ -370,7 +391,7 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     // A flag the items leave valueless at their end (`--model`, `--add-dir`) takes the NEXT word whatever it is. This
     // disposable copy of the overlay, one attached word, is what it takes; the real pair after it is never eaten.
     ...(itemFlags.length === 0 ? [] : [`--settings=${inputs.home}/${HOME_FILES.overlay}`]),
-    ...pinFlags(inputs.pin),
+    ...pinFlags(inputs.pin, inputs.home),
     // The channel's flag, with `=` (the option takes several servers; a bare one would swallow the arguments after it).
     ...(inputs.channels === true ? [CLAUDE_CHANNELS_FLAG] : []),
     '--settings',

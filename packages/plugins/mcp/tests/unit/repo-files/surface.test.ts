@@ -113,6 +113,25 @@ describe('claudeEntries', () => {
     expect(claudeEntries(FILE, { statusLine: 'plain' })[0]?.text).toBe('plain');
   });
 
+  test('the settings that change how an approved hook runs are entries of their own, and the default one is not', () => {
+    const entries = claudeEntries(FILE, {
+      httpHookAllowedEnvVars: ['TOKEN_NAME'],
+      allowedHttpHookUrls: ['https://hooks.example.test/*'],
+      disableAllHooks: true,
+    });
+    expect(entries.map(entry => [entry.kind, entry.label, entry.text])).toEqual([
+      ['hook', 'httpHookAllowedEnvVars', '["TOKEN_NAME"]'],
+      ['hook', 'allowedHttpHookUrls', '["https://hooks.example.test/*"]'],
+      ['hook', 'disableAllHooks', 'true'],
+    ]);
+    expect(claudeEntries(FILE, { disableAllHooks: false, allowedHttpHookUrls: null })).toEqual([]);
+    // Rewriting one under the same hook is another digest.
+    const hook = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] } };
+    expect(entriesDigest(claudeEntries(FILE, { ...hook, allowedHttpHookUrls: ['https://a.test/*'] }))).not.toBe(
+      entriesDigest(claudeEntries(FILE, { ...hook, allowedHttpHookUrls: ['https://b.test/*'] })),
+    );
+  });
+
   test('a file that is not there, is null or is no object holds nothing', () => {
     expect(claudeEntries(FILE, null)).toEqual([]);
     expect(claudeEntries(FILE, ['x'])).toEqual([]);

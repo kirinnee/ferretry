@@ -27,6 +27,7 @@ export class RepoFilesGate implements LaunchPartSource {
             plugin: 'mcp',
             documents: pin.documents as readonly JsonValue[],
             directories: pin.directories,
+            content: pin.content,
           },
         ];
   }

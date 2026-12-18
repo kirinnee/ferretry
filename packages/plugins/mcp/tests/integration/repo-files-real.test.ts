@@ -86,6 +86,7 @@ async function service(
       },
     },
     facts: options.facts ?? (async path => ({ common: path })),
+    orgs: () => [],
     family: harness => (harness === 'claude-code' ? 'claude' : harness === 'codex' ? 'codex' : undefined),
     ferrets: { get: async () => undefined, resume: async id => void resumed.push(id) === undefined },
     redact: async text => text,

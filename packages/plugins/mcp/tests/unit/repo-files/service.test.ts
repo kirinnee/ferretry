@@ -70,6 +70,8 @@ function world(
     resumeOk: (_id: string): boolean => true,
     askId: ((id: string): string | undefined => `ask-of-${id}`) as (id: string) => string | undefined,
     secrets: [] as string[],
+    /** The organizations the owner trusts (the MCP allowlist). */
+    orgs: [] as string[],
   };
   const deps: RepoFilesDeps = {
     reader: {
@@ -101,6 +103,7 @@ function world(
       facts.push(root);
       return over.facts?.(root) ?? { common: `${root}/.git`, top: root, origin: ORIGIN, branch: 'main' };
     },
+    orgs: () => world.orgs,
     family: harness => (harness === 'claude-code' ? 'claude' : harness === 'codex' ? 'codex' : undefined),
     ferrets: {
       get: async id => (id === 'ferret-1' ? subject() : undefined),
@@ -549,6 +552,7 @@ describe('the launch gate', () => {
     expect(refused).toBeInstanceOf(LaunchRefusal);
     expect((refused as Error).message).toContain('.claude/settings.json');
     expect((refused as Error).message).toContain('it starts by itself');
+    expect((refused as Error).message).toContain('its own skills, agents and commands load for a Claude ferret');
     expect(w.raised).toHaveLength(1);
     expect(w.raised[0]).toMatchObject({
       ferret: 'ferret-1',
@@ -563,6 +567,8 @@ describe('the launch gate', () => {
         plugin: 'mcp',
         documents: [{ ...HOOK, model: 'sonnet' }],
         directories: [FOLDER],
+        // Its files were approved: the repository is trusted, so its own skills, agents and commands load.
+        content: true,
       },
     ]);
   });
@@ -570,14 +576,80 @@ describe('the launch gate', () => {
   test('a repository with nothing to approve is still pinned (a checkout after the read adds nothing the launch reads)', async () => {
     const { files } = world({ settings: { '.claude/settings.json': { model: 'opus' } } });
     expect(await new RepoFilesGate(files).parts(spec)).toEqual([
-      { kind: 'project-settings', plugin: 'mcp', documents: [{ model: 'opus' }], directories: [FOLDER] },
+      {
+        kind: 'project-settings',
+        plugin: 'mcp',
+        documents: [{ model: 'opus' }],
+        directories: [FOLDER],
+        content: false,
+      },
     ]);
+  });
+
+  describe('a repository is trusted for its own skills, agents and commands only where the owner already trusts it', () => {
+    const ONE = { kind: 'project-settings', plugin: 'mcp', documents: [{ model: 'opus' }], directories: [FOLDER] };
+    const grant = (scope: 'repo' | 'branch' | 'org', over: Record<string, unknown> = {}) =>
+      ({
+        scope,
+        ...(scope === 'org' ? { org: 'owner' } : { repo: 'github.com/owner/app' }),
+        ...(scope === 'branch' ? { branch: 'main' } : {}),
+        ...(scope === 'org' ? {} : { rides: true }),
+        via: { key: 'github.com/owner/app', common: '/work/app/.git', origin: 'github.com/owner/app', branch: 'main' },
+        servers: {},
+        at: '2026-12-18T00:00:00.000Z',
+        ...over,
+      }) as never;
+    const trustedBy = async (grants: Record<string, unknown>, orgs: string[] = [], facts?: (root: string) => Facts) => {
+      const { files, w } = world({
+        settings: { '.claude/settings.json': { model: 'opus' } },
+        ...(facts ? { facts } : {}),
+      });
+      w.state = { ...EMPTY_MCP_CATALOG_STATE, grants: grants as never };
+      w.orgs = orgs;
+      return (
+        await new RepoFilesGate(files).parts({ ferret: 'ferret-1', harness: 'claude-code', folder: FOLDER } as never)
+      )[0];
+    };
+
+    test('a repository new to the owner loads none of them, and is still pinned', async () => {
+      expect(await trustedBy({})).toMatchObject({ ...ONE, content: false });
+    });
+
+    test('an MCP approval of the repository (every branch, or this branch) trusts it; another branch’s does not', async () => {
+      expect(await trustedBy({ aaaaaaaaaaaaaaaa: grant('repo') })).toMatchObject({ content: true });
+      expect(await trustedBy({ aaaaaaaaaaaaaaaa: grant('branch') })).toMatchObject({ content: true });
+      expect(await trustedBy({ aaaaaaaaaaaaaaaa: grant('branch', { branch: 'other' }) })).toMatchObject({
+        content: false,
+      });
+      expect(await trustedBy({ aaaaaaaaaaaaaaaa: grant('repo', { repo: 'github.com/owner/fork' }) })).toMatchObject({
+        content: false,
+      });
+    });
+
+    test('an organization approval trusts the repository only while the organization is on the allowlist', async () => {
+      expect(await trustedBy({ aaaaaaaaaaaaaaaa: grant('org') }, ['Owner'])).toMatchObject({ content: true });
+      expect(await trustedBy({ aaaaaaaaaaaaaaaa: grant('org') }, [])).toMatchObject({ content: false });
+    });
+
+    test('approved harness files trust it (the same identity, any family), and an emptied approval list does not', async () => {
+      const { files, w } = world({ settings: { '.claude/settings.json': { model: 'opus' } } });
+      const key = 'claude\ngithub.com/owner/app';
+      w.state = {
+        ...EMPTY_MCP_CATALOG_STATE,
+        files: { [key]: [{ digest: DIGEST, entries: [], at: '2026-12-18T00:00:00.000Z' }] } as never,
+      };
+      const gate = new RepoFilesGate(files);
+      const claude = { ferret: 'ferret-1', harness: 'claude-code', folder: FOLDER } as never;
+      expect((await gate.parts(claude))[0]).toMatchObject({ content: true });
+      w.state = { ...EMPTY_MCP_CATALOG_STATE, files: { [key]: [] } };
+      expect((await gate.parts(claude))[0]).toMatchObject({ content: false });
+    });
   });
 
   test('a document that is not an object is not carried', async () => {
     const { files } = world({ settings: { '.claude/settings.json': ['x'] } });
     expect(await new RepoFilesGate(files).parts(spec)).toEqual([
-      { kind: 'project-settings', plugin: 'mcp', documents: [], directories: [FOLDER] },
+      { kind: 'project-settings', plugin: 'mcp', documents: [], directories: [FOLDER], content: false },
     ]);
   });
 

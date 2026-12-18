@@ -30,6 +30,7 @@ import type {
   RepoFilesWaiting,
 } from '../../../contract/index.ts';
 import { type RepoFacts, repoIdentity } from '../catalog/repo-identity.ts';
+import { coversOf } from '../catalog/trust.ts';
 import { McpDocumentUnreadable, McpInventoryRefusal } from '../inventory/service.ts';
 import {
   baselineOf,
@@ -89,6 +90,8 @@ export interface RepoFilesDeps {
   };
   /** What git says about a folder (`gitRepoFacts`). */
   facts(root: string): Promise<RepoFacts>;
+  /** The GitHub organizations the owner trusts (the MCP allowlist): an approval of an organization counts only while it is listed. */
+  orgs(): readonly string[];
   /** The files family of a harness (`claude`, `codex`), or `undefined` for a harness with none. */
   family(harness: string): RepoFilesFamily | undefined;
   readonly ferrets: {
@@ -107,6 +110,11 @@ export interface RepoFilesDeps {
 export interface RepoFilesPin {
   readonly documents: readonly Record<string, unknown>[];
   readonly directories: readonly string[];
+}
+
+/** A pin as {@link RepoFiles.gate} hands it on: with whether the repository is TRUSTED, so its own skills, agents and commands load. */
+export interface RepoFilesGatePin extends RepoFilesPin {
+  readonly content: boolean;
 }
 
 /** One reading of a ferret's repository files. */
@@ -142,8 +150,12 @@ function offLine(entries: readonly RepoFileEntry[], changed: boolean): string {
   return `${changed ? 'Changed since you approved them: ' : ''}${plural(entries.length, 'item', 'items')} (${kinds.join(', ')}) in ${files} would run or change what this ferret starts with, so it did not start.`;
 }
 
-const sentence = (line: string): string =>
-  `${line} Approve them once for this repository (the ferret's MCP panel, or its ask on the agenda) and it starts by itself.`;
+/** What approving also does for Claude: the repository becomes trusted, so its own skills, agents and commands load (docs/repo-trust.md). */
+const TRUST_WORDS =
+  ' Approving also trusts this repository: its own skills, agents and commands load for a Claude ferret.';
+
+const sentence = (line: string, family: RepoFilesFamily | undefined): string =>
+  `${line} Approve them once for this repository (the ferret's MCP panel, or its ask on the agenda) and it starts by itself.${family === 'claude' ? TRUST_WORDS : ''}`;
 
 /** The main checkout of a repository (where Claude keeps the one `settings.local.json` every worktree shares), when git says. */
 function mainCheckout(facts: RepoFacts): string | undefined {
@@ -227,9 +239,10 @@ export class RepoFiles {
    * the documents it was judged on); anything else refuses the start with the sentence the owner reads, after the ferret is
    * remembered and the ask is raised. A Codex launch is judged a second time at the end, and refused if the rules moved in between.
    */
-  async gate(subject: RepoFilesSubject): Promise<RepoFilesPin | undefined> {
+  async gate(subject: RepoFilesSubject): Promise<RepoFilesGatePin | undefined> {
     const first = await this.#judge(subject);
-    if (this.deps.family(subject.harness) !== 'codex') return first.pin;
+    if (this.deps.family(subject.harness) !== 'codex')
+      return first.pin === undefined ? undefined : { ...first.pin, content: await this.#trusted(subject) };
     // The last act before the harness is started: what Codex will read is read again and must be the same bytes' digest.
     const second = await this.#judge(subject);
     if (second.read.digest !== first.read.digest || second.read.state !== first.read.state)
@@ -237,6 +250,21 @@ export class RepoFiles {
         'This ferret was not started: its repository rules changed while it was being started. Start it again.',
       );
     return undefined;
+  }
+
+  /**
+   * Whether the owner already trusts this repository, by the identity every approval here is kept under: some MCP approval
+   * (this branch, every branch and worktree, or an allowlisted organization) covers it, or its harness files were approved.
+   * Only then do its own skills, agents and commands load: a command can run shell lines when it is used, a skill can allow
+   * tools without asking and an agent carries its own tools, so a repository new to the owner loads none of them.
+   */
+  async #trusted(subject: RepoFilesSubject): Promise<boolean> {
+    const identity = repoIdentity(await this.deps.facts(subject.folder.replace(/\/+$/u, '')));
+    const state = await this.deps.state.read();
+    const approved = Object.keys(state.files).some(
+      key => key.endsWith(`\n${identity.key}`) && (state.files[key]?.length ?? 0) > 0,
+    );
+    return approved || coversOf(state.grants, identity, this.deps.orgs()).length > 0;
   }
 
   async #judge(subject: RepoFilesSubject): Promise<RepoFilesReading> {
@@ -254,7 +282,7 @@ export class RepoFiles {
       },
       result: undefined,
     }));
-    throw new LaunchRefusal(sentence(read.line ?? offLine([], false)));
+    throw new LaunchRefusal(sentence(read.line ?? offLine([], false), this.deps.family(subject.harness)));
   }
 
   /**

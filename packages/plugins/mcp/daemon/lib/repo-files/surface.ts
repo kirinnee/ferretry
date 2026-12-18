@@ -68,6 +68,13 @@ const COMMAND_SETTINGS: readonly string[] = [
   'otelHeadersHelper',
 ];
 
+/**
+ * Settings that change HOW an approved hook runs, so a repository that rewrites one under the same hook is another digest: the
+ * environment variables an HTTP hook may send, the URLs it may call, and the switch that turns every hook off (the ferret's own
+ * signal and compaction hooks included). A `disableAllHooks` of `false` is Claude's default and says nothing.
+ */
+const HOOK_SETTINGS: readonly string[] = ['httpHookAllowedEnvVars', 'allowedHttpHookUrls', 'disableAllHooks'];
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -136,6 +143,11 @@ export function claudeEntries(file: string, document: unknown): readonly RepoFil
   for (const key of COMMAND_SETTINGS) {
     const value = document[key];
     if (value !== undefined && value !== null) entries.push({ file, kind: 'command', label: key, text: textOf(value) });
+  }
+  for (const key of HOOK_SETTINGS) {
+    const value = document[key];
+    if (value !== undefined && value !== null && value !== false)
+      entries.push({ file, kind: 'hook', label: key, text: textOf(value) });
   }
   return entries;
 }
