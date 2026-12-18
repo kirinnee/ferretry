@@ -223,9 +223,25 @@ describe('a held add (REG-W4a-2)', () => {
     const adding = service.add(addRequest());
     await Bun.sleep(5);
     const listing = service.list();
+    await Bun.sleep(5);
     release();
     await adding;
     expect((await listing).packages).toMatchObject([{ name: 'aws', installs: 1 }]);
+    expect(packages.stored.has('aws')).toBe(true);
+  });
+
+  test('a sweep asked while a HELD add is in flight waits for it, then keeps the package the held edit needs', async () => {
+    const { service, installs, packages } = world();
+    installs.holdNext.add(ID_A);
+    let release = (): void => undefined;
+    installs.pause = new Promise<void>(resolve => (release = resolve));
+    const adding = service.add(addRequest());
+    await Bun.sleep(5);
+    const listing = service.list();
+    await Bun.sleep(5);
+    release();
+    expect(await adding).toMatchObject({ held: true });
+    expect((await listing).packages).toMatchObject([{ name: 'aws', installs: 0, pending: true }]);
     expect(packages.stored.has('aws')).toBe(true);
   });
 
