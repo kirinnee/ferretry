@@ -25,16 +25,15 @@ post() { # state description
 # A delayed synchronize run owns only its event's head and review. Same-second label
 # events count as newer too, since GitHub timestamps cannot safely order them.
 drop_is_current() {
-  local current_head
   if [[ -n ${dry} ]]; then
-    current_head=${FY_STATUS_CURRENT_HEAD:-${HEAD_SHA:-tested-head}}
+    drop_current_head=${FY_STATUS_CURRENT_HEAD:-${HEAD_SHA:-tested-head}}
     drop_newer_review=${FY_STATUS_NEWER_REVIEW:-false}
   else
-    current_head="$(gh api "repos/${GITHUB_REPOSITORY:?}/pulls/${PR_NUMBER:?}" --jq .head.sha)" || return 2
+    drop_current_head="$(gh api "repos/${GITHUB_REPOSITORY:?}/pulls/${PR_NUMBER:?}" --jq .head.sha)" || return 2
     drop_newer_review="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/events?per_page=100" |
       jq --arg updated "${DROP_UPDATED_AT:?synchronize timestamp required}" 'any(.[][]; .event == "labeled" and .label.name == "ready" and .created_at >= $updated)')" || return 2
   fi
-  [[ ${current_head} == "${HEAD_SHA:-tested-head}" && ${drop_newer_review} == false ]]
+  [[ ${drop_current_head} == "${HEAD_SHA:-tested-head}" && ${drop_newer_review} == false ]]
 }
 
 guard_drop() {
@@ -51,8 +50,8 @@ guard_drop() {
   fi
 }
 
-# DELETE has no conditional-write API. If it raced a re-review, restore the label
-# and preserve the verdict of the run triggered by that user's labeled event.
+# DELETE has no conditional-write API. If it raced a re-review of the same head,
+# restore the label and preserve the verdict triggered by that user's labeled event.
 # In particular, merely exiting on the post-delete guard would lose that review.
 reconcile_deleted_review() {
   if drop_is_current; then
@@ -60,7 +59,7 @@ reconcile_deleted_review() {
   else
     local result=$?
     if [[ ${result} == 1 ]]; then
-      if [[ ${drop_newer_review} == true ]]; then
+      if [[ ${drop_current_head} == "${HEAD_SHA:-tested-head}" && ${drop_newer_review} == true ]]; then
         gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" -f 'labels[]=ready' >/dev/null || return 2
         echo 'ℹ️ restored ready after a review raced its removal; preserving the newer Ready CI run'
       fi

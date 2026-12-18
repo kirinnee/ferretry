@@ -1137,7 +1137,12 @@ if [[ $slurp == true && $filter == true ]]; then
   exit 1
 fi
 case "$*" in
-*'/pulls/'*) printf '%s\\n' "$CI_CURRENT_HEAD" ;;
+*'/pulls/'*)
+  if [[ -n \${CI_HEAD_AFTER_DELETE:-} && -e $CI_DROP_MARKER ]]; then
+    printf '%s\\n' "$CI_HEAD_AFTER_DELETE"
+  else
+    printf '%s\\n' "$CI_CURRENT_HEAD"
+  fi ;;
 *'/issues/'*'/events?'*)
   if [[ \${CI_REVIEW_DURING_DELETE:-} == true && -e $CI_DROP_MARKER ]]; then
     printf '%s\\n' "$CI_REVIEW_EVENTS"
@@ -1468,6 +1473,14 @@ esac
     !overlappingDrop.calls.includes('context=Ready CI'),
     'a drop must not overwrite the restored review’s status',
   );
+  const movedHeadDrop = mockedStatus('ready', 'drop', {
+    CI_REVIEW_DURING_DELETE: 'true',
+    CI_HEAD_AFTER_DELETE: 'new-head',
+  });
+  assert.equal(movedHeadDrop.code, 0, movedHeadDrop.err);
+  assert.ok(movedHeadDrop.calls.includes('--method DELETE'));
+  assert.equal(movedHeadDrop.ready, false, 'a re-review of the old head cannot restore ready on the new head');
+  assert.ok(!movedHeadDrop.calls.includes('--method POST'), 'a new head receives neither ready nor a status write');
 
   const configured = Bun.YAML.parse(readFileSync('.pre-commit-config.yaml', 'utf8')) as {
     repos: { hooks: { id: string; stages?: string[] }[] }[];
