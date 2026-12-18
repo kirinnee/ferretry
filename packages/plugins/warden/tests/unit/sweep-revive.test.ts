@@ -32,7 +32,7 @@ describe('auto-revive in the sweep', () => {
     const subject = harness({
       config: enabled(),
       fleet: [died()],
-      revive: service(async () => [gone], resumed),
+      unobservedRevive: service(async () => [gone], resumed),
     });
 
     // Act
@@ -47,7 +47,7 @@ describe('auto-revive in the sweep', () => {
 
   it('should count the revive by who decided it, show it in the status totals and watch whether it took', async () => {
     // Arrange
-    const subject = harness({ config: enabled(), fleet: [died()], revive: service(async () => [gone]) });
+    const subject = harness({ config: enabled(), fleet: [died()], unobservedRevive: service(async () => [gone]) });
 
     // Act
     await subject.service.run({ force: false });
@@ -82,7 +82,7 @@ describe('auto-revive in the sweep', () => {
     const subject = harness({
       config: enabled(),
       fleet: [died()],
-      revive: service(async () => {
+      unobservedRevive: service(async () => {
         throw new Error('journal unreadable');
       }),
     });

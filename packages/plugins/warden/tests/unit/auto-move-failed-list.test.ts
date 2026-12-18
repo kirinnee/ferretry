@@ -46,6 +46,7 @@ function wired(options: { moveFails: boolean }) {
   );
   const stored = { value: undefined as unknown };
   const service = new WardenAutoMoveService({
+    approvals: async () => ({ open: 0, rejected: false }),
     facts: async () =>
       facts({
         runtimes: [runtime('claude-a'), runtime('claude-b')],

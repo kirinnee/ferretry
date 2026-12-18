@@ -4,6 +4,7 @@ import should from 'should';
 import type { AgentJob } from '../../daemon/lib/foreign.ts';
 import {
   type AutoMoveMemory,
+  type AutoMoveSessionMemory,
   type AutoMoveSubject,
   EMPTY_AUTO_MOVE_MEMORY,
   recordMove,
@@ -91,20 +92,18 @@ function subject(
     readonly agentOfThrowsFrom?: number;
     /** From this call of `agentOf` on (1-based), the ferret reads as already on another login. */
     readonly agentOfMovedFrom?: number;
-    /** What closing the open approvals of a ferret that moved by itself does (default: nothing). */
-    readonly movedByItself?: (sessionId: string) => Promise<void> | void;
-    /** What Asks says of the approvals on a ferret off a login (default: no port, so none exist). It may throw. */
     readonly approvals?: (
       sessionId: string,
       from: string,
       sinceMs?: number,
-    ) => Promise<{ open: number; rejected: boolean }> | { open: number; rejected: boolean };
-    /** What closing the open approvals does. It may throw. */
-    readonly withdrawProposals?: (sessionId: string) => Promise<void> | void;
+      askId?: string,
+    ) =>
+      | Promise<{ open: number; rejected: boolean; approval?: NonNullable<AutoMoveSessionMemory['proposed']> }>
+      | { open: number; rejected: boolean; approval?: NonNullable<AutoMoveSessionMemory['proposed']> };
   } = {},
 ) {
   let agentReads = 0;
-  const { approvals, withdrawProposals: withdraw } = options;
+  const { approvals } = options;
   const recorded: Recorded = {
     moves: [],
     proposed: [],
@@ -160,9 +159,7 @@ function subject(
     },
     journal: { record: type => void recorded.journal.push(type) },
     failed: async (sessionId, detail) => void options.failed?.(sessionId, detail),
-    movedByItself: async sessionId => await options.movedByItself?.(sessionId),
-    ...(approvals === undefined ? {} : { approvals: async (...args) => await approvals(...args) }),
-    ...(withdraw === undefined ? {} : { withdrawProposals: async sessionId => await withdraw(sessionId) }),
+    approvals: async (...args) => (approvals === undefined ? { open: 0, rejected: false } : await approvals(...args)),
   });
   const ledger = (): AutoMoveMemory => (recorded.ledger ?? EMPTY_AUTO_MOVE_MEMORY) as AutoMoveMemory;
   const sweep = async (
@@ -231,8 +228,9 @@ describe('WardenAutoMoveService.run', () => {
     ]);
     should([...result.moved]).deepEqual([]);
     should(ledger().sessions.s1?.moves).deepEqual([]);
-    // Asked once for the episode, however many sweeps see the ferret still limited.
-    should(again.actions).deepEqual([]);
+    // Asked once, then explained quietly once; later sweeps add nothing.
+    should(again.actions[0]?.detail).match(/^Automatic moves off/);
+    should((await sweep(NOW + 2 * MINUTE)).actions).deepEqual([]);
     should(recorded.proposed).have.length(1);
     should(recorded.journal).deepEqual(['fleet.warden_move_proposed']);
   });
@@ -567,7 +565,7 @@ describe('WardenAutoMoveService.run', () => {
     const again = await sweep(NOW + 2 * MINUTE);
 
     // Assert
-    should(reset.sessions.s1).be.undefined();
+    should(reset.sessions.s1?.held).be.undefined();
     should(again.actions.map(action => action.outcome)).deepEqual(['held']);
   });
 
@@ -1233,7 +1231,7 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
       /^Ferretry's Warden: the usage limit on claude-a-wrapper has reset \(Nov 3, 9:00\sAM PST\)\. Re-read your last turn, then continue from where you stopped\.$/,
     );
     // … and forgotten once it is off the limit.
-    should(ledger().sessions.s1).be.undefined();
+    should(ledger().sessions.s1?.held).be.undefined();
     should(waitingFerrets(ledger())).deepEqual([]);
   });
 
@@ -1289,7 +1287,7 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
     await sweepAt(later, later + MINUTE);
 
     // Assert
-    should(settled).be.undefined();
+    should(settled?.resumed).be.undefined();
     should(recorded.resumed).deepEqual(['s1', 's1']);
   });
 
@@ -1652,42 +1650,8 @@ describe('WardenAutoMoveService.run between logins the owner allowed', () => {
     // Assert
     should(recorded.moves).deepEqual([]);
     should(recorded.proposed).have.length(1);
-    should(again.actions).deepEqual([]);
+    should(again.actions[0]?.detail).match(/^Automatic moves off/);
     should(third.actions).deepEqual([]);
-  });
-
-  it('should close the ferret’s open approvals once it was moved by itself, and not when it was only proposed', async () => {
-    // Arrange
-    const closed: string[] = [];
-    const { sweep } = subject({
-      facts: async () => marks('claude-a-login', 'claude-b-login'),
-      movedByItself: sessionId => void closed.push(sessionId),
-    });
-    const proposing = subject({ facts: async () => marks(), movedByItself: id => void closed.push(`wrong:${id}`) });
-
-    // Act
-    await sweep();
-    await proposing.sweep();
-
-    // Assert
-    should(closed).deepEqual(['s1']);
-  });
-
-  it('should still have moved the ferret when closing its approvals fails', async () => {
-    // Arrange
-    const { recorded, sweep } = subject({
-      facts: async () => marks('claude-a-login', 'claude-b-login'),
-      movedByItself: () => {
-        throw new Error('asks are down');
-      },
-    });
-
-    // Act
-    const result = await sweep();
-
-    // Assert
-    should(recorded.moves).have.length(1);
-    should(result.actions[0]?.outcome).equal('done');
   });
 
   it('should leave the ferret where it is, and propose nothing, when the hourly cap is reached', async () => {
@@ -1852,7 +1816,7 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
     // Assert
     should(it_.recorded.moves).deepEqual([]);
     should(it_.recorded.proposed).have.length(1);
-    should(later.actions).deepEqual([]);
+    should(later.actions[0]?.detail).match(/Automatic moves off/);
     should(proposedOf(it_.ledger())?.trigger).equal('budget_exceeded');
   });
 
@@ -1884,11 +1848,11 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
     should(proposedOf(it_.ledger())).be.undefined();
   });
 
-  it('should clear the No when the limit episode ends, and a new limit with both logins marked then moves it by itself', async () => {
+  it('should retain a No when a limit ends while the ferret remains on that login', async () => {
     // Arrange: asked; the limit resets (no longer a candidate); both logins get marked; a new limit comes.
     const it_ = asked();
     await it_.sweep();
-    await it_.sweep(NOW + 5 * MINUTE, config(), []);
+    await it_.sweep(NOW + 5 * MINUTE, config(), [limited('s1', 'running')]);
     it_.world.marked = [...both];
 
     // Act
@@ -1896,8 +1860,8 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
     await it_.sweep(NOW + 30 * MINUTE);
 
     // Assert
-    should(ended).be.undefined();
-    should(it_.recorded.moves).have.length(1);
+    should(ended?.from).equal('claude-a-wrapper');
+    should(it_.recorded.moves).deepEqual([]);
   });
 
   describe('an investigation’s verdict', () => {
@@ -1922,7 +1886,7 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
       // Assert: a proposal, never a move, and no second approval.
       should(it_.recorded.moves).deepEqual([]);
       should(it_.recorded.proposed).have.length(1);
-      should(first.actions).deepEqual([]);
+      should(first.actions[0]?.detail).match(/Automatic moves off/);
       should(second.actions).deepEqual([]);
     });
 
@@ -1955,287 +1919,98 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
       // Assert
       should(it_.recorded.moves).deepEqual([]);
       should(it_.recorded.proposed).have.length(1);
-      should(later.actions).deepEqual([]);
+      should(later.actions[0]?.detail).match(/Automatic moves off/);
       should(proposedOf(it_.ledger())?.trigger).equal('verdict');
     });
 
-    it('should let a verdict’s No lapse after a day, so a later limit between two marked logins is moved by itself', async () => {
-      // Arrange: asked once, never answered; a day and a minute later the ferret hits a limit, both logins marked.
+    it('should keep an unanswered verdict forever, including budget stops and new verdicts', async () => {
       const it_ = asked();
       await verdict(it_);
       it_.world.marked = [...both];
-
-      // Act
-      const later = await it_.sweep(NOW + DAY + MINUTE);
-
-      // Assert: the old question no longer stops the owner's marks.
-      should(it_.recorded.moves).have.length(1);
-      should(later.actions[0]?.detail).match(/^Moved it from claude-a-wrapper to claude-b-wrapper/);
-      should(proposedOf(it_.ledger())).be.undefined();
-    });
-
-    it('should let a verdict’s No lapse for a budget stop too, which reads the ledger without a sweep', async () => {
-      // Arrange
-      const it_ = asked();
-      await verdict(it_);
-      it_.world.marked = [...both];
-
-      // Act
-      const stopped = await it_.service.relocate(overBudget, config(), NOW + DAY + MINUTE);
-
-      // Assert
-      should(stopped.away).be.true();
-      should(it_.recorded.moves).have.length(1);
-    });
-
-    it('should drop the lapsed No from the ledger on the next sweep even when the ferret has no limit', async () => {
-      // Arrange
-      const it_ = asked();
-      await verdict(it_);
-
-      // Act
-      await it_.sweep(NOW + DAY + MINUTE, config(), [running('claude-a-wrapper')]);
-
-      // Assert
-      should(it_.ledger().sessions.s1?.proposed).be.undefined();
-    });
-
-    it('should accept a new verdict about the same login once the old No has lapsed', async () => {
-      // Arrange
-      const it_ = asked();
-      await verdict(it_);
-
-      // Act
-      const again = await it_.service.failover(
-        { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
-        config(),
-        NOW + DAY + MINUTE,
-      );
-
-      // Assert
-      should(again.agent).equal('claude-b-wrapper');
-      should(it_.recorded.proposed).have.length(2);
-      should(proposedOf(it_.ledger())?.at).equal(new Date(NOW + DAY + MINUTE).toISOString());
-    });
-
-    /** An approvals board: what is open, what the owner turned down, and who asked what of it. */
-    const board = (state: { open: number; rejected: boolean } = { open: 1, rejected: false }) => {
-      const log = { reads: [] as [string, string, number | undefined][], closed: [] as string[] };
-      const made = {
-        ...state,
-        readFails: undefined as string | undefined,
-        closeFails: undefined as string | undefined,
-      };
-      return {
-        made,
-        log,
-        options: {
-          approvals: (id: string, from: string, since?: number) => {
-            log.reads.push([id, from, since]);
-            if (made.readFails !== undefined) throw new Error(made.readFails);
-            return { open: made.open, rejected: made.rejected };
-          },
-          propose: () => {
-            made.open += 1;
-            return 'raised' as const;
-          },
-          withdrawProposals: (id: string) => {
-            if (made.closeFails !== undefined) throw new Error(made.closeFails);
-            log.closed.push(id);
-            made.open = 0;
-          },
-        },
-      };
-    };
-
-    it('should keep a No the owner SAID past the day: rejected at 23h59, a limit a day and a minute — or two days — later is only proposed', async () => {
-      // Arrange: the verdict was raised at NOW; Asks holds the owner's Reject (said at 23h59); both logins are marked.
-      const asks = board({ open: 0, rejected: true });
-      const it_ = asked(asks.options);
-      await verdict(it_);
-      it_.world.marked = [...both];
-
-      // Act: the first sweeps past 24 h after the proposal was RAISED, then a budget stop, then two days on.
-      const justAfter = await it_.sweep(NOW + DAY + MINUTE);
-      const budget = await it_.service.relocate(overBudget, config(), NOW + DAY + 2 * MINUTE);
-      const muchLater = await it_.sweep(NOW + 2 * DAY);
-
-      // Assert: the veto stands; nothing moved, nothing asked again, and Asks was read once (the answer is then remembered).
+      await it_.sweep(NOW + 30 * DAY);
+      const budget = await it_.service.relocate(overBudget, config(), NOW + 31 * DAY);
+      const failure = await verdict(it_).catch((error: Error) => error);
       should(it_.recorded.moves).deepEqual([]);
       should(it_.recorded.proposed).have.length(1);
-      should(justAfter.actions).deepEqual([]);
-      should(muchLater.actions).deepEqual([]);
       should(budget.away).be.false();
-      should(proposedOf(it_.ledger())).deepEqual({
-        at: new Date(NOW).toISOString(),
-        trigger: 'verdict',
-        from: 'claude-a-wrapper',
-        rejected: true,
-      });
-      const lapseReads = asks.log.reads.filter(read => read[2] !== undefined);
-      should(lapseReads).deepEqual([['s1', 'claude-a-wrapper', NOW - HOUR]]);
-      should(asks.log.closed).deepEqual([]);
+      should((failure as Error).message).match(/already asked/);
+      should(proposedOf(it_.ledger())?.at).equal(new Date(NOW).toISOString());
     });
 
-    it('should drop a rejected verdict’s No only once the ferret is on another login', async () => {
-      // Arrange
-      const asks = board({ open: 0, rejected: true });
-      const it_ = asked(asks.options);
-      await verdict(it_);
-      await it_.sweep(NOW + DAY + MINUTE, config(), [running('claude-a-wrapper')]);
-
-      // Act
-      await it_.sweep(NOW + DAY + 2 * MINUTE, config(), [running('claude-c-wrapper')]);
-
-      // Assert
-      should(proposedOf(it_.ledger())).be.undefined();
-    });
-
-    it('should close an UNANSWERED verdict’s approval a day on, so a new verdict leaves exactly ONE open approval', async () => {
-      // Arrange: the first approval is open and nobody answered it.
-      const asks = board({ open: 0, rejected: false });
-      const it_ = asked(asks.options);
-      await verdict(it_);
-
-      // Act: a day and a minute on, a new verdict names the same ferret and login.
-      const again = await it_.service.failover(
-        { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
-        config(),
-        NOW + DAY + MINUTE,
-      );
-
-      // Assert: the lapsed one was closed first; one approval is open, and it is the new one.
-      should(again.agent).equal('claude-b-wrapper');
-      should(asks.log.closed).deepEqual(['s1']);
-      should(asks.made.open).equal(1);
-      should(it_.recorded.proposed).have.length(2);
-    });
-
-    it('should raise no second approval for a verdict inside the day, with the first still open', async () => {
-      // Arrange
-      const asks = board({ open: 0, rejected: false });
-      const it_ = asked(asks.options);
-      await verdict(it_);
-
-      // Act
-      const refusal = await it_.service
-        .failover(
-          { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
-          config(),
-          NOW + 23 * HOUR,
-        )
-        .catch((error: Error) => error);
-
-      // Assert
-      should((refusal as Error).message).match(
-        /^not moved: you were already asked about moving it off claude-a-wrapper/,
-      );
-      should(asks.made.open).equal(1);
-    });
-
-    for (const [what, fail] of [
-      [
-        'Asks cannot be read',
-        (made: ReturnType<typeof board>['made']) => {
-          made.readFails = 'asks is down';
+    for (const rejected of [false, true])
+      it(
+        'should recover the exact durable approval before an automatic move or new proposal, rejected=' + rejected,
+        async () => {
+          const original = new Date(NOW - 3 * DAY).toISOString();
+          const it_ = asked({
+            approvals: () => ({
+              open: rejected ? 0 : 1,
+              rejected,
+              approval: {
+                askId: 'A17',
+                at: original,
+                from: 'claude-a-wrapper',
+                trigger: 'verdict',
+                ...(rejected ? { rejected: true as const } : {}),
+              },
+            }),
+          });
+          it_.world.marked = [...both];
+          const first = await it_.sweep();
+          await it_.sweep(NOW + DAY);
+          const budget = await it_.service.relocate(overBudget, config(), NOW + DAY);
+          const failure = await verdict(it_).catch((error: Error) => error);
+          should(it_.recorded.moves).deepEqual([]);
+          should(it_.recorded.proposed).deepEqual([]);
+          should(budget.away).be.false();
+          should((failure as Error).message).match(/already asked/);
+          should(proposedOf(it_.ledger())?.askId).equal('A17');
+          should(proposedOf(it_.ledger())?.at).equal(original);
+          if (rejected) should(first.actions[0]?.detail).match(/automatic moves.*off.*No/i);
         },
-      ],
-      [
-        'the open approval will not close',
-        (made: ReturnType<typeof board>['made']) => {
-          made.closeFails = 'busy';
-        },
-      ],
-    ] as const)
-      it(`should FAIL CLOSED a day on when ${what}: the question stands, nothing is raised and nothing moves by itself`, async () => {
-        // Arrange: an unanswered verdict a day old, both logins marked, and the failure.
-        const asks = board({ open: 0, rejected: false });
-        const it_ = asked(asks.options);
-        await verdict(it_);
-        it_.world.marked = [...both];
-        fail(asks.made);
-
-        // Act: a sweep, a budget stop and a new verdict, all past the day.
-        const swept = await it_.sweep(NOW + DAY + MINUTE);
-        const budget = await it_.service.relocate(overBudget, config(), NOW + DAY + 2 * MINUTE);
-        const again = await it_.service
-          .failover(
-            { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
-            config(),
-            NOW + DAY + 3 * MINUTE,
-          )
-          .catch((error: Error) => error);
-
-        // Assert
-        should(swept.actions).deepEqual([]);
-        should(budget.away).be.false();
-        should(it_.recorded.moves).deepEqual([]);
-        should(it_.recorded.proposed).have.length(1);
-        should((again as Error).message).match(/already asked/);
-        should(proposedOf(it_.ledger())?.trigger).equal('verdict');
-        should(it_.recorded.journal).containEql('fleet.warden_move_approvals_unread');
-      });
-
-    it('should not raise a second approval when Asks still holds an open one the ledger lost, and remember it', async () => {
-      // Arrange: no ledger entry, but an approval is open (a write that was lost).
-      const asks = board({ open: 1, rejected: false });
-      const it_ = asked(asks.options);
-
-      // Act
-      const swept = await it_.sweep();
-
-      // Assert: nothing raised, and the question is in the ledger again.
-      should(it_.recorded.proposed).deepEqual([]);
-      should(swept.actions).deepEqual([]);
-      should(proposedOf(it_.ledger())?.from).equal('claude-a-wrapper');
-    });
-
-    it('should refuse a verdict’s second approval when Asks holds an open one the ledger lost, and remember it', async () => {
-      // Arrange
-      const asks = board({ open: 1, rejected: false });
-      const it_ = asked(asks.options);
-
-      // Act
-      const failed = await it_.service
-        .failover(
-          { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
-          config(),
-          NOW,
-        )
-        .catch((error: Error) => error);
-
-      // Assert
-      should((failed as Error).message).match(
-        /^not moved: you were already asked about moving it off claude-a-wrapper/,
       );
-      should(it_.recorded.proposed).deepEqual([]);
-      should(proposedOf(it_.ledger())?.from).equal('claude-a-wrapper');
-    });
 
-    it('should FAIL CLOSED when Asks cannot be read before a proposal: no approval, no move, and it is said', async () => {
-      // Arrange
-      const asks = board();
-      asks.made.readFails = 'asks is down';
-      const it_ = asked(asks.options);
-
-      // Act
-      const swept = await it_.sweep();
-      const failed = await it_.service
-        .failover(
-          { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
-          config(),
-          NOW + MINUTE,
-        )
-        .catch((error: Error) => error);
-
-      // Assert: it is held and said, never proposed on a guess.
+    it('should hold both marked automatic moves and new verdicts when Asks is unreadable', async () => {
+      const it_ = asked({
+        approvals: () => {
+          throw new Error('Asks unavailable');
+        },
+      });
+      it_.world.marked = [...both];
+      await it_.sweep();
+      const budget = await it_.service.relocate(overBudget, config(), NOW + DAY);
+      const failure = await verdict(it_).catch((error: Error) => error);
       should(it_.recorded.moves).deepEqual([]);
       should(it_.recorded.proposed).deepEqual([]);
-      should((failed as Error).message).match(
-        /^not moved: whether you were already asked about it could not be checked/,
-      );
-      should(swept.actions.map(action => action.outcome)).deepEqual(['failed']);
-      should(swept.actions[0]?.detail).containEql('could not be checked');
+      should(budget.away).be.false();
+      should((failure as Error).message).match(/could not be checked/);
+    });
+
+    it('should hold an approval count that cannot be resolved to an exact identity', async () => {
+      const it_ = asked({ approvals: () => ({ open: 1, rejected: false }) });
+      it_.world.marked = [...both];
+      const held = await it_.sweep();
+      should(held.actions[0]?.detail).match(/could not be checked/);
+      should(it_.recorded.moves).deepEqual([]);
+      should(it_.recorded.proposed).deepEqual([]);
+    });
+
+    it('should record the No quietly once per limit episode, across restarts and resets', async () => {
+      const old = { at: new Date(NOW - DAY).toISOString(), from: 'claude-a-wrapper', trigger: 'verdict' as const };
+      const it_ = asked({ ledger: { sessions: { s1: { moves: [], proposed: old } } } });
+      it_.world.marked = [...both];
+      const first = await it_.sweep();
+      const again = await it_.sweep(NOW + MINUTE);
+      await it_.sweep(NOW + 2 * MINUTE, config(), [running('claude-a-wrapper')]);
+      const reset = await it_.sweep(NOW + 3 * MINUTE);
+      should(first.actions).have.length(1);
+      should(first.actions[0]?.detail).match(/automatic moves.*off.*No/i);
+      should(first.actions[0]?.detail).match(/approval/i);
+      should(again.actions).deepEqual([]);
+      should(reset.actions).have.length(1);
+      should(it_.recorded.notices).deepEqual([]);
+      const restarted = asked({ ledger: it_.ledger() });
+      should((await restarted.sweep(NOW + 4 * MINUTE)).actions).deepEqual([]);
     });
 
     it('should not carry the verdict’s No over to a later stay on the same login (away and back, seen by a sweep)', async () => {

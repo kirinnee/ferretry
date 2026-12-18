@@ -122,37 +122,6 @@ describe('a Warden notice is raised exactly once (Asks v2)', () => {
   });
 });
 
-describe('a move approval is withdrawn once the ferret moved by itself', () => {
-  const proposal = (sessionId: string) =>
-    ({
-      sessionId,
-      from: 'claude-a-wrapper',
-      to: 'claude-b-wrapper',
-      trigger: 'rate_limited',
-      episode: 'h1',
-    }) as const;
-  const words = { title: 'Move it?', why: 'w', recommendation: 'r', howToResolve: 'h' };
-
-  it('should close that ferret’s open approval and leave other asks and other ferrets alone', async () => {
-    // Arrange
-    const { asks } = wardenAsks();
-    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
-    await agenda.proposeMove(proposal('f1'), words);
-    await agenda.proposeMove(proposal('f2'), words);
-    await agenda.raise('f1', raiseOf('f1'));
-
-    // Act
-    await agenda.withdrawMoveProposals('f1');
-
-    // Assert: f1's approval is closed, f2's and f1's flag stand.
-    const open = await findAll(asks, { in: 'machine', state: ['open'] });
-    const keys = await Promise.all(open.map(async row => (await asks.show(row.id))?.raiseKey ?? ''));
-    should(keys.filter(key => key.startsWith('warden-move.f1.'))).deepEqual([]);
-    should(keys.filter(key => key.startsWith('warden-move.f2.'))).have.length(1);
-    should(keys).have.length(2);
-  });
-});
-
 describe('what Asks holds of the move approvals on a ferret', () => {
   const proposal = (episode: string, from = 'claude-a-wrapper') =>
     ({ sessionId: 'f1', from, to: 'claude-b-wrapper', trigger: 'verdict', episode }) as const;
@@ -179,7 +148,9 @@ describe('what Asks holds of the move approvals on a ferret', () => {
     const seen = await agenda.moveApprovals('f1', 'claude-a-wrapper');
 
     // Assert
-    should(seen).deepEqual({ open: 1, rejected: false });
+    should(seen.open).equal(1);
+    should(seen.rejected).be.false();
+    should(seen.approval?.askId).match(/^A/);
   });
 
   it('should read the owner’s Reject — a day later and from any raise time when no start is given', async () => {
@@ -194,7 +165,8 @@ describe('what Asks holds of the move approvals on a ferret', () => {
     const later = await agenda.moveApprovals('f1', 'claude-a-wrapper', 0);
 
     // Assert
-    should(seen).deepEqual({ open: 0, rejected: true });
+    should(seen.open).equal(0);
+    should(seen.rejected).be.true();
     should(later.rejected).be.true();
   });
 
@@ -218,22 +190,28 @@ describe('what Asks holds of the move approvals on a ferret', () => {
     should(other).deepEqual({ open: 0, rejected: false });
   });
 
-  it('should read the owner clearing an approval as a No, and the Warden’s own withdrawal as none', async () => {
-    // Arrange: one cleared by the owner (a Dismiss answer), one the Warden withdrew.
+  it('should read an archived owner rejection by exact identity and original raise time', async () => {
     const w = wardenAsks();
     const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
     await agenda.proposeMove(proposal('h1'), words);
-    await agenda.withdrawMoveProposals('f1');
-    const withdrawn = await agenda.moveApprovals('f1', 'claude-a-wrapper');
-    await agenda.proposeMove(proposal('h2'), words);
+    await answer(w, agenda, 'reject');
+    const row = [...w.store.asks.values()][0];
+    if (row === undefined) throw new Error('missing ask');
+    w.store.asks.set(row.full.id, { ...row, full: { ...row.full, state: 'archived' } });
+    const seen = await agenda.moveApprovals('f1', 'claude-a-wrapper', 0, row.full.id);
+    should(seen.rejected).be.true();
+    should(seen.approval?.askId).equal(row.full.id);
+    should(seen.approval?.at).equal(row.full.at);
+    const laterStay = await agenda.moveApprovals('f1', 'claude-a-wrapper', Date.parse(row.full.at) + 1);
+    should(laterStay).deepEqual({ open: 0, rejected: false });
+  });
+
+  it('should read an owner Dismiss answer as a veto', async () => {
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
     await answer(w, agenda, 'dismiss');
-
-    // Act
-    const dismissed = await agenda.moveApprovals('f1', 'claude-a-wrapper');
-
-    // Assert
-    should(withdrawn).deepEqual({ open: 0, rejected: false });
-    should(dismissed.rejected).be.true();
+    should((await agenda.moveApprovals('f1', 'claude-a-wrapper')).rejected).be.true();
   });
 
   it('should not take another caller’s answer for the owner’s No', async () => {
@@ -249,4 +227,48 @@ describe('what Asks holds of the move approvals on a ferret', () => {
     // Assert: a lead's Reject is refused by Asks or is not the owner's; either way no No is read.
     should(seen.rejected).be.false();
   });
+
+  it('should recover an archived owner answer from its stored answer and actor when no answer feed remains', async () => {
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
+    await answer(w, agenda, 'reject');
+    w.store.answers.length = 0;
+    should((await agenda.moveApprovals('f1', 'claude-a-wrapper')).rejected).be.true();
+  });
+
+  for (const reason of ['dismissed', 'withdrawn'] as const)
+    it(`should hold an unknown Clear actor, but recognize an old raiser withdrawal: ${reason}`, async () => {
+      const w = wardenAsks();
+      const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+      await agenda.proposeMove(proposal('h1'), words);
+      const [row] = [...w.store.asks.values()];
+      if (row === undefined) throw new Error('missing ask');
+      await w.asks.close(row.full.id, { reason }, { requestId: 'old-close' });
+      const result = await agenda.moveApprovals('f1', 'claude-a-wrapper').catch((error: Error) => error);
+      if (reason === 'dismissed') should(result).be.instanceOf(Error);
+      else should(result).deepEqual({ open: 0, rejected: false });
+    });
+
+  for (const fault of ['missing', 'identity', 'time', 'answers', 'stored-answer'] as const)
+    it(`should refuse an ambiguous approval read: ${fault}`, async () => {
+      const w = wardenAsks();
+      const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+      await agenda.proposeMove(proposal('h1'), words);
+      await answer(w, agenda, 'reject');
+      const [row] = [...w.store.asks.values()];
+      if (row === undefined) throw new Error('missing ask');
+      if (fault === 'missing') w.store.asks.delete(row.full.id);
+      if (fault === 'time')
+        w.store.asks.set(row.full.id, { ...row, full: { ...row.full, at: 'bad' as typeof row.full.at } });
+      if (fault === 'answers') w.store.answers.push(w.store.answers[0]!);
+      if (fault === 'stored-answer') {
+        w.store.answers.length = 0;
+        w.store.asks.set(row.full.id, { ...row, full: { ...row.full, answer: { effect: 'unknown' } } });
+      }
+      const result = await agenda
+        .moveApprovals('f1', fault === 'identity' ? 'wrong-login' : 'claude-a-wrapper', 0, row.full.id)
+        .catch((error: Error) => error);
+      should(result).be.instanceOf(Error);
+    });
 });
