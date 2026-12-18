@@ -93,6 +93,8 @@ const harnessOver = (
   held: readonly RuntimeModelChoice[] | null = HELD,
   /** The `fy` the tools server runs as (absent: the harness default). */
   fyCommand?: string,
+  /** The channel the runtime resolves to now (absent: the harness is not told one, as before the protocol existed). */
+  channel?: (runtime: string | undefined) => Promise<'typed' | 'protocol'>,
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
@@ -100,6 +102,7 @@ const harnessOver = (
   const harness = codexHarness({
     selected: selectEverything,
     ...(fyCommand === undefined ? {} : { fyCommand }),
+    ...(channel === undefined ? {} : { channel }),
     kernel: {
       roots,
       state: {
@@ -148,6 +151,11 @@ const LOCATED = {
   declaredBy: 'PATH',
 } as const;
 const ENV = {} as RunSpec['env'];
+
+const SOCKET = `${HOME}/fy/app.sock`;
+
+/** The script of a protocol launch: the last word of its command. */
+const scriptOf = (command: readonly string[]): string => command.at(-1) ?? '';
 
 describe('the Codex harness', () => {
   it('is keyed codex and spends the sign-ins Codex can use', () => {
@@ -690,5 +698,130 @@ describe('SIT: a fake codex binary sees the fast tier a start and a revive were 
     const [plain, elsewhere] = await Promise.all([0, 1].map(async n => await argvOf(folder, n)));
     should(plain?.some(word => word.startsWith('service_tier'))).be.false();
     should(elsewhere?.some(word => word.startsWith('service_tier'))).be.false();
+  });
+});
+
+describe('the Codex harness: the channel a launch runs on', () => {
+  const launches = [
+    ['start', async (h: ReturnType<typeof harnessOver>['harness'], r: Runner) => await h.start(specOf(), r, ENV)],
+    [
+      'resume',
+      async (h: ReturnType<typeof harnessOver>['harness'], r: Runner) => await h.resume(specOf(), r, ENV, 'conv-1'),
+    ],
+  ] as const;
+
+  for (const [name, launch] of launches) {
+    it(`a typed runtime's ${name} argv is byte-identical to a launch that was never told a channel`, async () => {
+      const bare = harnessOver(LOCATED, 'auto');
+      const typed = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () => 'typed');
+      const [one, two] = [fakeRunner(), fakeRunner()];
+      await launch(bare.harness, one.runner);
+      await launch(typed.harness, two.runner);
+
+      should(two.seen[0]?.spec.command).eql(one.seen[0]?.spec.command);
+      should(two.seen[0]?.spec.command[0]).equal('env');
+      should(two.seen[0]?.spec.command).containEql('/opt/bin/codex');
+      should(two.seen[0]?.spec.command.join(' ')).not.containEql('--remote');
+      should(two.seen[0]?.spec.command).not.containEql('app-server');
+    });
+
+    it(`a protocol runtime's ${name} runs the app-server in the pane and joins the TUI with --remote, from one builder`, async () => {
+      const typed = harnessOver(LOCATED, 'auto');
+      const protocol = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () => 'protocol');
+      const [one, two] = [fakeRunner(), fakeRunner()];
+      await launch(typed.harness, one.runner);
+      await launch(protocol.harness, two.runner);
+      const plain = one.seen[0]?.spec.command ?? [];
+      const command = two.seen[0]?.spec.command ?? [];
+      const script = scriptOf(command);
+
+      // The wrapper: the same env prefix, then one `sh -c` that carries the whole launch.
+      should(command.slice(0, 3)).eql(['env', `CODEX_HOME=${HOME}`, `CODEX_SQLITE_HOME=${HOME}`]);
+      should(command.slice(3, 5)).eql(['sh', '-c']);
+      should(command).have.length(6);
+      // The TUI is the typed argv with --remote after the resume pair; every other word is the typed launch's.
+      const tui = script
+        .slice(script.lastIndexOf('exec ') + 5)
+        .split("' '")
+        .map(word => word.replace(/^'|'$/gu, '').replaceAll("'\\''", "'"));
+      const withoutRemote = tui.filter((word, at) => !(word === '--remote' || tui[at - 1] === '--remote'));
+      // …but for `--add-dir`: a TUI joined to a server refuses it, and the SERVER declares the correlation root instead.
+      const typedWithoutAddDir = plain
+        .slice(3)
+        .filter((word, at, all) => !(word === '--add-dir' || all[at - 1] === '--add-dir'));
+      should(plain.slice(3)).containEql('--add-dir');
+      should(withoutRemote).eql(typedWithoutAddDir);
+      should(tui).not.containEql('--add-dir');
+      should(script.match(/app-server --listen[^\n]*/u)?.[0]).containEql(
+        `'-c' 'sandbox_workspace_write.writable_roots=["${HOME}/codex-correlation/unreachable"]'`,
+      );
+      should(tui[tui.indexOf('--remote') + 1]).equal(`unix://${SOCKET}`);
+      if (name === 'resume') should(tui.slice(1, 3)).eql(['resume', 'conv-1']);
+      should(tui.indexOf('--remote')).equal(name === 'resume' ? 3 : 1);
+      // The server: this socket, and the overrides the TUI got (the ferretry tools server and the permission among them).
+      should(script).containEql(`'/opt/bin/codex' app-server --listen 'unix://${SOCKET}' `);
+      should(script).containEql('\'mcp_servers.ferretry.command="fy"\'');
+      should(script).containEql('\'approval_policy="on-request"\'');
+      should(script.split('--ask-for-approval')).have.length(2);
+      should(script.match(/app-server --listen[^\n]*/u)?.[0]).not.containEql('--sandbox');
+      // Nothing of the launch is spelled twice outside the one builder: the typed words each appear in the exec line once.
+      should(script.split('--no-alt-screen')).have.length(2);
+    });
+
+    it(`a ${name} records the channel it ran on, and a runtime that follows the file at every launch is read afresh`, async () => {
+      let asked: 'typed' | 'protocol' = 'protocol';
+      const world = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async () => asked);
+      const run = fakeRunner();
+      await launch(world.harness, run.runner);
+      asked = 'typed';
+      await launch(world.harness, run.runner);
+
+      should((world.records as { channel?: string }[]).map(record => record.channel)).eql(['protocol', 'typed']);
+      should(scriptOf(run.seen[0]?.spec.command ?? [])).containEql('app-server');
+      should(run.seen[1]?.spec.command).not.containEql('sh');
+    });
+  }
+
+  it('reads the channel for the runtime of THIS launch', async () => {
+    const asked: (string | undefined)[] = [];
+    const { harness } = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, async runtime => {
+      asked.push(runtime);
+      return 'typed';
+    });
+    await harness.start(specOf({ runtime: 'work' }), fakeRunner().runner, ENV);
+    await harness.start(specOf(), fakeRunner().runner, ENV);
+
+    should(asked).eql(['work', undefined]);
+  });
+
+  it('a channel that cannot be read, or says something else, is the plain TUI', async () => {
+    for (const answer of [
+      async () => await Promise.reject(new Error('runtimes are not there')),
+      async () => await Promise.resolve('acp' as never),
+    ]) {
+      const { harness, records } = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, answer);
+      const run = fakeRunner();
+      await harness.start(specOf(), run.runner, ENV);
+      should(run.seen[0]?.spec.command).not.containEql('sh');
+      should((records as { channel?: string }[])[0]?.channel).equal('typed');
+    }
+  });
+
+  it('a pinned Codex copy keeps its PATH prefix ahead of the protocol script', async () => {
+    const { harness } = harnessOver(
+      { ...LOCATED, path: '/dl/codex/0.174.0-0123456789abcdef/vendor/x86_64-unknown-linux-musl/bin/codex' },
+      'auto',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async () => 'protocol',
+    );
+    const run = fakeRunner();
+    await harness.start(specOf(), run.runner, ENV);
+    const command = run.seen[0]?.spec.command ?? [];
+
+    should(command.filter(word => word === 'sh').length).be.aboveOrEqual(1);
+    should(scriptOf(command)).containEql('app-server');
   });
 });

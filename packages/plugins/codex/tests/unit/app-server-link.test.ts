@@ -403,14 +403,97 @@ describe('the app-server link: events', () => {
     w.server.streamReply(FERRET_THREAD, ['a', 'b', 'c', 'd']);
     await until(() => w.seen.some(event => event.type === 'turn-completed'), 'the turn');
 
-    // Assert: it reads the marker first, then only what came after the overflow.
+    // Assert: it reads the marker first, then a FRESH snapshot (asked of the server again), then only what came after.
     const got: CodexEvent[] = [];
     for (let i = 0; i < 3; i += 1) {
       const next = await slow.next();
       if (!next.done) got.push(next.value);
     }
-    should(got.at(0)?.type).equal('reconnected');
+    should(got.map(event => event.type).slice(0, 2)).deepEqual(['reconnected', 'thread-snapshot']);
+    should(w.server.resumed.length).be.aboveOrEqual(2);
     should(w.log.some(entry => entry.event === 'overflow')).equal(true);
+    await slow.return?.();
+  });
+
+  it('should put every gap marker straight before its own fresh snapshot, and the events heard meanwhile after it, in order', async () => {
+    // Arrange: the server holds its answer to the second resume.
+    const w = await world({ link: { maxQueuedEvents: 3 } });
+    const slow = w.link.events()[Symbol.asyncIterator]();
+    await ready(w);
+    const log = w.server.methods().length;
+
+    // Act
+    w.server.streamReply(FERRET_THREAD, ['a', 'b', 'c', 'd', 'e', 'f']);
+    await until(() => w.seen.some(event => event.type === 'turn-completed'), 'the turn');
+
+    // Assert
+    const types: string[] = [];
+    for (;;) {
+      const next = await slow.next();
+      if (next.done) break;
+      types.push(next.value.type);
+      if (next.value.type === 'turn-completed') break;
+    }
+    should(types.slice(0, 2)).deepEqual(['reconnected', 'thread-snapshot']);
+    types.forEach((type, at) => {
+      if (type === 'reconnected') should(types[at + 1]).equal('thread-snapshot');
+    });
+    should(types.filter(type => type === 'agent-delta').length).be.aboveOrEqual(1);
+    // A fresh resume for every gap marker the reader has seen (more may be on their way behind it).
+    const resumes = w.server
+      .methods()
+      .slice(log)
+      .filter(method => method === 'thread/resume').length;
+    should(resumes).be.aboveOrEqual(types.filter(type => type === 'reconnected').length);
+    await slow.return?.();
+  });
+
+  it('should log a fresh snapshot it cannot read as field paths, and still deliver what came after', async () => {
+    // Arrange
+    const w = await world({ link: { maxQueuedEvents: 3 } });
+    const slow = w.link.events()[Symbol.asyncIterator]();
+    await ready(w);
+    w.server.overrides.set('thread/resume', { thread: { id: 7 } });
+
+    // Act
+    w.server.streamReply(FERRET_THREAD, ['a', 'b', 'c', 'd']);
+    await until(() => w.seen.some(event => event.type === 'turn-completed'), 'the turn');
+
+    // Assert
+    const types: string[] = [];
+    for (;;) {
+      const next = await slow.next();
+      if (next.done) break;
+      types.push(next.value.type);
+      if (next.value.type === 'turn-completed') break;
+    }
+    should(types.at(0)).equal('reconnected');
+    should(types).not.containEql('thread-snapshot');
+    should(w.log.some(entry => entry.event === 'wire-error' && entry.method === 'thread/resume')).equal(true);
+    await slow.return?.();
+  });
+
+  it("should fail a reader's fresh snapshot quietly when it is refused, and still deliver what came after", async () => {
+    // Arrange
+    const w = await world({ link: { maxQueuedEvents: 3 } });
+    const slow = w.link.events()[Symbol.asyncIterator]();
+    await ready(w);
+    w.server.refusing.set('thread/resume', { code: -32600, message: 'busy' });
+
+    // Act
+    w.server.streamReply(FERRET_THREAD, ['a', 'b', 'c', 'd']);
+    await until(() => w.seen.some(event => event.type === 'turn-completed'), 'the turn');
+
+    // Assert: the marker, then the events, and no snapshot.
+    const types: string[] = [];
+    for (;;) {
+      const next = await slow.next();
+      if (next.done) break;
+      types.push(next.value.type);
+      if (next.value.type === 'turn-completed') break;
+    }
+    should(types.at(0)).equal('reconnected');
+    should(types).not.containEql('thread-snapshot');
     await slow.return?.();
   });
 
@@ -486,6 +569,25 @@ describe('the app-server link: requests', () => {
     should((await other).ok).equal(true);
     should(w.link.state).equal('ready');
     should(w.proxy.proxies).have.length(1);
+  });
+
+  it('should fail a request by its OWN timer, whatever the clock reads when it fires', async () => {
+    // Arrange: a wall clock that stepped back and reads the same instant for ever.
+    const w = await world();
+    await ready(w);
+    w.server.silent.add('turn/interrupt');
+    const frozen = w.clock.nowMs();
+    w.clock.nowMs = () => frozen - 60_000;
+    const slow = w.link.request('turn/interrupt', {}, { timeoutMs: 1000 });
+    const other = w.link.request('turn/start', { threadId: FERRET_THREAD }, { timeoutMs: 50_000 });
+    await settle();
+
+    // Act
+    await w.clock.advance(1000);
+
+    // Assert
+    should(await slow).deepEqual({ ok: false, reason: 'timeout', method: 'turn/interrupt' });
+    should((await other).ok).equal(true);
   });
 
   it('should drop a reply that comes after its request timed out, and never let it answer another request', async () => {
@@ -659,6 +761,57 @@ describe('the app-server link: a lost connection', () => {
     // Assert
     should(w.server.closes).equal(1);
     should(w.log.find(entry => entry.event === 'lost')?.why).equal('the server broke the WebSocket protocol (1002)');
+  });
+
+  it('should ping a quiet server, and keep the connection while it answers', async () => {
+    // Arrange
+    const w = await world({ link: { heartbeat: { intervalMs: 1000, missedLimit: 2 } } });
+    await ready(w);
+
+    // Act: a long silence on a server that is alive.
+    for (let i = 0; i < 6; i += 1) await w.clock.advance(1000);
+
+    // Assert
+    should(w.server.pings).equal(6);
+    should(w.link.state).equal('ready');
+    should(w.proxy.proxies).have.length(1);
+  });
+
+  it('should treat a server that has gone silent as gone: the proxy stays open, so only its silence says so', async () => {
+    // Arrange: M12, a server killed behind a proxy that does not close its output.
+    const w = await world({ link: { heartbeat: { intervalMs: 1000, missedLimit: 2 } } });
+    await ready(w);
+    w.server.mute = true;
+
+    // Act
+    await w.clock.advance(1000);
+    await w.clock.advance(1000);
+    should(w.link.state).equal('ready');
+    await w.clock.advance(1000);
+
+    // Assert: lost, replaced after the backoff, and the stream says what it lost.
+    should(w.link.state).equal('down');
+    should(w.log.find(entry => entry.event === 'lost')?.why).equal('the server went silent');
+    w.server.mute = false;
+    await w.clock.advance(100);
+    await ready(w);
+    should(w.seen.map(event => event.type)).deepEqual(['thread-snapshot', 'reconnected', 'thread-snapshot']);
+  });
+
+  it('should fail a request that was waiting when the server went silent, with link-down', async () => {
+    // Arrange
+    const w = await world({ link: { heartbeat: { intervalMs: 1000, missedLimit: 2 } } });
+    await ready(w);
+    w.server.silent.add('turn/start');
+    const waiting = w.link.request('turn/start', {}, { timeoutMs: 60_000 });
+    await settle();
+    w.server.mute = true;
+
+    // Act
+    for (let i = 0; i < 3; i += 1) await w.clock.advance(1000);
+
+    // Assert
+    should(await waiting).deepEqual({ ok: false, reason: 'link-down', method: 'turn/start' });
   });
 
   it('should answer a ping with a pong, ignore a pong, and note a binary frame without acting on it', async () => {
