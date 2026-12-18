@@ -62,6 +62,7 @@ import {
   type PairingGrantSet,
   type PairingId,
   PairingIdSchema,
+  type PairingKind,
   STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
   type StepUpDemand,
@@ -88,8 +89,8 @@ import { type DeviceGrantOutcome, GrantError, isGovernedCaller } from '../grants
 export interface PairingSubsystem {
   /** This daemon's id: the fingerprint its pairing QR carries. */
   readonly daemonId: DaemonId;
-  /** A live code, replacing any code still outstanding, for a device that will hold `grants`. */
-  mint(grants: PairingGrantSet): PairingCodeMintResponse;
+  /** A live code, replacing any code still outstanding, for a device that will hold `grants` — or, for a `worker`, none. */
+  mint(grants: PairingGrantSet, kind?: PairingKind): PairingCodeMintResponse;
   status(pairingId: PairingId): PairingCodeStatusResponse | undefined;
   /** Ends a minted code early. `undefined` when this daemon never minted that id. */
   revoke(pairingId: PairingId): PairingCodeStatusResponse | undefined;
@@ -211,6 +212,25 @@ function deviceGrantRefusal(error: unknown): never {
   throw error;
 }
 
+/** The refusal a host command line gets for `pair --worker`: the sentence names the app, the one place it can be done. */
+const WORKER_FROM_APP_SENTENCE =
+  'a worker machine is registered from the app, with your passkey, and cannot be registered from this command line. Open the app, choose Machines > Add machine, and confirm with your passkey there.';
+
+/** The worker half of the mint route: see the call site for why it is not the device path with a flag. */
+function mintWorkerCode(subsystem: PairingSubsystem, context: RouteContext): ApiResponse {
+  const presentation = presentationIn(context);
+  // Only the host's admin token, at the machine, is ungoverned. Everything else is a paired device and may go on.
+  if (!isGovernedCaller({ loopback: presentation.local }))
+    return errorResponse(403, WORKER_FROM_APP_SENTENCE, 'worker_registration_from_app');
+  // ONE PROOF, ONE ACT, claimed before the mint like the device path: a mint that then fails has used the proof up.
+  if (context.claimFreshStepUp?.(STEP_UP_ACTS.registerWorker) !== true)
+    return addsAccessRefusal(
+      'registering a worker machine needs a passkey confirmation for it, from this device',
+      STEP_UP_ACTS.registerWorker,
+    );
+  return jsonResponse(PairingCodeMintResponseSchema.parse(subsystem.mint('full', 'worker')), 201);
+}
+
 export function pairingRoutes(subsystem: PairingSubsystem, grants: DeviceGrantSubsystem): readonly ApiRoute[] {
   return [
     {
@@ -223,6 +243,11 @@ export function pairingRoutes(subsystem: PairingSubsystem, grants: DeviceGrantSu
       handle: async context => {
         const body = await parseOptionalBody(context.request, PairingCodeMintRequestSchema);
         const grantSet = body?.grants ?? 'full';
+        // A WORKER CODE IS MINTED FROM THE APP, AND ONLY THERE: by a paired device, behind a passkey proved for THIS act
+        // (`register-worker`, never the `add-device` proof — one confirmation cannot buy the other kind). The machine's
+        // own admin token is refused outright with the way forward, because the owner's passkey once is the whole
+        // authorisation and a host command line cannot give it. Nothing is staged: no approval waits for anybody.
+        if (body?.kind === 'worker') return mintWorkerCode(subsystem, context);
         // A `full` code — the default — gives the next device every capability. A device may pass on only
         // what it holds itself, by the same rule a device widen reads (`mayWiden`), so a remote device
         // that does not hold everything mints a `limited` code or none. At the machine anything goes.

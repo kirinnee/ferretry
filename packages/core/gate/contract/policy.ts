@@ -70,6 +70,8 @@ const grantsWhere = (grant: (name: CapabilityName) => CapabilityGrant): Capabili
 
 /** Today's daemon-wide default: everything granted; the owner narrows (docs/grants.md, permissive by default). */
 export const DEFAULT_CAPABILITY_GRANTS: CapabilityGrants = grantsWhere(() => ({ use: true, configure: true }));
+/** A worker machine: nothing at all. It dials in to be driven and holds no authority over this daemon (docs/pairing.md). */
+export const NO_DEVICE_GRANTS: CapabilityGrants = grantsWhere(() => ({ use: false, configure: false }));
 /** A limited device: the fleet to use, nothing else (today's `LIMITED_DEVICE_GRANTS`). */
 export const LIMITED_DEVICE_GRANTS: CapabilityGrants = grantsWhere(name => ({
   use: name === 'fleet',
@@ -129,6 +131,8 @@ export const AUDIT_KIND_NAMES = [
   'device.paired',
   'device.revoked',
   'device.expired',
+  'worker.registered',
+  'worker.revoked',
   'pairing.code-minted',
   'pairing.refused',
   'session.opened',
@@ -211,6 +215,8 @@ export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switch
   'device.paired',
   'device.revoked',
   'device.expired',
+  'worker.registered',
+  'worker.revoked',
   'device.key-rotated',
   'passkey.registered',
   'grants.changed',
@@ -243,6 +249,7 @@ export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switch
 
 export const STEP_UP_ACT_NAMES = [
   'add-device',
+  'register-worker',
   'widen-device',
   'enable-agent-control',
   'loosen-config',
@@ -276,6 +283,7 @@ const act = <const N extends StepUpActName>(name: N): StepUpActRef<N> =>
  */
 export const STEP_UP_ACTS = {
   addDevice: act('add-device'),
+  registerWorker: act('register-worker'),
   widenDevice: act('widen-device'),
   enableAgentControl: act('enable-agent-control'),
   loosenConfig: act('loosen-config'),
