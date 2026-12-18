@@ -6,6 +6,13 @@ import { CAPABILITIES, isFerretCall } from '../../../contract/index.ts';
 const WARDEN_FILE = 'warden.yaml';
 
 /**
+ * The one file whose lines are a lasting choice made in the owner's name ("Use automatically"): an added or changed
+ * default takes effect only with a fresh passkey proof, from every caller (owner ruling 2026-12-17). The machine's admin
+ * token holds no passkey, so at the machine such a line is written HELD and confirmed from the app. Removing one asks nothing.
+ */
+export const ACCOUNT_DEFAULTS_FILE = 'accounts.yaml';
+
+/**
  * The proofs a loosening already spent, keyed by the standing AND its claim function: a second loosening on the same
  * call holds, whichever object (the standing, or a `{ ...standing }` copy sharing its one claim) carries it.
  */
@@ -64,6 +71,9 @@ export function judgeOwnerSecretAdd(input: ConfigWriteJudgement): 'apply' | 'hol
 }
 
 export function judgeLooseningWrite(input: ConfigWriteJudgement): 'apply' | 'hold' {
+  // An added or changed account default takes effect only on its own `approve-account-default` proof, claimed by the route
+  // before it writes (`claimEveryCallerProof`), whoever asks: the machine's admin token claims nothing, so it holds.
+  if (input.path === ACCOUNT_DEFAULTS_FILE && !proofClaimed(input.standing?.claimFreshStepUp)) return 'hold';
   return judgeConfirmingCaller(input, input.secretAdd === true);
 }
 

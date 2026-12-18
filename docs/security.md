@@ -78,6 +78,11 @@ The owner chose friendliness here: **"once we unlock the app with a passkey, fee
   locks it again.
 - **Except adding access.** Pairing a new device, or giving a device more, always asks for a fresh
   passkey for that act.
+- **And the lasting acts.** Saving a code seed, approving a plugin, installing from a catalog, moving a ferret to another
+  machine (on each machine) and choosing
+  "Use automatically" for an account always ask for a fresh passkey too, whether or not the unlock is on
+  (owner ruling 2026-12-17). Approving a plugin and choosing "Use automatically" ask it of every caller, so the
+  machine's own command line cannot do either without one; a catalog install and a ferret move still exempt the local caller.
 - **Want more prompts?** In Settings › ‹machine› › Machine › Security, turn on **ask again for each
   change**. Then terminals, file writes, secrets, fleet changes, permission changes, removing devices,
   browser control and warden changes each ask again, for a window you choose (0 means every time).

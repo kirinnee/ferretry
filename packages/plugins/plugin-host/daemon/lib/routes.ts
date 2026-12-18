@@ -1,4 +1,4 @@
-import { ferretOf } from '@ferretry/core-gate/contract';
+import { ferretOf, STEP_UP_REQUIRED_CODE, type StepUpRequiredBody } from '@ferretry/core-gate/contract';
 import {
   ApiError,
   type ApiResponse,
@@ -11,6 +11,7 @@ import {
 } from '@ferretry/kernel/contract';
 import {
   AddedPluginListSchema,
+  APPROVE_PLUGIN,
   AddedPluginViewSchema,
   DecisionRequestSchema,
   isSecurityPath,
@@ -37,6 +38,17 @@ const idOf = (call: CallContext): string => {
   if (!parsed.success) throw new ApiError(404, 'there is no such plugin', PLUGIN_ERROR_CODES.notFound);
   return parsed.data;
 };
+
+/** The 403 that names the act to confirm: a plugin runs with the owner's rights, so each yes is its own passkey. */
+const approvalProofDemand = (): ApiResponse =>
+  jsonResponse(
+    {
+      error: 'approving a plugin needs a passkey confirmation for this one version, from a paired device',
+      code: STEP_UP_REQUIRED_CODE,
+      demand: { capability: 'fleet', axis: 'configure', act: APPROVE_PLUGIN },
+    } satisfies StepUpRequiredBody,
+    403,
+  );
 
 /** Plugin Host's refusals, in the person's words. */
 async function answered(work: () => Promise<ApiResponse>): Promise<ApiResponse> {
@@ -121,7 +133,12 @@ export function pluginHostRoutes(host: PluginHost) {
     'POST /v1/plugins/added/:id/approve': async (call: CallContext): Promise<ApiResponse> =>
       await answered(async () => {
         const { hash } = await parseBody(call.request, DecisionRequestSchema);
-        return jsonResponse(AddedPluginViewSchema.parse(await host.approve(idOf(call), hash)));
+        const id = idOf(call);
+        // EVERY CALLER proves it (owner ruling 2026-12-17): no `governance` read, so the machine's token skips nothing, and
+        // the proof is taken before anything is built or run. It is bound to this plugin and the hash the person read.
+        const subject = `${id}@${hash}` as const;
+        if (call.claimFreshStepUp?.(APPROVE_PLUGIN, subject) !== true) return approvalProofDemand();
+        return jsonResponse(AddedPluginViewSchema.parse(await host.approve(id, hash)));
       }),
 
     'POST /v1/plugins/added/:id/reject': async (call: CallContext): Promise<ApiResponse> =>

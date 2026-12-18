@@ -1172,8 +1172,9 @@ export default definePlugin({
         file: 'accounts.yaml',
         schema: AccountsConfigSchema,
         axis: 'configure',
+        // Only an ADDED or CHANGED line is a lasting choice made in the owner's name; removing one never is.
         loosens: (before, after) => [
-          ...accountDefaultsDifferences(before ?? {}, after),
+          ...accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
           ...signInApprovalDifferences(before ?? {}, after),
         ],
       }) as ConfigDef,
