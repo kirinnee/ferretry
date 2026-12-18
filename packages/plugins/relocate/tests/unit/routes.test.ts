@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { DEFAULT_GATE_CONFIG } from '@ferretry/core-gate/contract';
+import type { CallStanding } from '@ferretry/kernel/contract';
+import { deviceStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { ferret, owner, testHost } from '@ferretry/kernel/testing';
 import { ExportResponseSchema, PreflightResponseSchema } from '../../contract/index.ts';
 import relocate from '../../daemon/index.ts';
@@ -184,4 +187,55 @@ test('person releases an abandoned handed-out export, leaving a resumed A stoppe
     ).status,
   ).toBe(404);
   await host.stop();
+});
+
+describe('a governed device is asked its passkey on this machine before a move opens here (lead ruling 2026-12-18)', () => {
+  const governed = (claimed: () => boolean) => ({
+    ...deviceStanding('phone', undefined, true),
+    governance: { governed: true as const, decide: () => ({ allowed: true as const, refusal: 'granted' as const }) },
+    claimFreshStepUp: ((act?: string) => act === 'relocate-ferret' && claimed()) as CallStanding['claimFreshStepUp'],
+  });
+
+  test("the target's offer and the source's preflight each demand the relocate-ferret passkey, whatever the settings", async () => {
+    let standing: CallStanding | undefined = governed(() => false);
+    const ferrets = fakeFerrets({ state: 'idle', source: fakeSource(), folder: undefined });
+    const host = await testHost({
+      plugins: [relocate],
+      fakes: { ferrets: ferrets.port },
+      // the owner's switches are both OFF: the unlock and the per-act step-up say "no prompt"
+      gate: new StandInAdmission(
+        () => standing,
+        () => ({ ...DEFAULT_GATE_CONFIG, security: { ...DEFAULT_GATE_CONFIG.security, stepUpOnActions: false } }),
+      ),
+    });
+    const target = await newIdentity();
+    try {
+      const refusals = [
+        await host.request('POST', '/v1/relocate/offers'),
+        await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { to: target.daemonId } }),
+      ];
+      for (const refused of refusals) {
+        expect(refused.status).toBe(403);
+        expect(refused.json()).toMatchObject({
+          code: 'grant_step_up_required',
+          demand: { capability: 'fleet', axis: 'configure', act: 'relocate-ferret' },
+        });
+      }
+      expect(ferrets.calls).toEqual([]);
+      // proved: both go on, each taking its own proof
+      standing = governed(() => true);
+      expect((await host.request('POST', '/v1/relocate/offers')).status).toBe(200);
+      expect(
+        (await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { to: target.daemonId } })).status,
+      ).toBe(200);
+    } finally {
+      await host.stop();
+    }
+  });
+
+  test("the machine's own owner is asked nothing", async () => {
+    const { host } = await started();
+    expect((await host.request('POST', '/v1/relocate/offers', { as: owner() })).status).toBe(200);
+    await host.stop();
+  });
 });
