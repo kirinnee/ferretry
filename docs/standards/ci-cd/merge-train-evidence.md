@@ -44,24 +44,36 @@ queue model of the 64-vCPU Namespace cap.
 
 ### The runner queue is today's real wait
 
-The six full runs took **264.9 min p50 / 362.5 min p90** from start to verdict, but their longest job only
-**32.4 / 35.6 min**: the rest was waiting for runners. Today's demand is ~3,400 vCPU-min an hour against a cap of
-3,840 (**88% busy**). With no CI on in-progress pushes it falls to **18%**, and the queue's p90 to minutes.
+The six full runs took **264.9 min p50 / 362.5 min p90** from creation to verdict, but their longest job only
+**32.4 / 35.6 min**: the rest is runner and dependency scheduling (not separated into pure queue time). From the
+measured arrival rate and the cost inputs, the **model** puts today's demand at ~3,400 vCPU-min an hour against a
+cap of 3,840 (**88% busy**) and, with no CI on in-progress pushes, at **18%**, with a queue p90 of minutes.
 
 ### What the policy choices cost
 
-READY → merged, hours, p50 / p90, a ferret lead merging at any hour (median 10 min), at 12% / 7%:
+Model outputs from observed inputs. READY → merged, hours, p50 / p90, a ferret lead merging at any hour (median
+10 min), at 12% / 7%:
 
-| Policy                                      | vCPU-min / PR ($) | Clean PR         | PR that broke a train |
-| ------------------------------------------- | ----------------- | ---------------- | --------------------- |
-| Today (measured run walls, per-PR full run) | ~1,770 ($2.66)    | 4.8 / 6.3        | 11.2 / 17.9           |
-| Cap 10, hold the train up to 2 h for a fix  | 355 ($0.53)       | p90 of all: 28   | —                     |
-| Cap 15, hold for a fix up to 30 min         | 349 ($0.52)       | p90 of all: 10.5 | —                     |
-| Cap 10, **eject at once**                   | ~362 ($0.54)      | 3.8 / 9.0        | 8.9 / 13.9            |
-| **Cap 15, eject at once**                   | 362 ($0.54)       | **3.0 / 5.6**    | **7.8 / 11.1**        |
+| Policy                                 | vCPU-min / PR ($) | Day           | Night         | Ejections / day |
+| -------------------------------------- | ----------------- | ------------- | ------------- | --------------- |
+| Cap 10, hold the train ≤ 2 h for a fix | 355 ($0.53)       | 11.9 / 28.1   | 11.8 / 22.5   | 1.9             |
+| Cap 10, **eject at once**              | 371 ($0.56)       | 3.6 / 10.6    | 5.1 / 9.2     | 5.6             |
+| Cap 15, hold the train ≤ 2 h           | 342 ($0.51)       | 6.3 / 18.2    | 7.3 / 14.3    | 1.8             |
+| Cap 15, hold ≤ 30 min                  | 349 ($0.52)       | 4.3 / 10.5    | 5.2 / 9.3     | 4.5             |
+| **Cap 15, eject at once**              | **362 ($0.54)**   | **2.9 / 6.9** | **3.9 / 6.7** | 5.5             |
+
+The same, split by whether a PR broke a train (all hours), against today. "Today" replays the six measured run walls
+per attempt with the same fix and lead model; it is a model too, not an observed split.
+
+| Policy                    | vCPU-min / PR ($) | Clean PR      | PR that broke a train |
+| ------------------------- | ----------------- | ------------- | --------------------- |
+| Today (per-PR full run)   | ~1,770 ($2.66)    | 4.8 / 6.3     | 11.2 / 17.9           |
+| Cap 10, eject at once     | 371 ($0.56)       | 3.8 / 9.0     | 8.9 / 13.9            |
+| **Cap 15, eject at once** | **362 ($0.54)**   | **3.0 / 5.6** | **7.8 / 11.1**        |
 
 - **Holding a red train for a fix is the bottleneck.** One train at a time, and every member waits for the slowest
-  fix. Ejecting at once and letting the fix ride the next train cuts the worst p90 by ~11 h for ~$1.33 a day.
+  fix. At cap 15, ejecting at once instead of holding ≤ 2 h cuts the slower day p90 from 18.2 h to 6.9 h for
+  20 vCPU-min more per PR (~$1.33 a day).
 - **Eject-first ejects more**: ~5.5 PRs a day instead of ~1.8, so the repair lanes carry more work.
 - **Script merge adds little** once a ferret lead answers at any hour: p90 6.9 → 6.7 h.
 - **A halving cap loses**: 447 vCPU-min/PR and p90 above 150 h (with a lead asleep at night).

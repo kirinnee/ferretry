@@ -169,8 +169,10 @@ before let through; nothing a PR lands with was proved only locally. The flow an
 | Train (`train/<n>`, the full set) | every tier: unit and integration (with ledgers), SIT, compile, smoke, perf (blocking) | **the members together, on the exact tree that lands**               | a member alone; the trees between members |
 | int-after (push to the base)      | the integration set, unless a green train proved this tree                            | the base after the merge (a backstop)                                | —                                         |
 
-A listed flaky test ([the quarantine](#flaky-tests-and-the-quarantine)) is rerun once inside its tier in every
-one of these runs; the train adds no retry of its own for a test.
+A red unit or integration tier is rerun once inside the tier, in every one of these runs, **only when every failing
+test in it is listed** in [the quarantine](#flaky-tests-and-the-quarantine) and nothing failed outside a test; one
+unlisted failure leaves it red. Perf has its own one re-run of failing files. The train adds no retry of its own for
+a test.
 
 ---
 
@@ -577,7 +579,8 @@ never in `tests/unit/`.
   trend. A test that measures main-thread slices subtracts the time the thread spent waiting for a CPU (the
   scheduler's run-queue wait, as `/proc/<pid>/schedstat` reports it), so a busy runner is not charged to the code.
   The shared helper owns the arithmetic; a test does not compute its own percentile. This replaces "p99 of ≥ 101
-  samples, ≤ 2 over, none over 10×". The [merge train](../ci-cd/merge-train.md) is where it blocks.
+  samples, ≤ 2 over, none over 10×". The [merge train](../ci-cd/merge-train.md) is where it blocks, once the shared
+  helper carries the rule; until then a train runs perf report-only, as a pull request does today.
 - **The correctness half stays in unit at a small size.** A file that proved both "the answer is right" and "it came
   fast" splits: the answer is checked in unit on an input small enough to be instant, the budget moves to perf at the
   size that makes it meaningful. The unit coverage ledger must stay green without the perf tier - perf has no ledger.
