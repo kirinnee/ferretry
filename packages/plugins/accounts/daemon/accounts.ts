@@ -247,6 +247,10 @@ export function buildAccounts(
       after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
       waitMs: 120_000,
       holdMs: 600_000,
+      dropped: profile =>
+        kernel.log.warn('accounts: a sign-in held its browser profile for over 10 minutes and was dropped', {
+          profile,
+        }),
     }),
     audit: async press =>
       await ctx.needs.gate.audit({

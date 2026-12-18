@@ -205,10 +205,16 @@ design is the sign-in page of the Secrets plan). Two rules keep that safe.
 
 - **One login at a time per profile.** When Accounts signs a page back in (a login wall on a site it holds), that sign-in
   takes the profile's turn first. A second sign-in on the same profile **waits**, in order, then reads its page again
-  and finds the profile signed in. The turn is keyed by the profile Browsers reports for the ferret's own page
+  and finds the profile signed in. **The turn lasts while the owner is the one acting**: past the owner's input request (no
+  standing rule covers the login) it is released only when that request is delivered, refused, expired or cancelled, and past a
+  page handed over (a passkey, "verify it's you") only when the page is handed back or closed — so the second sign-in never
+  raises a second request for a login the owner has not yet answered. A crash or an error releases it at once. The turn is keyed by the profile Browsers reports for the ferret's own page
   (`BrowserProfileScopePort.profileOf`); an incognito or throwaway page has none, so it takes no turn and never waits.
-  The wait is bounded (2 minutes): past it the second sign-in is refused with a sentence naming the cause, and nothing is typed.
-  A holder that never finishes is dropped after 10 minutes so one stuck sign-in cannot lock a profile for good. The queue is in
+  The wait is bounded (2 minutes): past it the second sign-in is refused with a sentence ("This sign-in waited 120 seconds behind
+  another sign-in on the same browser profile…"), and nothing is typed. A holder that never finishes, an unanswered request
+  included, is dropped after 10 minutes so one stuck sign-in cannot lock a profile for good; the drop is logged
+  ("a sign-in held its browser profile for over 10 minutes and was dropped"), and a holder dropped this way may still be running
+  beside the next one. The queue is in
   memory only; a restart ends every sign-in.
 - **No ferret signs out.** Ferretry's own tools never press a sign-out, and the browser itself refuses each site's **known
   sign-out addresses** in every page a ferret holds (`daemon/pages/sign-out-urls.ts`: a small table, one row per site, GitHub,
@@ -218,7 +224,8 @@ design is the sign-in page of the Secrets plan). Two rules keep that safe.
 
 **Declared gaps.** The block is an address list, not a guarantee. A sign-out done by page script (an API call to an address
 that is not listed, storage or cookies cleared by the page), "sign out everywhere" in a site's settings, and any site not in
-the table are not stopped; a sign-out that gets through is healed at the login wall (a later piece, W1-4). A person driving a
+the table are not stopped; the block is set on the page's own DevTools session, so a sign-out request fired from a cross-origin
+iframe (an out-of-process frame) or a service or shared worker, which are separate targets, is not stopped either; a sign-out that gets through is healed at the login wall (a later piece, W1-4). A person driving a
 ferret's page by hand through its screen meets the same block: they sign out in the sign-in window. The block is set on a
 page a moment after Chrome opens it, so a request fired in that first instant is not covered; a direct `navigate` is checked
 before it is sent and is not subject to that.

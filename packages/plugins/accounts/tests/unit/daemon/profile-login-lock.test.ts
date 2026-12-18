@@ -4,6 +4,7 @@ import { ProfileLoginLock } from '../../../daemon/lib/profile-login-lock.ts';
 
 /** A clock the test turns by hand: `after` is the only timer the lock owns. */
 function lockWorld(profiles: Readonly<Record<string, string | undefined>>) {
+  const drops: string[] = [];
   const timers = new Map<number, { readonly at: number; readonly fire: () => void }>();
   let now = 0;
   let next = 0;
@@ -16,12 +17,13 @@ function lockWorld(profiles: Readonly<Record<string, string | undefined>>) {
     },
     waitMs: 1000,
     holdMs: 5000,
+    dropped: profile => void drops.push(profile),
   });
   const advance = (ms: number): void => {
     now += ms;
     for (const [id, timer] of [...timers]) if (timer.at <= now && timers.delete(id)) timer.fire();
   };
-  return { lock, advance, pending: () => timers.size };
+  return { lock, advance, drops, pending: () => timers.size };
 }
 
 const settled = async (promise: Promise<unknown>): Promise<boolean> =>
@@ -76,16 +78,18 @@ describe('one login at a time per browser profile', () => {
     const refused = await second;
     should(refused).have.property('refused');
     should((refused as { refused: string }).refused).containEql('only one login runs at a time per profile');
+    should((refused as { refused: string }).refused).containEql('This sign-in waited 1 seconds behind another');
     first.release();
     should(await settled(lock.begin({ ferret: 'c', page: 'p' }))).equal(true);
   });
 
   it('should free a profile whose holder never lets go, after the hold bound', async () => {
-    const { lock, advance } = lockWorld(profiles);
+    const { lock, advance, drops } = lockWorld(profiles);
     await lock.begin({ ferret: 'a', page: 'p' });
     const second = lock.begin({ ferret: 'b', page: 'p' });
     await settled(second);
     advance(5000);
+    should(drops).eql(['work']);
 
     // The stuck holder is dropped and the queue moves on: the waiter now holds the turn, so a third waits behind it.
     const lease = (await second) as { release(): void };

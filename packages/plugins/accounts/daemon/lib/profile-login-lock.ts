@@ -10,6 +10,9 @@ import type { BrowserSignInLease } from '@ferretry/plugin-browsers/contract';
  * KEYED BY the profile identity Browsers reports for a ferret's own page (`BrowserProfileScopePort.profileOf`). A page with
  * no profile (incognito, throwaway, closed, foreign) has none: no lock, nothing to share, so it never waits.
  *
+ * THE TURN COVERS THE OWNER'S PART TOO. Browsers releases it only when the owner's card or hand-over settles (not when the
+ * ferret's own steps end), so the second sign-in never raises a second card for a login the owner has not yet answered.
+ *
  * BOUNDED, SAYING WHY. A wait that outlasts `waitMs` ends with a refusal that names the cause; a holder that never lets go
  * is released after `holdMs`, so one stuck sign-in cannot lock the profile for good. In memory only: a restart ends every
  * sign-in, so there is nothing to recover.
@@ -21,6 +24,8 @@ export interface ProfileLoginLockPorts {
   readonly after: (ms: number, fire: () => void) => () => void;
   readonly waitMs: number;
   readonly holdMs: number;
+  /** Told when a holder that never let go was dropped after `holdMs`, so the drop is visible. */
+  readonly dropped?: (profile: string) => void;
 }
 
 interface Waiter {
@@ -47,7 +52,7 @@ export class ProfileLoginLock {
         if (at < 0) return;
         waiters.splice(at, 1);
         resolve({
-          refused: `Another sign-in on this browser profile has been running for over ${String(Math.round(this.ports.waitMs / 1000))} seconds, and only one login runs at a time per profile. Nothing was typed. Wait, then try again.`,
+          refused: `This sign-in waited ${String(Math.round(this.ports.waitMs / 1000))} seconds behind another sign-in on the same browser profile, and only one login runs at a time per profile. Nothing was typed. Wait, then try again.`,
         });
       });
       const waiter: Waiter = {
@@ -62,7 +67,11 @@ export class ProfileLoginLock {
 
   #take(profile: string, waiting: Held = []): BrowserSignInLease {
     let released = false;
-    const cancel = this.ports.after(this.ports.holdMs, () => release());
+    const cancel = this.ports.after(this.ports.holdMs, () => {
+      if (released) return;
+      this.ports.dropped?.(profile);
+      release();
+    });
     const release = (): void => {
       if (released) return;
       released = true;

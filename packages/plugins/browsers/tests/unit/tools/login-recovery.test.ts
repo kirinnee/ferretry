@@ -3,7 +3,7 @@ import should from 'should';
 import type { BrowserIdentityGuide, BrowserLoginFacts, BrowserRecoveryAct } from '../../../contract/port.ts';
 import { loginEvidenceSource, recogniseLogin } from '../../../daemon/challenges/recognise.ts';
 import { PageLifetime } from '../../../daemon/pages/lifetime.ts';
-import { LoginRecovery, type LoginRecoveryPorts } from '../../../daemon/tools/recovery.ts';
+import { LoginRecovery, type LoginRecoveryPorts, type RecoveryRaised } from '../../../daemon/tools/recovery.ts';
 import { RecoveryPage, type RecoveryBrowser, type RecoveryControl } from '../../../daemon/tools/recovery-page.ts';
 
 /**
@@ -43,7 +43,12 @@ function world(pages: readonly BrowserLoginFacts[], script: readonly BrowserReco
       return act;
     },
   };
-  const ports = (raise: LoginRecoveryPorts['raise']): LoginRecoveryPorts => ({
+  const ports = (
+    raise: (
+      ferret: string,
+      card: Parameters<LoginRecoveryPorts['raise']>[1],
+    ) => Promise<RecoveryRaised | RecoveryRaised['outcome']>,
+  ): LoginRecoveryPorts => ({
     guide: () => guide,
     act: runner,
     browser: {
@@ -68,7 +73,8 @@ function world(pages: readonly BrowserLoginFacts[], script: readonly BrowserReco
     raise: async (ferret, card) => {
       raised.push(card);
       at += 1;
-      return await raise(ferret, card);
+      const out = await raise(ferret, card);
+      return typeof out === 'string' ? { outcome: out, settled: Promise.resolve() } : out;
     },
     sleep: async () => undefined,
   });
@@ -321,7 +327,7 @@ describe('which identity a site is opened in, as the tools ask', () => {
         status: async () => ({ pages: [] }) as never,
         actOnPage: async () => ({}) as never,
       },
-      raise: async () => 'refused',
+      raise: async () => ({ outcome: 'refused', settled: Promise.resolve() }),
       sleep: async () => undefined,
     });
 
@@ -470,5 +476,121 @@ describe('one login at a time per profile, in the recovery loop', () => {
     should(reads()).equal(0);
     should(raised).have.length(0);
     should(log).eql(['begin']);
+  });
+});
+
+describe('the profile turn is kept while the owner is the one acting', () => {
+  /** A turn whose release the test watches; the settle promises are the test's to resolve. */
+  const turned = (log: string[]) => ({
+    begin: async () => (log.push('begin'), { release: () => void log.push('release') }),
+  });
+  const settle = () => {
+    let done: () => void = () => undefined;
+    const settled = new Promise<void>(resolve => (done = resolve));
+    return { settled, done };
+  };
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+  };
+
+  it('should keep the turn past a card that waits for the owner, and release it when the card settles', async () => {
+    const { ports, control } = world([facts('site.example')], [{ do: 'raise', signIn: 'si_1' }]);
+    const log: string[] = [];
+    const card = settle();
+    const base = ports(async () => ({ outcome: 'asked', settled: card.settled }));
+    const guide = { ...base.guide(), beginSignIn: turned(log).begin } as BrowserIdentityGuide;
+
+    const said = await new LoginRecovery({ ...base, guide: () => guide }).recover(asked, control);
+    await flush();
+
+    should(said).containEql('input request');
+    should(log).eql(['begin']);
+    card.done();
+    await flush();
+    should(log).eql(['begin', 'release']);
+  });
+
+  it('should keep the turn while a handed-over page is with the owner, and release it when it is handed back', async () => {
+    const { ports, control } = world([facts('site.example', { verify: true })], [{ do: 'hand-over' }]);
+    const log: string[] = [];
+    const back = settle();
+    const base = ports(async () => 'filled');
+    const guide = { ...base.guide(), beginSignIn: turned(log).begin } as BrowserIdentityGuide;
+
+    const said = await new LoginRecovery({ ...base, guide: () => guide }).recover(asked, {
+      ...control,
+      handOver: async () => ({ handedBack: back.settled }),
+    });
+    await flush();
+
+    should(said).containEql('handed to the owner');
+    should(log).eql(['begin']);
+    back.done();
+    await flush();
+    should(log).eql(['begin', 'release']);
+  });
+
+  it('should release the turn at once when the card was typed by a standing rule or refused', async () => {
+    for (const outcome of ['filled', 'refused'] as const) {
+      const { ports, control } = world([facts('site.example')], [{ do: 'raise', signIn: 'si_1' }, { do: 'none' }]);
+      const log: string[] = [];
+      const base = ports(async () => outcome);
+      const guide = { ...base.guide(), beginSignIn: turned(log).begin } as BrowserIdentityGuide;
+
+      await new LoginRecovery({ ...base, guide: () => guide }).recover(asked, control);
+      await flush();
+
+      should(log).eql(['begin', 'release']);
+    }
+  });
+});
+
+describe('two ferrets on one profile, with the owner answering the first one’s card', () => {
+  /** A queue like Accounts' lock, with no timers: the second turn starts when the first releases. */
+  function queue() {
+    let holder: Promise<void> = Promise.resolve();
+    return {
+      begin: async () => {
+        const before = holder;
+        let release: () => void = () => undefined;
+        holder = new Promise<void>(resolve => (release = resolve));
+        await before;
+        return { release };
+      },
+    };
+  }
+
+  it('should make the second sign-in wait while the owner’s card is open, then find the profile signed in', async () => {
+    const turns = queue();
+    const card = (() => {
+      let done: () => void = () => undefined;
+      return { settled: new Promise<void>(resolve => (done = resolve)), done };
+    })();
+    // Ferret A: login wall, no standing rule, the owner's card is raised and stays open.
+    const a = world([facts('site.example')], [{ do: 'raise', signIn: 'si_1' }]);
+    const aPorts = a.ports(async () => ({ outcome: 'asked', settled: card.settled }));
+    const aGuide = { ...aPorts.guide(), beginSignIn: turns.begin } as BrowserIdentityGuide;
+    await new LoginRecovery({ ...aPorts, guide: () => aGuide }).recover(asked, a.control);
+
+    // Ferret B: its turn must not come while the card is open; no second card is raised.
+    const b = world([facts('site.example')], [{ do: 'none' }]);
+    const bPorts = b.ports(async () => 'filled');
+    const bGuide = { ...bPorts.guide(), beginSignIn: turns.begin } as BrowserIdentityGuide;
+    let bDone = false;
+    const second = new LoginRecovery({ ...bPorts, guide: () => bGuide }).recover(asked, b.control).then(said => {
+      bDone = true;
+      return said;
+    });
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    should(bDone).equal(false);
+    should(b.reads()).equal(0);
+    should(b.raised).have.length(0);
+
+    // The owner answers: the card settles, B takes its turn, reads the page again and finds it signed in.
+    card.done();
+    await second;
+    should(bDone).equal(true);
+    should(b.reads()).equal(1);
+    should(b.raised).have.length(0);
   });
 });
