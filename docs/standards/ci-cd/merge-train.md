@@ -8,7 +8,8 @@ title: Merge Train
 Work lands on `rebuild/5.0-after` in **trains**: a timer on the owner's machine merges up to ten reviewed pull
 requests into one `train/<n>` branch, runs the full CI set on it **once**, and a lead merges the train when it is
 green. A pull request in progress gets no paid CI at all; a reviewed one gets one cheap run. Owner decision
-2026-12-18 (A730). `main` is not on a train and keeps the rules in [CI/CD Workflows](./index.md).
+2026-12-18 (A730). `main` is not on a train and keeps the rules in [CI/CD Workflows](./index.md). The evidence behind
+every number is [Merge Train Evidence](./merge-train-evidence.md).
 
 ---
 
@@ -30,9 +31,11 @@ Until a row says built, the rule it describes is the target, and [CI/CD Workflow
 
 ## Why trains
 
-Measured on 2026-12-17 (`autotrain` design, run 50005123977): the full set costs ~690 vCPU-minutes and ~36 minutes;
-a pull request cost **~1,770 vCPU-minutes to land**, ~800 of it CI on pushes nobody had asked to prove. With trains
-of 5 / 10 the model gives **~390 / ~295 per PR (−78% / −83%)**; the floor is the Ready run (~135).
+Measured on 2026-12-17: a full CI run costs ~690 vCPU-minutes, and a pull request cost **~1,770 vCPU-minutes
+(~$2.66) to land**, ~800 of it CI on pushes nobody had asked to prove. That demand kept the 64-vCPU Namespace cap
+**88% busy**, so a full run took **~4.4 h start to verdict** for ~32 min of work. A simulation of this policy on 14
+days of real merges, with the proposed cap of 15 and eject at once (below), gives **~362 vCPU-minutes (~$0.54) per PR, −80%**, runners **18% busy**, and a clean PR merged
+in **3.0 h p50 / 5.6 h p90** against 4.8 / 6.3 today. Sources, guesses and limits: [Merge Train Evidence](./merge-train-evidence.md).
 
 A green train also proves something per-PR runs never did: **the pull requests together**, on the exact tree that
 lands, because only one train is open at a time and the base does not move under it.
@@ -176,6 +179,12 @@ stateDiagram-v2
    because a revert leaves the PR's head in the base and GitHub would mark it merged. It loses `ready`, gains
    `train-ejected`, and gets a comment with the files and runs. Its dependants leave with it.
 
+**Proposed: eject at once** (`onRed.mode: eject-first`, owner decision pending). Steps 5 and 6 collapse: the suspect
+is ejected as soon as step 3 or 4 names it, the rest rerun at once, and the fix rides the next train. Holding a whole
+train for one fix is the policy's bottleneck: in the simulation it cuts the worst p90 from ~18 h to ~7 h for
+~$1.33 a day, at the price of ~5.5 ejections a day instead of ~1.8
+([evidence](./merge-train-evidence.md#what-the-policy-choices-cost)).
+
 ## Landing
 
 Green = `Full CI` success on the train's current head, with every member head unchanged since the cut. A lead runs
@@ -193,31 +202,32 @@ MERGED**; one that does not within 15 minutes gets a comment and a lead alarm. O
 One file, in the repository, parsed with zod; an unknown key fails the tick. There is no host override: a change is
 a reviewed pull request ([Fact Ownership](../fact-ownership/index.md)).
 
-| Key                              | Default               | Meaning                                                  |
-| -------------------------------- | --------------------- | -------------------------------------------------------- |
-| `base`                           | `rebuild/5.0-after`   | the branch trains land on                                |
-| `timeZone`                       | `America/Los_Angeles` | every time below is local to it (IANA, DST-safe)         |
-| `day.from` / `day.to`            | `08:00` / `23:00`     | the day window                                           |
-| `day.minReady`                   | 4                     | cut at this many eligible                                |
-| `day.maxWaitMinutes`             | 120                   | or when the oldest eligible waited this long             |
-| `day.reviewHold.minReviewing`    | 2                     | hold while this many PRs carry `reviewing`               |
-| `day.reviewHold.maxMinutes`      | 30                    | at most this long, once per cut                          |
-| `night.cutAt`                    | `03:00`               | the night cut                                            |
-| `night.followOn`                 | true                  | cut the next train as soon as one lands                  |
-| `maxSize`                        | 10                    | members per train                                        |
-| `onRed.infraReruns`              | 1                     | re-runs of failed jobs for an infra failure              |
-| `onRed.fixRounds`                | 1                     | fix rounds before eject                                  |
-| `onRed.fixWaitMinutes`           | 120                   | time for that fix                                        |
-| `busy.namespaceQueuedMinutes`    | 3                     | a job queued longer than this means the runners are full |
-| `notify.leads`                   | `[lizzette, joslynn]` | `fy send` to the first that accepts                      |
-| `board.card`                     | the Merge Train card  | the card whose status line the cutter writes             |
-| `land.auto`                      | false                 | the cutter merges a green train itself                   |
-| `alarms.staleReadyMinutes`       | 180                   | an eligible PR waited this long with no train open       |
-| `alarms.trainRunningMinutes`     | 180                   | a train has been open this long                          |
-| `alarms.namespaceBusyMinutes`    | 120                   | the cutter has waited for runners this long              |
-| `alarms.checksNotStartedMinutes` | 15                    | a train PR has no run started this long after a push     |
-| `alarms.greenUnmergedMinutes`    | 60                    | a green train has waited for a lead this long            |
-| `github.account`                 | `kirinnee`            | the only `gh` account the cutter will act as             |
+| Key                              | Default               | Meaning                                                        |
+| -------------------------------- | --------------------- | -------------------------------------------------------------- |
+| `base`                           | `rebuild/5.0-after`   | the branch trains land on                                      |
+| `timeZone`                       | `America/Los_Angeles` | every time below is local to it (IANA, DST-safe)               |
+| `day.from` / `day.to`            | `08:00` / `23:00`     | the day window                                                 |
+| `day.minReady`                   | 4                     | cut at this many eligible                                      |
+| `day.maxWaitMinutes`             | 120                   | or when the oldest eligible waited this long                   |
+| `day.reviewHold.minReviewing`    | 2                     | hold while this many PRs carry `reviewing`                     |
+| `day.reviewHold.maxMinutes`      | 30                    | at most this long, once per cut                                |
+| `night.cutAt`                    | `03:00`               | the night cut                                                  |
+| `night.followOn`                 | true                  | cut the next train as soon as one lands                        |
+| `maxSize`                        | 10                    | members per train (proposed: 15, owner decision pending)       |
+| `onRed.infraReruns`              | 1                     | re-runs of failed jobs for an infra failure                    |
+| `onRed.mode`                     | `fix-hold`            | `fix-hold` or `eject-first` (proposed, owner decision pending) |
+| `onRed.fixRounds`                | 1                     | `fix-hold`: fix rounds before eject                            |
+| `onRed.fixWaitMinutes`           | 120                   | `fix-hold`: time for that fix                                  |
+| `busy.namespaceQueuedMinutes`    | 3                     | a job queued longer than this means the runners are full       |
+| `notify.leads`                   | `[lizzette, joslynn]` | `fy send` to the first that accepts                            |
+| `board.card`                     | the Merge Train card  | the card whose status line the cutter writes                   |
+| `land.auto`                      | false                 | the cutter merges a green train itself                         |
+| `alarms.staleReadyMinutes`       | 180                   | an eligible PR waited this long with no train open             |
+| `alarms.trainRunningMinutes`     | 180                   | a train has been open this long                                |
+| `alarms.namespaceBusyMinutes`    | 120                   | the cutter has waited for runners this long                    |
+| `alarms.checksNotStartedMinutes` | 15                    | a train PR has no run started this long after a push           |
+| `alarms.greenUnmergedMinutes`    | 60                    | a green train has waited for a lead this long                  |
+| `github.account`                 | `kirinnee`            | the only `gh` account the cutter will act as                   |
 
 ## What people see
 
@@ -269,22 +279,6 @@ of that account shares them ([REST limits](https://docs.github.com/en/rest/using
 spends one paged GraphQL query plus, while a train runs, one or two REST reads (conditional, so an unchanged
 answer is a `304` that costs nothing); the runner check runs only before a cut. Writes go one at a time, at least
 1 s apart, honouring `Retry-After`. Target: **≤ 60 requests an hour**, about 1% of the budget.
-
-## What other merge queues taught us
-
-| Borrowed                                                   | From                                                                                                                                             |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| one batch tested once, split on red                        | [Bors-NG](https://github.com/bors-ng/bors-ng#how-it-works), [Mergify batches](https://docs.mergify.com/merge-queue/batches/failures/)            |
-| split by cumulative prefixes, not independent halves       | [Mergify](https://docs.mergify.com/merge-queue/batches/failures/)                                                                                |
-| retry once with the same patch, then compare the bare base | [Chromium CQ](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/infra/cq.md)                                                            |
-| rebuild without the culprit; never revert                  | [Rust rollups](https://forge.rust-lang.org/release/rollups.html#failed-rollups), GitHub's indirect-merge rule                                    |
-| a priority label as its own batch                          | [Aviator](https://docs.aviator.co/mergequeue/concepts/batching), [Kodiak](https://kodiakhq.com/docs/config-reference)                            |
-| separate clocks for waiting and stuck                      | [Mergify](https://docs.mergify.com/merge-queue/failed-checks/), [Aviator](https://docs.aviator.co/mergequeue/reference/complete-reference-guide) |
-
-**Not borrowed:** speculative parallel prefix builds (GitLab, Zuul, GitHub Merge Queue) — they buy wait time with
-one build per member, the cost this design exists to cut. **Batch size is a guess to measure**: Mergify's published
-heuristic is 5–10 under a 2% failure rate and 2–3 over 5%; our per-PR culprit rate is a 12% guess, under which a
-train of 10 has ~72% odds of a red. The cap stays the owner's 10; `train.ts report` after the first week decides.
 
 ## Declared gaps
 
