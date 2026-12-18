@@ -53,7 +53,10 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
   const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
   return {
     homeFor,
-    /** Whether agy's own sign-in token file is in the ferret's private HOME. Names a file only: its contents are never read. */
+    /**
+     * Whether agy's own sign-in token file (1.5.32's `-unified` file) is in the ferret's private HOME. Names a file only, never its
+     * contents. A host whose sign-in lives in the OS keyring (macOS) has no file, so this is `false` there (README: Known gaps).
+     */
     async hasToken(ferret: FerretId): Promise<boolean> {
       const home = root(ferret);
       return (await home.fileIdentity(resolve(home, `home/${ANTIGRAVITY_TOKEN_FILE}`))) !== undefined;

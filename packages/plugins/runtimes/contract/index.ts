@@ -13,7 +13,7 @@ import {
   type Word,
 } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { FerretsPort, HarnessKeySchema } from '@ferretry/core-ferrets/contract';
+import { FerretsPort, HarnessKeySchema, RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { configDef } from './config-def.ts';
 import {
   ITEM_NAME_PATTERN,
@@ -32,6 +32,7 @@ import type { MachineTool, RuntimeView } from './wire/index.ts';
 import type { BrowserFirewallFailureSchema, BrowserPortsSettingSchema } from './wire/shared.ts';
 
 export * from './agenda-mode-file.ts';
+export * from './channel.ts';
 export * from './agent-control-file.ts';
 export * from './codex-launch.ts';
 export * from './display-name.ts';
@@ -86,6 +87,8 @@ export const RuntimeSummarySchema = z.strictObject({
     z.strictObject({ available: z.literal(false), reason: z.string().min(1) }),
   ]),
   disabled: z.strictObject({ reason: z.string().optional(), until: InstantSchema.optional() }).optional(),
+  /** The runtime file's `channel` key, left out when the file says nothing (`default`). A harness that picks its route per runtime reads it. */
+  channel: z.enum(RUNTIME_CHANNELS).optional(),
 });
 export type RuntimeSummary = z.infer<typeof RuntimeSummarySchema>;
 

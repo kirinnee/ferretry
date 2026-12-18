@@ -7,22 +7,41 @@ import {
   type Harness,
   type HarnessInstallSource,
   type LaunchSpec,
+  type RuntimeChannel,
   type AcpLaunch,
   type Runner,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
 import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
-import { err, ok, seconds } from '@ferretry/std';
+import { err, milliseconds, ok, seconds } from '@ferretry/std';
 import { ANTIGRAVITY_RELEASE_HOST, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_SETTABLE_NAMES, isolatedCommand } from './lib/environment.ts';
+import { antigravityProtocolFact, antigravityRunnerFor, HOST_LOGIN_LINKED } from './lib/channel.ts';
 import { ANTIGRAVITY_FACTS, antigravityHomes } from './lib/home.ts';
 import { antigravityModels, modelChoice, modelSlug } from './lib/models.ts';
 import { ANTIGRAVITY_PROGRAM, ANTIGRAVITY_VERSION } from './lib/release.ts';
 import { antigravityScreen } from './lib/screen.ts';
 
-/** The sentence an ACP start gives when the ferret's private home holds no agy sign-in: it never hangs waiting for one. */
-export const ANTIGRAVITY_ACP_SIGNED_OUT =
-  'This Antigravity ferret runs over ACP, which has no terminal to sign in from, and its private home holds no agy sign-in (a sign-in made from the app is not shared with ferrets yet). Turn off "acp" in harness-antigravity.yaml and start a new ferret to sign in from its terminal.';
+/**
+ * What `runnerFor` reads: the runtime's `channel` key and the machine's Live replies switch. Both are answers already held by
+ * their owners (Runtimes' catalogue, the Live replies hook), so the answer is quick; the harness still never waits on it past
+ * {@link RUNNER_FOR_DEADLINE}.
+ */
+export interface AntigravityChannelSource {
+  asked(runtime: string): Promise<RuntimeChannel | undefined>;
+  liveOn(): boolean;
+}
+
+/** The longest `runnerFor` takes to answer: Ferrets holds the folder's launch lock while it asks (service.ts), so a slow source must not stall it. */
+const RUNNER_FOR_DEADLINE = milliseconds(1_500);
+
+/**
+ * THE one sentence for "this Antigravity ferret is not signed in", whichever route it runs on: an ACP start is refused with it
+ * (it never hangs waiting for a sign-in it has no terminal for), and it names the remedy. Sharing the host's sign-in with every
+ * ferret (an in-place link) is the follow-up in the README; until it lands the sign-in is made from a pane ferret's own terminal.
+ */
+export const ANTIGRAVITY_NOT_SIGNED_IN =
+  "Antigravity is not signed in for this ferret: its private home holds no agy sign-in. Sign in to agy once on this machine; sharing that sign-in with every ferret is not built yet, so until then sign in from a pane ferret's own terminal.";
 
 /** What agy answers to `--version` that this plugin can name: the first dotted number. */
 const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;
@@ -32,7 +51,11 @@ export function antigravityHarness(
   config: () => HarnessConfig,
   acp: () => AcpApi | undefined,
   install: typeof installPinnedProgram = installPinnedProgram,
+  channel?: AntigravityChannelSource,
+  /** Whether an ACP ferret can sign in through the host login link (`HOST_LOGIN_LINKED`); tests name it. */
+  hostLoginLinked: boolean = HOST_LOGIN_LINKED,
 ): Harness {
+  const protocol = antigravityProtocolFact(hostLoginLinked);
   const homes = antigravityHomes(kernel);
   /** The version `binary --version` prints, or `undefined` when it is not a working agy (a missing path is "not installed", not a failure). */
   const versionOf = async (binary: string) => {
@@ -84,7 +107,7 @@ export function antigravityHarness(
       : { found: true as const, ...discovered };
   };
   /**
-   * `acp: true`, a ferret created on the ACP runner: agy runs as an ACP agent (`agy acp`, stdio) with no pane, a real transcript, and a
+   * A ferret created on the ACP runner (its record names `acp`; see `runnerFor`): agy runs as an ACP agent (`agy acp`, stdio) with no pane, a real transcript, and a
    * session id the runner records, so a relaunch RESUMES the conversation (`session/resume`, which agy offers and which replays
    * nothing). Its permission prompts arrive as ACP requests: `skip` lets the runner take the one-time allow, `auto` holds them for a
    * person. The model and its effort are agy's own `model` and `thought_level` options, set once the session exists. There is no pane
@@ -97,7 +120,7 @@ export function antigravityHarness(
     if (installed === undefined) return err('unavailable' as const);
     discovered = installed;
     await homes.prepareHome(spec);
-    if (!(await homes.hasToken(spec.ferret))) throw new LaunchRefusal(ANTIGRAVITY_ACP_SIGNED_OUT);
+    if (!(await homes.hasToken(spec.ferret))) throw new LaunchRefusal(ANTIGRAVITY_NOT_SIGNED_IN);
     // The runner starts only programs and variables a harness named: these, exactly.
     port.trust([installed.binary]);
     port.trustEnvironment(ANTIGRAVITY_SETTABLE_NAMES);
@@ -173,13 +196,27 @@ export function antigravityHarness(
   };
   return {
     key: 'antigravity',
-    // A pane, unless the owner chose the ACP route (`acp: true`): then a NEW ferret's record names the ACP runner. Existing ferrets keep
-    // the runner their record names, and every member below follows that, not this setting.
-    get runner() {
-      return (config().acp ? 'acp' : undefined) as 'acp';
+    // No static runner: a pane unless the runtime's `channel` resolves to the protocol (`runnerFor`, asked once at creation). Existing
+    // ferrets keep the runner their record names, and every member below follows that, never the live setting.
+    async runnerFor(runtime) {
+      if (channel === undefined || runtime === undefined)
+        return antigravityRunnerFor(undefined, protocol, channel?.liveOn() ?? true);
+      const timer: { cancel?: () => void } = {};
+      const late = new Promise<'late'>(resolve => {
+        timer.cancel = kernel.clock.after(RUNNER_FOR_DEADLINE, () => resolve('late'));
+      });
+      try {
+        const asked = await Promise.race([channel.asked(runtime), late]);
+        // A source that is late or fails answers nothing: the safe route (a pane), never a guess at the protocol.
+        return asked === 'late' ? undefined : antigravityRunnerFor(asked, protocol, channel.liveOn());
+      } catch {
+        return undefined;
+      } finally {
+        timer.cancel?.();
+      }
     },
     screenReader: antigravityScreen,
-    facts: ANTIGRAVITY_FACTS,
+    facts: { ...ANTIGRAVITY_FACTS, protocol },
     stagesRelaunch: true,
     // No login kind: the sign-in is the machine's own (`runtime.signIn`), so nothing is accepted from Logins.
     accepts: [],
