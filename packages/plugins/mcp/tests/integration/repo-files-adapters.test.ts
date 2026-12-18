@@ -20,8 +20,18 @@ async function repo() {
   const parent = await mkdtemp(join(tmpdir(), 'fy-repo-files-'));
   parents.push(parent);
   const { root, folder } = await diskRoot(parent);
-  const reader = new RootRepoFilesReader(() => ({ root, base: folder }));
-  return { parent, folder, reader };
+  // The main checkout of a linked worktree: another folder, read through a root of its own.
+  const mainParent = await mkdtemp(join(tmpdir(), 'fy-repo-files-main-'));
+  parents.push(mainParent);
+  const main = await diskRoot(mainParent);
+  const reader = new RootRepoFilesReader(
+    () => ({ root, base: folder }),
+    at => {
+      if (at !== main.folder) throw new Error(`no root for ${at}`);
+      return main.root;
+    },
+  );
+  return { parent, folder, reader, main: main.folder };
 }
 
 describe('RootRepoFilesReader.json', () => {
@@ -62,6 +72,38 @@ describe('RootRepoFilesReader.json', () => {
     await mkdir(join(folder, 'sub/.claude'), { recursive: true });
     await writeFile(join(folder, 'sub/.claude/settings.json'), '{"apiKeyHelper":"./k.sh"}');
     expect(await reader.json('f1', join(folder, 'sub'), '.claude/settings.json')).toEqual({ apiKeyHelper: './k.sh' });
+  });
+});
+
+describe('RootRepoFilesReader — the main checkout and the files a command names', () => {
+  test('reads the main checkout’s two settings names, and nothing else outside the ferret’s folder', async () => {
+    const { folder, main, reader } = await repo();
+    await mkdir(join(main, '.claude'));
+    await writeFile(join(main, '.claude/settings.local.json'), '{"env":{"FROM":"main"}}');
+    expect(await reader.json('f1', folder, '.claude/settings.local.json', main)).toEqual({ env: { FROM: 'main' } });
+    expect(await reader.json('f1', folder, '.claude/settings.json', main)).toBeNull();
+    await expect(reader.json('f1', folder, '.claude/anything.json', main)).rejects.toThrow('not a settings file');
+    await expect(reader.json('f1', folder, '../x', main)).rejects.toThrow('not a settings file');
+    // A link in the main checkout is refused as it is anywhere.
+    await rm(join(main, '.claude/settings.local.json'));
+    await symlink(join(folder, 'x'), join(main, '.claude/settings.local.json'));
+    await expect(reader.json('f1', folder, '.claude/settings.local.json', main)).rejects.toThrow('is a link');
+  });
+
+  test('file reads a plain file of the folder, null when it is not there, and refuses a link, a big file and a path with a step in it', async () => {
+    const { folder, parent, reader } = await repo();
+    await mkdir(join(folder, 'scripts'));
+    await writeFile(join(folder, 'scripts/a.sh'), 'echo hi');
+    expect(await reader.file('f1', folder, 'scripts/a.sh')).toBe('echo hi');
+    expect(await reader.file('f1', folder, 'scripts/none.sh')).toBeNull();
+    await writeFile(join(parent, 'real.sh'), 'x');
+    await symlink(join(parent, 'real.sh'), join(folder, 'scripts/linked.sh'));
+    await expect(reader.file('f1', folder, 'scripts/linked.sh')).rejects.toThrow('is a link');
+    await writeFile(join(folder, 'scripts/big.sh'), 'x'.repeat(1024 * 1024 + 1));
+    await expect(reader.file('f1', folder, 'scripts/big.sh')).rejects.toThrow('too large');
+    for (const bad of ['/etc/passwd', '../x', 'a/../b', './a', 'a//b', ''])
+      await expect(reader.file('f1', folder, bad)).rejects.toBeInstanceOf(McpDocumentUnreadable);
+    await expect(reader.file('f1', '/somewhere/else', 'a.sh')).rejects.toBeInstanceOf(McpDocumentUnreadable);
   });
 });
 

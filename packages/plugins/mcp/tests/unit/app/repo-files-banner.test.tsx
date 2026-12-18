@@ -100,8 +100,8 @@ describe('the repository-files banner', () => {
       warning: 'Part of what runs matches a stored secret and is masked; check the repository file before approving.',
       changes: {
         added: [hook],
-        removed: [env],
-        changed: [{ before: { ...hook, text: 'echo old' }, after: hook }],
+        removed: [{ file: env.file, kind: env.kind, label: env.label }],
+        changed: [hook],
       },
     };
     const { root } = await banner({ [READ]: changed });
@@ -109,8 +109,7 @@ describe('the repository-files banner', () => {
     const changes = text(root, '[data-repo-files-changes]');
     expect(changes).toContain('What changed since you approved');
     expect(changes).toContain('Added in .claude/settings.json');
-    expect(changes).toContain('Rewritten in .claude/settings.json: was');
-    expect(changes).toContain('echo old');
+    expect(changes).toContain('Rewritten in .claude/settings.json: it now says');
     expect(changes).toContain('Gone from .claude/settings.local.json');
     expect(text(root, '[data-repo-files-masked]')).toContain('masked');
   });

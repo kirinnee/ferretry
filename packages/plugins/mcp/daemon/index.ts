@@ -385,10 +385,11 @@ export default implementDaemon(manifest, {
 
     // ── a repository's harness files (hooks, env, status line, helpers, rules) behind the same approval ───────────────────
     const repoFiles = new RepoFiles({
-      reader: new RootRepoFilesReader((ferret, folder) => ({
-        root: kernel.roots.root('work', { ferret: ferret as FerretId }),
-        base: folder,
-      })),
+      reader: new RootRepoFilesReader(
+        (ferret, folder) => ({ root: kernel.roots.root('work', { ferret: ferret as FerretId }), base: folder }),
+        // The main checkout of a linked worktree is outside the ferret's folder: a read-only root scoped to it, narrowed by the reader to two names.
+        folder => kernel.roots.root('imports', { subfolder: folder, within: folder }),
+      ),
       state: { read: () => stateStore.read(), update: change => catalog.update(change) },
       facts: gitRepoFacts(kernel.spawn, realFolder),
       family: harness => recordedFamilyOfKey(harness),

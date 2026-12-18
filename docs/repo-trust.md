@@ -8,31 +8,71 @@ Design: ferretry-registry.pages.dev (Registry · repository files). Code: `packa
 
 ## What is gated
 
-A ferret reads these files of ITS OWN folder (nothing above it: a launch marks every folder above it untrusted for Codex, and Claude
-reads `.claude/` only from the folder it works in).
+| Harness     | Files (each read through a fence)                                                                                                                                                                                      | What in them is an entry                                                                                                                                                                         |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude Code | the work folder's `.claude/settings.json` and `.claude/settings.local.json`, and `.claude/settings.local.json` of the **main checkout** (the folder itself in an ordinary clone; another folder for a linked worktree) | each `hooks` handler, each `env` variable, `statusLine`, `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`; each repository script one of those commands runs by path |
+| Codex       | `.codex/rules/*.rules` of the work folder                                                                                                                                                                              | each rule file, whole                                                                                                                                                                            |
 
-| Harness     | File                                                   | What in it is an entry                                                                                                                |
-| ----------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code | `.claude/settings.json`, `.claude/settings.local.json` | each `hooks` handler, each `env` variable, `statusLine`, `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper` |
-| Codex       | `.codex/rules/*.rules`                                 | each rule file, whole                                                                                                                 |
+**Which Claude files are read was measured, not read from a document** (Claude Code 2.1.327, real Claude, real git,
+`packages/plugins/mcp/tests/integration/repo-files-real.test.ts`): from a linked worktree Claude ran the worktree's project and local
+hooks AND the main checkout's `settings.local.json`, and not the main checkout's `settings.json`; from a subfolder of an ordinary
+clone it ran the subfolder's project hook and the clone root's `settings.local.json`, and not the root's `settings.json`. Where two
+files set one `env` variable the main checkout's local file beat the work folder's local file, which beat its project file; hooks of
+every source run. That is the order the pin merges them in. The main checkout is the folder git's common directory sits in; it is read
+once, and is the work folder itself in an ordinary clone. It is outside the ferret's own root, so it is read through a read-only
+root scoped to that folder that answers only the two settings names. A link, a device file, a file over 1 MiB or a file that is not
+JSON in any of them refuses the start by name.
 
-An entry is shown **in full**: the hook's command, the variable's value, the rule file's text (a stored secret in it is masked, and the
-person is told so). Anything else in those files (a model, an output style, `permissions`) runs nothing and is not an entry.
+An entry is shown **in full** and keeps its **whole structure**: a hook handler or the status line is its `command` when that is all it
+holds, otherwise every key it has (`type`, `command`, `args`, `shell`, `timeout`, `async`, the group's `matcher` and other keys) as
+canonical JSON, so an option that changes under the same command is another entry and another digest. A **script the repository
+holds** that one of those commands names by path (`./x.sh`, `$CLAUDE_PROJECT_DIR/.claude/hooks/y.py`, `bun run scripts/z.ts`, the
+folder's own absolute path; at most 16) is an entry of its own with its content (a long one by its SHA-256 and its start), so a
+changed script asks again. Everything shown, the file name and the label (a matcher) included, passes the Vault's redactor first (a
+stored secret in it is masked, and the person is told so). Anything else in those files (a model, an output style, `permissions`) runs
+nothing and is not an entry.
 
 **Measured** (Claude Code 2.1.327, codex-cli 0.170.0, a scratch config home, a placeholder key and a local fake model server; the
-proof is `packages/plugins/mcp/tests/integration/repo-files-real.test.ts`, which launches the real harnesses):
+proofs are `packages/plugins/mcp/tests/integration/repo-files-real.test.ts` and
+`packages/plugins/claude-code/tests/unit/harness/project-pin-real.test.ts`, which launch the real harnesses):
 
-- _Claude._ A project hook and a project `env` run with no approval at all (a `SessionStart` hook saw the repository's variable).
-  Hooks of every settings source **concatenate**: a `--settings` overlay cannot remove a project hook, and `env` of the overlay wins
-  only key by key. The only two switches are `disableAllHooks` (it also turns off the ferret's own signal and compaction hooks,
-  and plugin hooks) and `--setting-sources user` (it also turns off the repository's `CLAUDE.md`: a request to a local fake model server
-  carried the `CLAUDE.md` text without the flag and not with it; `.claude/rules` is read from the same settings source). Neither can start a ferret
-  "with the files off" without breaking the ferret, so an unapproved start is refused instead.
+- _Claude, what a repository can do._ A project hook and a project `env` run with no approval at all. Hooks of every settings source
+  **concatenate**: a `--settings` overlay cannot remove a project hook. `disableAllHooks` also turns off the ferret's own signal and
+  compaction hooks.
+- _Claude, the pin._ `--setting-sources user` makes Claude read **no** project settings file (project, local, the git root's, the main
+  checkout's), **at start and when a file changes while it runs**: a hook written into the live file mid-session ran without the flag
+  and did not run with it. Claude honours **one** `--settings`: given two, neither applied. So the approved documents are merged
+  into the launch's own `--settings` overlay (its own keys, the token pins among them, win). The flag also stops the
+  repository's `CLAUDE.md` and `.claude/rules` from loading; `--add-dir <work folder>` with
+  `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` brings back exactly those two (both reached the fake model server, and no live
+  project hook ran).
 - _Codex._ A repository's `.codex/hooks.json` hook does **not** run: Codex runs a hook only after its own hook trust (`[hooks.state]`),
-  which a ferret never gives (the Warden declines "Hooks need review", [harness-dialogs.md](harness-dialogs.md)), and a hook state in
-  the repository's `config.toml` is refused as any non-MCP key is ([mcp-scopes.md](mcp-scopes.md)). A repository's
+  which a ferret never gives (the Warden declines "Hooks need review", [harness-dialogs.md](harness-dialogs.md)). A repository's
   `.codex/rules/*.rules` file **does** run: a rule that says `allow` let `touch ran.txt` run in a read-only sandbox in a trusted
   folder. Only an untrusted folder turns the rules off, and that stops the ferret on the "Open restricted" screen no key answers.
+  **There is no flag or configuration key that points Codex's rules at another file or turns the project's off** (the rules come
+  from each config layer's `rules/` folder; the binary names no other source), so Codex cannot be pinned the way Claude is.
+
+## The pin (Claude)
+
+The gate reads the settings files **once**; the entries, the digest and the documents the launch is handed all come from that one
+read. An approved (or empty) reading adds a `project-settings` launch part carrying those documents, and the Claude harness
+(`packages/plugins/claude-code/daemon/lib/harness/launch.ts`):
+
+1. writes them **under** its own overlay keys into the one `--settings` file (arrays add up without duplicates, objects merge, the
+   launch's own value wins), so what Claude reads is what was judged;
+2. passes `--setting-sources=user`, so the live repository files are read by nobody: a checkout, a concurrent edit, or an agent
+   writing a hook into `.claude/settings.json` after the read changes nothing the ferret runs;
+3. passes `--add-dir=<work folder>` and sets `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, so the repository's `CLAUDE.md` and
+   `.claude/rules` still load.
+
+A repository with nothing to approve is pinned too (to its documents as read). A launch whose files cannot be read, or are not
+approved, is **refused**: it is never started on the live files. The documents live in the launch's memory and in the ferret's home
+overlay; the approval keeps none of them.
+
+**Codex** has no such door, so its rules are read and judged **twice**: at the start of the launch and again as its last act, and a
+start whose digest moved between the two is refused (_This ferret was not started: its repository rules changed while it was being
+started_). What stays open is stated as a gap below.
 
 ## The one approval
 
@@ -40,12 +80,17 @@ proof is `packages/plugins/mcp/tests/integration/repo-files-real.test.ts`, which
   directory for a folder with no origin; `daemon/lib/catalog/repo-identity.ts`, the same identity the server trust scopes use), so
   every branch, worktree and second clone of it is covered by the one tap.
 - **Keyed to exactly what the harness reads.** The digest is a SHA-256 over every entry's file, kind, label and text, in one fixed
-  order. A hook added, a command rewritten or a variable changed is a different digest and asks again; a file's whitespace, key
-  order or an unrelated setting is not. Entries sorted, so no spelling of the same content differs.
-- **Asks again with what changed.** The review shows each entry that was added, rewritten (before and after) or removed since the
-  last approved set, then the whole list.
-- **Approving is a person's act** (`POST /v1/ferrets/:id/mcp/repo-files/approve`, `filesystem.configure`, passkey step-up from a
-  remote device), for the digest the person read; a digest that no longer matches is refused.
+  order. A hook added, a command or one of its options rewritten, a script changed or a variable changed is a different digest and asks
+  again; a file's whitespace, key order or an unrelated setting is not.
+- **Keeps nothing it must not.** The approval is stored as the digest plus, per entry, its place and a SHA-256 of what it said
+  (`state/mcp/catalog.json`): never a command, a variable's value, a rule or a script. "What changed" therefore names what was added,
+  what is gone (its place) and what was rewritten (as it reads **now**; what it said before is not kept).
+- **Asks again with what changed.** The review shows each entry that was added, rewritten or removed since the last approved set,
+  then the whole list.
+- **Approving is a person's act on the fleet** (`POST /v1/ferrets/:id/mcp/repo-files/approve`, **`fleet.configure`**, with the ordinary
+  passkey step-up of a governed device): it lets repository code run and starts ferrets, so a device that holds `filesystem.configure`
+  alone is refused. It is for the digest the person read; a digest that is not what the files say now (including a folder with
+  nothing to approve any more) is refused with `repo_files_changed` and starts nobody.
 
 ## What a ferret does until it is approved
 
@@ -53,22 +98,31 @@ It is **refused**, not started with the files off, and the refusal says so in on
 the gate (start, resume, restart, revive; it is a required `launch.parts` source of its own, `mcp-repo-files`, because a refusal
 from an optional source is skipped). Then, at once:
 
-1. the ferret is remembered as waiting for that approval (`state/mcp/catalog.json`, `waiting`);
+1. the ferret is remembered as waiting for **that repository and that digest** (`state/mcp/catalog.json`, `waiting`);
 2. ONE agenda ask is raised about the ferret (one per repository and digest), naming each file and showing each command in full;
 3. the ferret's MCP panel shows the same one line with **Review** and the approve button.
 
-The tap starts every ferret that was refused for those files **by itself** (Ferrets' resume, as the person who approved), and closes
-the ask. A change after an approval asks again at the next start.
+The tap claims, **in one write, only the waiting ferrets of that repository and that digest** and starts them by themselves
+(Ferrets' resume, as the person who approved). A ferret that did not start goes back to waiting; an ask is closed only after every
+ferret that waited on it started. Approving one branch never starts, or closes the ask of, another branch that waits for other files.
 
 ## Declared gaps
 
-- **A change while a ferret runs** is not caught: the check is at every launch. Claude reads its settings again when they change, so
-  a hook an agent writes into `.claude/settings.json` mid-session runs. Closing it needs a watch on the files.
-- **Claude `permissions.allow`** of a repository stays in effect: no flag turns a repository's allow list off without also dropping
-  its `CLAUDE.md`. It lets a command run without a prompt, inside the permission mode the owner chose; it starts nothing by itself.
+- **Codex's window.** The second read is the last act the daemon can make before the launch goes on, but Codex reads `.codex/rules`
+  itself, later: a rule file written between that read and Codex reading it, or written while a ferret runs, is not caught.
+  Closing it needs Codex to be handed its rules (or a flag that turns the project's off), which it does not offer today.
+- **A script is verified, not pinned.** Its content is part of the digest at launch, but Claude runs the file that is on disk when the
+  hook fires, so a script an agent rewrites after the launch runs. Only scripts a command names by path are followed, one level (not
+  what a script itself calls, a `package.json` script, or an interpreter's imports).
+- **`permissions.allow` and the other keys that are not entries** ride in the pinned documents exactly as read (so they cannot change
+  after the read), but they are not reviewed: a repository's allow list lets a command run without a prompt, inside the permission
+  mode the owner chose; it starts nothing by itself.
+- **Memory of folders above the work folder.** A ferret working in a subfolder of a repository loads that folder's `CLAUDE.md` and
+  `.claude/rules`, not a parent's: the pin adds only the work folder (adding the parent would widen what the ferret may write).
 - **Other things a repository can bring** that are not in the table: Claude's `enabledPlugins` / `extraKnownMarketplaces` (a plugin's
   hooks and skills), a skill, command or agent file with its own shell lines, and `fileSuggestion`. Codex's `.codex/hooks.json` is
   harmless today only because of Codex's own hook trust.
 - **Codex hooks the owner would want.** There is no way yet to give a ferret a repository's Codex hook: Ferretry would have to write
   the hook's trust hash. Until then it never runs.
 - **Rules in a folder above the ferret's** are not read (they are untrusted for Codex), so they are not gated either.
+- **Claude 2.1.327 is the measured version.** The sources and the pin were measured on it; another version is another measurement.

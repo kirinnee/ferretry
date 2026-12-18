@@ -17,7 +17,7 @@ import {
   fixedLayer,
   rmWaiverApplies,
 } from './fixed-layer.ts';
-import { deepMergeSettings } from './settings.ts';
+import { deepMergeSettings, pinnedOverlay } from './settings.ts';
 import { startupModelArguments } from './startup.ts';
 
 /**
@@ -163,12 +163,16 @@ export function homeText(inputs: HomeInputs): HomeText {
   const settings = deepMergeSettings(settingsDocument(inputs), fixed.settings);
   // The compaction trigger a login publishes (a `compact` part), where Claude reads it: `autoCompactWindow`.
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
-  const overlay = {
+  const ownOverlay = {
     ...fixed.overlay,
     ...(inputs.tokenLogin === true ? { ...TOKEN_LAUNCH_SETTINGS_KEYS, env: { ...TOKEN_LAUNCH_SETTINGS_ENV } } : {}),
     ...(inputs.fast === undefined ? {} : { fastMode: inputs.fast }),
     ...(compactAt === undefined ? {} : { autoCompactWindow: compactAt }),
   };
+  // The repository's approved settings ride in THIS file (Claude takes one `--settings`; measured), under the launch's own
+  // keys, so a pinned launch reads the project's settings from nowhere else.
+  const pin = projectPinOf(inputs.parts);
+  const overlay = pin === undefined ? ownOverlay : pinnedOverlay(pin.documents, ownOverlay);
   return {
     memory: memory === '' ? '' : `${memory}\n`,
     settings: `${JSON.stringify(settings, null, 2)}\n`,
@@ -184,6 +188,37 @@ export function homeText(inputs: HomeInputs): HomeText {
  */
 export const settingsFlags = (settings: ReadonlyMap<string, SettingsItem>): readonly string[] =>
   byName(settings).flatMap(item => item.flags ?? []);
+
+/** What a launch pinned to the approved project settings carries: the documents and the folders whose memory files are read. */
+export interface ProjectPin {
+  readonly documents: readonly unknown[];
+  readonly directories: readonly string[];
+}
+
+/** The pin the launch's `project-settings` part asks for (the last one wins), or `undefined` for a launch that has none. */
+export function projectPinOf(parts: readonly LaunchPart[]): ProjectPin | undefined {
+  const part = parts.flatMap(each => (each.kind === 'project-settings' ? [each] : [])).at(-1);
+  return part === undefined ? undefined : { documents: part.documents, directories: part.directories };
+}
+
+/**
+ * The flags and variable of a PINNED launch (MEASURED on Claude Code 2.1.327, `tests/integration/project-pin-real.test.ts`):
+ * `--setting-sources user` makes Claude read no `.claude/settings.json` or `settings.local.json` of the project (nor of the
+ * git root or the main checkout), at start AND when a file changes while it runs; the approved settings come in through the
+ * overlay instead. That flag also stops the project's `CLAUDE.md` and `.claude/rules` from loading, so the work folder
+ * is added with `--add-dir` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, which loads exactly those two (measured: both
+ * appeared in the request, and no project hook ran). `=` spells each value so a variadic flag swallows nothing after it.
+ */
+export const PIN_MEMORY_ENV = { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' } as const;
+const pinFlags = (pin: ProjectPin | undefined): readonly string[] =>
+  pin === undefined
+    ? []
+    : [
+        '--setting-sources=user',
+        ...pin.directories
+          .filter(folder => folder.startsWith('/') && [...folder].every(letter => letter.charCodeAt(0) >= 32))
+          .map(folder => `--add-dir=${folder}`),
+      ];
 
 export interface CommandInputs {
   readonly binary: string;
@@ -204,6 +239,8 @@ export interface CommandInputs {
   readonly conversation: { readonly kind: 'new' | 'resume'; readonly id: string };
   /** The absolute folders Ferrets lets this ferret read without asking (`LaunchSpec.readable`). */
   readonly readable?: readonly string[] | undefined;
+  /** The approved project settings the launch is pinned to ({@link projectPinOf}); absent: Claude reads the project's own files. */
+  readonly pin?: ProjectPin | undefined;
 }
 
 /**
@@ -228,9 +265,14 @@ export function readAllowArguments(folders: readonly string[]): readonly string[
  */
 export function launchCommand(inputs: CommandInputs): readonly string[] {
   const waiver = rmWaiverApplies(inputs.dangerousRmWaiver ?? false, inputs.permissionMode) ? CLAUDE_RM_WAIVER_ENV : {};
-  const fixed = Object.entries({ ...CLAUDE_HOME_ENV, ...CLAUDE_PROMPT_ENV, ...CLAUDE_AUTH_FAIL_ENV, ...waiver }).map(
-    ([name, value]) => `${name}=${value}`,
-  );
+  const pinned = inputs.pin === undefined ? {} : PIN_MEMORY_ENV;
+  const fixed = Object.entries({
+    ...CLAUDE_HOME_ENV,
+    ...CLAUDE_PROMPT_ENV,
+    ...CLAUDE_AUTH_FAIL_ENV,
+    ...waiver,
+    ...pinned,
+  }).map(([name, value]) => `${name}=${value}`);
   // `-u` first: `env` takes its options before the assignments.
   const unset = CLAUDE_UNSET_ENV.flatMap(name => ['-u', name]);
   return [
@@ -328,6 +370,7 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     // A flag the items leave valueless at their end (`--model`, `--add-dir`) takes the NEXT word whatever it is. This
     // disposable copy of the overlay, one attached word, is what it takes; the real pair after it is never eaten.
     ...(itemFlags.length === 0 ? [] : [`--settings=${inputs.home}/${HOME_FILES.overlay}`]),
+    ...pinFlags(inputs.pin),
     // The channel's flag, with `=` (the option takes several servers; a bare one would swallow the arguments after it).
     ...(inputs.channels === true ? [CLAUDE_CHANNELS_FLAG] : []),
     '--settings',

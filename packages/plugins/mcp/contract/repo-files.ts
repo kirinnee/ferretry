@@ -8,8 +8,11 @@
  */
 import { z } from 'zod';
 
-/** What an entry is: a hook command, an environment variable, a command a setting runs, or a Codex rule file. */
-export const RepoFileKindSchema = z.enum(['hook', 'env', 'command', 'rule']);
+/**
+ * What an entry is: a hook command, an environment variable, a command a setting runs, a Codex rule file, or a script of the
+ * repository one of those commands runs (its content is part of what was approved, so a changed script asks again).
+ */
+export const RepoFileKindSchema = z.enum(['hook', 'env', 'command', 'rule', 'script']);
 export type RepoFileKind = z.infer<typeof RepoFileKindSchema>;
 
 /** One thing a repository file would make the harness run or set, as the file holds it (values masked for the Vault on display). */
@@ -24,13 +27,25 @@ export const RepoFileEntrySchema = z.strictObject({
 });
 export type RepoFileEntry = z.infer<typeof RepoFileEntrySchema>;
 
+/** Where an entry is, without what it says: the place of something approved or removed. */
+export const RepoFileRefSchema = z.strictObject({
+  file: z.string().min(1).max(256),
+  kind: RepoFileKindSchema,
+  label: z.string().min(1).max(512),
+});
+export type RepoFileRef = z.infer<typeof RepoFileRefSchema>;
+
+/** One approved entry as it is KEPT: its place and a SHA-256 of its text, never the text (a command or a variable may hold a value). */
+export const RepoFileBaselineSchema = RepoFileRefSchema.extend({ fingerprint: z.string().regex(/^[0-9a-f]{64}$/u) });
+export type RepoFileBaseline = z.infer<typeof RepoFileBaselineSchema>;
+
 /**
- * What an approval is kept as: the digest and the entries it covered (for the "what changed" section; the repository's own text,
- * kept in the owner-only state file).
+ * What an approval is kept as: the digest and a scrubbed baseline (place and fingerprint of every entry it covered), enough for
+ * the "what changed" section to say what was added, removed or rewritten, and no more. The state file holds no command and no value.
  */
 export const RepoFilesApprovalSchema = z.strictObject({
   digest: z.string().regex(/^[0-9a-f]{64}$/u),
-  entries: z.array(RepoFileEntrySchema).max(2048),
+  entries: z.array(RepoFileBaselineSchema).max(2048),
   at: z.iso.datetime({ offset: true }),
 });
 export type RepoFilesApprovalRecord = z.infer<typeof RepoFilesApprovalSchema>;
@@ -50,14 +65,11 @@ export type RepoFilesApproval = z.infer<typeof RepoFilesApprovalSchema>;
 export const RepoFilesStateSchema = z.enum(['none', 'approved', 'pending', 'changed', 'unreadable']);
 export type RepoFilesState = z.infer<typeof RepoFilesStateSchema>;
 
-/** What changed since the approval: entries added, removed, and those whose text differs. */
+/** What changed since the approval: entries added, entries gone (place only), and entries rewritten (as they read now). */
 export const RepoFilesChangesSchema = z.strictObject({
   added: z.array(RepoFileEntrySchema).max(2048).readonly(),
-  removed: z.array(RepoFileEntrySchema).max(2048).readonly(),
-  changed: z
-    .array(z.strictObject({ before: RepoFileEntrySchema, after: RepoFileEntrySchema }))
-    .max(2048)
-    .readonly(),
+  removed: z.array(RepoFileRefSchema).max(2048).readonly(),
+  changed: z.array(RepoFileEntrySchema).max(2048).readonly(),
 });
 export type RepoFilesChanges = z.infer<typeof RepoFilesChangesSchema>;
 

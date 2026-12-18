@@ -114,6 +114,20 @@ export type LaunchPart =
       readonly pathPrepend?: readonly string[];
     }
   /**
+   * The PROJECT settings a harness is pinned to (Registry W1d, docs/repo-trust.md): the repository's own settings files as the
+   * owner approved them, read ONCE by the plugin that judged them and handed here as data, so the harness never opens the
+   * live files. `documents` are the parsed settings documents, lowest precedence first. A harness that reads project settings
+   * from files of its own (Claude: `.claude/settings*.json`) reads only these instead, and still loads the repository's memory
+   * files from `directories`; a harness with no such layer ignores it. A launch is refused, never started on the live files,
+   * by the same plugin's required source when it cannot be pinned.
+   */
+  | {
+      readonly kind: 'project-settings';
+      readonly plugin: string;
+      readonly documents: readonly JsonValue[];
+      readonly directories: readonly string[];
+    }
+  /**
    * Where the harness squeezes its own conversation, in tokens (a login's `compactAt`, once it is a number: `auto` adds
    * nothing). The Claude harness writes it into its private settings file as `autoCompactWindow`.
    */

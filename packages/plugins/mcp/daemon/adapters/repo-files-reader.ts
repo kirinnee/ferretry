@@ -1,12 +1,14 @@
 /**
- * A ferret's repository harness files — `.claude/settings.json`, `.claude/settings.local.json` and the `.codex/rules/*.rules` — read
- * through the ferret's own `work` root, which resolves links before every read and refuses one that leaves the folder, a device
+ * A ferret's repository harness files — `.claude/settings.json`, `.claude/settings.local.json` (in its folder and in the main
+ * checkout of a linked worktree), the plain files of its folder its commands name, and the `.codex/rules/*.rules` — read
+ * through the ferret's own `work` root (the main checkout, which is outside it, through the kernel's `imports` root scoped to
+ * that folder, and only the two settings names), which resolves links before every read and refuses one that leaves the folder, a device
  * file and a name outside the fence. Read-only. FAIL CLOSED: a file that is there and cannot be read the way the harness reads it
  * (a link, not a regular file, too large, not JSON, a folder inside the rules folder) is {@link McpDocumentUnreadable}, never taken
  * for an empty one, because the harness would still read it.
  */
 import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
-import { CODEX_RULES_DIRECTORY } from '../lib/repo-files/surface.ts';
+import { CLAUDE_SETTINGS_FILES, CODEX_RULES_DIRECTORY } from '../lib/repo-files/surface.ts';
 import type { RepoFilesReader } from '../lib/repo-files/service.ts';
 import { McpDocumentUnreadable } from '../lib/inventory/service.ts';
 import type { FerretRoot } from './project-files.ts';
@@ -19,14 +21,24 @@ const RULES_SUFFIX = '.rules';
 const MAX_RULE_FILES = 256;
 
 export class RootRepoFilesReader implements RepoFilesReader {
-  /** `open(ferret, folder)` is the ferret's `work` root and the folder it is rooted at. */
-  constructor(private readonly open: (ferret: string, folder: string) => FerretRoot) {}
+  /**
+   * `open(ferret, folder)` is the ferret's `work` root and the folder it is rooted at; `outside(folder)` is a read-only root
+   * scoped to a folder that is NOT the ferret's (the main checkout), anchored at it.
+   */
+  constructor(
+    private readonly open: (ferret: string, folder: string) => FerretRoot,
+    private readonly outside: (folder: string) => RootHandle,
+  ) {}
 
-  async json(ferret: string, folder: string, relative: string): Promise<unknown> {
-    const path = `${folder.replace(/\/+$/u, '')}/${relative}`;
+  async json(ferret: string, folder: string, relative: string, outside?: string): Promise<unknown> {
+    const base = (outside ?? folder).replace(/\/+$/u, '');
+    const path = `${base}/${relative}`;
     try {
-      const held = this.open(ferret, folder);
-      const resolved = this.#resolve(held, folder, relative, path);
+      // The only names read anywhere but the ferret's own folder: Claude's two settings files, never a path with a step in it.
+      if (outside !== undefined && !CLAUDE_SETTINGS_FILES.includes(relative))
+        throw new McpDocumentUnreadable(`${path} is not a settings file Ferretry reads.`);
+      const held = outside === undefined ? this.open(ferret, folder) : { root: this.outside(base), base };
+      const resolved = this.#resolve(held, base, relative, path);
       const text = await this.#text(held.root, resolved, path);
       if (text === undefined || text.trim() === '') return null;
       try {
@@ -35,6 +47,18 @@ export class RootRepoFilesReader implements RepoFilesReader {
         // The parser's message can quote the document.
         throw new McpDocumentUnreadable(`${path} is not valid JSON.`);
       }
+    } catch (error) {
+      throw unreadableDocument(path, error);
+    }
+  }
+
+  async file(ferret: string, folder: string, relative: string): Promise<string | null> {
+    const path = `${folder.replace(/\/+$/u, '')}/${relative}`;
+    try {
+      if (relative.startsWith('/') || relative.split('/').some(part => part === '' || part === '.' || part === '..'))
+        throw new McpDocumentUnreadable(`${path} is not a path inside the folder.`);
+      const held = this.open(ferret, folder);
+      return (await this.#text(held.root, this.#resolve(held, folder, relative, path), path)) ?? null;
     } catch (error) {
       throw unreadableDocument(path, error);
     }

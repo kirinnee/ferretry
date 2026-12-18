@@ -173,8 +173,9 @@ export default definePlugin({
       route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve', {
         minimum: 'operator',
         caller: 'person',
-        // What it approves is code that runs as the ferret: the same capability (and passkey step-up from a remote device) as approving a server.
-        capability: cap('filesystem', 'configure'),
+        // What it approves is code that runs as the ferret, durably, and the tap starts the ferrets that were refused for it: a
+        // setting of the FLEET, so fleet.configure (with the ordinary passkey step-up of a governed device), never filesystem.configure.
+        capability: cap('fleet', 'configure'),
         noStore: true,
         audit: audit(MCP_AUDIT.approveRepoFiles),
         guard: { none: 'whether it is approved now and how many ferrets started again; no command' },

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
+import { CAPABILITY_NAMES, type CapabilityGrants, decideCapability } from '@ferretry/core-gate/contract';
 import { McpInventoryRefusal } from '../../../daemon/lib/inventory/service.ts';
+import manifest from '../../../manifest.ts';
 import { repoFilesRoutes } from '../../../daemon/routes.ts';
 
 /** The two routes of a repository's harness files: read what they would run, approve exactly that. */
@@ -52,5 +54,69 @@ describe('the repository-files routes', () => {
     await expect(
       routes['POST /v1/ferrets/:ferretId/mcp/repo-files/approve'](call({ digest: 'nope' })),
     ).rejects.toBeDefined();
+  });
+});
+
+/**
+ * THROUGH ADMISSION (Gate's one grant rule, with the route's own declared demand): approving lets repository code run and starts
+ * ferrets, so a governed device needs the FLEET's configure axis — a device holding filesystem.configure alone is refused.
+ */
+describe('who may approve (the route’s declared capability through Gate’s grant rule)', () => {
+  const descriptor = manifest.actions.routes.find(
+    candidate => candidate.key === 'POST /v1/ferrets/:ferretId/mcp/repo-files/approve',
+  );
+  const demand = {
+    capability: descriptor?.capability?.capability as never,
+    axis: descriptor?.capability?.axis as 'use' | 'configure',
+  };
+  const all = (grant: { use: boolean; configure: boolean }): CapabilityGrants =>
+    Object.fromEntries(CAPABILITY_NAMES.map(name => [name, grant])) as CapabilityGrants;
+  const device = (only: Partial<Record<(typeof CAPABILITY_NAMES)[number], { use: boolean; configure: boolean }>>) =>
+    ({ ...all({ use: false, configure: false }), ...only }) as CapabilityGrants;
+  const governed = (deviceGrants: CapabilityGrants, stepUp = true) =>
+    decideCapability(demand, {
+      grants: all({ use: true, configure: true }),
+      governed: true,
+      hostLocal: false,
+      stepUp,
+      device: deviceGrants,
+    });
+
+  test('the demand is fleet.configure', () => {
+    expect(String(demand.capability)).toContain('fleet');
+    expect(demand.axis).toBe('configure');
+  });
+
+  test('a device with filesystem.configure only is refused, and so is one with fleet.use only', () => {
+    expect(governed(device({ filesystem: { use: true, configure: true } }))).toEqual({
+      allowed: false,
+      refusal: 'device-not-granted',
+    });
+    expect(governed(device({ fleet: { use: true, configure: false } }))).toEqual({
+      allowed: false,
+      refusal: 'device-not-granted',
+    });
+  });
+
+  test('a device with fleet.configure is admitted only with the passkey step-up', () => {
+    const fleet = device({ fleet: { use: true, configure: true } });
+    expect(governed(fleet)).toEqual({ allowed: true, refusal: 'granted', steppedUp: true });
+    expect(governed(fleet, false)).toEqual({ allowed: false, refusal: 'step-up-required' });
+  });
+
+  test('reading what the files would run stays a filesystem use', () => {
+    const read = manifest.actions.routes.find(
+      candidate => candidate.key === 'GET /v1/ferrets/:ferretId/mcp/repo-files',
+    );
+    const readDemand = { capability: read?.capability?.capability as never, axis: read?.capability?.axis as 'use' };
+    expect(
+      decideCapability(readDemand, {
+        grants: all({ use: true, configure: true }),
+        governed: true,
+        hostLocal: false,
+        stepUp: false,
+        device: device({ filesystem: { use: true, configure: false } }),
+      }).allowed,
+    ).toBe(true);
   });
 });

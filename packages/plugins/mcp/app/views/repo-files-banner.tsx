@@ -38,17 +38,17 @@ function Changes({ changes }: { readonly changes: NonNullable<RepoFilesRead['cha
           <Entry entry={entry} />
         </div>
       ))}
-      {changes.changed.map(({ before, after }) => (
-        <div key={`c:${after.file}:${after.label}`} data-repo-files-rewritten={after.label}>
-          <span className="text-meta text-muted">Rewritten in {after.file}: was</span>
-          <code className="block whitespace-pre-wrap break-all font-mono text-2xs text-muted">{before.text}</code>
-          <Entry entry={after} />
+      {changes.changed.map(entry => (
+        <div key={`c:${entry.file}:${entry.label}`} data-repo-files-rewritten={entry.label}>
+          <span className="text-meta text-muted">Rewritten in {entry.file}: it now says</span>
+          <Entry entry={entry} />
         </div>
       ))}
       {changes.removed.map(entry => (
         <div key={`r:${entry.file}:${entry.label}`} data-repo-files-removed={entry.label}>
-          <span className="text-meta text-muted">Gone from {entry.file}</span>
-          <Entry entry={entry} />
+          <span className="text-meta text-muted">
+            Gone from {entry.file}: {entry.label} · {REPO_FILE_KIND_WORD[entry.kind]}
+          </span>
         </div>
       ))}
     </div>

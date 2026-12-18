@@ -130,9 +130,9 @@ describe('mcp contract', () => {
 });
 
 describe('the repository-files routes (REG-W1d)', () => {
-  test('reading is a filesystem use by anyone; approving is a person’s filesystem configure, audited', () => {
+  test('reading is a filesystem use by anyone; approving is a person’s FLEET configure (it runs repository code and starts ferrets), audited', () => {
     expect(demand('GET /v1/ferrets/:ferretId/mcp/repo-files')).toBe('filesystem.use');
-    expect(demand('POST /v1/ferrets/:ferretId/mcp/repo-files/approve')).toBe('filesystem.configure');
+    expect(demand('POST /v1/ferrets/:ferretId/mcp/repo-files/approve')).toBe('fleet.configure');
     expect(route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve')?.caller).toBe('person');
     expect(route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve')?.audit as unknown).toEqual({
       record: 'fleet.configured:mcp-approve-repo-files',

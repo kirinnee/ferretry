@@ -19,6 +19,7 @@ import {
   channelsOn,
   HOME_FILES,
   launchCommand,
+  projectPinOf,
   settingsFlags,
 } from '../../lib/harness/launch.ts';
 import { HarnessUpdateRefusal } from '../../lib/update/service.ts';
@@ -70,6 +71,7 @@ export const lifecyclePart = (
       dangerousRmWaiver: inputs.dangerousRmWaiver,
       conversation,
       readable: spec.readable,
+      pin: projectPinOf(spec.parts),
     });
     // What the pane runs as it execs on: `env`, the seed shell, then Claude (a first turn is typed only into that chain).
     const execChain = [API_KEY_SEED_SHELL, found.binary].map(path => path.slice(path.lastIndexOf('/') + 1));
