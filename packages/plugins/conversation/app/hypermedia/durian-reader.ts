@@ -244,14 +244,15 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
    * streaming) is shown as its own plain text until its reading comes: the older document, whatever it said, is never drawn under
    * the new text's proof provider, and the box keeps the layout steady meanwhile. Two exceptions keep what is the SAME message:
    *  - a STREAMING ask keeps the last document it drew (an older prefix of the text it is for; the order rule stops a jump back);
-   *  - the text that ENDS a stream (it starts with the streamed prefix last drawn) keeps that prefix drawn, or the chat would blink
-   *    to plain text at the end of every message.
+   *  - a text that EXTENDS the one last drawn (it starts with that document's source: the end of a stream, or a message that grows
+   *    without the busy flag) keeps that prefix drawn, or the chat would blink to plain text at the end of every message and a live
+   *    fence (an html frame) would unmount on every step. The drawn prefix is still all true of the new text, so it is not a rewrite.
    */
   const held = (slot: Slot, source: string, arriving: boolean): Reading | undefined => {
     const drawn = slot.drawn;
     if (drawn?.kind !== 'rich') return undefined;
     if (arriving || drawn.source === source) return drawn;
-    return slot.drawnArriving && source.startsWith(drawn.source) ? drawn : undefined;
+    return drawn.source !== '' && source.startsWith(drawn.source) ? drawn : undefined;
   };
   const keep = (slot: Slot, order: number, source: string, arriving: boolean, reading: Reading): void => {
     settled[arriving ? 1 : 0].set(source, reading);

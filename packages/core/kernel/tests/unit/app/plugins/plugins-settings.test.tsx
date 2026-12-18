@@ -104,7 +104,8 @@ describe('the view', () => {
     expect(markup).toContain('Live replies');
     expect(markup).toContain('Replies appear as they are written.');
     expect(markup).toContain('Needed by: Speaker');
-    expect(markup).toContain('Always on');
+    expect(markup).toContain('Built in');
+    expect(markup).toContain('Required');
     expect(markup).toContain('This machine does not report it.');
     expect(markup.match(/role="switch"/gu)).toHaveLength(2);
     expect(markup).not.toContain('data-plugins-banner');
@@ -124,7 +125,13 @@ describe('the view', () => {
     expect(draw(restarting, { slow: true })).toContain('taking longer than usual');
     expect(draw(restarting, { slow: true })).toContain('fy daemon restart');
     // No switch can be pressed while the machine restarts.
-    expect(draw(restarting).match(/<button[^>]*role="switch"[^>]*disabled/gu)).toHaveLength(2);
+    // `disabled=""` is the attribute; the class `disabled:cursor-not-allowed` is on every switch and proves nothing.
+    expect(draw(restarting).match(/<button[^>]*role="switch"[^>]*disabled=""/gu)).toHaveLength(2);
+    expect(draw(FRESH).match(/<button[^>]*role="switch"[^>]*disabled=""/gu)).toBeNull();
+    // An open confirm is not shown while the machine restarts, so its button cannot send a switch.
+    const confirm = { plugin: 'voice', to: 'off' as const, sentence: 'x', ids: ['streaming'] };
+    expect(draw(FRESH, { confirm })).toContain('data-plugins-confirm');
+    expect(draw(restarting, { confirm })).not.toContain('data-plugins-confirm');
     expect(draw({ ...FRESH, phase: 'applied' })).toContain('Applied');
   });
 });

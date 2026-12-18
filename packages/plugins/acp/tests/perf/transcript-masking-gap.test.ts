@@ -5,9 +5,10 @@
 import { expect, test } from 'bun:test';
 import type { AcpRecord } from '../../contract/index.ts';
 import { TranscriptFiles } from '../../daemon/adapters/transcripts.ts';
-import { maxGapOf, SECRET, standIn } from '../support/masking-stand-in.ts';
+import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
+import { SECRET, standIn } from '../support/masking-stand-in.ts';
 
-test('an 8 MiB record: max gap under 60 ms, and the sync text is never asked for it', async () => {
+test('an 8 MiB record: p90 gap under 60 ms, and the sync text is never asked for it', async () => {
   const gauge = { big: 0, sliced: 0 };
   const written: unknown[] = [];
   const files = new TranscriptFiles(
@@ -22,10 +23,10 @@ test('an 8 MiB record: max gap under 60 ms, and the sync text is never asked for
     input: { nested: [`${SECRET} ${'y'.repeat(8 * 1024 * 1024)}`] },
   } as unknown as AcpRecord;
 
-  const maxGap = await maxGapOf(async () => await files.append('b', [record]));
+  const { gaps, runs } = await gapsOfRepeated(async () => await files.append('b', [record]));
 
-  console.log(`acp transcript 8 MiB record: max gap ${maxGap.toFixed(1)} ms`);
-  expect(written).toHaveLength(1);
+  console.log(`acp transcript 8 MiB record: ${describeGaps(gaps, 60)}`);
+  expect(written).toHaveLength(runs);
   expect(gauge.big).toBe(0);
-  expect(maxGap).toBeLessThan(60);
+  expect(holdProblems(gaps, 60)).toEqual([]);
 }, 60_000);

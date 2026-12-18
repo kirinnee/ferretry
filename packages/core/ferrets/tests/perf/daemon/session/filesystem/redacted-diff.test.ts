@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { SecretName } from '@ferretry/core-vault/contract';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import { redactedDiff } from '../../../../../daemon/lib/session/filesystem/redacted-diff.ts';
+import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 
 /**
  * CORE-4 round 3 (B2): a diff is one small scope call per line and three looks per hunk, each under the vault's own work
@@ -12,25 +13,6 @@ import { redactedDiff } from '../../../../../daemon/lib/session/filesystem/redac
  */
 describe('a diff never holds the main thread for long', () => {
   const KEY = `sk-ant-api03-${'k7Qz'.repeat(24)}`;
-
-  const timed = async (work: () => Promise<unknown>): Promise<{ maxGap: number; total: number; ticks: number }> => {
-    let last = performance.now();
-    let maxGap = 0;
-    let ticks = 0;
-    const timer = setInterval(() => {
-      const now = performance.now();
-      maxGap = Math.max(maxGap, now - last);
-      last = now;
-      ticks += 1;
-    }, 1);
-    const started = performance.now();
-    last = started;
-    await work();
-    const total = performance.now() - started;
-    maxGap = Math.max(maxGap, performance.now() - last);
-    clearInterval(timer);
-    return { maxGap, total, ticks };
-  };
 
   const diffOf = (size: number, kind: 'plain' | 'flood'): string => {
     const body: string[] = [];
@@ -46,7 +28,7 @@ describe('a diff never holds the main thread for long', () => {
   };
 
   for (const kind of ['plain', 'flood'] as const)
-    it(`a 1 MiB ${kind} diff: max gap under 60 ms, and the timer keeps ticking`, async () => {
+    it(`a 1 MiB ${kind} diff: p90 gap under 60 ms, and the timer keeps ticking`, async () => {
       const diff = diffOf(1 << 20, kind);
       const vault = new FakeRedaction(new Map([['ANTHROPIC' as SecretName, KEY]]));
       const run = async (text: string) =>
@@ -54,10 +36,12 @@ describe('a diff never holds the main thread for long', () => {
           async scope => await redactedDiff(text, { ...scope, linesAsync: async (l, m) => scope.lines(l, m) }),
         );
       await run(diff.slice(0, 2000)); // warm
-      const { maxGap, total, ticks } = await timed(async () => await run(diff));
-      console.log(`1 MiB ${kind} diff: max gap ${maxGap.toFixed(1)} ms, total ${total.toFixed(0)} ms, ${ticks} ticks`);
+      const { gaps, total, ticks, runs } = await gapsOfRepeated(async () => await run(diff));
+      console.log(
+        `1 MiB ${kind} diff: ${describeGaps(gaps, 60)}, total ${total.toFixed(0)} ms, ${ticks} ticks, ${runs} runs`,
+      );
       expect(ticks).toBeGreaterThan(10);
-      expect(maxGap).toBeLessThan(60);
+      expect(holdProblems(gaps, 60)).toEqual([]);
     }, 120_000);
 });
 

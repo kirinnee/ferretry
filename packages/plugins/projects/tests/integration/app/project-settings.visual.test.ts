@@ -89,7 +89,8 @@ const STATES: readonly {
     query: 'view=settings&setup=done',
     waitFor: phone => (phone ? '[data-settings-summary="defaults"]' : '[data-defaults-runtime] button'),
     check: async (page, phone) => {
-      expect(await page.locator('[data-settings-section]').count()).toBe(6);
+      expect(await page.locator('[data-settings-section]').count()).toBe(8);
+      expect(await page.locator('[data-settings-section="archive"]').count(), 'the archive section').toBe(1);
       expect(await page.locator('[data-settings-section="merging"]').count(), 'the merge-consent section').toBe(1);
       if (phone) {
         expect(await page.locator('[data-settings-summary="repos"]').innerText()).toBe('3 repos');

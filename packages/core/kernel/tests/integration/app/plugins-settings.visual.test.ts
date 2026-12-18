@@ -67,7 +67,7 @@ const VIEWPORTS = [
 const VIEWS = [
   {
     view: 'list',
-    words: ['Live replies', 'Needed by: Speaker', 'Always on', 'Words appear as the agent writes them.'],
+    words: ['Live replies', 'Needed by: Speaker', 'Built in', 'Required', 'Words appear as the agent writes them.'],
   },
   {
     view: 'restart',
@@ -153,8 +153,20 @@ describe('Settings › Plugins', () => {
                 expect(entry.height).toBeGreaterThanOrEqual(44);
                 expect(entry.inside, `${entry.label}'s switch is inside the window`).toBe(true);
               }
-              const always = await tab.evaluate(() => document.querySelectorAll('[data-plugin-always-on]').length);
-              expect(always).toBe(2);
+              const always = await tab.evaluate(() =>
+                [...document.querySelectorAll<HTMLElement>('[data-plugin-always-on]')].map(
+                  mark =>
+                    (mark.closest('[data-setting-row]')?.getBoundingClientRect().right ?? Number.NaN) -
+                    mark.getBoundingClientRect().right,
+                ),
+              );
+              expect(always).toHaveLength(2);
+              // "Required" ends in the switches' column (a switch's track sits a few px inside its 44px target).
+              for (const gap of always)
+                expect(
+                  Math.abs(gap - (gaps[0] ?? 0)),
+                  `"Required" is in the switch column (${gap} vs ${gaps[0]})`,
+                ).toBeLessThanOrEqual(8);
             }
             if (view === 'restart') {
               // The list is long: the banner stays in view while the person scrolls to the row they changed.

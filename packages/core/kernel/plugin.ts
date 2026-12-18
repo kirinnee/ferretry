@@ -320,7 +320,7 @@ export default definePlugin({
   ui: {
     settings: [
       settingsTab('name', { icon: 'tag', group: 'general', label: 'Name', order: 10 }),
-      settingsTab('simple', { icon: 'message-square', group: 'general', label: 'Simple mode', order: 11 }),
+      settingsTab('simple', { icon: 'messages', group: 'general', label: 'Simple mode', order: 11 }),
       settingsTab('plugins', { icon: 'plug-zap', group: 'general', label: 'Plugins', order: 20 }),
       settingsTab('doctor', { icon: 'stethoscope', group: 'health', label: 'Doctor', order: 80 }),
       settingsTab('host-checks', { icon: 'server', group: 'health', label: 'Host checks', order: 81 }),

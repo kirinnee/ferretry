@@ -137,7 +137,7 @@ export function PluginsSettingsView({
           </Button>
         </div>
       ) : null}
-      {confirm === undefined ? null : (
+      {confirm === undefined || state.phase === 'restarting' ? null : (
         <div
           role="alertdialog"
           aria-label={confirmQuestion(confirm, titleOf)}
@@ -195,7 +195,7 @@ export function PluginsSettingsView({
         ))}
       </SettingGroup>
       {core.length === 0 ? null : (
-        <SettingGroup label="Always on">
+        <SettingGroup label="Built in">
           {core.map(row => (
             <PluginRowView key={row.id} row={row} state={state} busy={false} onSwitch={onSwitch} />
           ))}
@@ -228,8 +228,10 @@ function PluginRowView({
       dataAttributes={{ 'data-plugin': row.id }}
       control={labelId =>
         row.core ? (
-          <span className="text-cell font-semibold text-muted" data-plugin-always-on="">
-            Always on
+          <span className="flex flex-1 justify-end" data-plugin-control="">
+            <span className="text-cell font-semibold text-muted" data-plugin-always-on="">
+              Required
+            </span>
           </span>
         ) : row.on === undefined ? null : (
           <span className="flex flex-1 justify-end" data-plugin-control="">
@@ -339,6 +341,8 @@ export function PluginsSettings({
   const restart = useCallback(async (): Promise<void> => {
     setRestartProblem(undefined);
     setSlow(false);
+    // A question left open when the restart is pressed must not be answerable while the machine restarts.
+    setConfirm(undefined);
     session.dispatch({ kind: 'restarting' });
     try {
       await client.call('POST /v1/daemon/restart');
