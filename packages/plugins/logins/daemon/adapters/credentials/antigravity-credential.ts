@@ -36,7 +36,7 @@ export function antigravityCredentialSource(roots: Pick<RootsPort, 'shareCredent
         return {
           kind: 'unavailable',
           sentence: absent(error)
-            ? 'Antigravity is not signed in on this machine; run agy in your terminal to sign in, then start the ferret again'
+            ? 'Antigravity is not signed in on this machine; run agy in your terminal to sign in, then start the ferret again.'
             : "Antigravity's sign-in files cannot be shared safely on this machine; check them in your terminal, then start the ferret again",
         };
       }

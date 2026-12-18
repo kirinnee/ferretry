@@ -18,16 +18,17 @@ describe('logins contract', () => {
     expect((await loginsConformance(() => fakeLogins([sampleLogin('work')]))).ok).toBe(true);
   });
 
-  test('the manifest declares eighteen routes (thirteen reads and sign-ins, three reviewed change routes, the two token-login routes) under /v1/logins or /v1/models and the five login keys', () => {
+  test('the manifest declares eighteen routes (thirteen reads and sign-ins, three reviewed change routes, the two token-login routes) under /v1/logins or /v1/models, the five login keys and the one machine.credentials key (antigravity)', () => {
     expect(manifest.actions.routes).toHaveLength(18);
     expect(
       manifest.actions.routes.every(
         declared => declared.path.startsWith('/v1/logins') || declared.path.startsWith('/v1/models'),
       ),
     ).toBe(true);
-    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual(
-      LOGIN_KINDS.map(kind => `logins:${kind}`),
-    );
+    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual([
+      ...LOGIN_KINDS.map(kind => `logins:${kind}`),
+      'machine.credentials:antigravity',
+    ]);
   });
 
   test('both token-login routes are person acts on fleet/configure, never stored, and audited', () => {

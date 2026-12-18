@@ -8,7 +8,7 @@ import { antigravityCredentialSource } from '../../../daemon/adapters/credential
 
 const TOKEN_FILE = 'antigravity-oauth-token-unified';
 const SENTENCE =
-  'Antigravity is not signed in on this machine; run agy in your terminal to sign in, then start the ferret again';
+  'Antigravity is not signed in on this machine; run agy in your terminal to sign in, then start the ferret again.';
 const NOT_SHAREABLE =
   "Antigravity's sign-in files cannot be shared safely on this machine; check them in your terminal, then start the ferret again";
 const cleanup: string[] = [];

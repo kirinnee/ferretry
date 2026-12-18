@@ -41,13 +41,13 @@ export function credentialPlacement(scopedBase: string, file: string, to: string
   return posix.join(scopedBase, file) === to;
 }
 
-/** One direct ferret folder, with a matching identity when supplied; Antigravity always supplies that identity. */
+/**
+ * Whether a handle's scope may receive a credential link. Antigravity: exactly one direct ferret folder whose name is the
+ * ferret's own identity. Every other receiver is exactly as base: any scoped (non-empty) subfolder, judged by the placement.
+ */
 export function credentialScope(plugin: string, subfolder: string | undefined, ferret: string | undefined): boolean {
-  return (
-    typeof subfolder === 'string' &&
-    /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(subfolder) &&
-    (ferret === undefined ? plugin !== 'antigravity' : ferret === subfolder)
-  );
+  if (plugin !== 'antigravity') return typeof subfolder === 'string' && subfolder !== '';
+  return typeof subfolder === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(subfolder) && ferret === subfolder;
 }
 
 export const CREDENTIAL_DESCRIPTOR_REQUIRED =
