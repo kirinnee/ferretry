@@ -28,3 +28,5 @@ packages/plugins/conversation/app/render/fy-render-map-model.ts::readMap  <- pac
 
 packages/app/src/prose/highlight.ts  # highlight.js's YAML grammar: it colours code for display and never builds a value from the text
 packages/core/kernel/host/plugin-child.ts  # loads a declared worker program by the embedded name the REGISTRY gave it (a bare stem matched against it, never a path or text read from disk), so it cannot be pointed at a .yaml
+
+packages/app/scripts/plugin-frame-shell/bootstrap.ts  # runs inside a sealed browser frame: its one dynamic import() takes a blob: URL it made itself from the plugin code the parent sent as data, never a path on any disk, so it cannot be pointed at a .yaml

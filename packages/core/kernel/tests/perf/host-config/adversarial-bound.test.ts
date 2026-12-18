@@ -2,9 +2,20 @@
  * The SPEED half of `../../unit/host-config/adversarial-bound.test.ts`: every hostile shape at the size cap answers
  * within one hard bound through every door a text comes in by, and a text far over the cap is refused as fast as one at
  * it. The answers (the last good version stays, the fixed sentence) are held here at the size cap and in unit on small shapes.
+ *
+ * The DOOR tests (validate/write, reload/read) already keep the best of up to three CPU samples (a stricter statistic than
+ * a max) and are unchanged. The tests that timed ONE call against the bound (the word-shape mask and flag rule, the write
+ * and read doors on word shapes, the text over the cap) now time many calls and judge them with `callProblems`:
+ *   - the text over the cap is refused before anything reads it (microseconds a call): 101 calls and a p99, same text and bound;
+ *   - the word-shape tests cost tens to hundreds of ms a call, so a p99 of 101 calls was ~70 minutes; they run 11 calls and a p90
+ *     on a fixture of HALF the cap under HALF the bound (1500 ms): the passes are linear in the text (measured, p90 of 11:
+ *     see the pull request), so a half-size text under a half bound proves what the full one did. A quadratic pass costing C at
+ *     the cap costs C/4 at half against a bound of 750, so it fails from C > 3 s (was 1.5 s); the slow shapes this guards
+ *     (seconds to days at the cap) still fail.
  */
 import { describe, expect, test } from 'bun:test';
 import { findFlagSecrets } from '@ferretry/std/credential-words';
+import { callProblems, describeCalls, P90_CALLS, P99_CALLS, timeCallsSync } from '@ferretry/std/testing/gaps';
 import { CONFIG_FILE_MAX_BYTES, readConfigText } from '@ferretry/std/yaml';
 import { checkConfigText } from '../../../host/config/check.ts';
 import { shownConfigText } from '../../../host/config/shown-text.ts';
@@ -23,6 +34,12 @@ import { openDef } from '../../unit/host-config/masked-support.ts';
 
 /** A hard bound per call, far above one linear pass: the slow shapes this guards took seconds to days at this size. */
 const BOUND_MS = 1500;
+/** The word-shape tests' text is this fraction of the size cap, and their bound is `BOUND_MS` times it (the passes are linear). */
+const SIZE_FRACTION = 1 / 2;
+const WORD_CAP = CONFIG_FILE_MAX_BYTES * SIZE_FRACTION;
+const WORD_BOUND_MS = BOUND_MS * SIZE_FRACTION;
+/** Calls per word-shape series: each costs tens to hundreds of ms, so 11 and a p90. */
+const WORD_CALLS = P90_CALLS;
 
 /**
  * The CPU the main thread spends in `act`, in ms (everything here is in memory, so all of it is on the main thread). A
@@ -57,12 +74,6 @@ async function bestOf(sample: (attempt: number) => Promise<number>): Promise<num
     best = Math.min(best, await sample(attempt));
   }
   return best;
-}
-
-function timedSync(act: () => void): number {
-  const started = performance.now();
-  act();
-  return performance.now() - started;
 }
 
 describe('every hostile shape at the size cap answers within the bound, at every door', () => {
@@ -128,32 +139,49 @@ describe('a text over the size cap is refused before anything reads it, as fast 
   const overInBytes = `note: ${'é'.repeat(CONFIG_FILE_MAX_BYTES / 2)}`;
 
   test(`the check answers in under ${BOUND_MS} ms, a text sixty-four times the cap included`, () => {
-    for (const text of [over, overInBytes, ' '.repeat(64 * CONFIG_FILE_MAX_BYTES)])
-      expect(timedSync(() => checkConfigText(voiceDef, 'voice.yaml', text, 'fy'))).toBeLessThan(BOUND_MS);
+    for (const text of [over, overInBytes, ' '.repeat(64 * CONFIG_FILE_MAX_BYTES)]) {
+      // Refused before the text is read: microseconds a call, so 101 calls and a p99.
+      const { durations } = timeCallsSync(() => checkConfigText(voiceDef, 'voice.yaml', text, 'fy'), P99_CALLS);
+      expect(callProblems(durations, BOUND_MS)).toEqual([]);
+    }
   });
 });
 
 describe('T-A10 the kernel word cutter and the flag rule stay linear on hostile words', () => {
   for (const [label, unit] of UNITS) {
-    for (const [shape, text] of wordShapes(unit, CONFIG_FILE_MAX_BYTES)) {
-      test(`T-A10 CFG-LEAK-R ${label}, ${shape}: the mask and findFlagSecrets each answer in under ${BOUND_MS} ms`, () => {
-        expect(timedSync(() => shownConfigText(openDef, 'open.yaml', text, 'fy'))).toBeLessThan(BOUND_MS);
+    for (const [shape, text] of wordShapes(unit, WORD_CAP)) {
+      test(`T-A10 CFG-LEAK-R ${label}, ${shape}: the mask and findFlagSecrets each answer in under ${WORD_BOUND_MS} ms`, () => {
+        const masks = timeCallsSync(() => shownConfigText(openDef, 'open.yaml', text, 'fy'), WORD_CALLS).durations;
+        console.info(`mask ${label}, ${shape}: ${describeCalls(masks, WORD_BOUND_MS)}`);
+        expect(callProblems(masks, WORD_BOUND_MS)).toEqual([]);
         const read = readConfigText(text);
-        if (read.ok) expect(timedSync(() => findFlagSecrets(read.read.value))).toBeLessThan(BOUND_MS);
+        if (read.ok) {
+          const flags = timeCallsSync(() => findFlagSecrets(read.read.value), WORD_CALLS).durations;
+          console.info(`flags ${label}, ${shape}: ${describeCalls(flags, WORD_BOUND_MS)}`);
+          expect(callProblems(flags, WORD_BOUND_MS)).toEqual([]);
+        }
       });
     }
   }
 
   for (const [label, unit] of UNITS)
-    test(`T-A10 CFG-LEAK-W ${label}: the write door answers a hostile text at the cap within the bound, and the read door after it`, async () => {
-      const agent = await mcpWorld();
-      for (const [, text] of wordShapes(unit, CONFIG_FILE_MAX_BYTES)) {
-        const write = await timed(() =>
-          agent.run(call({ tool: 'config.write', path: 'mcp/srv.yaml', text }), ferretStanding),
-        );
-        expect(write).toBeLessThan(BOUND_MS);
-        const read = await timed(() => agent.run(call({ tool: 'config.read', path: 'mcp/srv.yaml' }), ferretStanding));
-        expect(read).toBeLessThan(BOUND_MS);
+    test(`T-A10 CFG-LEAK-W ${label}: the write door answers a hostile text at half the cap within the bound, and the read door after it`, async () => {
+      for (const [shape, text] of wordShapes(unit, WORD_CAP)) {
+        // A check one load made is remembered, and a second call on the same world would measure the memo, not the
+        // pass (see `bestOf`): each call is a world of its own, loaded, written to, then read.
+        const writes: number[] = [];
+        const reads: number[] = [];
+        for (let attempt = 0; attempt < WORD_CALLS; attempt += 1) {
+          const agent = await mcpWorld();
+          writes.push(
+            await timed(() => agent.run(call({ tool: 'config.write', path: 'mcp/srv.yaml', text }), ferretStanding)),
+          );
+          reads.push(await timed(() => agent.run(call({ tool: 'config.read', path: 'mcp/srv.yaml' }), ferretStanding)));
+        }
+        console.info(`write ${label}, ${shape}: ${describeCalls(writes, WORD_BOUND_MS)}`);
+        console.info(`read ${label}, ${shape}: ${describeCalls(reads, WORD_BOUND_MS)}`);
+        expect(callProblems(writes, WORD_BOUND_MS)).toEqual([]);
+        expect(callProblems(reads, WORD_BOUND_MS)).toEqual([]);
       }
     });
 });
