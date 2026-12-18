@@ -18,7 +18,11 @@ export function reposRoutes(
   kernel: Pick<KernelPorts, 'roots' | 'paths' | 'spawn'>,
   registry: ProjectRegistry,
   folders: ProjectFolders,
-  scan: ScanDeps = { browser: kernelBrowser(kernel), hostOf: sshHostOf(kernel.spawn) },
+  scan: ScanDeps = {
+    browser: kernelBrowser(kernel),
+    hostOf: sshHostOf(kernel.spawn),
+    rootCommits: folders.gitRootCommits,
+  },
   listChanged: ((id: ProjectId) => void) | undefined,
   jobs: ProjectJobs,
 ): Readonly<

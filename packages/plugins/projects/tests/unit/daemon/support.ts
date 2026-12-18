@@ -76,6 +76,7 @@ export function fakeMachine(
     home: async () => home,
     tempRoots: async () => temp,
     gitRemote: async root => remotes[root],
+    gitRootCommits: async () => undefined,
     isCheckout: async (root, common) => {
       calls.push(`isCheckout ${root}`);
       return repos.get(root) === common && !notCheckouts.includes(root);
@@ -95,10 +96,10 @@ function memoryStore(initial: readonly ProjectInfo[] = []): RegistryStore & { fi
     file: { format: 1, projects: [...initial] } as ProjectsFile,
     read: async () => store.file.projects,
     tombstones: async () => store.file.tombstones ?? [],
-    update: (change: (current: ProjectsFile) => ProjectsFile) => {
+    update: (change: (current: ProjectsFile) => ProjectsFile | Promise<ProjectsFile>) => {
       const run = chain.then(async () => {
         await Promise.resolve();
-        store.file = change(store.file);
+        store.file = await change(store.file);
       });
       chain = run.catch(() => undefined);
       return run;
@@ -148,10 +149,14 @@ export const listingBrowser = (root: string, names: () => readonly string[]): Fo
               : [],
           more: false,
         }),
-        lookup: async () => 'missing',
+        lookup: async rel =>
+          rel === '.git' && names().some(name => path === `${root}/${name}`) ? 'present' : 'missing',
         // Each repository has its own remote, named after its folder: checkouts of ONE remote are one repository.
         readText: async rel => {
-          const name = /^(.+)\/\.git\/config$/u.exec(rel)?.[1];
+          const name =
+            rel === '.git/config'
+              ? names().find(name => path === `${root}/${name}`)
+              : /^(.+)\/\.git\/config$/u.exec(rel)?.[1];
           return name === undefined ? undefined : `[remote "origin"]\n\turl = https://github.com/o/${name}.git\n`;
         },
         hasGit: async name => names().includes(name),

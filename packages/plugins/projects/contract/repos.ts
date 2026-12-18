@@ -47,6 +47,11 @@ export const ProjectRepoSchema = z.strictObject({
   /** Where `origin` points, as `https://<host>/<owner>/<name>`. Never the remote as written: it may carry a token. */
   remote: z.string().min(1).max(2048).optional(),
   provider: z.enum(GIT_PROVIDERS).optional(),
+  /** Root commits identify a repository with no remote. Unknown history is left absent. */
+  rootCommits: z
+    .array(z.string().regex(/^[a-f0-9]{40,64}$/u))
+    .min(1)
+    .optional(),
   /** The SSH nickname (a host in `~/.ssh/config`, such as `github-atomi`) this repository's remote is written with (as written, letter case included), when it resolves to GitHub. */
   via: z
     .string()

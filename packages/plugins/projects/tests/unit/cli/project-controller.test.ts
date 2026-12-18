@@ -57,7 +57,7 @@ class FakeRegistry implements ProjectGateway {
   /** A refusal `move` answers with, once, as the daemon's would arrive (its `code` and its sentence). */
   refuseMove: unknown;
   /** What `git worktree repair` is said to have made of the linked worktrees. */
-  repaired: { repaired: number; left: number } | undefined;
+  repaired: MoveProjectAnswer['worktrees'];
 
   move(id: string, request: MoveProjectRequest): Promise<MoveProjectAnswer> {
     this.moves.push({ id, request });
@@ -213,6 +213,19 @@ describe('fy project move', () => {
     none.gateway.repaired = { repaired: 0, left: 0 };
     await none.controller.move('ferretry', '/srv/a', {});
     should(none.lines).have.length(1);
+  });
+
+  it('should print each worktree path and its exact manual repair command', async () => {
+    const some = harness([FERRETRY]);
+    some.gateway.repaired = {
+      repaired: 0,
+      left: 1,
+      reports: [{ path: '/work/linked', command: "git --git-dir '/work/main/.git' worktree repair '/work/linked'" }],
+    };
+    await some.controller.move('ferretry', '/srv/a', {});
+    should(some.lines[1]).equal(
+      "Review before repair (Git may change other links): /work/linked: git --git-dir '/work/main/.git' worktree repair '/work/linked'",
+    );
   });
 
   it('should show the daemon’s "Move anyway?" for a different repository, move nothing, and say which flag answers it', async () => {

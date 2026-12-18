@@ -43,6 +43,8 @@ export interface ProjectFolders {
    * to `host/owner/name` before anything is kept or said. `undefined` when there is no remote or git cannot say.
    */
   gitRemote(root: string): Promise<string | undefined>;
+  /** Sorted root commit ids, or undefined when history cannot be identified. */
+  gitRootCommits(root: string): Promise<readonly string[] | undefined>;
   /**
    * Whether `root` is a real checkout of the repository whose common directory is `common`: git itself, asked at `root`,
    * names `root` as the work tree's top, the same common directory, and not a bare repository. A folder that merely
@@ -50,11 +52,11 @@ export interface ProjectFolders {
    */
   isCheckout(root: string, common: string): Promise<boolean>;
   /**
-   * `git worktree repair` for the linked worktrees git can find for the repository at `root`, after the repository's folder was
-   * moved (their `.git` files still name the old place). Counts the ones fixed and the ones left (folder gone, or git could not
-   * fix it). Never throws: a host without git, or a folder that is no repository, has nothing repaired and nothing left.
+   * Read-only inspection of linked worktrees after a move. Reports broken or mismatched links with manual repair commands.
+   * Never executes repair: Git can rewrite every inventory entry, including an unrelated checkout at a stale path.
+   * The old/new mapping also locates moved linked checkouts. A host without Git or a non-repository reports nothing.
    */
-  repairWorktrees(root: string): Promise<WorktreeRepair>;
+  repairWorktrees(root: string, moved?: { readonly from: string; readonly to: string }): Promise<WorktreeRepair>;
 }
 
 /** The registry file, read and updated on one serialization chain. */
@@ -63,7 +65,7 @@ export interface RegistryStore {
   read(): Promise<readonly ProjectInfo[]>;
   /** The deleted projects the registry remembers, newest last. Throws when the file is damaged, like `read`. */
   tombstones(): Promise<readonly ProjectTombstone[]>;
-  update(change: (current: ProjectsFile) => ProjectsFile): Promise<void>;
+  update(change: (current: ProjectsFile) => ProjectsFile | Promise<ProjectsFile>): Promise<void>;
 }
 
 export interface RegistryClock {

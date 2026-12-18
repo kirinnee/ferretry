@@ -7,7 +7,10 @@
  *   home: the home-folder question with its two choices; different: "This folder's repo is X; the project's was Y. Move anyway?".
  */
 import { createRoot } from 'react-dom/client';
+import { useState } from 'react';
+import type { MoveProjectAnswer } from '../../../../contract/index.ts';
 import { FolderMissing } from '../../../../app/features/move-folder/folder-missing.tsx';
+import { movedNote } from '../../../../app/features/move-folder/moved-note.ts';
 import { explorerViewPreference } from '../../../../app/features/folder-explorer/explorer-view-preference.ts';
 import type { ProjectsClient } from '../../../../app/lib/client.ts';
 import { PROJECT } from '../../../unit/app/support/client.ts';
@@ -24,6 +27,17 @@ const HOME = '/home/sam';
 const client: ProjectsClient = {
   call: async <Answer,>(route: string, init?: { query?: Record<string, string> }): Promise<Answer> => {
     if (route === 'POST /v1/projects/:id/move') {
+      if (view === 'report') {
+        const path = `/home/sam/${'long-project-name-'.repeat(8)}/linked-checkout`;
+        return {
+          ...PROJECT,
+          worktrees: {
+            repaired: 0,
+            left: 1,
+            reports: [{ path, command: `git --git-dir '/home/sam/project/.git' worktree repair '${path}'` }],
+          },
+        } as Answer;
+      }
       if (view === 'different')
         throw Object.assign(
           new Error(
@@ -50,16 +64,26 @@ const client: ProjectsClient = {
 };
 
 const root = document.getElementById('root');
-if (root !== null) {
-  createRoot(root).render(
+function Scene() {
+  const [answer, setAnswer] = useState<MoveProjectAnswer | null>(null);
+  return (
     <div data-scene-ready="" className="max-w-[720px] p-panel">
-      <FolderMissing
-        client={client}
-        project={{ ...PROJECT, path: '/home/sam/old-place/ferretry' }}
-        onMoved={() => {}}
-      />
-    </div>,
+      {answer === null ? (
+        <FolderMissing
+          client={client}
+          project={{ ...PROJECT, path: '/home/sam/old-place/ferretry' }}
+          onMoved={setAnswer}
+        />
+      ) : (
+        <p className="kt-panel m-0 break-all p-panel text-ui text-muted" role="status" data-moved-note="">
+          {movedNote(answer)}
+        </p>
+      )}
+    </div>
   );
+}
+if (root !== null) {
+  createRoot(root).render(<Scene />);
   const click = (selector: string, then?: () => void) => {
     const found = document.querySelector<HTMLElement>(selector);
     if (found === null) {

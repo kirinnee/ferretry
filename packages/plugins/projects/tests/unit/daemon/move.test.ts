@@ -266,7 +266,7 @@ describe('POST /v1/projects/:id/move', () => {
         scan,
         nobody,
         id => void heard.push(id),
-      )(callWith({ folder: `${HOME}/work/new` }, { id: old })),
+      )(callWith({ folder: `${HOME}/work/new`, confirmDifferent: true }, { id: old })),
     );
     expect(got.status).toBe(200);
     expect(got.json).toMatchObject({ id: old, name: 'Old', path: `${HOME}/work/new`, accounts: [ACCOUNT] });
@@ -287,7 +287,11 @@ describe('POST /v1/projects/:id/move', () => {
           : project,
       ),
     }));
-    await moveRoute(registry, scan, nobody)(callWith({ folder: `${HOME}/work/new` }, { id: old }));
+    await moveRoute(
+      registry,
+      scan,
+      nobody,
+    )(callWith({ folder: `${HOME}/work/new`, confirmDifferent: true }, { id: old }));
     expect(store.file.projects.find(project => project.id === old)?.repos?.[0]?.account).toBe(ACCOUNT);
   });
 
@@ -314,7 +318,11 @@ describe('POST /v1/projects/:id/move', () => {
     const { registry, old, store } = await setup();
     const unreadable = { browser: { ...scan.browser, home: async () => Promise.reject(new Error('no disk')) } };
     const got = answer(
-      await moveRoute(registry, unreadable, nobody)(callWith({ folder: `${HOME}/work/new` }, { id: old })),
+      await moveRoute(
+        registry,
+        unreadable,
+        nobody,
+      )(callWith({ folder: `${HOME}/work/new`, confirmDifferent: true }, { id: old })),
     );
     expect(got.status).toBe(200);
     expect(store.file.projects.find(project => project.id === old)?.path).toBe(`${HOME}/work/new`);
@@ -322,7 +330,9 @@ describe('POST /v1/projects/:id/move', () => {
 
   test('a project moved outside the home folder is looked through only when the call may (no standing: left as it was)', async () => {
     const { registry, old } = await solo();
-    const got = answer(await moveRoute(registry, scan, nobody)(callWith({ folder: '/srv/lib' }, { id: old })));
+    const got = answer(
+      await moveRoute(registry, scan, nobody)(callWith({ folder: '/srv/lib', confirmDifferent: true }, { id: old })),
+    );
     expect(got.status).toBe(200);
     expect(got.json).toMatchObject({ id: old, path: '/srv/lib' });
   });
@@ -335,7 +345,9 @@ describe('POST /v1/projects/:id/move', () => {
       clock += PLAIN_SCAN_MS;
       return now;
     });
-    expect(answer(await slow(callWith({ folder: `${HOME}/work/new` }, { id: old }))).status).toBe(200);
+    expect(
+      answer(await slow(callWith({ folder: `${HOME}/work/new`, confirmDifferent: true }, { id: old }))).status,
+    ).toBe(200);
   });
 
   test('each refusal is the daemon’s sentence with its own code, and the project it names', async () => {
@@ -363,7 +375,11 @@ describe('POST /v1/projects/:id/move', () => {
   test('the home folder is moved to when the person confirms it', async () => {
     const { registry, old } = await solo();
     const got = answer(
-      await moveRoute(registry, scan, nobody)(callWith({ folder: HOME, confirmHome: true }, { id: old })),
+      await moveRoute(
+        registry,
+        scan,
+        nobody,
+      )(callWith({ folder: HOME, confirmHome: true, confirmDifferent: true }, { id: old })),
     );
     expect(got.json).toMatchObject({ id: old, path: HOME });
   });
@@ -382,6 +398,86 @@ describe('POST /v1/projects/:id/move', () => {
 });
 
 describe('POST /v1/projects/:id/move — the same repository?', () => {
+  test('one unchanged repository cannot hide a replacement at another saved path', async () => {
+    const over = await setup();
+    await over.registry.recordRepos(
+      over.old,
+      [
+        { path: 'app', remote: 'https://github.com/o/app' },
+        { path: 'lib', remote: 'https://github.com/o/lib' },
+      ],
+      true,
+    );
+    const browser = listingBrowser(`${HOME}/work/new`, () => ['app', 'lib']);
+    const scan = {
+      browser: {
+        ...browser,
+        open: async (...args: Parameters<typeof browser.open>) => {
+          const opened = await browser.open(...args);
+          return opened.ok
+            ? {
+                ...opened,
+                folder: {
+                  ...opened.folder,
+                  readText: async (path: string, limit: number) =>
+                    (await opened.folder.readText(path, limit))?.replace('/o/lib', '/o/replacement'),
+                },
+              }
+            : opened;
+        },
+      },
+    };
+    expect(
+      await failure(() =>
+        moveRoute(over.registry, scan, nobody)(callWith({ folder: `${HOME}/work/new` }, { id: over.old })),
+      ),
+    ).toMatchObject({ code: 'different_repo' });
+    expect((await over.registry.find(over.old))?.path).toBe(`${HOME}/work/old`);
+  });
+
+  test('local-only repositories compare their recorded root commits', async () => {
+    const over = await setup();
+    const original = 'a'.repeat(40);
+    await over.registry.recordRepos(over.old, [{ path: 'app', rootCommits: [original] }], true);
+    const browser = listingBrowser(`${HOME}/work/new`, () => ['app']);
+    const local = {
+      ...browser,
+      open: async (...args: Parameters<typeof browser.open>) => {
+        const opened = await browser.open(...args);
+        return opened.ok ? { ...opened, folder: { ...opened.folder, readText: async () => undefined } } : opened;
+      },
+    };
+    const call = () => callWith({ folder: `${HOME}/work/new` }, { id: over.old });
+    expect(
+      await failure(() =>
+        moveRoute(over.registry, { browser: local, rootCommits: async () => ['b'.repeat(40)] }, nobody)(call()),
+      ),
+    ).toMatchObject({ code: 'different_repo' });
+    expect(
+      answer(await moveRoute(over.registry, { browser: local, rootCommits: async () => [original] }, nobody)(call()))
+        .status,
+    ).toBe(200);
+  });
+
+  test('the identity vet sees the snapshot on the write serialization chain', async () => {
+    const over = await setup();
+    const pending = over.registry.recordRepos(
+      over.old,
+      [{ path: 'app', remote: 'https://github.com/o/replaced' }],
+      true,
+    );
+    let seen: unknown;
+    const move = over.registry.move(over.old, `${HOME}/work/new`, {
+      vet: async project => {
+        seen = project.repos?.[0]?.remote;
+        return { code: 'different_repo', message: 'Stop' };
+      },
+    });
+    await pending;
+    expect(await move).toMatchObject({ ok: false });
+    expect(seen).toBe('https://github.com/o/replaced');
+  });
+
   // The old project recorded `https://github.com/o/app`; the new folder holds `app` (read as github.com/o/app) unless a test says otherwise.
   const same = { browser: listingBrowser(`${HOME}/work/new`, () => ['app']) };
   const other = { browser: listingBrowser(`${HOME}/work/new`, () => ['lib']) };
@@ -400,7 +496,7 @@ describe('POST /v1/projects/:id/move — the same repository?', () => {
     const refused = await failure(() => move(over, other));
     expect(refused).toMatchObject({ status: 422, code: 'different_repo' });
     expect((refused as { message?: string }).message).toBe(
-      "This folder's repo is github.com/o/lib; the project's was github.com/o/app. Move anyway?",
+      "This folder has no verified repository at app; the project's was github.com/o/app. Move anyway?",
     );
     expect(over.store.file.projects.find(project => project.id === over.old)?.path).toBe(`${HOME}/work/old`);
     expect(over.changes).toEqual([]);
@@ -411,7 +507,7 @@ describe('POST /v1/projects/:id/move — the same repository?', () => {
     const refused = await failure(() => move(over, empty));
     expect(refused).toMatchObject({ status: 422, code: 'different_repo' });
     expect((refused as { message?: string }).message).toBe(
-      "This folder has no repository with a remote; the project's was github.com/o/app. Move anyway?",
+      "This folder has no verified repository at app; the project's was github.com/o/app. Move anyway?",
     );
   });
 
@@ -422,22 +518,22 @@ describe('POST /v1/projects/:id/move — the same repository?', () => {
     expect(got.json).toMatchObject({ id: over.old, path: `${HOME}/work/new`, accounts: [ACCOUNT] });
   });
 
-  test('a project that recorded no remote has nothing to compare, so nothing is asked', async () => {
+  test('a project without a known remote or root commit requires confirmation', async () => {
     const over = await setup();
     await over.registry.recordRepos(over.old, [{ path: 'app' }], true);
-    expect(answer(await move(over, other)).status).toBe(200);
+    expect(await failure(() => move(over, other))).toMatchObject({ code: 'different_repo' });
   });
 
-  test('a folder that is not fully looked through, and showed no repository, cannot be said to differ', async () => {
+  test('an incomplete scan needs confirmation', async () => {
     const over = await setup();
     const unseen = { browser: { ...empty.browser, leaf: async () => 'missing' as const } };
-    expect(answer(await move(over, unseen as typeof same)).status).toBe(200);
+    expect(await failure(() => move(over, unseen as typeof same))).toMatchObject({ code: 'different_repo' });
   });
 
-  test('a look that fails for its own reason does not stop the move', async () => {
+  test('a failed scan needs confirmation', async () => {
     const over = await setup();
     const broken = { browser: { ...same.browser, home: async () => Promise.reject(new Error('no disk')) } };
-    expect(answer(await move(over, broken as typeof same)).status).toBe(200);
+    expect(await failure(() => move(over, broken as typeof same))).toMatchObject({ code: 'different_repo' });
   });
 
   test('a folder outside the home that the daemon cannot decide on is refused with the gate’s own words, and nothing moves', async () => {
@@ -460,6 +556,47 @@ describe('POST /v1/projects/:id/move — the same repository?', () => {
 describe('POST /v1/projects/:id/move — linked worktrees', () => {
   const scan = { browser: listingBrowser(`${HOME}/work/new`, () => ['app']) };
 
+  test('collects worktrees from every discovered clone even when the scan groups their remote', async () => {
+    const over = await setup();
+    const browser = listingBrowser(`${HOME}/work/new`, () => ['app', 'second']);
+    const sameClones = {
+      ...browser,
+      open: async (...args: Parameters<typeof browser.open>) => {
+        const opened = await browser.open(...args);
+        return opened.ok
+          ? {
+              ...opened,
+              folder: {
+                ...opened.folder,
+                readText: async (path: string, limit: number) =>
+                  (await opened.folder.readText(path, limit))?.replace('/o/second', '/o/app'),
+              },
+            }
+          : opened;
+      },
+    };
+    const reports = [
+      { path: '/linked/second', command: 'git --git-dir /new/second/.git worktree repair /linked/second' },
+    ];
+    const calls: string[] = [];
+    const folders = {
+      repairWorktrees: async (root: string) => {
+        calls.push(root);
+        return root.endsWith('/second') ? { repaired: 0, left: 1, reports } : { repaired: 0, left: 0 };
+      },
+    };
+    const got = answer(
+      await moveRoute(
+        over.registry,
+        { browser: sameClones },
+        folders,
+      )(callWith({ folder: `${HOME}/work/new` }, { id: over.old })),
+    );
+    expect((got.json.repos as unknown[]).length).toBe(1);
+    expect(calls).toEqual([`${HOME}/work/new/app`, `${HOME}/work/new/second`, `${HOME}/work/new`]);
+    expect(got.json.worktrees).toEqual({ repaired: 0, left: 1, reports });
+  });
+
   test('git worktree repair runs for each repository of the moved project, and the answer counts them', async () => {
     const over = await setup();
     const spoken = fakeMachine([], {}, [], { repairs: { [`${HOME}/work/new/app`]: { repaired: 2, left: 1 } } });
@@ -467,7 +604,7 @@ describe('POST /v1/projects/:id/move — linked worktrees', () => {
       await moveRoute(over.registry, scan, spoken)(callWith({ folder: `${HOME}/work/new` }, { id: over.old })),
     );
     expect(got.json.worktrees).toEqual({ repaired: 2, left: 1 });
-    expect(spoken.calls).toEqual([`repairWorktrees ${HOME}/work/new/app`]);
+    expect(spoken.calls).toEqual([`repairWorktrees ${HOME}/work/new/app`, `repairWorktrees ${HOME}/work/new`]);
   });
 
   test('a project that is itself the repository repairs at its own folder', async () => {

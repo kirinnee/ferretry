@@ -27,6 +27,8 @@ export const isScannableRepoName = (name: string): boolean => !name.startsWith('
 export interface ScanDeps {
   /** B6's folder port: holds folders open, never lists a link, refuses a folder the verdict does not accept. */
   readonly browser: FolderBrowser;
+  /** Read history only for an accepted checkout that has no remote. */
+  readonly rootCommits?: (root: string) => Promise<readonly string[] | undefined>;
   /**
    * The outside-home decision (`outside-gate.ts`), made on the project folder's RESOLVED real place before anything is held or
    * walked: a refusal is the error it throws and nothing is read. Asked once per scan, and only when the resolved folder is
@@ -76,6 +78,7 @@ interface Group {
   rel: string;
   remote: { remote: string; provider?: ProjectRepo['provider']; via?: string; viaPort?: number } | undefined;
   checkouts: number;
+  rootCommits?: readonly string[];
 }
 
 /** What a checkout's `.git` says, read before the checkout is taken in so `take` does no disk read of its own. */
@@ -147,6 +150,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     const { config, gitFile } = reads;
     const url = config === undefined ? undefined : remoteUrlOfConfig(config);
     const remote = url === undefined ? undefined : await describeRemoteVia(url, hostOf);
+    const rootCommits = remote === undefined ? await deps.rootCommits?.(abs) : undefined;
     const common = gitFile === undefined ? `${abs}/.git` : (commonDirOfGitFile(gitFile, abs) ?? `${abs}/.git`);
     const mine = [
       ...(remote === undefined
@@ -163,7 +167,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
         reasons.add('repos');
         return;
       }
-      group = { rel, remote, checkouts: 0 };
+      group = { rel, remote, checkouts: 0, rootCommits };
       groups.set(rel, group);
     }
     for (const other of known.slice(1)) {
@@ -316,6 +320,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     .map(group => ({
       path: group.rel,
       ...(group.remote ?? {}),
+      ...(group.rootCommits === undefined ? {} : { rootCommits: [...group.rootCommits] }),
       ...(group.checkouts > 1 ? { checkouts: group.checkouts } : {}),
     }));
   const truncatedBy = (['folders', 'time', 'repos', 'refused'] as const).find(reason => reasons.has(reason));

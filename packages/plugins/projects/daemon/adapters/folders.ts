@@ -3,7 +3,8 @@ import { resolve } from 'node:path';
 import { gitEnvironment, HARDENED_GIT_ARGUMENTS } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ProjectFolders } from '../lib/ports.ts';
-import { countRepair, linkedWorktrees, NO_WORKTREES } from '../lib/worktree-repair.ts';
+import { linkedWorktrees, NO_WORKTREES } from '../lib/worktree-repair.ts';
+import { commonDirOfGitFile } from '../features/repos/scan.ts';
 import { cloneWithProgress } from './clone-progress.ts';
 import { kernelCloneInto } from './clone-into.ts';
 
@@ -99,6 +100,15 @@ export function kernelFolders(
         );
       return (urls.find(entry => entry.name === 'origin') ?? urls[0])?.url;
     },
+    gitRootCommits: async root => {
+      const done = await git(
+        [...HARDENED_GIT_ARGUMENTS, '-C', root, 'rev-list', '--max-parents=0', '--all'],
+        gitEnvironment({}, false),
+      );
+      if (done?.exitCode !== 0) return undefined;
+      const roots = [...new Set(done.stdout.trim().split(/\s+/u))].sort();
+      return roots.length > 0 && roots.every(id => /^[a-f0-9]{40,64}$/u.test(id)) ? roots : undefined;
+    },
     isCheckout: async (root, common) => {
       // The hardened arguments and scrubbed environment every other Git child of the product gets: this runs in a folder a
       // ferret chose, so the repository's own configuration must run nothing.
@@ -119,18 +129,50 @@ export function kernelFolders(
       const [bare, top, commonDirectory] = done.stdout.split('\n');
       return bare === 'false' && top === root && commonDirectory === common;
     },
-    repairWorktrees: async root => {
-      // The same hardened Git child: the repository's own configuration runs nothing, and only paths git itself lists are touched.
-      const hardened = [...HARDENED_GIT_ARGUMENTS, '-C', root, 'worktree'];
-      const listed = await git([...hardened, 'list', '--porcelain'], gitEnvironment({}, false));
-      if (listed?.exitCode !== 0) return NO_WORKTREES;
-      const linked = linkedWorktrees(listed.stdout);
-      const asked = linked.filter(worktree => !worktree.gone).map(worktree => worktree.path);
-      const gone = linked.length - asked.length;
-      if (asked.length === 0) return { repaired: 0, left: gone };
-      // Git exits non-zero when any one path could not be fixed yet still fixes the others: its lines say which.
-      const done = await git([...hardened, 'repair', ...asked], gitEnvironment({}, false));
-      return done === undefined ? { repaired: 0, left: linked.length } : countRepair(done.stderr, asked, gone);
+    repairWorktrees: async (root, moved) => {
+      // Reporting only: Git repair can rewrite OTHER inventory entries, even those omitted from its arguments.
+      const mapped = (path: string): string =>
+        moved !== undefined && (path === moved.from || path.startsWith(moved.from + '/'))
+          ? moved.to + path.slice(moved.from.length)
+          : path;
+      const quote = (value: string): string => "'" + value.replaceAll("'", "'\\''") + "'";
+      const common = await git(
+        [...HARDENED_GIT_ARGUMENTS, '-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+        gitEnvironment({}, false),
+      );
+      let directory = common?.exitCode === 0 ? common.stdout.trim() : '';
+      if (!directory.startsWith('/')) {
+        // A moved linked checkout still names its old gitdir. Read that file only to tell the person where to repair it.
+        const handle = kernel.roots.root('imports', { subfolder: root });
+        const file = handle.resolve('.git');
+        try {
+          directory = file.ok ? mapped(commonDirOfGitFile(await handle.readText(file.value, 4096), root) ?? '') : '';
+        } catch {
+          directory = '';
+        }
+      }
+      if (directory === '') return NO_WORKTREES;
+      const report = (path: string) => ({
+        path,
+        command: `git --git-dir ${quote(directory)} worktree repair ${quote(path)}`,
+      });
+      const listed = await git(
+        [...HARDENED_GIT_ARGUMENTS, '--git-dir', directory, 'worktree', 'list', '--porcelain'],
+        gitEnvironment({}, false),
+      );
+      if (listed?.exitCode !== 0) return { repaired: 0, left: 1, reports: [report(root)] };
+      const reports: { path: string; command: string }[] = [];
+      for (const worktree of linkedWorktrees(listed.stdout)) {
+        const path = mapped(worktree.path);
+        const check = await git(
+          [...HARDENED_GIT_ARGUMENTS, '-C', path, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+          gitEnvironment({}, false),
+        );
+        if (!worktree.gone && path === worktree.path && check?.exitCode === 0 && check.stdout.trim() === directory)
+          continue;
+        reports.push(report(path));
+      }
+      return reports.length === 0 ? NO_WORKTREES : { repaired: 0, left: reports.length, reports };
     },
   };
 }

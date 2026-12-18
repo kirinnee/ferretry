@@ -227,9 +227,11 @@ export class ProjectController {
     }
     if (options.json === true) return this.output.success(asJson(moved));
     this.output.success(`${moved.path === found.path ? 'already there' : 'moved'}: ${renderProject(moved)}`);
+    for (const report of moved.worktrees?.reports ?? [])
+      this.output.success(`Review before repair (Git may change other links): ${report.path}: ${report.command}`);
     if (moved.worktrees !== undefined && moved.worktrees.repaired + moved.worktrees.left > 0)
       this.output.success(
-        `linked worktrees: ${moved.worktrees.repaired} repaired, ${moved.worktrees.left} left${moved.worktrees.left === 0 ? '' : ' (folder gone, or git could not fix it)'}`,
+        `linked worktrees: ${moved.worktrees.repaired} repaired, ${moved.worktrees.left} left${moved.worktrees.left === 0 ? '' : moved.worktrees.reports === undefined ? ' (folder gone, or git could not fix it)' : ' (review the reported paths)'}`,
       );
   }
 

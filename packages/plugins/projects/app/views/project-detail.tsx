@@ -190,7 +190,7 @@ function ProjectDetailView({
         />
       )}
       {moveNote === null ? null : (
-        <p className="kt-panel m-0 p-panel text-ui text-muted" role="status" data-moved-note="">
+        <p className="kt-panel m-0 break-all p-panel text-ui text-muted" role="status" data-moved-note="">
           {moveNote}
         </p>
       )}

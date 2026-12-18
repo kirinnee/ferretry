@@ -405,18 +405,10 @@ export class ProjectRegistry {
     }
     if (!confirmedHome && isHomeOrAbove(root, home)) return err(homeConfirmRefusal());
     // A folder the project may not have at all is refused as that, before anyone is asked about its repository.
-    const listed = options.vet === undefined ? [] : await this.list();
-    const known = listed.find(each => each.id === id);
-    if (options.vet !== undefined && known !== undefined && known.path !== root) {
-      const clash = moveClash(listed, known, root, git, home);
-      if (clash !== undefined) return err(clash);
-      const vetoed = await options.vet(known, root);
-      if (vetoed !== undefined) return err(vetoed);
-    }
     let refused: ProjectRefusal | undefined;
     let answer: ProjectInfo | undefined;
     let wrote = false;
-    await this.deps.store.update(current => {
+    await this.deps.store.update(async current => {
       const project = current.projects.find(each => each.id === id);
       if (project === undefined) {
         refused = { code: 'not_found', message: `no project ${id}` };
@@ -427,6 +419,8 @@ export class ProjectRegistry {
         return current;
       }
       refused = moveClash(current.projects, project, root, git, home);
+      if (refused !== undefined) return current;
+      refused = await options.vet?.(project, root);
       if (refused !== undefined) return current;
       const { git: _before, ...rest } = project;
       const next: ProjectInfo = { ...rest, path: root, ...(git === undefined ? {} : { git }) };

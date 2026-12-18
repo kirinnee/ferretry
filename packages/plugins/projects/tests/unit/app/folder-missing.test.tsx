@@ -115,6 +115,46 @@ describe('FolderMissing (Folder not found)', () => {
 
   const DIFFERENT = "This folder's repo is github.com/o/lib; the project's was github.com/o/app. Move anyway?";
 
+  it('keeps both confirmations for the same folder across the home and repository questions', async () => {
+    const calls: Call[] = [];
+    let moved = false;
+    const client = scripted(
+      {
+        [LIST]: listing,
+        [MOVE]: (call: Call) => {
+          const request = call.body as { confirmHome?: boolean; confirmDifferent?: boolean };
+          if (!request.confirmHome) return refusal(422, 'This is your whole home folder.', 'home_folder');
+          if (!request.confirmDifferent) return refusal(422, DIFFERENT, 'different_repo');
+          return { ...PROJECT, path: NEW_FOLDER };
+        },
+      },
+      calls,
+    );
+    const mounted = await opened(client, () => {
+      moved = true;
+    });
+    await press(button(mounted, 'Use this folder'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-home-use-anyway]') !== null,
+      'home confirmation',
+      interact,
+    );
+    await press(find(mounted, '[data-home-use-anyway]'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-folder-different-anyway]') !== null,
+      'repository confirmation',
+      interact,
+    );
+    await press(find(mounted, '[data-folder-different-anyway]'));
+    await settleUntil(() => moved, 'move completed', interact);
+    expect(calls.filter(call => call.route === MOVE).map(call => call.body)).toEqual([
+      { folder: NEW_FOLDER },
+      { folder: NEW_FOLDER, confirmHome: true },
+      { folder: NEW_FOLDER, confirmHome: true, confirmDifferent: true },
+    ]);
+    await mounted.unmount();
+  });
+
   it('asks "Move anyway?" for a folder with another repository, in the daemon’s sentence; yes sends the person’s yes and tells the page what git repaired', async () => {
     const calls: Call[] = [];
     const told: unknown[] = [];

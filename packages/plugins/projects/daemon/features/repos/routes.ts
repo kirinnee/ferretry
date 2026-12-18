@@ -116,6 +116,7 @@ export const keepScan = async (
   project: ProjectInfo,
   gate: () => Promise<void>,
   cloned?: string,
+  discovered?: (paths: readonly string[]) => void,
 ): Promise<ProjectReposAnswer> => {
   const id = project.id;
   // Only the gate's own refusal means "saved results only"; a daemon that cannot decide (503) stays an error.
@@ -141,6 +142,7 @@ export const keepScan = async (
     if (cloned !== undefined) throw refusal;
     return savedOnly(refusal);
   }
+  discovered?.(result.checkoutPaths);
   if (cloned !== undefined && !result.checkoutPaths.includes(cloned))
     throw cloneRefused(
       'Git finished, but the new repository could not be listed. Check the project folder before trying again.',

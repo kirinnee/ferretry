@@ -31,12 +31,12 @@ const moveRefusal = (refusal: ProjectRefusal): ApiError => {
 /**
  * `POST /v1/projects/:id/move` `{folder, confirmHome?, confirmDifferent?}` (Projects design, "Folder moved"): the project keeps its id and points at
  * the folder it was moved to. A person's act (`filesystem.configure`), recorded in the audit log by the project id alone.
- * Before anything is written the new folder is looked through for its repositories: when none of them is a repository the project
- * was set up with, the move is refused as `different_repo` ("This folder's repo is X; the project's was Y. Move anyway?") unless the
- * person sent `confirmDifferent`. The look is bounded as the plain scan is; what the scan after the move finds is kept (a repository
+ * Before anything is written every saved repository path is verified inside the registry's serial update. Different or unknown
+ * identity is refused as `different_repo` unless the person sent `confirmDifferent`. The look is bounded as the plain scan is;
+ * what the scan after the move finds is kept (a repository
  * found again keeps its account), and a scan that cannot run leaves the move done: the person can scan again from the
- * project's settings. The linked worktrees git can find for the project's repositories are then repaired (`git worktree repair`),
- * and the answer is the project as it is now with how many were repaired and how many were left.
+ * project's settings. Every discovered checkout is inspected for broken worktree links. The answer reports paths and exact
+ * manual commands; automatic repair is withheld because Git can rewrite unrelated entries in its inventory.
  */
 export const moveRoute =
   (
@@ -65,6 +65,7 @@ export const moveRoute =
     if (!moved.ok) throw moveRefusal(moved.error);
     if (before?.path === moved.value.path) return jsonResponse(moved.value);
     const scanStarted = now();
+    let checkouts: readonly string[] = [];
     try {
       await keepScan(
         registry,
@@ -72,24 +73,35 @@ export const moveRoute =
         listChanged,
         moved.value,
         gate,
+        undefined,
+        paths => {
+          checkouts = paths;
+        },
       );
     } catch {
       // The move is done and the old list is still the record's; "Scan again" in the project's settings tries once more.
     }
     const project = (await registry.find(id)) ?? moved.value;
-    return jsonResponse({ ...project, worktrees: await repairWorktrees(folders, project) });
+    return jsonResponse({
+      ...project,
+      worktrees: await repairWorktrees(folders, project, checkouts, before?.path ?? moved.value.path),
+    });
   };
 
-/** `git worktree repair` in each repository of the moved project, one after another; the counts add up. */
+/** Inspect every discovered checkout, including every clone of a grouped remote and the move's own destination. */
 const repairWorktrees = async (
   folders: Pick<ProjectFolders, 'repairWorktrees'>,
   project: ProjectInfo,
-): Promise<{ repaired: number; left: number }> => {
+  checkouts: readonly string[],
+  from: string,
+): Promise<import('../../lib/worktree-repair.ts').WorktreeRepair> => {
   const total = { repaired: 0, left: 0 };
-  for (const repo of project.repos ?? []) {
-    const done = await folders.repairWorktrees(repo.path === '.' ? project.path : join(project.path, repo.path));
+  const reports = new Map<string, { path: string; command: string }>();
+  for (const path of new Set([...checkouts.map(path => join(project.path, path)), project.path])) {
+    const done = await folders.repairWorktrees(path, { from, to: project.path });
+    for (const report of done.reports ?? []) reports.set(report.path, report);
     total.repaired += done.repaired;
     total.left += done.left;
   }
-  return total;
+  return reports.size === 0 ? total : { ...total, left: reports.size, reports: [...reports.values()] };
 };

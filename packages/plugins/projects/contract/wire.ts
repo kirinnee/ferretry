@@ -306,7 +306,13 @@ export type MoveProjectRequest = z.infer<typeof MoveProjectRequestSchema>;
  * git could not fix). Absent when the project was already there.
  */
 export const MoveProjectAnswerSchema = ProjectInfoSchema.extend({
-  worktrees: z.strictObject({ repaired: z.number().int().min(0), left: z.number().int().min(0) }).optional(),
+  worktrees: z
+    .strictObject({
+      repaired: z.number().int().min(0),
+      left: z.number().int().min(0),
+      reports: z.array(z.strictObject({ path: z.string(), command: z.string() })).optional(),
+    })
+    .optional(),
 });
 export type MoveProjectAnswer = z.infer<typeof MoveProjectAnswerSchema>;
 

@@ -133,65 +133,86 @@ describe('kernelFolders', () => {
   });
 });
 
-describe('kernelFolders and git worktree repair', () => {
-  const LISTED = [
-    'worktree /work/app',
-    'HEAD 3c10',
-    '',
-    'worktree /work/app-wt1',
-    'HEAD 3c10',
-    '',
-    'worktree /work/app-wt2',
-    'HEAD 3c10',
-    '',
-    'worktree /work/app-wt3',
-    'HEAD 3c10',
-    'prunable gitdir file points to non-existent location',
-    '',
-  ].join('\n');
-  const is = (call: Call, verb: string) => call.args.includes(verb);
-
-  test('repairs the linked worktrees git lists, with the hardened git, and counts the ones fixed and the ones left', async () => {
+describe('kernelFolders reports linked worktrees without automatic repair', () => {
+  test('remote and checkout identity reads use Git and refuse unreadable or unrelated checkouts', async () => {
+    expect(
+      await machine(() => ({
+        stdout: 'remote.backup.url https://host/o/backup\nremote.origin.url https://host/o/app\nnoise\n',
+      })).folders.gitRemote('/work/app'),
+    ).toBe('https://host/o/app');
+    expect(
+      await machine(() => ({ stdout: 'remote.backup.url https://host/o/backup\n' })).folders.gitRemote('/work/app'),
+    ).toBe('https://host/o/backup');
+    expect(await machine(() => ({ stdout: '' })).folders.gitRemote('/work/app')).toBeUndefined();
+    expect(await machine(() => ({ exitCode: 128 })).folders.gitRemote('/work/app')).toBeUndefined();
+    expect(await machine(() => 'throw').folders.gitRemote('/work/app')).toBeUndefined();
+    expect(
+      await machine(() => ({ stdout: 'false\n/work/app\n/work/app/.git\n' })).folders.isCheckout(
+        '/work/app',
+        '/work/app/.git',
+      ),
+    ).toBe(true);
+    for (const stdout of [
+      'true\n/work/app\n/work/app/.git\n',
+      'false\n/other\n/work/app/.git\n',
+      'false\n/work/app\n/other/.git\n',
+    ])
+      expect(await machine(() => ({ stdout })).folders.isCheckout('/work/app', '/work/app/.git')).toBe(false);
+    expect(await machine(() => ({ exitCode: 128 })).folders.isCheckout('/work/app', '/work/app/.git')).toBe(false);
+    expect(await machine(() => 'throw').folders.isCheckout('/work/app', '/work/app/.git')).toBe(false);
+  });
+  const LISTED = 'worktree /work/app\n\nworktree /work/linked\n\nworktree /work/gone\nprunable gone\n';
+  test('reports mismatched and missing links with the exact manual command, and runs no repair', async () => {
     const { folders, calls } = machine(call =>
-      is(call, 'list')
+      call.args.includes('list')
         ? { stdout: LISTED }
-        : {
-            exitCode: 1,
-            stderr: 'repair: .git file broken: /work/app-wt1\nerror: not a valid path: /work/app-wt2\n',
-          },
+        : call.args.includes('/work/app')
+          ? { stdout: '/work/app/.git\n' }
+          : { exitCode: 128 },
     );
-    // wt1 fixed; wt2 git could not fix; wt3's folder is gone: one repaired, two left.
-    expect(await folders.repairWorktrees('/work/app')).toEqual({ repaired: 1, left: 2 });
-    expect(calls).toHaveLength(2);
-    expect(calls[0]?.args).toEqual(expect.arrayContaining(['-C', '/work/app', 'worktree', 'list', '--porcelain']));
-    // Only the folders that are there are handed to `repair`, after the verb: never the main checkout, never a gone one.
-    const repair = calls[1]?.args ?? [];
-    expect(repair.slice(repair.indexOf('repair'))).toEqual(['repair', '/work/app-wt1', '/work/app-wt2']);
-    expect(calls[1]?.args).toContain('-C');
-  });
-
-  test('a repository whose linked worktrees are all gone has nothing to repair and says how many it left', async () => {
-    const gone = ['worktree /work/app', '', 'worktree /work/app-wt3', 'prunable gone', ''].join('\n');
-    const { folders, calls } = machine(() => ({ stdout: gone }));
-    expect(await folders.repairWorktrees('/work/app')).toEqual({ repaired: 0, left: 1 });
-    expect(calls).toHaveLength(1);
-  });
-
-  test('a repository with no linked worktree, a folder git does not know and a host without git repair nothing', async () => {
-    expect(await machine(() => ({ stdout: 'worktree /work/app\n' })).folders.repairWorktrees('/work/app')).toEqual({
+    expect(await folders.repairWorktrees('/work/app')).toEqual({
       repaired: 0,
-      left: 0,
+      left: 2,
+      reports: [
+        { path: '/work/linked', command: "git --git-dir '/work/app/.git' worktree repair '/work/linked'" },
+        { path: '/work/gone', command: "git --git-dir '/work/app/.git' worktree repair '/work/gone'" },
+      ],
     });
-    expect(await machine(() => ({ exitCode: 128 })).folders.repairWorktrees('/work/plain')).toEqual({
-      repaired: 0,
-      left: 0,
-    });
-    expect(await machine(() => 'throw').folders.repairWorktrees('/work/plain')).toEqual({ repaired: 0, left: 0 });
+    expect(calls.some(call => call.args.includes('repair'))).toBe(false);
   });
-
-  test('a git that cannot be started for the repair itself leaves every linked worktree', async () => {
-    const { folders } = machine(call => (is(call, 'list') ? { stdout: LISTED } : 'throw'));
-    expect(await folders.repairWorktrees('/work/app')).toEqual({ repaired: 0, left: 3 });
+  test('a healthy link needs no report', async () => {
+    const { folders } = machine(call => ({
+      stdout: call.args.includes('list') ? 'worktree /work/app\n\nworktree /work/linked\n' : '/work/app/.git\n',
+    }));
+    expect(await folders.repairWorktrees('/work/app')).toEqual({ repaired: 0, left: 0 });
+  });
+  test('an unreadable inventory is reported; no linked worktrees or missing git changes nothing', async () => {
+    expect(
+      await machine(call => ({
+        stdout: call.args.includes('list') ? 'worktree /work/app\n' : '/work/app/.git\n',
+      })).folders.repairWorktrees('/work/app'),
+    ).toEqual({ repaired: 0, left: 0 });
+    expect(
+      await machine(call =>
+        call.args.includes('list') ? { exitCode: 128 } : { stdout: '/work/app/.git\n' },
+      ).folders.repairWorktrees('/work/app'),
+    ).toEqual({
+      repaired: 0,
+      left: 1,
+      reports: [{ path: '/work/app', command: "git --git-dir '/work/app/.git' worktree repair '/work/app'" }],
+    });
+    expect(await machine(() => 'throw').folders.repairWorktrees('/work/app')).toEqual({ repaired: 0, left: 0 });
+  });
+  test('root commits are sorted and deduplicated; absent or unreadable history stays unknown', async () => {
+    const a = 'a'.repeat(40);
+    const b = 'b'.repeat(40);
+    expect(
+      await machine(() => ({ stdout: b + '\n' + a + '\n' + b + '\n' })).folders.gitRootCommits('/work/app'),
+    ).toEqual([a, b]);
+    for (const output of ['', 'invalid'])
+      expect(await machine(() => ({ stdout: output })).folders.gitRootCommits('/work/app')).toBeUndefined();
+    expect(await machine(() => ({ exitCode: 128 })).folders.gitRootCommits('/work/app')).toBeUndefined();
+    expect(await machine(() => 'throw').folders.gitRootCommits('/work/app')).toBeUndefined();
   });
 });
 

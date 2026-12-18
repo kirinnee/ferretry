@@ -7,7 +7,7 @@
  * "Pick another folder".
  */
 import { FolderSearch } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { MoveProjectAnswer, ProjectInfo } from '../../../contract/index.ts';
 import { HomeFolderWarning } from '../../views/home-folder-warning.tsx';
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
@@ -30,13 +30,16 @@ export function FolderMissing({ client, project, onMoved }: FolderMissingProps) 
   // The folder whose repository is not the project's, with the daemon's sentence naming both: the person may say yes to exactly that one.
   const [differentAsk, setDifferentAsk] = useState<{ readonly folder: string; readonly sentence: string } | null>(null);
 
+  const accepted = useRef<{ folder: string; home?: boolean; different?: boolean }>({ folder: '' });
   const move = async (folder: string, confirm: { home?: boolean; different?: boolean } = {}): Promise<void> => {
+    accepted.current = { ...(accepted.current.folder === folder ? accepted.current : {}), folder, ...confirm };
+    const { folder: _folder, ...confirmations } = accepted.current;
     setBusy(true);
     setRefusal(null);
     setHomeAsk(null);
     setDifferentAsk(null);
     try {
-      const answer = await moveProject(client, project.id, folder, confirm);
+      const answer = await moveProject(client, project.id, folder, confirmations);
       setPicking(false);
       onMoved(answer);
     } catch (cause) {

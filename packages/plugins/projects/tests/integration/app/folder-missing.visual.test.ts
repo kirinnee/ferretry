@@ -66,6 +66,7 @@ const READY: Readonly<Record<string, string>> = {
   refused: '[data-folder-missing-refusal]',
   home: '[data-home-folder-warning]',
   different: '[data-folder-different-repo]',
+  report: '[data-moved-note]',
 };
 
 describe('"Folder not found" on a project page', () => {
@@ -90,17 +91,17 @@ describe('"Folder not found" on a project page', () => {
             await tab.waitForSelector(READY[state] as string, { timeout: 15_000 });
             await tab.waitForTimeout(300);
             const m = await tab.evaluate(() => {
-              const panel = document.querySelector('[data-folder-missing]') as HTMLElement;
+              const panel = document.querySelector('[data-folder-missing], [data-moved-note]') as HTMLElement;
               const box = panel.getBoundingClientRect();
               return {
                 left: box.left,
                 right: box.right,
                 viewportWidth: window.innerWidth,
                 scrollWidth: document.documentElement.scrollWidth,
-                title: panel.querySelector('h2')?.textContent ?? '',
+                title: panel.querySelector('h2')?.textContent ?? panel.textContent ?? '',
               };
             });
-            expect(m.title).toContain('Folder not found');
+            expect(m.title).toContain(state === 'report' ? 'Moved.' : 'Folder not found');
             expect(m.left).toBeGreaterThanOrEqual(0);
             expect(m.right).toBeLessThanOrEqual(m.viewportWidth + 0.5);
             expect(m.scrollWidth).toBeLessThanOrEqual(viewport.width);
