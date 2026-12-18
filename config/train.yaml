@@ -1,0 +1,54 @@
+# The merge train's one configuration file (docs/standards/ci-cd/merge-train.md). EVERY knob lives here and nowhere else:
+# there is no host override, so a change is a reviewed pull request. scripts/train/lib/config.ts reads it strictly:
+# every key is required and an unknown key fails the tick loudly.
+repo: kirinnee/ferretry
+base: rebuild/5.0-after
+timeZone: America/Los_Angeles # IANA zone; every HH:MM below is local to it (DST-safe)
+github:
+  account: kirinnee # the only `gh` login the cutter acts as; any other viewer.login refuses the tick
+day: # 08:00-23:00 local
+  from: '08:00'
+  to: '23:00'
+  minReady: 4 # cut at >= 4 eligible
+  maxWaitMinutes: 120 # or when the oldest eligible has waited this long (>= 1 PR)
+  reviewHold:
+    minReviewing: 2 # >= 2 open PRs into the base carry `reviewing`
+    maxMinutes: 30 # hold the cut at most this long, once per cut
+night: # outside the day window
+  cutAt: '03:00' # everything eligible (<= maxSize) leaves at this time
+  followOn: true # after a landed night train, cut the next at once while the queue is non-empty
+maxSize: 15 # never more members in one train (night cap included)
+oneTrainAtATime: true # fixed true in v1
+onRed:
+  mode: eject-first # eject-first | fix-hold
+  infraReruns: 1 # a job cancelled/timed out/runner lost with no failing test: rerun failed jobs once
+  fixRounds: 1 # fix-hold: fix rounds before eject
+  fixWaitMinutes: 120 # fix-hold: no fix pushed + `ready` re-added in this time = eject
+  bisect: prefixes # base + first k members (never a half on its own); used when scope attribution names != 1 PR
+busy:
+  namespaceQueuedMinutes: 3 # a queued nscloud-* job older than this = the runners are full: wait
+notify:
+  leads: [lizzette, joslynn] # `fy send` to the first that accepts; red = blocker, green = action
+board:
+  task: '' # the standing "Merge Train" task, e.g. F123 (set at go-live; empty = no board line written)
+land:
+  auto: false # false = a lead merges with `train.ts land`
+hold:
+  maxHours: 4 # a hold file older than this is ignored
+api:
+  writeSpacingMs: 1000 # writes are serial, at least this far apart
+  runPollMinutes: 5 # at most one run read per this many minutes while a train runs
+  secondaryLimitBackoffSeconds: 60 # back off at least this long on a secondary rate limit
+eta:
+  samples: 10 # median wall of the last N green trains
+  minSamples: 3 # fewer than this: use defaultMinutes
+  defaultMinutes: 40
+workflows:
+  bisect: train-bisect.yaml # the targeted re-run workflow (inputs: ref, files, tier)
+alarms:
+  staleReadyMinutes: 180 # an eligible PR waited this long with no train open
+  trainRunningMinutes: 180
+  checksNotStartedMinutes: 15
+  greenUnmergedMinutes: 60
+  namespaceBusyMinutes: 120
+  memberNotMergedMinutes: 15

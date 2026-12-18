@@ -39,6 +39,16 @@ tasks:
     cmds:
       - ./scripts/ci/quick.sh
 
+  train:install:
+    desc: 'Install the merge-train cutter on this machine: its build worktree and the 10-minute systemd timer (the owner runs it once)'
+    cmds:
+      - ./scripts/train/install.sh
+
+  train:status:
+    desc: Show where the merge train is (add -- --pr <n> for one pull request, -- --dry-run to be sure nothing is written)
+    cmds:
+      - bun scripts/train/train.ts status {{.CLI_ARGS}}
+
   setup:
     desc: Install locked workspace dependencies
     cmds:
