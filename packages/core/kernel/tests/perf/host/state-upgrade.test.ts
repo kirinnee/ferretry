@@ -65,7 +65,11 @@ const holdLiveHeap = (mib: number): void => {
 describe('a 64 MiB journal is upgraded without holding the thread', () => {
   const upgradeBeside = async (liveHeapMiB: number): Promise<void> => {
     live = undefined;
-    if (liveHeapMiB > 0) holdLiveHeap(liveHeapMiB);
+    if (liveHeapMiB > 0) {
+      holdLiveHeap(liveHeapMiB);
+      // The fixture's own first full GC is not the upgrade's: settle it so the slices below are the upgrade's alone.
+      Bun.gc(true);
+    }
     const home = await mkdtemp(join(tmpdir(), 'fy-upgrade-perf-'));
     homes.push(home);
     await mkdir(join(home, 'state', 'demo'), { recursive: true, mode: 0o700 });

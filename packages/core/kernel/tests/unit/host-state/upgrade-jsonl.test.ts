@@ -186,6 +186,40 @@ describe('a JSONL file at the previous format is upgraded line by line, in the b
     expect(textOf(world.fs, world.path('log.jsonl'))).toBe(text);
   });
 
+  test('a current-format line inside an old journal is kept as it is, in its place', async () => {
+    const world = upgradeWorld();
+    world.fs.seed(
+      world.path('log.jsonl'),
+      '{"format":1,"count":0}\n{"format":2,"count":1,"label":"kept"}\n{"format":1,"count":2}\n',
+    );
+    await world.port.records(upLog).catch(() => undefined);
+    await settle(world);
+    expect(linesOf(textOf(world.fs, world.path('log.jsonl')))).toEqual([
+      { format: 2, count: 0, label: 'n0' },
+      { format: 2, count: 1, label: 'kept' },
+      { format: 2, count: 2, label: 'n2' },
+    ]);
+    expect(world.port.damaged()).toEqual([]);
+  });
+
+  test('a line that is not valid UTF-8 in the middle damages the file as unparsable and changes nothing', async () => {
+    const world = upgradeWorld();
+    const encoder = new TextEncoder();
+    const bytes = Uint8Array.from([
+      ...encoder.encode(oldJournal(1)),
+      0xff,
+      0xfe,
+      0x0a,
+      ...encoder.encode(oldJournal(1)),
+    ]);
+    world.fs.seed(world.path('log.jsonl'), bytes);
+    await world.port.records(upLog).catch(() => undefined);
+    await settle(world);
+    expect(world.port.damaged().map(d => d.reason)).toEqual(['unparsable']);
+    expect(world.port.damaged()[0]?.sentence).toContain('line 2');
+    expect(world.fs.snapshot().has(world.path(`log.jsonl${UPGRADING_SUFFIX}`))).toBe(false);
+  });
+
   test('a journal whose first line is two formats behind is too_old, at once, and not touched', async () => {
     const world = upgradeWorld();
     world.fs.seed(world.path('log.jsonl'), '{"format":0,"count":1}\n');
