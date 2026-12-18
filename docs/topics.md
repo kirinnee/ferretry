@@ -114,12 +114,14 @@ topics' too).
   through `AsksApiV2.touchTopic(topic)`. **One rule, not a list of transitions:** Board calls it for the topic a task was on BEFORE and
   the one it is on AFTER, for every task write that changes its stage, lane, parent, topic, dropped state or proof (a reopen, a move of
   a closed root with an open child, a closed task holding an active watch), and when a watch starts. A touch wakes a topic only when it
-  is archived AND something runs on it (a task that just closed leaves it archived).
+  is archived AND something runs on it (a task that just closed leaves it archived). **One rule wakes a topic from what runs on it: only a
+  `busy` answer.** An answer that cannot be read (Board or Loops restarting, upgrading or off) leaves the topic archived and marks it
+  `verify_pending`; the next reconcile pass re-reads it and reopens it only if work is really there.
 - **An interrupted archive is finished by a durable marker, never by an age.** The archive's own transaction writes `verify_pending` on the
   topic (`ask_objects`, an appended schema statement) and the second activity read clears it. Only rows still marked are looked at again
   (once at start, then every 15 minutes on the housekeeping lane under the Pacer, one indexed read when nothing is marked): work found
   reopens the topic with a note, none found clears the mark and the topic stays archived, and an answer that cannot be read leaves it
-  archived AND marked and ends the pass (asked again next time; it never reopens on unknown). An idle topic is therefore never reopened by a
+  archived AND marked and the pass carries on to the next marked row (asked again next time; it never reopens on unknown, and one topic that cannot be read starves none of the others). An idle topic is therefore never reopened by a
   restart, whatever `archiveAfter` is. Running it twice changes nothing.
 - **An archived topic comes back when work arrives**: a new agenda on it, a round written after a reply, or the topic written again, in the
   same transaction (the topic's version moves, so a reader's etag is refused). It is then open again and its age restarts.

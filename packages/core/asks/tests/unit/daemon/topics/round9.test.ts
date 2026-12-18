@@ -241,7 +241,7 @@ test('an archive under a one-day archiveAfter survives a restart: still archived
   expect(await markers()).toMatchObject({ ok: true, value: [] });
 });
 
-test('a Board that cannot answer leaves archived topics untouched, marked or not, and the pass asks once', async () => {
+test('a Board that cannot answer leaves archived topics untouched, marked or not, and the pass asks each marked one once and carries on', async () => {
   const topics = makeService();
   running.clear();
   const unmarked = await topics.createTopic(
@@ -297,7 +297,7 @@ test('a Board that cannot answer leaves archived topics untouched, marked or not
   await counting.reconcileArchivedTopics();
   await counting.dueTopics(CUTOFF, 200);
   boardDown = false;
-  expect(reads).toBe(1);
+  expect(reads).toBe(2);
   expect(await rig.db().read('SELECT id, state, version, closed_at FROM asks WHERE id IN (?, ?, ?)', ids)).toEqual(
     before,
   );

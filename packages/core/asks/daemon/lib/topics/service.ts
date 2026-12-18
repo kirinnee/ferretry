@@ -622,15 +622,16 @@ export class TopicsService {
   /**
    * Finishes the archives a crash interrupted: ONLY the rows still marked `verify_pending` (the archive's own transaction wrote the mark,
    * the second activity read clears it), never an age. A marked topic with live work comes back (with its note); one with none is cleared and
-   * stays archived; one whose activity cannot be read stays archived AND marked, and the pass ends there (the owners are down, not the
-   * topic: it is asked again next time). Reconciling twice changes nothing. One indexed read when nothing is marked.
+   * stays archived; one whose activity cannot be read stays archived AND marked and the pass carries on to the next row (one topic whose
+   * read keeps failing never starves the rest; it is asked again next time). Reconciling twice changes nothing. One indexed read when
+   * nothing is marked.
    */
   async reconcileArchivedTopics(): Promise<void> {
     let after = 0;
     for (;;) {
       const rows = await this.deps.store.rows<{ id: number; at: string }>(planVerifyPending(after));
       for (const row of rows) {
-        if ((await this.#verify(row.id, row.at)) === 'unknown') return;
+        await this.#verify(row.id, row.at);
         after = row.id;
       }
       if (rows.length < 200) return;
@@ -681,13 +682,35 @@ export class TopicsService {
   /**
    * Something that may run on this topic changed (a task moved, reopened, was put on it, a watch started): a topic that is archived
    * AND has something running is open again (nothing was deleted). A topic that is open, one nothing runs on (a task that just
-   * closed) and an id that is no topic are left alone. What the owner of the thing calls after it stored the change, for the topic
+   * closed) and an id that is no topic are left alone. ONE rule wakes an archived topic from what runs on it: only a `busy` answer. An
+   * answer that cannot be read (an owner restarting, upgrading or off) leaves it archived and marks it, so the reconcile pass re-reads it
+   * and reopens it only if work is really there. What the owner of the thing calls after it stored the change, for the topic
    * the thing was on before and the one it is on now: it need not know which of them gained work.
    */
   async touch(ref: AskRef): Promise<void> {
     const id = numberOf(ref);
     const row = await this.deps.store.ask(id);
-    if (row?.kind === 'topic' && row.state === 'archived' && !(await this.#idle(id))) await this.#wake(id);
+    if (row?.kind !== 'topic' || row.state !== 'archived') return;
+    const seen = await this.#activity(id);
+    if (seen === 'busy') await this.#wake(id);
+    else if (seen === 'unknown') await this.#owe(id);
+  }
+
+  /** The activity read of an archived topic is owed: marked (the reconcile pass reads it again), never reopened. */
+  async #owe(id: number): Promise<void> {
+    const at = this.deps.clock.now();
+    unwrap(
+      await this.deps.store.commit({
+        request: {
+          caller: 'asks',
+          requestId: `owe-topic:${idText(id)}:${at}`,
+          digest: digestOf('owe-topic', idText(id)),
+          result: '{}',
+        },
+        statements: [markVerifyPending(id, at)],
+        changes: [],
+      }),
+    );
   }
 
   /** Nothing runs on the topic (a count of zero from BOTH owners); an owner that cannot say is "still running". */
@@ -747,12 +770,7 @@ export class TopicsService {
       statements: [
         wakeTopic(id, this.deps.clock.now()),
         clearVerifyPending(id),
-        insertMessage(
-          id,
-          'daemon',
-          'Topic reopened: it still has work, or its activity could not be checked.',
-          this.deps.clock.now(),
-        ),
+        insertMessage(id, 'daemon', 'Topic reopened: it still has work.', this.deps.clock.now()),
       ],
       changes: [mark(id)],
     });
