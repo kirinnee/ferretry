@@ -55,6 +55,7 @@ import { StateUnlockLedger } from './adapters/step-up/state-unlock-ledger.ts';
 import {
   type CapabilityGuard,
   DeviceGrantService,
+  DeviceUnlockService,
   decideCapability,
   describeGrantRefusal,
   type GrantEvaluation,
@@ -237,6 +238,8 @@ export class AccessRuntime {
       clientName,
       announce: async notice => await push.notify({ payload: notice }),
       settings: () => this.settings(),
+      // Per device (owner ruling 2026-12-17): a record that is gone or carries no flag asks, the safe reading.
+      unlockOn: deviceId => pairing?.deviceUnlock(deviceId) ?? true,
       unlocks: this.#unlockWrites(new StateUnlockLedger(kernel.state, state.daemonId)),
       passkeysChanged,
       rotation: {
@@ -320,10 +323,19 @@ export class AccessRuntime {
         this.#moved();
       },
     });
+    const deviceUnlocks = new DeviceUnlockService({
+      devices: pairing,
+      audit: grantAudit,
+      clock: { nowMs: () => clock.nowMs() },
+      changed: () => {
+        this.#connections.recheckAll();
+        this.#moved();
+      },
+    });
     const guard = gateGuard(gate, clientName);
     const routes = new Map<string, RouteHandler>();
     for (const route of [
-      ...pairingRoutes(pairing, deviceGrants),
+      ...pairingRoutes(pairing, deviceGrants, deviceUnlocks),
       ...pairingRedirectRoutes(
         stateRedirectWriter(kernel.state, {
           nowMs: () => clock.nowMs(),

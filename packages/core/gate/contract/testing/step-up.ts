@@ -38,6 +38,8 @@ export interface FakeStepUpWitnessOptions {
   readonly settings?: () => SecuritySettings | undefined;
   /** Until when (epoch ms) a device's unlock holds, or `undefined` when it holds none. */
   readonly unlockedUntil?: (deviceId: string) => number | undefined;
+  /** Whether the machine asks THIS device to unlock (owner ruling 2026-12-17). Absent asks every device. */
+  readonly unlockOn?: (deviceId: string) => boolean;
 }
 
 /**
@@ -99,12 +101,16 @@ export class FakeStepUpWitness implements StepUpWitness {
     return until !== undefined && until > this.options.nowMs();
   }
 
+  #unlockAsked(deviceId: string): boolean {
+    return this.options.unlockOn?.(deviceId) ?? true;
+  }
+
   held(subject: StepUpSubject): boolean {
     const settings = this.options.settings?.();
     if (
       settings !== undefined &&
       !asksStepUpPerAction(settings) &&
-      (!settings.unlockOnOpen || this.#unlocked(subject.deviceId))
+      (!settings.unlockOnOpen || !this.#unlockAsked(subject.deviceId) || this.#unlocked(subject.deviceId))
     )
       return true;
     return this.#windowHeld(subject);
@@ -120,6 +126,7 @@ export class FakeStepUpWitness implements StepUpWitness {
   unlockRequired(subject: StepUpSubject): boolean {
     const settings = this.options.settings?.();
     if (settings !== undefined && !settings.unlockOnOpen) return false;
+    if (!this.#unlockAsked(subject.deviceId)) return false;
     return !this.#unlocked(subject.deviceId);
   }
 

@@ -74,6 +74,14 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
   },
   {
     method: 'PATCH',
+    path: '/v1/pair/devices/:deviceId/unlock',
+    event: 'grants.changed',
+    subject: 'deviceId',
+    subjectIsDevice: true,
+    detail: { scope: 'device-unlock' },
+  },
+  {
+    method: 'PATCH',
     path: '/v1/security',
     event: 'security.changed',
     fixedSubject: 'security-settings',

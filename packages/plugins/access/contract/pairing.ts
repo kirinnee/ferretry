@@ -314,9 +314,30 @@ export const PAIRING_GRANT_SETS = ['full', 'limited'] as const;
 export type PairingGrantSet = (typeof PAIRING_GRANT_SETS)[number];
 export const PairingGrantSetSchema = z.enum(PAIRING_GRANT_SETS);
 
-/** Minting names no device — the redeeming device supplies its own bounded name — only what it will hold. */
+/**
+ * WHAT KIND OF DEVICE A CODE IS FOR (owner ruling 2026-12-17: "the 2-minute screen lock that blocks everything … it goes").
+ *
+ * - `phone` — the machine unlock is OFF for the device: its own screen lock is the check.
+ * - `laptop` — the machine unlock is ON: a laptop browser left open has no phone lock to lean on.
+ *
+ * THE MINTER CHOOSES, AT MINT, and the daemon holds it with the code: the machine cannot tell a phone from a laptop,
+ * and what the redeeming device says about itself is untrusted, so it is never read. A mint that says nothing is a
+ * `laptop` (unlock on): the safe answer. `docs/pairing.md`, "Phone or laptop".
+ */
+export const DEVICE_FORMS = ['phone', 'laptop'] as const;
+export type DeviceForm = (typeof DEVICE_FORMS)[number];
+export const DeviceFormSchema = z.enum(DEVICE_FORMS);
+/** The form of a mint that names none, and the form read for a record that carries none. */
+export const DEFAULT_DEVICE_FORM: DeviceForm = 'laptop';
+/** The unlock a form starts with: off for a phone, on for a laptop. */
+export const formStartsUnlocked = (form: DeviceForm): boolean => form === 'laptop';
+/** Whether a record asks its device for the machine unlock. A record without the field asks (the safe reading of an old one). */
+export const deviceUnlockOn = (record: { readonly unlock?: boolean | undefined }): boolean => record.unlock !== false;
+
+/** Minting names no device — the redeeming device supplies its own bounded name — only what it will hold and what it is. */
 export const PairingCodeMintRequestSchema = z.strictObject({
   grants: PairingGrantSetSchema.optional(),
+  form: DeviceFormSchema.optional(),
 });
 export type PairingCodeMintRequest = z.infer<typeof PairingCodeMintRequestSchema>;
 
@@ -400,6 +421,8 @@ const mintedFields = z.strictObject({
    * can say "this code gives a limited device" beside it. Always present (P45): the daemon echoes what it applied.
    */
   grants: PairingGrantSetSchema,
+  /** The form the device that redeems this code will be (`DeviceFormSchema`). This daemon always writes it; a daemon from before it was kept omits it, and a reader then reads `laptop`. */
+  form: DeviceFormSchema.optional(),
 });
 
 export const PairingCodeMintResponseSchema = mintedFields.superRefine((value, context) => {
@@ -568,6 +591,10 @@ export const PairedDeviceSchema = z.strictObject({
    * unlock, unless its code was minted `--limited`. The owner's admin token at the machine is ungoverned.
    */
   grants: CapabilityGrantsSchema,
+  /** What the minter said this device is (`DeviceFormSchema`). This daemon always writes it; absent (an older daemon) reads `laptop`. */
+  form: DeviceFormSchema.optional(),
+  /** Whether this device must unlock the machine with a passkey before it is served. This daemon always writes it; absent (an older daemon) reads ON. */
+  unlock: z.boolean().optional(),
 });
 export type PairedDevice = z.infer<typeof PairedDeviceSchema>;
 
@@ -646,3 +673,18 @@ export const DeviceGrantsPatchSchema = z
     'a device grant patch must change something',
   );
 export type DeviceGrantsPatch = z.infer<typeof DeviceGrantsPatchSchema>;
+
+/**
+ * A change to ONE device's unlock and form — `PATCH /v1/pair/devices/:deviceId/unlock` (owner ruling 2026-12-17).
+ *
+ * Naming a `form` and no `unlock` takes that form's starting unlock (phone off, laptop on). Turning the unlock OFF — by
+ * either field — is a LOOSENING: the owner at the machine may do it for any device, a device only for itself and only
+ * with a passkey proved for it (`widen-device`). Turning it ON is free.
+ */
+export const DeviceUnlockPatchSchema = z
+  .strictObject({ unlock: z.boolean().optional(), form: DeviceFormSchema.optional() })
+  .refine(
+    patch => patch.unlock !== undefined || patch.form !== undefined,
+    'a device unlock patch must change something',
+  );
+export type DeviceUnlockPatch = z.infer<typeof DeviceUnlockPatchSchema>;

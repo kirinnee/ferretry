@@ -7,9 +7,10 @@ than the name suggests.
 
 **Only the owner at the machine — `fy` with the host's admin token — is ungoverned. Everything here is about
 every other caller**: a paired phone, a browser across the network, a session carried over the relay, and a
-browser on the host itself, and a remote MCP connector. For a **paired device**, being governed means needing an unlock: it can do nothing until its
-device unlocks the machine with a passkey, and then may do what the operator granted for the unlock period,
-with no further prompt unless the owner asked for one per act.
+browser on the host itself, and a remote MCP connector. For a **paired device**, being governed means needing an unlock **if its own setting says so**: a laptop browser
+can do nothing until it unlocks the machine with a passkey, and then may do what the operator granted for the unlock
+period, with no further prompt unless the owner asked for one per act; a phone's own screen lock is its check, so the
+unlock is off for it by default ([per device](#the-unlock-is-per-device)).
 
 ## Why the host command line is exempt
 
@@ -913,6 +914,35 @@ after the admission is not taken by that call or by work it spawns (a config wri
 returned is then held), even after a lock and an unlock. The admission instant and the proof's are wall-clock
 milliseconds, so a proof made in the very same millisecond as the admission, or after the system clock stepped back,
 is not told apart from an earlier one.
+
+### The unlock is per device
+
+**Owner ruling 2026-12-17** ("the 2-minute screen lock that blocks everything … it goes"): the machine unlock is a
+**setting on each paired device**, not a machine-wide wall. The device record carries `unlock` (does the machine ask this
+device to unlock?) and `form` (`phone` or `laptop`, what the minter said it is).
+
+- **The minter chooses the form, at mint** (`POST /v1/pair/code` takes `form`; none said is `laptop`). The machine
+  cannot tell a phone from a laptop, and what a redeeming device says about itself is untrusted, so the device's own
+  word is never read. A `phone` starts with `unlock: false`, a `laptop` with `unlock: true`.
+- **A record with no `unlock` reads as ON** (the safe reading of every record written before this), and no `form` reads
+  `laptop`.
+- **Gate asks per device.** Admission no longer reads `security.unlockOnOpen`: it asks the `step-up:device` witness
+  `unlockRequired(device)`, and Access answers from that device's own setting. **The machine-wide `unlockOnOpen` stays,
+  as the master switch above it** — the smaller honest change: off means nobody is asked (as before), on means each
+  device is asked unless its own setting is off. The one thing Gate keeps is the stricter reading of an **undetermined
+  policy**: with no `gate.yaml` in effect a device that has not unlocked is not served, whatever its own setting says.
+- **A device with its unlock off holds the step-up the unlock stood in for** (the ordinary acts are served), exactly as on
+  a machine with the unlock off (G79). Its **lasting acts and the acts that add access still ask a fresh passkey**: the
+  unlock being off never makes one of them easier.
+- **Turning a device's unlock OFF is a loosening** — `PATCH /v1/pair/devices/:deviceId/unlock` (`pairing.use`, a
+  narrowing at the boundary) with `{ unlock?, form? }`. Naming a `form` alone takes that form's starting unlock, so
+  laptop → phone is the same loosening. **The owner at the machine may do it for any device. A governed device may
+  loosen only ITSELF, and only with a passkey proved for `widen-device`** (claimed once, right before the write);
+  another device's unlock is refused (`403 grant_forbidden`) even with a fresh passkey. A lost phone is revoked, from
+  another device. **Turning it ON is free** for any governed caller, as every narrowing is. Audited as `grants.changed`
+  (scope `device-unlock`).
+- **Not built here:** the screens and the `fy` flag (W0-11); a device's own passkey still has to exist before it can loosen itself.
+
 **While a device is unlocked, its step-up is held** for every act below — the unlock IS the step-up — unless
 the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. **Turning the unlock
 off is not "a passkey on every act"** (owner ruling 2026-12-17: the blanket machine unlock is going to phones, and a
@@ -1254,7 +1284,8 @@ from. This is the version-skew rule in `packages/protocol/src/lib/version-skew.t
 **A stored grant set missing a capability reads it as OFF** (`StoredCapabilityGrantsSchema`, see [Per-device grants](#per-device-grants)), so a new capability never makes an older record unreadable.
 
 - **A newly paired device holds every capability** (`FULL_DEVICE_GRANTS`, owner decision 2026-10-14), behind
-  the unlock: it can do nothing until it unlocks, and then anything the daemon-wide document allows.
+  the unlock where its own setting asks for one (a laptop; a phone's is off, [per device](#the-unlock-is-per-device)):
+  it can do nothing until it unlocks, and then anything the daemon-wide document allows.
 - **A `fy pair --limited` code** gives the device that redeems it `fleet.use` only (`LIMITED_DEVICE_GRANTS`):
   it can read the fleet and work with sessions (send, stop, resume, rename, signal, pin), and every other axis starts off until somebody widens it — so it cannot start, fork, move, hand over, revoke or restart a ferret (`fleet.configure`, [above](#the-ferret-writes-are-fleet-c58-sec3)).
   A full code minted from another device is refused unless that device holds every capability itself, so no
