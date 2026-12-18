@@ -108,9 +108,10 @@ What trusted means for the copy:
 
 - Loaded as a Claude **plugin** named `repo`, so a skill `foo` is `repo:foo` (and `/repo:foo` for a command); it is not the name the
   repository's own documents use.
-- **Copied at every launch** from the ferret's folder through its own `work` root (a link inside is skipped, a link out of the folder is
-  refused, at most 10 000 entries), so what loads is what the folder held at the start; a folder that cannot be copied is left out and
-  said in the daemon log, and the ferret still starts. The folder is removed at every launch first, so a repository that is no longer
+- **Copied at every launch** from the ferret's folder through its own `work` root, by plain reads and writes (never a link operation: the kernel keeps
+  those for Runtimes' provisioning): a link inside is skipped, a file with a second name is skipped, a link out of the folder is
+  refused, a file keeps its owner bits. So what loads is what the folder held at the start. A folder of more than 2 000 entries or
+  holding a file over 1 MiB is left out whole and said in the daemon log, and the ferret still starts. The folder is removed at every launch first, so a repository that is no longer
   trusted leaves nothing behind.
 - **Not digest-gated.** A file written into those folders after the owner trusted the repository loads at the next start. Hooks of the
   repository's settings do not come this way: the plugin folder holds only copies of those three folders and its manifest (measured:

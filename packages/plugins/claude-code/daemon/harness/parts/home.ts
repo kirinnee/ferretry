@@ -72,6 +72,44 @@ async function claudeJsonText(
   return mergeClaudeJson(await home.readText(path, MAX_CLAUDE_JSON_BYTES), fresh, version);
 }
 
+/** The most entries (folders and files) of one of the three folders that are copied; past it the folder is left out. */
+export const MOST_COPIED_ENTRIES = 2_000;
+/** The largest file that is copied; a larger one leaves its whole folder out. */
+const MOST_COPIED_FILE_BYTES = 1024 * 1024;
+
+/**
+ * One folder of the ferret's own `work` root copied into the home, by ordinary reads and writes (never a link operation, which only
+ * Runtimes' provisioning may use): a folder is made, a plain file is read and written with its owner bits, and a link, a device
+ * file or a file with a second name is skipped. Throws past the entry or file limit; the caller removes what was written.
+ */
+async function copyFolder(
+  work: RootHandle,
+  home: RootHandle,
+  from: string,
+  to: string,
+  budget: { left: number },
+): Promise<void> {
+  const source = work.resolve(from);
+  const target = home.resolve(to);
+  if (!source.ok || !target.ok) throw new Error(`${from} is not a path the roots accept`);
+  await home.makeDirectory(target.value);
+  for (const entry of await work.entries(source.value)) {
+    budget.left -= 1;
+    if (budget.left < 0) throw new Error('more entries than a repository folder may hold');
+    if (entry.kind === 'directory')
+      await copyFolder(work, home, `${from}/${entry.name}`, `${to}/${entry.name}`, budget);
+    else if (entry.kind === 'file' && entry.links === 1) {
+      const file = work.resolve(`${from}/${entry.name}`);
+      const place = home.resolve(`${to}/${entry.name}`);
+      if (!file.ok || !place.ok) continue;
+      await home.writeBytes(place.value, await work.readBytes(file.value, MOST_COPIED_FILE_BYTES), {
+        mode: entry.mode & 0o700,
+        exclusive: true,
+      });
+    }
+  }
+}
+
 /**
  * A TRUSTED repository's own `.claude/skills`, `agents` and `commands` as a plugin folder of the home (docs/repo-trust.md).
  * The pin switches Claude's project layer off, and those three go with it; a command can carry shell lines that run when it is
@@ -79,9 +117,15 @@ async function claudeJsonText(
  * the repository (the launch part says so, `content`). The folder is removed at EVERY launch, so a repository that is no longer
  * trusted (or never was) leaves nothing of the last one; for a trusted one each folder is COPIED through the ferret's own `work`
  * root (a link inside is skipped, the root refuses one that leaves the folder), so what Claude loads is what was there at the
- * start. A folder that cannot be copied is left out and said in the daemon log, never a reason to stop the ferret.
+ * start. A folder that cannot be copied (too many entries, a file over 1 MiB, a path the root refuses) is left out whole and said
+ * in the daemon log, never a reason to stop the ferret.
  */
-export async function materializeRepoContent(core: ClaudeCore, home: RootHandle, spec: LaunchSpec): Promise<void> {
+export async function materializeRepoContent(
+  core: ClaudeCore,
+  home: RootHandle,
+  spec: LaunchSpec,
+  mostEntries: number = MOST_COPIED_ENTRIES,
+): Promise<void> {
   const target = fenced(home.resolve(REPO_CONTENT_FOLDER));
   const was = await home.lstat(target);
   if (was?.kind === 'symlink') await home.unlink(target);
@@ -97,8 +141,10 @@ export async function materializeRepoContent(core: ClaudeCore, home: RootHandle,
     try {
       const from = work.resolve(`.claude/${kind}`);
       if (!from.ok || (await work.lstat(from.value))?.kind !== 'directory') continue;
-      await home.copyTree(work, from.value, fenced(home.resolve(`${REPO_CONTENT_FOLDER}/${kind}`)));
+      await copyFolder(work, home, `.claude/${kind}`, `${REPO_CONTENT_FOLDER}/${kind}`, { left: mostEntries });
     } catch (error) {
+      const half = home.resolve(`${REPO_CONTENT_FOLDER}/${kind}`);
+      if (half.ok) await home.remove(half.value).catch(() => undefined);
       core.deps.warn?.(
         `Ferret ${spec.ferret}: the repository's .claude/${kind} could not be copied for it (${String(error)}), so none of it loads.`,
       );

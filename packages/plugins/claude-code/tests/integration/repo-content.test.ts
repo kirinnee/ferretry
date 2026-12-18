@@ -3,11 +3,11 @@
  * REAL kernel roots on a temp folder: what is copied, what is not, and that a launch that is not trusted removes the last one's.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
-import type { FerretId, RootHandle } from '@ferretry/kernel/contract';
+import type { FerretId } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 import { rootsPortFor } from '../../../../core/kernel/host/roots.ts';
@@ -131,20 +131,39 @@ describe('materializeRepoContent', () => {
     await writeFile(join(repo, '.claude/skills'), 'a file, not a folder');
     await rm(join(repo, '.claude/agents'), { recursive: true });
     await symlink(join(fixture, 'elsewhere-agents'), join(repo, '.claude/agents'));
-    const home = claudeHome(held, FERRET);
-    const refusing: RootHandle = new Proxy(home, {
-      get(target, key, receiver) {
-        if (key !== 'copyTree') return Reflect.get(target, key, receiver);
-        return async (...args: Parameters<RootHandle['copyTree']>) => {
-          throw new Error(`cannot copy ${String(args[1])}`);
-        };
-      },
-    });
-    await materializeRepoContent(held, refusing, spec(true));
+    await materializeRepoContent(held, claudeHome(held, FERRET), spec(true));
     expect(await exists(inHome('skills'))).toBe(false);
     expect(await exists(inHome('agents'))).toBe(false);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('.claude/commands could not be copied');
-    expect(warnings[0]).toContain('so none of it loads');
+    expect(await readFile(inHome('commands/probe.md'), 'utf8')).toBe('command body\n');
+    expect(warnings).toEqual([]);
+  });
+
+  test('a file over 1 MiB, or a folder over the entry limit, leaves its whole folder out and is said, never a reason to stop', async () => {
+    const held = core();
+    await writeFile(join(repo, '.claude/commands/huge.md'), 'x'.repeat(1024 * 1024 + 1));
+    await mkdir(join(repo, '.claude/agents/deep/er'), { recursive: true });
+    await Promise.all(
+      Array.from({ length: 6 }, (_, at) => writeFile(join(repo, '.claude/agents/deep/er', `a${at}.md`), 'a')),
+    );
+    // The real limit is 2 000 entries a folder: a small one here keeps the test quick (the skills folder holds 3).
+    await materializeRepoContent(held, claudeHome(held, FERRET), spec(true), 5);
+    // Half a folder is never left: the folder that failed is removed, the others are whole.
+    expect(await exists(inHome('commands'))).toBe(false);
+    expect(await exists(inHome('agents'))).toBe(false);
+    expect(await readFile(inHome('skills/probe/SKILL.md'), 'utf8')).toBe('skill body\n');
+    expect(warnings).toHaveLength(2);
+    expect(warnings.join('\n')).toContain('.claude/commands could not be copied');
+    expect(warnings.join('\n')).toContain('.claude/agents could not be copied');
+    expect(warnings.join('\n')).toContain('so none of it loads');
+  });
+
+  test('a file with a second name is skipped, and an owner-executable file stays executable', async () => {
+    const held = core();
+    await link(join(repo, '.claude/commands/probe.md'), join(repo, '.claude/commands/second-name.md'));
+    await writeFile(join(repo, '.claude/skills/probe/run.sh'), '#!/bin/sh\n', { mode: 0o755 });
+    await materializeRepoContent(held, claudeHome(held, FERRET), spec(true));
+    expect(await exists(inHome('commands/probe.md'))).toBe(false);
+    expect(await exists(inHome('commands/second-name.md'))).toBe(false);
+    expect(((await lstat(inHome('skills/probe/run.sh'))).mode & 0o700).toString(8)).toBe('700');
   });
 });
