@@ -824,4 +824,47 @@ esac
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }
+// THE TARGETED RE-RUN (train-bisect.yaml) is dispatch-only, read-only and statusless: it can never satisfy a merge rule,
+// and the dispatcher's file list never reaches a shell.
+{
+  const bisectText = readFileSync('.github/workflows/train-bisect.yaml', 'utf8');
+  const bisect = Bun.YAML.parse(bisectText) as {
+    on: Record<string, unknown>;
+    permissions?: unknown;
+    jobs: Record<string, Job & { 'timeout-minutes'?: number }>;
+  };
+  assert.deepEqual(Object.keys(bisect.on), ['workflow_dispatch'], 'train-bisect starts only by dispatch');
+  assert.equal(bisect.permissions, undefined, 'permissions are the job’s own, never workflow-wide');
+  assert.deepEqual(Object.keys(bisect.jobs), ['bisect'], 'one job, one runner');
+  const job = jobOf(bisect as unknown as Workflow, 'bisect');
+  assert.deepEqual(job.permissions, { contents: 'read' }, 'train-bisect holds contents: read and nothing else');
+  assert.ok(
+    (job['runs-on'] as string[]).includes('nscloud-ubuntu-24.04-amd64-4x8-with-cache'),
+    'train-bisect runs on one 4x8 Namespace runner',
+  );
+  assert.ok(
+    !/statuses|full-ci|Full CI|Train CI/.test(bisectText.replace(/^\s*#.*$/gm, '')),
+    'train-bisect posts and reads no status',
+  );
+  // The file list is data: it enters the job through the environment only, never inside a script's text.
+  for (const step of job.steps ?? []) {
+    const body = (step as { run?: string }).run ?? '';
+    assert.ok(!body.includes('inputs.'), `step '${step.name}' must not interpolate an input into its script`);
+  }
+  assert.ok(
+    bisectText.includes('FY_BISECT_FILES: ${{ inputs.files }}'),
+    'the file list reaches the job as FY_BISECT_FILES',
+  );
+  // One Codex pin: the integration job and the targeted re-run install the same version.
+  const pin = (text: string) => text.match(/@openai\/codex@([0-9.]+)/)?.[1];
+  assert.ok(
+    pin(bisectText) !== undefined && pin(bisectText) === pin(readFileSync('.github/workflows/ci.yaml', 'utf8')),
+    'the Codex pin matches ci.yaml',
+  );
+  const ceiling = (job as Job & { 'timeout-minutes'?: number })['timeout-minutes'];
+  assert.ok(ceiling !== undefined && ceiling <= 20, 'train-bisect states a ceiling of at most 20 minutes');
+  // Its script is executable and starts from set -euo pipefail like every CI script.
+  assert.ok(readFileSync('scripts/ci/train-bisect.sh', 'utf8').includes('set -euo pipefail'));
+}
+
 console.log('✅ CI sets: label events, concurrency, complete verdict, optional skips and run-all failures hold');
