@@ -201,4 +201,38 @@ describe('querying a big index', () => {
       ),
     ).toEqual([]);
   });
+
+  test(`on ${OWNER_ROWS} wide rows a listing of one harness among some kinds (its count, its first page, its cursor page) takes under 50 ms`, async () => {
+    const index = await synthetic(OWNER_ROWS, WIDE_ROW_BYTES);
+    const calls = (read: () => unknown): readonly number[] => {
+      read(); // warm the statement cache
+      return timeCallsSync(read, PAGE_CALLS).durations;
+    };
+    const timings: Record<string, readonly number[]> = {};
+    // The listings a "Ferretry's own" or "this computer" source asks for: the newest copy among those kinds is the one listed, so
+    // it is decided per row, not by the settled flag. In the fixture `codex` rows are all `computer`, the rest `ferret-home`/`pool`.
+    const asks = [
+      { harness: 'codex', kinds: ['computer'] },
+      { harness: 'claude-code', kinds: ['ferret-home', 'pool'] },
+      { harness: 'claude-code', kinds: ['pool'] },
+    ] as const;
+    for (const { harness, kinds } of asks) {
+      const label = `${harness}/${kinds.join('+')}`;
+      const first = index.query({ limit: 50, harness, kinds });
+      expect(first.conversations).toHaveLength(50);
+      expect(first.conversations.every(each => each.row.harness === harness)).toBe(true);
+      const cursor = first.next ?? '';
+      expect(cursor).not.toBe('');
+      timings[`first(${label})`] = calls(() => index.query({ limit: 50, harness, kinds }));
+      timings[`afterCursor(${label})`] = calls(() => index.query({ limit: 50, harness, kinds, cursor }));
+      // No page rows to read: what is left is the count of the listed rows and the count of the skipped ones.
+      timings[`count(${label})`] = calls(() => index.query({ limit: 0, harness, kinds }));
+    }
+    for (const [page, durations] of Object.entries(timings)) console.info(`${page}: ${describeCalls(durations, 50)}`);
+    expect(
+      Object.entries(timings).flatMap(([page, durations]) =>
+        callProblems(durations, 50).map(problem => `${page}: ${problem}`),
+      ),
+    ).toEqual([]);
+  });
 });
