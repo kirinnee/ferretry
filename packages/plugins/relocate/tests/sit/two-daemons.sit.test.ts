@@ -813,6 +813,7 @@ describe('moving a ferret between two real daemons, driven by the app’s own fl
   };
 
   it('a limited device is refused on both machines, and nothing changed there', async () => {
+    const stranger = (await openOffer(await newIdentity(), { expiresAtMs: Date.now() + 120_000 })).offer;
     const limitedA = machineOf(a, 'limited');
     const limitedB = machineOf(b, 'limited');
     const refusedB = await limitedB.client
@@ -820,7 +821,7 @@ describe('moving a ferret between two real daemons, driven by the app’s own fl
       .catch((error: { status?: number }) => error);
     expect((refusedB as { status?: number }).status).toBe(403);
     const refusedA = await limitedA.client
-      .call('POST /v1/relocate/:ferretId/preflight', { params: { ferretId: 'f1' }, body: { to: b.daemonId } })
+      .call('POST /v1/relocate/:ferretId/preflight', { params: { ferretId: 'f1' }, body: { offer: stranger } })
       .catch((error: { status?: number }) => error);
     expect((refusedA as { status?: number }).status).toBe(403);
     // and a read of where ferrets went is the fleet's use, which that device keeps
@@ -835,6 +836,7 @@ describe('moving a ferret between two real daemons, driven by the app’s own fl
   });
 
   it('a governed device holding every grant is still asked for its passkey on each machine before any step', async () => {
+    const stranger = (await openOffer(await newIdentity(), { expiresAtMs: Date.now() + 120_000 })).offer;
     // A fresh app session has no proof, even though the previous session proved its own passkey on every press.
     for (const m of [a, b]) {
       devices.get(`${m.name}:full`)?.close();
@@ -849,7 +851,7 @@ describe('moving a ferret between two real daemons, driven by the app’s own fl
         // reached. The passkey is asked before the route looks the ferret up, so any ferret on this machine shows it.
         .call('POST /v1/relocate/:ferretId/preflight', {
           params: { ferretId: 'not-yet-moved' },
-          body: { to: b.daemonId },
+          body: { offer: stranger },
         })
         .catch((error: unknown) => error),
     ])
@@ -863,6 +865,7 @@ describe('moving a ferret between two real daemons, driven by the app’s own fl
       devices.delete(`${m.name}:full`);
     }
     try {
+      const stranger = (await openOffer(await newIdentity(), { expiresAtMs: Date.now() + 120_000 })).offer;
       const fullA = machineOf(a, 'full');
       const fullB = machineOf(b, 'full');
       const asked = (error: unknown) => error as { code?: string; demand?: { act?: string } };
@@ -874,7 +877,7 @@ describe('moving a ferret between two real daemons, driven by the app’s own fl
         await fullA.client
           .call('POST /v1/relocate/:ferretId/preflight', {
             params: { ferretId: 'not-yet-moved' },
-            body: { to: b.daemonId },
+            body: { offer: stranger },
           })
           .catch((error: unknown) => error),
       );

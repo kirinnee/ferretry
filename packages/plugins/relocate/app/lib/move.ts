@@ -108,7 +108,7 @@ export async function review(
     await on(from, () =>
       from.client.call('POST /v1/relocate/:ferretId/preflight', {
         params: { ferretId: ferret },
-        body: { to: to.daemon },
+        body: { offer },
       }),
     ),
   );
