@@ -13,7 +13,7 @@ import { type DaemonImplementation, definePlugin, implementDaemon } from '@ferre
 import type { DrivenClock, TestHost } from '@ferretry/kernel/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { callProblems, percentileOf } from '@ferretry/std/testing/gaps';
+import { callProblems, holdProblems, percentileOf } from '@ferretry/std/testing/gaps';
 import { BoardDbFile } from '../../../contract/board-db.ts';
 import { CardSchema, type LaneSet, type Task } from '../../../contract/index.ts';
 import { lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
@@ -86,7 +86,7 @@ const MACHINE_ID = 'fy_daemon_bench000000000000000000000000000000000000';
  *    apart; the share was 81.8 % only because that first tick was averaged into the 30 s cadence (bs-K, RESULTS.md).
  *
  * OFF, and why (owner scale, AFTER fixes A, B, C, D, J; RESULTS.md has the table):
- *  - `idleStallMaxMs` 50: the worst stall in the timer window measured 234 ms at 8,400 tasks (166 ms at 10,000): the gate job's first
+ *  - `idleStallBudgetMs` 50: the worst stall in the timer window measured 234 ms at 8,400 tasks (166 ms at 10,000): the gate job's first
  *    tick (16 s of main CPU) and the watch. After bs-L (a task write reads only the ledgers that changed) the timer window still
  *    measured 158 ms at 8,400 and 223 ms at 10,000: the gate job's first tick (16.8 s of main CPU, the boot backfill) is what is left.
  *    After bs-M (the backfill yields, and a new ask archive is made in three turns of the loop) the stalls over 40 ms in the first tick
@@ -95,13 +95,13 @@ const MACHINE_ID = 'fy_daemon_bench000000000000000000000000000000000000';
  */
 const GATES: {
   readonly idleMainBusyPctMax: number | undefined;
-  readonly idleStallMaxMs: number | undefined;
+  readonly idleStallBudgetMs: number | undefined;
   readonly getBudgetMs: number | undefined;
   readonly getFsReadsPerOpMax: number | undefined;
   readonly rssMbMax: number | undefined;
 } = {
   idleMainBusyPctMax: 5,
-  idleStallMaxMs: undefined,
+  idleStallBudgetMs: undefined,
   getBudgetMs: 50,
   getFsReadsPerOpMax: 10,
   rssMbMax: undefined,
@@ -571,7 +571,7 @@ async function bootIn(parent: string): Promise<World> {
   });
   const api = captured;
   if (api === undefined) throw new Error('Board was not handed the Asks port');
-  let ledgerBytes = 0;
+  const ledgerBytes = 0;
   // One lead's agenda at the closed-history cap, as Asks v2 holds it (machine-wide ids; the v1 per-ferret ledger files are gone,
   // so there is no ledger to copy for the other ferrets: A1 reshapes the roll-up scenarios).
   if (LEDGERS > 0) {
@@ -872,8 +872,8 @@ describe(`Board, the GitHub watch and the agenda on a ${String(TASKS)}-task synt
 function expectGates(measured: { readonly idle?: Measured; readonly get?: Measured }): void {
   if (GATES.idleMainBusyPctMax !== undefined && idleShare !== undefined)
     expect(idleShare).toBeLessThanOrEqual(GATES.idleMainBusyPctMax);
-  if (GATES.idleStallMaxMs !== undefined && measured.idle !== undefined)
-    expect(measured.idle.stall.max).toBeLessThanOrEqual(GATES.idleStallMaxMs);
+  if (GATES.idleStallBudgetMs !== undefined && measured.idle !== undefined)
+    expect(holdProblems(measured.idle.stall.samples, GATES.idleStallBudgetMs)).toEqual([]);
   const get = measured.get?.latency['GET /v1/board/tasks/:taskId'];
   if (GATES.getBudgetMs !== undefined && get !== undefined && MANUAL)
     expect(callProblems(get.samples, GATES.getBudgetMs)).toEqual([]);

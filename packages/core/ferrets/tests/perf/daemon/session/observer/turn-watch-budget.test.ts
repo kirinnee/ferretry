@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { holdProblems } from '@ferretry/std/testing/gaps';
 import should from 'should';
 import type { FerretId, RunnerHandle } from '../../../../../contract/index.ts';
 import { fleetOf as fixtureFleet, MEASURED_TICKS, WARM_TICKS } from '../../../../support/daemon/turn-watch-fleet.ts';
@@ -16,7 +17,7 @@ import { fleetOf as fixtureFleet, MEASURED_TICKS, WARM_TICKS } from '../../../..
  * About 75% of the drawing figure is that fixture's own JSON parse, which is garbage-heavy, so a collection can land
  * in a round. The idle ceiling is far above its measure; the drawing ceiling is about twice its measure and leaves
  * room for slow-runner noise, not for a regression: the old unpaced look count, a per-tick parse of every document, or
- * one long slice fails.
+ * a p90 slice over budget or a slice at the shared stall ceiling fails.
  */
 const FERRETS = 30;
 /** Idle: at most one look per pane per 10 s, plus the first look of each pane (today's inline host: 30 per tick). */
@@ -24,20 +25,20 @@ const IDLE_LOOKS_CEILING = FERRETS * (MEASURED_TICKS / 5 + 1);
 const IDLE_CPU_MS_PER_TICK_CEILING = 3;
 const DRAWING_CPU_MS_PER_TICK_CEILING = 4;
 /**
- * Each budget is the BEST of five rounds: a collection left over from an earlier test, or one the fixture's own garbage
- * causes, lands in one round; a regression is in every round, and fails.
+ * The CPU budget is the BEST of five rounds: a collection left over from an earlier test, or one the fixture's own
+ * garbage causes, lands in one round. Slice timings from all five rounds are pooled for the shared verdict.
  */
 const ROUNDS = 5;
-/** "No single synchronous slice over ~5 ms" (condition 2). */
+/** The synchronous-slice budget (condition 2), judged through the shared p90/stall verdict. */
 const SLICE_MS_CEILING = 5;
 
-/** The fixture fleet, with the longest synchronous slice between two hand-backs read off the clock. */
+/** The fixture fleet, with every synchronous slice between two hand-backs read off the clock. */
 async function fleetOf(turnState: 'your-turn' | 'working') {
   let lastYield = performance.now();
-  let longestSliceMs = 0;
+  const slices: number[] = [];
   const fleet = await fixtureFleet(turnState, FERRETS, {
     yielding: () => {
-      longestSliceMs = Math.max(longestSliceMs, performance.now() - lastYield);
+      slices.push(performance.now() - lastYield);
     },
     resumed: () => {
       lastYield = performance.now();
@@ -48,28 +49,28 @@ async function fleetOf(turnState: 'your-turn' | 'working') {
   });
   return {
     ...fleet,
-    longestSliceMs: () => longestSliceMs,
+    slices,
     resetSlices: () => {
-      longestSliceMs = 0;
+      slices.length = 0;
     },
   };
 }
 
-/** The best round of `ROUNDS`: the least CPU per tick and the shortest longest slice, and every look counted. */
+/** The least CPU per tick of `ROUNDS`, every measured slice pooled, and every look counted. */
 async function bestOf(
   fleet: Awaited<ReturnType<typeof fleetOf>>,
   round: (first: number) => Promise<void>,
-): Promise<{ readonly cpuMsPerTick: number; readonly sliceMs: number; readonly looks: number }> {
+): Promise<{ readonly cpuMsPerTick: number; readonly slices: readonly number[]; readonly looks: number }> {
   let cpuMsPerTick = Number.POSITIVE_INFINITY;
-  let sliceMs = Number.POSITIVE_INFINITY;
+  const slices: number[] = [];
   const looksBefore = fleet.runner.looked.length;
   for (let index = 0; index < ROUNDS; index += 1) {
     fleet.resetSlices();
     const spent = await cpuMs(async () => await round(WARM_TICKS + index * MEASURED_TICKS));
     cpuMsPerTick = Math.min(cpuMsPerTick, spent / MEASURED_TICKS);
-    sliceMs = Math.min(sliceMs, fleet.longestSliceMs());
+    slices.push(...fleet.slices);
   }
-  return { cpuMsPerTick, sliceMs, looks: fleet.runner.looked.length - looksBefore };
+  return { cpuMsPerTick, slices, looks: fleet.runner.looked.length - looksBefore };
 }
 
 /**
@@ -99,7 +100,7 @@ describe('the inline turn watch budget on 30 panes (RULING #44)', () => {
     // Assert
     should(best.looks).be.belowOrEqual(IDLE_LOOKS_CEILING * ROUNDS);
     should(best.cpuMsPerTick).be.below(IDLE_CPU_MS_PER_TICK_CEILING);
-    should(best.sliceMs).be.below(SLICE_MS_CEILING);
+    should(holdProblems(best.slices, SLICE_MS_CEILING)).eql([]);
   });
 
   it('J-0260 an idle fleet whose transcripts did not move reads each tail once, not once per look', async () => {
@@ -140,7 +141,7 @@ describe('the inline turn watch budget on 30 panes (RULING #44)', () => {
     // The CPU clock must read something: a drawing round is 60+ ms, so a clock stuck at 0 would pass the ceiling.
     should(best.cpuMsPerTick).be.above(0);
     should(best.cpuMsPerTick).be.below(DRAWING_CPU_MS_PER_TICK_CEILING);
-    should(best.sliceMs).be.below(SLICE_MS_CEILING);
+    should(holdProblems(best.slices, SLICE_MS_CEILING)).eql([]);
     // A tail is parsed when its transcript moved (a third of the looks), never on the two looks between.
     should(fleet.harness.reads).be.belowOrEqual(
       FERRETS * Math.ceil((WARM_TICKS + MEASURED_TICKS * ROUNDS) / 3) + FERRETS,

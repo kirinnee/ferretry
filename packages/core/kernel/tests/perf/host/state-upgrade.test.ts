@@ -3,22 +3,48 @@
  * thread"): a 64 MiB journal at the previous format is upgraded in slices, each of which holds the thread under the
  * 60 ms the daemon allows, while every reader meanwhile is refused (never an empty, damaged or two-shaped answer) and the
  * source is whole until the rename commits. Measured on a real disk.
+ *
+ * HOW A SLICE IS TIMED. A slice is wall clock MINUS the time the main thread spent runnable but waiting for a core
+ * (Linux `/proc/self/task/<pid>/schedstat`, field 2, ns). A busy runner that keeps the thread off a core therefore adds
+ * nothing (that wait is the host's, not the product's), while a thread that is blocked, spinning or doing work still
+ * counts in full: a sync write to a pipe, a `*Sync` fs call, a lock wait or an `Atomics.wait` inside scan / encode is
+ * caught, which process CPU time cannot do (a blocked thread burns no CPU). Where schedstat is absent (macOS) the
+ * measure is the plain wall clock.
+ *
+ * DECLARED GAP. (1) Without schedstat the test is as noisy as the wall clock on a loaded machine. (2) Run-queue wait is
+ * never charged, so a product change that itself makes the main thread compete for cores (extra busy threads or
+ * processes) reads cheaper than it is; the printed wall figure shows it, nothing asserts it. (3) Only the timed region
+ * (scan + step + encode of one chunk) is budgeted; the rest of a turn (the join and the fsynced append) runs off the
+ * thread and is not.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { callProblems } from '@ferretry/std/testing/gaps';
+import { readFileSync } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StoreUpgradingError } from '../../../host/state/errors.ts';
 import { createNodeHostFs } from '../../../host/state/host-fs.ts';
 import { createStatePort } from '../../../host/state/state-port.ts';
-import { UpgradeTracker } from '../../../host/state/upgrade.ts';
+import { UNPACED, UpgradeTracker } from '../../../host/state/upgrade.ts';
 import { settle, upLog } from '../../unit/host-state/upgrade-support.ts';
 
 const MIB = 1024 * 1024;
 const SIZE = 64 * MIB;
 /** One slice of the journal upgrade may hold the main thread this long (the daemon's own budget). */
 const SLICE_BUDGET_MS = 60;
+/** The main thread's run-queue wait so far, in ms; `undefined` where the kernel does not publish it. */
+const schedstatPath = `/proc/self/task/${process.pid}/schedstat`;
+const runQueueMs = ((): (() => number) | undefined => {
+  const read = (): number => Number(readFileSync(schedstatPath, 'utf8').split(' ')[1]) / 1e6;
+  try {
+    return Number.isFinite(read()) ? read : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+/** Wall clock minus the main thread's run-queue wait (see the header); plain wall clock where schedstat is absent. */
+const sliceClockMs = (): number => performance.now() - (runQueueMs?.() ?? 0);
 const homes: string[] = [];
 afterAll(async () => {
   for (const home of homes) await rm(home, { recursive: true, force: true });
@@ -48,7 +74,7 @@ describe('a 64 MiB journal is upgraded without holding the thread', () => {
       pluginId: 'demo',
       files: [upLog],
       fs: createNodeHostFs(),
-      upgrade: { tracker, slice: ms => void slices.push(ms) },
+      upgrade: { tracker, pacing: { ...UNPACED, nowMs: sliceClockMs }, slice: ms => void slices.push(ms) },
     });
     const rssBefore = process.memoryUsage().rss;
     let rssPeak = rssBefore;
@@ -83,7 +109,7 @@ describe('a 64 MiB journal is upgraded without holding the thread', () => {
     expect(slices.length).toBeGreaterThan(200);
     const worst = Math.max(...slices);
     console.log(
-      `M upgrade 64 MiB jsonl (a slice = scan + step + encode on the main thread; the join and the fsynced append run off it): ${lines} lines, ${slices.length} slices, worst slice ${worst.toFixed(1)} ms, p99 ${slices.toSorted((a, b) => a - b)[Math.floor(slices.length * 0.99)]?.toFixed(1)} ms, wall ${(wallMs / 1000).toFixed(1)} s, rss +${Math.round((rssPeak - rssBefore) / MIB)} MiB, refused calls ${refused}`,
+      `M upgrade 64 MiB jsonl (a slice = scan + step + encode on the main thread, wall minus run-queue wait, ms; the join and the fsynced append run off it): ${lines} lines, ${slices.length} slices, worst slice ${worst.toFixed(1)} ms, p99 ${slices.toSorted((a, b) => a - b)[Math.floor(slices.length * 0.99)]?.toFixed(1)} ms, wall ${(wallMs / 1000).toFixed(1)} s, rss +${Math.round((rssPeak - rssBefore) / MIB)} MiB, refused calls ${refused}`,
     );
     // The slices ARE the calls (hundreds of them): the p90 slice within the budget, none 10x over (a p99 over it only warns).
     expect(callProblems(slices, SLICE_BUDGET_MS)).toEqual([]);

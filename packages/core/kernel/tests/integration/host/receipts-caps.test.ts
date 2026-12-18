@@ -17,6 +17,9 @@ afterEach(async () => {
   for (const r of rigs.splice(0)) await r.dispose();
 });
 
+/** A main-thread slice this long is a stall of some kind; a few in ~28k messages is the machine, more is the code. */
+const LONG_SLICE_MS = 50;
+
 const quantile = (values: readonly number[], q: number): number =>
   [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * q))] ?? 0;
 
@@ -26,17 +29,23 @@ const stamp = (caller: string, id: string) => ({
   statements: [],
 });
 
-/** Runs `count` calls with at most 64 in flight (the store's own queue bound), resolving when all answered. */
+/**
+ * Runs `count` calls with at most 64 in flight (the store's own queue bound), resolving when all answered. Answers are
+ * COUNTED: re-filtering the answer list on every answer was ~50 M visits and ~10k throw-away arrays on the very thread
+ * whose slices the 10k-caller test measures (no change in the measured slices locally; it is simply not needed).
+ */
 async function pump(db: WorkerDb, count: number, make: (i: number) => ReturnType<typeof stamp>) {
   const answers: Awaited<ReturnType<WorkerDb['mutate']>>[] = [];
   let next = 0;
+  let answered = 0;
   await new Promise<void>(resolve => {
     const fill = (): void => {
       while (db.inflight() < 64 && next < count) {
         const index = next++;
         void db.mutate(make(index)).then(answer => {
           answers[index] = answer;
-          if (answers.filter(Boolean).length === count) resolve();
+          answered += 1;
+          if (answered === count) resolve();
           else fill();
         });
       }
@@ -62,8 +71,9 @@ describe('per-caller caps on a real worker thread', () => {
     expect(await db.mutate(stamp('ferret:f10001', 'first'))).toMatchObject({ ok: true, value: { replayed: false } });
     expect(await db.mutate(stamp('device:phone', 'first'))).toMatchObject({ ok: true, value: { replayed: false } });
     const slices = r.slices.map(slice => slice.ms);
+    const long = slices.filter(ms => ms > LONG_SLICE_MS);
     console.log(
-      `10k-caller cap test: ${slices.length} main-thread slices, p50 ${quantile(slices, 0.5).toFixed(4)} p99 ${quantile(slices, 0.99).toFixed(4)} p99.9 ${quantile(slices, 0.999).toFixed(4)} max ${Math.max(...slices).toFixed(2)} ms`,
+      `10k-caller cap test: ${slices.length} main-thread slices, p50 ${quantile(slices, 0.5).toFixed(4)} p99 ${quantile(slices, 0.99).toFixed(4)} p99.9 ${quantile(slices, 0.999).toFixed(4)} max ${Math.max(...slices).toFixed(2)} ms, over ${LONG_SLICE_MS} ms: ${long.length} [${long.map(ms => ms.toFixed(1)).join(', ')}]`,
     );
     // WHY 5 ms (G): this proves "the main thread never waits on the worker". A main thread that blocked on the worker
     // would show slices of a worker round trip (tens of ms and up, bounded only by the 2,000 ms deadline), which the
