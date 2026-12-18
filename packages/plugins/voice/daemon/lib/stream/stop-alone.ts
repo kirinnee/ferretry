@@ -28,6 +28,15 @@ export class StopAlone {
     private readonly stop: StopNote,
   ) {}
 
+  /**
+   * Words of turn `turn` went to the ferret. They settle the stop owed only when they are the stop's own turn or a later one; a held
+   * half sentence or a claimed older turn leaves it owed, and it gets the bound again to be taken by the page's cut or sent alone.
+   */
+  sent(turn: number): void {
+    const owed = this.stop.sent(turn);
+    if (owed !== undefined) this.arm(owed);
+  }
+
   /** The stop dropped as turn `turn` is owed to the ferret: if nothing has taken it on after the bound, it goes by itself. */
   arm(turn: number, ms = STOP_ALONE_MS, attempt = 0): void {
     const { host } = this;

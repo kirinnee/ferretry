@@ -5,6 +5,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { editConfigText, readConfigText, setConfigKey } from '../../src/yaml-text.ts';
+import { callProblems, describeCalls, timeCallsSync } from '../../testing/gaps.ts';
 import { hostileReads, refusalOf } from '../unit/yaml-text-hostile.ts';
 
 const MODELINE = '# yaml-language-server: $schema=../.schema/machine.json';
@@ -54,15 +55,19 @@ const meaningOf = (text: string): unknown => {
   return read.read.value;
 };
 
+/** The flood tests time the call 101 times and hold its p99 (not one sample) to the bound. */
+const holdsTheBound = (durations: readonly number[]): void => {
+  console.info(describeCalls(durations, FLOOD_FAST_MS));
+  should(callProblems(durations, FLOOD_FAST_MS)).deepEqual([]);
+};
+
 describe('the % directive guard — a flood is refused without parsing it', () => {
   it('should refuse a flood of bare % lines in one fixed sentence at the first line past the cap, inside the bound', () => {
     // Arrange
     const flood = '%\n'.repeat(FLOOD_LINES);
 
     // Act
-    const started = performance.now();
-    const actual = readConfigText(flood);
-    const elapsed = performance.now() - started;
+    const { durations, last: actual } = timeCallsSync(() => readConfigText(flood));
 
     // Assert
     should(actual.ok).be.false();
@@ -70,27 +75,35 @@ describe('the % directive guard — a flood is refused without parsing it', () =
     should(actual.errors).deepEqual([
       { message: DIRECTIVE_SENTENCE, position: { line: DIRECTIVE_CAP + 1, column: 1 } },
     ]);
-    should(elapsed).be.below(FLOOD_FAST_MS);
+    holdsTheBound(durations);
   });
 
   it('should refuse to set a key in a flood, in the same fixed sentence, inside the bound', () => {
     // Act
-    const started = performance.now();
-    const act = () => setConfigKey('%\n'.repeat(FLOOD_LINES), 'a', 1);
+    const { durations, last: thrown } = timeCallsSync(() => {
+      try {
+        setConfigKey('%\n'.repeat(FLOOD_LINES), 'a', 1);
+        return undefined;
+      } catch (error) {
+        return error;
+      }
+    });
 
     // Assert
-    should(act).throw(`the file does not parse: ${DIRECTIVE_SENTENCE}`);
-    should(performance.now() - started).be.below(FLOOD_FAST_MS);
+    should(thrown).be.instanceOf(Error);
+    should((thrown as Error).message).equal(`the file does not parse: ${DIRECTIVE_SENTENCE}`);
+    holdsTheBound(durations);
   });
 
   it('should replace a flood whole when an edit is made to it, inside the bound', () => {
     // Act
-    const started = performance.now();
-    const actual = editConfigText('%\n'.repeat(FLOOD_LINES), { a: 1 }, {}, MODELINE);
+    const { durations, last: actual } = timeCallsSync(() =>
+      editConfigText('%\n'.repeat(FLOOD_LINES), { a: 1 }, {}, MODELINE),
+    );
 
     // Assert
     should(meaningOf(actual)).deepEqual({ a: 1 });
     should(actual).not.containEql('%\n');
-    should(performance.now() - started).be.below(FLOOD_FAST_MS);
+    holdsTheBound(durations);
   });
 });

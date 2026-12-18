@@ -21,6 +21,10 @@
  *     (bounded, 2 s). A restart waits for the old thread's exit the same way before it opens a new worker, and a new
  *     worker's open that finds the file still held is retried with the normal backoff, never marked damaged. A
  *     statement already inside sqlite cannot be interrupted: past the bounds the thread may still hold the file.
+ *   - A store that is `down` does not stay down: every `downRetryMs` (5 min) it launches ONE worker. If that opens, the
+ *     store is `up` again (a warn says so) on probation: a quick death then returns it to `down` at once, never five more
+ *     fast restarts. If it cannot open, it waits another tick. Callers meanwhile fail fast with a sentence that says when
+ *     the next try is; `close()` cancels the timer and tears down a worker that is mid-retry.
  */
 import { type Result, err, milliseconds, ok } from '@ferretry/std';
 import type { Cancel, Clock, StateFileDef, WorkerHandle, WorkersPort } from '../contract/index.ts';
@@ -189,6 +193,19 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
   let building = false;
   let upgradePercent = 0;
   let driving = 0;
+  /** Quick deaths in a row (a worker that ended within `restartStableMs` of opening), kept across restarts: the backoff and the cap read it. */
+  let deaths = 0;
+  /** When the current worker became ready; the next death is quick or not by how long ago. */
+  let upSince: number | undefined;
+  let toldAt: number | undefined;
+  let untrack: Cancel | undefined;
+  /** The slow retry of a `down` store: its timer, when it fires, and whether an attempt is in flight. */
+  let retryTimer: Cancel | undefined;
+  let nextRetryAt: number | undefined;
+  let retrying = false;
+  /** A store that came back from `down` is on probation: its next quick death is `down` at once, not five fast restarts. */
+  let probation = false;
+  const store = options.name === undefined ? options.def.name : `${options.def.name}/${options.name}`;
 
   /** Resolves when `promise` does or after `ms`, whichever is first: a wait on a worker is never unbounded. */
   const bounded = (promise: Promise<unknown>, ms: number): Promise<void> =>
@@ -230,6 +247,14 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       await bounded(running.exit, exitDeadlineMs);
     })();
     return running.tearing;
+  };
+
+  /** One sentence to the host's log; a restart is told at most once a minute (a worker that keeps dying must not flood it), the stop always. */
+  const say = (sentence: string, always: boolean): void => {
+    const now = clock.nowMs();
+    if (!always && toldAt !== undefined && now - toldAt < DB_LIMITS.restartLogEveryMs) return;
+    toldAt = now;
+    options.workers.warn?.(store, sentence);
   };
 
   const disarm = (): void => {
@@ -301,6 +326,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
         if (mine !== generation || state !== 'up') return; // an open that failed reports itself
         void restart(
           `the database worker ended (code ${exit.code}${exit.reason === undefined ? '' : `: ${exit.reason}`})`,
+          true,
         );
       }),
     );
@@ -322,22 +348,106 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     return undefined;
   }
 
-  /** Terminates the worker, fails what it held (`timeout`: the outcome is unknown) and opens a new one with a backoff. */
-  async function restart(reason: string): Promise<void> {
+  /** The sentence a `down` store gives: why, and when it will try again (never a clock time: minutes from now). */
+  const downSentence = (): string => {
+    const base = lastError ?? 'the database worker is down';
+    if (retrying) return `${base}; trying to open it again now`;
+    if (nextRetryAt === undefined) return base;
+    const minutes = Math.max(1, Math.ceil((nextRetryAt - clock.nowMs()) / 60_000));
+    return `${base}; retrying every ${DB_LIMITS.downRetryMs / 60_000} min; next try in ${minutes} min`;
+  };
+
+  /** One attempt per tick: launch once. It opens (the store is `up` on probation) or it goes back to `down` for another tick. */
+  async function retryOnce(): Promise<void> {
+    if (state !== 'down') return;
+    retrying = true;
+    const failure = await launch();
+    retrying = false;
+    if (state !== 'down') {
+      await teardown(current); // closed meanwhile
+      return;
+    }
+    if (failure !== undefined) {
+      lastError = `the database worker could not be opened again: ${failure.message}`;
+      scheduleRetry();
+      say(downSentence(), false);
+      return;
+    }
+    restarts += 1;
+    state = 'up';
+    deaths = 0;
+    probation = true;
+    upSince = clock.nowMs();
+    nextRetryAt = undefined;
+    lastError = undefined;
+    say('the database worker recovered: it opened again after being down', true);
+    if (upgrading || building) void drive(); // a killed worker resumes from its cursor row and its schema hash
+  }
+
+  function scheduleRetry(): void {
+    nextRetryAt = clock.nowMs() + DB_LIMITS.downRetryMs;
+    retryTimer = clock.after(milliseconds(DB_LIMITS.downRetryMs), () => {
+      retryTimer = undefined;
+      void retryOnce();
+    });
+  }
+
+  /** The store stops being restarted: callers fail fast with the sentence, and one slow retry is scheduled. */
+  function goDown(reason: string, always: boolean): void {
+    state = 'down';
+    lastError = reason;
+    scheduleRetry();
+    const sentence = downSentence();
+    say(sentence, always);
+    settleAll(parked.splice(0), failed(sentence));
+  }
+
+  /**
+   * Terminates the worker, fails what it held (`timeout`: the outcome is unknown) and opens a new one with a backoff.
+   * A REAL EXIT (`quick`, the `onExit` path only) keeps a backoff across restarts: a worker that ended within
+   * `restartStableMs` of opening is a failed attempt even though it opened, so a worker that opens and then dies is never
+   * restarted in a tight loop; one that lived long enough forgives them. After `restartQuickDeaths` quick deaths in a row
+   * the store is `down` with a sentence, not restarted again. A watchdog restart (a stall, already bounded at several
+   * deadlines each) is not an exit: it neither counts toward the cap nor waits, so a stall that clears recovers.
+   */
+  async function restart(reason: string, quick = false): Promise<void> {
     if (state !== 'up') return;
     state = 'restarting';
     lastError = reason;
     disarm();
     settleAll(waiting.values(), { kind: 'timeout' });
     waiting.clear();
+    // A long life ends probation and forgives the earlier deaths on ANY restart path (a stall included): a quick death
+    // after it is the first of a new series (1), and a stall after it leaves none on the books (0).
+    const lived = upSince !== undefined && clock.nowMs() - upSince >= DB_LIMITS.restartStableMs;
+    if (lived) probation = false;
+    if (quick) deaths = lived ? 1 : deaths + 1;
+    else if (lived) deaths = 0;
+    upSince = undefined;
     await teardown(current);
-    for (let attempt = 0; ; attempt++) {
+    if (state !== 'restarting') return; // closed meanwhile
+    if (quick && probation) {
+      goDown(
+        `the database worker opened again after being down but ended within ${DB_LIMITS.restartStableMs / 1000} s; the last time: ${reason}`,
+        true,
+      );
+      return;
+    }
+    if (quick && deaths >= DB_LIMITS.restartQuickDeaths) {
+      goDown(
+        `the database worker keeps dying: it ended ${deaths} times in a row within ${DB_LIMITS.restartStableMs / 1000} s of opening; the last time: ${reason}`,
+        true,
+      );
+      return;
+    }
+    const first = quick ? Math.max(0, deaths - 1) : 0;
+    const waitFor = (attempt: number): number =>
+      attempt === 0 ? 0 : Math.min(DB_LIMITS.restartBackoffMaxMs, 250 * 2 ** (attempt - 1));
+    say(`${reason}; opening it again${first === 0 ? ' at once' : ` in ${waitFor(first)} ms`}`, false);
+    for (let attempt = first; ; attempt++) {
       if (attempt > 0)
         await new Promise<void>(resolve => {
-          const cancel = clock.after(
-            milliseconds(Math.min(DB_LIMITS.restartBackoffMaxMs, 250 * 2 ** (attempt - 1))),
-            resolve,
-          );
+          const cancel = clock.after(milliseconds(waitFor(attempt)), resolve);
           backoff = () => {
             cancel();
             resolve();
@@ -353,14 +463,14 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       if (failure === undefined) {
         restarts += 1;
         state = 'up';
+        upSince = clock.nowMs();
         for (const wait of parked.splice(0)) if (!wait.settled) post(wait);
         if (upgrading || building) void drive(); // a killed worker resumes from its cursor row and its schema hash
         return;
       }
       lastError = failure.message;
       if (failure instanceof StoreDamagedError) {
-        state = 'down';
-        settleAll(parked.splice(0), failed(failure.message));
+        goDown(failure.message, true);
         return;
       }
     }
@@ -404,6 +514,8 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     throw first;
   }
   state = 'up';
+  upSince = clock.nowMs();
+  untrack = options.workers.track?.(store, () => health());
 
   /**
    * The backfill of the file's format step (CORE-76b): one `upgrade` call per batch, each its own transaction on the
@@ -445,7 +557,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
 
   function call<T>(request: DbRequest, callOptions: CallOptions = {}): Promise<DbResult<T>> {
     if (state === 'closed') return Promise.resolve(err(failed('the database is closed')));
-    if (state === 'down') return Promise.resolve(err(failed(lastError ?? 'the database worker is down')));
+    if (state === 'down') return Promise.resolve(err(failed(downSentence())));
     if (building && request.op !== 'tail') return Promise.resolve(err({ kind: 'upgrading' })); // never behind a build
     if (waiting.size + parked.length >= queueMax) return Promise.resolve(err({ kind: 'busy' }));
     const own = callOptions.deadlineMs ?? deadlineMs;
@@ -486,6 +598,17 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     }
   }
 
+  function health(): WorkerHealth {
+    return {
+      state,
+      restarts,
+      deadEffects,
+      ...(upgrading || building ? { upgrading: true as const } : {}),
+      ...(upgrading && !building ? { upgradePercent } : {}),
+      ...(state === 'down' ? { lastError: downSentence() } : lastError === undefined ? {} : { lastError }),
+    };
+  }
+
   return {
     read: (sql, params = [], o) => call({ op: 'read', sql, params, shape: 'point' }, o),
     page: (sql, params = [], o) => call({ op: 'read', sql, params, shape: 'page' }, o),
@@ -517,19 +640,15 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     changesSince: (since, limit, o) => call({ op: 'changes', since, limit }, o),
     sweep,
     inflight: () => waiting.size + parked.length,
-    health: () => ({
-      state,
-      restarts,
-      deadEffects,
-      ...(upgrading || building ? { upgrading: true as const } : {}),
-      ...(upgrading && !building ? { upgradePercent } : {}),
-      ...(lastError === undefined ? {} : { lastError }),
-    }),
+    health,
     close: async () => {
       if (state === 'closed') return;
       state = 'closed';
+      untrack?.();
       disarm();
       backoff?.();
+      retryTimer?.();
+      retryTimer = undefined;
       settleAll([...waiting.values(), ...parked.splice(0)], failed('the database is closed'));
       waiting.clear();
       await teardown(current, true);
