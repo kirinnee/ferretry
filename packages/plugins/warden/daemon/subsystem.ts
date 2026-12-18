@@ -81,6 +81,8 @@ import {
   WardenLivenessMonitor,
   WardenReviveService,
   WardenSweepLoop,
+  type StuckAskerPorts,
+  WardenStuckAsker,
   WardenSweepService,
   type WardenSpawner,
   type WardenReadScope,
@@ -234,6 +236,22 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
           transcriptDigest(conversation, target.id as FerretId),
         ]);
         return { ...sample, ...(transcriptHash === undefined ? {} : { transcriptHash }) };
+      },
+      // The model step (Surfaces S2): one question about a quiet ferret whose signals are mixed, before it is nudged.
+      // The call is made outside the sweep's exclusive section; only counting it in is done inside.
+      judge: async (target, look) => {
+        const asked = await stuckAsker.ask({
+          sessionId: target.id,
+          assessment: look.assessment,
+          ledger: look.ledger,
+          nowMs: look.nowMs,
+          ...(look.sample.pane === undefined ? {} : { pane: look.sample.pane }),
+        });
+        if (asked.judgement !== undefined) {
+          const { judgement } = asked;
+          await loop.exclusive(async () => await stuckAsker.note(judgement));
+        }
+        return asked.verdict;
       },
       nowMs,
     },
@@ -473,6 +491,16 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     },
   });
 
+  // What the sweep and the stuck ladder's model step (`stuck-asker.ts`) share: one guard, one redactor, one state.
+  const stuckPorts: StuckAskerPorts = {
+    guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
+    redactor: maskedRedactor(kernel.redaction),
+    state: new StateWardenStateStore(kernel.state),
+    config: configStore,
+    journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+    nowMs,
+  };
+  const stuckAsker = new WardenStuckAsker(stuckPorts);
   const service = new WardenSweepService(
     {
       orphans: {
@@ -495,9 +523,9 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       // GAP(warden): this one line is untested through a sweep (5.0 Ferrets reports no state a Jev-triaged flag comes
       // from); the guard over `kernelSecretSender` is tested on a host with the Warden's own manifest
       // (tests/unit/jev-kernel-secret.test.ts).
-      guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
+      guard: stuckPorts.guard,
       evidence: { evidence: async () => ({ recentTurns: [] }) },
-      redactor: maskedRedactor(kernel.redaction),
+      redactor: stuckPorts.redactor,
       remedies,
       // An investigation is priced from its OWN analytics row — one keyed read per investigation, never a read of the
       // whole history per item. Unpriced (or Usage off) is `undefined`, and the sweep asks again for a day.
@@ -520,13 +548,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       },
       spawner,
       artifacts: onceFiled(artifacts),
-      state: new StateWardenStateStore(kernel.state),
+      state: stuckPorts.state,
       config: configStore,
       agents,
       usage: { accounts: async () => [] },
       verdicts: { recent: async scope => await reader.readVerdicts(undefined, scope).catch(() => undefined) },
       attention: agenda,
-      journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+      journal: stuckPorts.journal,
       jevChecks: new StateWardenJevCheckLog(kernel.state, nowMs),
       revive,
       autoMove,

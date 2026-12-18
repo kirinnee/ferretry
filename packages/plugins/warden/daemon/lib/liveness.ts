@@ -135,6 +135,8 @@ export interface LivenessTrack {
   readonly leftoverBrowserSince?: string;
   /** When the reflex nudged it, this episode. Cleared when a strong life-sign returns. */
   readonly nudgedAt?: string;
+  /** When a model last judged the quiet of this episode (S2): it is not asked again until a nudge interval passes. */
+  readonly judgedAt?: string;
   /** When it was judged frozen. Cleared when any strong life-sign returns. */
   readonly frozenAt?: string;
   /** Consecutive ticks whose verdict was frozen: two are needed before it is believed. */
@@ -291,7 +293,7 @@ export function reflexStep(
   const verdict = options.suspended ? 'alive' : assessment.verdict;
   if (verdict === 'alive') {
     const revived = assessment.strongQuietSeconds < settings.nudgeAfterSeconds;
-    const { nudgedAt: _nudged, frozenAt: _frozen, ...rest } = track;
+    const { nudgedAt: _nudged, frozenAt: _frozen, judgedAt: _judged, ...rest } = track;
     return {
       track: revived ? { ...rest, frozenTicks: 0 } : { ...track, frozenTicks: 0 },
       nudge: false,
@@ -374,4 +376,18 @@ export function withLivenessLedger(
     ...rest,
     ...Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined)),
   };
+}
+
+/**
+ * Whether the signals are MIXED: some work counter (the harness's clock, its token count, a tool command running under
+ * the pane) moved this turn, although none has for the whole nudge interval. A ferret that never showed any work is
+ * plainly silent and the reflex nudges it as before; one that worked and then went quiet may be mid-thought or wedged,
+ * which the cheap signals cannot tell apart — that is the one question a model is asked (`stuck-judge.ts`).
+ */
+export function workCountersMoved(ledger: WardenLivenessLedger): boolean {
+  return (
+    ledger.lastCounterAdvanceAt !== undefined ||
+    ledger.lastTokenAdvanceAt !== undefined ||
+    ledger.lastSubprocessAt !== undefined
+  );
 }
