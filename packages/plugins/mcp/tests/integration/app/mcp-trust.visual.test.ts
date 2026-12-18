@@ -85,7 +85,7 @@ describe('Repository trust (REG-W1c)', () => {
               expect(await tab.locator('[data-mcp-trust-scope]').count()).toBe(2);
               expect(await tab.locator('[data-mcp-trust-scope="org"]').isChecked()).toBe(true);
               expect(await tab.locator('[data-mcp-trust-place-only]').innerText()).toContain(
-                'runs a file from this repository',
+                'runs a program in this folder',
               );
               expect((await tab.locator('[data-mcp-trust]').innerText()).toLowerCase()).toContain(
                 'this repository only',

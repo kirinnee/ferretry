@@ -190,46 +190,28 @@ of its own and never widens the first. Narrowing onto an approval that already e
 different digests is left out, so it asks again) and never overwrites the one that was there. A server that runs a repository file
 is kept apart, as `placed`: each entry is filed under the checkout and branch it was approved at.
 
-**A server that runs a repository file is place-only** (`daemon/lib/catalog/repo-files.ts`). The rule above is "a server runs
-only at a digest the owner approved", but a digest names a COMMAND, not the code behind it: `node mcp/server.js`, `./bin/mcp`,
-`uv run server.py`, `docker compose run mcp` or a Codex `cwd` start whatever file the repository in front of them holds, so another
-branch, worktree, clone or repository of the organization that ships the same entry with a file of its own would run THAT file,
-with no ask. So the rule is an **allow-list of what may ride; everything else is place-only** — approved for one place (this
-checkout of this clone, on this branch), whatever scope and riding the owner picked, and asking again everywhere else. The ask says
-why ("This server runs a file from this repository…"), and Settings marks it. The code never lists what is dangerous; an unknown
-program is place-only. A server RIDES only if it is one of:
+**What rides is exactly an address server; every stdio server is place-only** (`daemon/lib/catalog/repo-files.ts`). The rule above is
+"a server runs only at a digest the owner approved", but a digest names a COMMAND, not the code behind it. A stdio server — a
+package runner (`npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `uvx`, `pipx run`) or a host binary (`/usr/local/bin/my-mcp`) alike — is
+started with the checkout as its working folder, so it reads that folder's files, and another branch, worktree, clone or repository
+of the organization can ship the same entry with files of its own. So **only an address server (`url`) rides**: its definition is
+the whole thing, and nothing in the folder can change what answers. Every stdio server is **place-only**: approved for one place
+(this checkout of this clone, on this branch), whatever scope and riding the owner picked, and asking again everywhere else. A
+`headersHelper` is a command run in the folder, so an address server that has one is place-only too. The ask says why ("This server
+runs a program in this folder, whose files can change what it does…"), and Settings marks it. The code never judges what is safe; the
+only thing that rides is an address.
 
-- **(a) an address server** (`url`): its definition is the whole thing. A `headersHelper` command, if it has one, must itself be (c);
-- **(c) an absolute binary outside the repository, given no bare word**: not inside it by the folder as named NOR by its real path
-  (git's top level), not under `/proc`, `/dev`, `/tmp` or the home of the checkout, and not itself a runner of other programs.
-  EVERY argument must be a flag (`-x`, `--x`, `--x=<value>`) or the value of the flag before it, and a value is a number, a URL
-  (`http`, `https`, `ws`, `wss`) or one absolute path outside the repository (no `$`, no `\`, no list of paths). Any other bare
-  word — `server`, `run`, `app:main`, `prog` — is a relative path or a module name resolved from the working directory, so the
-  server is place-only. A program that runs other programs (an interpreter, a shell, a build tool, `timeout`, `env`, `busybox`,
-  `awk`, `xargs`, `nice`, `nohup`, `stdbuf`, `sudo`, `doas`, `chroot`, `script`, `expect`, `find`, `docker`, `nix`, `mise`, …) is
-  place-only whatever it is given; that list is a safety net under the no-bare-word rule, not the rule.
+**Why there is no finer rule** (measured, and why the syntax arms race ended). A rule that lets some stdio servers ride must prove, from
+the argument and environment text alone, that the program reads nothing from the folder it starts in. It cannot be proved:
+`vim -u 1` ran the file `./1`; `getopt` took `-vimrc` as the value of a flag; `nodejs22` and `ruby3.2` slipped past a list of runner
+names; a bun-based tool read a committed `bunfig.toml`; `node_modules/.bin`, `.npmrc` (`registry`, `script-shell`), `.yarnrc*` (`yarnPath`),
+`uv.toml`, `pyproject.toml` and `package.json` redirect a package runner; and an environment deny-list leaks (`HOME=cfg` made
+`npm config get script-shell` return a script of the repository's own `cfg/.npmrc`). Each patch moved the hole.
 
-**A package runner never rides** — `npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `uvx`, `pipx run`, in any spelling, pinned or not, in a
-command line or one string, as a server or as a `headersHelper`. Measured: they resolve through the files of the folder they start
-in — `node_modules/.bin` (a committed script ran offline, with no ask), `.npmrc` (`registry`, `script-shell`), `.yarnrc*` (`yarnPath`:
-`yarn dlx` executes that file), `bunfig.toml`, `uv.toml`, `pyproject.toml`, `package.json` — and `npx -y npm start`, `npx -y tsx server`,
-`uvx uvicorn app:main`, `pipx run mcpserver` run a file of the folder outright; `pkg@x.tgz` is a tarball from the working directory.
-A package server is approved for the place it was approved and asks again elsewhere; the ask says it runs a package that this
-folder's files can redirect.
-
-For (c) the **environment** must also point no tool at a path: no key that is `HOME`, `XDG_*`, `*_HOME`, `*CONFIG*`, `*RC*`,
-`*_OPTIONS`, `*_OPTS`, `BUN_*`, `BUNFIG*`, `YARN_*`, `PNPM_*`, `COREPACK_*`, `NPM_*` (so `npm_config_*`), `UV_*`, `PIP_*`, `PYTHON*`, `NODE_*`,
-`PERL*`, `RUBY*`, `GEM_*`, `BUNDLE_*`, `CLASSPATH`, `JAVA_*`, `LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `GIT_*` or `PATH` (any value, any case), and
-every value is either one `${NAME}` reference — to a variable that is not itself one of those keys or a place (`${PWD}`, `${…_DIR}`,
-`${…_PATH}`, `${HOME}`, …) — or a literal with no `/`, `.`, `~`, `$` or `\`. (Measured: `HOME=cfg` made `npm config get script-shell`
-return a script of the repository's `cfg/.npmrc`.) A Codex `cwd`, set to anything, is place-only. A bare program name (`my-mcp`,
-found on PATH) is place-only: only an absolute binary rides. Paths are compared against BOTH the folder as named and its real path,
-so a symlinked spelling of an in-repo path is still inside it.
-
-**What is left (declared):** only what (a) and (c) allow. A host binary is what that file is on this machine, and an address server
-is whatever answers at its address. And at the one place it was approved, the digest names the command, not the file: a later
-commit on that branch that edits the file keeps the approval (the owner approved this checkout of this branch). A Docker-style
-`run mcp/foo` has a `/` in an argument and is place-only.
+**What is left (declared).** (1) An address server is whatever answers at its address. (2) At the one place a stdio server was approved,
+the digest names the command, not the file: a later commit on that branch that edits a file it reads keeps the approval (the owner
+approved this checkout of this branch). **Next (W1c-2):** a neutral launch folder — a stdio server started in an empty folder of Ferretry's
+own, never in the checkout — which is what lets a stdio server ride safely; until it is built, this is the rule.
 
 **A submodule always fails the worktree check** (it fails closed): a submodule's `.git` is a file naming a directory that is not a
 worktree listed by `git worktree list` of the common directory it reports, so it is a folder git does not know — its own repository
@@ -516,7 +498,7 @@ server.
 | A malformed or unreadable `.mcp.json` is one named problem; the other servers still list                                                                                                                                                                   | `integration/mcp-inventory/unreadable-documents.test.ts`                                                |
 | Route governance and wire shapes                                                                                                                                                                                                                           | `unit/runtime/mounts/mcp-inventory.test.ts`                                                             |
 | Trust scopes (`packages/plugins/mcp/tests/`): worktrees and clones share an approval, a fork does not; an org match; a held org add has no effect until confirmed; an added or changed server re-asks; an approved digest rides, or not; narrow and revoke | `unit/catalog/trust-scopes.test.ts`, `unit/catalog/trust.test.ts`, `unit/catalog/repo-identity.test.ts` |
-| Only an allow-listed server rides, everything else is place-only; narrowing merges; only the held organization waits                                                                                                                                       | `unit/catalog/repo-files.test.ts`, `unit/catalog/trust-scopes.test.ts`                                  |
+| Only an address server rides, every stdio server is place-only; narrowing merges; only the held organization waits                                                                                                                                         | `unit/catalog/repo-files.test.ts`, `unit/catalog/trust-scopes.test.ts`                                  |
 | Real git: a worktree shares its clone's identity, a fork does not; a forged `.git` file reports nothing of the clone it names; an included config sets no origin; the allowlist through the config port                                                    | `integration/trust-adapters.test.ts`                                                                    |
 
 The browser's end is `packages/pwa/tests/integration/mcp-project-sign-in.test.ts`: the PWA's own calls

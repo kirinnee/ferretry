@@ -27,9 +27,9 @@ export function trustScopeHelp(scope: McpTrustScope, trust: McpApproveTrust, roo
   return `Every repository of ${trust.org ?? 'the organization'} on GitHub, now and later. It joins your trusted organizations; you confirm that at the machine if it asks.`;
 }
 
-/** Why a server's approval is good only here: it starts a file of the repository, which differs in every other place. */
+/** Why a server's approval is good only here: it runs a program in the repository folder, and that folder’s files differ in every other place. */
 export const TRUST_PLACE_ONLY =
-  'This server runs a file from this repository, or a package that this folder’s files can redirect, so the approval is good only on this branch of this checkout. Whatever you pick below, it asks again on another branch, worktree or repository.';
+  'This server runs a program in this folder, whose files can change what it does, so the approval is good only on this branch of this checkout. Whatever you pick below, it asks again on another branch, worktree or repository.';
 
 /** The scopes the ask offers: a repository an organization already covers can also be trusted by itself, never narrower than that here. */
 export const trustChoices = (trust: McpApproveTrust): readonly McpTrustScope[] =>

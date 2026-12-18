@@ -244,7 +244,7 @@ describe('DOM tests — approving a project server', () => {
       calls,
     );
     await click(root, '[data-mcp-approve="lint"]');
-    expect(text(root, '[data-mcp-trust-place-only]')).toContain('This server runs a file from this repository');
+    expect(text(root, '[data-mcp-trust-place-only]')).toContain('This server runs a program in this folder');
 
     const open = await panel({ [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, placeOnly: true } } }, []);
     await click(open.root, '[data-mcp-approve="lint"]');

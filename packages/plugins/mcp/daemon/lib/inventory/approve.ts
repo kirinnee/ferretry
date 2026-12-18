@@ -24,7 +24,7 @@ import type {
 } from '../../../contract/index.ts';
 import type { McpDeclaration } from './declarations.ts';
 import { displayAddress } from './declarations.ts';
-import { isPlaceOnly, type PlaceOnly } from '../catalog/repo-files.ts';
+import { isPlaceOnly } from '../catalog/repo-files.ts';
 import { McpInventoryRefusal, type ResolvedMcpServer } from './service.ts';
 
 export interface McpApproveDeps {
@@ -36,10 +36,10 @@ export interface McpApproveDeps {
       name: string,
       digest: string,
       choice: Pick<McpApproveRequest, 'scope' | 'rides'>,
-      placeOnly: PlaceOnly,
+      placeOnly: boolean,
     ): Promise<{ readonly changed: boolean; readonly scope: McpTrustScope; readonly orgHeld?: boolean }>;
     /** Which repository the folder is and what already covers it (`McpCatalog.trustContext`). */
-    trustContext(root: string, placeOnly: PlaceOnly): Promise<McpApproveTrust>;
+    trustContext(root: string, placeOnly: boolean): Promise<McpApproveTrust>;
   };
   /** Masks what the Vault holds: an argument may carry a key the person stored. */
   readonly redact: (text: string) => Promise<string>;
@@ -142,7 +142,7 @@ export class McpProjectApproval {
       ...(masked ? { warning: MASKED_WARNING } : {}),
       root,
       digest,
-      trust: await this.deps.trust.trustContext(root, top => isPlaceOnly(declaration, root, top)),
+      trust: await this.deps.trust.trustContext(root, isPlaceOnly(declaration)),
     };
   }
 
@@ -159,9 +159,7 @@ export class McpProjectApproval {
         'mcp_approve_changed',
         `The “${declaration.name}” entry changed since you looked at it. Read it again, then approve what it says now.`,
       );
-    const done = await this.deps.trust.approve(root, declaration.name, digest, choice, top =>
-      isPlaceOnly(declaration, root, top),
-    );
+    const done = await this.deps.trust.approve(root, declaration.name, digest, choice, isPlaceOnly(declaration));
     return {
       name: declaration.name,
       // An organization added to the allowlist waits for the owner's confirm: nothing runs on that approval until then.

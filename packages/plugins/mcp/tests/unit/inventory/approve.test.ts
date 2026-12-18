@@ -109,7 +109,7 @@ describe('McpProjectApproval', () => {
         root: PROJECT,
         digest: preview.digest,
         // A folder with no origin is known by its folder alone: it can be trusted as a repository, never as an organization.
-        // `npx` is a package runner, which reads the folder's own files: place-only whatever it is given.
+        // `npx` is a stdio server, which runs in the folder and reads its files: place-only whatever it is given.
         trust: { scopes: ['repo'], defaultScope: 'repo', defaultRides: true, placeOnly: true },
       });
       should(JSON.stringify(preview)).not.containEql(variable('HOME'));
@@ -128,7 +128,7 @@ describe('McpProjectApproval', () => {
       should(JSON.stringify(preview)).not.containEql('team=1');
     });
 
-    it('should say a server that runs a file of the repository is good only where it is approved, and keep its approval as such', async () => {
+    it('should say a stdio server (it runs a program in the folder) is good only where it is approved, and keep its approval as such', async () => {
       // Arrange
       const files = documents();
       files.set(`${PROJECT}/.mcp.json`, { mcpServers: { local: { command: 'node', args: ['mcp/server.js'] } } });
@@ -146,22 +146,6 @@ describe('McpProjectApproval', () => {
       should((await h.service.ferret('s1')).servers.find(server => server.name === 'local')?.runtimes).deepEqual([
         { runtime: 'claude-work', approval: 'approved' },
       ]);
-    });
-
-    it('should judge a server by the real top of its folder: an absolute binary in a folder reached through a link is place-only', async () => {
-      // Arrange — the folder is /work/app, git says its real top is /real/app, and the server is a program in /real/app.
-      const files = documents();
-      files.set(`${PROJECT}/.mcp.json`, { mcpServers: { local: { command: '/real/app/bin/mcp' } } });
-      const h = harness(files, async root => ({ common: root, top: '/real/app' }));
-      const id = await idOf(h, 'local');
-
-      // Act
-      const preview = await h.approval.preview('s1', id);
-      await h.approval.approve('s1', id, preview.digest);
-
-      // Assert — asked as place-only, and kept as a placed approval, never as a digest that rides.
-      should(preview.trust.placeOnly).equal(true);
-      should(h.trusted()).deepEqual({});
     });
 
     it('should read an entry with both a command and a url as the program Claude Code runs, and refuse to approve it', async () => {

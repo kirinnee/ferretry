@@ -11,7 +11,8 @@ import { FakeOrgs, NOW } from '../../support/trust.ts';
  * whether an approval covers its servers.
  */
 
-const BUILD = { type: 'stdio', command: '/usr/bin/build-mcp', args: ['--serve'] };
+/** An address server: the only kind that rides (docs/mcp-scopes.md › Trust scopes › What rides). */
+const BUILD = { type: 'http', url: 'https://mcp.example.invalid/build' };
 const server = (entry: object = BUILD) => ({ mcpServers: { build: entry } });
 
 /** Five folders: a repository and a worktree of it, a second clone of it, a fork, and a repository of the same organization. */
@@ -74,7 +75,7 @@ function world(files: Record<string, unknown> = {}, orgs = new FakeOrgs()) {
     scope: 'branch' | 'repo' | 'org' | undefined,
     rides = true,
     placeOnly = false,
-  ) => await catalog.approve(folder, 'build', await digestOf(folder), { scope, rides }, () => placeOnly);
+  ) => await catalog.approve(folder, 'build', await digestOf(folder), { scope, rides }, placeOnly);
   const setState = async (next: McpCatalogStateFile): Promise<void> => {
     state = next;
   };
@@ -354,27 +355,40 @@ describe('what was approved, narrowed and taken back', () => {
   });
 });
 
-/** A server that starts a file of the repository: the same entry in another repository starts that repository's own file. */
+/** Every stdio server starts in the checkout and reads its files: a script, a host binary, a package runner. */
 const FILE = { type: 'stdio', command: 'node', args: ['mcp/server.js'] };
+const HOST_BINARY = { type: 'stdio', command: '/usr/bin/build-mcp', args: ['--serve'] };
+const PACKAGE = { type: 'stdio', command: 'npx', args: ['-y', 'build-mcp@1.0.0'] };
 const everywhere = (entry: object): Record<string, unknown> =>
   Object.fromEntries(Object.keys(FOLDERS).map(root => [`${root}/.mcp.json`, server(entry)]));
 
-describe('a server that runs a file of the repository is good only where it was approved', () => {
-  test.each(['org', 'repo'] as const)(
-    "approved at %s scope, it runs here and asks again on another branch, another checkout, a clone and the organization's other repositories",
-    async scope => {
-      const w = world(everywhere(FILE));
-      expect(await w.approve('/w/app', scope, true, true)).toMatchObject({ changed: true, scope });
+describe('a stdio server is good only where it was approved; an address server rides', () => {
+  const stdioEntries = { 'a repository file': FILE, 'a host binary': HOST_BINARY, 'a package runner': PACKAGE };
+  for (const [label, entry] of Object.entries(stdioEntries))
+    test.each(['org', 'repo'] as const)(
+      `${label}, approved at %s scope, runs here and asks again on another branch, another checkout, a clone and the organization's other repositories`,
+      async scope => {
+        const w = world(everywhere(entry));
+        expect(await w.approve('/w/app', scope, true, true)).toMatchObject({ changed: true, scope });
 
-      // The same place still runs.
-      expect(await w.runs('/w/app')).toEqual(['build']);
-      expect(await w.runs('/w/app')).toEqual(['build']);
-      // Elsewhere it is a new definition to the owner: another branch, another checkout, a second clone, another repository.
-      for (const folder of ['/w/app-wt', '/w/app-wt2', '/w/app-clone', '/w/api'])
-        expect([folder, await w.runs(folder)]).toEqual([folder, []]);
-      expect((await w.row('/w/api'))?.runtimes).toEqual([{ runtime: 'rt', approval: 'pending' }]);
-    },
-  );
+        // The same place still runs.
+        expect(await w.runs('/w/app')).toEqual(['build']);
+        expect(await w.runs('/w/app')).toEqual(['build']);
+        // Elsewhere it is a new definition to the owner: another branch, another checkout, a second clone, another repository.
+        for (const folder of ['/w/app-wt', '/w/app-wt2', '/w/app-clone', '/w/api'])
+          expect([folder, await w.runs(folder)]).toEqual([folder, []]);
+        expect((await w.row('/w/api'))?.runtimes).toEqual([{ runtime: 'rt', approval: 'pending' }]);
+      },
+    );
+
+  test.each([
+    ['org', ['/w/app', '/w/app-wt', '/w/app-wt2', '/w/app-clone', '/w/api']],
+    ['repo', ['/w/app', '/w/app-wt', '/w/app-wt2', '/w/app-clone']],
+  ] as const)('an address server approved at %s scope rides to the places it covers', async (scope, places) => {
+    const w = world(everywhere(BUILD));
+    await w.approve('/w/app', scope, true);
+    for (const folder of places) expect([folder, await w.runs(folder)]).toEqual([folder, ['build']]);
+  });
 
   test('approving it elsewhere is its own approval and takes nothing from the first', async () => {
     const w = world(everywhere(FILE));
@@ -390,8 +404,8 @@ describe('a server that runs a file of the repository is good only where it was 
 
   test('the ask says so', async () => {
     const w = world();
-    expect(await w.catalog.trustContext('/w/app', () => true)).toMatchObject({ placeOnly: true });
-    expect(await w.catalog.trustContext('/w/app', () => false)).not.toHaveProperty('placeOnly');
+    expect(await w.catalog.trustContext('/w/app', true)).toMatchObject({ placeOnly: true });
+    expect(await w.catalog.trustContext('/w/app', false)).not.toHaveProperty('placeOnly');
   });
 
   test('narrowing keeps what is placed', async () => {
@@ -407,7 +421,7 @@ describe('a server that runs a file of the repository is good only where it was 
 
 describe('narrowing onto an approval that exists', () => {
   test('merges the approved servers of the two instead of overwriting the one that was there', async () => {
-    const both = { mcpServers: { build: BUILD, lint: { type: 'stdio', command: '/usr/bin/lint-mcp' } } };
+    const both = { mcpServers: { build: BUILD, lint: { type: 'http', url: 'https://mcp.example.invalid/lint' } } };
     const w = world(Object.fromEntries(Object.keys(FOLDERS).map(root => [`${root}/.mcp.json`, both])));
     const digests = Object.fromEntries(
       (await w.catalog.servers(subject('/w/app'), 'claude-code')).servers.map(row => [

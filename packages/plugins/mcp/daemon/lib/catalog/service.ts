@@ -29,7 +29,7 @@ import {
 } from '../inventory/service.ts';
 import { type CatalogEntry, mergeCatalog } from './merge.ts';
 import { type CatalogProject, catalogRepos, codexChain } from './repos.ts';
-import { isPlaceOnly, type PlaceOnly } from './repo-files.ts';
+import { isPlaceOnly } from './repo-files.ts';
 import { githubOwner, type RepoFacts, repoIdentity } from './repo-identity.ts';
 import {
   type Cover,
@@ -233,9 +233,7 @@ export class McpCatalog {
           covers.get(server.repo.root) ?? [],
           server.declaration.name,
           server.digest,
-          isPlaceOnly(server.declaration, server.repo.root, identities.get(server.repo.root)?.top)
-            ? identities.get(server.repo.root)
-            : undefined,
+          isPlaceOnly(server.declaration) ? identities.get(server.repo.root) : undefined,
         ),
       off: key => (ferretOff[key] ?? projectOff[key]) === false,
     });
@@ -353,7 +351,7 @@ export class McpCatalog {
   }
 
   /** What the tap shows for a repository: which repository it is, what already covers it, and the scopes it may pick. */
-  async trustContext(root: string, placeOnly: PlaceOnly = () => false): Promise<McpApproveTrust> {
+  async trustContext(root: string, placeOnly = false): Promise<McpApproveTrust> {
     const identity = await this.#identity(root);
     const state = await this.deps.store.read();
     const covered = coversOf(state.grants, identity, this.deps.orgs.effective())[0];
@@ -366,7 +364,7 @@ export class McpCatalog {
       scopes: scopesFor(identity),
       defaultScope: 'repo',
       defaultRides: true,
-      ...(placeOnly(identity.top) ? { placeOnly: true as const } : {}),
+      ...(placeOnly ? { placeOnly: true as const } : {}),
     };
   }
 
@@ -380,7 +378,7 @@ export class McpCatalog {
     name: string,
     digest: string,
     choice: McpTrustChoice = {},
-    placeOnly: PlaceOnly = () => false,
+    placeOnly = false,
   ): Promise<{ readonly changed: boolean; readonly scope: McpTrustScope; readonly orgHeld?: boolean }> {
     const identity = await this.#identity(root);
     const orgs = this.deps.orgs.effective();
@@ -399,7 +397,7 @@ export class McpCatalog {
           rides: choice.rides ?? (cover?.scope === scope ? cover.rides : true),
           name,
           digest,
-          placeOnly: placeOnly(identity.top),
+          placeOnly,
           at: this.deps.now(),
         });
         return {
