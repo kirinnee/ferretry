@@ -1,18 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import { placeLedgerRows, sendRowId } from '../../../../app/chat/ledger-placement.ts';
-import { type HeldDraft, withDraft } from '../../../../app/chat/reply-draft.ts';
+import { createReader } from '../../../../../voice/contract/index.ts';
+import { isCutOnlyTurn, splitVoice } from '../../../../contract/index.ts';
+import { drawConversation, emptyDrawMemory } from '../../../../app/chat/conversation-draw.ts';
+import type { HeldDraft } from '../../../../app/chat/reply-draft.ts';
+import { readSendAnchors, writeSendAnchors } from '../../../../app/chat/send-anchors.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
+import { hideWaiting } from '../../../../app/chat/waiting-fold.ts';
+import { rowSlotEntry } from '../../../../app/chat/row-slots.tsx';
 
-/**
- * V5 (owner, 2026-12-17): "our message (after we say) should be before they reply us". A spoken turn the ferret is
- * taking up right now is drawn in the conversation, before any reply written after it was sent — whatever order the
- * browser learns things in, and the same after a reload (the placement is a pure function of the rows and the ledger).
- * A spoken turn the harness HOLDS (queued behind what the ferret is doing) trails like a typed one and never jumps.
- */
+/** V5: the owner's spoken turn precedes its reply; harness and acceptance clocks never decide its position. */
 const T0 = Date.parse('2026-12-17T10:00:00.000Z');
-const iso = (offsetMs: number): string => new Date(T0 + offsetMs).toISOString();
-
+const iso = (offset: number): string => new Date(T0 + offset).toISOString();
 const spoken = (overrides: Partial<LedgerSendRecord> = {}): LedgerSendRecord => ({
   sendId: 'stream-1:3',
   acceptedAt: iso(0),
@@ -22,206 +21,364 @@ const spoken = (overrides: Partial<LedgerSendRecord> = {}): LedgerSendRecord => 
   path: 'direct',
   ...overrides,
 });
-
-const row = (id: string, kind: TranscriptEntry['kind'], offset?: number, text = id): TranscriptEntry => ({
+const row = (id: string, kind: TranscriptEntry['kind'], text = id, at = T0): TranscriptEntry => ({
   id,
   kind,
   text,
-  ...(offset === undefined ? {} : { at: T0 + offset }),
+  at,
 });
-
 const ids = (rows: readonly TranscriptEntry[]): string[] => rows.map(entry => entry.id);
-const ledgerId = sendRowId('stream-1:3');
+const ledgerId = 'send:stream-1:3';
+const old = row('old', 'user', 'old', T0 - 60_000);
+const reply = row('reply', 'assistant');
+const held = (overrides: Partial<LedgerSendRecord> = {}) =>
+  spoken({ fate: 'queued', path: 'native-inline', ...overrides });
+const delivered = (overrides: Partial<LedgerSendRecord> = {}) =>
+  spoken({
+    fate: 'delivered',
+    fateAt: iso(9_000),
+    evidence: { key: 'echoB', observedAt: iso(9_000) },
+    ...overrides,
+  });
+const scenario = () => {
+  let memory = emptyDrawMemory();
+  return {
+    draw(entries: readonly TranscriptEntry[], sends: readonly LedgerSendRecord[] = [], draft: HeldDraft | null = null) {
+      const actual = drawConversation(entries, sends, draft, memory, T0 + 10_000);
+      memory = actual.memory;
+      return actual.entries;
+    },
+    memory: () => memory,
+  };
+};
 
-describe('a spoken turn that has not landed in the transcript yet', () => {
-  test('sits before a reply the ferret wrote after the turn was sent', () => {
-    const rows = placeLedgerRows(
-      [row('old', 'user', -60_000), row('reply', 'assistant', 1_500)],
-      [spoken()],
-      T0 + 2_000,
-    );
-    expect(ids(rows)).toEqual(['old', ledgerId, 'reply']);
+describe('a direct spoken turn', () => {
+  test('sits before its reply even when send and reply arrive together, and clocks disagree', () => {
+    const subject = scenario();
+    subject.draw([old]);
+    expect(ids(subject.draw([old, { ...reply, at: T0 - 90_000 }], [spoken()]))).toEqual(['old', ledgerId, 'reply']);
   });
 
-  test('sits before the tool calls and the reply written after it', () => {
-    const rows = placeLedgerRows(
-      [row('old', 'user', -60_000), row('tool', 'tool', 500), row('reply', 'assistant', 1_500)],
-      [spoken()],
-      T0 + 2_000,
-    );
-    expect(ids(rows)).toEqual(['old', ledgerId, 'tool', 'reply']);
+  test('sits before its tools and reply, keeping every previously observed row above it', () => {
+    const subject = scenario();
+    const prior = row('prior', 'assistant');
+    subject.draw([old, prior]);
+    expect(ids(subject.draw([old, prior, row('toolB', 'tool'), reply], [spoken()]))).toEqual([
+      'old',
+      'prior',
+      ledgerId,
+      'toolB',
+      'reply',
+    ]);
   });
 
-  test('a delivered turn the transcript has not carried yet is placed at its delivery, before the reply', () => {
-    const rows = placeLedgerRows(
-      [row('old', 'user', -60_000), row('reply', 'assistant', 1_500)],
-      [spoken({ fate: 'delivered', fateAt: iso(1_000) })],
-      T0 + 2_000,
-    );
-    expect(ids(rows)).toEqual(['old', ledgerId, 'reply']);
+  test('observing direct delivery after its reply never moves the spoken turn below that reply (R2 race 2)', () => {
+    const subject = scenario();
+    subject.draw([old]);
+    const accepted = subject.draw([old, reply], [spoken()]);
+    const before = subject.memory().anchors.get('stream-1:3');
+    const actual = subject.draw([old, reply], [delivered()]);
+    expect(ids(accepted)).toEqual(['old', ledgerId, 'reply']);
+    expect(ids(actual)).toEqual(ids(accepted));
+    expect(subject.memory().anchors.get('stream-1:3')).toBe(before);
   });
 
-  test('stays after the rows written before it, and last when nothing came after it', () => {
-    expect(ids(placeLedgerRows([row('a', 'assistant', -5_000)], [spoken()], T0 + 1_000))).toEqual(['a', ledgerId]);
-  });
-
-  test('two spoken turns keep the order they were said in, each before the reply that follows them', () => {
+  test('two direct spoken turns keep send order before their reply', () => {
+    const subject = scenario();
+    subject.draw([old]);
     const second = spoken({ sendId: 'stream-1:4', acceptedAt: iso(800), message: '(voice) and the metrics' });
-    const rows = placeLedgerRows([row('reply', 'assistant', 1_500)], [second, spoken()], T0 + 2_000);
-    expect(ids(rows)).toEqual([ledgerId, sendRowId('stream-1:4'), 'reply']);
+    expect(ids(subject.draw([old, reply], [second, spoken()]))).toEqual(['old', ledgerId, 'send:stream-1:4', 'reply']);
   });
 
-  test('is the same after a reload: the same rows and ledger give the same order', () => {
-    const entries = [row('old', 'user', -60_000), row('reply', 'assistant', 1_500)];
-    const first = placeLedgerRows(entries, [spoken()], T0 + 2_000);
-    const again = placeLedgerRows(entries, [spoken()], T0 + 9_000);
-    expect(ids(again)).toEqual(ids(first));
+  test('a typed message still travelling trails the conversation and the current draft', () => {
+    const subject = scenario();
+    subject.draw([old]);
+    const typed = spoken({ sendId: 'typed', message: 'check the logs' });
+    expect(ids(subject.draw([old], [typed], { id: 'A', text: 'Still working.' }))).toEqual([
+      'old',
+      'draft:A',
+      'send:typed',
+    ]);
   });
 
-  test('a typed message that is still travelling keeps its place under the conversation', () => {
-    const typed = spoken({ sendId: 'typed-1', message: 'check the logs' });
-    const rows = placeLedgerRows([row('reply', 'assistant', 1_500)], [typed], T0 + 2_000);
-    expect(ids(rows)).toEqual(['reply', sendRowId('typed-1')]);
+  test('a pending typed message then pending spoken message keep send order', () => {
+    const subject = scenario();
+    subject.draw([old]);
+    const typed = held({ sendId: 'typed', message: 'waiting', acceptedAt: iso(-500) });
+    expect(ids(subject.draw([old, reply], [spoken(), typed]))).toEqual(['old', 'reply', 'send:typed', ledgerId]);
+  });
+
+  test('an older pending typed row never pushes a delivered spoken turn below its reply (R2 race 1)', () => {
+    const subject = scenario();
+    const typed = held({ sendId: 'typed-old', message: 'waiting', acceptedAt: iso(-500) });
+    subject.draw([old], [typed, spoken()]);
+    expect(ids(subject.draw([old, reply], [delivered(), typed]))).toEqual(['old', ledgerId, 'reply', 'send:typed-old']);
+  });
+
+  test('a direct send behind an older pending typed row keeps its acceptance boundary through a late fate poll', () => {
+    const subject = scenario();
+    const typed = held({ sendId: 'typed-old', message: 'waiting', acceptedAt: iso(-500) });
+    subject.draw([old], [typed, spoken()]);
+    expect(ids(subject.draw([old, reply], [typed, spoken()]))).toEqual(['old', 'reply', 'send:typed-old', ledgerId]);
+    expect(ids(subject.draw([old, reply], [typed, delivered()]))).toEqual(['old', ledgerId, 'reply', 'send:typed-old']);
+  });
+
+  test('the delivered spoken turn owns its draft and covering row despite an older held typed row', () => {
+    const subject = scenario();
+    const typed = held({ sendId: 'typed-old', message: 'waiting', acceptedAt: iso(-500) });
+    const draft = { id: 'B', text: 'The logs are clean.' };
+    subject.draw([old], [typed, spoken()]);
+    const growing = subject.draw([old], [delivered(), typed], draft);
+    expect(ids(growing)).toEqual(['old', ledgerId, 'draft:B', 'send:typed-old']);
+    expect(subject.memory().drafts.get('B')?.sendId).toBe('stream-1:3');
+    const covered = subject.draw([old, { ...reply, text: draft.text }], [delivered(), typed], draft);
+    expect(ids(covered)).toEqual(['old', ledgerId, 'reply', 'send:typed-old']);
+    expect(covered[2]?.speechId).toBe('draft:B');
+  });
+
+  test('a draft is always below the direct spoken turn', () => {
+    const subject = scenario();
+    subject.draw([old]);
+    expect(ids(subject.draw([old], [spoken()], { id: 'B', text: 'Looking now.' }))).toEqual([
+      'old',
+      ledgerId,
+      'draft:B',
+    ]);
   });
 });
 
-describe('a spoken turn the ferret is busy with another task for (voice while busy)', () => {
-  const queued = (overrides: Partial<LedgerSendRecord> = {}): LedgerSendRecord =>
-    spoken({ fate: 'queued', path: 'native-inline', ...overrides });
-  const taskA = [row('askA', 'user', -60_000), row('toolA1', 'tool', -30_000)];
+describe('a held spoken turn while the ferret is busy', () => {
+  const taskA = [old, row('toolA1', 'tool')];
+  const draftA = { id: 'A', text: 'Still on task A.' };
+  const replyA = row('replyA', 'assistant', draftA.text);
 
-  test('trails the conversation while it is held, whatever the task writes meanwhile', () => {
-    for (const path of ['native-inline', 'native-file', 'revive-queue'] as const) {
-      const rows = placeLedgerRows(
-        [...taskA, row('toolA2', 'tool', 1_000), row('textA', 'assistant', 2_000)],
-        [queued({ path })],
-        T0 + 2_500,
-      );
-      expect(ids(rows)).toEqual(['askA', 'toolA1', 'toolA2', 'textA', ledgerId]);
+  test('busy journey: queue -> draft -> covering message -> echo, visible replacement and Voice speaks once', () => {
+    const subject = scenario();
+    const reader = createReader(
+      (text, final) =>
+        splitVoice(text, { final }).flatMap(piece => (piece.kind === 'voice' && !piece.open ? [piece.text] : [])),
+      isCutOnlyTurn,
+    );
+    const said: string[] = [];
+    const observe = (entries: readonly TranscriptEntry[]) => {
+      const visible = hideWaiting(entries);
+      said.push(...reader.observe(visible, { live: true, visible: true }).lines.map(line => line.text));
+      return visible;
+    };
+    observe(subject.draw([...taskA, replyA]));
+    let actual = observe(subject.draw([...taskA, replyA], [held()]));
+    expect(ids(actual)).toEqual(['old', 'toolA1', 'replyA', ledgerId]);
+    // This ledger row replaces the grey bubble, even though row slots deliberately omit its text.
+    const replacement = actual.find(entry => entry.id === ledgerId);
+    if (replacement === undefined) throw new Error('The spoken turn has no visible replacement.');
+    expect(rowSlotEntry(replacement)).toBeNull();
+    expect(actual.at(-1)?.ledger?.sendId).toBe('stream-1:3');
+    const draft = { id: 'B', text: '<voice>The logs are clean.</voice>' };
+    actual = observe(subject.draw([...taskA, replyA], [held()], draft));
+    expect(ids(actual)).toEqual(['old', 'toolA1', 'replyA', ledgerId, 'draft:B']);
+    const covering = row('replyB', 'assistant', draft.text);
+    actual = observe(subject.draw([...taskA, replyA, covering], [held()], draft));
+    expect(ids(actual)).toEqual(['old', 'toolA1', 'replyA', ledgerId, 'replyB']);
+    expect(actual.at(-1)?.speechId).toBe('draft:B');
+    const echo = row('echoB', 'user', '(voice) check the logs');
+    actual = observe(subject.draw([...taskA, replyA, echo, covering], [delivered({ path: 'native-inline' })]));
+    expect(ids(actual)).toEqual(['old', 'toolA1', 'replyA', ledgerId, 'replyB']);
+    expect(actual.filter(entry => entry.send?.sendId === 'stream-1:3')).toHaveLength(1);
+    expect(said).toEqual(['The logs are clean.']);
+  });
+
+  test('trails everything task A writes, for every held path and the durable queue', () => {
+    const queue = { state: 'queued', stateAt: iso(0), revision: 1, waitReason: 'busy' } as const;
+    for (const send of [held(), held({ path: 'native-file' }), held({ path: 'revive-queue' }), spoken({ queue })]) {
+      const subject = scenario();
+      subject.draw(taskA);
+      expect(ids(subject.draw([...taskA, row('toolA2', 'tool'), replyA], [send]))).toEqual([
+        'old',
+        'toolA1',
+        'toolA2',
+        'replyA',
+        ledgerId,
+      ]);
     }
   });
 
-  test('does not jump when the harness takes it up: task A rows stay above it, reply B below', () => {
-    const before = placeLedgerRows(
-      [...taskA, row('toolA2', 'tool', 1_000), row('textA', 'assistant', 2_000)],
-      [queued()],
-      T0 + 2_500,
-    );
-    // The harness takes it up at T+3: a user row, the send delivered at that moment, and reply B after it.
-    const landedRows = [
-      ...taskA,
-      row('toolA2', 'tool', 1_000),
-      row('textA', 'assistant', 2_000),
-      row('mine', 'user', 3_000, '(voice) check the logs'),
-      row('replyB', 'assistant', 4_000),
-    ];
-    const after = placeLedgerRows(landedRows, [queued({ fate: 'delivered', fateAt: iso(3_000) })], T0 + 4_500);
-    expect(ids(before).slice(0, 4)).toEqual(['askA', 'toolA1', 'toolA2', 'textA']);
-    expect(ids(after).slice(0, 4)).toEqual(['askA', 'toolA1', 'toolA2', 'textA']);
-    expect(after.map(entry => entry.kind)).toEqual(['user', 'tool', 'tool', 'assistant', 'user', 'assistant']);
-    expect(after[4]?.send?.sendId).toBe('stream-1:3');
+  test('the earlier uncovered draft retains its turn when a send is queued behind it', () => {
+    const subject = scenario();
+    subject.draw(taskA, [], draftA);
+    expect(ids(subject.draw(taskA, [held()], draftA))).toEqual(['old', 'toolA1', 'draft:A', ledgerId]);
+    expect(ids(subject.draw(taskA, [held()], { id: 'A2', text: 'More on A.' }))).toEqual([
+      'old',
+      'toolA1',
+      'draft:A2',
+      ledgerId,
+    ]);
   });
 
-  test('delivered but not in the transcript yet: placed at its delivery, after task A and before reply B', () => {
-    const rows = placeLedgerRows(
-      [...taskA, row('toolA2', 'tool', 1_000), row('textA', 'assistant', 2_000), row('replyB', 'assistant', 4_000)],
-      [queued({ fate: 'delivered', fateAt: iso(3_000) })],
-      T0 + 4_500,
-    );
-    expect(ids(rows)).toEqual(['askA', 'toolA1', 'toolA2', 'textA', ledgerId, 'replyB']);
+  test('a new draft takes up the oldest held turn before the fate poll catches up (R2 race 3)', () => {
+    const subject = scenario();
+    subject.draw(taskA, [], draftA);
+    subject.draw([...taskA, replyA], [held()], draftA);
+    const actual = subject.draw([...taskA, replyA], [held()], { id: 'B', text: 'Checking the logs now.' });
+    expect(ids(actual)).toEqual(['old', 'toolA1', 'replyA', ledgerId, 'draft:B']);
+    expect(actual.find(entry => entry.id === ledgerId)?.ledger?.fate).toBe('queued');
+    expect(subject.memory().drafts.get('B')?.sendId).toBe('stream-1:3');
   });
 
-  test('a delivery proven by the evidence time alone anchors the same way', () => {
-    const rows = placeLedgerRows(
-      [...taskA, row('textA', 'assistant', 2_000), row('replyB', 'assistant', 4_000)],
-      [queued({ fate: 'delivered', evidence: { key: 'k', observedAt: iso(3_000) } })],
-      T0 + 4_500,
-    );
-    expect(ids(rows)).toEqual(['askA', 'toolA1', 'textA', ledgerId, 'replyB']);
+  test('A can be covered in the same read that starts B; B is above its draft', () => {
+    const subject = scenario();
+    subject.draw(taskA, [], draftA);
+    subject.draw(taskA, [held()], draftA);
+    const actual = subject.draw([...taskA, replyA], [held()], { id: 'B', text: 'Checking now.' });
+    expect(ids(actual)).toEqual(['old', 'toolA1', 'replyA', ledgerId, 'draft:B']);
+    expect(actual.find(entry => entry.id === 'replyA')?.speechId).toBe('draft:A');
   });
 
-  test("the older turn's draft stays above a held spoken turn, like a typed one", () => {
-    const placed = placeLedgerRows(taskA, [queued()], T0 + 1_000);
-    const drawn = withDraft(placed, { id: 'd1', text: 'Still on task A' }, new Map(), T0 + 1_200);
-    expect(ids(drawn.entries)).toEqual(['askA', 'toolA1', 'draft:d1', ledgerId]);
+  test('delivery evidence selects one event boundary, independent of its observed timestamp', () => {
+    for (const observedAt of [iso(-90_000), iso(90_000)]) {
+      const subject = scenario();
+      subject.draw([...taskA, replyA], [held()]);
+      expect(
+        ids(
+          subject.draw(
+            [...taskA, replyA, reply],
+            [delivered({ path: 'native-inline', evidence: { key: 'echoB', observedAt } })],
+          ),
+        ),
+      ).toEqual(['old', 'toolA1', 'replyA', ledgerId, 'reply']);
+    }
   });
 
-  test('a held spoken turn, then the older reply, then the echo: no reorder of what was already on screen', () => {
-    const live = placeLedgerRows([...taskA, row('textA', 'assistant', 2_000)], [queued()], T0 + 2_500);
-    expect(ids(live)).toEqual(['askA', 'toolA1', 'textA', ledgerId]);
-  });
-});
-
-describe('a typed message that is still travelling, then a spoken turn', () => {
-  test('keeps the order they were sent in: the spoken turn does not draw above the earlier typed one', () => {
-    const typed = spoken({ sendId: 'typed-1', acceptedAt: iso(-500), message: 'check the logs', fate: 'queued' });
-    const rows = placeLedgerRows([row('reply', 'assistant', 1_500)], [spoken(), typed], T0 + 2_000);
-    expect(ids(rows)).toEqual(['reply', sendRowId('typed-1'), ledgerId]);
-  });
-});
-
-describe('a spoken turn that lands after its reply began', () => {
-  test('the transcript row it became is where the log wrote it, and the reply after it', () => {
-    const rows = placeLedgerRows(
-      [
-        row('old', 'user', -60_000),
-        row('mine', 'user', 700, '(voice) check the logs'),
-        row('reply', 'assistant', 1_500),
-      ],
-      [spoken()],
-      T0 + 2_000,
-    );
-    expect(rows.map(entry => entry.kind)).toEqual(['user', 'user', 'assistant']);
-    expect(rows[1]?.send?.sendId).toBe('stream-1:3');
+  test('a held row, the old reply, then the echo never reorder task A', () => {
+    const subject = scenario();
+    const before = subject.draw([...taskA, replyA], [held()]);
+    const echo = row('echoB', 'user', '(voice) check the logs');
+    const actual = subject.draw([...taskA, replyA, echo, reply], [delivered({ path: 'native-inline' })]);
+    expect(ids(before)).toEqual(['old', 'toolA1', 'replyA', ledgerId]);
+    expect(ids(actual)).toEqual(['old', 'toolA1', 'replyA', ledgerId, 'reply']);
+    expect(actual[3]?.send?.sendId).toBe('stream-1:3');
   });
 
-  test('the reply that streams (the draft) is drawn after the spoken turn, not before it', () => {
-    const placed = placeLedgerRows([row('old', 'user', -60_000)], [spoken()], T0 + 1_000);
-    const draft: HeldDraft = { id: 'd1', text: 'Looking at the logs now' };
-    const drawn = withDraft(placed, draft, new Map(), T0 + 1_200);
-    expect(ids(drawn.entries)).toEqual(['old', ledgerId, 'draft:d1']);
-  });
-
-  test('a typed message still travelling stays under the draft (only spoken turns taken up move)', () => {
-    const typed = spoken({ sendId: 'typed-1', message: 'check the logs' });
-    const placed = placeLedgerRows([row('old', 'user', -60_000)], [typed], T0 + 1_000);
-    const drawn = withDraft(placed, { id: 'd1', text: 'Looking at the logs now' }, new Map(), T0 + 1_200);
-    expect(ids(drawn.entries)).toEqual(['old', 'draft:d1', sendRowId('typed-1')]);
+  test('an ended interrupted draft allows the next held turn to be taken up', () => {
+    const subject = scenario();
+    subject.draw(taskA, [], draftA);
+    subject.draw(taskA, [held()], { ...draftA, ended: true, endedAt: T0 + 9_000 });
+    expect(ids(subject.draw(taskA, [held()], { id: 'B', text: 'New task.' }))).toEqual([
+      'old',
+      'toolA1',
+      ledgerId,
+      'draft:B',
+    ]);
   });
 });
 
-describe('a spoken turn, then its reply draft, then the message that covers the draft', () => {
-  test('is one assistant row, still after the spoken turn, stamped so Voice never speaks it twice', () => {
-    const draft: HeldDraft = { id: 'd1', text: 'Looking at the logs now' };
-    const user = row('old', 'user', -60_000);
-    const placed = placeLedgerRows([user], [spoken()], T0 + 1_000);
-    const first = withDraft(placed, draft, new Map(), T0 + 1_100);
-    expect(ids(first.entries)).toEqual(['old', ledgerId, 'draft:d1']);
-    const landed = placeLedgerRows(
-      [
-        user,
-        row('mine', 'user', 700, '(voice) check the logs'),
-        row('reply', 'assistant', 1_500, 'Looking at the logs now, one moment.'),
-      ],
-      [spoken({ fate: 'delivered', fateAt: iso(900) })],
-      T0 + 2_000,
-    );
-    const second = withDraft(landed, draft, first.memory, T0 + 2_100);
-    expect(second.entries.map(entry => entry.kind)).toEqual(['user', 'user', 'assistant']);
-    expect(second.entries.filter(entry => entry.kind === 'assistant')).toHaveLength(1);
-    expect(second.entries[1]?.send?.sendId).toBe('stream-1:3');
-    expect(second.entries[2]?.speechId).toBe('draft:d1');
+describe('reload and echo handoff', () => {
+  test('an empty loading frame is not a fabricated acceptance boundary before all loaded history', () => {
+    const subject = scenario();
+    subject.draw([]);
+    expect(ids(subject.draw([old, reply], [spoken()]))).toEqual(['old', 'reply', ledgerId]);
   });
-});
 
-describe('a spoken turn waiting in Ferretry’s own queue (the ferret is busy)', () => {
-  test('trails the conversation like a typed one, not drawn above the rows the busy ferret writes meanwhile', () => {
-    const waiting = spoken({ queue: { state: 'queued', stateAt: iso(0), revision: 1, waitReason: 'busy' } });
-    const rows = placeLedgerRows(
-      [row('askA', 'user', -60_000), row('toolA2', 'tool', 1_000), row('textA', 'assistant', 2_000)],
-      [waiting],
-      T0 + 2_500,
+  test('an older echo wearing its newly observed send does not change a later send boundary', () => {
+    const subject = scenario();
+    const prior = row('prior-echo', 'user', 'prior message');
+    subject.draw([old, prior]);
+    const priorSend = spoken({ sendId: 'prior', message: prior.text, fate: 'delivered', acceptedAt: iso(-1_000) });
+    expect(ids(subject.draw([old, prior, reply], [spoken(), priorSend]))).toEqual([
+      'old',
+      'send:prior',
+      ledgerId,
+      'reply',
+    ]);
+  });
+
+  test('a remembered draft uses the same boundary when an older echo is re-keyed', () => {
+    const subject = scenario();
+    const prior = row('prior-echo', 'user', 'prior message');
+    const draft = { id: 'B', text: 'Looking at the logs.' };
+    subject.draw([old, prior]);
+    subject.draw([old, prior], [spoken()], draft);
+    const priorSend = spoken({ sendId: 'prior', message: prior.text, fate: 'delivered', acceptedAt: iso(-1_000) });
+    expect(ids(subject.draw([old, prior], [spoken(), priorSend], draft))).toEqual([
+      'old',
+      'send:prior',
+      ledgerId,
+      'draft:B',
+    ]);
+  });
+
+  test('the echo drops its content-free device anchor and owns the send from then on', () => {
+    const subject = scenario();
+    subject.draw([old]);
+    subject.draw([old], [spoken()]);
+    expect(subject.memory().anchors.has('stream-1:3')).toBe(true);
+    const echo = row('echoB', 'user', '(voice) check the logs');
+    subject.draw([old, echo, reply], [delivered()]);
+    expect(subject.memory().anchors.has('stream-1:3')).toBe(false);
+    // A temporarily narrower transcript window does not invent a second take-up event.
+    subject.draw([old, reply], [delivered()]);
+    expect(subject.memory().anchors.has('stream-1:3')).toBe(false);
+  });
+
+  test('an anchor keeps its boundary when older history is loaded above it', () => {
+    const subject = scenario();
+    subject.draw([old]);
+    subject.draw([old], [spoken()]);
+    expect(ids(subject.draw([row('older', 'assistant'), old, reply], [delivered()]))).toEqual([
+      'older',
+      'old',
+      ledgerId,
+      'reply',
+    ]);
+  });
+
+  test('a direct anchor survives reload before its echo, with no send or reply clock comparisons', () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        values.set(key, value);
+      },
+    };
+    const subject = scenario();
+    subject.draw([old]);
+    subject.draw([old], [spoken()]);
+    const live = subject.draw([old, reply], [delivered()]);
+    writeSendAnchors('daemon:ferret', subject.memory().anchors, storage);
+    const reloaded = drawConversation(
+      [old, reply],
+      [delivered()],
+      null,
+      emptyDrawMemory(readSendAnchors('daemon:ferret', storage)),
+      T0 + 10_000,
     );
-    expect(ids(rows)).toEqual(['askA', 'toolA2', 'textA', ledgerId]);
+    expect(ids(reloaded.entries)).toEqual(ids(live));
+    expect(ids(reloaded.entries)).toEqual(['old', ledgerId, 'reply']);
+  });
+
+  test('without a device anchor the echo is authoritative after reload, even for a formerly held turn', () => {
+    const echo = row('echoB', 'user', '(voice) check the logs');
+    const actual = drawConversation(
+      [old, echo, reply],
+      [delivered({ path: 'native-inline' })],
+      null,
+      emptyDrawMemory(),
+      T0 + 10_000,
+    );
+    expect(ids(actual.entries)).toEqual(['old', ledgerId, 'reply']);
+    expect(actual.entries[1]?.kind).toBe('user');
+  });
+
+  test('denied or corrupt storage does not prevent the live draw', () => {
+    const denied = {
+      getItem() {
+        throw new Error('denied');
+      },
+      setItem() {
+        throw new Error('denied');
+      },
+    };
+    expect(readSendAnchors('a', denied).size).toBe(0);
+    expect(readSendAnchors('a', { ...denied, getItem: () => '{' }).size).toBe(0);
+    expect(() => writeSendAnchors('a', new Map(), denied)).not.toThrow();
   });
 });

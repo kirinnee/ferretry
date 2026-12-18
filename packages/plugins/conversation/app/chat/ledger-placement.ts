@@ -5,6 +5,7 @@ import { markReplies } from './peer-delivery.ts';
 import { peerFrom } from './peer-message.ts';
 import { EMPTY_SEND_VIEW, type SendViewState } from './send-dismissals.ts';
 import { foldLedgerSendRecords, type LedgerSendRecord, RECORD_CLOCK_SLACK_MS } from './send-ledger.ts';
+import { anchorSendRow, isHeldByHarness, type SendAnchors } from './send-anchors.ts';
 import type { SettledForm, TranscriptEntry } from './transcript-entries.ts';
 
 /**
@@ -372,6 +373,7 @@ export const placeLedgerRows = (
   records: readonly LedgerSendRecord[],
   nowMs: number = Date.now(),
   view: SendViewState = EMPTY_SEND_VIEW,
+  anchors: SendAnchors = new Map(),
 ): readonly TranscriptEntry[] => {
   const folded = foldLedgerSendRecords(records);
   const { worn, inside } = wearSends(entries, folded);
@@ -391,23 +393,23 @@ export const placeLedgerRows = (
         !isSettledUndelivered(record) && (keepsItsRow(record, nowMs) || stillLanding(record, entries, worn, nowMs)),
     )
     .reverse();
-  // A spoken turn the ferret is taking up now is placed where it was said; one the harness HOLDS, and any send queued
-  // behind an earlier typed one, trails like a typed send (it keeps its order and never jumps when it lands).
-  const firstTrailing = travelling.findIndex(record => !isSpokenInPlace(record));
-  const inPlace = firstTrailing === -1 ? travelling : travelling.slice(0, firstTrailing);
-  const placedNow = new Set(inPlace.map(record => record.sendId));
-  const trailing = travelling.filter(record => !placedNow.has(record.sendId));
   const conversation = entries.map((entry, index) => {
     const send = worn.get(index);
     return send === undefined ? entry : { ...entry, id: sendRowId(send.sendId), send };
   });
+  const aliases = new Map(
+    [...worn].flatMap(([index, send]) => {
+      const source = entries[index];
+      return source === undefined ? [] : [[source.id, sendRowId(send.sendId)] as const];
+    }),
+  );
   const timeline = settled.reduce(
     (rows, record) => withSettledNote(rows, record, settledForm(record, nowMs, view.expanded)),
     conversation,
   );
-  return markReplies([
-    ...inPlace.reduce(withSpokenTurn, timeline),
-    ...trailing.map(
+  const rows = [
+    ...timeline,
+    ...travelling.map(
       (record): TranscriptEntry => ({
         id: sendRowId(record.sendId),
         kind: 'ledger',
@@ -416,50 +418,24 @@ export const placeLedgerRows = (
         placement: 'chronological',
       }),
     ),
-  ]);
+  ];
+  // Each taken send owns its boundary. An unrelated pending row cannot push it below its reply.
+  return markReplies(
+    travelling.reduceRight(
+      (drawn, record) => {
+        const before = anchors.get(record.sendId);
+        return before === undefined
+          ? drawn
+          : anchorSendRow(drawn, record.sendId, new Set([...before].map(id => aliases.get(id) ?? id)));
+      },
+      rows as readonly TranscriptEntry[],
+    ),
+  );
 };
-
-/** The paths on which the harness HOLDS a send behind what the ferret is doing (or until it is revived), not yet reading it. */
-const HELD_PATHS: ReadonlySet<string> = new Set(['native-inline', 'native-file', 'revive', 'revive-queue']);
-
-/** Is this send held (in the harness's queue behind the ferret's work, or in Ferretry's queue with a reason), so it has not been taken up yet? */
-const isHeldByHarness = (record: LedgerSendRecord): boolean =>
-  record.fate === 'queued' ||
-  (record.fate !== 'delivered' &&
-    // Held in Ferretry's own queue for a reason (busy, a draft, a dialog…): nothing has typed it yet.
-    ((record.queue?.state === 'queued' && record.queue.waitReason !== undefined) ||
-      (record.path !== undefined && HELD_PATHS.has(record.path))));
 
 /** A spoken turn the ferret is taking up now (not held): the one kind drawn where it was said, before the reply it gets. */
-export const isSpokenInPlace = (record: LedgerSendRecord): boolean => isSpokenSend(record) && !isHeldByHarness(record);
-
-/** The moment the ferret took the send up: the daemon's delivery time for a delivered one, else when it was accepted. */
-const takenUpAt = (record: LedgerSendRecord): number | undefined =>
-  record.fate === 'delivered'
-    ? (instant(record.fateAt) ?? instant(record.evidence?.observedAt) ?? instant(record.acceptedAt))
-    : instant(record.acceptedAt);
-
-/**
- * Puts a SPOKEN turn the ferret is taking up into the timeline at the moment it was SAID: before the first row written
- * after it was taken up (accepted when it went straight in, delivered when the harness drained it), so the reply the
- * ferret gives it (or the tool calls it runs for it) is always below it, however the browser learns of the send, the
- * reply and the transcript row, and the same again after a reload. A turn the harness HOLDS stays under the conversation
- * like a typed send: anchoring it on when it was said made it jump above the older task's rows when it landed. Spoken
- * turns arrive oldest first, so two keep the order they were said in; rows with no time stay where they are.
- */
-const withSpokenTurn = (rows: readonly TranscriptEntry[], record: LedgerSendRecord): TranscriptEntry[] => {
-  const sentAt = takenUpAt(record);
-  const after = sentAt === undefined ? -1 : rows.findIndex(row => row.at !== undefined && row.at > sentAt);
-  const index = after === -1 ? rows.length : after;
-  const turn: TranscriptEntry = {
-    id: sendRowId(record.sendId),
-    kind: 'ledger',
-    text: record.message,
-    ledger: record,
-    placement: 'chronological',
-  };
-  return [...rows.slice(0, index), turn, ...rows.slice(index)];
-};
+export const isSpokenInPlace = (record: LedgerSendRecord): boolean =>
+  (record.fate === 'accepted' || record.fate === 'delivered') && isSpokenSend(record) && !isHeldByHarness(record);
 
 /**
  * Puts a terminal send's note into the timeline at the moment it was sent: before the first row written
@@ -501,7 +477,7 @@ export const isOwnSend = (record: LedgerSendRecord): boolean =>
   peerFrom(record.message).from === null;
 
 /** Is this the reader's own SPOKEN turn (voice mode sent it: `(voice) words`, with or without a cut note or the ON marker)? */
-const isSpokenSend = (record: LedgerSendRecord): boolean =>
+export const isSpokenSend = (record: LedgerSendRecord): boolean =>
   readVoiceMessage(record.message) !== null && isOwnSend(record);
 
 /** Ferretry's own notice, never the reader's words: a daemon sender, or text that reads as a notice. */

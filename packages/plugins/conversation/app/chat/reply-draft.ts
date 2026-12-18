@@ -15,6 +15,7 @@
  */
 import { applyDraftPiece, type SessionReplyDraft } from '@ferretry/core-ferrets/contract';
 import { isSpokenInPlace } from './ledger-placement.ts';
+import { anchorSendRow, isHeldByHarness, type SendAnchors } from './send-anchors.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
 
 /** What the chat holds of one draft. */
@@ -67,16 +68,24 @@ export const normalizeForCover = (text: string): string => text.toLowerCase().re
  * reply's own message lands before it, and it must still cover the draft.
  */
 const opensTurn = (entry: TranscriptEntry, before: ReadonlySet<string>): boolean =>
-  entry.kind === 'user' || (entry.kind === 'ledger' && before.has(entry.id));
+  entry.kind === 'user' ||
+  (entry.kind === 'ledger' &&
+    before.has(entry.id) &&
+    (entry.ledger === undefined || entry.ledger.fate === 'delivered' || isSpokenInPlace(entry.ledger)));
 
 /** What the chat knows of ONE draft besides its text: which rows it may never be covered by, and what covered it. */
-export interface DraftNote {
+interface DraftNote {
   /** The row ids the chat held when it FIRST held this draft. A row that was already there can never be the draft's message. */
   readonly before: ReadonlySet<string>;
   /** The row that covered this draft. Once set it is never replaced, and no other draft may take that row. */
   readonly covering?: string;
   /** The row ids the chat held when it first drew the draft ended: a turn-opening row beyond them means the turn moved on. */
   readonly rowsAtEnd?: ReadonlySet<string>;
+  /** The draft proves THIS held send was taken up, even before the independent fate poll arrives. */
+  readonly sendId?: string;
+  readonly takenAfter?: ReadonlySet<string>;
+  /** Lets a newly arriving covering row retire the preceding draft in the same read as a new draft. */
+  readonly text?: string;
 }
 
 /** What the chat remembers per draft id (oldest first), so a stamp and a snapshot survive every re-read. */
@@ -134,11 +143,11 @@ export interface DrawnRows {
  * one is always below it, a draft included. A spoken turn the harness HOLDS is a trailing send like a typed one, and the
  * walk stops at the first trailing send, so no turn sent after an earlier typed one is drawn above it.
  */
-const draftSlot = (entries: readonly TranscriptEntry[]): number => {
+const draftSlot = (entries: readonly TranscriptEntry[], sendId?: string): number => {
   let slot = entries.findLastIndex(entry => entry.kind !== 'ledger') + 1;
   while (slot < entries.length) {
     const { ledger } = entries[slot] ?? {};
-    if (ledger === undefined || !isSpokenInPlace(ledger)) break;
+    if (ledger === undefined || (ledger.sendId !== sendId && !isSpokenInPlace(ledger))) break;
     slot += 1;
   }
   return slot;
@@ -158,12 +167,65 @@ export const withDraft = (
   draft: HeldDraft | null,
   memory: DraftMemory,
   now: number,
+  anchors: SendAnchors = new Map(),
 ): DrawnRows => {
   const remembered = new Map(memory);
+  // A transcript poll can cover A in the same render the stream starts B. Retire A before deciding
+  // whether B is the oldest held send's reply; an actually uncovered A keeps ownership of its draft.
+  for (const [id, old] of remembered) {
+    if (old.covering !== undefined || old.text === undefined) continue;
+    const taken = new Set(
+      [...remembered.values()].flatMap(note => (note.covering === undefined ? [] : [note.covering])),
+    );
+    const covered = draftCovers(entries, { id, text: old.text }, old.before, taken);
+    if (covered !== undefined) remembered.set(id, { ...old, covering: covered.id });
+  }
+  for (const old of remembered.values())
+    if (old.sendId !== undefined && old.takenAfter !== undefined && !anchors.has(old.sendId))
+      entries = anchorSendRow(entries, old.sendId, old.takenAfter);
   let note: DraftNote | undefined;
   let covering: TranscriptEntry | undefined;
   if (draft !== null) {
-    const known: DraftNote = remembered.get(draft.id) ?? { before: idsOf(entries) };
+    let known = remembered.get(draft.id);
+    if (known === undefined) {
+      const earlierOpen = [...remembered.values()].some(
+        old => old.covering === undefined && old.rowsAtEnd === undefined,
+      );
+      const takenSends = new Set(
+        [...remembered.values()].flatMap(old => (old.sendId === undefined ? [] : [old.sendId])),
+      );
+      const active = entries.findLast(
+        (entry, index) =>
+          entry.ledger !== undefined &&
+          isSpokenInPlace(entry.ledger) &&
+          !takenSends.has(entry.ledger.sendId) &&
+          !entries.slice(0, index).some(prior => prior.ledger !== undefined && isHeldByHarness(prior.ledger)),
+      );
+      const held = earlierOpen
+        ? undefined
+        : (active ??
+          entries.find(
+            entry =>
+              entry.ledger !== undefined && isHeldByHarness(entry.ledger) && !takenSends.has(entry.ledger.sendId),
+          ));
+      known = {
+        before: idsOf(entries),
+        ...(held?.ledger === undefined
+          ? {}
+          : {
+              sendId: held.ledger.sendId,
+              takenAfter:
+                anchors.get(held.ledger.sendId) ??
+                new Set(
+                  (held === active ? entries.slice(0, entries.indexOf(held)) : entries)
+                    .filter(entry => entry.kind !== 'ledger')
+                    .map(entry => entry.id),
+                ),
+            }),
+      };
+    }
+    if (known.sendId !== undefined && known.takenAfter !== undefined && !anchors.has(known.sendId))
+      entries = anchorSendRow(entries, known.sendId, known.takenAfter);
     if (known.covering === undefined) {
       const taken = new Set<string>();
       for (const other of remembered.values()) if (other.covering !== undefined) taken.add(other.covering);
@@ -175,6 +237,9 @@ export const withDraft = (
     const coveringId = covering?.id ?? known.covering;
     note = {
       before: known.before,
+      text: draft.text,
+      ...(known.sendId === undefined ? {} : { sendId: known.sendId }),
+      ...(known.takenAfter === undefined ? {} : { takenAfter: known.takenAfter }),
       ...(coveringId === undefined ? {} : { covering: coveringId }),
       ...(draft.ended === true ? { rowsAtEnd: known.rowsAtEnd ?? idsOf(entries) } : {}),
     };
@@ -199,6 +264,6 @@ export const withDraft = (
   if (draft === null || note === undefined || covering !== undefined || !drawable(entries, draft, note, now))
     return { entries: stamped, memory: remembered };
   const row: TranscriptEntry = { id: draftRowId(draft.id), kind: 'assistant', text: draft.text };
-  const slot = draftSlot(stamped);
+  const slot = draftSlot(stamped, note.sendId);
   return { entries: [...stamped.slice(0, slot), row, ...stamped.slice(slot)], memory: remembered };
 };

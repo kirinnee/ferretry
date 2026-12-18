@@ -12,7 +12,7 @@
  * tap, and when the machine no longer holds the turn a short note says so.
  */
 import './voice-mode.css';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ConversationRowEntry } from '@ferretry/plugin-conversation/contract';
 import {
   CLAIM_EXPIRED_SENTENCE,
@@ -27,22 +27,17 @@ import { Button } from '../shell-voice.ts';
 /** What the bubble needs of a chat row: whether it is the send, and (to know a reply began) its id and kind. */
 type DraftRow = Pick<ConversationRowEntry, 'send'> & Partial<Pick<ConversationRowEntry, 'id' | 'kind'>>;
 
-/** A row the ferret wrote: its reply (or the draft of it) or the tools it ran. */
-const isFerretRow = (row: DraftRow): boolean => row.kind === 'assistant' || row.kind === 'tool';
-
 /**
  * The drafts still to draw: those whose message has not landed in the chat yet.
  *
  * THE SPOKEN TURN IS ALWAYS BEFORE ITS REPLY. This bubble sits under the whole chat, so a SENT turn leaves it the moment the
- * chat can draw that turn in its own place (the chat's rows carry it, or the daemon's ledger has the send: `sends`), and also
- * the moment the ferret writes anything (`began`: the row ids held when the turn was first seen sent) — a reply must never sit
- * above it, even for the beat before the ledger reaches this browser.
+ * chat can draw that turn in its own place (the chat's rows carry it, or the daemon's ledger has the send: `sends`).
+ * A reply re-keying from draft to transcript is not proof this send arrived: keep its only copy until the handoff.
  */
 const pendingDrafts = (
   drafts: readonly LiveDraft[],
   rows: readonly DraftRow[],
   sends: readonly { readonly sendId: string }[],
-  began: ReadonlyMap<string, ReadonlySet<string>>,
 ): readonly LiveDraft[] =>
   drafts.filter(draft => {
     // A not-sent turn with no words yet has nothing to grey: its label waits for them.
@@ -50,8 +45,7 @@ const pendingDrafts = (
     if (draft.sendId === undefined) return true;
     const { sendId } = draft;
     if (rows.some(row => row.send?.sendId === sendId) || sends.some(send => send.sendId === sendId)) return false;
-    const seen = began.get(sendId);
-    return seen === undefined || !rows.some(row => isFerretRow(row) && row.id !== undefined && !seen.has(row.id));
+    return true;
   });
 
 export interface LiveDraftProps {
@@ -105,12 +99,7 @@ function NotSentBubble({
 }
 
 export function LiveDraftBubbles({ drafts, rows, sends = [], ferretId }: LiveDraftProps) {
-  // The row ids the chat held when each sent turn was first seen sent: a ferret row beyond them began after it.
-  const began = useRef(new Map<string, ReadonlySet<string>>());
-  for (const draft of drafts)
-    if (draft.sendId !== undefined && !began.current.has(draft.sendId))
-      began.current.set(draft.sendId, new Set(rows.flatMap(row => (row.id === undefined ? [] : [row.id]))));
-  const shown = pendingDrafts(drafts, rows, sends, began.current);
+  const shown = pendingDrafts(drafts, rows, sends);
   if (shown.length === 0) return null;
   return (
     <>
