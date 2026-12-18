@@ -72,3 +72,28 @@ describe('releasing a stalled task', () => {
     expect(resumeWrite(open, LATER)).toMatchObject({ kind: 'refused' });
   });
 });
+
+describe('a plan never moves a row that is past its deadline (the sweep fails it)', () => {
+  const NOT_YET = '2026-10-30T10:00:31.000Z';
+  const refusal: ReturnType<typeof stallWrite> = {
+    kind: 'refused',
+    why: 'its deadline has passed: the deadline sweep fails it, a plan does not move it',
+  };
+
+  test('a stall and a resume of an overdue row are refused, in words', () => {
+    expect(stallWrite(task({ deadline: '2026-10-30T10:00:00.000Z' }), 'why', LATER)).toEqual(refusal);
+    expect(
+      resumeWrite(task({ stage: 'stalled', resumeTo: 'work', deadline: '2026-10-30T10:00:00.000Z' }), LATER),
+    ).toEqual(refusal);
+  });
+
+  test('a deadline at the clock or ahead of it moves as before; a stalled row is still the same', () => {
+    expect(stallWrite(task({ deadline: LATER }), 'why', LATER).kind).toBe('write');
+    expect(resumeWrite(task({ stage: 'stalled', resumeTo: 'work', deadline: NOT_YET }), LATER).kind).toBe('write');
+    expect(
+      stallWrite(task({ stage: 'stalled', resumeTo: 'work', deadline: '2026-10-30T10:00:00.000Z' }), 'w', LATER),
+    ).toEqual({
+      kind: 'same',
+    });
+  });
+});

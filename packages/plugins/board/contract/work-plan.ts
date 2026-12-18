@@ -35,7 +35,7 @@ export const WorkPlanReportSchema = z.strictObject({
   stalled: TaskIdList,
   resumed: TaskIdList,
   refused: z.array(z.strictObject({ task: CardIdSchema, why: z.string() })),
-  /** Projects this pass left alone (nothing started, stalled, resumed or failed there), each with why: one project never stops the others. */
+  /** Projects this pass left alone (nothing started, stalled or resumed there; the sweep still fails an overdue task there), each with why: one project never stops the others. */
   closed: z.array(z.strictObject({ project: z.string(), why: z.string() })).default([]),
 });
 export type WorkPlanReport = z.infer<typeof WorkPlanReportSchema>;

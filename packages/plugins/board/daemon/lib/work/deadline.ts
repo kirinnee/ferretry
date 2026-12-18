@@ -1,18 +1,28 @@
-import { type Instant, InstantSchema } from '@ferretry/std';
+import { type Instant } from '@ferretry/std';
 import { moveTo, type Task } from '../../../contract/index.ts';
 import { withEvent } from '../board/task-actions.ts';
+import { isFinished } from './finished.ts';
 import { isPastDeadline } from './scheduler.ts';
-import type { WorkTask } from './to-scheduler.ts';
+import { deadlineOf, stateOfTask, type WorkTask } from './to-scheduler.ts';
+import type { SchedulerState } from './types.ts';
 
-/** Every active unfinished stage; parked tasks have left the schedule and make milestones are already delivered. */
-const ACTIVE_STAGES: readonly string[] = ['triage', 'discovery', 'spec', 'plans', 'work', 'stalled'];
+/** The states a task has left the schedule from, or delivered at: no deadline is judged there (the finished ones are `isFinished`'s). */
+const UNJUDGED: readonly SchedulerState[] = ['built', 'proving', 'parked', 'failed'];
+
+/**
+ * The state a deadline is judged at, read through the scheduler's own mapping. A `stalled` task is judged whatever it will
+ * return to (the mapping calls one that returns elsewhere `parked`, which is somebody else's phase for CAPACITY, not for a deadline).
+ */
+const judgedState = (task: WorkTask): SchedulerState =>
+  task.work.stage === 'stalled' ? 'stalled' : stateOfTask(task, false);
+
+/** Whether the task's own deadline is behind `now`, whatever its stage: the one clock reading (Part D's `isPastDeadline`). Total. */
+export const pastDeadline = (task: WorkTask, now: Instant): boolean => isPastDeadline(deadlineOf(task), now);
 
 /** Whether this task's deadline has passed at `now` while it is unfinished: the task fails. Total: a deadline that is no instant fails nothing. */
 export const deadlineLapsed = (task: WorkTask, now: Instant): boolean => {
-  const { work } = task;
-  if (task.dropped !== null || work.deadline === undefined || !ACTIVE_STAGES.includes(work.stage)) return false;
-  const due = InstantSchema.safeParse(work.deadline);
-  return due.success && isPastDeadline(due.data, now);
+  const state = judgedState(task);
+  return !isFinished({ state }) && !UNJUDGED.includes(state) && pastDeadline(task, now);
 };
 
 /** The irreversible deadline write uses only the row. Moves to failed do not depend on triage or discovery. */

@@ -88,7 +88,9 @@ describe("a fail reads only the task's own row: a deadline overrides every wait"
     const report = await r.planner.tick();
     expect(report.failed).toEqual(['F2']);
     // a fresh plan, from the ferrets as they are now, says the same
-    expect((await rig([named('F1'), overdue({ assignee: 'a' })]).planner.preview()).plan?.failed).toEqual([]);
+    expect((await rig([named('F1'), overdue({ assignee: 'a' })]).planner.preview()).plan?.failed).toEqual([
+      { card: 'F2', why: 'deadline passed' },
+    ]);
   });
 
   test('a lane file damaged between the read and the commit changes nothing for a task in P (GPT #3 probe)', async () => {
@@ -349,5 +351,38 @@ describe('the fail note is bounded to the contract note limit and can never veto
     await r.planner.tick();
     expect(noteOfF1(r)).not.toContain(' more');
     expect(noteOfF1(r)).toBe(`Deadline ${NOW} passed; failed as of ${LATER}.`);
+  });
+});
+
+describe('the preview shows what the next tick does, and writes nothing', () => {
+  const down = (what: string) => async (): Promise<never> => {
+    throw new Error(`${what} down`);
+  };
+
+  test('it lists the rows the sweep would fail, beside the plan’s own list, and is read-only', async () => {
+    const r = rig([
+      named('F1', { deadline: NOW }),
+      named('F2', { stage: 'stalled', resumeTo: 'spec', deadline: NOW }),
+      named('F3'),
+    ]);
+    const report = await r.planner.preview();
+    expect(report.failed).toEqual(['F1', 'F2']);
+    // Part D judges only a task waiting for a slot or running: F2 returns to the spec, which is not its phase
+    expect(report.plan?.failed).toEqual([{ card: 'F1', why: 'deadline passed' }]);
+    expect(r.writes).toEqual([]);
+    expect(stageOf(r, 'F1')).toBe('work');
+  });
+
+  test('deadlines that cannot be read, and a board that cannot, are both said without failing the preview', async () => {
+    const rows = rig([named('F1', { deadline: NOW })], {}, { candidates: down('rows') });
+    expect(await rows.planner.preview()).toMatchObject({
+      failed: [],
+      problem: 'the deadlines could not be read: rows down',
+    });
+    const both = rig([named('F1', { deadline: NOW })], {}, { candidates: down('rows'), live: down('ferrets') });
+    const report = await both.planner.preview();
+    expect(report.failed).toEqual([]);
+    expect(report.problem).toContain('the deadlines could not be read: rows down; ');
+    expect(report.problem).toContain('roster unknown');
   });
 });

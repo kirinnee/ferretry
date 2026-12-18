@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { InstantSchema } from '@ferretry/std';
 import type { WorkBlock } from '../../../contract/index.ts';
-import { deadlineLapsed, failWrite } from '../../../daemon/lib/work/deadline.ts';
+import { deadlineLapsed, failWrite, pastDeadline } from '../../../daemon/lib/work/deadline.ts';
 import type { WorkTask } from '../../../daemon/lib/work/to-scheduler.ts';
 import { NOW } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
@@ -80,5 +80,15 @@ describe('the deadline write uses the shared move table without triage', () => {
   test('a postponed or removed deadline is skipped', () => {
     expect(failWrite(task(), LATER)).toBeNull();
     expect(failWrite(task({ deadline: LATER }), LATER)).toBeNull();
+  });
+});
+
+describe('the sweep reads the same pure rules as the plan', () => {
+  test('pastDeadline is Part D’s reading of the clock: strictly after, any stage, total', () => {
+    expect(pastDeadline(task({ deadline: NOW }), LATER)).toBe(true);
+    expect(pastDeadline(task({ deadline: LATER }), LATER)).toBe(false);
+    expect(pastDeadline(task({ stage: 'built', deadline: NOW }), LATER)).toBe(true);
+    expect(pastDeadline(task(), LATER)).toBe(false);
+    expect(pastDeadline(task({ deadline: 'soon' as never }), LATER)).toBe(false);
   });
 });

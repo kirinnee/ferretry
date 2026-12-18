@@ -17,7 +17,7 @@
  * - SPEND is read only where a limit is set. A scope with no `usdPerDay` is passed no limit and no spent figure, and a
  *   task's cost is the configured minimum only where a limit applies, so with nothing limited nothing ever stalls for money.
  */
-import type { Result } from '@ferretry/std';
+import { type Instant, InstantSchema, type Result } from '@ferretry/std';
 import {
   type Task,
   type TaskId,
@@ -145,6 +145,12 @@ export const closedProjects = (tasks: readonly Task[], facts: PlanFacts): Readon
   return closed;
 };
 
+/** A task's deadline as the instant the scheduler reads, or `null` (none set, or one that is no instant: it then fails nothing). */
+export const deadlineOf = (task: WorkTask): Instant | null => {
+  const due = InstantSchema.safeParse(task.work.deadline);
+  return due.success ? due.data : null;
+};
+
 /** The scheduler's blocks of a task: its dependencies (open unless freed), and the world's open blocks. */
 const blocksOf = (
   task: WorkTask,
@@ -217,8 +223,9 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       state,
       leaf,
       ...(topic === null ? {} : { topic: topicKey(topic) }),
-      // Deadlines belong to the independent sweep, never to capacity planning.
-      deadline: null,
+      // The task's own fact: Part D's plan owns "an overdue row plans nothing" (never assigned, stalled or resumed) and names it in
+      // `plan.failed`. The plan WRITES no fail: the deadline sweep owns that.
+      deadline: deadlineOf(task),
       blocks: blocksOf(task, facts, closed),
       createdAt: task.createdAt,
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)

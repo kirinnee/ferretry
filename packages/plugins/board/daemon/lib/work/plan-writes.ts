@@ -1,4 +1,5 @@
 /** Reversible scheduler writes. Moves that use triage still derive their context from the stored record. */
+import { InstantSchema } from '@ferretry/std';
 import {
   CardPhaseSchema,
   type CardStage,
@@ -9,6 +10,7 @@ import {
   phaseContextOf,
 } from '../../../contract/index.ts';
 import { withEvent } from '../board/task-actions.ts';
+import { pastDeadline } from './deadline.ts';
 import type { WorkTask } from './to-scheduler.ts';
 
 /** What a stage write stores and why it says so. `null`: the task already stands there. */
@@ -46,12 +48,21 @@ const written = (task: WorkTask, work: WorkBlock, note: string, now: string): Pl
   task: withEvent({ ...task, work }, { type: 'note', text: note }, { now, actor: SCHEDULER_ACTOR }),
 });
 
+/** What a reversible write says when the task's CURRENT row is past its deadline: the sweep fails it, a plan never moves it. */
+const LAPSED = 'its deadline has passed: the deadline sweep fails it, a plan does not move it';
+
+/** The refusal when the row, as it is read at write time, is overdue (Part D's reading of the clock, the one the plan used). */
+const overdue = (task: WorkTask, now: string): PlanWrite | undefined =>
+  pastDeadline(task, InstantSchema.parse(now)) ? { kind: 'refused', why: LAPSED } : undefined;
+
 const without = ({ resumeTo: _resumeTo, ...rest }: WorkBlock): WorkBlock => rest;
 
 /** A ready task that did not fit waits: stage `stalled`, returning to the stage it left. */
 export const stallWrite = (task: WorkTask, why: string, now: string): PlanWrite => {
   const work = task.work;
   if (work.stage === 'stalled') return { kind: 'same' };
+  const late = overdue(task, now);
+  if (late !== undefined) return late;
   const move = moved(work, 'stalled');
   if (!move.ok) return { kind: 'refused', why: move.why };
   // `moveTo` allowed it, so the stage is one of the phases a task waits from.
@@ -63,6 +74,8 @@ export const stallWrite = (task: WorkTask, why: string, now: string): PlanWrite 
 export const resumeWrite = (task: WorkTask, now: string): PlanWrite => {
   const work = task.work;
   if (work.stage !== 'stalled' || work.resumeTo === undefined) return { kind: 'same' };
+  const late = overdue(task, now);
+  if (late !== undefined) return late;
   const move = moved(work, work.resumeTo);
   if (!move.ok) return { kind: 'refused', why: move.why };
   return written(task, { ...without(work), stage: work.resumeTo }, `a slot is free: back to ${work.resumeTo}`, now);

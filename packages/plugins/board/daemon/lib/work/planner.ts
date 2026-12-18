@@ -1,4 +1,8 @@
-/** Reversible capacity planning; deadline failures are committed by a separate sweep before this planner runs. */
+/**
+ * Reversible capacity planning. Deadline failures are committed by a separate sweep before this planner runs; the plan still
+ * READS each task's deadline (Part D's `plan()` owns "an overdue row plans nothing" and lists it in `plan.failed`), so a lapsed row
+ * is never assigned, stalled or resumed, and the exposed plan shows who the next tick fails. The planner WRITES no fail.
+ */
 import { InstantSchema } from '@ferretry/std';
 import {
   type BoardProjectId,
@@ -262,8 +266,10 @@ export class WorkPlanner {
 
     for (const each of made.stalled)
       await reversible(each.card, (task, now) => stallWrite(task, each.why, now), wrote.stalled);
-    // A task still `stalled` that the plan did not stall leaves it: it fits now, or something else holds it.
-    const waiting = new Set(made.stalled.map(each => each.card));
+    // A task still `stalled` that the plan neither stalled nor failed leaves it: it fits now, or something else holds it. One
+    // that is overdue (the plan's `failed`, Part D's rule) is left to the deadline sweep, never resumed: a fail the sweep could not
+    // commit this tick (its write was refused) is tried again next tick, and the task stays where it is until then.
+    const waiting = new Set([...made.stalled, ...made.failed].map(each => each.card));
     for (const [id, task] of byId) {
       if (waiting.has(id)) continue;
       const decision = decisionOf(task, made, computed.facts, computed.unread, computed.closed);

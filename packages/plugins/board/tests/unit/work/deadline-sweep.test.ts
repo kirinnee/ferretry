@@ -102,4 +102,41 @@ describe('the independent deadline sweep', () => {
     });
     expect(r.warnings).toHaveLength(1);
   });
+
+  test('a fail that is committed and then not announced is reported as failed only, never also refused', async () => {
+    const r = world([named('F1'), named('F2')], {
+      changed: () => {
+        throw new Error('wake-up lost');
+      },
+    });
+    const report = await r.sweep.tick();
+    expect(report.failed).toEqual(['F1', 'F2']);
+    expect(report.refused).toEqual([]);
+    expect(r.store.cards.get('F1')?.work?.stage).toBe('failed');
+    expect(r.warnings).toHaveLength(2);
+    expect(r.warnings[0]).toContain('could not tell the board');
+  });
+
+  test('a preview lists the rows the next tick would fail and writes nothing', async () => {
+    const r = world([
+      named('F2'),
+      named('F1'),
+      named('F3', { deadline: '2026-12-01T00:00:00.000Z' }),
+      named('F4', { stage: 'done' }),
+    ]);
+    expect(await r.sweep.preview()).toEqual({ failed: ['F1', 'F2'], refused: [] });
+    expect(r.store.cards.get('F1')?.work?.stage).toBe('work');
+    expect(r.changes).toEqual([]);
+    expect((await r.sweep.tick()).failed).toEqual(['F1', 'F2']);
+    expect(await r.sweep.preview()).toEqual({ failed: [], refused: [] });
+  });
+
+  test('a preview of an unreadable board says why and fails nothing', async () => {
+    const r = world([], {
+      candidates: async () => {
+        throw new Error('rows unavailable');
+      },
+    });
+    expect(await r.sweep.preview()).toMatchObject({ failed: [], problem: expect.stringContaining('rows unavailable') });
+  });
 });

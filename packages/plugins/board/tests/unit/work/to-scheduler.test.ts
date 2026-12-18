@@ -110,15 +110,19 @@ describe('the scheduler’s cards', () => {
     expect(cardOf([make('F1', { emergency: true, stage: 'superseded' })], 'F1').emergency).toBe(false);
   });
 
-  test('carries priority, creation time and project, leaving deadlines to the sweep', () => {
+  test('carries priority, creation time, project and the deadline (Part D owns what an overdue row plans)', () => {
     const card = cardOf(
       [make('F1', { priority: 'high', deadline: '2026-11-01T00:00:00.000Z' }, { projectId: OTHER_PROJECT })],
       'F1',
     );
-    expect(card).toMatchObject({ priority: 'high', deadline: null, project: OTHER_PROJECT });
+    expect(card).toMatchObject({ priority: 'high', deadline: '2026-11-01T00:00:00.000Z', project: OTHER_PROJECT });
     expect(String(card.createdAt)).toBe(NOW);
     expect(cardOf([make('F2')], 'F2').priority).toBeNull();
     expect(cardOf([make('F2')], 'F2').deadline).toBeNull();
+  });
+
+  test('a deadline that is no instant reaches the scheduler as none: it fails nothing and never refuses the plan', () => {
+    expect(cardOf([make('F1', { deadline: 'soon' as never })], 'F1').deadline).toBeNull();
   });
 
   test('a task with a child is a parent held by the lead; one without is a leaf for a helper', () => {
@@ -373,12 +377,12 @@ describe('a project the scheduler is told to leave alone, and the others plan on
   const pair = [make('F1', { deadline: NOW }), make('F2', { deadline: NOW }, { projectId: OTHER_PROJECT })];
   const closedOf = (over: Partial<PlanFacts>) => closedProjects(pair, facts(pair, over));
 
-  test('a project limit past the contract bound closes THAT project only: no room, and deadlines stay with the sweep', () => {
+  test('a project limit past the contract bound closes THAT project only: no room, yet each deadline still reaches the plan', () => {
     const work = loose({ projects: { [PROJECT]: { maxRunning: 3, usdPerDay: tooBig } } });
     expect([...closedOf({ work })]).toEqual([[PROJECT, 'its spend limit is not a figure the scheduler can hold']]);
     const result = input(pair, { work });
     expect(result.projects).toEqual({ [PROJECT]: { maxRunning: 0 }, [OTHER_PROJECT]: { maxRunning: 6 } });
-    expect(result.cards.map(card => card.deadline)).toEqual([null, null]);
+    expect(result.cards.map(card => String(card.deadline))).toEqual([NOW, NOW]);
     expect(result.cards.map(card => card.costMicros)).toEqual([undefined, undefined]);
   });
 

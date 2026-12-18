@@ -11,14 +11,12 @@ describe('the plan, as a reading', () => {
   test('previews who would start, and writes nothing', async () => {
     const r = rig([named('F1'), named('F2', { deadline: NOW })]);
     const report = await r.planner.preview();
-    expect(report.plan?.assign).toEqual([
-      { card: 'F1', to: 'helper' },
-      { card: 'F2', to: 'helper' },
-    ]);
-    expect(report.plan?.failed).toEqual([]);
+    expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+    expect(report.plan?.failed).toEqual([{ card: 'F2', why: 'deadline passed' }]);
     expect(r.writes).toEqual([]);
     expect(stageOf(r, 'F2')).toBe('work');
-    expect(report).toMatchObject({ at: LATER, failed: [], stalled: [], resumed: [], refused: [] });
+    // the next tick would fail F2: the report says so, and nothing was written
+    expect(report).toMatchObject({ at: LATER, failed: ['F2'], stalled: [], resumed: [], refused: [] });
   });
 
   test('starts nothing, even with room: assigned tasks stay where they are', async () => {
@@ -201,7 +199,8 @@ describe('a task that changed after the plan was made is judged again from its o
     const stored = named('F1', { deadline: '2026-12-01T00:00:00.000Z' });
     const r = stale(seen, stored);
     const report = await r.planner.tick();
-    expect(report.plan?.failed).toEqual([]);
+    // the plan was read from the row it SAW (overdue); the write re-reads the stored row, where the deadline is ahead
+    expect(report.plan?.failed).toEqual([{ card: 'F1', why: 'deadline passed' }]);
     expect(report.failed).toEqual([]);
     expect(stageOf(r, 'F1')).toBe('work');
     expect(r.changed).toEqual([]);

@@ -9,7 +9,10 @@ import type { WorkPlanReport, WorkPlanner } from './planner.ts';
 
 type JobReport = WorkPlanReport & { readonly failed: readonly TaskId[] };
 
-/** The same job runs the independent sweep to completion before starting the planner. Preview stays read-only. */
+/**
+ * The same job runs the independent sweep to completion before starting the planner. Preview stays read-only: it shows what the
+ * NEXT tick does, so `failed` is a dry run of the sweep (the rows it would fail) and `plan.failed` is Part D's own list.
+ */
 export class WorkPlanJob {
   constructor(
     private readonly deadlines: DeadlineSweep,
@@ -17,7 +20,9 @@ export class WorkPlanJob {
   ) {}
 
   async preview(): Promise<JobReport> {
-    return { ...(await this.planner.preview()), failed: [] };
+    const [sweep, shown] = await Promise.all([this.deadlines.preview(), this.planner.preview()]);
+    const problems = [sweep.problem, shown.problem].filter(problem => problem !== undefined);
+    return { ...shown, ...(problems.length === 0 ? {} : { problem: problems.join('; ') }), failed: sweep.failed };
   }
 
   async tick(): Promise<JobReport> {
