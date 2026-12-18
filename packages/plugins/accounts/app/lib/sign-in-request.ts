@@ -35,6 +35,7 @@ const RowSchema = z.looseObject({
   id: z.string().regex(/^A[1-9][0-9]*$/u),
   raiser: z.string().optional(),
   from: z.string().optional(),
+  about: z.looseObject({ ref: z.string().optional() }).optional(),
   at: z.string(),
 });
 export type RequestRow = z.infer<typeof RowSchema> & { readonly ask: string };

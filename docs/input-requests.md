@@ -106,6 +106,10 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
   profile part has no fact to read yet, so none names one today. Task plans and rule suggestions stay on their ask page.
   The ask page draws the daemon's words for these three and one **Open to answer** button that calls `openRequest`; an app
   that cannot name the ask or the machine draws it inline as before.
+  These Requests use the shell's **background** client, so every read and write is a background call: a step-up refusal after
+  the unlock runs out shows as a refusal, never a prompt. The one prompt they raise is the explicit one: **saving a 2FA key
+  always takes a passkey** (`add-2fa-key`, the shell's one prompt bound to this machine and the staged key, asked before
+  the commit), here as on the ask page and in Settings.
 - **Plugin install and update approvals** are standing asks Plugin Host raises, answered in Settings › Plugins. They have no
   Request of their own yet: the yes there needs the plugin hash and the passkey for the lasting act (W0-9), so it
   arrives with that piece.

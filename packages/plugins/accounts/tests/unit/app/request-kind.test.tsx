@@ -14,8 +14,12 @@ import half from '../../../app/index.ts';
 import { signInRequestKind, SignInRequestSource } from '../../../app/features/sign-in-approval/request-kind.tsx';
 import { signInApprovalCard } from '../../../app/surfaces.tsx';
 import { headerLine, phoneFacts, requestCardOf } from '../../../app/lib/sign-in-request.ts';
+import { list } from '../../support/app/accounts-fixtures.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
+import { DAEMON, installShellAsk, promptAnswers, shellAsks } from '../../support/app/shell-ask.ts';
 import { mount, must } from '../../support/app/dom.ts';
+
+installShellAsk();
 
 const AT = '2026-10-31T10:00:00.000Z';
 const SI = 'si_0000000000000001';
@@ -123,6 +127,8 @@ function rig(rows: readonly unknown[], raiseKeys: Record<string, string>, refuse
             state: 'waiting',
             expiresAt: '2099-10-31T14:04:00.000Z',
           };
+        case 'POST /v1/accounts/:id/factors/seed/:stage/commit':
+          return { account: 'GITHUB', factor: list().accounts[0]?.factors[1], mismatch: false };
         default:
           return {};
       }
@@ -305,6 +311,61 @@ describe('Accounts’ shell hooks', () => {
       expect(plan.container.querySelector('[data-open-request]')).toBeNull();
     } finally {
       await plan.unmount();
+    }
+  });
+});
+
+describe('Accounts’ 2FA key card in the modal', () => {
+  /** The modal's seed card, drawn from the kind Accounts registered for machine `DAEMON`. */
+  const seedCard = async (world: ReturnType<typeof rig>) => {
+    const seen: (readonly RequestKind[])[] = [];
+    const Probe = () => {
+      seen.push(useRequestKinds(DAEMON));
+      return null;
+    };
+    const source = await mount(
+      <>
+        <Probe />
+        <SignInRequestSource client={world.client} daemon={DAEMON} />
+      </>,
+    );
+    await settle();
+    const cards = (await seen.at(-1)?.[0]?.list()) ?? [];
+    const card = await mount(<>{cards[0]?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    await settle();
+    return { card, source };
+  };
+
+  it('saving takes the shell’s add-2fa-key passkey for this machine and the staged key, then one commit', async () => {
+    promptAnswers('yes');
+    const world = rig([row('A4')], { A4: keys.seed });
+    const { card, source } = await seedCard(world);
+    try {
+      await click(card.container.querySelector('[data-seed-warning-tick]'));
+      await click(card.container.querySelector('[data-seed-allow]'));
+      await settle();
+      expect(shellAsks()).toHaveLength(1);
+      expect(shellAsks()[0]).toMatchObject({ daemon: DAEMON, request: { actId: 'add-2fa-key', subject: STAGE } });
+      expect(world.calls.filter(each => each.route.endsWith('/commit'))).toHaveLength(1);
+    } finally {
+      await card.unmount();
+      await source.unmount();
+    }
+  });
+
+  it('a dismissed prompt saves nothing', async () => {
+    promptAnswers('no');
+    const world = rig([row('A4')], { A4: keys.seed });
+    const { card, source } = await seedCard(world);
+    try {
+      await click(card.container.querySelector('[data-seed-warning-tick]'));
+      await click(card.container.querySelector('[data-seed-allow]'));
+      await settle();
+      expect(shellAsks()).toHaveLength(1);
+      expect(world.calls.some(each => each.route.endsWith('/commit'))).toBe(false);
+    } finally {
+      await card.unmount();
+      await source.unmount();
     }
   });
 });

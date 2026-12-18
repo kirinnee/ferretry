@@ -14,10 +14,17 @@
  * rule suggestions stay on the ask page; so does everything the Agenda answers alone.
  */
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
+import {
+  type BackgroundViewProps,
+  type RequestCard,
+  type RequestKind,
+  usePasskeyAsk,
+  useRegisterRequestKind,
+} from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useMemo } from 'react';
 import type { AccountList } from '../../../contract/routes/index.ts';
+import { bindPasskeys, type AccountsPasskeys } from '../../passkeys.ts';
 import { accountTitle } from '../../lib/accounts-screen.ts';
 import { recipeCardModel } from '../../lib/recipe-proposal-card.ts';
 import {
@@ -88,9 +95,15 @@ function factsOf({ row, ref }: Listed, found: Found, stage: { account: string } 
 }
 
 /** The card, drawn: its header line, then the owner's own host (the same one the ask page uses). */
-function draw(client: AccountsClient, listed: Listed, facts: RequestFacts, hooks: { onDone: () => void }) {
+function draw(
+  client: AccountsClient,
+  listed: Listed,
+  facts: RequestFacts,
+  hooks: { onDone: () => void },
+  addKey: AccountsPasskeys['addKey'] | undefined,
+) {
   const { ref } = listed;
-  const ferret = listed.row.from ?? '';
+  const ferret = listed.row.from ?? listed.row.about?.ref ?? '';
   return (
     <div className="flex min-w-0 flex-col gap-3" data-request-card={ref.kind}>
       <RequestHeader facts={facts} />
@@ -99,14 +112,19 @@ function draw(client: AccountsClient, listed: Listed, facts: RequestFacts, hooks
       ) : ref.kind === 'recipe-proposal' ? (
         <RecipeProposalHost client={client} onDone={hooks.onDone} proposal={ref.proposal} signIn={ref.signIn} />
       ) : (
-        <TwoFactorSeedHost client={client} item={{ twoFactorSeed: { stage: ref.stage } }} onDone={hooks.onDone} />
+        <TwoFactorSeedHost
+          client={client}
+          item={{ twoFactorSeed: { stage: ref.stage } }}
+          onDone={hooks.onDone}
+          {...(addKey === undefined ? {} : { addKey })}
+        />
       )}
     </div>
   );
 }
 
 /** The kind over one machine's client. The raise key of an ask never changes, so each is read once per kind. */
-export function signInRequestKind(client: KindClient): RequestKind {
+export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys['addKey']): RequestKind {
   const keys = new Map<string, string | undefined>();
   const keyOf = async (ask: string): Promise<string | undefined> => {
     if (keys.has(ask)) return keys.get(ask);
@@ -154,7 +172,7 @@ export function signInRequestKind(client: KindClient): RequestKind {
             rank: requestRank(each.ref.kind),
             raisedAt: each.row.at,
             title: REQUEST_TITLE[each.ref.kind],
-            render: ({ onDone }) => draw(client, each, facts, { onDone }),
+            render: ({ onDone }) => draw(client, each, facts, { onDone }, addKey),
           };
         }),
       );
@@ -165,7 +183,10 @@ export function signInRequestKind(client: KindClient): RequestKind {
 
 /** Mounted once per paired machine (`shell.background`): gives that machine's sign-in cards to the Requests modal. Draws nothing. */
 export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
-  const kind = useMemo(() => signInRequestKind(client), [client]);
+  // The shell's one passkey prompt, bound to this machine: saving a code seed ALWAYS takes a passkey, here as on the ask page.
+  const ask = usePasskeyAsk();
+  const addKey = useMemo(() => (ask === undefined ? undefined : bindPasskeys(ask, daemon).addKey), [ask, daemon]);
+  const kind = useMemo(() => signInRequestKind(client, addKey), [client, addKey]);
   useRegisterRequestKind(daemon, 'accounts.sign-in', kind);
   return null;
 }
