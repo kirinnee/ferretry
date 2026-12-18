@@ -233,7 +233,8 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
    * found damaged is never in it, so it is looked at again by the next read (a repaired file clears at once).
    */
   const verified = new Set<string>();
-  const verifying = new Map<string, Promise<StateDamage | undefined>>();
+  /** One strict pass over a member: what it found, and whether it may clear the member's own standing structural marker. */
+  const verifying = new Map<string, Promise<{ damage: StateDamage | undefined; clears: boolean }>>();
   const damaged = new Map<string, StateDamage>((options.initialDamage ?? []).map(damage => [damage.file, damage]));
   const narrowed = new Map<string, StateDamage>((options.initialNarrowed ?? []).map(damage => [damage.file, damage]));
   // Note memory is independent of write guards: successful reads reset reporting, never permission to overwrite.
@@ -347,13 +348,29 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     if (def.store !== 'jsonl' || !def.path.includes('*') || verified.has(at.label)) return undefined;
     let pass = verifying.get(at.label);
     if (pass === undefined) {
-      pass = inspectStateFile(fs, def, at.path, at.label, sqliteFiles).finally(() => verifying.delete(at.label));
+      const marker = damaged.get(at.label) ?? narrowed.get(at.label);
+      pass = (async () => {
+        const before = await fs.info(at.path);
+        const damage = await inspectStateFile(fs, def, at.path, at.label, sqliteFiles);
+        const after = await fs.info(at.path);
+        // Only a strict pass over the SAME incarnation may clear the STRUCTURAL marker that stood when it began (an io marker has its own recovery); a lenient read never does.
+        const clears =
+          damage === undefined &&
+          marker !== undefined &&
+          marker.reason !== 'io' &&
+          before?.regularFile === true &&
+          after?.regularFile === true &&
+          versionOf(before).etag === versionOf(after).etag &&
+          (damaged.get(at.label) ?? narrowed.get(at.label)) === marker;
+        return { damage, clears };
+      })().finally(() => verifying.delete(at.label));
       verifying.set(at.label, pass);
     }
-    const damage = await pass;
+    const { damage, clears } = await pass;
     if (damage === undefined) {
       verified.add(at.label);
-      noted.delete(at.label);
+      if (clears) healthy(at.label);
+      else noted.delete(at.label);
     } else note(def, damage);
     return damage;
   };
