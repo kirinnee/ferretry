@@ -77,6 +77,7 @@ const screen = () => {
                 identity: { recordId: 'r2', branchRef: 'refs/heads/fix-two', checkout: '1:3', head: 'b'.repeat(40) },
               },
             ]}
+            loadRunning={async () => 2}
             onArchive={() => undefined}
             onUnarchive={() => undefined}
           />

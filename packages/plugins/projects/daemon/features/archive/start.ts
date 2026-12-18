@@ -30,6 +30,13 @@ export const archivedStartMessage = (project: Pick<ProjectInfo, 'name'>): string
   `${project.name} is archived, so no new ferret starts in it. Unarchive it first: \`fy project unarchive ${JSON.stringify(project.name)}\`, or open the project in the app.`;
 
 /**
+ * The sentence a start is refused with when the projects file cannot be read. Without it no start can be judged, and the kernel
+ * would only say that Projects "failed while deciding": this names the file and the two ways out.
+ */
+export const DAMAGED_PROJECTS_START_MESSAGE =
+  'No ferret can start: the projects file (state/projects/projects.json in the Ferretry home) is damaged or cannot be read. Repair the broken part, or move the file aside and add your projects again, then start again.';
+
+/**
  * Whether a new ferret may start where it was asked to. A start whose folder belongs to an archived project (its own folder, a
  * repository from elsewhere, or a checkout filed under its worktree folder) is refused with a sentence; a resume goes on, and
  * a folder the deepest project holding it does not archive is allowed. A project's folder is judged by the deepest project
@@ -49,4 +56,23 @@ export const archivedStartDecision = (projects: readonly ProjectInfo[], input: A
     if (holder?.archivedAt !== undefined) return { allow: false, reason: archivedStartMessage(holder) };
   }
   return { allow: true };
+};
+
+/**
+ * The start check over the registry as it is read now. A resume never reads it (it is not a new ferret, so a damaged file cannot
+ * stop one); any other start whose projects cannot be read is refused with {@link DAMAGED_PROJECTS_START_MESSAGE}, never allowed
+ * blind.
+ */
+export const startDecision = async (
+  list: () => Promise<readonly ProjectInfo[]>,
+  input: ArchiveStartInput,
+): Promise<HookDecision> => {
+  if (input.by === 'resume') return { allow: true };
+  const projects = await list().then(
+    found => found,
+    () => undefined,
+  );
+  return projects === undefined
+    ? { allow: false, reason: DAMAGED_PROJECTS_START_MESSAGE }
+    : archivedStartDecision(projects, input);
 };

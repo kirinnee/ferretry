@@ -40,6 +40,7 @@ import {
   cleanWorktrees,
   type CleanableWorktree,
   readCleanable,
+  readRunning,
   unarchiveProject,
 } from '../archive/archive-api.ts';
 import { type ReposState, ReposSection } from './sections/repos-section.tsx';
@@ -170,6 +171,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       await refresh();
     });
   const loadCleanable = useCallback(() => readCleanable(client, project.id), [client, project.id]);
+  const loadRunning = useCallback(() => readRunning(client, project.path), [client, project.path]);
 
   // REMOVE.
   const removal = useSave();
@@ -322,6 +324,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               archivedAt={project.archivedAt}
               state={archiving.state}
               loadCleanable={loadCleanable}
+              loadRunning={loadRunning}
               onArchive={archive}
               onUnarchive={unarchive}
             />,

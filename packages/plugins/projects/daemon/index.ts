@@ -27,7 +27,7 @@ import type { ScanDeps } from './features/repos/scan.ts';
 import type { ProjectFolders } from './lib/ports.ts';
 import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
-import { archivedStartDecision } from './features/archive/start.ts';
+import { startDecision } from './features/archive/start.ts';
 import { archiveRoute, folderRoute, goneRoutes, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
@@ -146,7 +146,8 @@ export const implementProjects = (
         // The folders a governed device may start a ferret in as an ordinary act (Ferrets reads this, never the registry).
         hooks: {
           // A new ferret in an archived project is refused with the way to unarchive it; a resume is not a new ferret.
-          'start.decide': async input => archivedStartDecision(await registry.list(), input),
+          // A damaged projects file refuses the start with a sentence that names the file and the fix.
+          'start.decide': async input => await startDecision(() => registry.list(), input),
           'launch.roots:projects': {
             roots: async () =>
               (await registry.list()).flatMap(project => [

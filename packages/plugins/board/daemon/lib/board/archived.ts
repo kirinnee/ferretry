@@ -2,8 +2,10 @@ import type { BoardProjectId } from '../../../contract/index.ts';
 import { BoardError } from './errors.ts';
 
 /**
- * The name of the project when its board is ARCHIVED (Projects, "Archived"), else `undefined`. An archived board is read-only: a new
- * task on it and any change to one of its tasks is refused with a sentence; every read still works. Absent, no board is read-only.
+ * The name of the project when its board is ARCHIVED (Projects, "Archived"), else `undefined`. An archived board is read-only: every
+ * write a person or a ferret makes (a new task, an action, a done, a start trigger, a skip, a spawn, a hand-over, the owner's start)
+ * is refused with a sentence; every read still works. The one write it still takes is the GitHub PR watcher's (`recordPullRequests`):
+ * a merged PR is a fact about GitHub, so the card records it and moves forward. Absent, no board is read-only.
  */
 export type ArchivedBoards = (projectId: BoardProjectId) => Promise<string | undefined>;
 
