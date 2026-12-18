@@ -26,7 +26,8 @@ export interface MailboxRefusal {
  * `warden` (additive, D2 #19) is Ferretry's own watchdog speaking: its words are typed bare, recorded as the DAEMON's
  * (`senderKind: 'daemon'`, `by` Ferretry's Warden), never as the owner's own message and never as a ferret's:
  * a notice is not kept, retried or counted as the owner's. `delivery: 'live-lead'` is a courtesy checked again inside the
- * recipient's lifecycle lock: live and autonomous, never revived, never left for a later wake, and held surfaces refused.
+ * recipient's lifecycle lock: live and autonomous, held surfaces refused. It writes a passive inbox receipt in the send
+ * ledger in one append: never a harness key, queue or tracker retry. The next independently requested turn carries it.
  * `agenda` is the same for Agenda's turn-end check (its nudge words, built inside Agenda from fixed text): accepted only
  * from the Agenda's plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Agenda).
  * `loops` is the same for the loops runner (a wake or nudge built inside the loops plugin from fixed text): accepted only

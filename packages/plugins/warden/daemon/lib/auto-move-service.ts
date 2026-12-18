@@ -973,7 +973,7 @@ export class WardenAutoMoveService {
           from: subject.agent,
           to: target.wrapper,
           because,
-          why: { code: 'refused', reason: `it could not be proposed to the owner: ${outcome.refused}` },
+          why: { code: 'proposal_refused', reason: outcome.refused },
           ...resetFacts(subject, config, nowMs),
         },
         'failed',
@@ -1054,7 +1054,7 @@ export class WardenAutoMoveService {
           memory,
           nowMs,
           target,
-          TRIGGER_WORDS[subject.trigger](proposal.from),
+          this.proposalBecause(proposal),
           undefined,
           true,
         );
@@ -1082,8 +1082,8 @@ export class WardenAutoMoveService {
   }
 
   /** The owner said No to this proposal: the lead hears it, so it does not wait for a move that will not come. */
-  async declined(proposal: MoveProposal): Promise<void> {
-    await this.toLead(
+  async declined(proposal: MoveProposal): Promise<boolean> {
+    const recorded = await this.toLead(
       proposal.sessionId,
       `${proposal.from}->${proposal.to}:${proposal.episode}:declined`,
       {
@@ -1094,8 +1094,10 @@ export class WardenAutoMoveService {
         why: { code: 'owner_declined' },
       },
       false,
+      undefined,
       proposalKey(proposal),
     );
+    return recorded !== 'unsent';
   }
 
   private proposalBecause(proposal: MoveProposal): string {
@@ -1111,12 +1113,14 @@ export class WardenAutoMoveService {
     cause: LeadCause,
     ownerFallback = false,
     ownerItem?: string,
-  ): Promise<void> {
-    await this.ports.lead?.({
+    supersedesOwnerItem?: string,
+  ): Promise<import('./lead-teller.ts').LeadOutcome | undefined> {
+    return await this.ports.lead?.({
       sessionId,
       causeKey: causeKey + ':' + JSON.stringify(cause.kind === 'died' ? cause.outcome : cause.why),
       cause,
       ...(ownerItem === undefined ? {} : { ownerItem }),
+      ...(supersedesOwnerItem === undefined ? {} : { supersedesOwnerItem }),
       ...(ownerFallback ? {} : { ownerFallback: false }),
     });
   }
@@ -1400,8 +1404,8 @@ export class WardenAutoMoveService {
     outcome: 'held' | 'failed' = 'held',
   ): Promise<Considered> {
     const held = this.hold(subject, memory, nowMs, reason, detail, outcome);
-    if (held.action !== undefined)
-      await this.toLead(subject.id, autoMoveHoldKey(subject, reason) + ':' + episodeOf(subject, nowMs), cause);
+    // Derive the outbox independently of action dedupe: a failed first report write cannot lose a sticky hold.
+    await this.toLead(subject.id, autoMoveHoldKey(subject, reason) + ':' + episodeOf(subject, nowMs), cause);
     return held;
   }
 

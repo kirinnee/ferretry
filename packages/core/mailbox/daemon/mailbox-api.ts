@@ -57,7 +57,11 @@ export function sendApi({
         await timeInto(kernel.clock, laps, step, run);
       let counted: string | undefined;
       try {
-        const kept = await timed('keptSendMs', async () => await keptSend(ferret, request.sendId));
+        const kept = await timed(
+          'keptSendMs',
+          async () =>
+            await keptSend(ferret, request.sendId, false, caller.kind === 'warden' && caller.delivery === 'live-lead'),
+        );
         if (kept !== undefined) return ok(kept);
         // Asked before an id is minted or the text is prepared: a refused send runs no transform and spends nothing.
         mayGo(request);

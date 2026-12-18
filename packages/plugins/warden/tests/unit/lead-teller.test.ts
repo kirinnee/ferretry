@@ -25,11 +25,16 @@ type Spec = {
 };
 
 const view = (spec: Spec): WardenSessionView => {
-  const base = session({ id: spec.id, status: spec.status ?? 'running', mode: spec.mode ?? 'auto' });
+  const base = session({
+    id: spec.id,
+    status: spec.status ?? (spec.id === 'child' ? 'failed' : 'running'),
+    mode: spec.mode ?? 'auto',
+  });
   return {
     ...base,
     config: {
       ...base.config,
+      agent: 'a',
       ...(spec.parent === undefined ? {} : { parent: spec.parent }),
       ...(spec.teammate === undefined ? {} : { teammate: spec.teammate }),
     },
@@ -96,8 +101,19 @@ function harness(
     journal: { record: (type, data) => journal.push({ type, data }) },
     nowMs: () => now,
   };
+  const teller = new WardenLeadTeller(ports);
   return {
-    teller: new WardenLeadTeller(ports),
+    teller,
+    tell: async (request: LeadRequest) => {
+      const outcome = await teller.tell(request);
+      if (outcome !== 'pending') return outcome;
+      await teller.reconcile();
+      return (
+        Object.values(parseLeadToldMemory(stored)).find(
+          record => record.payload?.sessionId === request.sessionId && record.pending !== true,
+        )?.to ?? 'unsent'
+      );
+    },
     ports,
     nudges,
     notes,
@@ -120,7 +136,7 @@ describe('who is told', () => {
     const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
 
     // Act
-    const outcome = await h.teller.tell(request());
+    const outcome = await h.tell(request());
 
     // Assert
     should(outcome).equal('lead');
@@ -141,7 +157,7 @@ describe('who is told', () => {
     const h = harness([view({ id: 'child', parent: 'boss', teammate: 'wren' }), view({ id: 'boss' })]);
 
     // Act
-    await h.teller.tell(request());
+    await h.tell(request());
 
     // Assert
     should(h.nudges[0]?.message).containEql('your ferret wren (child)');
@@ -152,7 +168,7 @@ describe('who is told', () => {
     const h = harness([view({ id: 'child', status: 'failed' })]);
 
     // Act
-    const outcome = await h.teller.tell(request());
+    const outcome = await h.tell(request());
 
     // Assert
     should(outcome).equal('owner');
@@ -170,7 +186,7 @@ describe('who is told', () => {
     const h = harness([view({ id: 'child', parent: 'chat' }), view({ id: 'chat', mode: 'interactive' })]);
 
     // Act
-    const outcome = await h.teller.tell(request());
+    const outcome = await h.tell(request());
 
     // Assert
     should(outcome).equal('owner');
@@ -187,7 +203,7 @@ describe('who is told', () => {
     ]);
 
     // Act
-    await h.teller.tell(request());
+    await h.tell(request());
 
     // Assert
     should(h.nudges.map(sent => sent.lead)).eql(['top']);
@@ -198,7 +214,7 @@ describe('who is told', () => {
     const h = harness([]);
 
     // Act
-    await h.teller.tell(request({ sessionId: 'ghost', causeKey: 'ghost@1' }));
+    await h.tell(request({ sessionId: 'ghost', causeKey: 'ghost@1' }));
 
     // Assert
     should(h.notes[0]?.subject).containEql('ghost');
@@ -206,6 +222,75 @@ describe('who is told', () => {
 });
 
 describe('never a flood', () => {
+  it('should record without delivery, and continue recording while an earlier recipient is stalled', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    h.ports.nudge = async () => {
+      entered();
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+    };
+    should(await h.teller.tell(request())).equal('pending');
+    should(h.nudges).have.length(0);
+    const drain = h.teller.reconcile();
+    await started;
+    should(await h.teller.tell(request({ causeKey: 'another-death' }))).equal('pending');
+    await h.teller.reconcile(); // overlapping drain is bounded rather than queued
+    release();
+    await drain;
+    should(Object.keys(h.stored())).have.length(2);
+  });
+
+  it('should supersede a proposal on committed No so a later lead gets only the rejection', async () => {
+    const h = harness([
+      view({ id: 'child', parent: 'boss' }),
+      view({ id: 'boss', parent: 'top' }),
+      view({ id: 'top' }),
+    ]);
+    const cause = {
+      kind: 'move_rejected',
+      from: 'a',
+      to: 'b',
+      because: 'investigation found it stuck',
+      why: { code: 'not_allowed' },
+    } as const;
+    await h.tell(request({ cause, causeKey: 'proposal', ownerItem: 'approval' }));
+    should(
+      await h.teller.tell(
+        request({
+          cause: { ...cause, why: { code: 'owner_declined' } },
+          causeKey: 'no',
+          supersedesOwnerItem: 'approval',
+        }),
+      ),
+    ).equal('pending');
+    h.setFleet([
+      view({ id: 'child', parent: 'boss' }),
+      view({ id: 'boss', parent: 'top', status: 'completed' }),
+      view({ id: 'top' }),
+    ]);
+    await h.teller.reconcile();
+    const next = h.nudges.filter(row => row.lead === 'top');
+    should(next).have.length(1);
+    should(next[0]?.message).containEql('The owner said No');
+    should(next[0]?.message).not.containEql('fy ferret move child -a b');
+    await h.teller.reconcile();
+    should(h.nudges.filter(row => row.lead === 'top')).have.length(1);
+  });
+
+  it('should bound one drain independently of the number of pending reports', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+    for (let n = 0; n < 10; n++) await h.teller.tell(request({ causeKey: `death-${n}` }));
+    await h.teller.reconcile();
+    should(h.nudges).have.length(8);
+    await h.teller.reconcile();
+    should(h.nudges).have.length(10);
+  });
   it('should persist before sending and reuse the Mailbox id after a failed receipt write and restart', async () => {
     const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
     const write = h.ports.memory.write;
@@ -213,7 +298,7 @@ describe('never a flood', () => {
     const delivered = new Set<string | undefined>();
     let writes = 0;
     h.ports.memory.write = async memory => {
-      if (++writes === 2) throw new Error('receipt failed');
+      if (++writes === 3) throw new Error('receipt failed');
       await write(memory);
     };
     h.ports.nudge = async (_lead, _message, sendId) => {
@@ -221,7 +306,7 @@ describe('never a flood', () => {
       attempts.push(sendId);
       delivered.add(sendId);
     };
-    await h.teller.tell(request());
+    await h.tell(request());
     await new WardenLeadTeller(h.ports).reconcile();
     should(attempts).have.length(2);
     should(attempts[0]).equal(attempts[1]);
@@ -235,10 +320,10 @@ describe('never a flood', () => {
     const write = h.ports.memory.write;
     let writes = 0;
     h.ports.memory.write = async memory => {
-      if (++writes === 2) throw new Error('receipt failed');
+      if (++writes === 3) throw new Error('receipt failed');
       await write(memory);
     };
-    await h.teller.tell(request());
+    await h.tell(request());
     await new WardenLeadTeller(h.ports).reconcile();
     should(h.notes.map(note => note.sourceRef)).have.length(2);
     should(h.notes[0]?.sourceRef).equal(h.notes[1]?.sourceRef);
@@ -247,8 +332,8 @@ describe('never a flood', () => {
 
   it('should not hand a resolved incident to a new lead', async () => {
     const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
-    await h.teller.tell(request());
-    h.setFleet([view({ id: 'child', parent: 'boss' }), view({ id: 'boss', status: 'completed' })]);
+    await h.tell(request());
+    h.setFleet([view({ id: 'child', parent: 'boss', status: 'running' }), view({ id: 'boss', status: 'completed' })]);
     await h.teller.reconcile();
     should(h.notes).have.length(0);
   });
@@ -258,7 +343,7 @@ describe('never a flood', () => {
       view({ id: 'boss', parent: 'top' }),
       view({ id: 'top' }),
     ]);
-    await h.teller.tell(request());
+    await h.tell(request());
     h.setFleet([
       view({ id: 'child', parent: 'boss', status: 'failed' }),
       view({ id: 'boss', parent: 'top', status: 'completed' }),
@@ -274,7 +359,7 @@ describe('never a flood', () => {
 
     // Act
     const outcomes = [];
-    for (let sweep = 0; sweep < 6; sweep += 1) outcomes.push(await h.teller.tell(request()));
+    for (let sweep = 0; sweep < 6; sweep += 1) outcomes.push(await h.tell(request()));
 
     // Assert
     should(outcomes).eql(['lead', 'already', 'already', 'already', 'already', 'already']);
@@ -293,9 +378,9 @@ describe('never a flood', () => {
     };
 
     // Act
-    await h.teller.tell(request());
-    await h.teller.tell(request({ causeKey: 'child@2026-12-18T17:55:00.000Z' }));
-    await h.teller.tell(request({ cause: rejected, causeKey: 'a->b' }));
+    await h.tell(request());
+    await h.tell(request({ causeKey: 'child@2026-12-18T17:55:00.000Z' }));
+    await h.tell(request({ cause: rejected, causeKey: 'a->b' }));
 
     // Assert
     should(h.nudges).have.length(3);
@@ -306,7 +391,7 @@ describe('never a flood', () => {
     const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
 
     // Act
-    const outcomes = await Promise.all([h.teller.tell(request()), h.teller.tell(request())]);
+    const outcomes = await Promise.all([h.tell(request()), h.tell(request())]);
 
     // Assert
     should(outcomes.toSorted()).eql(['already', 'lead']);
@@ -318,7 +403,7 @@ describe('never a flood', () => {
     const h = harness([view({ id: 'child', status: 'failed' })]);
 
     // Act
-    for (let sweep = 0; sweep < 4; sweep += 1) await h.teller.tell(request());
+    for (let sweep = 0; sweep < 4; sweep += 1) await h.tell(request());
 
     // Assert
     should(h.notes).have.length(1);
@@ -331,7 +416,7 @@ describe('never a flood', () => {
       view({ id: 'boss', parent: 'top' }),
       view({ id: 'top' }),
     ]);
-    await h.teller.tell(request());
+    await h.tell(request());
 
     // Act: the lead finishes; the same cause is seen again and again.
     h.setFleet([
@@ -339,8 +424,8 @@ describe('never a flood', () => {
       view({ id: 'boss', parent: 'top', status: 'stopped' }),
       view({ id: 'top' }),
     ]);
-    const second = await h.teller.tell(request());
-    const third = await h.teller.tell(request());
+    const second = await h.tell(request());
+    const third = await h.tell(request());
 
     // Assert
     should([second, third]).eql(['lead', 'already']);
@@ -350,12 +435,12 @@ describe('never a flood', () => {
   it('should tell the owner once when the lead it told is gone from the records', async () => {
     // Arrange
     const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
-    await h.teller.tell(request());
+    await h.tell(request());
 
     // Act
     h.setFleet([view({ id: 'child', parent: 'boss', status: 'failed' })]);
-    const second = await h.teller.tell(request());
-    const third = await h.teller.tell(request());
+    const second = await h.tell(request());
+    const third = await h.tell(request());
 
     // Assert
     should([second, third]).eql(['owner', 'already']);
@@ -365,13 +450,13 @@ describe('never a flood', () => {
   it('should retain an unresolved cause after a day without repeating it', async () => {
     // Arrange
     const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })]);
-    await h.teller.tell(request());
+    await h.tell(request());
 
     // Act
     h.advance(LEAD_TOLD_RETENTION_MS - 60_000);
-    const within = await h.teller.tell(request());
+    const within = await h.tell(request());
     h.advance(120_000);
-    const after = await h.teller.tell(request());
+    const after = await h.tell(request());
 
     // Assert
     should([within, after]).eql(['already', 'already']);
@@ -388,7 +473,7 @@ describe('a message that cannot be typed', () => {
         if (coverage === 'unreadable') throw new Error('asks unavailable');
         return coverage === 'present';
       };
-      should(await h.teller.tell(request({ ownerItem: 'exact-proposal' }))).equal('owner');
+      should(await h.tell(request({ ownerItem: 'exact-proposal' }))).equal('owner');
       should(h.notes).have.length(coverage === 'present' ? 0 : 1);
     }
   });
@@ -399,7 +484,7 @@ describe('a message that cannot be typed', () => {
         [view({ id: 'child', parent: 'boss', status: 'failed' }), ...(lead ? [view({ id: 'boss' })] : [])],
         { mask: async text => text.replaceAll(sentinel, '[masked]') },
       );
-      await h.teller.tell(
+      await h.tell(
         request({
           cause: { ...DEATH, outcome: { status: 'left', why: { code: 'refused', reason: sentinel } } } as LeadCause,
         }),
@@ -419,7 +504,7 @@ describe('a message that cannot be typed', () => {
           return text;
         },
       });
-      const outcome = await h.teller.tell(request());
+      const outcome = await h.tell(request());
       should(outcome).equal('unsent');
       should(h.nudges).have.length(0);
       should(h.notes).have.length(0);
@@ -430,7 +515,7 @@ describe('a message that cannot be typed', () => {
     const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })], {
       nudgeFails: true,
     });
-    should(await h.teller.tell(request({ ownerFallback: false }))).equal('owner');
+    should(await h.tell(request({ ownerFallback: false }))).equal('owner');
     should(h.notes).have.length(1);
   });
   it('should be journalled once, fall back to the owner’s quiet list, and never be retried', async () => {
@@ -441,7 +526,7 @@ describe('a message that cannot be typed', () => {
 
     // Act
     const outcomes = [];
-    for (let sweep = 0; sweep < 5; sweep += 1) outcomes.push(await h.teller.tell(request()));
+    for (let sweep = 0; sweep < 5; sweep += 1) outcomes.push(await h.tell(request()));
 
     // Assert
     should(outcomes).eql(['owner', 'already', 'already', 'already', 'already']);
@@ -460,7 +545,7 @@ describe('a message that cannot be typed', () => {
 
     // Act
     const outcomes = [];
-    for (let sweep = 0; sweep < 4; sweep += 1) outcomes.push(await h.teller.tell(request()));
+    for (let sweep = 0; sweep < 4; sweep += 1) outcomes.push(await h.tell(request()));
 
     // Assert
     should(outcomes).eql(['unsent', 'already', 'already', 'already']);
@@ -473,7 +558,7 @@ describe('a message that cannot be typed', () => {
     const h = harness([view({ id: 'child', status: 'failed' })], { ownerWrite: 'unchanged' });
 
     // Act
-    const outcome = await h.teller.tell(request());
+    const outcome = await h.tell(request());
 
     // Assert
     should(outcome).equal('owner');
@@ -484,8 +569,8 @@ describe('a message that cannot be typed', () => {
     const h = harness([view({ id: 'child', status: 'failed' })]);
 
     // Act
-    const first = await h.teller.tell(request({ ownerFallback: false }));
-    const second = await h.teller.tell(request({ ownerFallback: false }));
+    const first = await h.tell(request({ ownerFallback: false }));
+    const second = await h.tell(request({ ownerFallback: false }));
 
     // Assert
     should([first, second]).eql(['owner', 'already']);
@@ -498,7 +583,7 @@ describe('a message that cannot be typed', () => {
     const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })], { readFails: true });
 
     // Act
-    const outcome = await h.teller.tell(request());
+    const outcome = await h.tell(request());
 
     // Assert
     should(outcome).equal('unsent');
@@ -511,7 +596,7 @@ describe('a message that cannot be typed', () => {
     const h = harness([], { fleetFails: true });
 
     // Act
-    const outcome = await h.teller.tell(request());
+    const outcome = await h.tell(request());
 
     // Assert
     should(outcome).equal('unsent');
@@ -524,7 +609,7 @@ describe('a message that cannot be typed', () => {
     const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })], { writeFails: true });
 
     // Act
-    const outcome = await h.teller.tell(request());
+    const outcome = await h.tell(request());
 
     // Assert
     should(outcome).equal('unsent');
@@ -570,7 +655,7 @@ describe('the memory of what was told', () => {
     const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })], { memory: 'garbage' });
 
     // Act
-    const outcome = await h.teller.tell(request());
+    const outcome = await h.tell(request());
 
     // Assert
     should(outcome).equal('lead');

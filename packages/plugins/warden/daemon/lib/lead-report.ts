@@ -51,7 +51,8 @@ type MoveRejectedWhy =
   | { readonly code: 'cap'; readonly moves: number; readonly max: number }
   | { readonly code: 'jobs'; readonly jobs: string }
   | { readonly code: 'survivors'; readonly jobs: string }
-  | { readonly code: 'refused'; readonly reason: string };
+  | { readonly code: 'refused'; readonly reason: string }
+  | { readonly code: 'proposal_refused'; readonly reason: string };
 
 /** Why a ferret cannot be moved. */
 type CannotMoveWhy =
@@ -244,6 +245,8 @@ const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): 
       return `Its background jobs are still running (${why.jobs}), and the Warden may not stop them.`;
     case 'survivors':
       return `These background jobs were still running after the Warden stopped them: ${why.jobs}.`;
+    case 'proposal_refused':
+      return `The Warden could not ask the owner to approve the move: ${why.reason}.`;
     case 'refused':
       return `Approving it did not move it: ${why.reason}.`;
   }
@@ -256,14 +259,17 @@ function moveRejectedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind
     ...(waiting
       ? [
           {
-            label: `Wait for the owner: "Move ${ferret.name} to ${cause.to ?? 'another login'}?" is open on their agenda and the move is made when they approve it`,
+            label: `Wait for the owner: the Warden asked "Move ${ferret.name} to ${cause.to ?? 'another login'}?"; only their approval permits that move`,
             commands: [],
           },
         ]
       : []),
-    why.code === 'owner_declined'
+    waiting || why.code === 'owner_declined'
       ? {
-          label: `Ask the owner before choosing a different login (the rejected login stays excluded)`,
+          label:
+            why.code === 'owner_declined'
+              ? 'Ask the owner before choosing a different login (the rejected login stays excluded)'
+              : 'Check available logins; wait for the owner to approve before moving it',
           commands: [RECOMMEND],
         }
       : cause.to === undefined
@@ -357,7 +363,7 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
 }
 
 const optionLine = (option: LeadOption, at: number): string =>
-  `${at}. ${option.label}${option.commands.length === 0 ? '.' : `: ${option.commands.map(command => `\`${command}\``).join(', then ')}`}`;
+  `${at}. ${option.label}${option.commands.length === 0 ? ' (no command: just wait).' : `: ${option.commands.map(command => `\`${command}\``).join(', then ')}`}`;
 
 /**
  * One Warden message. It preserves owner decisions and approvals already mentioned, and asks for no reply.

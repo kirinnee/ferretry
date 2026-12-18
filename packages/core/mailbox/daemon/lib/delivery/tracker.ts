@@ -238,7 +238,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
    * answered by the agent anyway — the transcript simply had not been read far enough to say so.
    */
   private watches(record: SendRecord, now: number): boolean {
-    if (record.held === true) return false;
+    if (record.held === true || record.passive === true) return false;
     // The v4 → 5.0 conversion could not prove which transcript input such a send's ledger claimed, so ANY input
     // might be the one an earlier send already used: the transcript neither confirms it, nor expires and retypes it.
     // Only a person's own Retry (which clears the reason) makes it a send the tracker watches again.

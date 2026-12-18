@@ -29,6 +29,7 @@ function world(
     readonly grandparent?: boolean;
     readonly held?: boolean;
     readonly sentinel?: string;
+    readonly unconfirmed?: boolean;
   } = {},
 ) {
   const fake = fakeKernel({ config: wardenConfig(), start: '2026-11-07T12:00:00.000Z' });
@@ -39,6 +40,11 @@ function world(
       error: { code: 'failed', reason: options.sentinel ?? 'its folder is gone' },
     });
   const conversation = fakeConversation();
+  if (options.unconfirmed)
+    conversation.send = async (ferret, _caller, request) => ({
+      ok: true,
+      value: { ferret, disposition: 'sent', fate: 'accepted', sendId: request.sendId },
+    });
   const { store, asks } = wardenAsks();
   if (options.parent !== undefined)
     ferrets.add({
@@ -86,7 +92,11 @@ function world(
     ferrets,
     asks,
     store,
-    sweep: async () => await subsystem.run(false),
+    sweep: async () => {
+      const result = await subsystem.run(false);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return result;
+    },
     /** What was typed to a ferret, as its messages. */
     typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
     /** The quiet notices on the owner's list that tell of a death. */
@@ -105,6 +115,14 @@ function world(
 }
 
 describe('a ferret that died, and its lead', () => {
+  it('should not mark a reserved or uncertain send as told and should fall back quietly', async () => {
+    const w = world({ autoResume: false, parent: {}, unconfirmed: true });
+    await w.sweep();
+    should(await w.notices()).have.length(1);
+    should(
+      Object.values((await new StateLeadTold(w.kernel.state).read()) as Record<string, { to: string }>)[0]?.to,
+    ).equal('owner');
+  });
   it('should mask provider refusal secrets through the existing Warden redactor for lead and owner reports', async () => {
     const sentinel = 'SENTINEL_PRIVATE_PROVIDER_VALUE';
     for (const parent of [undefined, {}]) {

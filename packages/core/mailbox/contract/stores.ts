@@ -78,6 +78,10 @@ export interface SendNoticeOwed {
 }
 
 export interface SendRecord {
+  /** Passive inbox receipt: never eligible for a harness act, queue, tracker retry or Enter. */
+  readonly passive?: true | undefined;
+  /** Passive inbox ids carried by this independently requested turn; acceptance consumes them atomically. */
+  readonly passiveNotices?: readonly string[] | undefined;
   /** The caller's idempotency key. A retry with the same one must never become a second message. */
   readonly sendId: string;
   readonly acceptedAt: string;

@@ -199,6 +199,13 @@ describe('what a lead is told about a move that was refused', () => {
     should(report.why).containEql('claude-b cannot take it now');
   });
 
+  it('should identify a proposal-raise refusal without implying approval was given', () => {
+    const report = buildLeadReport(WREN, { ...base, why: { code: 'proposal_refused', reason: 'Asks is unavailable' } });
+    should(report.why).containEql('could not ask the owner');
+    should(report.why).not.containEql('Approving');
+    should(leadMessage(report)).containEql('Asks is unavailable');
+  });
+
   it('should offer the reset time in Pacific, and say the Warden resumes it, only when a reading has one', () => {
     // Act
     const resumes = leadMessage(

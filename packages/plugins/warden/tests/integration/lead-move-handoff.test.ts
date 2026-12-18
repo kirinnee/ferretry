@@ -74,6 +74,7 @@ it('hands a sticky refused move to the next lead once without attempting the mov
     autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true, when: ['rate_limited'] },
   };
   await mover.run({ config, fleet, nowMs: k.clock.nowMs() });
+  await teller.reconcile();
   expect(messages.map(m => m.lead)).toEqual(['boss']);
   const boss = fleet[1];
   const top = fleet[2];

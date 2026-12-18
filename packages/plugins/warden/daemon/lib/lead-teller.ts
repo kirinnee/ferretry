@@ -1,8 +1,8 @@
 /**
  * TELLING THE LEAD, ONCE: the one place a Warden finding that a lead should hear is sent, deduplicated and routed.
  *
- * `lead-report.ts` makes the message; this sends it. The route is `lead.ts`'s: the live AUTONOMOUS ancestor is typed one
- * message through Mailbox’s live-lead route (never a revive or a deferred wake); when there is none — a top-level ferret, an interactive
+ * `lead-report.ts` makes the message; this sends it. The route is `lead.ts`'s: the live AUTONOMOUS ancestor receives one passive
+ * inbox message through Mailbox’s live-lead route (never a revive or a deferred wake); when there is none — a top-level ferret, an interactive
  * lead (the owner's own chat, never typed into), a lead that is gone — the owner gets a QUIET notice on their agenda, never a
  * buzz on their phone.
  *
@@ -13,6 +13,7 @@
  * A message that could not be typed is journalled, falls back to the owner's quiet notice, and is remembered as tried:
  * a refusal that repeats every time is not retried every sweep.
  *
+ * Action paths record the masked outbox only. A separate bounded drain delivers, outside the recording lock.
  * It never throws at the caller: telling is a courtesy that must not stop a revive or a move.
  */
 
@@ -107,6 +108,8 @@ export interface LeadRequest {
   readonly ownerFallback?: boolean;
   /** Exact existing approval/notice for this incident, checked at delivery; a boolean alone is never coverage. */
   readonly ownerItem?: string;
+  /** A committed answer replaces the earlier proposal, including a pending or handoff report. */
+  readonly supersedesOwnerItem?: string;
 }
 
 /** The quiet notice the owner gets when no ferret leads this one. */
@@ -120,7 +123,7 @@ interface LeadOwnerNotice {
 export interface WardenLeadTellerPorts {
   /** The fleet as it is now, to find the lead. */
   fleet(): Promise<readonly WardenSessionView[]>;
-  /** Deliver through Mailbox’s live-lead route using the incident’s id. Throws if live delivery is refused. */
+  /** Store through Mailbox’s passive live-lead route using the incident’s id. Only a confirmed inbox receipt succeeds. */
   nudge(lead: string, message: string, sendId?: string): Promise<void>;
   /** Vault masking at the notification boundary. A failure sends and stores nothing unmasked. */
   mask(text: string): Promise<string>;
@@ -135,7 +138,7 @@ export interface WardenLeadTellerPorts {
 }
 
 /** What the telling came to: typed to a lead, listed for the owner, already told, or told to nobody. */
-export type LeadOutcome = 'lead' | 'owner' | 'already' | 'unsent';
+export type LeadOutcome = 'lead' | 'owner' | 'already' | 'unsent' | 'pending';
 
 /** The way a service reaches the teller: one request, nothing thrown. */
 export type TellLead = (request: LeadRequest) => Promise<LeadOutcome>;
@@ -176,10 +179,11 @@ function wordOf(text: string): string {
 export class WardenLeadTeller {
   /** Tellings run one at a time, so two paths seeing the same cause at once tell it once. */
   private chain: Promise<unknown> = Promise.resolve();
+  private draining = false;
 
   constructor(private readonly ports: WardenLeadTellerPorts) {}
 
-  /** Tell the lead (or the owner, quietly) about this cause, once. Total. */
+  /** Record this cause in the durable outbox, once. No recipient I/O. Total. */
   async tell(request: LeadRequest): Promise<LeadOutcome> {
     const run = this.chain.then(() => this.once(request)).catch(() => this.unsent(request, 'delivery'));
     this.chain = run.catch(() => undefined);
@@ -222,6 +226,7 @@ export class WardenLeadTeller {
       request.cause.kind === 'died' ? safeCauseKey : wordOf(request.causeKey),
     );
     const told = memory[key];
+    if (told?.pending === true) return 'already';
     // Told already — unless it went to a lead that has finished since, who can no longer look.
     if (
       told !== undefined &&
@@ -270,47 +275,77 @@ export class WardenLeadTeller {
     } catch {
       return this.unsent(request, 'redaction');
     }
-    return await this.deliver(key, payload, memory, fleet);
+    // The action path records only. Recipient I/O runs exclusively in the separate bounded drain.
+    if (request.supersedesOwnerItem !== undefined) {
+      for (const [oldKey, old] of Object.entries(memory)) {
+        if (old.payload?.ownerItem !== request.supersedesOwnerItem) continue;
+        const { pending: _pending, ...settled } = old;
+        memory = { ...memory, [oldKey]: { ...settled, payload: { ...old.payload, unresolved: false } } };
+      }
+    }
+    try {
+      await this.ports.memory.write({
+        ...memory,
+        [key]: { at: isoFromMs(nowMs), to: 'unsent', pending: true, payload },
+      });
+      return 'pending';
+    } catch {
+      return this.unsent(request, 'remember');
+    }
   }
 
-  /** Re-route retained incidents independently of revive/move action deduplication. */
+  /** Drain at most eight reports; a slow recipient never holds the recording lock or a remedy. */
   async reconcile(): Promise<void> {
-    const run = this.chain.then(async () => {
-      let memory = pruneLeadTold(parseLeadToldMemory(await this.ports.memory.read()), this.ports.nowMs());
-      const fleet = await this.ports.fleet();
-      for (const [key, record] of Object.entries(memory)) {
-        const payload = record.payload;
-        if (payload === undefined) continue;
-        const child = fleet.find(session => session.config.id === payload.sessionId);
-        // Resolved incidents are no longer handed off. They keep their receipt for deduplication.
-        const resolved =
-          child === undefined ||
-          (payload.from === undefined
-            ? !isTerminalStatus(child.state.status) ||
-              (payload.diedAt !== undefined &&
-                child.state.finishedAt !== undefined &&
-                payload.diedAt !== child.state.finishedAt)
-            : child.config.agent !== payload.from ||
-              (['rate_limited', 'budget_exceeded', 'login_ended'].includes(payload.status ?? '') &&
-                child.state.status !== payload.status));
-        if (payload.unresolved && resolved) {
-          const { pending: _pending, ...settled } = record;
-          memory = { ...memory, [key]: { ...settled, payload: { ...payload, unresolved: false } } };
-          await this.ports.memory.write(memory);
-          continue;
-        }
-        if (!payload.unresolved && record.pending !== true) continue;
-        if (
-          record.pending !== true &&
-          !(record.to === 'lead' && record.lead !== undefined && leadGoneFrom(fleet)(record.lead))
-        )
-          continue;
-        await this.deliver(key, payload, memory, fleet);
-        memory = pruneLeadTold(parseLeadToldMemory(await this.ports.memory.read()), this.ports.nowMs());
+    if (this.draining) return;
+    this.draining = true;
+    try {
+      const keys = Object.keys(parseLeadToldMemory(await this.ports.memory.read()));
+      let budget = 8;
+      for (const key of keys) {
+        if (budget === 0) break;
+        const plan = this.chain.then(async () => {
+          let memory = pruneLeadTold(parseLeadToldMemory(await this.ports.memory.read()), this.ports.nowMs());
+          const record = memory[key];
+          const payload = record?.payload;
+          if (record === undefined || payload === undefined) return;
+          const fleet = await this.ports.fleet();
+          const child = fleet.find(session => session.config.id === payload.sessionId);
+          const resolved =
+            child === undefined
+              ? record.pending !== true
+              : payload.from === undefined
+                ? !isTerminalStatus(child.state.status) ||
+                  (payload.diedAt !== undefined &&
+                    child.state.finishedAt !== undefined &&
+                    payload.diedAt !== child.state.finishedAt)
+                : child.config.agent !== payload.from ||
+                  (['rate_limited', 'budget_exceeded', 'login_ended'].includes(payload.status ?? '') &&
+                    child.state.status !== payload.status);
+          if (payload.unresolved && resolved) {
+            const { pending: _pending, ...settled } = record;
+            memory = { ...memory, [key]: { ...settled, payload: { ...payload, unresolved: false } } };
+            await this.ports.memory.write(memory);
+            return;
+          }
+          if (!payload.unresolved && record.pending !== true) return;
+          if (
+            record.pending !== true &&
+            !(record.to === 'lead' && record.lead !== undefined && leadGoneFrom(fleet)(record.lead))
+          )
+            return;
+          return { payload, memory, fleet };
+        });
+        this.chain = plan.catch(() => undefined);
+        const next = await plan;
+        if (next === undefined) continue;
+        budget--;
+        await this.deliver(key, next.payload, next.memory, next.fleet);
       }
-    });
-    this.chain = run.catch(() => undefined);
-    await this.chain;
+    } catch {
+      // The durable pending rows remain available to the next sweep.
+    } finally {
+      this.draining = false;
+    }
   }
 
   private async deliver(
@@ -327,8 +362,16 @@ export class WardenLeadTeller {
         : leadOf(payload.sessionId, new Map(fleet.map(session => [session.config.id, session])));
     const remember = async (record: LeadToldRecord): Promise<boolean> => {
       try {
-        await this.ports.memory.write({ ...memory, [key]: record });
-        return true;
+        const write = this.chain.then(async () => {
+          const current = parseLeadToldMemory(await this.ports.memory.read());
+          // A committed No may have superseded a report while its delivery was in flight.
+          const existing = current[key];
+          if (existing?.payload?.unresolved === false && existing.pending !== true) return false;
+          await this.ports.memory.write({ ...current, [key]: record });
+          return true;
+        });
+        this.chain = write.catch(() => undefined);
+        return await write;
       } catch {
         this.ports.journal.record('fleet.warden_lead_unsent', {
           sessionId: payload.sessionId,

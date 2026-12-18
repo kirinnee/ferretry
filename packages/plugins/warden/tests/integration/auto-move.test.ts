@@ -111,6 +111,7 @@ function world(
   return {
     ...fake,
     ferrets,
+    conversation,
     asks,
     asked,
     /** The approvals the Warden is waiting on: Move-this-ferret asks, open on the owner's board. */
@@ -141,12 +142,28 @@ function world(
     },
     sweep: async () => {
       await subsystem.run(false);
+      await new Promise(resolve => setTimeout(resolve, 10));
       return await subsystem.status();
     },
   };
 }
 
 describe('the warden moving a ferret whose login hit its limit', () => {
+  it('should run remedies even when the committed-answer feed is unavailable and retry the drain later', async () => {
+    const w = world({ held: false });
+    const answers = w.asks.answers.bind(w.asks);
+    w.asks.answers = async () => {
+      throw new Error('answer feed unavailable');
+    };
+    await w.sweep();
+    should(await w.proposals()).have.length(1);
+    w.asks.answers = answers;
+    const [asked] = await w.proposals();
+    await w.reject(asked!.ref);
+    await w.sweep();
+    const notices = await daemonNotices(w.asks);
+    should(notices.some(notice => notice.title.includes('was not moved'))).equal(true);
+  });
   it('should PROPOSE moving a ferret over its quota to a login that has room, and move nothing until the owner approves', async () => {
     // Arrange
     const w = world({ held: false });
@@ -189,15 +206,52 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     await w.sweep();
     const [asked] = await w.proposals();
     await w.reject(asked!.ref);
+    await w.sweep();
 
     // Assert
     const typed = await w.typedTo('boss');
     should(typed).have.length(2);
     should(typed[0]).containEql('was not moved from claude-a-wrapper to claude-b-wrapper');
     should(typed[0]).containEql('claude-b-wrapper has no fresh reading');
-    should(typed[0]).containEql('`fy ferret move f1 -a claude-b-wrapper`');
+    should(typed[0]).not.containEql('`fy ferret move f1 -a claude-b-wrapper`');
     should(typed[1]).containEql('The owner said No');
     should(w.ferrets.moves).eql([]);
+  });
+
+  it('should commit No while the lead inbox is stalled, then hand only No to its next lead after restart', async () => {
+    const w = world({ held: false, lead: true });
+    w.ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'working' });
+    const boss = await w.ferrets.get(ferretId('boss'));
+    if (boss === undefined) throw new Error('missing boss');
+    w.ferrets.add({ ...boss, parent: ferretId('top') });
+    const send = w.conversation.send.bind(w.conversation);
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    w.conversation.send = async (...args) => {
+      entered();
+      await held;
+      return await send(...args);
+    };
+    await w.sweep();
+    await started;
+    const [asked] = await w.proposals();
+    await w.reject(asked!.ref);
+    should((await w.asks.show(asked!.ref))?.state).equal('answered');
+    release();
+    w.restart(); // no in-memory apply notification is required
+    await w.ferrets.stop(ferretId('boss'), 'polite', 'done');
+    await w.sweep();
+    await w.sweep();
+    const next = await w.typedTo('top');
+    should(next).have.length(1);
+    should(next[0]).containEql('The owner said No');
+    should(next[0]).not.containEql('fy ferret move f1 -a claude-b-wrapper');
   });
 
   it('should tell nobody when the ferret has no lead and the owner already holds the approval', async () => {

@@ -1,3 +1,4 @@
+import { passiveReceipt, passiveText } from './lib/passive-lead.ts';
 import { ApiError, type KernelPorts } from '@ferretry/kernel/contract';
 import {
   type AttachmentSource,
@@ -730,7 +731,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     readonly senderSessionId?: string | undefined;
     /** The Warden is speaking (`ConversationCaller` `warden`): typed bare, recorded as the daemon's own. */
     readonly warden?: true;
-    /** A courtesy to a live autonomous lead: delivered under the lifecycle lock, never queued for later or revived. */
+    /** A passive inbox receipt for a live autonomous lead: never typed, queued, revived or tracked. */
     readonly liveLead?: true;
     /** Agenda's turn-end check is speaking (`ConversationCaller` `agenda`): typed bare, recorded as the daemon's own. */
     readonly agenda?: true;
@@ -759,7 +760,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     } finally {
       // Every transport finished (or refused), tracked or not: the tracker looks once soon, and again only for a send
       // that is still open (a ferret with nothing in flight costs one ledger read).
-      tracker.track(ferret);
+      if (request.liveLead !== true) tracker.track(ferret);
     }
   };
   /** Said when the turn document a message goes by could not be written: nothing is typed or kept. */
@@ -834,7 +835,12 @@ export function buildSendHalf(deps: SendHalfDeps) {
     request: TypedSend,
     text: string,
     fromName: string | undefined,
-    shape: { readonly path: SendPath; readonly matchText?: string; readonly turn?: number },
+    shape: {
+      readonly path: SendPath;
+      readonly matchText?: string;
+      readonly turn?: number;
+      readonly passiveNotices?: readonly string[];
+    },
   ) => {
     const at = kernel.clock.now();
     const stopAccept = timing.lap(ferret, request.sendId, 'acceptMs');
@@ -844,6 +850,9 @@ export function buildSendHalf(deps: SendHalfDeps) {
         acceptedAt: at,
         acceptedTurn: 0,
         path: shape.path,
+        ...(shape.passiveNotices === undefined || shape.passiveNotices.length === 0
+          ? {}
+          : { passiveNotices: shape.passiveNotices }),
         // What the agent reads, banner and all, as today's ledger keeps it: the row is the record of what was typed.
         message: text,
         ...(request.attachmentIds === undefined ? {} : { attachmentIds: [...request.attachmentIds] }),
@@ -1066,21 +1075,28 @@ export function buildSendHalf(deps: SendHalfDeps) {
     await refuseWhileAsking(ferret);
     if (request.liveLead === true) {
       const pane = await bound.observe();
-      // Explicit owner-held-surface check before accepting a row (no deferred retry on an owner's held pane).
-      // Vault's runner act also checks holds immediately before any keys, including a takeover after this look.
       if (
         pane === undefined ||
         !pane.alive ||
         pane.dead ||
         pane.typing === true ||
         pane.blockingPrompt !== undefined ||
-        pane.compacting === true ||
         pane.startupParked === true ||
         (pane.draft?.trim() ?? '') !== ''
       )
         throw new SessionSendError('refused', 'the lead surface is held or cannot be proved safe; nothing was typed');
+      // One atomic append is both the passive inbox delivery and its confirmed receipt. No reserved/key window.
+      const accepted = await ledger.accept(
+        ferret,
+        passiveReceipt(request.sendId, payloadOf(request.message), kernel.clock.now()),
+      );
+      if (accepted.record.passive !== true)
+        throw new SessionSendError('refused', 'an earlier nonpassive send is uncertain; use the quiet fallback');
+      return { ferret, disposition: 'delivered', sendId: request.sendId, fate: 'delivered' };
     }
-    const { text, fromName } = await typedText(ferret, request);
+    const words = await typedText(ferret, request);
+    const { text, notices } = passiveText(words.text, await ledger.list(ferret));
+    const { fromName } = words;
     // SEND-NOW: the turn is stopped FIRST and BEFORE the record exists: a stop that is refused (a hold, a gone pane, a
     // runner that cannot stop) types nothing and keeps nothing, so the id starts over. The pane is READ before any key.
     if (request.now === true) await stopForNow(ferret, bound);
@@ -1088,8 +1104,12 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const repeated = await keptSend(ferret, request.sendId, request.queued === true);
     if (repeated !== undefined) return repeated;
     // A Claude ferret whose MCP server is listening takes a ferret's or the daemon's own message through its channel: nothing is typed.
-    if (request.liveLead !== true && deps.claude !== undefined && channelled(ferret, first, request)) {
-      const sentThrough = await accepting(ferret, request, text, fromName, { path: 'channel', matchText: text });
+    if (deps.claude !== undefined && channelled(ferret, first, request)) {
+      const sentThrough = await accepting(ferret, request, text, fromName, {
+        path: 'channel',
+        matchText: text,
+        passiveNotices: notices,
+      });
       if (!sentThrough.created) return (await keptSend(ferret, request.sendId)) ?? { ferret, disposition: 'sent' };
       const from = deps.claude.senderName(request, fromName);
       deps.claude.push(ferret, { sendId: request.sendId, text, ...(from === undefined ? {} : { from }) });
@@ -1116,6 +1136,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // What the transcript will hold is the message, or the pointer typed for it.
     const accepted = await accepting(ferret, request, text, fromName, {
       path: sent.path,
+      passiveNotices: notices,
       matchText: sent.typed,
       ...(sent.turn === undefined ? {} : { turn: sent.turn }),
     });
@@ -1126,10 +1147,6 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // THE PANE MUST BE SAFE BEFORE A KEY GOES (2026-11-15): an unsafe one keeps the send `untyped` for the tracker's next look.
     const unsafe = await unsafePane(bound, request);
     if (unsafe !== undefined) {
-      if (request.liveLead === true) {
-        await ledger.withdraw(ferret, request.sendId, 'lead surface held');
-        throw new SessionSendError('refused', 'the lead surface became held; nothing was typed');
-      }
       const kept = await keepUntyped(ferret, request.sendId, unsafe);
       if (kept !== undefined) return kept;
     }
@@ -1166,10 +1183,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       // NEVER DROPPED: a box that could not be proven empty, or a person typing (the hold), typed nothing: the send is KEPT
       // `untyped` and typed once it reads clear. The typing hold keeps the Warden's and a notice too; an unreadable box ends them.
       const typing = error instanceof TypingHeld;
-      if (
-        request.liveLead !== true &&
-        (typing || (error instanceof UnreadableComposer && request.warden !== true && request.notice !== true))
-      ) {
+      if (typing || (error instanceof UnreadableComposer && request.warden !== true && request.notice !== true)) {
         const kept = await keepUntyped(ferret, request.sendId, typing ? 'typing' : 'unreadable');
         if (kept !== undefined) return kept;
       }
@@ -1214,6 +1228,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     sendId: string | undefined,
     /** The queue's own entry is the message being delivered: only the ledger says whether it was typed already. */
     delivering = false,
+    passive = false,
   ): Promise<SendResult | undefined> => {
     if (sendId === undefined) return undefined;
     const [rows, queued] = await Promise.all([ledger.list(ferret), queue.list(ferret)]);
@@ -1223,6 +1238,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
       rows.find(entry => entry.sendId === sendId && (entry.fate !== 'withdrawn' || waiting !== undefined)) ??
       (waiting?.deliveredAs === undefined ? undefined : rows.find(entry => entry.sendId === waiting.deliveredAs));
     if (row === undefined && waiting === undefined) return undefined;
+    if (passive && (row?.passive !== true || row.fate !== 'delivered'))
+      throw new SessionSendError('refused', 'the earlier send has no confirmed passive receipt');
     // A send typed and not proven is answered as it was the first time: unconfirmed, with its id, never `sent`.
     if (isUnconfirmedTyping(row)) throw new SessionSendError('unconfirmed', UNCONFIRMED_AGAIN, undefined, sendId);
     const answer = answerOf(row, waiting);

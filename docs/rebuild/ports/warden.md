@@ -33,18 +33,24 @@ the exact command.
 | `cannot_move`   | No login can take it, its login ended and nothing can take it, Ferrets refused the move or the resume at the reset, or the move failed for a reason the Warden did not expect.                                                                                                                                      |
 
 **Who is told.** The live autonomous lead (`lead.ts`), through Mailbox's `live-lead` delivery mode. Eligibility is checked
-again under the recipient's lifecycle lock: telling never revives a stopped lead or types into an owner-held surface.
+again under the recipient's lifecycle lock. This mode only appends a passive inbox receipt to the send ledger; it never
+types, presses Enter, submits through a harness queue, wakes an idle lead, or revives one. Its persisted passive policy
+excludes every tracker/retry/stranded-submit path. The next independently requested turn carries the inbox report.
 When there is no reachable lead, the **owner's agenda** gets a quiet notice, including when a top-level ferret was revived:
 never a phone buzz. An existing owner item suppresses that fallback only after its exact key is verified still open.
 
 **Never a flood.** One message per incident and recipient. Move incidents include the proposal's episode and structured
-refusal reason. Before sending, the teller persists its masked report and attempt in `leadTold`; a retry uses the same
-Mailbox send ID. Unresolved incidents are reconciled independently of revive/move deduplication: when the recipient
+refusal reason. Action paths only persist the masked outbox in `leadTold`. If that first write fails, its pending
+report rides the action/hold's atomic Warden state write. A separate drain runs after remedies, never awaited by them,
+and handles at most eight reports per sweep. It uses the same Mailbox send ID after a crash; only the atomic passive
+inbox append confirms delivery, so there is no accepted-before-first-key window. Unresolved incidents are reconciled independently of revive/move deduplication: when the recipient
 finishes, the next lead (else the owner) is told once. Resolved receipts expire after a day. A refused delivery is journalled
 (`fleet.warden_lead_unreached`) and falls back quietly.
 
 **Respect the owner and protect secrets.** Investigation moves always need approval, even between allowed logins. After
-an owner's No, the lead is offered choices consistent with that decision, never the rejected move. Provider refusal text
+an owner's No commits, the drain reads it from Asks' durable answer feed, queues the rejection, and supersedes the
+proposal receipt before any handoff. Apply never waits for delivery. The closing approval cannot count as open owner
+coverage. The lead is offered choices consistent with that decision, never the rejected move. Provider refusal text
 passes through the Warden's Vault redactor before report formatting, persistence or notification.
 
 **The commands offered** are all real verbs: `fy resume <id>`, `fy ferret move <id> -a <runtime>` (with `--conversation

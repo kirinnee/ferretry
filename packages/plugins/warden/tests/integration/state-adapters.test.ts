@@ -9,6 +9,7 @@ import { WardenReportReader } from '../../daemon/adapters/report-reader.ts';
 import {
   StateAutoMoveLedger,
   StateLeadTold,
+  StateLeadAnswerCursor,
   StateListedNotices,
   StateMachineMembers,
   StateWardenStateStore,
@@ -66,6 +67,46 @@ describe('the sweep memory and the move ledger', () => {
 });
 
 describe('what each lead was told', () => {
+  it('should persist the pending outbox in the same action write after the first report write fails', async () => {
+    for (const action of ['sweep', 'move']) {
+      const state = wardenState();
+      const update = state.update.bind(state);
+      let fail = true;
+      state.update = async (...args) => {
+        if (fail) {
+          fail = false;
+          throw new Error('first state write failed');
+        }
+        return await update(...args);
+      };
+      const told = new StateLeadTold(state);
+      const memory = { incident: { at: '2026-12-18T18:00:00Z', to: 'unsent', pending: true } } as const;
+      await told.write(memory).catch(() => undefined);
+      if (action === 'move') await new StateAutoMoveLedger(state, told).write({ sessions: {} });
+      else await new StateWardenStateStore(state, told).write({ lastSweepAt: '2026-12-18T18:00:00Z' } as never);
+      should(await new StateLeadTold(state).read()).eql(memory);
+    }
+  });
+
+  it('should keep the committed-answer cursor beside every other writer, and fail closed on damage', async () => {
+    const state = wardenState();
+    const cursor = new StateLeadAnswerCursor(state);
+    should(await cursor.read()).be.undefined();
+    await cursor.write('cursor');
+    await new StateWardenStateStore(state).write({} as never);
+    await new StateAutoMoveLedger(state).write({ sessions: {} });
+    should(await new StateLeadAnswerCursor(state).read()).equal('cursor');
+    should(await new StateWardenStateStore(state).read()).not.have.property('leadAnswersCursor');
+    state.folder.plant(WARDEN_STATE, '{not json');
+    await cursor.read().then(
+      () => should.fail('', '', 'damage must throw'),
+      error => should(error.name).equal('WardenStateDamaged'),
+    );
+    await cursor.write('x').then(
+      () => should.fail('', '', 'damage must throw'),
+      error => should(error.name).equal('WardenStateDamaged'),
+    );
+  });
   it('should be kept beside the sweep memory and the ledger, each keeping what the others wrote', async () => {
     // Arrange
     const state = wardenState();

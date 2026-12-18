@@ -30,7 +30,8 @@ function world() {
     }) as never;
   let rows: LedgerRecord[] = [];
   const log: QueueEvent[] = [];
-  const faults = { competingAccept: false, invisibleQueue: false };
+  const faults = { competingAccept: false, invisibleQueue: false, legacyAccept: false, channel: false };
+  const pushed: string[] = [];
   const store = {
     messages: async () => (faults.invisibleQueue ? [] : foldQueue(log)),
     append: async (_id: unknown, event: QueueEvent) => {
@@ -43,7 +44,7 @@ function world() {
     list: async () => rows,
     accept: async (_id: unknown, row: LedgerRecord) => {
       rows.push(row);
-      return { created: !faults.competingAccept, record: row };
+      return { created: !faults.competingAccept, record: faults.legacyAccept ? { ...row, passive: undefined } : row };
     },
     // A missing row at the settlement boundary must leave a channel message untyped and say why.
     settle: async () => undefined,
@@ -71,7 +72,9 @@ function world() {
     channel: {},
     askedQuestion: async () => undefined,
     claude: {
-      connected: () => false,
+      connected: () => faults.channel,
+      senderName: () => undefined,
+      push: (_id: string, message: { text: string }) => pushed.push(message.text),
       claimedAt: () => undefined,
       withdraw: () => 'withdrawn',
       broken: () => true,
@@ -84,11 +87,48 @@ function world() {
     typed,
     faults,
     warnings,
+    pushed,
     seed: (records: LedgerRecord[]) => {
       rows = records;
     },
   };
 }
+
+it('refuses a racing legacy acceptance rather than claiming a passive delivery', async () => {
+  const w = world();
+  w.faults.legacyAccept = true;
+  await expect(
+    w.send.submit(ID, { sendId: 'legacy-race', message: 'notice', origin: AGENT_ORIGIN, warden: true, liveLead: true }),
+  ).rejects.toThrow('uncertain');
+  expect(w.typed).toEqual([]);
+});
+
+it('does not even schedule tracker work that could submit an unrelated stranded send', async () => {
+  const w = world();
+  let tracks = 0;
+  w.send.tracker.track = () => {
+    tracks++;
+  };
+  await w.send.submit(ID, { sendId: 'passive', message: 'notice', origin: AGENT_ORIGIN, warden: true, liveLead: true });
+  expect(tracks).toBe(0);
+  expect(w.typed).toEqual([]);
+});
+
+it('carries passive inbox notices on an independently requested Claude channel delivery', async () => {
+  const w = world();
+  await w.send.submit(ID, {
+    sendId: 'passive',
+    message: 'the passive report',
+    origin: AGENT_ORIGIN,
+    warden: true,
+    liveLead: true,
+  });
+  w.faults.channel = true;
+  await w.send.submit(ID, { sendId: 'next', message: 'next work', origin: AGENT_ORIGIN, agenda: true });
+  await w.send.deliverer.enqueued(ID);
+  expect(w.pushed.join('\n')).toContain('the passive report');
+  expect(w.typed).toEqual([]);
+});
 
 it('never types a channel message whose ledger row could not be moved to typing', async () => {
   const w = world();
