@@ -727,6 +727,10 @@ export function SessionTerminalDeck({
   const [endedTerminals, setEndedTerminals] = useState<Readonly<Record<string, TerminalView>>>({});
   const endedRef = useRef(endedTerminals);
   endedRef.current = endedTerminals;
+  // Terminals this deck is closing (or has closed). Closing kills the shell, so its stream ends with the "ended" code
+  // — maybe BEFORE the DELETE reply. That is not an ended shell to show: it is the close the person asked for, and
+  // nothing of it may come back as a tab. Removed again only if the DELETE fails (the shell is still there).
+  const closingRef = useRef<ReadonlySet<string>>(new Set());
   const closeAsk = useCloseSurfaceAsk();
 
   // `explicit` is the person pressing Retry: that read is not quiet, so a refused step-up can be answered.
@@ -922,8 +926,11 @@ export function SessionTerminalDeck({
     const index = terminals.findIndex(item => item.id === active.id);
     const fallbackId = terminals[index + 1]?.id ?? terminals[index - 1]?.id ?? null;
     setBusy(true);
+    closingRef.current = new Set(closingRef.current).add(active.id);
     try {
       await dependencies.close(connection, scope, active.id);
+      setEndedTerminals(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== active.id)));
+      setLink(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== active.id)));
       // Best effort: the shell is already closed, so a notice that fails changes nothing the person did.
       if (wasInUse) void Promise.resolve(dependencies.closedByYou?.(connection, scope, active)).catch(() => undefined);
       setList(
@@ -938,6 +945,8 @@ export function SessionTerminalDeck({
       setRenaming(false);
       setError(null);
     } catch (caught) {
+      // The DELETE failed: the terminal stays, live, and the error says why.
+      closingRef.current = new Set([...closingRef.current].filter(id => id !== active.id));
       setError(failure(caught));
     } finally {
       setBusy(false);
@@ -1240,6 +1249,7 @@ export function SessionTerminalDeck({
                   interceptInput={interceptInput}
                   onInputPort={onInputPort}
                   onLink={state => {
+                    if (closingRef.current.has(terminal.id)) return;
                     if (state === 'ended') setEndedTerminals(current => ({ ...current, [terminal.id]: terminal }));
                     setLink(current =>
                       current[terminal.id] === state ? current : { ...current, [terminal.id]: state },

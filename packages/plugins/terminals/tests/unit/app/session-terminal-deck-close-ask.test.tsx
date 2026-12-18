@@ -104,4 +104,77 @@ describe('SessionTerminalDeck close ask', () => {
     expect(deck.closed).toEqual([]);
     await page.unmount();
   });
+
+  describe('closing a live terminal leaves no ended ghost', () => {
+    const OTHER = 'f0e1d2c3b4a5';
+    const openTwo = async (patch: Parameters<typeof fakeDeck>[1] = {}) => {
+      const deck = fakeDeck(
+        async () => terminalListing([terminalView(OTHER, { title: 'other' }), terminalView(FIRST, { title: 'build' })]),
+        patch,
+      );
+      const page = await mount(
+        <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scope} />,
+      );
+      await settle();
+      // Make "build" the active tab.
+      const tab = [...document.body.querySelectorAll<HTMLElement>('[role="tab"]')].find(item =>
+        item.textContent?.includes('build'),
+      );
+      if (tab === undefined) throw new Error('no build tab');
+      await interact(() => tab.click());
+      await settle();
+      return { deck, page };
+    };
+    const tabs = (): string[] =>
+      [...document.body.querySelectorAll('[role="tab"]')].map(item => item.textContent?.trim() ?? '');
+    const socketOf = (deck: ReturnType<typeof fakeDeck>) => {
+      const socket = deck.sockets.find(item => item.url.includes(FIRST));
+      if (socket === undefined) throw new Error('no socket for build');
+      return socket;
+    };
+
+    test('the ended close arriving BEFORE the DELETE reply leaves no tab and no ended panel', async () => {
+      let emitEnded: () => void = () => undefined;
+      const { deck, page } = await openTwo({
+        close: async (_daemon, _scope, id) => {
+          emitEnded();
+          return { closed: true, id };
+        },
+      });
+      emitEnded = () => socketOf(deck).emit('close', { code: TERMINAL_ENDED_CLOSE_CODE });
+      await closeToolbar();
+      expect(tabs().some(label => label.includes('build'))).toBe(false);
+      expect(tabs().some(label => label.includes('other'))).toBe(true);
+      expect(document.body.querySelector('[data-terminal-ended]')).toBeNull();
+      await page.unmount();
+    });
+
+    test('the ended close arriving AFTER the DELETE reply leaves no tab and no ended panel', async () => {
+      const { deck, page } = await openTwo();
+      const socket = socketOf(deck);
+      await closeToolbar();
+      await interact(() => socket.emit('close', { code: TERMINAL_ENDED_CLOSE_CODE }));
+      await settle();
+      expect(tabs().some(label => label.includes('build'))).toBe(false);
+      expect(document.body.querySelector('[data-terminal-ended]')).toBeNull();
+      await page.unmount();
+    });
+
+    test('a failed DELETE keeps the tab live and says why', async () => {
+      const { deck, page } = await openTwo({
+        close: async () => {
+          throw new Error('daemon said no');
+        },
+      });
+      await closeToolbar();
+      expect(tabs().some(label => label.includes('build'))).toBe(true);
+      expect(document.body.querySelector('[data-terminal-ended]')).toBeNull();
+      expect(document.body.textContent).toContain('daemon said no');
+      // Still a live terminal: it can still end for real, and then shows as ended.
+      await interact(() => socketOf(deck).emit('close', { code: TERMINAL_ENDED_CLOSE_CODE }));
+      await settle();
+      expect(document.body.querySelector('[data-terminal-ended]')).not.toBeNull();
+      await page.unmount();
+    });
+  });
 });
