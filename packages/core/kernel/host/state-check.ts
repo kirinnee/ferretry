@@ -14,6 +14,9 @@ export interface StateCheckTarget {
   readonly countMembers?: () => Promise<number>;
 }
 
+/** What a plugin's state handle may offer the check: each part is optional. */
+export type StateCheckHandle = Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers' | 'revalidateIoDamage'>>;
+
 /** How far the walk is, for the doctor. `total` is absent until it has been counted. */
 export interface StateCheckProgress {
   readonly checked: number;
@@ -94,9 +97,7 @@ export class StateCheck {
 
 /** The check's targets: every plugin whose state handle can walk its members, in start order. */
 export function stateCheckTargets(
-  handles: Iterable<
-    readonly [string, Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers' | 'revalidateIoDamage'>> | undefined]
-  >,
+  handles: Iterable<readonly [string, StateCheckHandle | undefined]>,
 ): StateCheckTarget[] {
   const targets: StateCheckTarget[] = [];
   for (const [plugin, handle] of handles) {

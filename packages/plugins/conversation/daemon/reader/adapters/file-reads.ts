@@ -27,7 +27,7 @@ import { ClaudeTranscriptParser } from '../lib/transcript/claude.ts';
 import { CODEX_HEADER_BYTES, CodexTranscriptParser, codexConversationId } from '../lib/transcript/codex.ts';
 import type { TranscriptParser } from '../lib/transcript/types.ts';
 import { PacedTranscriptParser, type TranscriptParsePacing } from '../lib/transcript/sliced.ts';
-import { BytesTranscriptSource, type TranscriptClock } from './file-source.ts';
+import { BytesTranscriptSource, DEFAULT_MAX_STEP_BYTES, type TranscriptClock } from './file-source.ts';
 import { HarnessBytesRuntime } from './harness-bytes-runtime.ts';
 import { BytesRecordScanner } from './record-scan.ts';
 
@@ -249,8 +249,12 @@ export class FileTranscriptReads
     if (where.kind === 'unsupported') return await (this.fallback as EntriesFallback).tail(ferret, limit);
     if (where.kind !== 'found') return where;
     if (requireIntegrity) {
-      // The display cache carries events only. Safety reads need integrity from the very same read.
-      const tail = await readTranscriptTail(where.source, where.token, ferret, limit).catch(() => undefined);
+      // The display cache carries events only. Safety reads need integrity from the very same read. The window
+      // is one read step wide, so a sparse tail (few records in many bytes) is read whole in ONE step: a wider
+      // window would end its first step at the step limit, and that truncation would refuse every long transcript.
+      const tail = await readTranscriptTail(where.source, where.token, ferret, limit, DEFAULT_MAX_STEP_BYTES).catch(
+        () => undefined,
+      );
       return tail === undefined ? { kind: 'unreadable' } : { kind: 'read', ...tail };
     }
     return await this.#tail(ferret, where, limit);

@@ -38,7 +38,7 @@ export const DEFAULT_MAX_READ_BYTES = 32 * 1024 * 1024;
  * (CI's memory-capped budget, 273 ms in a window of a 100 MB transcript). 8 MiB costs a few more
  * reads and no data: a record longer than a step is carried across steps as before.
  */
-const DEFAULT_MAX_STEP_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_MAX_STEP_BYTES = 8 * 1024 * 1024;
 
 /**
  * The most bytes retained for one unterminated record while waiting for its newline.

@@ -170,6 +170,7 @@ async function tailWindow(
   // step with a batch (see `NodeTranscriptWindow`), so no batch at all is an empty or unplaceable file.
   let fromStart: boolean | undefined;
   let complete = false;
+  let answered = false;
   let offset = 0;
   let issues = 0;
   let pendingBytes = 0;
@@ -181,13 +182,16 @@ async function tailWindow(
       issues = 0;
     }
     if (batch !== undefined) {
+      answered = true;
       events = [...events, ...batch.events].slice(-limit);
       issues += batch.issues.length;
       pendingBytes = batch.cursor.pendingBytes;
       offset = batch.cursor.byteOffset + batch.cursor.pendingBytes;
     }
     if (!more) {
-      complete = true;
+      // A window that never answered with a batch (an empty file, or one replaced or shortened under its
+      // read) holds no evidence: it was not read to the end, whatever it says about more to come.
+      complete = answered;
       break;
     }
   }
