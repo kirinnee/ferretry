@@ -432,11 +432,22 @@
 }
 
 /* Background jobs (docs/jobs.md): one button-row per job, its log opened beneath it. */
+.fy-proc-job__head {
+  display: flex;
+  align-items: stretch;
+  gap: var(--gap-xs);
+}
+.fy-proc-job__stop {
+  flex: none;
+  margin-right: var(--gap-sm);
+}
 .fy-proc-job__row {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
   display: grid;
   grid-template-columns: minmax(0, 10rem) auto auto minmax(0, 1fr);
   gap: var(--gap-sm);
-  width: 100%;
   padding: var(--gap-xs) var(--gap-md);
   text-align: left;
   background: none;

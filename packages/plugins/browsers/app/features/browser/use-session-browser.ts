@@ -42,6 +42,13 @@ export interface SessionBrowser {
    * the daemon reports after it, or null when it was refused; a refusal is followed by a fresh read.
    */
   readonly act: (action: BrowserAction) => Promise<BrowserStatus | null>;
+  /**
+   * Pages that closed WITHOUT this reader asking (the agent, another device, the page itself): each stays listed as ended,
+   * with what it last was, until the person clears it. A page this reader closed never comes back here.
+   */
+  readonly ended: readonly BrowserPageSummary[];
+  /** Forgets one ended page (one tap). */
+  readonly clearEnded: (pageId: string) => void;
 }
 
 /** Every fact about a page that a list row or a proof reads — and nothing that merely ticks. */
@@ -85,24 +92,49 @@ export function useSessionBrowser(
   const livePollMs = dependencies?.livePollMs ?? PAGE_LIVE_POLL_MS;
   const pollEnvironment = dependencies?.pollEnvironment;
   const epoch = useRef(0);
+  const [ended, setEnded] = useState<readonly BrowserPageSummary[]>([]);
+  // The pages the last answer listed, and the ones this reader is closing (their disappearance is the close it asked for).
+  const seen = useRef<ReadonlyMap<string, BrowserPageSummary>>(new Map());
+  const closing = useRef<ReadonlySet<string>>(new Set());
+
+  /** Reads an answer: a page that was listed and is gone, and that this reader did not close, ended elsewhere. */
+  const observe = useCallback((next: BrowserStatus): void => {
+    const now = new Map(next.pages.map(item => [item.id, item]));
+    const gone = [...seen.current.values()].filter(item => !now.has(item.id) && !closing.current.has(item.id));
+    seen.current = now;
+    closing.current = new Set([...closing.current].filter(id => now.has(id)));
+    setEnded(current => {
+      const kept = current.filter(item => !now.has(item.id));
+      const added = gone.filter(item => !kept.some(other => other.id === item.id));
+      return added.length === 0 && kept.length === current.length ? current : [...kept, ...added];
+    });
+  }, []);
+  const clearEnded = useCallback((pageId: string): void => {
+    setEnded(current => current.filter(item => item.id !== pageId));
+  }, []);
 
   const read = useCallback(
     (mine: number): Promise<void> =>
       // Returned, so the feed-aware poll skips a tick while this read is parked (behind a locked machine's unlock).
       fetchRemoteBrowserStatus(daemon, scope)
         .then(next => {
-          if (epoch.current === mine) setStatus(next);
+          if (epoch.current !== mine) return;
+          setStatus(next);
+          if (next !== null) observe(next);
         })
         .catch(() => {
           // Unread proves nothing: the list says it cannot see the pages, and no reference is proved.
         }),
-    [daemon, scope],
+    [daemon, scope, observe],
   );
 
   useEffect(() => {
     epoch.current += 1;
     const mine = epoch.current;
     setStatus(null);
+    setEnded([]);
+    seen.current = new Map();
+    closing.current = new Set();
     return startFeedAwarePoll({
       read: () => read(mine),
       everyMs: pollMs,
@@ -116,18 +148,22 @@ export function useSessionBrowser(
   const act = useCallback(
     async (action: BrowserAction): Promise<BrowserStatus | null> => {
       const mine = epoch.current;
+      const closed = action.action === 'close-page' ? action.pageId : undefined;
+      if (closed !== undefined) closing.current = new Set(closing.current).add(closed);
       try {
         const result = await runRemoteBrowserAction(daemon, scope, action);
         if (epoch.current !== mine) return null;
         setStatus(result.status);
+        observe(result.status);
         return result.status;
       } catch {
         // The page closed under the click, or the daemon refused: the next read says which.
+        if (closed !== undefined) closing.current = new Set([...closing.current].filter(id => id !== closed));
         void read(mine);
         return null;
       }
     },
-    [daemon, scope, read],
+    [daemon, scope, read, observe],
   );
   const activatePage = useCallback(
     (pageId: string): void => {
@@ -139,5 +175,8 @@ export function useSessionBrowser(
   const identity = sessionBrowserIdentity(status);
   // biome-ignore lint/correctness/useExhaustiveDependencies: identity is the stable key for status
   const stable = useMemo(() => status, [identity]);
-  return useMemo(() => ({ status: stable, activatePage, act }), [stable, activatePage, act]);
+  return useMemo(
+    () => ({ status: stable, activatePage, act, ended, clearEnded }),
+    [stable, activatePage, act, ended, clearEnded],
+  );
 }

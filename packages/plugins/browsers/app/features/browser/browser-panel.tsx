@@ -15,6 +15,7 @@ import { useCallback, useId, useMemo, useState } from 'react';
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
 import { useBrowserLogin } from '../../hooks/use-browser-login.ts';
 import type { DaemonBrowserLoginStore } from '../../lib/browser-login.ts';
+import { useBrowserPageClose } from './use-browser-page-close.tsx';
 import { browserPageForKey, useSessionBrowser } from './use-session-browser.ts';
 import { type BrowserDaemon, browserSessionScope, browserViewerSlot } from '../../lib/scope.ts';
 import { BrowserSurfaceList, browserPageLabel } from './browser-surface-list.tsx';
@@ -52,6 +53,8 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const activeId = remoteBrowserPage(status)?.activePageId;
   const page = activeId === undefined ? undefined : browserPageForKey(status, activeId);
   const key = page === undefined ? undefined : (page.name ?? page.id);
+
+  const close = useBrowserPageClose(pages, candidate => control.driverFor(candidate.name ?? candidate.id));
 
   const newPage = useCallback((): void => void pages.act({ action: 'new-page' }), [pages]);
   usePanelIntent(intent, 'new-page', newPage);
@@ -93,7 +96,9 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
           pages: (
             <BrowserSurfaceList
               driverFor={candidate => control.driverFor(candidate.name ?? candidate.id)}
-              onClosePage={candidate => void pages.act({ action: 'close-page', pageId: candidate.id })}
+              endedPages={pages.ended}
+              onClearEnded={candidate => pages.clearEnded(candidate.id)}
+              onClosePage={candidate => void close.requestClose(candidate)}
               onNewPage={newPage}
               onOpenPage={candidate => pages.activatePage(candidate.id)}
               status={status}
@@ -109,6 +114,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
         {...(login.close === undefined ? {} : { onCloseLoginWindow: login.close })}
         {...(login.confirm === undefined ? {} : { onConfirmLoginWindow: login.confirm })}
       />
+      {close.element}
       {control.failure === null ? null : (
         <p role="status" className="m-0 px-panel py-1 text-meta text-err" data-browser-control-failure="">
           {control.failure}

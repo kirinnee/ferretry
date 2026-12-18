@@ -156,3 +156,21 @@ describe('BrowserSurfaceList, pages of two identities', () => {
     expect(renderer.root.findAllByProps({ 'data-tone': 'identity' })).toHaveLength(0);
   });
 });
+
+describe('BrowserSurfaceList ended pages', () => {
+  test('should keep a page that closed elsewhere as an ended chip that cannot be opened and only clears', () => {
+    const cleared: string[] = [];
+    const { renderer, opened, closed } = mount({
+      status: status([APP]),
+      endedPages: [DOCS],
+      onClearEnded: candidate => cleared.push(candidate.id),
+    });
+    const chip = renderer.root.findByProps({ 'data-browser-page': 'PAGE2' });
+    expect(chip.props.disabled).toBe(true);
+    expect(text(chip)).toContain('Ended');
+    run(() => renderer.root.findByProps({ 'aria-label': 'Clear docs' }).props.onClick());
+    expect(cleared).toEqual(['PAGE2']);
+    expect(opened).toEqual([]);
+    expect(closed).toEqual([]);
+  });
+});

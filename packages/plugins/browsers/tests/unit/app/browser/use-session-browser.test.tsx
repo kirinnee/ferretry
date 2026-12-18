@@ -137,6 +137,39 @@ describe('useSessionBrowser', () => {
     renderer.unmount();
   });
 
+  test('should keep a page that closed elsewhere as ended until cleared, and never one this reader closed', async () => {
+    let pages = [page('PAGE1'), page('PAGE2'), page('PAGE3')];
+    const { daemon } = fakeDaemon(route => {
+      if (route === ACT) {
+        pages = pages.filter(entry => entry.id !== 'PAGE2');
+        return { status: running(pages) };
+      }
+      return running(pages);
+    });
+    const { seen, renderer } = mount(daemon, { pollMs: 5 });
+    await settle();
+    expect(seen.current.ended).toEqual([]);
+
+    // This reader closes PAGE2: it is gone, and it is not "ended".
+    await runAsync(async () => {
+      await seen.current.act({ action: 'close-page', pageId: 'PAGE2' });
+    });
+    await runAsync(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(seen.current.ended).toEqual([]);
+
+    // PAGE3 closes elsewhere: the next read keeps it, as it last was, until the person clears it.
+    pages = pages.filter(entry => entry.id !== 'PAGE3');
+    await runAsync(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(seen.current.ended.map(entry => entry.id)).toEqual(['PAGE3']);
+    run(() => seen.current.clearEnded('PAGE3'));
+    expect(seen.current.ended).toEqual([]);
+    renderer.unmount();
+  });
+
   test('should re-read after a refused act, and answer null', async () => {
     const { daemon, calls } = fakeDaemon(route =>
       route === ACT ? refusal(404, 'no such page') : running([page('PAGE1')]),

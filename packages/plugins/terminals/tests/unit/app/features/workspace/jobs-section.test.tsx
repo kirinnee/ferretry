@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { interact, mount, must } from '@ferretry/app/testing';
-import { JobsSection, jobAgeText, jobStateText } from '../../../../../app/features/workspace/jobs-section.tsx';
+import { writeAskBeforeClosing } from '@ferretry/app';
+import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
+import {
+  JobsSection,
+  jobAgeText,
+  jobStateText,
+  jobStopAsk,
+} from '../../../../../app/features/workspace/jobs-section.tsx';
 import { daemonConnection, daemonSessionScope } from '../../../../../app/shell.ts';
 import type { JobView } from '../../../../../contract/index.ts';
+
+ensureDom();
 
 const scope = daemonSessionScope(daemonConnection('jobs-daemon'), 'agent-session');
 const job = (over: Partial<JobView>): JobView => ({
@@ -130,5 +138,96 @@ describe('job ages and failures', () => {
     expect(view.container.textContent).toContain('Showing the last answer — daemon away');
     expect(view.container.textContent).toContain('bun test');
     await view.unmount();
+  });
+});
+
+describe('stopping a job', () => {
+  const mounted: { unmount: () => Promise<void> }[] = [];
+  afterEach(async () => {
+    for (const view of mounted.splice(0)) await view.unmount();
+    globalThis.localStorage?.removeItem('fy:app:ask-before-closing');
+    writeAskBeforeClosing('on');
+    globalThis.localStorage?.removeItem('fy:app:ask-before-closing');
+  });
+  const settle = async () =>
+    await interact(async () => {
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    });
+  const STOP = 'POST /v1/ferrets/:ferretId/jobs/:jobId/stop';
+
+  const open = async (one: JobView) => {
+    const calls: { route: string; jobId: unknown }[] = [];
+    let current = one;
+    const client = {
+      call: async <Answer,>(route: string, init?: { params?: Record<string, string> }): Promise<Answer> => {
+        calls.push({ route, jobId: init?.params?.jobId });
+        if (route === STOP) {
+          current = { ...current, state: 'exited', exitCode: 143, signal: 'TERM' };
+          return current as Answer;
+        }
+        return {
+          sessionId: 'agent-session',
+          jobs: [current],
+          limits: {
+            runningPerFerret: 8,
+            runningGlobal: 48,
+            running: 1,
+            retentionDays: 7,
+            retainedFinishedPerFerret: 50,
+          },
+        } as Answer;
+      },
+    };
+    const view = await mount(<JobsSection client={client} now={() => NOW} pollMs={60_000} scope={scope} />);
+    mounted.push(view);
+    await settle();
+    return { view, stops: () => calls.filter(call => call.route === STOP) };
+  };
+  const press = async (selector: string) => {
+    await interact(() => must(document.body.querySelector<HTMLButtonElement>(selector), `a ${selector}`).click());
+    await settle();
+  };
+  const dialog = (): HTMLElement | null => document.body.querySelector('[role="dialog"]');
+
+  it('should stop a job nobody is using at once, with no dialog, and show it ended', async () => {
+    const { view, stops } = await open(job({}));
+    await press('[data-job-stop]');
+    expect(dialog()).toBeNull();
+    expect(stops()).toEqual([{ route: STOP, jobId: 'aaaaaaaaaaa1' }]);
+    expect(view.container.textContent).toContain('exit 143 (TERM)');
+    expect(view.container.querySelector('[data-job-stop]')).toBeNull();
+  });
+
+  it('should ask once when a ferret is waiting on the job; Keep it stops nothing', async () => {
+    const { stops } = await open(job({ attachments: 1 }));
+    await press('[data-job-stop]');
+    expect(dialog()?.textContent).toContain('A ferret is waiting on this job. Stopping it ends its command.');
+    expect(dialog()?.textContent).toContain('Stop build?');
+    await press('[data-close-ask-keep]');
+    expect(dialog()).toBeNull();
+    expect(stops()).toEqual([]);
+  });
+
+  it('should call the stop route exactly once when the person confirms, for a job a ferret started', async () => {
+    const { stops } = await open(job({ startedBy: { by: 'agent', sessionId: 'agent-session' } }));
+    await press('[data-job-stop]');
+    expect(dialog()?.textContent).toContain('A ferret started this job.');
+    expect(document.body.querySelector('[data-close-ask-close]')?.textContent).toBe('Stop');
+    await press('[data-close-ask-close]');
+    expect(stops()).toHaveLength(1);
+  });
+
+  it('should stop without a dialog when the device setting is off', async () => {
+    writeAskBeforeClosing('off');
+    const { stops } = await open(job({ attachments: 2 }));
+    await press('[data-job-stop]');
+    expect(dialog()).toBeNull();
+    expect(stops()).toHaveLength(1);
+  });
+
+  it('should offer no Stop on a job that already ended, and ask about none', () => {
+    expect(jobStopAsk(job({ state: 'exited', exitCode: 0, attachments: 1 }))).toBeUndefined();
+    expect(jobStopAsk(job({ state: 'lost' }))).toBeUndefined();
+    expect(jobStopAsk(job({}))).toBeUndefined();
   });
 });

@@ -23,18 +23,28 @@ export interface CloseAskRequest {
   readonly title: string;
   /** What is happening and what closing does: "Kit is using this terminal. Closing stops its command." */
   readonly message: string;
+  /** The word on the second button, when "Close" is not the act: a job is "Stop"ped. Absent: "Close". */
+  readonly confirmLabel?: string;
 }
 
 export interface CloseSurfaceAskProps {
   readonly open: boolean;
   readonly title: string;
   readonly message: string;
+  readonly confirmLabel?: string;
   readonly onKeep: () => void;
   readonly onClose: () => void;
 }
 
 /** The dialog alone: Keep it (default) and Close. Escape, the scrim and Keep it all keep. */
-export function CloseSurfaceAsk({ open, title, message, onKeep, onClose }: CloseSurfaceAskProps) {
+export function CloseSurfaceAsk({
+  open,
+  title,
+  message,
+  confirmLabel = 'Close',
+  onKeep,
+  onClose,
+}: CloseSurfaceAskProps) {
   const keepRef = useRef<HTMLButtonElement | null>(null);
   // The Dialog rests focus on its own container; the safe answer is the one the keyboard lands on, so a stray Enter keeps.
   // A passive effect, so it runs after the Dialog's layout effect has taken (and remembered) the opener's focus.
@@ -66,7 +76,7 @@ export function CloseSurfaceAsk({ open, title, message, onKeep, onClose }: Close
             className="min-h-[44px]"
             onClick={onClose}
           >
-            Close
+            {confirmLabel}
           </Button>
         </>
       }
@@ -128,6 +138,7 @@ export function useCloseSurfaceAsk(): CloseSurfaceAskHandle {
     () => (
       <CloseSurfaceAsk
         message={shown?.request.message ?? ''}
+        {...(shown?.request.confirmLabel === undefined ? {} : { confirmLabel: shown.request.confirmLabel })}
         onClose={() => answer(true)}
         onKeep={() => answer(false)}
         open={shown !== null}
