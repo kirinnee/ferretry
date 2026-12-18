@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { sliceClockMs } from '@ferretry/std/testing/slice-clock';
 import { createEchoCanceller, ECHO_RATE } from '../../../app/lib/stream/echo-canceller.ts';
 
 /**
@@ -48,7 +49,8 @@ test('costs under 10 ms of CPU per second of audio, delay estimates and re-warms
 /**
  * No single audio callback carries the delay search (review 3398: a whole search was 38–64 ms on one callback at 4x CPU
  * slowdown). It is spread over blocks, so the longest call stays within a few times an ordinary one; the old whole-search call
- * was about nine times. Measured as a ratio so a slower machine does not change the verdict.
+ * was about nine times. Measured as a ratio so a slower machine does not change the verdict, and each call is timed on the shared slice clock (wall
+ * minus the time the host kept the thread off a CPU), so a runner that preempts one call does not read as a slow call.
  */
 test('the longest call costs under 5 times an average one: the delay search is spread, never done in one callback', () => {
   const { ref, mic } = make();
@@ -58,9 +60,9 @@ test('the longest call costs under 5 times an average one: the delay search is s
     let total = 0;
     let calls = 0;
     for (let from = 0; from + 2048 <= mic.length; from += 2048) {
-      const started = performance.now();
+      const started = sliceClockMs();
       canceller.process(mic.subarray(from, from + 2048), ref.subarray(from, from + 2048));
-      const spent = performance.now() - started;
+      const spent = sliceClockMs() - started;
       worst = Math.max(worst, spent);
       total += spent;
       calls += 1;
