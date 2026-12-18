@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { nodeFs, type HostFs } from '../../../host/adapters/node-fs.ts';
 import { departedStore } from '../../../host/fence-departed.ts';
 import { identityKey, type IndexedPlace } from '../../../host/fence-index.ts';
@@ -14,7 +15,7 @@ afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 async function world() {
-  const home = await mkdtemp('/tmp/pf2-marker-');
+  const home = await mkdtemp(`${tmpdir()}/pf2-marker-`);
   homes.push(home);
   const fs = nodeFs(() => crypto.randomUUID());
   const file = `${home}/state/holder/tokens.json`;

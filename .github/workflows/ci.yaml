@@ -150,6 +150,9 @@ jobs:
         with:
           path: ~/.cache/ferretry-tsc
       - uses: ./.github/actions/install-nix
+      # Where the test homes live: a tmpfs when /tmp is an overlay whose folder inodes are not persistent (scripts/ci/test-tmp-base.sh).
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
       # The only-down checks (ports-pending, after-merge) need the commit they may not grow from; a one-commit
       # checkout has none. The repository is public, so this fetch needs no credentials.
       - name: Fetch the base the only-down checks compare against
@@ -365,6 +368,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
+      # Where the test homes live: a tmpfs when /tmp is an overlay whose folder inodes are not persistent (scripts/ci/test-tmp-base.sh).
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
       - name: Run the perf tier
         env:
           FY_CI_PERF_PARALLEL: '2'
@@ -570,6 +576,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
+      # Where the test homes live: a tmpfs when /tmp is an overlay whose folder inodes are not persistent (scripts/ci/test-tmp-base.sh).
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
       # The real-Codex tests (packages/plugins/mcp/tests/integration/codex-real-merge.test.ts) skip where `codex` is not on PATH, so
       # without this step they would prove nothing in CI. The exact version they were measured with, from npm (the platform binary is an
       # optional dependency, so no install script is needed), put on PATH for the groups below. Nothing here reads a login.
@@ -746,6 +755,9 @@ jobs:
         if: ${{ vars.MACOS_SMOKE == 'skip' }}
         run: ./scripts/ci/macos-smoke-skipped.sh
       - uses: ./.github/actions/install-nix
+      # Where the test homes live: a tmpfs when /tmp is an overlay whose folder inodes are not persistent (scripts/ci/test-tmp-base.sh).
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
       - name: Cross-compile standalone binaries
         run: ./scripts/ci/in-devshell.sh ./scripts/release/compile.sh
       # The manifest every consumer holds its download to (.github/actions/download-binaries).
