@@ -853,6 +853,7 @@
       "name": "@ferretry/plugin-proxies",
       "version": "5.0.0",
       "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/std": "workspace:*",

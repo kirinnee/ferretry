@@ -3,7 +3,7 @@
 `proxies.yaml` holds **a pool of proxies** and **one switch for the machine**. The plugin (`packages/plugins/proxies`)
 owns the file and resolves it; other plugins read the pool through its port. Design:
 <https://ferretry-surfaces.pages.dev/proxies/>. Browser profiles that pick from the pool (X3) and the machine
-forwarder (X4) are built on this and are not part of it.
+forwarder ([below](#the-machine-forwarder)) are built on this.
 
 ```yaml
 pool:
@@ -58,6 +58,44 @@ closed on it and the rest of the pool stays usable.
 
 A plugin that `uses` this port may call `reveal()` on any proxy's credentials: that is the point of the port, and it
 stays inside the daemon. Nothing but a plugin's own build can reach it.
+
+## The machine forwarder
+
+While `machine.via` names a proxy and `scope` holds `ferrets`, every ferret the daemon starts (and so every job and terminal
+it opens) gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and the lower-case spellings) pointed at a **loopback forwarder** of
+the daemon, and `NO_PROXY=127.0.0.1,localhost`. The forwarder signs in to the proxy for the caller (so no credential is ever
+in a pane's environment or a process list) and **splices bytes both ways as they arrive**: no buffering, so a server-sent
+event or a long poll reaches the tool as written. This is the **soft route**: it covers tools that honour the variables
+(`curl`, `git`, `gh`, Node, Python, Claude Code); a program that ignores them is not stopped here (hard enforcement is
+the next piece).
+
+| Switch                       | A connection to the forwarder                                                            |
+| ---------------------------- | ---------------------------------------------------------------------------------------- |
+| `via` a proxy that works     | goes through that proxy                                                                  |
+| proxy down, `onDown: stop`   | refused with a sentence (502); the target is never dialled                               |
+| proxy down, `onDown: direct` | dialled direct (a loosening, so held for the owner)                                      |
+| `via: off`                   | dialled direct: a pane that kept the variables keeps working. New panes get no variables |
+
+"Down" is: the proxy cannot be reached, refuses the sign-in, or a secret it names is not usable. A refused sign-in is never
+a reason to go direct under `stop`.
+
+**Who may use it.** It binds `127.0.0.1` only, drops any other peer, and answers only a caller that presents the machine's
+forwarder token (`state/proxies/forwarder.json`, `0600`; the panes the daemon started carry it in their proxy URL). Another
+user of the box, a browser page or the LAN cannot use it as an open proxy. The token only opens this listener: it is not a
+proxy credential, and it is never forwarded. The port and token outlive a daemon restart so running panes keep working; if the
+saved port is taken the forwarder takes another and panes started before must be restarted. A damaged file is replaced.
+
+**What does NOT go through it.** SSH, the relay link, the tunnel and WebRTC, and the daemon's own traffic: they never
+connect to the forwarder, and nothing here sets a variable on the daemon. `scope` is the one place "daemon traffic too" is
+added later. Plain `http://` requests are sent on through a `CONNECT` tunnel to port 80, so an HTTP proxy that allows
+`CONNECT` only to 443 refuses them; HTTPS is unaffected.
+
+**Claude Code and repo settings.** A repo's own `.claude/settings*.json` `env` can still set `HTTPS_PROXY` for that Claude
+(the `*_PROXY` refusal in `claude-code/daemon/lib/harness/launch.ts` is a declared follow-up, not code: the pin list leaves
+the proxy variables alone on purpose, for the TLS reason written there). That is a soft-route gap, closed only by hard
+enforcement; with TLS verified a hostile proxy sees `CONNECT host:443`, not the bearer token.
+
+A launch that needs the forwarder and cannot start it is **refused** ("required" launch part), never started around the proxy.
 
 ## Seeing it
 

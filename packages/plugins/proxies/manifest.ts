@@ -1,6 +1,7 @@
+import { LaunchParts } from '@ferretry/core-ferrets/contract';
 import { cap } from '@ferretry/core-gate/contract';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
-import { PROXIES_CONFIG_DEF, PROXY_SECRET_PREFIX, ProxiesPort } from './contract/index.ts';
+import { PROXIES_CONFIG_DEF, PROXIES_FORWARDER, PROXY_SECRET_PREFIX, ProxiesPort } from './contract/index.ts';
 
 /**
  * Proxies: the pool of proxies and the machine switch, in `proxies.yaml` (docs/proxies.md). It owns the facts and
@@ -39,6 +40,8 @@ export default definePlugin({
       }),
     ],
   },
-  data: { config: [PROXIES_CONFIG_DEF] },
+  data: { config: [PROXIES_CONFIG_DEF], state: [PROXIES_FORWARDER] },
+  /** What a launch says about the machine proxy: the forwarder as every ferret's proxy while the switch routes `ferrets`. */
+  hooks: { takes: [{ hook: LaunchParts }] },
   permissions: { secretPrefixes: [PROXY_SECRET_PREFIX] },
 });
