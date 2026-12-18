@@ -248,6 +248,20 @@ describe('pairing screen, what the new device will hold', () => {
     should(before(actual, LINK)).be.true();
   });
 
+  it('should say a phone code asks for no unlock, from the form the daemon echoed, and name --phone', () => {
+    const actual = invitation({ mint: { ...MINT, form: 'phone' }, binaryName: 'foo' });
+    const flattened = actual.replace(/\s+/gu, ' ');
+    should(flattened).containEql('is a PHONE: it is asked for no unlock');
+    should(flattened).containEql('`foo pair --phone`');
+    should(actual.indexOf('PHONE')).be.below(actual.indexOf('Or scan this compact QR:'));
+  });
+
+  it('should say a laptop code unlocks with a passkey, and an echo that names no form reads as a laptop', () => {
+    const flattened = invitation({ mint: { ...MINT, form: 'laptop' }, binaryName: 'foo' }).replace(/\s+/gu, ' ');
+    should(flattened).containEql('is a LAPTOP');
+    should(invitation({ binaryName: 'foo' }).replace(/\s+/gu, ' ')).containEql('is a LAPTOP');
+  });
+
   it('should say a limited code gives read-and-chat only, before the QR, and name the verb that widens it', () => {
     // Act
     const actual = invitation({ mint: { ...MINT, grants: 'limited' }, binaryName: 'foo' });

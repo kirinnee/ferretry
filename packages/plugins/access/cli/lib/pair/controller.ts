@@ -1,4 +1,5 @@
 import {
+  type DeviceForm,
   invitationRedeemableByAnotherDevice,
   pairingCodeTtlSeconds,
   type PairingCodeMintResponse,
@@ -63,6 +64,8 @@ export interface PairOptions {
   readonly open?: boolean;
   /** Mint a code whose device can only read the fleet and chat — `fy pair --limited`. */
   readonly limited?: boolean;
+  /** What the device is — `fy pair --phone|--laptop`. Absent says nothing, and the daemon reads a laptop (unlock on). */
+  readonly form?: DeviceForm;
 }
 
 export interface PairDeps {
@@ -104,7 +107,7 @@ export class PairController {
     // First, before anything can fail: a pairing that cannot reach its daemon should still leave the host clean.
     await this.deps.redirectSweeper.sweep();
     const requestedGrants = options.limited === true ? 'limited' : 'full';
-    const mint = await this.deps.gateway.mint(requestedGrants);
+    const mint = await this.deps.gateway.mint(requestedGrants, options.form);
     const remainingMs = this.#lifespan(mint);
     const outcome = pairingMintOutcome(mint);
     const offer = await this.#offer(outcome, options);

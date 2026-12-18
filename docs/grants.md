@@ -941,7 +941,15 @@ device to unlock?) and `form` (`phone` or `laptop`, what the minter said it is).
   another device's unlock is refused (`403 grant_forbidden`) even with a fresh passkey. A lost phone is revoked, from
   another device. **Turning it ON is free** for any governed caller, as every narrowing is. Audited as `grants.changed`
   (scope `device-unlock`).
-- **Not built here:** the screens and the `fy` flag (W0-11); a device's own passkey still has to exist before it can loosen itself.
+- **The screens and the flag.** Add a device asks **"Phone or laptop?"** before it mints (prefilled from the minting
+  browser's own kind, only a prefill: the answer sent is the person's) with one sentence for each; `fy pair --phone|--laptop`
+  says it at a terminal (default `--laptop`). Each **paired-device row** in Settings › Devices carries that device's unlock
+  switch, and turning it off asks for the passkey (the carrier raises it on `widen-step-up-required` and sends the change
+  again). A row the caller could not loosen (another device, seen remotely) is dead and says it is done at the machine or on
+  that device — nothing is drawn that would only fail on press. **The machine-wide `unlockOnOpen` switch is no longer drawn** in
+  Settings › Security (it stays as the master in `gate.yaml` and `fy`, above); the app's **unlock banner** is the machine
+  locking THIS device, so it appears only where the unlock is on — a part of a page that wants one confirmation takes the
+  separate `confirm` place in the banner queue instead. A device's own passkey still has to exist before it can loosen itself.
 
 **While a device is unlocked, its step-up is held** for every act below — the unlock IS the step-up — unless
 the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. **Turning the unlock

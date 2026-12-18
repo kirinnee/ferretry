@@ -13,6 +13,7 @@ import { Fragment, type ReactNode, useState } from 'react';
 import { CircleAlert, Check, Trash2 } from 'lucide-react';
 import { localQr, QrEncodeError, type QrMatrix } from '@ferretry/app';
 import {
+  DEFAULT_DEVICE_FORM,
   invitationRedeemableByAnotherDevice,
   type PairingCodeMintResponse,
   type PairingMintOutcome,
@@ -22,6 +23,7 @@ import { QrSymbol } from '../../components/qr-symbol.tsx';
 import { localOnlyNotice, refusalNotice } from '../../shell-pairing.ts';
 import {
   PAIRING_EXPIRED_NOTE,
+  DEVICE_FORM_SENTENCE,
   PAIRING_SCAN_HINT,
   PAIRING_TYPE_HINT,
   type PairingOfferKind,
@@ -173,6 +175,10 @@ export function InvitePanel({ invite, countdown, busy, onRevokeCode, onDiscardIn
         <>
           <InviteOffer outcome={outcome} code={invite.code} />
           <Notice tone="info">{pairingCodeDisclosure(offerKindOf(outcome))}</Notice>
+          {/* What the person chose, said back: the daemon echoes the form it applied (an older daemon omits it: a laptop). */}
+          <p className="fy-acc-fine" data-invite-form={invite.form ?? DEFAULT_DEVICE_FORM}>
+            {DEVICE_FORM_SENTENCE[invite.form ?? DEFAULT_DEVICE_FORM]}
+          </p>
         </>
       )}
       <ActionRow>

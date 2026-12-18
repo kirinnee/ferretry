@@ -154,6 +154,14 @@ describe('protocol pairing gateway, grant sets', () => {
     should(calls[0]?.init?.body).eql({});
   });
 
+  it('should name the form in the body when the host said one, with the grant set only when it is limited', async () => {
+    const calls: Call[] = [];
+    await new ProtocolPairingGateway(fakeClient({ ...MINT, form: 'phone' }, calls)).mint('full', 'phone');
+    await new ProtocolPairingGateway(fakeClient(MINT, calls)).mint('limited', 'laptop');
+    should(calls[0]?.init?.body).eql({ form: 'phone' });
+    should(calls[1]?.init?.body).eql({ grants: 'limited', form: 'laptop' });
+  });
+
   it('P39 should name the limited set in the body, and nothing else', async () => {
     // Arrange
     const calls: Call[] = [];

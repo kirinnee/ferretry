@@ -1,4 +1,5 @@
 import {
+  type DeviceForm,
   type PairingCodeMintResponse,
   PairingCodeMintResponseSchema,
   type PairingCodeStatusResponse,
@@ -53,16 +54,16 @@ export class ProtocolPairingGateway implements IPairGateway {
   constructor(private readonly client: PairingApiClient) {}
 
   /**
-   * The body names only what the device will hold, and only when that is not the default.
+   * The body names only what the device will hold and what it is, and only when the host said so (the daemon's default is
+   * a laptop, unlock on).
    *
    * The device names ITSELF when it redeems, so there is nothing else for the host to send — and the
    * request schema is strict, so inventing a field here would be refused rather than ignored. The
    * default sends `{}`.
    */
-  async mint(grants: PairingGrantSet): Promise<PairingCodeMintResponse> {
-    return PairingCodeMintResponseSchema.parse(
-      await callDaemon(this.client, PAIRING_ROUTES.mint, { body: grants === 'full' ? {} : { grants } }),
-    );
+  async mint(grants: PairingGrantSet, form?: DeviceForm): Promise<PairingCodeMintResponse> {
+    const body = { ...(grants === 'full' ? {} : { grants }), ...(form === undefined ? {} : { form }) };
+    return PairingCodeMintResponseSchema.parse(await callDaemon(this.client, PAIRING_ROUTES.mint, { body }));
   }
 
   /**

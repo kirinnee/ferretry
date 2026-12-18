@@ -45,11 +45,14 @@ const cardWith = (overrides: Partial<Parameters<typeof AddDeviceCard>[0]> = {}) 
     view={{ devices: [], hostLocal: true, thisDeviceId: 'x', mayWiden: {} as never }}
     invite={null}
     nowMs={NOW}
+    form="laptop"
+    onChooseForm={() => {}}
     onMint={() => {}}
     onDiscardInvite={() => {}}
     onRevokeCode={() => {}}
     onRevokeDevice={() => {}}
     onChangeDeviceGrants={() => {}}
+    onChangeDeviceUnlock={() => {}}
     {...overrides}
   />
 );

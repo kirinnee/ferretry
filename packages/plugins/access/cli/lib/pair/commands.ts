@@ -1,5 +1,6 @@
 import type { TerminalIo, VerbHandler } from '@ferretry/kernel/manifest';
 import { type ExitStatus, type VerbShape, verbHandler } from '../../shell.ts';
+import type { DeviceForm } from '../../../contract/index.ts';
 import type { PairController, PairOptions } from './controller.ts';
 
 /** The help overview. */
@@ -19,9 +20,11 @@ on a host whose operator did not ask for one is a side effect nobody
 consented to, and on a headless box it is worse than useless. If the host
 cannot open a browser, the QR and the link above are untouched.
 
-A newly paired device can do anything on this machine — once it unlocks it
-with its passkey. It can do nothing at all before that, and each unlock lasts
-the machine's unlock period (8 hours unless you changed it). --limited pairs a
+Say what the device is: --phone or --laptop (the default is --laptop). A newly
+paired device can do anything on this machine. A laptop can do nothing until it
+unlocks it with its passkey, and each unlock lasts the machine's unlock period
+(8 hours unless you changed it). A phone is asked for no unlock: its own screen
+lock is the check. Change it later for one device in Settings › Devices. --limited pairs a
 device that can only read the fleet and chat with sessions; widen it later with
 \`${bin} device grant\`. Nothing about either is in the QR or the link; the daemon
 holds it with the code.
@@ -35,6 +38,8 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
   ['--large', 'draw the QR at full size, for a camera that will not focus on the compact one'],
   ['--no-wait', 'print the code and exit instead of staying to report the scan'],
   ['--limited', 'give the new device read-and-chat only, instead of full access behind its unlock'],
+  ['--phone', 'the device is a phone: it is asked for no machine unlock, its own screen lock is the check'],
+  ['--laptop', 'the device is a laptop: it unlocks with a passkey first (the default)'],
   ['--open', "open the pairing link in this host's browser — for when the daemon and the browser are the same machine"],
 ];
 
@@ -42,15 +47,21 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
  * What `fy pair` accepts, and nothing else: no `--name` (the device names itself when it redeems), no `--json`
  * (the only secret here is the code) and no `--full` (full is the default, P46).
  */
-const PAIR_SHAPE: VerbShape = { command: 'pair', args: [], switches: ['large', 'no-wait', 'limited', 'open'] };
+const PAIR_SHAPE: VerbShape = {
+  command: 'pair',
+  args: [],
+  switches: ['large', 'no-wait', 'limited', 'open', 'phone', 'laptop'],
+};
 
 /** The flags as `PairController` reads them: `wait` is `false` only for `--no-wait`. */
 function pairOptions(switches: Readonly<Record<string, boolean>>): PairOptions {
-  const options: { wait?: boolean; large?: boolean; open?: boolean; limited?: boolean } = {};
+  const options: { wait?: boolean; large?: boolean; open?: boolean; limited?: boolean; form?: DeviceForm } = {};
   for (const name of ['wait', 'large', 'open', 'limited'] as const) {
     const value = switches[name];
     if (value !== undefined) options[name] = value;
   }
+  if (switches.phone === true) options.form = 'phone';
+  if (switches.laptop === true) options.form = 'laptop';
   return options;
 }
 
@@ -60,6 +71,11 @@ function pairOptions(switches: Readonly<Record<string, boolean>>): PairOptions {
  */
 export function pairVerb(controller: () => PairController, io: Pick<TerminalIo, 'err'>, exit: ExitStatus): VerbHandler {
   return verbHandler(io, exit, PAIR_SHAPE, async ({ switches }) => {
+    if (switches.phone === true && switches.laptop === true) {
+      io.err('--phone and --laptop name different devices: pick one.\n');
+      exit.setExitCode(1);
+      return;
+    }
     await controller().pair(pairOptions(switches));
   });
 }

@@ -14,8 +14,16 @@
 import { viewerTime } from '@ferretry/app';
 import type { CapabilityName } from '@ferretry/core-gate/contract';
 import type { CapabilityAxis } from '@ferretry/kernel/contract';
-import type { DeviceGrantsPatch, PairedDevice, PairedDevicesView } from '../../contract/index.ts';
+import {
+  DEFAULT_DEVICE_FORM,
+  type DeviceForm,
+  type DeviceGrantsPatch,
+  deviceUnlockOn,
+  type PairedDevice,
+  type PairedDevicesView,
+} from '../../contract/index.ts';
 
+import type { DeviceKind } from './device-kind.ts';
 import { capabilityLabel, deviceGrantCommand } from './grants.ts';
 
 /**
@@ -218,3 +226,65 @@ export function deviceAxisControl(
 /** The warning a device is shown before narrowing ITSELF: only the machine, or another holder, undoes it. */
 export const SELF_NARROW_NOTE =
   'This is the device you are using. Switching something off here can only be switched back on at the machine, or from another device that holds it and can configure pairing.';
+
+/** The two answers to "Phone or laptop?", in the order they are drawn: the common one first. */
+export const DEVICE_FORM_CHOICES: readonly { readonly form: DeviceForm; readonly label: string }[] = [
+  { form: 'phone', label: 'Phone' },
+  { form: 'laptop', label: 'Laptop' },
+];
+
+/**
+ * What each answer means, in one plain sentence (owner ruling 2026-12-17). Said BESIDE the choice, before the mint: a
+ * person who picks without reading has made the decision these sentences are for.
+ */
+export const DEVICE_FORM_SENTENCE: Readonly<Record<DeviceForm, string>> = {
+  phone: 'A phone has no unlock screen: your phone’s own lock is the check.',
+  laptop: 'A laptop unlocks with a passkey first: a browser left open has no phone lock to lean on.',
+};
+
+/**
+ * The choice this screen starts on, from what the MINTING device's browser says about itself.
+ *
+ * ONLY A PREFILL. The minting device is a guess about the device being added, not evidence of it — the person is
+ * about to name it — and the machine never reads the guess: the choice sent is whatever the person left or changed.
+ */
+export const prefillDeviceForm = (kind: DeviceKind): DeviceForm => (kind === 'mobile' ? 'phone' : 'laptop');
+
+/** What a paired device's unlock switch shows and whether it may be pressed. */
+export interface DeviceUnlockControl {
+  readonly on: boolean;
+  /** The switch is dead for this caller: turning the unlock off is not theirs to do. */
+  readonly blocked: boolean;
+  /** One sentence under the switch: what it does, or why it is dead. `null` when there is nothing to add. */
+  readonly note: string | null;
+}
+
+/** What the switch means, said under it whatever its position. */
+export const DEVICE_UNLOCK_HINT =
+  'On: this device unlocks the machine with a passkey first. Off: its own screen lock is the check.';
+
+/** The sentence a caller who may not turn it off is given instead of a press that would fail. */
+export const DEVICE_UNLOCK_AT_MACHINE_NOTE =
+  'Turning this off is done at the machine, or on that device with its own passkey.';
+
+/** The sentence beside a switch that will ask for the passkey when it is turned off. */
+export const DEVICE_UNLOCK_PASSKEY_NOTE = 'Turning it off asks for your passkey.';
+
+/**
+ * The unlock switch of one device, read from the view.
+ *
+ * TURNING ON IS ALWAYS OFFERED (a narrowing is free). Turning OFF is a loosening: the machine allows it for anyone at
+ * the machine, and remotely only for the device itself, with a passkey the carrier asks for. A row for another device,
+ * seen remotely, says so rather than offering a press the daemon would refuse. Absent reads ON, as the daemon reads it.
+ */
+export function deviceUnlockControl(view: PairedDevicesView, device: PairedDevice): DeviceUnlockControl {
+  const on = deviceUnlockOn(device);
+  if (!on) return { on, blocked: false, note: null };
+  if (view.hostLocal) return { on, blocked: false, note: null };
+  if (isThisDevice(device, view)) return { on, blocked: false, note: DEVICE_UNLOCK_PASSKEY_NOTE };
+  return { on, blocked: true, note: DEVICE_UNLOCK_AT_MACHINE_NOTE };
+}
+
+/** What a device is, for the row's supporting line. A record from before the form was kept reads as a laptop. */
+export const deviceFormLabel = (device: PairedDevice): string =>
+  (device.form ?? DEFAULT_DEVICE_FORM) === 'phone' ? 'Phone' : 'Laptop';
