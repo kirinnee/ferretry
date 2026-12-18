@@ -44,6 +44,8 @@ import {
   reviveMessage,
 } from './revive.ts';
 import type { WardenFocusTask } from './focus-task.ts';
+import type { LeadCause, LeftWhy } from './lead-report.ts';
+import type { TellLead } from './lead-teller.ts';
 import { fitOwnerNotice } from './owner-notice.ts';
 import { instantMs, isoFromMs } from './time.ts';
 import { WARDEN_LABEL, type WardenSessionView } from './types.ts';
@@ -93,6 +95,22 @@ export interface WardenRevivePorts {
    */
   focusCard?(sessionId: string): Promise<WardenFocusTask | undefined>;
   journal: { record(type: string, data: Readonly<Record<string, unknown>>): void };
+  /**
+   * Tell the ferret's lead what became of a death (`lead-teller.ts`): once per death, to its live autonomous lead, else
+   * to the owner's quiet list. Total. Absent: nobody is told, and the revive is exactly what it was.
+   */
+  readonly lead?: TellLead;
+}
+
+/** A death's outcome as the lead reads it. */
+type DiedOutcome = Extract<LeadCause, { kind: 'died' }>['outcome'];
+
+/** A death the revive leaves be for good (a stop, a held conversation): the lead hears why, once. */
+interface EndedDeath {
+  readonly id: string;
+  readonly key: string;
+  readonly code: 'stopped' | 'lease_held';
+  readonly at: string | undefined;
 }
 
 export interface WardenReviveInput {
@@ -133,7 +151,10 @@ export class WardenReviveService {
     };
     // A revive IS a resume of a dead agent: an owner who has not let the Warden resume alone has not let it
     // revive alone either, whatever `revive.enabled` says.
-    if (!config.enabled || !config.revive.enabled || !config.mayActAlone.resume) return none;
+    if (!config.enabled) return none;
+    // Not allowed to revive: nothing is started, but the lead still hears what died and why it was left.
+    if (!config.revive.enabled) return await this.reportLeft(input, none, { code: 'revive_off' });
+    if (!config.mayActAlone.resume) return await this.reportLeft(input, none, { code: 'resume_not_allowed' });
     // The machine's own switch for unattended resumes, fail closed: off or unreadable revives nothing. An operator's own
     // resume never comes through here.
     const switched = await this.ports.autoResume().catch((): undefined => undefined);
@@ -146,7 +167,7 @@ export class WardenReviveService {
         // Auto-revive going quiet must leave a trace: otherwise the first sign is a ferret that was never brought back.
         this.ports.journal.record('fleet.warden_revive_switched_off', { since: at });
       }
-      return none;
+      return await this.reportLeft(input, none, { code: 'switched_off' });
     }
 
     let state = this.housekeeping(input.revive ?? EMPTY_REVIVE_STATE, input.fleet, nowMs);
@@ -158,6 +179,7 @@ export class WardenReviveService {
     }
     const found = await this.candidates(input, state);
     state = found.state;
+    await this.tellEnded(found.ended);
     const fresh = found.subjects.filter(subject => state.refused[deathKey(subject)] === undefined);
 
     const tripped = state.breaker === undefined ? breakerVerdict(state, fresh, nowMs, config.revive) : undefined;
@@ -192,6 +214,7 @@ export class WardenReviveService {
     for (const { subject, why } of plan.refused) {
       state = { ...state, refused: { ...state.refused, [deathKey(subject)]: at } };
       await this.refuse(subject.id, why);
+      await this.tellDied(subject, { status: 'left', why: leftWhy(why, state, subject.id, nowMs) });
       if (why === 'hourly_cap') state = await this.tellCapped(subject, state, nowMs);
     }
 
@@ -249,14 +272,65 @@ export class WardenReviveService {
     };
   }
 
+  /**
+   * The Warden may not start a ferret again (revive off, resume not allowed, the machine's switch off): it starts nothing and
+   * writes nothing, but the lead of each ferret that died still hears that it was left, and why. Nothing is read without a
+   * port to tell through.
+   */
+  private async reportLeft(
+    input: WardenReviveInput,
+    none: WardenReviveResult,
+    why: LeftWhy,
+  ): Promise<WardenReviveResult> {
+    if (this.ports.lead === undefined) return none;
+    const found = await this.candidates(input, input.revive ?? EMPTY_REVIVE_STATE, false);
+    await this.tellEnded(found.ended);
+    for (const subject of found.subjects) await this.tellDied(subject, { status: 'left', why });
+    return none;
+  }
+
+  private async tellDied(subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt'>, outcome: DiedOutcome): Promise<void> {
+    await this.ports.lead?.({
+      sessionId: subject.id,
+      causeKey: deathKey(subject),
+      cause: { kind: 'died', dying: `died because ${causeText(subject.cause)}`, diedAt: subject.diedAt, outcome },
+      // A revive that worked is news for a lead only (an owner's list is not told of every ferret that came back), and a ferret
+      // left at the hourly cap already has the owner's own notice.
+      ...(outcome.status === 'revived' || outcome.why.code === 'hourly_cap' ? { ownerFallback: false } : {}),
+    });
+  }
+
+  private async tellEnded(ended: readonly EndedDeath[]): Promise<void> {
+    for (const death of ended)
+      await this.ports.lead?.({
+        sessionId: death.id,
+        causeKey: death.key,
+        cause: {
+          kind: 'died',
+          dying:
+            death.code === 'stopped'
+              ? 'was stopped and is not running'
+              : 'exited because another writer holds its conversation, so its launch was refused',
+          ...(death.at === undefined ? {} : { diedAt: death.at }),
+          outcome: { status: 'left', why: { code: death.code } },
+        },
+      });
+  }
+
   /** The failed, non-investigator sessions whose journal ends in an abnormal exit. */
   private async candidates(
     input: WardenReviveInput,
     state: ReviveState,
-  ): Promise<{ readonly subjects: readonly ReviveSubject[]; readonly state: ReviveState }> {
+    record = true,
+  ): Promise<{
+    readonly subjects: readonly ReviveSubject[];
+    readonly state: ReviveState;
+    readonly ended: readonly EndedDeath[];
+  }> {
     const horizon = input.config.revive.windowMinutes * 60_000 * CANDIDATE_WINDOWS;
     const at = isoFromMs(input.nowMs);
     const subjects: ReviveSubject[] = [];
+    const ended: EndedDeath[] = [];
     let next = state;
     for (const view of input.fleet) {
       if (view.state.status !== 'failed') continue;
@@ -270,7 +344,14 @@ export class WardenReviveService {
       if (armed !== undefined && finished < armed) continue;
       const verdict = classifyEnd(view.state.status, await this.ports.events.read(view.config.id));
       if (verdict.kind === 'leave') {
-        if (verdict.why === 'stopped') {
+        if (verdict.why === 'lease_held' || verdict.why === 'stopped')
+          ended.push({
+            id: view.config.id,
+            key: `${view.config.id}@${verdict.why}@${view.state.finishedAt}`,
+            code: verdict.why,
+            at: view.state.finishedAt,
+          });
+        if (verdict.why === 'stopped' && record) {
           const key = `${view.config.id}@stopped@${view.state.finishedAt}`;
           if (next.refused[key] === undefined) {
             next = { ...next, refused: { ...next.refused, [key]: at } };
@@ -287,7 +368,7 @@ export class WardenReviveService {
         diedAt: verdict.diedAt,
       });
     }
-    return { subjects, state: next };
+    return { subjects, state: next, ended };
   }
 
   private async untilTmuxReady(): Promise<boolean> {
@@ -352,6 +433,7 @@ export class WardenReviveService {
     if (!outcome.ok) {
       const why: ReviveRefusal = `refused:${outcome.reason}`;
       await this.refuse(planned.id, why);
+      await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: outcome.reason } });
       return {
         state: { ...state, refused: { ...state.refused, [key]: at } },
         action: {
@@ -371,6 +453,7 @@ export class WardenReviveService {
       attempt: attempts,
       wave: planned.wave,
     });
+    await this.tellDied(planned, { status: 'revived' });
     return {
       state: {
         ...state,
@@ -395,4 +478,18 @@ export class WardenReviveService {
       revived: true,
     };
   }
+}
+
+/** A planner refusal as the lead reads it: the same reason, with the facts that make its sentence. */
+function leftWhy(why: ReviveRefusal, state: ReviveState, sessionId: string, nowMs: number): LeftWhy {
+  if (why === 'hourly_cap')
+    return {
+      code: 'hourly_cap',
+      times: revivesInCapWindow(state.sessions[sessionId], nowMs).length,
+      cap: REVIVE_HOURLY_CAP,
+    };
+  if (why === 'breaker_open')
+    return { code: 'breaker_open', ...(state.breaker === undefined ? {} : { until: state.breaker.until }) };
+  if (why.startsWith('refused:')) return { code: 'refused', reason: why.slice('refused:'.length) };
+  return { code: why as Exclude<ReviveRefusal, 'hourly_cap' | 'breaker_open' | `refused:${string}`> };
 }

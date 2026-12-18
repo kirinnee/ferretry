@@ -1,0 +1,383 @@
+/**
+ * WHAT A LEAD IS TOLD when its ferret dies, a move is refused, or the ferret cannot move.
+ *
+ * The owner's words (17 Dec): "for warden, if something died or is rejected, or can't be migrated. please tell the
+ * lead so it knows what it can do". So the message is never a bare "it died": it says what happened, WHY (the real
+ * sentence the Warden already holds, never a generic one) and two to four options, each with the exact command.
+ *
+ * Three causes, one message each (`lead-teller.ts` sends it once):
+ *
+ * - `died`: the ferret died, and either the Warden started it again or it says why not.
+ * - `move_rejected`: a move was refused or only proposed — the owner said No, the target login is not marked
+ *   "Allow automatic moves", it has no fresh reading, the hourly cap, a job in the way.
+ * - `cannot_move`: nowhere to go — no login with quota, a login that ended, a resume or a move Ferrets refused.
+ *
+ * Every command offered is one the CLI declares ({@link LEAD_COMMAND_VERBS}; a test reads them back from the manifests).
+ * A time is offered only when a reading gave one, and is always Pacific.
+ *
+ * Pure: no IO, no clock, no globals.
+ */
+
+import { fitOwnerNotice, type OwnerNoticeText } from './owner-notice.ts';
+import { instantMs, pacificOf } from './time.ts';
+
+/** The ferret a message is about: the id a command takes and the name its lead knows it by. */
+export interface LeadFerret {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** Why a dead ferret was not started again. Each is a sentence the Warden already holds. */
+export type LeftWhy =
+  | { readonly code: 'stopped' }
+  | { readonly code: 'hourly_cap'; readonly times: number; readonly cap: number }
+  | { readonly code: 'breaker_open'; readonly until?: string }
+  | { readonly code: 'cooldown' }
+  | { readonly code: 'too_old' }
+  | { readonly code: 'parent_stopped' }
+  | { readonly code: 'crash_repeat' }
+  | { readonly code: 'lease_held' }
+  | { readonly code: 'switched_off' }
+  | { readonly code: 'revive_off' }
+  | { readonly code: 'resume_not_allowed' }
+  | { readonly code: 'refused'; readonly reason: string };
+
+/** Why a move was refused or only proposed. */
+type MoveRejectedWhy =
+  | { readonly code: 'owner_declined' }
+  | { readonly code: 'not_allowed' }
+  | { readonly code: 'no_fresh_reading'; readonly reading: string }
+  | { readonly code: 'cap'; readonly moves: number; readonly max: number }
+  | { readonly code: 'jobs'; readonly jobs: string }
+  | { readonly code: 'survivors'; readonly jobs: string }
+  | { readonly code: 'refused'; readonly reason: string };
+
+/** Why a ferret cannot be moved. */
+type CannotMoveWhy =
+  | { readonly code: 'no_login'; readonly tried: string }
+  | {
+      readonly code: 'parked';
+      readonly words: string;
+      readonly login?: string;
+      readonly resumesItself?: boolean;
+    }
+  | { readonly code: 'resume_refused'; readonly reason: string }
+  | { readonly code: 'move_refused'; readonly to: string; readonly reason: string }
+  | { readonly code: 'unexpected'; readonly reason: string };
+
+/** One cause and the facts that make its message. */
+export type LeadCause =
+  | {
+      readonly kind: 'died';
+      /** The ferret's predicate: "died because the agent crashed (exit 2)", "was stopped and is not running". */
+      readonly dying: string;
+      readonly diedAt?: string;
+      readonly outcome: { readonly status: 'revived' } | { readonly status: 'left'; readonly why: LeftWhy };
+    }
+  | {
+      readonly kind: 'move_rejected';
+      readonly from: string;
+      /** The login it would have gone to; absent when the refusal came before any login was chosen (the hourly cap). */
+      readonly to?: string;
+      /** The trigger's own sentence ("claude-a hit its usage limit"). */
+      readonly because: string;
+      readonly why: MoveRejectedWhy;
+      /** When the limit it sits on resets (epoch ms), only when a reading gave one. */
+      readonly resetAt?: number;
+      /** Whether the Warden will resume it by itself at that reset. */
+      readonly resumesItself?: boolean;
+    }
+  | {
+      readonly kind: 'cannot_move';
+      readonly from: string;
+      readonly because: string;
+      readonly why: CannotMoveWhy;
+      readonly resetAt?: number;
+      readonly resumesItself?: boolean;
+    };
+
+export type LeadCauseKind = LeadCause['kind'];
+
+/** One thing the lead may do: what it is, and the command(s) that do it (none: a wait or a decision). */
+interface LeadOption {
+  readonly label: string;
+  readonly commands: readonly string[];
+}
+
+export interface LeadReport {
+  readonly kind: LeadCauseKind;
+  readonly ferret: LeadFerret;
+  readonly happened: string;
+  readonly why: string;
+  readonly options: readonly LeadOption[];
+}
+
+/** The CLI verbs the options name (`fy <verb>`); a test proves each is declared where the CLI declares verbs. */
+export const LEAD_COMMAND_VERBS = [
+  'resume <id>',
+  'ferret move <id>',
+  'stop [ferret]',
+  'recommend',
+  'login signin',
+  'login ls',
+] as const;
+
+const resume = (ferret: LeadFerret): string => `fy resume ${ferret.id}`;
+const moveTo = (ferret: LeadFerret, runtime: string): string => `fy ferret move ${ferret.id} -a ${runtime}`;
+const stop = (ferret: LeadFerret): string => `fy stop ${ferret.id}`;
+const RECOMMEND = 'fy recommend';
+
+const when = (at: string | undefined): string | undefined => {
+  const ms = instantMs(at);
+  return ms === undefined ? undefined : pacificOf(ms);
+};
+
+const refusal = (why: LeftWhy): string => {
+  switch (why.code) {
+    case 'stopped':
+      return 'It was stopped on purpose (a person or a stop command), not by a crash, and the Warden never undoes a stop.';
+    case 'hourly_cap':
+      return `It was already started again ${why.times} times in the last hour; the Warden starts one ferret at most ${why.cap} times an hour so a crash cannot become a loop.`;
+    case 'breaker_open': {
+      const until = when(why.until);
+      return `Auto-revive is paused because ferrets it started kept dying${until === undefined ? '' : `, until ${until}`}.`;
+    }
+    case 'cooldown':
+      return 'It was started again a moment ago, and the Warden waits before it starts the same ferret twice.';
+    case 'too_old':
+      return 'It died too long ago for the Warden to treat it as this crash.';
+    case 'parent_stopped':
+      return 'A ferret above it was stopped (or is gone), so a helper is not started again under it.';
+    case 'crash_repeat':
+      return 'It crashed by itself after an earlier revive, and the Warden starts a self-crash again only once.';
+    case 'lease_held':
+      return 'Another writer holds its conversation (`fy history claim` was refused), so starting it would write into one conversation twice.';
+    case 'switched_off':
+      return "This machine's Auto-resume after restart is switched off (or could not be read), so the Warden starts nothing by itself.";
+    case 'revive_off':
+      return 'Auto-revive is turned off in warden.yaml (revive.enabled).';
+    case 'resume_not_allowed':
+      return 'warden.yaml does not let the Warden resume a ferret by itself (mayActAlone.resume).';
+    case 'refused':
+      return `Starting it again was refused: ${why.reason}.`;
+  }
+};
+
+/** The "pick a login, then move" option, written for this ferret. */
+const MOVE_TO_ANOTHER_FOR = (ferret: LeadFerret): LeadOption => ({
+  label: 'Pick a login that has room, then move it there',
+  commands: [RECOMMEND, moveTo(ferret, '<runtime>')],
+});
+
+function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died' }>): LeadReport {
+  const at = when(cause.diedAt);
+  const dying = `${cause.dying}${at === undefined ? '' : ` at ${at}`}`;
+  if (cause.outcome.status === 'revived')
+    return {
+      kind: 'died',
+      ferret,
+      happened: `${ferret.name} ${dying}. The Warden has started it again.`,
+      why: 'Auto-revive brings back a ferret that died by itself: it resumed the conversation as it was and told the ferret why it was started again.',
+      options: [
+        { label: 'Leave it: it is running again and carries on from where it stopped', commands: [] },
+        { label: 'Stop it if it should not run', commands: [stop(ferret)] },
+      ],
+    };
+  const { why } = cause.outcome;
+  const until = why.code === 'breaker_open' ? when(why.until) : undefined;
+  const options: LeadOption[] =
+    why.code === 'lease_held'
+      ? [
+          { label: 'Wait until that writer is done, then start it again', commands: [resume(ferret)] },
+          {
+            label: 'Start it on a fresh conversation (the held one is left alone)',
+            commands: [`${moveTo(ferret, '<runtime>')} --conversation fresh`],
+          },
+        ]
+      : [
+          {
+            label: `Start it again yourself${until === undefined ? '' : ` after ${until}`}`,
+            commands: [resume(ferret)],
+          },
+          MOVE_TO_ANOTHER_FOR(ferret),
+        ];
+  options.push({ label: 'Leave it stopped if its work is done', commands: [] });
+  return {
+    kind: 'died',
+    ferret,
+    happened: `${ferret.name} ${dying}. The Warden did not start it again.`,
+    why: refusal(why),
+    options,
+  };
+}
+
+/** The wait for a limit's reset: only said when a reading has the reset, and only promised when the Warden will do it. */
+function resetOption(
+  ferret: LeadFerret,
+  from: string,
+  resetAt: number | undefined,
+  resumesItself: boolean | undefined,
+): readonly LeadOption[] {
+  if (resetAt === undefined) return [];
+  const time = pacificOf(resetAt);
+  return resumesItself === true
+    ? [{ label: `Wait until ${time}, when ${from}'s limit resets: the Warden resumes it by itself`, commands: [] }]
+    : [{ label: `Wait until ${time}, when ${from}'s limit resets, then resume it`, commands: [resume(ferret)] }];
+}
+
+const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): string => {
+  const { why, from } = cause;
+  const to = cause.to ?? 'another login';
+  switch (why.code) {
+    case 'owner_declined':
+      return `The owner said No to moving it from ${from} to ${to}, so the Warden will not move it off ${from} by itself again while this limit lasts.`;
+    case 'not_allowed':
+      return `${from} and ${to} are not both marked "Allow automatic moves", so the Warden asked the owner to approve the move instead of making it.`;
+    case 'no_fresh_reading':
+      return `${to} has ${why.reading}, so it is not known to have room; the Warden asked the owner to approve the move instead of making it by itself.`;
+    case 'cap':
+      return `It was already moved ${why.moves === 1 ? 'once' : `${why.moves} times`} in the last hour, the most the Warden settings allow (${why.max} an hour).`;
+    case 'jobs':
+      return `Its background jobs are still running (${why.jobs}), and the Warden may not stop them.`;
+    case 'survivors':
+      return `These background jobs were still running after the Warden stopped them: ${why.jobs}.`;
+    case 'refused':
+      return `Approving it did not move it: ${why.reason}.`;
+  }
+};
+
+function moveRejectedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'move_rejected' }>): LeadReport {
+  const { from, because, why } = cause;
+  const waiting = why.code === 'not_allowed' || why.code === 'no_fresh_reading';
+  const options: LeadOption[] = [
+    ...(waiting
+      ? [
+          {
+            label: `Wait for the owner: "Move ${ferret.name} to ${cause.to ?? 'another login'}?" is open on their agenda and the move is made when they approve it`,
+            commands: [],
+          },
+        ]
+      : []),
+    cause.to === undefined
+      ? MOVE_TO_ANOTHER_FOR(ferret)
+      : { label: `Move it to ${cause.to} yourself now`, commands: [moveTo(ferret, cause.to)] },
+    ...resetOption(ferret, from, cause.resetAt, cause.resumesItself),
+    { label: 'Stop it', commands: [stop(ferret)] },
+  ];
+  return {
+    kind: 'move_rejected',
+    ferret,
+    happened: `${ferret.name} was not moved ${cause.to === undefined ? 'off' : 'from'} ${from}${cause.to === undefined ? '' : ` to ${cause.to}`}, although ${because}.`,
+    why: moveRejectedWhy(cause),
+    options: options.slice(0, 4),
+  };
+}
+
+function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'cannot_move' }>): LeadReport {
+  const { from, because, why } = cause;
+  const reset = resetOption(ferret, from, cause.resetAt, cause.resumesItself);
+  const stopIt: LeadOption = { label: 'Stop it', commands: [stop(ferret)] };
+  switch (why.code) {
+    case 'no_login':
+      return {
+        kind: 'cannot_move',
+        ferret,
+        happened: `${ferret.name} cannot be moved off ${from}: no login can take it.`,
+        why: `${because}, and no login could take it. ${why.tried}`,
+        options: [...reset, MOVE_TO_ANOTHER_FOR(ferret), stopIt],
+      };
+    case 'parked':
+      return {
+        kind: 'cannot_move',
+        ferret,
+        happened: `${ferret.name} cannot be moved off ${from}: its login ended and no other login can take it.`,
+        why: `${because}, and ${why.words}`,
+        options: [
+          {
+            label: `Sign ${from} in again${why.resumesItself === true ? ': the Warden resumes it by itself once it is signed in' : ''}`,
+            commands: [why.login === undefined ? 'fy login ls' : `fy login signin ${why.login}`],
+          },
+          MOVE_TO_ANOTHER_FOR(ferret),
+          stopIt,
+        ],
+      };
+    case 'resume_refused':
+      return {
+        kind: 'cannot_move',
+        ferret,
+        happened: `${ferret.name} did not start again after ${because}.`,
+        why: `Ferrets refused the resume: ${why.reason}.`,
+        options: [
+          { label: 'Start it yourself once that is dealt with', commands: [resume(ferret)] },
+          MOVE_TO_ANOTHER_FOR(ferret),
+          stopIt,
+        ],
+      };
+    case 'move_refused':
+      return {
+        kind: 'cannot_move',
+        ferret,
+        happened: `${ferret.name} could not be moved from ${from} to ${why.to}, although ${because}.`,
+        why: `The move was tried and refused: ${why.reason}.`,
+        options: [
+          { label: `Try the move again once that is dealt with`, commands: [moveTo(ferret, why.to)] },
+          ...reset,
+          stopIt,
+        ],
+      };
+    case 'unexpected':
+      return {
+        kind: 'cannot_move',
+        ferret,
+        happened: `${ferret.name} was not moved off ${from}, although ${because}.`,
+        why: `The Warden could not move it: ${why.reason}.`,
+        options: [...reset, MOVE_TO_ANOTHER_FOR(ferret), stopIt],
+      };
+  }
+}
+
+/** The one message a cause makes: what happened, why, and what the lead can do about it. */
+export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadReport {
+  switch (cause.kind) {
+    case 'died':
+      return diedReport(ferret, cause);
+    case 'move_rejected':
+      return moveRejectedReport(ferret, cause);
+    case 'cannot_move':
+      return cannotMoveReport(ferret, cause);
+  }
+}
+
+const optionLine = (option: LeadOption, at: number): string =>
+  `${at}. ${option.label}${option.commands.length === 0 ? '.' : `: ${option.commands.map(command => `\`${command}\``).join(', then ')}`}`;
+
+/**
+ * The message the lead is typed (one ordinary message; the sender is the Warden). It says that the owner was not told,
+ * and asks for no reply.
+ */
+export function leadMessage(report: LeadReport): string {
+  return [
+    `Warden notice about your ferret ${report.ferret.name} (${report.ferret.id}): ${report.happened}`,
+    `Why: ${report.why}`,
+    'What you can do:',
+    ...report.options.map((option, index) => optionLine(option, index + 1)),
+    'The Warden did not raise this with the owner; you lead this ferret, so the choice is yours. No reply is needed.',
+  ].join('\n');
+}
+
+/** The same report as a quiet notice for the owner, when nobody leads the ferret: one line, and the rest as the reason. */
+export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
+  return fitOwnerNotice({
+    subject: report.happened,
+    why: [
+      report.why,
+      'You can:',
+      ...report.options.map((option, index) => optionLine(option, index + 1)),
+      'Nothing to answer: no ferret leads this one, so the Warden is telling you.',
+    ].join('\n'),
+  });
+}
+
+/** The key one message is told under: the same cause is the same key, whatever sweep sees it. */
+export const leadReportKey = (ferretId: string, kind: LeadCauseKind, causeKey: string): string =>
+  `${ferretId}:${kind}:${causeKey}`;

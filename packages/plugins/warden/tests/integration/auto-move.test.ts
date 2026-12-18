@@ -50,6 +50,8 @@ function world(
     readonly config?: Parameters<typeof wardenConfig>[0];
     /** What Logins answers; a function the test can flip to model an outage and its recovery. */
     readonly logins?: () => LoginFactsApi | undefined;
+    /** The ferret has a live autonomous lead (`boss`), who is told why it was not moved. */
+    readonly lead?: boolean;
   } = {},
 ) {
   const fake = fakeKernel({
@@ -57,7 +59,15 @@ function world(
     start: '2026-11-07T12:00:00.000Z',
   });
   const ferrets = new MovingFerrets();
-  ferrets.add({ id: ferretId('f1'), mode: 'auto', state: 'working', runtime: LIMITED });
+  const conversation = fakeConversation();
+  if (options.lead === true) ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
+  ferrets.add({
+    id: ferretId('f1'),
+    mode: 'auto',
+    state: 'working',
+    runtime: LIMITED,
+    ...(options.lead === true ? { parent: ferretId('boss') } : {}),
+  });
   ferrets.setPaneLimits([
     {
       ferret: ferretId('f1'),
@@ -78,7 +88,7 @@ function world(
     createWardenSubsystem({
       kernel: fake.kernel,
       ferrets,
-      conversation: fakeConversation(),
+      conversation,
       asks,
       usage: () => undefined,
       board: () => undefined,
@@ -117,6 +127,11 @@ function world(
     /** The owner answers: as the host's admin token, the only caller whose answer the Warden's apply accepts as theirs. */
     approve: async (ref: AskRef, requestId = 'approve-1') =>
       await store.view('asks').answer(ref, { effect: 'approve' }, { requestId, by: 'host' }),
+    /** The owner says No. */
+    reject: async (ref: AskRef, requestId = 'reject-1') =>
+      await store.view('asks').answer(ref, { effect: 'reject' }, { requestId, by: 'host' }),
+    /** What was typed to a ferret. */
+    typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
     /** Anyone else answering the same ask. */
     approveAs: async (ref: AskRef, by: string) =>
       await store.view('asks').answer(ref, { effect: 'approve' }, { requestId: `as-${by}`, by }),
@@ -163,6 +178,40 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     should(w.ferrets.moves.map(move => [move.ferret, move.runtime])).eql([['f1', 'claude-b-wrapper']]);
     should(w.ferrets.moves[0]?.options.actor).equal('warden');
     should(w.ferrets.moves[0]?.options.forceInflight).be.undefined();
+  });
+
+  it('should tell the lead once why it was only proposed, and again when the owner says No', async () => {
+    // Arrange
+    const w = world({ held: false, lead: true });
+
+    // Act
+    await w.sweep();
+    await w.sweep();
+    const [asked] = await w.proposals();
+    await w.reject(asked!.ref);
+
+    // Assert
+    const typed = await w.typedTo('boss');
+    should(typed).have.length(2);
+    should(typed[0]).containEql('was not moved from claude-a-wrapper to claude-b-wrapper');
+    should(typed[0]).containEql('claude-b-wrapper has no fresh reading');
+    should(typed[0]).containEql('`fy ferret move f1 -a claude-b-wrapper`');
+    should(typed[1]).containEql('The owner said No');
+    should(w.ferrets.moves).eql([]);
+  });
+
+  it('should tell nobody when the ferret has no lead and the owner already holds the approval', async () => {
+    // Arrange
+    const w = world({ held: false });
+
+    // Act
+    await w.sweep();
+    const [asked] = await w.proposals();
+    await w.reject(asked!.ref);
+
+    // Assert
+    should(await w.typedTo('boss')).eql([]);
+    should(await w.typedTo('f1')).eql([]);
   });
 
   it('should refuse an approval from anyone but the owner, and leave the ferret where it is', async () => {

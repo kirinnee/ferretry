@@ -1,0 +1,187 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { findAll } from '../../daemon/ask-reads.ts';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import type { FerretSummary } from '@ferretry/core-ferrets/contract';
+import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
+import { instantFromEpochMs } from '@ferretry/std';
+import { createWardenSubsystem } from '../../daemon/subsystem.ts';
+import { StateLeadTold } from '../../daemon/adapters/state-store.ts';
+import { wardenAsks } from '../support/asks.ts';
+import { fakeKernel, wardenConfig } from '../support/kernel.ts';
+
+/**
+ * The lead hears what became of a ferret that died, through the real subsystem: one message through Conversation to the
+ * live autonomous lead, a quiet notice for the owner when nobody leads the ferret, and never more than one per death.
+ */
+
+const DIED_AT = Date.parse('2026-11-07T11:59:00.000Z');
+
+function world(
+  options: {
+    /** `false`: the machine's Auto-resume is off, so the dead ferret is left (and its lead says why). */
+    readonly autoResume?: boolean;
+    readonly parent?: { readonly state?: FerretSummary['state']; readonly mode?: 'auto' | 'interactive' };
+    /** The dead ferret's own parent id; absent: it is a top-level ferret. */
+    readonly orphan?: boolean;
+  } = {},
+) {
+  const fake = fakeKernel({ config: wardenConfig(), start: '2026-11-07T12:00:00.000Z' });
+  const ferrets = new FakeFerrets();
+  const conversation = fakeConversation();
+  const { store, asks } = wardenAsks();
+  if (options.parent !== undefined)
+    ferrets.add({
+      id: ferretId('boss'),
+      mode: options.parent.mode ?? 'auto',
+      state: options.parent.state ?? 'working',
+    });
+  ferrets.add({
+    id: ferretId('dead'),
+    mode: 'auto',
+    state: 'stopped',
+    stateAt: instantFromEpochMs(DIED_AT),
+    cause: { kind: 'terminal_gone' },
+    ...(options.parent === undefined ? {} : { parent: ferretId('boss') }),
+  });
+  const runtimes = fakeRuntimes();
+  runtimes.setAutoResume(options.autoResume ?? true);
+  const subsystem = createWardenSubsystem({
+    kernel: fake.kernel,
+    ferrets,
+    conversation,
+    asks,
+    usage: () => undefined,
+    board: () => undefined,
+    runtimes: () => runtimes,
+  });
+  return {
+    ...fake,
+    ferrets,
+    asks,
+    store,
+    sweep: async () => await subsystem.run(false),
+    /** What was typed to a ferret, as its messages. */
+    typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
+    /** The quiet notices on the owner's list that tell of a death. */
+    notices: async () =>
+      (
+        await Promise.all(
+          (
+            await findAll(asks, { state: ['open'] })
+          ).map(async ask => ({
+            title: ask.title,
+            key: String((await asks.show(ask.id))?.raiseKey),
+          })),
+        )
+      ).filter(ask => ask.key.includes('warden-lead-report')),
+  };
+}
+
+describe('a ferret that died, and its lead', () => {
+  it('should tell its live autonomous lead once, with the real reason and the commands, however many sweeps see it', async () => {
+    // Arrange
+    const w = world({ autoResume: false, parent: {} });
+
+    // Act
+    await w.sweep();
+    await w.sweep();
+    await w.sweep();
+
+    // Assert
+    const typed = await w.typedTo('boss');
+    should(typed).have.length(1);
+    should(typed[0]).containEql('Warden notice about your ferret dead (dead)');
+    should(typed[0]).containEql('Auto-resume after restart is switched off');
+    should(typed[0]).containEql('`fy resume dead`');
+    should(typed[0]).containEql('`fy ferret move dead -a <runtime>`');
+    should(await w.notices()).eql([]);
+    should(await w.typedTo('dead')).eql([]);
+  });
+
+  it('should give the owner one quiet notice when nobody leads the ferret, and type into no ferret', async () => {
+    // Arrange
+    const w = world({ autoResume: false });
+
+    // Act
+    await w.sweep();
+    await w.sweep();
+
+    // Assert
+    const notices = await w.notices();
+    should(notices).have.length(1);
+    should(notices[0]?.title).containEql('dead');
+    should(await w.typedTo('dead')).eql([]);
+  });
+
+  it('should never type into an interactive lead: its lead is the owner, who is told quietly', async () => {
+    // Arrange
+    const w = world({ autoResume: false, parent: { mode: 'interactive' } });
+
+    // Act
+    await w.sweep();
+
+    // Assert
+    should(await w.typedTo('boss')).eql([]);
+    should(await w.notices()).have.length(1);
+  });
+
+  it('should tell the lead once when the Warden did revive the ferret, and the owner nothing', async () => {
+    // Arrange
+    const w = world({ parent: {} });
+
+    // Act
+    await w.sweep();
+    await w.sweep();
+
+    // Assert
+    should(w.ferrets.resumes.map(entry => entry.ferret)).eql([ferretId('dead')]);
+    const typed = await w.typedTo('boss');
+    should(typed).have.length(1);
+    should(typed[0]).containEql('The Warden has started it again');
+    should(await w.notices()).eql([]);
+  });
+
+  it('should tell the owner nothing when a top-level ferret was revived', async () => {
+    // Arrange
+    const w = world();
+
+    // Act
+    await w.sweep();
+
+    // Assert
+    should(w.ferrets.resumes).have.length(1);
+    should(await w.notices()).eql([]);
+  });
+
+  it('should tell the owner quietly, once, when the lead it told has finished', async () => {
+    // Arrange
+    const w = world({ autoResume: false, parent: {} });
+    await w.sweep();
+
+    // Act: the lead finishes, and the same death is seen again.
+    await w.ferrets.stop(ferretId('boss'), 'polite', 'done');
+    await w.sweep();
+    await w.sweep();
+
+    // Assert
+    should(await w.typedTo('boss')).have.length(1);
+    should(await w.notices()).have.length(1);
+  });
+});
+
+describe('the memory of what was told', () => {
+  it('should be kept beside the sweep’s memory and never read as part of it', async () => {
+    // Arrange
+    const w = world({ autoResume: false, parent: {} });
+
+    // Act
+    await w.sweep();
+
+    // Assert
+    const told = (await new StateLeadTold(w.kernel.state).read()) as Record<string, { to: string; lead?: string }>;
+    should(Object.keys(told)).eql([`dead:died:dead@${new Date(DIED_AT).toISOString()}`]);
+    should(Object.values(told)[0]).containEql({ to: 'lead', lead: 'boss' });
+  });
+});

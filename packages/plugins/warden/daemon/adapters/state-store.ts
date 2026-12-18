@@ -2,6 +2,7 @@ import type { StatePort } from '@ferretry/kernel/contract';
 import { WARDEN_STATE } from '../../contract/index.ts';
 import type {
   AutoMoveMemory,
+  LeadToldMemory,
   ListedNoticesStore,
   MachineMembersStore,
   WardenRuntimeState,
@@ -9,6 +10,8 @@ import type {
 } from '../lib/index.ts';
 
 const AUTO_MOVE_KEY = 'autoMoveMemory';
+/** What the Warden told each ferret's lead, by cause (`lead-teller.ts`): kept in the same file under its own key. */
+const LEAD_TOLD_KEY = 'leadTold';
 /** The members each machine notice listed (`machine-notices.ts`), by notice ref: kept in the same file under its own key. */
 const NOTICE_KEY = 'machineNotices';
 /** What each machine notice last raised, by ref (`machine-notices.ts`), so a notice the owner closed stays closed after a restart. */
@@ -36,6 +39,7 @@ export class StateWardenStateStore implements WardenStateStore {
     const {
       format: _format,
       [AUTO_MOVE_KEY]: _ledger,
+      [LEAD_TOLD_KEY]: _told,
       [NOTICE_KEY]: _notices,
       [LISTED_KEY]: _listed,
       ...sweep
@@ -47,11 +51,13 @@ export class StateWardenStateStore implements WardenStateStore {
     const written = await this.state.update(WARDEN_STATE, current => {
       const kept = current as Record<string, unknown> | undefined;
       const ledger = kept?.[AUTO_MOVE_KEY];
+      const told = kept?.[LEAD_TOLD_KEY];
       const notices = kept?.[NOTICE_KEY];
       const listed = kept?.[LISTED_KEY];
       return {
         ...state,
         ...(ledger === undefined ? {} : { [AUTO_MOVE_KEY]: ledger }),
+        ...(told === undefined ? {} : { [LEAD_TOLD_KEY]: told }),
         ...(notices === undefined ? {} : { [NOTICE_KEY]: notices }),
         ...(listed === undefined ? {} : { [LISTED_KEY]: listed }),
         format: 1 as const,
@@ -75,6 +81,26 @@ export class StateAutoMoveLedger {
     const written = await this.state.update(WARDEN_STATE, current => ({
       ...(current as Record<string, unknown> | undefined),
       [AUTO_MOVE_KEY]: memory,
+      format: 1 as const,
+    }));
+    if (!written.ok) throw new WardenStateDamaged(written.error.sentence);
+  }
+}
+
+/** What each lead was told about each cause, kept in the sweep's file under `leadTold`. */
+export class StateLeadTold {
+  constructor(private readonly state: StatePort) {}
+
+  async read(): Promise<unknown> {
+    const read = await this.state.read(WARDEN_STATE);
+    if (!read.ok) throw new WardenStateDamaged(read.error.sentence);
+    return (read.value as Record<string, unknown> | undefined)?.[LEAD_TOLD_KEY];
+  }
+
+  async write(memory: LeadToldMemory): Promise<void> {
+    const written = await this.state.update(WARDEN_STATE, current => ({
+      ...(current as Record<string, unknown> | undefined),
+      [LEAD_TOLD_KEY]: memory,
       format: 1 as const,
     }));
     if (!written.ok) throw new WardenStateDamaged(written.error.sentence);

@@ -8,6 +8,7 @@ import { StateWardenReportFiles, reportInstantMs } from '../../daemon/adapters/r
 import { WardenReportReader } from '../../daemon/adapters/report-reader.ts';
 import {
   StateAutoMoveLedger,
+  StateLeadTold,
   StateListedNotices,
   StateMachineMembers,
   StateWardenStateStore,
@@ -58,6 +59,48 @@ describe('the sweep memory and the move ledger', () => {
 
     // Assert
     await writing.then(
+      () => should.fail('', '', 'the write should have been refused'),
+      (error: Error) => should(error.name).equal('WardenStateDamaged'),
+    );
+  });
+});
+
+describe('what each lead was told', () => {
+  it('should be kept beside the sweep memory and the ledger, each keeping what the others wrote', async () => {
+    // Arrange
+    const state = wardenState();
+    const told = new StateLeadTold(state);
+    const store = new StateWardenStateStore(state);
+    const ledger = new StateAutoMoveLedger(state);
+    const memory = { 'wren:died:wren@1': { at: '2026-11-06T09:00:00.000Z', to: 'lead', lead: 'boss' } } as const;
+
+    // Act: every writer in turn.
+    should(await told.read()).be.undefined();
+    await told.write(memory);
+    await store.write({ lastSweepAt: '2026-11-06T09:10:00.000Z' } as never);
+    await ledger.write({ moves: [] } as never);
+    await store.write({ lastSweepAt: '2026-11-06T09:20:00.000Z' } as never);
+
+    // Assert
+    should(await told.read()).eql(memory);
+    const sweep = (await store.read()) as Record<string, unknown>;
+    should(sweep.lastSweepAt).equal('2026-11-06T09:20:00.000Z');
+    should(sweep).not.have.property('leadTold');
+    should(await ledger.read()).eql({ moves: [] });
+  });
+
+  it('should never read a damaged file as nothing told, and never write over it', async () => {
+    // Arrange
+    const state = wardenState();
+    state.folder.plant(WARDEN_STATE, '{not json');
+    const told = new StateLeadTold(state);
+
+    // Act, Assert
+    await told.read().then(
+      () => should.fail('', '', 'the read should have been refused'),
+      (error: Error) => should(error.name).equal('WardenStateDamaged'),
+    );
+    await told.write({}).then(
       () => should.fail('', '', 'the write should have been refused'),
       (error: Error) => should(error.name).equal('WardenStateDamaged'),
     );

@@ -24,6 +24,7 @@ import {
   StateWardenJevCheckLog,
   StateWardenReportFiles,
   StateAutoMoveLedger,
+  StateLeadTold,
   StateWardenStateStore,
   WardenReportReader,
   runtimesWardenAgents,
@@ -73,6 +74,7 @@ import {
   parseAutoMoveMemory,
   waitingFerrets,
   WardenAutoMoveService,
+  WardenLeadTeller,
   COMMAND_PROMPT_REF,
   WardenCommandPrompts,
   WardenDialogClear,
@@ -250,6 +252,29 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     return on;
   };
 
+  // ── telling the lead: a ferret that died, a move that was refused, a ferret that cannot move (`lead-teller.ts`) ─────────
+  // One message per ferret and cause, through the ordinary send path to the live autonomous lead; where nobody leads the
+  // ferret (top-level, an interactive lead, a lead gone) the owner gets a QUIET notice on their agenda, never a phone buzz.
+  const leadTeller = new WardenLeadTeller({
+    fleet: fleetNow,
+    nudge: async (lead, message) => {
+      await remedies.nudge(lead, message);
+    },
+    noteOwner: async notice =>
+      (
+        await agenda.noticeOutcome(notice.sessionId, {
+          sourceRef: notice.sourceRef,
+          subject: notice.subject,
+          why: notice.why,
+          context: 'A ferret died, or could not be moved, and no ferret leads it, so the Warden is telling you.',
+          howToResolve: 'Nothing to answer. The commands above are yours to run if you want to act on it.',
+        })
+      ).write,
+    memory: new StateLeadTold(kernel.state),
+    journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+    nowMs,
+  });
+
   // ── auto-revive: today's default-on revive, resuming through Ferrets under today's automatic refusals ─────────────
   // It revives only a ferret that DIED (status `failed`, its last terminal event an abnormal exit: `classifyEnd`). What
   // the session journal said is now Ferrets' own `FerretSummary.cause`, read back as that one event (`reviveEventsOf`).
@@ -293,6 +318,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       );
     },
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+    lead: async request => await leadTeller.tell(request),
   });
 
   // ── investigators ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -374,6 +400,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
     movedByItself: async sessionId => await agenda.withdrawMoveProposals(sessionId),
+    lead: async request => await leadTeller.tell(request),
     facts: async () => await facts.facts(),
     // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
     // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to move.
@@ -466,6 +493,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       const proposal = proposalOfKey(answer.raiseKey);
       if (proposal === undefined) return 'applied';
       if (!isOwner(answer.by)) return { refused: 'Only you can approve moving a ferret to another login.' };
+      // The owner's No is told to the ferret's lead: it must not wait for a move that will not come.
+      if (answer.answer.effect === 'reject') await autoMove.declined(proposal);
       if (answer.answer.effect !== 'approve') return 'applied';
       const config = parseStoredWardenConfig(await configStore.read()).config;
       const moved = await autoMove.approve(proposal, config, nowMs());

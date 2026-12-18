@@ -1,0 +1,612 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
+import type { AgentJob, FleetCredentialView } from '../../daemon/lib/foreign.ts';
+import {
+  type AutoMoveMemory,
+  EMPTY_AUTO_MOVE_MEMORY,
+  endKey,
+  type LoginEndRecord,
+  recordMove,
+} from '../../daemon/lib/auto-move.ts';
+import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
+import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
+import type { MoveProposal } from '../../daemon/lib/move-proposal.ts';
+import type { WardenSessionView } from '../../daemon/lib/types.ts';
+import { credential, facts, runtime, tool } from '../support/pack.ts';
+
+/** The lead hears why a ferret was not moved, or cannot be: the real sentence, once, and what it can do. */
+
+const NOW = Date.parse('2026-12-18T18:00:00.000Z');
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const FACTS_NOW = new Date(NOW).toISOString();
+
+const config = (
+  autoMove: Partial<WardenConfig['autoMove']> = {},
+  resume = false,
+  when: WardenConfig['autoMove']['when'] = ['rate_limited', 'budget_exceeded'],
+): WardenConfig => ({
+  ...DEFAULT_WARDEN_CONFIG,
+  mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, resume },
+  autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true, when, ...autoMove },
+});
+
+const limited = (resetAt?: number, agent = 'claude-a-wrapper'): WardenSessionView =>
+  ({
+    config: { id: 's1', mode: 'auto', agent, harness: 'claude' },
+    state: { status: 'rate_limited', ...(resetAt === undefined ? {} : { quota: { resetAt } }) },
+    hasLiveMonitor: true,
+  }) as WardenSessionView;
+
+const marked = (id: string, extra: Partial<FleetCredentialView> = {}): FleetCredentialView =>
+  credential(id, { allowAutoMove: true, usage: { fiveHour: { usedPercent: 10 }, weekly: {} }, ...extra });
+
+/** a and b both marked "Allow automatic moves", b measured now. */
+const markedPair = facts({
+  now: FACTS_NOW,
+  runtimes: [runtime('claude-a'), runtime('claude-b')],
+  credentials: [marked('claude-a-login'), marked('claude-b-login')],
+  tools: [tool('claude', true)],
+});
+
+/** a alone marked: b is a stranger the owner has not allowed. */
+const unmarkedPair = facts({
+  now: FACTS_NOW,
+  runtimes: [runtime('claude-a'), runtime('claude-b')],
+  credentials: [
+    marked('claude-a-login'),
+    credential('claude-b-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+  ],
+  tools: [tool('claude', true)],
+});
+
+/** b was never read: it has no usage number at all. */
+const unreadPair = facts({
+  now: FACTS_NOW,
+  runtimes: [runtime('claude-a'), runtime('claude-b')],
+  credentials: [marked('claude-a-login'), marked('claude-b-login', { usage: { fiveHour: {}, weekly: {} } })],
+  tools: [tool('claude', true)],
+});
+
+/** Every other login is switched off: no login can take it. */
+const nowhere = facts({
+  now: FACTS_NOW,
+  runtimes: [runtime('claude-a'), runtime('claude-b', { disabled: { source: 'runtime' } })],
+  credentials: [credential('claude-a-login'), credential('claude-b-login')],
+  tools: [tool('claude', true)],
+});
+
+const job: AgentJob = { pid: 4242, command: 'bun run dev' };
+
+interface Options {
+  readonly facts?: () => Promise<ReturnType<typeof facts>>;
+  readonly jobs?: readonly AgentJob[];
+  readonly survivors?: readonly AgentJob[];
+  readonly move?: () => Promise<void>;
+  readonly resume?: () => Promise<void>;
+  readonly propose?: () => 'raised' | { readonly refused: string };
+  readonly ledger?: unknown;
+  readonly hold?: string;
+  readonly noLead?: boolean;
+  readonly agentOf?: (sessionId: string) => string | undefined;
+}
+
+function rig(options: Options = {}) {
+  const told: LeadRequest[] = [];
+  const proposed: MoveProposal[] = [];
+  const notices: string[] = [];
+  const agents = new Map([['s1', 'claude-a-wrapper']]);
+  let ledger: unknown = options.ledger;
+  const service = new WardenAutoMoveService({
+    facts: options.facts ?? (async () => markedPair),
+    ownerHold: async () => options.hold,
+    blockingJobs: async () => options.jobs ?? [],
+    stopJobs: async () => ({ stopped: [], survivors: options.survivors ?? [] }),
+    move: async (sessionId, request) => {
+      await options.move?.();
+      agents.set(sessionId, request.agent);
+    },
+    propose: async proposal => {
+      proposed.push(proposal);
+      return options.propose?.() ?? 'raised';
+    },
+    resume: async () => {
+      await options.resume?.();
+    },
+    agentOf: async sessionId => (options.agentOf === undefined ? agents.get(sessionId) : options.agentOf(sessionId)),
+    ledger: {
+      read: async () => ledger,
+      write: async memory => {
+        ledger = memory;
+      },
+    },
+    notifyOwner: async notice => {
+      notices.push(notice.subject);
+    },
+    emit: async () => undefined,
+    journal: { record: () => undefined },
+    ...(options.noLead === true
+      ? {}
+      : {
+          lead: async (request: LeadRequest): Promise<LeadOutcome> => {
+            told.push(request);
+            return 'lead';
+          },
+        }),
+  });
+  const run = async (fleet: readonly WardenSessionView[], settings = config(), nowMs = NOW) =>
+    await service.run({ fleet, config: settings, nowMs });
+  return { service, told, proposed, notices, agents, run, ledger: () => ledger as AutoMoveMemory };
+}
+
+const why = (request: LeadRequest | undefined) =>
+  request?.cause.kind === 'move_rejected' || request?.cause.kind === 'cannot_move' ? request.cause.why : undefined;
+
+describe('a move that was only proposed: the lead hears why', () => {
+  it('should say the pair is not both marked "Allow automatic moves", and tell once however many sweeps see it', async () => {
+    // Arrange
+    const r = rig({ facts: async () => unmarkedPair });
+
+    // Act
+    await r.run([limited()]);
+    await r.run([limited()], config(), NOW + MINUTE);
+    await r.run([limited()], config(), NOW + 2 * MINUTE);
+
+    // Assert
+    should(r.told).have.length(1);
+    should(r.told[0]).containEql({
+      sessionId: 's1',
+      causeKey: 'claude-a-wrapper->claude-b-wrapper',
+      ownerFallback: false,
+    });
+    should(r.told[0]?.cause).containEql({
+      kind: 'move_rejected',
+      from: 'claude-a-wrapper',
+      to: 'claude-b-wrapper',
+      because: 'claude-a-wrapper hit its usage limit',
+    });
+    should(why(r.told[0])).eql({ code: 'not_allowed' });
+  });
+
+  it('should say the target has no fresh reading, in the reading’s own words', async () => {
+    // Arrange
+    const r = rig({ facts: async () => unreadPair });
+
+    // Act
+    await r.run([limited()]);
+
+    // Assert
+    const reason = why(r.told[0]);
+    should(reason).containEql({ code: 'no_fresh_reading' });
+    should((reason as { reading: string }).reading).startWith('no fresh reading');
+  });
+
+  it('should tell the lead when the reset is known, and say the Warden resumes it there only if it may', async () => {
+    // Arrange
+    const reset = NOW + 2 * HOUR;
+    const mayResume = rig({ facts: async () => unmarkedPair });
+    const mayNot = rig({ facts: async () => unmarkedPair });
+
+    // Act
+    await mayResume.run([limited(reset)], config({}, true));
+    await mayNot.run([limited(reset)], config({}, false));
+
+    // Assert
+    should(mayResume.told[0]?.cause).containEql({ resetAt: reset, resumesItself: true });
+    should(mayNot.told[0]?.cause).containEql({ resetAt: reset });
+    should(mayNot.told[0]?.cause).not.have.property('resumesItself');
+  });
+
+  it('should offer no reset time when the reset has already passed', async () => {
+    // Arrange
+    const r = rig({ facts: async () => unmarkedPair });
+
+    // Act
+    await r.run([limited(NOW - MINUTE)]);
+
+    // Assert
+    should(r.told[0]?.cause).not.have.property('resetAt');
+  });
+
+  it('should tell nobody when both logins are marked and the Warden simply moves it', async () => {
+    // Arrange
+    const r = rig();
+
+    // Act
+    const result = await r.run([limited()]);
+
+    // Assert
+    should(result.actions.map(action => action.outcome)).eql(['done']);
+    should(r.told).have.length(0);
+  });
+
+  it('should say when the proposal could not be raised, once', async () => {
+    // Arrange
+    const r = rig({ facts: async () => unmarkedPair, propose: () => ({ refused: 'the board is full' }) });
+
+    // Act
+    await r.run([limited()]);
+    await r.run([limited()], config(), NOW + MINUTE);
+
+    // Assert
+    should(r.told).have.length(1);
+    should(why(r.told[0])).eql({
+      code: 'refused',
+      reason: 'it could not be proposed to the owner: the board is full',
+    });
+  });
+
+  it('should behave exactly as before when there is no way to tell a lead', async () => {
+    // Arrange
+    const r = rig({ facts: async () => unmarkedPair, noLead: true });
+
+    // Act
+    const result = await r.run([limited()]);
+
+    // Assert
+    should(result.actions.map(action => action.outcome)).eql(['held']);
+    should(r.proposed).have.length(1);
+  });
+});
+
+describe('the owner said No, or approving it was refused: the lead hears it', () => {
+  const proposal: MoveProposal = {
+    sessionId: 's1',
+    from: 'claude-a-wrapper',
+    to: 'claude-b-wrapper',
+    trigger: 'rate_limited',
+    episode: 'r1',
+  };
+
+  it('should hear the owner’s No, once, in the words of the limit', async () => {
+    // Arrange
+    const r = rig();
+
+    // Act
+    await r.service.declined(proposal);
+    await r.service.declined({ ...proposal, trigger: 'budget_exceeded' });
+    await r.service.declined({ ...proposal, trigger: 'login_ended' });
+    await r.service.declined({ ...proposal, trigger: 'verdict' });
+
+    // Assert
+    should(r.told.map(request => request.causeKey)).eql(Array(4).fill('claude-a-wrapper->claude-b-wrapper:declined'));
+    should(r.told.map(request => (request.cause as { because: string }).because)).eql([
+      'claude-a-wrapper hit its usage limit',
+      'claude-a-wrapper passed its hard spend budget on this machine',
+      'claude-a-wrapper ended and needs signing in again',
+      "the Warden's investigation found it stuck on claude-a-wrapper",
+    ]);
+    should(why(r.told[0])).eql({ code: 'owner_declined' });
+    should(r.told[0]?.ownerFallback).equal(false);
+  });
+
+  it('should hear why an approved move was refused, and nothing when it was made', async () => {
+    // Arrange: the ferret has since moved off claude-a.
+    const gone = rig({ agentOf: () => 'claude-c-wrapper' });
+    const moved = rig();
+
+    // Act
+    const refused = await gone.service.approve(proposal, config(), NOW);
+    const done = await moved.service.approve(proposal, config(), NOW);
+
+    // Assert
+    should(refused).eql({ refused: 'it is no longer on claude-a-wrapper, so it was not moved' });
+    should(gone.told).have.length(1);
+    should(gone.told[0]?.causeKey).startWith('claude-a-wrapper->claude-b-wrapper:approve:it is no longer on');
+    should(why(gone.told[0])).eql({
+      code: 'refused',
+      reason: 'it is no longer on claude-a-wrapper, so it was not moved',
+    });
+    should(done).equal('moved');
+    should(moved.told).have.length(0);
+  });
+});
+
+describe('a ferret that cannot be moved: the lead hears why', () => {
+  it('should say no login could take it, with every login tried, and the reset it waits for', async () => {
+    // Arrange
+    const reset = NOW + 3 * HOUR;
+    const r = rig({ facts: async () => nowhere });
+
+    // Act
+    await r.run([limited(reset)], config({}, true));
+    await r.run([limited(reset)], config({}, true), NOW + MINUTE);
+
+    // Assert
+    should(r.told).have.length(1);
+    should(r.told[0]?.cause).containEql({ kind: 'cannot_move', from: 'claude-a-wrapper', resetAt: reset });
+    should(why(r.told[0])).containEql({ code: 'no_login' });
+    should((why(r.told[0]) as { tried: string }).tried).startWith('Tried');
+    should(r.told[0]?.ownerFallback).equal(false);
+    should(r.notices).have.length(1);
+  });
+
+  it('should say nothing about a reset when no reading gave one', async () => {
+    // Arrange
+    const r = rig({ facts: async () => nowhere });
+
+    // Act
+    await r.run([limited()]);
+
+    // Assert
+    should(r.told[0]?.cause).not.have.property('resetAt');
+  });
+
+  it('should hear that the hourly cap stopped a move, with how many moves and the most allowed', async () => {
+    // Arrange
+    const ledger = recordMove(EMPTY_AUTO_MOVE_MEMORY, 's1', NOW - 5 * MINUTE);
+    const r = rig({ ledger });
+
+    // Act
+    await r.run([limited()], config({ maxMovesPerHour: 1 }));
+    await r.run([limited()], config({ maxMovesPerHour: 1 }), NOW + MINUTE);
+
+    // Assert
+    should(r.told).have.length(1);
+    should(why(r.told[0])).eql({ code: 'cap', moves: 1, max: 1 });
+    should(r.told[0]?.cause).not.have.property('to');
+    should(r.notices).have.length(1);
+  });
+
+  it('should hear that background jobs stand in the way of a move it was allowed to make', async () => {
+    // Arrange
+    const r = rig({ jobs: [job] });
+
+    // Act
+    await r.run([limited()]);
+    await r.run([limited()], config(), NOW + MINUTE);
+
+    // Assert
+    should(r.told).have.length(1);
+    should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)' });
+    should(r.told[0]?.cause).containEql({ to: 'claude-b-wrapper' });
+  });
+
+  it('should hear that jobs survived the Warden stopping them', async () => {
+    // Arrange
+    const r = rig({ jobs: [job], survivors: [job] });
+
+    // Act
+    await r.run([limited()], config({ forceStopBackground: true }));
+
+    // Assert
+    should(why(r.told[0])).eql({ code: 'survivors', jobs: 'pid 4242 (bun)' });
+    should(r.notices).have.length(1);
+  });
+
+  it('should hear that the move itself was refused, in Ferrets’ own words', async () => {
+    // Arrange
+    const r = rig({
+      move: async () => {
+        throw new Error('the pane is busy');
+      },
+    });
+
+    // Act
+    await r.run([limited(NOW + HOUR)], config({}, true));
+    await r.run([limited(NOW + HOUR)], config({}, true), NOW + MINUTE);
+
+    // Assert
+    should(r.told).have.length(1);
+    should(r.told[0]?.cause).containEql({
+      kind: 'cannot_move',
+      from: 'claude-a-wrapper',
+      because: 'claude-a-wrapper hit its usage limit',
+      resetAt: NOW + HOUR,
+      resumesItself: true,
+    });
+    should(why(r.told[0])).eql({ code: 'move_refused', to: 'claude-b-wrapper', reason: 'the pane is busy' });
+    should(r.told[0]?.causeKey).endWith('>claude-b-wrapper');
+    should(r.notices).have.length(1);
+  });
+
+  it('should hear of an unexpected failure, once, and not for a ferret held for the owner', async () => {
+    // Arrange
+    const failing = rig({
+      facts: async () => {
+        throw new Error('the usage feed broke');
+      },
+    });
+    const held = rig({ hold: 'it has an input open' });
+
+    // Act
+    await failing.run([limited()]);
+    await failing.run([limited()], config(), NOW + MINUTE);
+    await held.run([limited()]);
+
+    // Assert
+    should(failing.told).have.length(1);
+    should(why(failing.told[0])).eql({ code: 'unexpected', reason: 'the usage feed broke' });
+    should(held.told).have.length(0);
+  });
+
+  it('should hear that a resume Ferrets refused at the reset, and the owner’s list holds it when no ferret leads', async () => {
+    // Arrange
+    const r = rig({
+      facts: async () => nowhere,
+      resume: async () => {
+        throw new Error('its folder is gone');
+      },
+    });
+
+    // Act
+    await r.run([limited(NOW - MINUTE)], config({}, true));
+    await r.run([limited(NOW - MINUTE)], config({}, true), NOW + MINUTE);
+
+    // Assert
+    const resumes = r.told.filter(request => why(request)?.code === 'resume_refused');
+    should(resumes).have.length(1);
+    should(resumes[0]?.cause).containEql({ kind: 'cannot_move', from: 'claude-a-wrapper' });
+    should((resumes[0]!.cause as { because: string }).because).startWith('the claude-a-wrapper limit reset at ');
+    should((why(resumes[0]) as { reason: string }).reason).containEql('its folder is gone');
+    should(resumes[0]).not.have.property('ownerFallback');
+  });
+
+  it('should hear nothing when the ferret resumed fine at its reset', async () => {
+    // Arrange
+    const r = rig({ facts: async () => nowhere });
+
+    // Act
+    await r.run([limited(NOW - MINUTE)], config({}, true));
+
+    // Assert
+    should(r.told.filter(request => why(request)?.code === 'resume_refused')).have.length(0);
+  });
+});
+
+describe('a login that ended', () => {
+  const ENDED = { signIn: 3, reason: 'time_limit', since: '2026-12-18T13:17:00.000Z' };
+  const alone = (ended: boolean) =>
+    facts({
+      now: FACTS_NOW,
+      runtimes: [runtime('claude-4')],
+      credentials: [credential('claude-4-login', ended ? { ended: ENDED } : {})],
+      tools: [tool('claude', true)],
+    });
+  const onDead = (): WardenSessionView =>
+    ({
+      config: { id: 's1', mode: 'auto', agent: 'claude-4-wrapper', harness: 'claude' },
+      state: { status: 'running' },
+      hasLiveMonitor: true,
+    }) as WardenSessionView;
+  const endedConfig = (resume: boolean) => config({}, resume, ['login_ended']);
+
+  it('should hear that no login can take it and it waits, naming the login to sign in; never the owner’s list', async () => {
+    // Arrange
+    const r = rig({ facts: async () => alone(true) });
+    r.agents.set('s1', 'claude-4-wrapper');
+
+    // Act
+    await r.run([onDead()], endedConfig(true));
+    await r.run([onDead()], endedConfig(true), NOW + MINUTE);
+
+    // Assert
+    should(r.told).have.length(1);
+    should(r.told[0]?.ownerFallback).equal(false);
+    should(r.told[0]?.cause).containEql({ kind: 'cannot_move', from: 'claude-4-wrapper' });
+    should(why(r.told[0])).containEql({ code: 'parked', login: 'claude-4-login', resumesItself: true });
+    should(r.told[0]?.causeKey).startWith('login_ended|claude-4-wrapper|');
+  });
+
+  it('should not promise a resume when the owner does not let the Warden resume alone', async () => {
+    // Arrange
+    const r = rig({ facts: async () => alone(true) });
+    r.agents.set('s1', 'claude-4-wrapper');
+
+    // Act
+    await r.run([onDead()], endedConfig(false));
+
+    // Assert
+    should(why(r.told[0])).not.have.property('resumesItself');
+  });
+
+  it('should hear that the resume after it was signed in again was refused', async () => {
+    // Arrange
+    const key = endKey('s1', 'claude-4-login', ENDED.signIn);
+    const parked: LoginEndRecord = {
+      ferret: 's1',
+      login: 'claude-4-login',
+      signIn: ENDED.signIn,
+      agent: 'claude-4-wrapper',
+      phase: 'parked',
+      at: new Date(NOW - HOUR).toISOString(),
+    };
+    const r = rig({
+      facts: async () => alone(false),
+      ledger: { sessions: {}, ends: { [key]: parked } },
+      resume: async () => {
+        throw new Error('the pane is gone');
+      },
+    });
+    r.agents.set('s1', 'claude-4-wrapper');
+
+    // Act
+    await r.run([onDead()], endedConfig(true));
+
+    // Assert
+    should(r.told).have.length(1);
+    should(r.told[0]?.causeKey).equal(`${key}:resume`);
+    should(why(r.told[0])).eql({ code: 'resume_refused', reason: 'the pane is gone' });
+    should(r.told[0]?.cause).containEql({ because: 'claude-4-wrapper was signed in again' });
+    should(r.told[0]).not.have.property('ownerFallback');
+  });
+});
+
+describe('a verdict’s move (an investigation named a login)', () => {
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const };
+  const verdict = { sessionId: 's1', source, named: 'claude-b' };
+
+  it('should tell the lead the move was only proposed, once', async () => {
+    // Arrange
+    const r = rig();
+
+    // Act
+    const target = await r.service.failover(verdict, config(), NOW);
+
+    // Assert
+    should(target.agent).equal('claude-b-wrapper');
+    should(r.told).have.length(1);
+    should(r.told[0]?.cause).containEql({
+      kind: 'move_rejected',
+      from: 'claude-a-wrapper',
+      to: 'claude-b-wrapper',
+      because: "the Warden's investigation found it stuck on claude-a-wrapper",
+    });
+    should(why(r.told[0])).eql({ code: 'not_allowed' });
+  });
+
+  it('should say the target has no fresh reading when it has none', async () => {
+    // Arrange
+    const r = rig({ facts: async () => unreadPair });
+
+    // Act
+    await r.service.failover(verdict, config(), NOW);
+
+    // Assert
+    should(why(r.told[0])).containEql({ code: 'no_fresh_reading' });
+  });
+
+  it('should tell the lead the hourly cap refused it', async () => {
+    // Arrange
+    const r = rig({ ledger: recordMove(EMPTY_AUTO_MOVE_MEMORY, 's1', NOW - 5 * MINUTE) });
+
+    // Act
+    const refused = await r.service
+      .failover(verdict, config({ maxMovesPerHour: 1 }), NOW)
+      .catch((error: Error) => error);
+
+    // Assert
+    should((refused as Error).message).match(/^not moved: it was already moved once/);
+    should(why(r.told[0])).eql({ code: 'cap', moves: 1, max: 1 });
+  });
+
+  it('should tell the lead no login could take it, with the logins tried', async () => {
+    // Arrange
+    const r = rig({ facts: async () => nowhere });
+
+    // Act
+    const refused = await r.service.failover(verdict, config(), NOW).catch((error: Error) => error);
+
+    // Assert
+    should((refused as Error).message).match(/^no login could take it\./);
+    should(why(r.told[0])).containEql({ code: 'no_login' });
+    should((why(r.told[0]) as { tried: string }).tried).startWith('Tried');
+  });
+
+  it('should tell nobody of a failure that is not about where to go', async () => {
+    // Arrange
+    const r = rig({
+      facts: async () => {
+        throw new Error('no usage feed');
+      },
+    });
+
+    // Act
+    const refused = await r.service.failover(verdict, config(), NOW).catch((error: Error) => error);
+
+    // Assert
+    should((refused as Error).message).equal('no usage feed');
+    should(r.told).have.length(0);
+  });
+});
