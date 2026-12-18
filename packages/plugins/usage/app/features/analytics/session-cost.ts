@@ -57,6 +57,8 @@ export const sessionCost = (
   const members = [session, ...descendants];
   const input = session.inputTokens;
   const cached = session.cachedInputTokens;
+  // Input is uncached only, so the share of input read from cache is over every input part.
+  const allInput = input === null || cached === null ? null : input + cached + (session.cacheWriteInputTokens ?? 0);
   return {
     session,
     children: descendants.length,
@@ -64,6 +66,6 @@ export const sessionCost = (
     unpriced: members.filter(member => member.equivalentApiCostUsdMicros === null).length,
     models: analyticsModelShares(members),
     childrenPartial: treeTruncated,
-    cacheReadPercent: input !== null && cached !== null && input > 0 ? (100 * cached) / input : null,
+    cacheReadPercent: allInput !== null && cached !== null && allInput > 0 ? (100 * cached) / allInput : null,
   };
 };

@@ -127,7 +127,8 @@ function tokenFields(usage: FinishedAnalyticsSession['usage']): AnalyticsTokenFi
   );
   if (!requiredKnown) return UNKNOWN_TOKEN_FIELDS;
 
-  const tokens = inputTokens! + outputTokens!;
+  // One meaning (`TurnUsage`): input is uncached only, so the session's total is every count added.
+  const tokens = inputTokens! + cachedInputTokens! + cacheWriteInputTokens! + outputTokens!;
   if (!Number.isSafeInteger(tokens)) return UNKNOWN_TOKEN_FIELDS;
 
   return {

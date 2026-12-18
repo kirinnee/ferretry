@@ -546,6 +546,34 @@ describe('transcript', () => {
     should(parseUsage(lines).map(turn => [turn.turn, turn.model])).eql([[1, 'claude-opus-5-5']]);
   });
 
+  it("reads a real call as it is: input 148 is Anthropic's uncached input, the cache read stands beside it", () => {
+    const line = JSON.stringify({
+      type: 'assistant',
+      uuid: 'a9',
+      timestamp: '2026-11-01T10:00:09.000Z',
+      message: {
+        role: 'assistant',
+        content: [],
+        usage: {
+          input_tokens: 148,
+          output_tokens: 30,
+          cache_read_input_tokens: 12_992,
+          cache_creation_input_tokens: 0,
+        },
+      },
+    });
+    should(parseUsage(line)).eql([
+      {
+        turn: 1,
+        at: '2026-11-01T10:00:09.000Z',
+        inputTokens: 148,
+        outputTokens: 30,
+        cacheReadTokens: 12_992,
+        cacheWriteTokens: 0,
+      },
+    ]);
+  });
+
   it('reads what each assistant turn spent', () => {
     should(parseUsage([user, assistant].join('\n'))).eql([
       {

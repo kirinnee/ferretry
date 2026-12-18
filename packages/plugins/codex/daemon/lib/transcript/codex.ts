@@ -335,14 +335,20 @@ export class CodexTranscriptParser {
       const info = transcriptObject(payload.info) ?? {};
       const last = transcriptObject(info.last_token_usage) ?? {};
       const sessionTotalTokens = transcriptNumber(transcriptObject(info.total_token_usage)?.total_tokens);
-      const inputTokens = transcriptNumber(last.input_tokens);
+      // Codex's `input_tokens` INCLUDES the cached tokens. The record states input as the uncached part only (one
+      // meaning everywhere, see `TurnUsage`), so the cache is taken out here, where the vendor's meaning is known.
+      const grossInputTokens = transcriptNumber(last.input_tokens);
       const outputTokens = transcriptNumber(last.output_tokens);
       const cachedInputTokens = transcriptNumber(last.cached_input_tokens);
       const cacheCreationInputTokens = transcriptNumber(last.cache_write_input_tokens);
+      const inputTokens =
+        grossInputTokens === undefined
+          ? undefined
+          : Math.max(0, grossInputTokens - (cachedInputTokens ?? 0) - (cacheCreationInputTokens ?? 0));
       const reasoningTokens = transcriptNumber(last.reasoning_output_tokens);
       const contextWindow = transcriptNumber(info.model_context_window);
       const tokenValues = [
-        inputTokens,
+        grossInputTokens,
         outputTokens,
         cachedInputTokens,
         cacheCreationInputTokens,
@@ -351,7 +357,7 @@ export class CodexTranscriptParser {
       if (tokenValues.length === 0 || tokenValues.every(value => value === 0)) {
         return { events, issues, recognized: true };
       }
-      const contextParts = [inputTokens, outputTokens].filter((value): value is number => value !== undefined);
+      const contextParts = [grossInputTokens, outputTokens].filter((value): value is number => value !== undefined);
       const contextTokens =
         contextParts.length > 0 ? contextParts.reduce((total, value) => total + value, 0) : undefined;
       events.push({

@@ -84,7 +84,7 @@ describe('overviewRow', () => {
       agent: 'claude-auto-loge',
       machine: 'hostname-the-daemon-stamped',
       cwd: '/home/kirin/Workspace/ferretry/',
-      inputTokens: 1_000,
+      inputTokens: 300,
       cachedInputTokens: 600,
       cacheWriteInputTokens: 100,
       outputTokens: 50,
@@ -104,9 +104,14 @@ describe('overviewRow', () => {
     expect(tokenTotal(read.tokens!)).toBe(1_050);
   });
 
-  it('has no token split when any kind is missing, and never a negative uncached input', () => {
+  it('has no token split when any kind is missing, and keeps a cache count larger than the input as it is', () => {
     expect(row({ id: 'a', cacheWriteInputTokens: null }).tokens).toBeNull();
-    expect(row({ id: 'b', inputTokens: 10, cachedInputTokens: 20 }).tokens?.input).toBe(0);
+    expect(
+      row({ id: 'b', inputTokens: 148, cachedInputTokens: 12_992, cacheWriteInputTokens: 0 }).tokens,
+    ).toMatchObject({
+      input: 148,
+      cacheRead: 12_992,
+    });
     expect(row({ id: 'c', tree: 'root' }).tree).toBe('root');
   });
 
@@ -386,8 +391,9 @@ describe('sessionCost', () => {
     id: 'root',
     tree: 'root',
     equivalentApiCostUsdMicros: 40,
-    inputTokens: 100,
+    inputTokens: 84,
     cachedInputTokens: 16,
+    cacheWriteInputTokens: 0,
   });
   const tree = [
     root,
@@ -408,7 +414,9 @@ describe('sessionCost', () => {
     expect(cost.unpriced).toBe(1);
     expect(cost.cacheReadPercent).toBe(16);
     expect(cost.models.map(share => share.model)).toEqual(['claude-opus-5-5', 'sonnet']);
-    expect(sessionCost(rawRow({ id: 'x', inputTokens: 0 }), [], true)).toMatchObject({
+    expect(
+      sessionCost(rawRow({ id: 'x', inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0 }), [], true),
+    ).toMatchObject({
       childrenPartial: true,
       cacheReadPercent: null,
     });

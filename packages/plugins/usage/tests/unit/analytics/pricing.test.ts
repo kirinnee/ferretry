@@ -43,7 +43,7 @@ const openAiRate: AnalyticsPricingRate = {
 const usage: AnalyticsTokenUsage = {
   pricingModel: 'model-a-preview[1m]',
   createdAt: '2026-07-30T12:00:00+00:00',
-  inputTokens: 1_000_000,
+  inputTokens: 800_000,
   cachedInputTokens: 100_000,
   cacheWriteInputTokens: 100_000,
   outputTokens: 200_000,
@@ -153,7 +153,7 @@ describe('snapshotAnalyticsUsagePricing', () => {
   it('should charge reasoning tokens as a subset of output rather than in addition to it', () => {
     // THE ARITHMETIC DISTINGUISHES THE TWO READINGS. Codex reports `reasoning_output_tokens` as a
     // named part of its output total, so the output rate applies to what is LEFT after it:
-    //   (1_000_000 - 100_000 - 100_000) uncached @ 2   =  1_600_000
+    //   800_000 uncached input (the input figure itself, nothing subtracted) @ 2 = 1_600_000
     //   100_000 cached                            @ 0.2 =     20_000
     //   100_000 cache write                       @ 2.5 =    250_000
     //   (200_000 - 50_000) plain output           @ 10  =  1_500_000
@@ -274,7 +274,6 @@ describe('snapshotAnalyticsUsagePricing', () => {
     { patch: { createdAt: '2026-06-30T23:59:59Z' }, catalog: [openAiRate], reason: 'pricing_outside_validity_window' },
     { patch: { inputTokens: null }, catalog: [openAiRate], reason: 'incomplete_token_counts' },
     { patch: { outputTokens: -1 }, catalog: [openAiRate], reason: 'invalid_token_counts' },
-    { patch: { inputTokens: 1 }, catalog: [openAiRate], reason: 'negative_uncached_input' },
     // Reasoning is a subset of output, so a figure larger than the output it sits inside is evidence
     // this daemon cannot reconcile — not a licence to charge the difference at some other rate.
     { patch: { reasoningTokens: 200_001 }, catalog: [openAiRate], reason: 'negative_non_reasoning_output' },
@@ -317,5 +316,49 @@ describe('snapshotAnalyticsUsagePricing', () => {
     should(missing).have.property('reason', 'invalid_rate_table');
     should(invalid).have.property('reason', 'invalid_rate_table');
     should(overflow).have.property('reason', 'cost_out_of_range');
+  });
+});
+
+describe('snapshotAnalyticsUsagePricing: one meaning of input', () => {
+  // `inputTokens` is the UNCACHED input only; cache reads and writes are separate counts. Pricing charges each count at
+  // its own rate and subtracts nothing — a real Claude turn reads far more from cache than it sends fresh.
+  it('should charge a cache read larger than the input without subtracting it from the input', () => {
+    // Arrange: a real Claude turn (input 148, cache read 12,992) scaled by 1,000 so the cost is not rounded away
+    const claudeRate: AnalyticsPricingRate = {
+      ...openAiRate,
+      provider: 'anthropic',
+      rates: rates(5_000_000, 500_000, 25_000_000, { cacheWrite5m: 6_250_000, cacheWrite1h: 10_000_000 }),
+    };
+
+    // Act
+    const actual = snapshotAnalyticsUsagePricing(
+      {
+        ...usage,
+        inputTokens: 148_000,
+        cachedInputTokens: 12_992_000,
+        cacheWriteInputTokens: 0,
+        cacheWrite5mInputTokens: 0,
+        cacheWrite1hInputTokens: 0,
+        outputTokens: 0,
+      },
+      [claudeRate],
+    );
+
+    // Assert: 148_000 @ 5 = 740_000, plus 12_992_000 @ 0.5 = 6_496_000; nothing is taken off the input
+    should(actual).have.property('kind', 'priced');
+    if (actual.kind !== 'priced') throw new Error('expected priced usage');
+    should(actual.equivalentApiCostUsdMicros).equal(7_236_000);
+  });
+
+  it('should charge cache writes at the write rate and leave the input count alone', () => {
+    const actual = snapshotAnalyticsUsagePricing(
+      { ...usage, inputTokens: 10_000, cachedInputTokens: 0, cacheWriteInputTokens: 500_000, outputTokens: 0 },
+      [openAiRate],
+    );
+
+    should(actual).have.property('kind', 'priced');
+    if (actual.kind !== 'priced') throw new Error('expected priced usage');
+    // 10_000 @ 2 + 500_000 @ 2.5 = 20_000 + 1_250_000
+    should(actual.equivalentApiCostUsdMicros).equal(1_270_000);
   });
 });

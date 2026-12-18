@@ -5,6 +5,8 @@ import {
   ANALYTICS_INDEX_SCHEMA_VERSION,
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
+  CARRIED_SIGNATURE_PREFIX,
+  isCarriedSignature,
   decideAnalyticsIndexSchema,
   type AnalyticsIndexShape,
   type AnalyticsSignedEvidence,
@@ -201,5 +203,12 @@ describe('analyticsIngestSignature', () => {
     should(analyticsIngestSignature({ ...EVIDENCE, label: `a${nul}b`, cwd: 'c' }, fingerprint)).not.equal(
       analyticsIngestSignature({ ...EVIDENCE, label: 'a', cwd: `b${nul}c` }, fingerprint),
     );
+  });
+});
+
+describe('isCarriedSignature', () => {
+  it('should tell a signature carried from schema 4 from one this build computed', () => {
+    should(isCarriedSignature(`${CARRIED_SIGNATURE_PREFIX}0123abcd`)).be.true();
+    should(isCarriedSignature('0123abcd0123abcd0123abcd0123abcd')).be.false();
   });
 });

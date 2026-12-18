@@ -55,7 +55,7 @@ const ROOT = rawRow({
   tree: 'root',
   equivalentApiCostUsdMicros: 43_510_000,
   tokens: 10_800_000,
-  inputTokens: 1_000,
+  inputTokens: 840,
   cachedInputTokens: 160,
   contextEndPercent: 62,
   turns: 41,

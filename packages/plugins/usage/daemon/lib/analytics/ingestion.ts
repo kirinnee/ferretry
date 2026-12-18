@@ -9,6 +9,7 @@ import {
   type AnalyticsStoredSession,
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
+  isCarriedSignature,
 } from './store.ts';
 import { type AnalyticsTranscriptFold, foldAnalyticsTurns } from './turn-fold.ts';
 
@@ -456,8 +457,9 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const pending = stale.filter(entry => {
       const marker = stored.get(entry.session.id);
       const refused = this.refusals.get(entry.session.id);
+      // A row carried from schema 4 never matches the new signature, yet a refused re-fold of it stands for the same wait.
       return !(
-        marker?.signature === entry.signature &&
+        (marker?.signature === entry.signature || (marker !== undefined && isCarriedSignature(marker.signature))) &&
         refused?.signature === entry.signature &&
         nowMs - refused.atMs < REFUSAL_RETRY_MS
       );
@@ -476,9 +478,15 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       );
       for (const [index, result] of batch.entries()) {
         if (result.sourceError) sourceErrors += 1;
-        if (result.row.usageRefusal !== null) usageRefused += 1;
-        rows.push(result.row);
         const entry = due[start + index];
+        // A row carried over from schema 4 is the only evidence left of what that session spent: a re-fold that
+        // is refused leaves it exactly as it is, and only a fold that succeeds replaces it.
+        const kept =
+          entry !== undefined &&
+          result.row.usageRefusal !== null &&
+          isCarriedSignature(stored.get(entry.session.id)?.signature ?? '');
+        if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
+        if (!kept) rows.push(result.row);
         if (entry === undefined) continue;
         if (result.row.usageRefusal !== null && READ_REFUSALS.has(result.row.usageRefusal))
           this.refusals.set(entry.session.id, { signature: entry.signature, atMs: nowMs });

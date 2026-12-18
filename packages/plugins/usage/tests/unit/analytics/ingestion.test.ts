@@ -17,7 +17,7 @@ import type {
   AnalyticsStoredSession,
   AnalyticsStoreStatus,
 } from '../../../daemon/lib/analytics/store.ts';
-import { ANALYTICS_INDEX_SCHEMA_VERSION } from '../../../daemon/lib/analytics/store.ts';
+import { ANALYTICS_INDEX_SCHEMA_VERSION, CARRIED_SIGNATURE_PREFIX } from '../../../daemon/lib/analytics/store.ts';
 import { foldAnalyticsTurns, type TurnEvidence } from '../../../daemon/lib/analytics/turn-fold.ts';
 import type { TurnUsage } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -1087,5 +1087,40 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     // Assert
     should(summary.unchanged).equal(2);
     should(documentReads).equal(0);
+  });
+
+  it('should keep a row carried from schema 4 while its re-fold is refused, and replace it once the fold succeeds', async () => {
+    // A schema-4 row is the only evidence left of what the session cost; a transcript that is gone must not blank it.
+    // Arrange — a stored row whose signature carries the schema-4 mark, and a transcript that cannot be read.
+    let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
+    let evidence: TurnEvidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const test = harness([candidate({ id: 's1' })], async () => evidence, {
+      clock: { now: () => new Date(nowMs).toISOString() },
+    });
+    await test.service.ingest();
+    const proven = test.store.saved.get('s1')!;
+    test.store.saved.set('s1', { ...proven, signature: `${CARRIED_SIGNATURE_PREFIX}${proven.signature}` });
+    evidence = readEvidence([]);
+
+    // Act
+    const refused = await test.service.ingest();
+    nowMs += 60_000;
+    const waiting = await test.service.ingest();
+    nowMs += REFUSAL_RETRY_MS;
+    const again = await test.service.ingest();
+    evidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    nowMs += REFUSAL_RETRY_MS;
+    const folded = await test.service.ingest();
+
+    // Assert
+    should(refused.ingested).equal(0);
+    should(refused.usageRefused).equal(0);
+    should(waiting.deferred).equal(1);
+    should(again.deferred).equal(0);
+    should(again.ingested).equal(0);
+    should(folded.ingested).equal(1);
+    should(test.store.saved.get('s1')?.signature).equal(proven.signature);
+    should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
+    should(test.reads).deepEqual(['s1', 's1', 's1', 's1']);
   });
 });
