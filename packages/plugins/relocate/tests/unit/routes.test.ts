@@ -233,6 +233,57 @@ describe('a governed device is asked its passkey on this machine before a move o
     }
   });
 
+  test('a direct export without the source passkey is refused, and one preview carries its proof to one export', async () => {
+    let proved = false;
+    let standing: CallStanding | undefined = governed(() => proved);
+    const ferrets = fakeFerrets({ state: 'idle', source: fakeSource(), folder: undefined });
+    const host = await testHost({
+      plugins: [relocate],
+      fakes: { ferrets: ferrets.port },
+      gate: new StandInAdmission(
+        () => standing,
+        () => ({ ...DEFAULT_GATE_CONFIG, security: { ...DEFAULT_GATE_CONFIG.security, stepUpOnActions: false } }),
+      ),
+    });
+    const target = await newIdentity();
+    const exportTo = async (offerTarget: Awaited<ReturnType<typeof newIdentity>>) =>
+      await host.request('POST', `/v1/relocate/${FERRET}/export`, {
+        body: { offer: (await openOffer(offerTarget, { expiresAtMs: host.clock.nowMs() + 120_000 })).offer },
+      });
+    try {
+      // a valid offer, the grants, and no preview: the export asks for the passkey itself and stops nothing
+      const direct = await exportTo(target);
+      expect(direct.status).toBe(403);
+      expect(direct.json()).toMatchObject({
+        code: 'grant_step_up_required',
+        demand: { capability: 'fleet', axis: 'configure', act: 'relocate-ferret' },
+      });
+      expect(ferrets.calls).toEqual([]);
+      // a preview for ANOTHER machine does not authorize this one
+      proved = true;
+      const other = await newIdentity();
+      expect(
+        (await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { to: other.daemonId } })).status,
+      ).toBe(200);
+      proved = false;
+      expect((await exportTo(target)).status).toBe(403);
+      expect(ferrets.calls).toEqual([]);
+      // the preview for this machine does, once
+      proved = true;
+      expect(
+        (await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { to: target.daemonId } })).status,
+      ).toBe(200);
+      proved = false;
+      expect((await exportTo(target)).status).toBe(200);
+      expect(ferrets.calls).toEqual(['stop:polite']);
+      // the authorization was spent by that export: asking again, with no new preview or passkey, is refused
+      expect((await exportTo(target)).status).toBe(403);
+      expect(ferrets.calls).toEqual(['stop:polite']);
+    } finally {
+      await host.stop();
+    }
+  });
+
   test("the machine's own owner is asked nothing", async () => {
     const { host } = await started();
     expect((await host.request('POST', '/v1/relocate/offers', { as: owner() })).status).toBe(200);

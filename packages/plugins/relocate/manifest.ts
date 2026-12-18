@@ -1,5 +1,5 @@
 import { ACTIONS_ROW_SLOT, FERRET_LIST_ROW_MARK_SLOT, FerretsPort } from '@ferretry/core-ferrets/contract';
-import { cap } from '@ferretry/core-gate/contract';
+import { cap, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, route } from '@ferretry/kernel/manifest';
 import { MOVE_SOURCE_GIT_READS } from '@ferretry/kernel/contract';
 import { GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
@@ -60,7 +60,7 @@ export default definePlugin({
       route('POST /v1/relocate/:ferretId/preflight', {
         minimum: 'operator',
         caller: 'person',
-        capability: cap('fleet', 'configure'),
+        capability: cap('fleet', 'configure', { act: STEP_UP_ACTS.relocateFerret }),
         noStore: true,
         audit: { skip: 'a read: it lists what would move and changes nothing' },
         guard: { none: 'names, counts, sizes and fixed sentences; no file content, secret or transcript text' },
@@ -68,7 +68,7 @@ export default definePlugin({
       route('POST /v1/relocate/:ferretId/export', {
         minimum: 'operator',
         caller: 'person',
-        capability: cap('fleet', 'configure'),
+        capability: cap('fleet', 'configure', { act: STEP_UP_ACTS.relocateFerret }),
         noStore: true,
         audit: { record: RELOCATE_AUDIT.exported },
         guard: {
@@ -94,7 +94,7 @@ export default definePlugin({
       route('POST /v1/relocate/offers', {
         minimum: 'operator',
         caller: 'person',
-        capability: cap('fleet', 'configure'),
+        capability: cap('fleet', 'configure', { act: STEP_UP_ACTS.relocateFerret }),
         noStore: true,
         audit: { skip: 'opens a one-time public key in memory: nothing is written, nothing is read' },
         guard: { none: 'a public key and an id, signed by this daemon; the private key never leaves memory' },
