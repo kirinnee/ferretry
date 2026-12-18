@@ -1,0 +1,171 @@
+/**
+ * ACCOUNTS' REQUEST KIND: how this machine's approve-on-phone, recipe-suggestion and 2FA-key asks join the one Requests
+ * modal that Asks owns. Accounts owns the cards and how each is drawn and answered (the same hosts the ask page uses);
+ * Asks owns the queue, the seat, the tap and the dialog. The two meet only in the shell's request seam.
+ *
+ * - THE LIST is the machine's open asks that Accounts raised (the Agenda's one machine-wide read; each row's raise key
+ *   names its card, and is read once). A change is an ask changing.
+ * - EVERY CARD OPENS WITH ONE LINE saying which ferret wants which account, on which site and profile. Its words are facts
+ *   the daemon told this app (an approval, an account list), never the ask's text. A fact that cannot be read now (the
+ *   machine wants the owner's unlock) leaves its part out: the line still names the ferret, and the card inside says why.
+ * - A PHONE APPROVAL is rank 0 (it expires in seconds, like a typed code); a recipe or a key can wait (rank 1).
+ *
+ * The client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself. Task plans and
+ * rule suggestions stay on the ask page; so does everything the Agenda answers alone.
+ */
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { useMemo } from 'react';
+import type { AccountList } from '../../../contract/routes/index.ts';
+import { accountTitle } from '../../lib/accounts-screen.ts';
+import { recipeCardModel } from '../../lib/recipe-proposal-card.ts';
+import {
+  accountsRows,
+  FERRETS_ROUTE,
+  ferretLabel,
+  ferretNames,
+  headerLine,
+  phoneFacts,
+  raiseKeyOf,
+  REQUEST_LIST_QUERY,
+  REQUEST_LIST_ROUTE,
+  REQUEST_ONE_ROUTE,
+  REQUEST_TITLE,
+  type RequestCardRef,
+  type RequestFacts,
+  type RequestRow,
+  requestCardOf,
+  requestRank,
+} from '../../lib/sign-in-request.ts';
+import type { AccountsClient } from '../../shell.tsx';
+import { listPhoneApprovals, readAccounts, readSeedStage } from '../accounts/accounts-api.ts';
+import { TwoFactorSeedHost } from '../two-factor/two-factor-seed-host.tsx';
+import { PhoneApprovalHost } from './phone-approval-host.tsx';
+import { RecipeProposalHost } from './recipe-proposal-host.tsx';
+
+type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
+
+/** One listed ask that is a card this half draws. */
+interface Listed {
+  readonly row: RequestRow;
+  readonly ref: RequestCardRef;
+}
+
+/** What the facts reads found, each only when it could be read. */
+interface Found {
+  readonly names: ReadonlyMap<string, string>;
+  readonly approvals: readonly { readonly id: string; readonly facts: RequestFacts }[];
+  readonly accounts: AccountList | undefined;
+}
+
+/** The line every card opens with: which ferret wants which account, on which site and profile. */
+function RequestHeader({ facts }: { readonly facts: RequestFacts }) {
+  return (
+    <p
+      className="m-0 min-w-0 break-words rounded-panel border border-border bg-surface-2 px-3 py-2 text-cell font-medium text-fg"
+      data-request-header=""
+    >
+      {headerLine(facts)}
+    </p>
+  );
+}
+
+/** The header of one card from what the reads found; never more than the daemon said. */
+function factsOf({ row, ref }: Listed, found: Found, stage: { account: string } | undefined): RequestFacts {
+  const ferret = ferretLabel(found.names, row.from);
+  if (ref.kind === 'phone-approval') return found.approvals.find(each => each.id === ref.id)?.facts ?? { ferret };
+  const list = found.accounts;
+  if (list === undefined) return { ferret };
+  if (ref.kind === 'recipe-proposal') {
+    const model = recipeCardModel(list, ref.signIn, ref.proposal);
+    return model.kind === 'ready' || model.kind === 'stale'
+      ? { ferret, account: model.who, site: model.place }
+      : { ferret };
+  }
+  const account = list.accounts.find(each => each.id === stage?.account);
+  return account === undefined ? { ferret } : { ferret, account: accountTitle(account) };
+}
+
+/** The card, drawn: its header line, then the owner's own host (the same one the ask page uses). */
+function draw(client: AccountsClient, listed: Listed, facts: RequestFacts, hooks: { onDone: () => void }) {
+  const { ref } = listed;
+  const ferret = listed.row.from ?? '';
+  return (
+    <div className="flex min-w-0 flex-col gap-3" data-request-card={ref.kind}>
+      <RequestHeader facts={facts} />
+      {ref.kind === 'phone-approval' ? (
+        <PhoneApprovalHost approvalId={ref.id} client={client} ferret={ferret} onDone={hooks.onDone} />
+      ) : ref.kind === 'recipe-proposal' ? (
+        <RecipeProposalHost client={client} onDone={hooks.onDone} proposal={ref.proposal} signIn={ref.signIn} />
+      ) : (
+        <TwoFactorSeedHost client={client} item={{ twoFactorSeed: { stage: ref.stage } }} onDone={hooks.onDone} />
+      )}
+    </div>
+  );
+}
+
+/** The kind over one machine's client. The raise key of an ask never changes, so each is read once per kind. */
+export function signInRequestKind(client: KindClient): RequestKind {
+  const keys = new Map<string, string | undefined>();
+  const keyOf = async (ask: string): Promise<string | undefined> => {
+    if (keys.has(ask)) return keys.get(ask);
+    const key = raiseKeyOf(await client.call(REQUEST_ONE_ROUTE, { params: { ask }, quiet: true }));
+    keys.set(ask, key);
+    return key;
+  };
+  return {
+    list: async () => {
+      const page = await client.call(REQUEST_LIST_ROUTE, { query: REQUEST_LIST_QUERY, quiet: true });
+      const ours = await Promise.all(
+        accountsRows(page).map(async (row): Promise<Listed | undefined> => {
+          const ref = requestCardOf(await keyOf(row.ask).catch(() => undefined));
+          return ref === undefined ? undefined : { row, ref };
+        }),
+      );
+      const listed = ours.filter((each): each is Listed => each !== undefined);
+      if (listed.length === 0) return [];
+      // Facts are read quietly, each on its own: one the machine refuses (an unlock it waits for) leaves only its parts out.
+      const wants = (kind: RequestCardRef['kind']): boolean => listed.some(each => each.ref.kind === kind);
+      const [names, approvals, accounts] = await Promise.all([
+        client.call(FERRETS_ROUTE, { quiet: true }).then(ferretNames, () => new Map<string, string>()),
+        wants('phone-approval')
+          ? listPhoneApprovals(client, { quiet: true }).then(
+              list => list.approvals.map(each => ({ id: each.id, facts: phoneFacts(each) })),
+              () => [],
+            )
+          : [],
+        wants('recipe-proposal') || wants('two-factor-seed')
+          ? readAccounts(client, { quiet: true }).catch(() => undefined)
+          : undefined,
+      ]);
+      const found: Found = { names, approvals, accounts };
+      return await Promise.all(
+        listed.map(async (each): Promise<RequestCard> => {
+          const stage =
+            each.ref.kind === 'two-factor-seed'
+              ? await readSeedStage(client, undefined, each.ref.stage, { quiet: true }).catch(() => undefined)
+              : undefined;
+          const facts = factsOf(each, found, stage);
+          return {
+            key: each.row.ask,
+            ask: each.row.ask,
+            pending: true,
+            rank: requestRank(each.ref.kind),
+            raisedAt: each.row.at,
+            title: REQUEST_TITLE[each.ref.kind],
+            render: ({ onDone }) => draw(client, each, facts, { onDone }),
+          };
+        }),
+      );
+    },
+    subscribe: changed => client.subscribe?.(AsksChangedV2, changed) ?? (() => undefined),
+  };
+}
+
+/** Mounted once per paired machine (`shell.background`): gives that machine's sign-in cards to the Requests modal. Draws nothing. */
+export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
+  const kind = useMemo(() => signInRequestKind(client), [client]);
+  useRegisterRequestKind(daemon, 'accounts.sign-in', kind);
+  return null;
+}
