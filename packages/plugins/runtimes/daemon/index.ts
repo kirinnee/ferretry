@@ -604,8 +604,10 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           autoResumeSwitch(config.fileState(runtimesFile).state, config.file(runtimesFile)),
         );
 
-      // What is published, read as `GET /v1/runtimes` and `GET /v1/runtimes/machine` read it (no caller: the machine's own view).
+      // Published facts and cached settings (no caller: the machine’s own view).
       const facts: RuntimeFactsApi = {
+        // Config already holds the parsed runtime files: no catalogue, discovery or login roster under a launch lock.
+        channel: async runtime => config.collection(runtimeItems).get(runtime)?.channel,
         // The machine's one switch for unattended resumes: the Warden's auto-revive reads it (no per-ferret one exists).
         autoResume: async () => autoResumeOn(),
         catalog: async () => (await listed()).runtimes,

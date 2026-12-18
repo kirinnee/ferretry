@@ -41,7 +41,7 @@ function slicedRedaction(): Redaction {
 }
 
 describe('a summary and a table excerpt never hold the main thread', () => {
-  test('2 MiB through maskedText: p99 gap under 60 ms, where the synchronous door held the thread far longer', async () => {
+  test('2 MiB through maskedText: p90 gap under 60 ms, where the synchronous door held the thread far longer', async () => {
     const big = textOf(2 * 1024 * 1024);
     const before = await gapsOf(async () => await slicedRedaction().read(scope => scope.text(big)));
     const after = await gapsOfRepeated(
