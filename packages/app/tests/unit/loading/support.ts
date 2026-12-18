@@ -1,4 +1,4 @@
-import { catalogSignedBytes } from '@ferretry/kernel/wire';
+import { type CatalogSignatureKind, catalogSignedBytes } from '@ferretry/kernel/wire';
 import { canonicalJson } from '@ferretry/std';
 import { WebCryptoRelayCrypto } from '../../../src/session/webcrypto.ts';
 import { toBase64Url } from '../../../src/session/wire/binary.ts';
@@ -15,7 +15,8 @@ export interface TestDaemon {
 
 export const crypto = new WebCryptoRelayCrypto();
 
-export async function makeDaemon(): Promise<TestDaemon> {
+/** `kind` is the catalog label the daemon signs under: a plugin list unless a test asks for another. */
+export async function makeDaemon(kind: CatalogSignatureKind = 'plugin-list'): Promise<TestDaemon> {
   const pair = (await globalThis.crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])) as CryptoKeyPair;
   const spki = new Uint8Array(await globalThis.crypto.subtle.exportKey('spki', pair.publicKey));
   const daemonId = (await daemonIdFromPublicKey(crypto, spki)) as string;
@@ -26,7 +27,7 @@ export async function makeDaemon(): Promise<TestDaemon> {
     const signature = await globalThis.crypto.subtle.sign(
       'Ed25519',
       pair.privateKey,
-      catalogSignedBytes('plugin-list', digest) as Uint8Array<ArrayBuffer>,
+      catalogSignedBytes(kind, digest) as Uint8Array<ArrayBuffer>,
     );
     return toBase64Url(new Uint8Array(signature));
   };
