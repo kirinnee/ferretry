@@ -592,7 +592,7 @@ never in `tests/unit/`.
   `main` is unchanged.
 - **The clock is shared, and what it cannot see is declared** (`packages/std/testing/slice-clock.ts`). A gap, a call and a slice are all read from
   the one slice clock: wall time minus run-queue wait (always), minus cgroup v2 `cpu.stat` `throttled_usec` (this cgroup and
-  its ancestors; never below the CPU the thread really used, because the counter is the cgroup's, summed over its CPUs).
+  its ancestors that have a quota (`cpu.max` not `max`), read at most every 2 ms; never below the CPU the thread really used, because the counter is the cgroup's, summed over its CPUs).
   Hypervisor steal (`/proc/stat`) is **not** subtracted: it is machine-wide, in 10 ms ticks, and cannot be attributed to one
   slice, so a sample in which it advanced is counted starved and the gap helper prints
   `perf-note: <file>:<line>: N of M gaps were starved by the host (...)`. Without schedstat (macOS) or a cgroup quota

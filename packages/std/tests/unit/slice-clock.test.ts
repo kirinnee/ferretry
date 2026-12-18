@@ -185,7 +185,7 @@ describe('the files a clock reads', () => {
 
   it('should read a fake cpu.stat and a fake schedstat through the real file readers', () => {
     const { root, paths } = fixture();
-    const sources = fileSources(paths);
+    const sources = fileSources(paths, 0);
     expect(sources.sched?.()).toEqual({ cpuMs: 1, runQueueMs: 2 });
     expect(sources.throttle?.()).toEqual({ throttledMs: 0, periods: 0 });
     writeFileSync(join(root, 'cg/svc/cpu.stat'), 'nr_periods 9\nnr_throttled 4\nthrottled_usec 750000\n');
@@ -197,7 +197,7 @@ describe('the files a clock reads', () => {
   it("should subtract a fake cgroup's throttling end to end, and report a source it lacks as absent", () => {
     const { root, paths } = fixture();
     let wall = 100;
-    const real = fileSources(paths);
+    const real = fileSources(paths, 0);
     const clock = createSliceClock({ ...real, wallMs: () => wall, stealMs: undefined });
     const before = clock.now();
     wall += 400;
@@ -209,9 +209,17 @@ describe('the files a clock reads', () => {
     expect(bare.sched).toBeUndefined();
   });
 
+  it('should skip a cgroup whose cpu.max says max: it has no quota to throttle on', () => {
+    const { root, paths } = fixture();
+    writeFileSync(join(root, 'cg/svc/cpu.max'), 'max 100000\n');
+    expect(fileSources(paths, 0).throttle).toBeUndefined();
+    writeFileSync(join(root, 'cg/svc/cpu.max'), '30000 100000\n');
+    expect(fileSources(paths, 0).throttle?.()).toEqual({ throttledMs: 0, periods: 0 });
+  });
+
   it('should find no throttling counter in a cgroup whose cpu.stat has none (the root)', () => {
     const { root, paths } = fixture();
     writeFileSync(join(root, 'cg/svc/cpu.stat'), 'usage_usec 1\n');
-    expect(fileSources(paths).throttle).toBeUndefined();
+    expect(fileSources(paths, 0).throttle).toBeUndefined();
   });
 });

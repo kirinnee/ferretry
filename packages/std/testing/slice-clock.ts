@@ -144,7 +144,7 @@ const REAL_PATHS: SourcePaths = {
 };
 
 /** The sources this machine publishes: each missing counter is simply absent. */
-export const fileSources = (paths: SourcePaths = REAL_PATHS): ClockSources => {
+export const fileSources = (paths: SourcePaths = REAL_PATHS, throttleReadEveryMs = 2): ClockSources => {
   const sched = ((): (() => SchedReading) | undefined => {
     const read = reopened(paths.schedstat);
     if (read === undefined || parseSchedstat(read()) === undefined) return undefined;
@@ -157,11 +157,26 @@ export const fileSources = (paths: SourcePaths = REAL_PATHS): ClockSources => {
     } catch {
       return undefined;
     }
+    // Only a cgroup with a quota can throttle: one whose `cpu.max` says `max` is skipped (read once, here), which leaves
+    // none on an unlimited machine and keeps a clock read cheap (the turn watch reads it hundreds of times a tick).
+    const limited = (dir: string): boolean => {
+      try {
+        return !readFileSync(`${paths.cgroupMount}${dir === '/' ? '' : dir}/cpu.max`, 'utf8').startsWith('max');
+      } catch {
+        return true;
+      }
+    };
     const readers = cgroupChain(text)
+      .filter(limited)
       .map(dir => reopened(`${paths.cgroupMount}${dir === '/' ? '' : dir}/cpu.stat`))
       .filter((read): read is () => string => read !== undefined && parseCpuStat(read()) !== undefined);
     if (readers.length === 0) return undefined;
+    // The counters move in whole scheduler periods (tens of ms): a read under `throttleReadEveryMs` old tells the same story.
+    let at = Number.NEGATIVE_INFINITY;
+    let cached: ThrottleReading = { throttledMs: 0, periods: 0 };
     return () => {
+      const now = performance.now();
+      if (now - at < throttleReadEveryMs) return cached;
       let throttledMs = 0;
       let periods = 0;
       for (const read of readers) {
@@ -169,7 +184,9 @@ export const fileSources = (paths: SourcePaths = REAL_PATHS): ClockSources => {
         throttledMs += one?.throttledMs ?? 0;
         periods += one?.periods ?? 0;
       }
-      return { throttledMs, periods };
+      at = now;
+      cached = { throttledMs, periods };
+      return cached;
     };
   })();
   const stealMs = ((): (() => number) | undefined => {
