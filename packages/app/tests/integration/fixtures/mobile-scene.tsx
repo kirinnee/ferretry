@@ -8,6 +8,7 @@
  *   ?holdRuntimes=<ms>      GET /v1/runtimes answers that many ms late (a machine that is slow to say what can run)
  *   ?noRuntimes=1           GET /v1/runtimes lists none (a machine with no login yet: New ferret offers "Add a login")
  *   ?holdProjects=<ms>      GET /v1/projects answers that many ms late (a machine that is slow to say what is registered)
+ *   ?holdFerrets=<ms>       GET /v1/ferrets answers that many ms late (a machine whose ferret list is slow: the drawer's list is reading)
  *   ?project=1              the ferret page's ferret is filed under the registered project (Info › Project)
  *   ?busy=<ferret>          that ferret's turn is running (its composer is the busy one: Interrupt & send)
  *   ?title=<text>           the ferret page's ferret carries that task name (the header's name panel)
@@ -43,6 +44,7 @@ const unanswered: string[] = [];
 const held: Readonly<Record<string, number>> = {
   '/v1/runtimes': Number(params.get('holdRuntimes') ?? 0),
   '/v1/projects': Number(params.get('holdProjects') ?? 0),
+  '/v1/ferrets': Number(params.get('holdFerrets') ?? 0),
 };
 
 const transport = new FakeTransport((request: TransportRequest): TransportAnswer | Promise<TransportAnswer> => {

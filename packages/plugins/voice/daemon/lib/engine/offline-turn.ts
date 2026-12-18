@@ -1,4 +1,4 @@
-import type { HeardWord, VoiceTranscription, VoiceTurn } from '../../../contract/index.ts';
+import type { HeardWord, TurnDecode, VoiceTranscription, VoiceTurn } from '../../../contract/index.ts';
 import { SPEECH_SAMPLE_RATE } from './protocol.ts';
 
 const seconds = (value: number): number => Math.round(value * SPEECH_SAMPLE_RATE);
@@ -196,6 +196,9 @@ export class OfflineTurn implements VoiceTurn {
   private slow = false;
   private interim: Promise<void> | undefined;
   private latest: string | undefined;
+  /** What `latest` was decoded from, and where the decode before it ended (samples). */
+  private latestDecode: TurnDecode | undefined;
+  private decodedTo = 0;
   /** The words settled by time, and where in the turn they end. */
   private settled: Settled = { words: [], cut: 0 };
   /** Whether the engine reports word times: without them a window cannot be cut, so the whole turn is decoded. */
@@ -243,6 +246,8 @@ export class OfflineTurn implements VoiceTurn {
       .then(
         heard => {
           this.slow = this.nowMs() - began > SLOW_DECODE_MS;
+          this.latestDecode = { fromMs: ms(this.decodedTo), toMs: ms(to), ...(windowed ? {} : { words: heard.words }) };
+          this.decodedTo = to;
           if (!windowed) this.latest = heard.text;
           else if (heard.words === undefined) {
             // No word times: nothing can be cut, so from now on the whole turn is decoded (a window's text alone is not kept).
@@ -262,6 +267,10 @@ export class OfflineTurn implements VoiceTurn {
       .finally(() => {
         this.interim = undefined;
       });
+  }
+
+  get decoded(): TurnDecode | undefined {
+    return this.latestDecode;
   }
 
   async push(samples: Float32Array): Promise<string | undefined> {

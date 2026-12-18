@@ -1,0 +1,421 @@
+import { describe, expect, test } from 'bun:test';
+import { literalMasker } from './masking.ts';
+import { fixedClock } from '@ferretry/kernel/testing';
+import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
+import { err, instantFromEpochMs, ok } from '@ferretry/std';
+import type {
+  AttemptSettled,
+  DeliverRequest,
+  FerretId,
+  RegisterOp,
+  SendProof,
+  Translator,
+  TranslatorInput,
+  TranslatorOutput,
+  UnifiedRecord,
+} from '../../../../contract/index.ts';
+import type { Masker } from '../../../../daemon/lib/tail/conversation.ts';
+import { LANE_LIMITS } from '../../../../daemon/lib/tail/lanes.ts';
+import { BODY_KEEP_OVER, createTailRuntime, type TailRuntimeDeps } from '../../../../daemon/lib/tail/runtime.ts';
+import { parseSavedRegisters, savedRegisters } from '../../../../daemon/lib/tail/registers.ts';
+import type { TailAppended, TailCheckpoint, TailEntry } from '../../../../daemon/lib/tail-log/writer.ts';
+
+const ferret = 'oak' as FerretId;
+const masker: Masker = literalMasker();
+
+const rec = (recordId: string, over: Partial<UnifiedRecord> = {}): UnifiedRecord => ({
+  recordId,
+  kind: 'assistant-text',
+  text: `text of ${recordId}`,
+  ...over,
+});
+const out = (over: Partial<TranslatorOutput> = {}): TranslatorOutput => ({
+  records: [],
+  registers: [],
+  proofs: [],
+  gaps: [],
+  cursor: 'c1',
+  consumed: 1,
+  ...over,
+});
+
+/** A translator that answers the outputs it is given, one per call, and remembers what it was asked. */
+const scripted = (
+  ...outputs: (TranslatorOutput | Error)[]
+): Translator<string> & { readonly asked: TranslatorInput<string>[] } => {
+  const asked: TranslatorInput<string>[] = [];
+  return {
+    harness: 'fake',
+    asked,
+    translate: input => {
+      asked.push(input);
+      const next = outputs.shift();
+      if (next === undefined) throw new Error('script ran out');
+      if (next instanceof Error) throw next;
+      return next;
+    },
+  };
+};
+
+const protocol = (...events: string[]): TranslatorInput<string> => ({ input: { source: 'protocol', events } });
+const transcript = (from: number): TranslatorInput<string> => ({
+  input: { source: 'transcript', bytes: new Uint8Array(), from, file: 'a.jsonl' },
+});
+
+/** A log that remembers ids like the real one: a second entry with a known id is a `duplicate`. */
+const fakeLog = () => {
+  const entries: TailEntry[] = [];
+  const fail: DbFailure[] = [];
+  const hold: { gate?: Promise<void> } = {};
+  return {
+    entries,
+    fail,
+    checkpoint: async (saved: TailCheckpoint) => {
+      const last = entries.at(-1);
+      if (last !== undefined)
+        entries[entries.length - 1] = {
+          ...last,
+          sourceOffset: saved.sourceOffset,
+          view: { registers: saved.registers, cursors: saved.cursors },
+        };
+      return ok(undefined);
+    },
+    hold,
+    append: async (entry: TailEntry): Promise<DbResult<TailAppended>> => {
+      await hold.gate;
+      const failure = fail.shift();
+      if (failure !== undefined) return err(failure);
+      const known = entries.some(e => e.recordId === entry.recordId);
+      if (!known) entries.push(entry);
+      return ok({ outcome: known ? 'duplicate' : 'appended', head: { epoch: 1, seq: entries.length } });
+    },
+  };
+};
+
+const rig = (translator: Translator<string>, over: Partial<TailRuntimeDeps<string>> = {}) => {
+  const log = fakeLog();
+  const time = fixedClock();
+  const delivered: DeliverRequest[] = [];
+  const channel = {
+    answer: (): Promise<AttemptSettled['result']> => Promise.resolve({ result: 'acked', key: 'k1' }),
+    deliver(request: DeliverRequest) {
+      delivered.push(request);
+      return this.answer();
+    },
+  };
+  const runtime = createTailRuntime<string>({
+    ferret,
+    boot: 'boot-a',
+    translator,
+    masker,
+    log,
+    channel,
+    clock: time,
+    ...over,
+  });
+  return { runtime, log, time, channel, delivered };
+};
+
+describe('ingest: translate → mask → log', () => {
+  test('records are masked once, written as rows with the source offset kept in the LAST row, and the view saved with it', async () => {
+    // Arrange
+    const translator = scripted(
+      out({
+        records: [rec('r1', { text: 'the key is sk-secret' }), rec('r2', { at: instantFromEpochMs(5_000) })],
+        registers: [{ register: 'turn', value: { state: 'working', since: instantFromEpochMs(1) } }],
+        consumed: 120,
+        cursor: 'c-9',
+      }),
+    );
+    const { runtime, log, time } = rig(translator);
+
+    // Act
+    const result = await runtime.ingest(transcript(1_000));
+
+    // Assert
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        stored: 2,
+        duplicates: 0,
+        merged: 0,
+        gaps: 0,
+        proofs: 0,
+        changed: ['turn'],
+        cursor: 'c-9',
+        offset: 1_120,
+      },
+    });
+    expect(log.entries.map(e => [e.recordId, e.sourceOffset, e.atMs])).toEqual([
+      ['r1', 0, time.nowMs()],
+      ['r2', 1_120, 5_000],
+    ]);
+    expect(JSON.parse(log.entries[0]!.body)).toEqual({
+      recordId: 'r1',
+      kind: 'assistant-text',
+      text: 'the key is ***',
+      seenVia: ['transcript'],
+    });
+    expect(log.entries[0]!.view).toBeUndefined();
+    expect(Object.values(JSON.parse(log.entries[1]!.view!.cursors!).sources)).toEqual([
+      { offset: 1_120, cursor: 'c-9' },
+    ]);
+    expect(parseSavedRegisters(log.entries[1]!.view!.registers!).turn?.value.state).toBe('working');
+  });
+
+  test('the same record seen by the protocol first and the transcript later is ONE row (T2)', async () => {
+    const translator = scripted(
+      out({ records: [rec('item-1')] }),
+      out({ records: [rec('item-1'), rec('item-2')], cursor: 'c2' }),
+    );
+    const { runtime, log } = rig(translator);
+
+    await runtime.ingest(protocol('e1'));
+    const second = await runtime.ingest(transcript(0));
+
+    expect(log.entries.map(e => e.recordId)).toEqual(['item-1', 'item-2']);
+    expect(second).toMatchObject({ ok: true, value: { stored: 1, merged: 1 } });
+  });
+
+  test('a record the log already holds (the memory is gone) is a duplicate, never a second row', async () => {
+    const same = out({ records: [rec('a')] });
+    const first = rig(scripted(same, same), { remember: 1 });
+    await first.runtime.ingest(protocol('e'));
+    // A second runtime with an empty memory over the same log.
+    const second = createTailRuntime<string>({
+      ferret,
+      boot: 'b2',
+      translator: scripted(same),
+      masker,
+      log: first.log,
+      channel: first.channel,
+      clock: first.time,
+    });
+    expect(await second.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 0, duplicates: 1 } });
+    expect(first.log.entries).toHaveLength(1);
+  });
+
+  test('a gap becomes a record before the records that follow it, with the same id when read again', async () => {
+    const gapped = out({ gaps: [{ reason: 'reconnect', filledBy: 'item-3' }], records: [rec('item-3')], cursor: 'c5' });
+    const { runtime, log } = rig(scripted(gapped, gapped));
+
+    const first = await runtime.ingest({ ...protocol('e'), cursor: 'gap-start' });
+    await runtime.ingest({ ...protocol('e'), cursor: 'gap-start' });
+
+    expect(first).toMatchObject({ ok: true, value: { stored: 2, gaps: 1 } });
+    expect(log.entries.map(e => e.recordId)).toEqual([expect.stringMatching(/^gap:reconnect:[a-f0-9]{64}$/), 'item-3']);
+    expect(JSON.parse(log.entries[0]!.body).text).toBe('gap:reconnect:item-3');
+  });
+
+  test('registers are masked and a partial is held back; proofs reach listeners; a listener that throws harms nobody', async () => {
+    // Arrange
+    const proof: SendProof = { key: 'turn-1', recordId: 'r1', via: 'protocol-echo' };
+    const ops: RegisterOp[] = [{ register: 'partial', value: { recordId: 'r1', text: 'say sk-secret now ok' } }];
+    const { runtime } = rig(scripted(out({ registers: ops, proofs: [proof] })));
+    const heard: SendProof[] = [];
+    runtime.onProof(() => {
+      throw new Error('bad listener');
+    });
+    const stop = runtime.onProof(p => heard.push(p));
+
+    // Act
+    const result = await runtime.ingest(protocol('e'));
+
+    // Assert
+    expect(heard).toEqual([proof]);
+    expect(result).toMatchObject({ ok: true, value: { proofs: 1, changed: ['partial'] } });
+    expect(runtime.registers().partial?.value?.text).toBe('say ');
+    stop();
+  });
+
+  test('a translator that throws answers with a safe diagnostic and writes nothing', async () => {
+    const { runtime, log } = rig(scripted(new Error('bad line'), out()));
+    expect(await runtime.ingest(protocol('e'))).toEqual({
+      ok: false,
+      error: { kind: 'translator', message: 'the translator could not read this input' },
+    });
+    expect(log.entries).toHaveLength(0);
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true });
+  });
+
+  test('a failed write remembers nothing: the same input read again is stored', async () => {
+    const same = out({ records: [rec('a')] });
+    const { runtime, log } = rig(scripted(same, same));
+    log.fail.push({ kind: 'failed', message: 'disk' });
+
+    expect(await runtime.ingest(protocol('e'))).toEqual({
+      ok: false,
+      error: { kind: 'log', failure: { kind: 'failed', message: 'the tail log could not store this input' } },
+    });
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 1 } });
+  });
+
+  test('an existing receipt conflict means the same record ids are durable; checkpointing may proceed', async () => {
+    const same = out({ records: [rec('a')] });
+    const { runtime, log } = rig(scripted(same, same));
+    log.fail.push({ kind: 'conflict' } as DbFailure);
+
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 0, duplicates: 1 } });
+    // The conflict's receipt already proves durability of these ids.
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 0, duplicates: 0 } });
+    expect(log.entries).toHaveLength(0);
+  });
+
+  test('row offsets remain transcript bytes while protocol and pane count separately', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({ records: [rec('a')], consumed: 3 }),
+        out({ records: [rec('b')], consumed: 2 }),
+        out({ records: [rec('c')], consumed: 0 }),
+      ),
+      { resumeAt: 10 },
+    );
+    await runtime.ingest(protocol('x'));
+    await runtime.ingest(protocol('y'));
+    await runtime.ingest({ input: { source: 'pane', look: 'screen', at: instantFromEpochMs(1) } });
+    expect(log.entries.map(e => e.sourceOffset)).toEqual([10, 10, 10]);
+  });
+
+  test('the translator is given the cursor it returned last time, unless the caller names one', async () => {
+    const translator = scripted(out({ cursor: 'one' }), out({ cursor: 'two' }), out());
+    const { runtime } = rig(translator, { cursor: 'saved' });
+    await runtime.ingest(protocol('a'));
+    await runtime.ingest(protocol('b'));
+    await runtime.ingest({ ...protocol('c'), cursor: 'explicit' });
+    expect(translator.asked.map(a => a.cursor)).toEqual([undefined, 'one', 'explicit']);
+  });
+
+  test('a body over 64 KiB keeps its first and last 4 KiB and says where the whole of it is (T5)', async () => {
+    const big = `${'h'.repeat(5_000)}${'m'.repeat(BODY_KEEP_OVER)}${'t'.repeat(5_000)}`;
+    const { runtime, log } = rig(scripted(out({ records: [rec('big', { text: big }), rec('small')] })));
+    await runtime.ingest(transcript(7));
+    const body = JSON.parse(log.entries[0]!.body);
+    expect(body.text).toBe(`${'h'.repeat(4096)}\n…\n${'t'.repeat(4096)}`);
+    expect(body.source).toEqual({ via: 'transcript', file: 'a.jsonl', offset: 7, length: big.length });
+    expect(JSON.parse(log.entries[1]!.body).source).toBeUndefined();
+  });
+
+  test('a record with no text is never shortened and the protocol source names no file', async () => {
+    const { runtime, log } = rig(scripted(out({ records: [rec('t', { kind: 'turn', text: undefined })] })));
+    await runtime.ingest(protocol('e'));
+    expect(JSON.parse(log.entries[0]!.body).text).toBeUndefined();
+  });
+
+  test('a protocol body over the limit names no file in its source', async () => {
+    const big = 'x'.repeat(BODY_KEEP_OVER + 1);
+    const { runtime, log } = rig(scripted(out({ records: [rec('big', { text: big })] })));
+    await runtime.ingest(protocol('e'));
+    expect(JSON.parse(log.entries[0]!.body).source).toEqual({ via: 'protocol', offset: 0, length: big.length });
+  });
+
+  test('a translate lane that is full answers busy and does not queue for ever', async () => {
+    const same = out({ records: [rec('a')] });
+    const limits = { ...LANE_LIMITS, translate: { running: 1, waiting: 1, deadlineMs: 5_000 } };
+    const { runtime, log } = rig(scripted(same, out(), out()), { limits });
+    let open!: () => void;
+    log.hold.gate = new Promise<void>(resolve => (open = resolve));
+
+    const first = runtime.ingest(protocol('1'));
+    const second = runtime.ingest(protocol('2'));
+    const third = await runtime.ingest(protocol('3'));
+    open();
+
+    expect(third).toEqual({ ok: false, error: { kind: 'busy', lane: 'translate' } });
+    expect((await first).ok).toBe(true);
+    expect((await second).ok).toBe(true);
+  });
+});
+
+describe('registers on a new boot', () => {
+  test('values saved by the last boot come back stamped with the new boot', () => {
+    const old = rig(scripted()).runtime;
+    expect(old.registers()).toEqual({});
+    const saved = parseSavedRegisters(
+      savedRegisters({
+        turn: { version: { boot: 'old', n: 7 }, value: { state: 'idle', since: instantFromEpochMs(1) } },
+      }),
+    );
+    const { runtime } = rig(scripted(), { restored: saved, boot: 'new' });
+    expect(runtime.registers().turn?.version).toEqual({ boot: 'new', n: 1 });
+  });
+});
+
+describe('send and the other lanes', () => {
+  const request = (sendId: string, n = 1): DeliverRequest => ({
+    sendId,
+    attempt: { n, channel: 'typed', phase: 'handed', at: instantFromEpochMs(1) },
+    text: 'hello',
+  });
+  const settledOf = (runtime: ReturnType<typeof rig>['runtime']) => {
+    const settled: AttemptSettled[] = [];
+    runtime.onSettled(s => settled.push(s));
+    return settled;
+  };
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+
+  test('a send is answered once with what the channel said', async () => {
+    const { runtime, delivered } = rig(scripted());
+    const settled = settledOf(runtime);
+
+    await runtime.deliver(request('s1', 2));
+    await flush();
+
+    expect(delivered.map(d => d.sendId)).toEqual(['s1']);
+    expect(settled).toEqual([{ sendId: 's1', n: 2, result: { result: 'acked', key: 'k1' } }]);
+  });
+
+  test('a send that never returns is unknown after its deadline, and stop still goes while it hangs', async () => {
+    const { runtime, channel, time } = rig(scripted());
+    channel.answer = () => new Promise(() => undefined);
+    const settled = settledOf(runtime);
+
+    await runtime.deliver(request('hung'));
+    const stopped = await runtime.run('stop', async () => 'stopped');
+    expect(stopped).toEqual({ ok: true, value: 'stopped' });
+    expect(settled).toEqual([]);
+
+    await time.advance(LANE_LIMITS.send.deadlineMs);
+    await flush();
+    expect(settled).toEqual([
+      { sendId: 'hung', n: 1, result: { result: 'unknown', reason: 'the channel did not answer in time' } },
+    ]);
+  });
+
+  test('a send the channel throws on is unknown with a safe diagnostic', async () => {
+    const { runtime, channel } = rig(scripted());
+    channel.answer = () => Promise.reject(new Error('socket reset'));
+    const settled = settledOf(runtime);
+    await runtime.deliver(request('x'));
+    await flush();
+    expect(settled[0]?.result).toEqual({ result: 'unknown', reason: 'the channel could not confirm the send' });
+  });
+
+  test('a send lane with no room refuses at once: provably nothing left', async () => {
+    const limits = { ...LANE_LIMITS, send: { running: 1, waiting: 1, deadlineMs: 30_000 } };
+    const { runtime, channel } = rig(scripted(), { limits });
+    channel.answer = () => new Promise(() => undefined);
+    const settled = settledOf(runtime);
+
+    await runtime.deliver(request('a'));
+    await runtime.deliver(request('b'));
+    await runtime.deliver(request('c'));
+    await flush();
+
+    expect(settled).toEqual([{ sendId: 'c', n: 1, result: { result: 'refused', reason: 'the send lane is full' } }]);
+  });
+
+  test('a listener that stopped listening hears nothing more', async () => {
+    const { runtime } = rig(scripted());
+    const heard: AttemptSettled[] = [];
+    const stop = runtime.onSettled(s => heard.push(s));
+    runtime.onSettled(() => {
+      throw new Error('bad listener');
+    });
+    await runtime.deliver(request('1'));
+    await flush();
+    stop();
+    await runtime.deliver(request('2'));
+    await flush();
+    expect(heard.map(h => h.sendId)).toEqual(['1']);
+  });
+});
