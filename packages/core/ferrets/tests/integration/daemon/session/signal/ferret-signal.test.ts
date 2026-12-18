@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import type { FerretId, FerretRecord, FerretWaiting } from '../../../../../contract/index.ts';
+import type { FerretId, FerretRecord, FerretWaiting, FerretWorking } from '../../../../../contract/index.ts';
 import {
   FerretSignalArtifacts,
   FerretSignalRepository,
@@ -20,6 +20,7 @@ const UNTIL = '2026-11-06T10:00:00.000Z' as Instant;
 
 interface Script {
   record?: Partial<FerretRecord> | undefined;
+  working?: FerretWorking | undefined;
   waiting?: FerretWaiting | undefined;
   credit?: number | undefined;
   resolved?: string | undefined;
@@ -28,6 +29,7 @@ interface Script {
 const hostOf = (script: Script) => {
   const calls: string[] = [];
   const saved: { waiting: unknown; credit: unknown }[] = [];
+  const savedWork: unknown[] = [];
   const history: { type: string; data: unknown }[] = [];
   const host: FerretSignalHost = {
     ready: async () => void calls.push('ready'),
@@ -35,10 +37,15 @@ const hostOf = (script: Script) => {
       script.record === undefined ? undefined : ({ name: 'wren', state: 'working', ...script.record } as FerretRecord),
     resolve: () => script.resolved as FerretId | undefined,
     waitingOf: () => script.waiting,
+    workingOf: () => script.working,
     creditOf: async () => script.credit,
     saveWaiting: async (_ferret, waiting, credit) => {
       calls.push('saveWaiting');
       saved.push({ waiting, credit });
+    },
+    saveWorking: async (_ferret, working) => {
+      calls.push('saveWorking');
+      savedWork.push(working);
     },
     saveFinished: async (_ferret, at) => void calls.push(`saveFinished ${at}`),
     writeSummary: async (_ferret, text) => void calls.push(`summary ${JSON.stringify(text)}`),
@@ -48,7 +55,7 @@ const hostOf = (script: Script) => {
     },
     stop: async (_ferret, reason) => void calls.push(`stop ${reason}`),
   };
-  return { host, calls, saved, history };
+  return { host, calls, saved, savedWork, history };
 };
 
 describe('reading a ferret as a signal target', () => {
@@ -206,5 +213,55 @@ describe('the signal terminal', () => {
     await terminal.snapshot();
     await terminal.stop(ID, 'the ferret said done');
     expect(calls).toEqual(['stop the ferret said done']);
+  });
+});
+
+describe('long work a ferret declared (`signal working --for`)', () => {
+  const WORK: FerretWorking = { since: AT, until: UNTIL, why: 'full test run' };
+
+  test('is read onto the target beside, not instead of, the ferret running', async () => {
+    const target = await new FerretSignalRepository(hostOf({ record: {}, working: WORK }).host).read(ID);
+    expect(target).toMatchObject({ status: 'running', working: WORK });
+    expect(target).not.toHaveProperty('waiting');
+  });
+
+  test('is saved, journalled with its until and reason, then read back', async () => {
+    const { host, calls, savedWork, history } = hostOf({ record: {}, working: WORK });
+    await new FerretSignalRepository(host).transition(ID, {
+      event: 'session.working_declared',
+      working: { since: AT, until: UNTIL, why: 'full test run' },
+      reason: 'long work until 10:00',
+      data: { until: UNTIL, why: 'full test run' },
+    });
+    expect(savedWork).toEqual([WORK]);
+    expect(history).toEqual([
+      {
+        type: 'session.working_declared',
+        data: { reason: 'long work until 10:00', until: UNTIL, why: 'full test run' },
+      },
+    ]);
+    expect(calls).toEqual(['saveWorking', 'history session.working_declared', 'ready']);
+  });
+
+  test('is cleared by a `clear` change, and a park or a plain change touches no saved work', async () => {
+    const cleared = hostOf({ record: {} });
+    await new FerretSignalRepository(cleared.host).transition(ID, {
+      event: 'session.working_cleared',
+      working: 'clear',
+    });
+    expect(cleared.savedWork).toEqual([undefined]);
+    const untouched = hostOf({ record: {} });
+    await new FerretSignalRepository(untouched.host).transition(ID, { event: 'interaction.help', reason: 'stuck' });
+    expect(untouched.savedWork).toEqual([]);
+  });
+
+  test('refuses a stored record that is not a real instant pair, so a bad write never reaches the file', async () => {
+    const { host } = hostOf({ record: {} });
+    await expect(
+      new FerretSignalRepository(host).transition(ID, {
+        event: 'session.working_declared',
+        working: { since: AT, until: 'whenever' },
+      }),
+    ).rejects.toThrow();
   });
 });

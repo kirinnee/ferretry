@@ -15,6 +15,8 @@ export interface SignalCommandOptions {
   readonly until?: string;
   readonly on?: string;
   readonly peer?: string;
+  readonly for?: string;
+  readonly why?: string;
   readonly json?: boolean;
 }
 
@@ -38,21 +40,38 @@ export class SignalSessionController {
     if (kind !== 'waiting' && (flags.until !== undefined || flags.on !== undefined || flags.peer !== undefined)) {
       throw new SessionCommandError('--until/--on/--peer apply to `signal waiting`');
     }
+    if (kind !== 'working' && (flags.for !== undefined || flags.why !== undefined)) {
+      throw new SessionCommandError('--for/--why apply to `signal working`');
+    }
+    if (kind === 'working' && flags.why !== undefined && flags.for === undefined) {
+      throw new SessionCommandError('--why goes with --for: say how long the work will take');
+    }
 
     const options: SignalOptions = {
       ...(optionalText(flags.until) === undefined ? {} : { until: optionalText(flags.until) }),
       ...(optionalText(flags.on) === undefined ? {} : { condition: optionalText(flags.on) }),
       ...(optionalText(flags.peer) === undefined ? {} : { peer: optionalText(flags.peer) }),
+      ...(optionalText(flags.for) === undefined ? {} : { for: optionalText(flags.for) }),
+      ...(optionalText(flags.why) === undefined ? {} : { why: optionalText(flags.why) }),
     };
     const answer = await this.api.signal(id, kind, message, options);
     if (kind === 'waiting' && answer.waiting === undefined) {
       throw new Error('daemon accepted waiting but returned no declared-wait state');
     }
+    if (kind === 'working' && flags.for !== undefined && answer.working === undefined) {
+      throw new Error('daemon accepted working --for but returned no declared long work');
+    }
     if (flags.json === true) {
       this.presenter.json(answer);
       return;
     }
-    this.presenter.lines([kind === 'waiting' ? waitingNote(answer) : `${kind} signal recorded`]);
+    this.presenter.lines([
+      kind === 'waiting'
+        ? waitingNote(answer)
+        : kind === 'working' && answer.working !== undefined
+          ? `working recorded until ${answer.working.until} — you are not parked; the Warden will not nudge you before then`
+          : `${kind} signal recorded`,
+    ]);
   }
 }
 
