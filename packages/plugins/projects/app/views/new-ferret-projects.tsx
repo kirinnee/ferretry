@@ -95,7 +95,7 @@ function NewFerretWhere({
             <SegmentedChoice label="Where it works" onChange={choose} options={CHOICES} value="project" />
           </div>
           <div
-            className="kt-input flex min-h-[44px] items-center border-transparent bg-transparent text-muted"
+            className="kt-input flex h-14 min-h-[44px] items-center border-transparent bg-transparent text-muted"
             data-new-ferret-where-reading=""
             role="status"
           >

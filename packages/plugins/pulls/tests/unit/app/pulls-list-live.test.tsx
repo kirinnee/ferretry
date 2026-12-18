@@ -60,6 +60,8 @@ const slow = (projects: unknown = [{ id: PROJECT, name: 'Demo project' }]) => {
       if (route === 'GET /v1/pulls/webhook') throw new Error('no webhooks here');
       // P4: the releases section reads its own route; this daemon has none, so it draws a quiet line.
       if (route === 'GET /v1/pulls/:project/releases') throw new Error('no releases here');
+      // P6: the Issues section reads its own route; this daemon has none, so it draws a quiet failure line.
+      if (route === 'GET /v1/pulls/:project/issues') throw new Error('no issues here');
       const answer = deferred<WatchOverview>();
       reads.push({ answer, signal: init?.signal });
       return await answer.promise;

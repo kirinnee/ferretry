@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { holdProblems } from '@ferretry/std/testing/gaps';
 import type { StateFileDef, WorkerHandle, WorkersPort } from '../../../contract/index.ts';
 import { systemClock } from '../../../host/adapters/clock.ts';
 import { bunWorkers } from '../../../host/adapters/process.ts';
@@ -113,7 +114,12 @@ describe('a worker-db file upgraded by its own worker', () => {
     expect(after.ok && after.value[0]?.n).toBe(ROWS);
     const worst = Math.max(...slices.map(s => s.ms));
     console.info(`worker-db upgrade (M): open ${openMs.toFixed(0)} ms, worst main-thread slice ${worst.toFixed(2)} ms`);
-    expect(worst).toBeLessThan(50);
+    expect(
+      holdProblems(
+        slices.map(slice => slice.ms),
+        50,
+      ),
+    ).toEqual([]);
   }, 60_000);
 
   test('a reopened, finished store opens straight to its new format', async () => {

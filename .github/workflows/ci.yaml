@@ -52,16 +52,21 @@ on:
 concurrency:
   group: >-
     ${{ github.workflow }}-${{
-      github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && format('pr-{0}', github.event.pull_request.number)
+      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ready') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !startsWith(github.event.pull_request.head.ref, 'train/')) && format('drop-{0}', github.event.pull_request.number)
+      || github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'ready' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) && (github.event.action != 'edited' || github.event.changes.base != null) && format('pr-{0}', github.event.pull_request.number)
       || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main'
       || github.run_id
     }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+  cancel-in-progress: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ready') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !startsWith(github.event.pull_request.head.ref, 'train/')) && github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'ready' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) && (github.event.action != 'edited' || github.event.changes.base != null) }}
 
 # THE ONE SWITCH of the strict Appendix D report (the `strict-guarantees` job below). Workflow-level, so the job that
 # counts and the `Full CI` verdict (scripts/ci/full-status.sh) read the same value. See docs/standards/ci-cd.
 env:
   FY_STRICT_GUARANTEES_BLOCKING: 'true'
+  # THE ONE SWITCH of the perf tier on a merge-train head (`train/*` into rebuild/5.0-after). 'false': report-only like every
+  # other pull request. Flip to 'true' once the perf PRs (1a/1b/1c) are merged: the train head then blocks on the main rule
+  # (one automatic re-run of just the failing files, scripts/ci/perf-tier.sh). The perf step and the verdict read this one value.
+  FY_TRAIN_PERF_BLOCKING: 'false'
 
 jobs:
   # Can this push to `main` skip the full set because the merged pull request already proved this exact tree?
@@ -72,7 +77,7 @@ jobs:
   # in a second, and an unrelated label or a retitle still runs no job at all.
   proof:
     name: Proof Reuse
-    if: ${{ (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && contains(github.event.pull_request.labels.*.name, 'ready') && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && github.event.action != 'synchronize' && (github.event.action != 'labeled' || github.event.label.name == 'ready') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -110,8 +115,8 @@ jobs:
   # Shared setup once, then independent processes with separate logs and coverage directories.
   quick:
     name: Quick Checks
-    needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    needs: [proof, local-proof]
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.local-proof.result) && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && contains(github.event.pull_request.labels.*.name, 'ready') && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && github.event.action != 'synchronize' && (github.event.action != 'labeled' || github.event.label.name == 'ready') && (github.event.action != 'edited' || github.event.changes.base != null))) }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -123,7 +128,8 @@ jobs:
       FY_SCOPE_BASE_REF: ${{ github.event.pull_request.base.ref }}
       FY_SCOPE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       FY_SCOPE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      FY_SCOPE_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+      # A train head is always the full set: its `full-ci` label is the cutter's to add, and ANY doubt = FULL.
+      FY_SCOPE_LABELS: ${{ (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')) && '["full-ci"]' || toJSON(github.event.pull_request.labels.*.name) }}
     # One shape on every event, main included: the six unit groups and the scripts tests do not fit a 4x8 (measured on
     # dispatch run 43825305638: 8.4 min and the real-tree TypeScript guard in scripts/gen/tests/fleet-link-callers.test.ts
     # timed out at 180 s with three parts at once; the 8x16 ran the same parts in 3.8 min). Main's Quick only runs when no
@@ -207,8 +213,8 @@ jobs:
   # on a 4x8 typecheck's tsc (TypeScript 7) was OOM-killed on the 8 GB, with four gates at once AND with two.
   static:
     name: Static Checks
-    needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    needs: [proof, local-proof]
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.local-proof.result) && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && contains(github.event.pull_request.labels.*.name, 'ready') && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && github.event.action != 'synchronize' && (github.event.action != 'labeled' || github.event.label.name == 'ready') && (github.event.action != 'edited' || github.event.changes.base != null))) }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -262,8 +268,8 @@ jobs:
   # success. On Quick's events, skipped by a sealed proof exactly when Quick is.
   counters:
     name: Counter Gates
-    needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    needs: [proof, local-proof]
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.local-proof.result) && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && contains(github.event.pull_request.labels.*.name, 'ready') && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && github.event.action != 'synchronize' && (github.event.action != 'labeled' || github.event.label.name == 'ready') && (github.event.action != 'edited' || github.event.changes.base != null))) }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -284,6 +290,50 @@ jobs:
       - name: Counter gates
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/counter-gates.sh
 
+  # THE PERF SCOPE: does this push reach any perf test? Decided on GitHub's free runner BEFORE the 4x8 below is requested, so
+  # a push that reaches none bills no Namespace minute for perf (docs/standards/ci-cd, "Performance Tests"). Only a pull
+  # request into rebuild/5.0-after without the `full-ci` label is ever scoped (the same gate as Quick's scope,
+  # scripts/ci/scope.ts); every other run - main, a dispatch, another base, the label - answers in seconds, with no Nix, that the
+  # whole tier runs. A scoped answer installs Nix and the workspace here (the graph imports the plugin manifests), which is
+  # free GitHub time. NON-BLOCKING and FAIL-OPEN like `proof`: a job that died before writing its output leaves `run`
+  # empty, and an empty `run` is a full perf run.
+  perf-scope:
+    name: Perf Scope
+    if: ${{ !cancelled() && ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) }}
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      FY_SCOPE_EVENT: ${{ github.event_name }}
+      FY_SCOPE_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      FY_SCOPE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      FY_SCOPE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      FY_SCOPE_LABELS: ${{ (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')) && '["full-ci"]' || toJSON(github.event.pull_request.labels.*.name) }}
+    outputs:
+      run: ${{ steps.decide.outputs.run || steps.gate.outputs.run }}
+      skip: ${{ steps.decide.outputs.skip }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - id: gate
+        name: Can this run be scoped at all?
+        run: ./scripts/ci/perf-scope-gate.sh
+      - name: Fetch the history the perf scope diffs
+        if: ${{ steps.gate.outputs.scopable == 'true' }}
+        run: ./scripts/ci/scope-fetch.sh
+      - if: ${{ steps.gate.outputs.scopable == 'true' }}
+        uses: ./.github/actions/install-nix
+      - name: Install the workspace
+        if: ${{ steps.gate.outputs.scopable == 'true' }}
+        run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - id: decide
+        name: Decide which perf tests this change reaches
+        if: ${{ steps.gate.outputs.scopable == 'true' }}
+        run: ./scripts/ci/in-devshell.sh bun scripts/ci/perf-scope.ts decide
+
   # THE PERF TIER (bunfig.perf.toml, `scripts/ci/test.sh perf`): every speed or size budget, kept out of the unit groups
   # (owner, 2026-11-16: "dont mix performance and correctness test together"). On exactly Quick's events, BESIDE Quick.
   # REPORT-ONLY on a pull request, BLOCKING on a push to main (lead ruling 2026-11-16): runner load swings the same
@@ -296,7 +346,10 @@ jobs:
   # neighbour. The 4x8 also starts within seconds where an 8x16 queued a median ~5 minutes.
   perf:
     name: Performance Tests
-    if: ${{ !cancelled() && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    needs: perf-scope
+    # `needs.perf-scope.outputs.run` is 'false' ONLY when the perf scope proved the change reaches no perf test: an empty
+    # output (the scope job crashed, timed out or never wrote it) starts the job exactly as before the scope existed.
+    if: ${{ !cancelled() && needs.perf-scope.outputs.run != 'false' && ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -315,7 +368,9 @@ jobs:
       - name: Run the perf tier
         env:
           FY_CI_PERF_PARALLEL: '2'
-          FY_PERF_REPORT_ONLY: ${{ github.event_name == 'pull_request' }}
+          FY_PERF_REPORT_ONLY: ${{ github.event_name == 'pull_request' && !((github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')) && env.FY_TRAIN_PERF_BLOCKING == 'true') }}
+          # The perf files the scope left out (one path per line); empty runs every perf file.
+          FY_PERF_SKIP: ${{ needs.perf-scope.outputs.skip }}
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh perf
       - name: Upload perf results
         if: always()
@@ -326,10 +381,147 @@ jobs:
           path: coverage/perf/
           if-no-files-found: warn
 
+  # READY CI (docs/standards/ci-cd/merge-train.md): on a pull request into `rebuild/5.0-after` NOTHING starts on Namespace
+  # until the `ready` label is on, a `full-ci` label or a `train/*` head asks for the full set. A reviewed pull request gets
+  # ONE cheap run: this free check first, then scoped Quick + Static + Counter Gates. No `ready` label, no `full-ci` label
+  # and no `train/*` head = no job at all, and `Full CI` is not posted on such a head. A push while `ready` is on drops the
+  # label (`ready-drop`), so a stale review never rides on a new head. `main` and every other base are untouched.
+  #
+  # The local-proof check is git and Bun only (GitHub's runner, no Nix, no Namespace): the head commit must carry the
+  # `Local-Proof:` trailer `task ci:prove` writes for THIS tree (scripts/ci/local-proof-check.ts, PR 3). Quick, Static and the
+  # counters need it, so a head with no proof starts no paid job. Accountability and a cost guard, not a security boundary.
+  local-proof:
+    name: Local Proof
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && contains(github.event.pull_request.labels.*.name, 'ready') && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && github.event.action != 'synchronize' && (github.event.action != 'labeled' || github.event.label.name == 'ready') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    outputs:
+      line: ${{ steps.check.outputs.line }}
+    steps:
+      # The PR head itself (not GitHub's merge commit): the trailer lives on the author's commit, and the tree is the head's.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # The Bun version has ONE owner, nix/bun.nix; this reads it instead of naming it a second time.
+      - id: bun
+        name: Read the pinned Bun version
+        run: echo "version=$(sed -n 's/^ *version = "\([^"]*\)";.*/\1/p' nix/bun.nix | head -n 1)" >>"${GITHUB_OUTPUT}"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+      - name: Install the checker's dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+      - id: check
+        name: Check the head's local proof
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: ./scripts/ci/ready-local-proof.sh
+
+  # A push while `ready` is on: the review no longer covers this head. Free, GitHub's runner, no Namespace job. Removing the
+  # label fires no workflow (`unlabeled` is not a trigger), so it cancels nothing.
+  ready-drop:
+    name: Drop Ready
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ready')) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+      issues: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Remove ready and say why
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          DROP_UPDATED_AT: ${{ github.event.pull_request.updated_at }}
+        run: ./scripts/ci/ready-status.sh drop
+
+  # The opening is the sole automatic full-suite trigger. A late train label only
+  # copies the original run's verdict, including when it arrives during that run.
+  train-verdict:
+    name: Recover Train CI
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'train' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/') }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Publish the original full verdict after the train label arrives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: ./scripts/ci/full-status.sh recover
+
+  # Starts immediately, before Namespace provisioning: `Ready CI` is pending on this exact head.
+  ready-pending:
+    name: Ready CI Pending
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && contains(github.event.pull_request.labels.*.name, 'ready') && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && github.event.action != 'synchronize' && (github.event.action != 'labeled' || github.event.label.name == 'ready') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Mark the exact PR head as running Ready CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: ./scripts/ci/ready-status.sh pending
+
+  # The Ready CI verdict: the status a member pull request carries. NOT a need of `full`: it never runs on a full-set event
+  # (scripts/test/ci-sets.ts pins that), so the full verdict neither waits for it nor reads it.
+  ready:
+    name: Ready CI
+    needs: [ready-pending, local-proof, quick, static, counters]
+    if: ${{ always() && (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'rebuild/5.0-after' && contains(github.event.pull_request.labels.*.name, 'ready') && !(contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && github.event.action != 'synchronize' && (github.event.action != 'labeled' || github.event.label.name == 'ready') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Judge Ready CI on this exact head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NEEDS: ${{ toJSON(needs) }}
+          LOCAL_PROOF_LINE: ${{ needs.local-proof.outputs.line }}
+        run: ./scripts/ci/ready-status.sh verdict
+
   # Starts immediately, before Namespace provisioning. A new head has no full proof yet.
   full-pending:
     name: Full CI Pending
-    if: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ github.event_name == 'pull_request' && ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')))) }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -344,6 +536,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: ./scripts/ci/full-status.sh pending
 
   # THE INTEGRATION SET IS A MATRIX OF TWO 8x16 JOBS (`part`: a, b), then one judge. Each `int-shards` job runs the five groups of
@@ -355,7 +550,7 @@ jobs:
   int-shards:
     name: Integration Shards (${{ matrix.part }})
     needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -411,7 +606,7 @@ jobs:
   int:
     name: Integration Tests
     needs: [proof, int-shards]
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -461,7 +656,7 @@ jobs:
   strict-guarantees:
     name: Strict Guarantees
     needs: [quick, int, proof]
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -506,7 +701,7 @@ jobs:
   # its own, in the verdict's needs, so it overlaps compile instead of lengthening the critical path.
   full-gates:
     needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 15
     name: Full Gates
     permissions:
@@ -529,7 +724,7 @@ jobs:
 
   compile:
     needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 20
     name: Compile Binaries + SIT
     permissions:
@@ -582,7 +777,7 @@ jobs:
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh sit
 
   smoke:
-    if: ${{ !cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 10
     name: Smoke ${{ matrix.target }}
     needs: [compile, proof]
@@ -634,7 +829,7 @@ jobs:
   smoke-darwin:
     name: Smoke darwin-arm64
     needs: [compile, proof]
-    if: ${{ !cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (vars.MACOS_SMOKE != 'skip' && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null))) }}
+    if: ${{ !cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (vars.MACOS_SMOKE != 'skip' && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null))) }}
     permissions:
       contents: read
     uses: ./.github/workflows/smoke-darwin.yaml
@@ -649,6 +844,7 @@ jobs:
         quick,
         static,
         counters,
+        perf-scope,
         perf,
         full-pending,
         int-shards,
@@ -659,7 +855,7 @@ jobs:
         smoke,
         smoke-darwin,
       ]
-    if: ${{ always() && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
+    if: ${{ always() && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -682,6 +878,9 @@ jobs:
           MACOS_SMOKE: ${{ vars.MACOS_SMOKE }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PERF_BLOCKING: ${{ (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/')) && env.FY_TRAIN_PERF_BLOCKING == 'true' }}
           PROOF_DECIDED: ${{ needs.proof.outputs.decided }}
           PROOF_REUSED: ${{ needs.proof.outputs.proved }}
           PROOF_URL: ${{ needs.proof.outputs.proof }}
