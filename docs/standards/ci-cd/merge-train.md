@@ -13,17 +13,17 @@ cheap run. Owner decision 2026-12-18 (A730; picks delegated on A778); `main` kee
 
 ## Status
 
-| Part                                                              | State                                                        |
-| ----------------------------------------------------------------- | ------------------------------------------------------------ |
-| Perf blocks on p90 + a 10× stall ceiling; p99 reported only       | 1a/1b/1c in review; p90 rule in the shared helper after PR 2 |
-| Flaky tests listed in `config/test-quarantine.json`               | not started (PR 2)                                           |
-| Local proof (`task ci:prove`, `Local-Proof:` trailer)             | not started (PR 3)                                           |
-| Ready CI and no CI while in progress (`ci.yaml`)                  | not started (PR 4)                                           |
-| `task pr:ready` / `pr:reviewing`, `train.ts status --pr`          | not started (PR 3 / PR 6)                                    |
-| Ruleset: a green train is the only way onto the base              | decided: on at the cutter's go-live                          |
-| Targeted re-run of failing files (bisect step)                    | not started (PR 5)                                           |
-| The cutter (`scripts/train/`, `config/train.yaml`, systemd timer) | not started (PR 6)                                           |
-| int-after reuses a green train's proof                            | not started (PR 7)                                           |
+| Part                                                              | State                                                                 |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Perf blocks on p90 + a 10× stall ceiling; p99 reported only       | in the shared helper (https://github.com/kirinnee/ferretry/pull/3635) |
+| Flaky tests listed in `config/test-quarantine.json`               | not started (PR 2)                                                    |
+| Local proof (`task ci:prove`, `Local-Proof:` trailer)             | not started (PR 3)                                                    |
+| Ready CI and no CI while in progress (`ci.yaml`)                  | not started (PR 4)                                                    |
+| `task pr:ready` / `pr:reviewing`, `train.ts status --pr`          | not started (PR 3 / PR 6)                                             |
+| Ruleset: a green train is the only way onto the base              | decided: on at the cutter's go-live                                   |
+| Targeted re-run of failing files (bisect step)                    | not started (PR 5)                                                    |
+| The cutter (`scripts/train/`, `config/train.yaml`, systemd timer) | not started (PR 6)                                                    |
+| int-after reuses a green train's proof                            | not started (PR 7)                                                    |
 
 Until a row says built, the rule it describes is the target, and [CI/CD Workflows](./index.md) describes what runs.
 
@@ -99,15 +99,18 @@ cannot carry.
 
 ## What runs when
 
-| Event (base `rebuild/5.0-after`)                         | Runs                                                                                                                                                    | Status posted                                 |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| push, no `ready`                                         | nothing                                                                                                                                                 | none                                          |
-| push while `ready` is on                                 | free job: drop `ready`                                                                                                                                  | `Ready CI` pending                            |
-| `ready` added                                            | Ready CI: local-proof, scoped Quick, Static, counters                                                                                                   | `Ready CI`                                    |
-| `train/<n>` opened or pushed (labels `train`, `full-ci`) | the full set; perf blocks on p90 once the shared helper carries the [rule](../testing/index.md#performance-tests-the-perf-tier), report-only until then | `Full CI` with `; tree <hex>`, and `Train CI` |
-| `full-ci` added by hand                                  | the full set (manual override, kept): a signal, never a way in                                                                                          | `Full CI` only, never `Train CI`              |
-| other labels (`reviewing`, `train-ejected`, …)           | nothing                                                                                                                                                 | none                                          |
-| push to `rebuild/5.0-after` (a train merge)              | int-after, **skipped** when the tree equals a green train's                                                                                             | int-after                                     |
+| Event (base `rebuild/5.0-after`)                         | Runs                                                                                                                   | Status posted                                 |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| push, no `ready`                                         | nothing                                                                                                                | none                                          |
+| push while `ready` is on                                 | free job: drop `ready`                                                                                                 | `Ready CI` pending                            |
+| `ready` added                                            | Ready CI: local-proof, scoped Quick, Static, counters                                                                  | `Ready CI`                                    |
+| `train/<n>` opened or pushed (labels `train`, `full-ci`) | the full set; perf report-only until the perf switch is true (set after a green bare-base perf run under the p90 rule) | `Full CI` with `; tree <hex>`, and `Train CI` |
+| `full-ci` added by hand                                  | the full set (manual override, kept): a signal, never a way in                                                         | `Full CI` only, never `Train CI`              |
+| other labels (`reviewing`, `train-ejected`, …)           | nothing                                                                                                                | none                                          |
+| push to `rebuild/5.0-after` (a train merge)              | int-after, **skipped** when the tree equals a green train's                                                            | int-after                                     |
+
+**The perf switch** is the one `ci.yaml` env `FY_TRAIN_PERF_BLOCKING`; there is no second knob in `config/train.yaml`
+(the cutter reads only `Train CI`, which ignores perf while the switch is false).
 
 **`Train CI` is the merge gate on this base.** The verdict posts it beside `Full CI` only on a train head: head ref
 `train/<n>`, label `train`, and a last commit that is the cutter's `chore(train): manifest`. A member with a manual
