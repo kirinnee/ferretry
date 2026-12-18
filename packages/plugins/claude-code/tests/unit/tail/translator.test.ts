@@ -436,6 +436,13 @@ describe('Claude transcript: what a line is', () => {
     expect<unknown>(turnOf(out)).toBe('idle');
   });
 
+  it('shows a message of command-tag pairs that ends in a stray character as the person’s words', () => {
+    const text = `${'<command-name></command-name>'.repeat(5)}X`;
+    const out = one(line('user', { message: { content: text } }));
+    expect<unknown>(out.records.map(record => record.text)).toEqual([text]);
+    expect<unknown>(out.proofs).toHaveLength(1);
+  });
+
   it('gives a tool result with a body of text blocks, an empty one, or no id', () => {
     const out = one(
       line('user', {

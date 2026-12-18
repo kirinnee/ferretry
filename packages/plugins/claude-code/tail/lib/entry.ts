@@ -74,7 +74,7 @@ const proofKey = (sendId: string | undefined, base: string): string => sendId ??
  * tag is still the person's.
  */
 const LOCAL_COMMAND =
-  /^\s*(?:<(command-name|command-message|command-args|local-command-stdout|local-command-stderr)>[\s\S]*?<\/\1>\s*)+$/u;
+  /^\s*(?:<(command-name|command-message|command-args|local-command-stdout|local-command-stderr)>(?:(?!<\/\1>)[\s\S])*<\/\1>\s*)+$/u;
 
 /** The text blocks of a content value (a string, or a list of blocks), joined; `undefined` when there is none. */
 function textOf(content: unknown): string | undefined {
