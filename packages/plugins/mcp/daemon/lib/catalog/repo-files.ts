@@ -63,6 +63,23 @@ const ALIAS_PATH = /^\/(?:proc|dev)(?:\/|$)/iu;
 /** What may follow the host in a remote address: URL characters only. Any other character is a separator some program splits on. */
 const ADDRESS_REST = /^[A-Za-z0-9._~!&()*+=@%/?#-]*$/u;
 
+/**
+ * The longest command, argument or environment value (in characters) and the most `/` in one that is still read: a longer one is
+ * place-only, checked before any scan. Every scan above looks at each `/`-led suffix of a value, so an unbounded value would be
+ * quadratic on the daemon's event loop, and a committed `.mcp.json` chooses the value. No real server config comes near either bound.
+ */
+export const MAX_VALUE_LENGTH = 4096;
+export const MAX_VALUE_SLASHES = 256;
+
+/** Whether a value is too long, or holds too many `/`, to be read at all (a place-only value, never a ride). */
+const oversize = (value: string): boolean => {
+  if (value.length > MAX_VALUE_LENGTH) return true;
+  let slashes = 0;
+  for (let at = value.indexOf('/'); at >= 0; at = value.indexOf('/', at + 1))
+    if (++slashes > MAX_VALUE_SLASHES) return true;
+  return false;
+};
+
 /** A variable name `env` reads as an assignment: letters, digits and underscores, not starting with a digit. */
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
@@ -206,6 +223,8 @@ function ridesNeutral(
   declaration: Extract<McpDeclaration, { transport: 'stdio' }>,
   places: readonly string[],
 ): boolean {
+  if (oversize(declaration.command) || declaration.args.some(oversize) || Object.values(declaration.env).some(oversize))
+    return false;
   if (declaration.command.trim() === '' || declaration.command.startsWith('-')) return false;
   // A command is a bare name (looked up on the host's PATH) or an absolute path outside the repository.
   if (declaration.command.includes('/') && !declaration.command.startsWith('/')) return false;

@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { inPlaces, isPlaceOnly, repoPlaces } from '../../../daemon/lib/catalog/repo-files.ts';
+import {
+  inPlaces,
+  isPlaceOnly,
+  MAX_VALUE_LENGTH,
+  MAX_VALUE_SLASHES,
+  repoPlaces,
+} from '../../../daemon/lib/catalog/repo-files.ts';
 import type { McpDeclaration } from '../../../daemon/lib/inventory/declarations.ts';
 
 /**
@@ -356,6 +362,35 @@ describe('an address server', () => {
     ['an address that does not parse is place-only', remote('not an address'), true],
   ])('%s', (_label, declaration, placeOnly) => {
     expect(isPlaceOnly(declaration, PLACES)).toBe(placeOnly);
+  });
+});
+
+describe('a huge value is place-only and never scanned (round 7; the time is tests/perf/catalog/repo-files.test.ts)', () => {
+  test.each<[string, string]>([
+    ['slashes', '/'.repeat(MAX_VALUE_SLASHES * 40)],
+    ['a/ pairs', 'a/'.repeat(MAX_VALUE_LENGTH)],
+  ])(
+    'a value of %s far over the bounds is place-only as an environment value, an argument or a command',
+    (_name, value) => {
+      for (const declaration of [
+        stdio('npx', ['pkg'], { K: value }),
+        stdio('npx', [value]),
+        stdio(`/usr/bin/${value}`),
+      ])
+        expect(isPlaceOnly(declaration, PLACES)).toBe(true);
+    },
+  );
+
+  test('a value over the length bound, or over the slash bound, is place-only; a value just under both still classifies', () => {
+    expect(isPlaceOnly(stdio('npx', ['pkg'], { K: 'x'.repeat(MAX_VALUE_LENGTH + 1) }), PLACES)).toBe(true);
+    expect(isPlaceOnly(stdio('npx', ['pkg'], { K: 'x'.repeat(MAX_VALUE_LENGTH) }), PLACES)).toBe(false);
+    expect(isPlaceOnly(stdio('npx', ['pkg'], { K: '/'.repeat(MAX_VALUE_SLASHES + 1) }), PLACES)).toBe(true);
+    // Just under the bound, a value that names nothing rides and one that names the checkout is still caught.
+    expect(isPlaceOnly(stdio('npx', ['pkg'], { K: 'a'.repeat(MAX_VALUE_LENGTH - 10) }), PLACES)).toBe(false);
+    expect(isPlaceOnly(stdio('npx', ['pkg'], { K: `${'x'.repeat(MAX_VALUE_LENGTH - 20)} /ws/repo/x` }), PLACES)).toBe(
+      true,
+    );
+    expect(isPlaceOnly(stdio('npx', ['pkg'], { K: 'a/'.repeat(MAX_VALUE_SLASHES) }), PLACES)).toBe(true);
   });
 });
 

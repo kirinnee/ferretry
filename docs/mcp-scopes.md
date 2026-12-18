@@ -279,6 +279,10 @@ makes nothing around it safe**: a value is judged piece by piece (split on `,`, 
 that is one well-formed `http`, `https`, `git+https`, `ssh` or `git+ssh` address with a plain host and no `:` after it (nor a `/` suffix that is a
 path of the repository) is set aside; any other address, and any `link:`, `portal:`, `workspace:`, `exec:` or `file:` source, makes the
 whole value place-only (round 4: `LD_PRELOAD=https://x:<checkout>/evil.so` loaded the checkout's library before).
+(9) **A huge value is place-only, unread** (round 7): a command, argument or environment value longer than **4096 characters** or holding more than
+**256 `/`** is place-only, decided before any scan (`MAX_VALUE_LENGTH`, `MAX_VALUE_SLASHES` in `repo-files.ts`). The scans look at every
+`/`-led suffix of a value, so an unbounded value is quadratic, it is run on the daemon's event loop at approval and at launch, and a committed
+`.mcp.json` chooses it. No real server config comes near either bound; over-approximating is safe (the server only asks again elsewhere).
 
 **Why there is no finer rule** (measured, and why the syntax arms race ended). A rule that lets some stdio servers ride in the checkout must
 prove, from the argument and environment text alone, that the program reads nothing from the folder it starts in. It cannot be proved:
