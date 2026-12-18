@@ -2,7 +2,13 @@ import type { InputRaise } from '@ferretry/core-vault/contract';
 import type { ActRunner } from '@ferretry/kernel/contract';
 import { loginAddress } from '../challenges/recognise.ts';
 import type { BrowserIdentityGuide, BrowserLoginFacts, BrowserRecoveryAct } from '../../contract/port.ts';
-import { RecoveryPage, type RecoveryBrowser, type RecoveryControl, type RecoverySnapshot } from './recovery-page.ts';
+import {
+  RecoveryPage,
+  type RecoveryBrowser,
+  type RecoveryControl,
+  type RecoverySnapshot,
+  type Settled,
+} from './recovery-page.ts';
 
 /**
  * A PAGE THAT OPENS ON A LOGIN IS SIGNED BACK IN, STEP BY STEP, BY WHAT ACCOUNTS SAYS (W-124 U7). Browsers' half of the
@@ -16,14 +22,27 @@ import { RecoveryPage, type RecoveryBrowser, type RecoveryControl, type Recovery
  * - `hand-over`: a passkey or "verify it's you" is a person's; nothing is pressed, and the ferret is told so.
  * It never reads a field's value, never runs for a page the ferret did not open, and stops at the first step it cannot
  * take, at a card that waits for the owner, or after {@link MAX_STEPS}.
+ *
+ * THE PROFILE'S TURN IS TAKEN LAZILY: a page whose next step is none returns at once, with no lock and no wait. Only a login
+ * wall takes the turn, and it reads the page and asks again once it has it.
+ *
+ * THE PROFILE'S TURN IS KEPT while the owner is the one acting: past a card that waits for them or a page handed over, the
+ * turn is released only when that settles (answered, refused, expired, cancelled, handed back), still capped by Accounts'
+ * hold limit. A crash releases it at once.
  */
 
 const MAX_STEPS = 8;
 const SETTLE_MS = 250;
 const SETTLE_TRIES = 12;
 
-/** What the Vault came to for one raise: typed by a standing rule, waiting for the owner, or refused. */
-type RecoveryRaised = 'filled' | 'asked' | 'refused';
+/**
+ * What the Vault came to for one raise: typed by a standing rule, waiting for the owner, or refused. `settled` settles when
+ * the request does (delivered, refused, expired or cancelled): the profile's sign-in turn is kept until then.
+ */
+export interface RecoveryRaised {
+  readonly outcome: 'filled' | 'asked' | 'refused';
+  readonly settled: Settled;
+}
 
 export interface LoginRecoveryPorts {
   /** Accounts' guide, told to Browsers after start; absent until then, and `browser_open` is what it was. */
@@ -71,6 +90,11 @@ const SENSITIVITY = { username: 'plain', password: 'secret', code: 'code' } as c
 const shape = (facts: BrowserLoginFacts): string =>
   JSON.stringify([facts.host, facts.fields, facts.buttons.map(each => [each.selector, each.label])]);
 
+/** What keeps the profile's turn past the end of a recovery: the owner's card or hand-over, until it settles. */
+interface Hold {
+  until?: Settled;
+}
+
 export class LoginRecovery {
   constructor(private readonly ports: LoginRecoveryPorts) {}
 
@@ -111,6 +135,56 @@ export class LoginRecovery {
   async recover(ask: LoginRecoveryAsk, control: RecoveryControl): Promise<string | undefined> {
     const guide = this.ports.guide();
     if (guide === undefined) return undefined;
+    // A page that needs nothing neither waits for the profile's turn nor takes it: only a login wall queues.
+    if (!(await this.needsSignIn(guide, ask, control))) return undefined;
+    // One login at a time per profile: this one starts when its turn comes, or says why it did not. It reads the page
+    // and asks again once it has the turn, so a ferret that waited finds a profile the other one signed in.
+    const turn = (await guide.beginSignIn?.({ ferret: ask.sessionId, page: ask.page }).catch(() => undefined)) ?? {
+      release: () => undefined,
+    };
+    if ('refused' in turn) return turn.refused;
+    const hold: Hold = {};
+    try {
+      return await this.signBackIn(guide, ask, control, hold);
+    } finally {
+      // The owner is still acting (a card is open, a page is handed over): the turn goes when that is over, not now.
+      if (hold.until === undefined) turn.release();
+      else void hold.until.then(turn.release, turn.release);
+    }
+  }
+
+  /**
+   * Whether the page shows something to sign in to, asked WITHOUT the profile's turn. A page that cannot be read or
+   * verified here goes on to the turn and the full recovery, which says why. Nothing is pressed or raised.
+   */
+  private async needsSignIn(
+    guide: BrowserIdentityGuide,
+    ask: LoginRecoveryAsk,
+    control: RecoveryControl,
+  ): Promise<boolean> {
+    const names = await guide.names({ identity: ask.identity, from: ask.from }).catch(() => []);
+    const snapshot = await this.settled(
+      new RecoveryPage(this.ports.browser, this.ports.act, ask, control),
+      names,
+      undefined,
+    );
+    if (snapshot === undefined) return true;
+    const act = await guide.next({
+      ferret: ask.sessionId,
+      identity: ask.identity,
+      from: ask.from,
+      facts: snapshot.facts,
+      probe: true,
+    });
+    return act.do !== 'none';
+  }
+
+  private async signBackIn(
+    guide: BrowserIdentityGuide,
+    ask: LoginRecoveryAsk,
+    control: RecoveryControl,
+    hold: Hold,
+  ): Promise<string | undefined> {
     const seen = new Set<string>();
     const names = await guide.names({ identity: ask.identity, from: ask.from }).catch(() => []);
     const page = new RecoveryPage(this.ports.browser, this.ports.act, ask, control);
@@ -137,7 +211,8 @@ export class LoginRecovery {
       if (seen.has(key)) return `Sign-in recovery stopped at ${facts.host}: the page did not change. Read the page.`;
       seen.add(key);
       if (act.do === 'hand-over') {
-        await page.handOver(snapshot);
+        const handed = await page.handOver(snapshot);
+        if (handed !== undefined) hold.until = handed.handedBack;
         return `Sign-in recovery stopped at ${facts.host}: it asks for a passkey or to verify it is you. The page was handed to the owner; wait for them.`;
       }
       did += 1;
@@ -149,9 +224,12 @@ export class LoginRecovery {
       await page.check(snapshot);
       const raised = await this.ports.raise(ask.sessionId, this.card(ask, facts, act));
       destination = undefined;
-      if (raised === 'asked')
+      if (raised.outcome === 'asked') {
+        hold.until = raised.settled;
         return `Sign-in recovery reached the login at ${facts.host}. No standing rule covers it, so the owner has an input request to answer; wait with input_wait. Nothing was typed.`;
-      if (raised === 'refused') return `Sign-in recovery stopped at ${facts.host}: the input request was refused.`;
+      }
+      if (raised.outcome === 'refused')
+        return `Sign-in recovery stopped at ${facts.host}: the input request was refused.`;
     }
     return `Sign-in recovery stopped after ${String(MAX_STEPS)} steps. Read the page.`;
   }

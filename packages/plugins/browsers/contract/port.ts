@@ -183,22 +183,43 @@ export interface BrowserIdentityGuide {
   names(ask: { readonly identity: string; readonly from: string }): Promise<readonly string[]>;
   /**
    * The next step for a page in `identity` that began at `from` (the site the ferret opened) and now shows `facts`; only for
-   * an identity and host the graph already proved. Every click it asks for is on the security log before it is answered.
+   * an identity and host the graph already proved. Every click it asks for is on the security log before it is answered —
+   * except a `probe`, which only asks whether anything is to be done (taken without the profile's turn) and logs nothing.
    */
   next(ask: {
     readonly ferret: string;
     readonly identity: string;
     readonly from: string;
     readonly facts: BrowserLoginFacts;
+    readonly probe?: true;
   }): Promise<BrowserRecoveryAct>;
+  /**
+   * Asked once before a page is signed back in, and answered when this sign-in's turn on the page's browser profile comes
+   * (it waits, bounded, behind one already running there). Optional: absent, there is no turn to wait for.
+   */
+  beginSignIn?(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease>;
 }
+
+/**
+ * One sign-in's turn on its browser profile: Accounts runs ONE login at a time per profile. `refused` is the sentence to tell
+ * the ferret (nothing was started); otherwise `release` is called once when the sign-in ends, whatever way it ends.
+ */
+export type BrowserSignInLease = { readonly release: () => void } | { readonly refused: string };
 
 /** Where Accounts hands Browsers its guide. */
 export interface BrowsersIdentities {
   guide(guide: BrowserIdentityGuide): void;
 }
 
+/** Profile identity only, scoped to this machine. Login coordination keys on this, never on a page or session. */
+export interface BrowserProfileScopePort {
+  /** Only an owned page positively known to use the profile; absent for unknown/incognito contexts or closed/foreign pages. */
+  profileOf(ferret: FerretId, key: string): Promise<string | undefined>;
+}
+
 export interface BrowsersApi {
+  /** Per-profile coordination seam for Accounts. It conveys ownership, without implementing a login lock. */
+  readonly profiles?: BrowserProfileScopePort;
   /** Secure copy's reach (docs/secure-copy.md): present for Accounts only. */
   readonly copy?: BrowsersCopyApi;
   /** Which identity a site lives in and how a login page is signed back in (W-124 U7): present for Accounts only. */
