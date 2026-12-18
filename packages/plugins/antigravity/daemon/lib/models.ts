@@ -40,3 +40,21 @@ export function modelSlug(model: string, effort: string | undefined): string {
     effort !== undefined && variants.includes(effort) ? effort : variants.includes('medium') ? 'medium' : variants[0];
   return `${model}-${chosen}`;
 }
+
+/** What an ACP launch sets on the agy session: its `model` option and, when the row has efforts, its `thought_level` option. */
+export interface AntigravityChoice {
+  readonly model: string;
+  readonly thought_level?: string;
+}
+
+/**
+ * The options of a choice at an effort, for the ACP route (agy's `session/set_config_option` takes the model and its effort
+ * separately). It is {@link modelSlug} taken apart: the effort is the slug's last part when the row has efforts. A name the table
+ * does not know passes through unchanged as the model.
+ */
+export function modelChoice(model: string, effort: string | undefined): AntigravityChoice {
+  const slug = modelSlug(model, effort);
+  const row = DOCUMENTED.find(entry => 'variants' in entry && slug.startsWith(`${entry.id}-`));
+  if (row === undefined) return { model };
+  return { model: row.id, thought_level: slug.slice(row.id.length + 1) };
+}

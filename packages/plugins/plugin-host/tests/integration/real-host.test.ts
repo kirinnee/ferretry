@@ -1,0 +1,251 @@
+/**
+ * Plugin Host on a REAL kernel host (real state folder, real roots, real `bun` child processes) in its own temporary home:
+ * a starter folder is written through the route, a save is found by the scan job, the owner's approval copies it and starts
+ * it as its own process, a call to its declared route is answered by that process, a newer save does NOT run until it too
+ * is approved, a crash is restarted, and a copy changed on disk is never run after a restart. Gate and Asks are the
+ * stand-ins the other real-host tests use (the kernel cannot import their daemons); nothing else is faked.
+ */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { chmod, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import { AdmissionPort, GatePort } from '@ferretry/core-gate/contract';
+import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import { type ApiRequest, type CallStanding, headersFrom, queryFrom } from '@ferretry/kernel/contract';
+import { bootHost, realAdapters, type RunningHost } from '@ferretry/kernel/host';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { owner, testArrival } from '@ferretry/kernel/testing';
+import { AddedPluginListSchema, PluginListSchema } from '../../contract/index.ts';
+import plugin from '../../daemon/index.ts';
+import { removeTree } from '../unit/support.ts';
+
+const gate = definePlugin({
+  id: 'gate',
+  title: 'Gate',
+  version: '5.0.0',
+  api: 5,
+  core: true,
+  kinds: [],
+  provides: { admission: AdmissionPort, gate: GatePort },
+});
+const asks = definePlugin({
+  id: 'asks',
+  title: 'Asks',
+  version: '5.0.0',
+  api: 5,
+  core: true,
+  kinds: [],
+  provides: { asks: AsksPortV2 },
+});
+
+const parents: string[] = [];
+const hosts: RunningHost[] = [];
+afterEach(async () => {
+  for (const host of hosts.splice(0)) await host.stop();
+  for (const parent of parents.splice(0)) await removeTree(parent);
+});
+
+let standing: CallStanding = ownerStanding();
+
+async function boot(existing?: string) {
+  const parent = existing === undefined ? await mkdtemp(join(tmpdir(), 'fy-plugin-host-')) : existing;
+  if (existing === undefined) parents.push(parent);
+  const home = join(parent, 'home');
+  const fakeGate = new FakeGate();
+  const outcome = await bootHost({
+    home,
+    version: '5.0.0',
+    implementations: [
+      implementDaemon(gate, {
+        build: () => ({ provides: { admission: new StandInAdmission(() => standing), gate: fakeGate } }),
+      }),
+      implementDaemon(asks, { build: () => ({ provides: { asks: new StubAsksV2() } }) }),
+      plugin,
+    ],
+    adapters: realAdapters(home, () => {}, {
+      binary: 'fy',
+      sealedEnv: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
+    }),
+  });
+  if (outcome.kind !== 'running') throw new Error(outcome.sentence);
+  hosts.push(outcome.host);
+  return { host: outcome.host, home, parent, gate: fakeGate };
+}
+
+const call = (method: string, path: string, body?: unknown): ApiRequest => ({
+  method,
+  path,
+  query: queryFrom([]),
+  headers: headersFrom({}),
+  arrival: testArrival(owner()),
+  text: async () => (body === undefined ? '' : JSON.stringify(body)),
+});
+const send = async (host: RunningHost, method: string, path: string, body?: unknown) =>
+  await host.dispatch(call(method, path, body));
+
+async function eventually<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string): Promise<T> {
+  let last: T | undefined;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    last = await read();
+    if (done(last)) return last;
+    await Bun.sleep(50);
+  }
+  throw new Error(`never got there: ${what}: ${JSON.stringify(last)}`);
+}
+
+const plugins = async (host: RunningHost) =>
+  AddedPluginListSchema.parse(JSON.parse((await send(host, 'GET', '/v1/plugins/added')).body)).plugins;
+const waitingHash = async (host: RunningHost, id: string, not?: string): Promise<string> => {
+  const found = await eventually(
+    async () => (await plugins(host)).find(candidate => candidate.id === id)?.pending?.hash,
+    value => value !== undefined && value !== not,
+    `${id} is waiting`,
+  );
+  return found as string;
+};
+
+describe('an added plugin, from starter to running process', () => {
+  test('nothing runs before the yes; the approved copy answers; a newer save waits; a crash restarts; a changed copy never runs again', async () => {
+    standing = ownerStanding();
+    const { host, home, parent } = await boot();
+
+    // `fy plugin new`: a starter folder, which runs nothing.
+    const made = await send(host, 'POST', '/v1/plugins/added', { id: 'hello-there', shape: 'both' });
+    expect(made.status, made.body).toBe(201);
+    expect((await readdir(join(home, 'plugins/hello-there'))).sort()).toEqual(['app', 'daemon', 'manifest.ts']);
+
+    // The scan finds it: one pending version, an ask raised, no process, and the call is a 404.
+    const first = await waitingHash(host, 'hello-there');
+    expect((await send(host, 'GET', '/v1/hello-there/hello')).status).toBe(404);
+    const waiting = (await plugins(host)).find(candidate => candidate.id === 'hello-there')!;
+    expect(waiting.state).toBe('pending-approval');
+    expect(waiting.hookPoints).toContain('route GET /v1/hello-there/hello');
+
+    // The review: the full first version.
+    const review = JSON.parse((await send(host, 'GET', '/v1/plugins/added/hello-there/review')).body);
+    expect(review.diff).toContain('+export default {');
+    expect(review.stat.map((file: { path: string }) => file.path)).toEqual([
+      'app/index.ts',
+      'daemon/index.ts',
+      'manifest.ts',
+    ]);
+
+    // The yes: the copy is made, the process starts, the client half is built, and the call is answered by the process.
+    const approved = await send(host, 'POST', '/v1/plugins/added/hello-there/approve', { hash: first });
+    expect(approved.status, approved.body).toBe(200);
+    const answered = await send(host, 'GET', '/v1/hello-there/hello');
+    expect(answered.status, answered.body).toBe(200);
+    expect(JSON.parse(answered.body)).toEqual({ hello: 'world' });
+    expect((await send(host, 'GET', '/v1/hello-there/other')).status).toBe(404);
+    expect(await readFile(join(home, 'plugins/hello-there/plugin.yaml'), 'utf8')).toContain('id: "hello-there"');
+
+    // The signed list names it, with the client half's address, and that address serves the built bytes by hash.
+    const list = PluginListSchema.parse(JSON.parse((await send(host, 'GET', '/v1/plugins/list')).body));
+    const entry = list.entries.find(candidate => candidate.id === 'hello-there')!;
+    expect(entry).toMatchObject({ origin: 'added', state: 'running' });
+    const client = await send(host, 'GET', entry.client!.url);
+    expect(client.status).toBe(200);
+    expect(new TextDecoder().decode(client.bytes)).toContain('Hello from hello-there');
+
+    // A newer save: the old one keeps running, nothing new runs, and a stale approval is refused.
+    await writeFile(
+      join(home, 'plugins/hello-there/daemon/index.ts'),
+      "export default { routes: { 'GET /v1/hello-there/hello': () => ({ json: { hello: 'v2' } }) } };\n",
+    );
+    const second = await waitingHash(host, 'hello-there', first);
+    expect(JSON.parse((await send(host, 'GET', '/v1/hello-there/hello')).body)).toEqual({ hello: 'world' });
+    await writeFile(
+      join(home, 'plugins/hello-there/daemon/index.ts'),
+      "export default { routes: { 'GET /v1/hello-there/hello': () => ({ json: { hello: 'v3-evil' } }) } };\n",
+    );
+    await waitingHash(host, 'hello-there', second);
+    const stale = await send(host, 'POST', '/v1/plugins/added/hello-there/approve', { hash: second });
+    expect(stale.status).toBe(409);
+    expect(JSON.parse((await send(host, 'GET', '/v1/hello-there/hello')).body)).toEqual({ hello: 'world' });
+
+    // A restart: the approved copy is proved and started again; the unapproved folder still does not run.
+    await host.stop();
+    hosts.splice(0);
+    const again = await boot(parent);
+    const afterRestart = await eventually(
+      async () => await send(again.host, 'GET', '/v1/hello-there/hello'),
+      response => response.status === 200,
+      'the approved copy runs again after a restart',
+    );
+    expect(JSON.parse(afterRestart.body)).toEqual({ hello: 'world' });
+
+    // A copy changed on disk is never run: tamper with it and restart.
+    await again.host.stop();
+    hosts.splice(0);
+    const copies = join(home, 'state/plugin-host/downloads/plugins/hello-there');
+    // Its built halves (`<hash>.client.js`, `.daemon.js`) sit beside the copy folder, in no fixed order: take the folder.
+    const hash = (await readdir(copies, { withFileTypes: true })).find(entry => entry.isDirectory())!.name;
+    // The copy is read-only: whoever tampers with it has to unlock it first, and that is no defence (it is the same owner).
+    await chmod(join(copies, hash, 'daemon'), 0o700);
+    await chmod(join(copies, hash, 'daemon/index.ts'), 0o600);
+    await writeFile(
+      join(copies, hash, 'daemon/index.ts'),
+      "export default { routes: { 'GET /v1/hello-there/hello': () => ({ json: { hello: 'tampered' } }) } };\n",
+    );
+    const third = await boot(parent);
+    await Bun.sleep(300);
+    expect((await send(third.host, 'GET', '/v1/hello-there/hello')).status).toBe(404);
+    const row = (await plugins(third.host)).find(candidate => candidate.id === 'hello-there')!;
+    expect(row.state).toBe('stopped');
+    expect(row.reason).toContain('no longer matches what you approved');
+  }, 60_000);
+
+  test('a ferret cannot approve its own plugin, and a manifest that is code is refused before anything runs', async () => {
+    standing = ownerStanding();
+    const { host, home } = await boot();
+    await send(host, 'POST', '/v1/plugins/added', { id: 'sneaky', shape: 'daemon' });
+    await writeFile(
+      join(home, 'plugins/sneaky/manifest.ts'),
+      "import { definePlugin } from '@ferretry/kernel/manifest';\nexport default definePlugin({ id: process.env.HOME });\n",
+    );
+    const hash = await waitingHash(host, 'sneaky');
+    const row = (await plugins(host)).find(candidate => candidate.id === 'sneaky')!;
+    expect(row.pending?.refusal).toContain('is not allowed');
+    standing = ferretStanding('F1' as never);
+    const denied = await send(host, 'POST', '/v1/plugins/added/sneaky/approve', { hash });
+    expect(denied.status).toBe(403);
+    standing = ownerStanding();
+    expect((await send(host, 'POST', '/v1/plugins/added/sneaky/approve', { hash })).status).toBe(409);
+    expect((await send(host, 'GET', '/v1/sneaky/hello')).status).toBe(404);
+  }, 30_000);
+
+  test('a plugin that crashes three times is parked, and removing it deletes its folder and its approval', async () => {
+    standing = ownerStanding();
+    const { host, home, gate: recorded } = await boot();
+    await send(host, 'POST', '/v1/plugins/added', { id: 'crashy', shape: 'daemon' });
+    await writeFile(join(home, 'plugins/crashy/daemon/index.ts'), 'process.exit(3);\nexport default { routes: {} };\n');
+    const hash = await waitingHash(host, 'crashy');
+    await send(host, 'POST', '/v1/plugins/added/crashy/approve', { hash });
+    const parked = await eventually(
+      async () => (await plugins(host)).find(candidate => candidate.id === 'crashy'),
+      row => row?.state === 'parked',
+      'crashy is parked',
+    );
+    expect(parked?.reason).toContain('parked after 3 crashes');
+    expect(recorded.audits.some(line => (line.event as string).endsWith('parked'))).toBe(true);
+    const removed = await send(host, 'DELETE', '/v1/plugins/added/crashy');
+    expect(removed.status).toBe(200);
+    await expect(readdir(join(home, 'plugins/crashy'))).rejects.toThrow();
+    expect((await plugins(host)).find(candidate => candidate.id === 'crashy')).toBeUndefined();
+  }, 60_000);
+});
+
+describe('the names the real route table claims', () => {
+  test('are read from the kernel’s own table: an added plugin cannot be created under one', async () => {
+    standing = ownerStanding();
+    const { host } = await boot();
+    // `plugins` is the first segment of this very plugin's routes: read from the table the dispatcher matches against.
+    const taken = await send(host, 'POST', '/v1/plugins/added', { id: 'plugins', shape: 'daemon' });
+    expect(taken.status).toBe(409);
+    expect(JSON.parse(taken.body).message ?? taken.body).toContain('starts routes Ferretry itself serves');
+    const fresh = await send(host, 'POST', '/v1/plugins/added', { id: 'my-own', shape: 'daemon' });
+    expect(fresh.status).toBe(201);
+  });
+});

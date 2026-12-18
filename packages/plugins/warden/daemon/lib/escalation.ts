@@ -4,7 +4,8 @@
  *
  * ═══ ONE PLACE TO LOOK ═══
  *
- * A Warden notification is an Agenda item marked `notice` (and `ping`, so the phone buzzes): it lands
+ * A Warden notification is an Agenda item marked `notice` (and `ping`, so the phone buzzes, ONCE per ferret per
+ * episode: see {@link WardenEscalationRaise.ping}): it lands
  * in the owner's Inbox with every machine's, opens the flagged ferret's chat when tapped, and has no
  * answers — reading it is acting on it. It is written through the one Agenda service every other
  * caller uses, and nothing else lists the Warden's asks: the Warden page links to the Inbox.
@@ -267,7 +268,12 @@ export interface WardenEscalationRaise {
   readonly waitingSince: string;
   /** A plain notification, not an agenda item, and one that buzzes the phone. */
   readonly notice: true;
-  readonly ping: true;
+  /**
+   * Whether it buzzes the phone. A ferret's FIRST notification of an episode buzzes; a second subject of the same
+   * ferret (another flag class, while the first stands or was told and not yet cleared) is the same trouble found
+   * again, so it is listed without a buzz. A machine-wide fault always buzzes: it is the owner's alone.
+   */
+  readonly ping?: true;
   /** Journal evidence: the report an escalating verdict was read from, when one was. */
   readonly reportPath?: string;
   /** Journal evidence: which reason raised it. */
@@ -710,6 +716,21 @@ function reasonFor(
 }
 
 /**
+ * Whether only the owner can resolve this subject: a verdict that needs a human, an action held for the owner's
+ * yes, a question nobody is attending, or a provider that needs signing in. Such a subject ALWAYS buzzes when it
+ * is raised: a quieter notice of the same ferret never stands in for it.
+ */
+function ownerOnly(entry: { readonly subject: Subject; readonly reason: Reason }): boolean {
+  const { subject, reason } = entry;
+  return (
+    reason.kind === 'needs_human' ||
+    reason.kind === 'held' ||
+    subject.anomaly.kind === 'unattended_question' ||
+    subject.anomaly.kind === 'provider_unavailable'
+  );
+}
+
+/**
  * The raises and resolutions this sweep's evidence supports, and the subjects that still stand.
  *
  * Deterministic: the same inputs always yield the same plan in the same order.
@@ -737,16 +758,25 @@ export function planWardenEscalations(input: WardenEscalationInput): WardenEscal
   }
 
   const raise: WardenEscalationRaise[] = [];
+  /** The ferrets whose notification buzzes in this plan: a second one of the same ferret does not. */
+  const buzzed = new Set<string>();
   const standing: string[] = [];
   /** `[board, sourceRef]` pairs a notification stays open on this sweep. */
   const kept = new Set<string>();
   /** References moved to a new home this sweep: their old row is cleared as moved, not as recovered. */
   const carriedRefs = new Set<string>();
   if (remedyPermitsEscalation(input.remedy)) {
+    const walk: { subject: Subject; reason: Reason }[] = [];
     for (const subject of subjects.values()) {
       const reason = reasonFor(subject, verdicts, routes);
       if (reason === undefined) continue;
       standing.push(subject.key);
+      walk.push({ subject, reason });
+    }
+    // OWNER-ONLY FIRST. A thing only the owner can do (sign-in, secret, passkey, payment, approval, a waiting
+    // question) is walked before the soft flags, so it claims the buzz of its ferret's plan. Stable otherwise.
+    const ordered = [...walk.filter(entry => ownerOnly(entry)), ...walk.filter(entry => !ownerOnly(entry))];
+    for (const { subject, reason } of ordered) {
       const ref = refOn(subject, boardOf(subject.anomaly.sessionId));
       const open = openOn.get(ref) ?? [];
       const home = homeOf(subject, nodesById, open, boardOf);
@@ -786,6 +816,15 @@ export function planWardenEscalations(input: WardenEscalationInput): WardenEscal
             machine: input.machine,
             waitingSince,
           });
+      // ONE BUZZ PER FERRET PER EPISODE. A second subject of a ferret that was already told (or is told earlier in
+      // this plan) is the same trouble seen again: it is raised without the buzz. A machine fault names no one ferret.
+      const ferretId = subject.anomaly.sessionId;
+      const alreadyBuzzed =
+        !subject.fleet &&
+        !ownerOnly({ subject, reason }) &&
+        ([...notified].some(key => key !== subject.key && key.startsWith(`${ferretId}|`)) || buzzed.has(ferretId));
+      if (!subject.fleet && !alreadyBuzzed) buzzed.add(ferretId);
+      const { ping: _ping, ...quiet } = notice;
       raise.push({
         sessionId: home,
         anomalyKind: subject.anomaly.kind,
@@ -793,7 +832,7 @@ export function planWardenEscalations(input: WardenEscalationInput): WardenEscal
         source: WARDEN_ESCALATION_SOURCE,
         // NEVER clamped: the reference is the dedupe key, and a truncated key would create a second row.
         sourceRef: ref,
-        ...notice,
+        ...(alreadyBuzzed ? quiet : notice),
       });
     }
   }

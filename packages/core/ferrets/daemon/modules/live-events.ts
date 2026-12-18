@@ -4,6 +4,10 @@
  * compaction, sampled at the stream's 500 ms) and `FileTranscriptChanges` (a frame with no content when the proved
  * transcript was written). What is new is only where their reads come from.
  *
+ * `?draft=1` (`docs/reply-streaming.md`) is mounted here too: the reply a harness is writing. Ferrets reads it through the
+ * harness's own `replyDraft` (`adapters/session/live/provided-reply-drafts.ts`) and hands it to the Live replies plugin, which
+ * masks it (before cutting it) and decides what leaves. With that plugin off nothing provides it and no frame goes out.
+ *
  * WHAT A LIVE FRAME MAY CARRY is the closed list in `FerretLiveActivitySchema`: ids and instants, token counts, the
  * compaction's counts and timings, and ONE free text, the harness's own status verb (80 characters, cut from the pane by
  * a pattern). That verb is read from a pane the runner already masked, stripped of control and format characters and
@@ -23,13 +27,22 @@
  * is the chosen design, not a stand-in for a file watch).
  */
 import type { Redaction } from '@ferretry/kernel/contract';
-import type { CompactionHistorySource, FerretId, FerretRecord, Runner, RunnerHandle } from '../../contract/index.ts';
+import type {
+  CompactionHistorySource,
+  FerretId,
+  FerretRecord,
+  Harness,
+  ReplyDraftSource,
+  Runner,
+  RunnerHandle,
+} from '../../contract/index.ts';
 import { FerretLiveActivitySchema, type SessionLiveActivity } from '../lib/protocol/session-live.ts';
 import type { ClockPort } from '../lib/ports.ts';
 import type { SessionId } from '../lib/session-id.ts';
-import type { LiveActivitySource, TranscriptChangeSource } from '../lib/session/events/service.ts';
+import type { DraftSource, LiveActivitySource, TranscriptChangeSource } from '../lib/session/events/service.ts';
 import type { CompactionHistory } from '../lib/session/live/compaction.ts';
 import type { PaneState } from '../lib/session/peers/tmux.ts';
+import { ProvidedReplyDrafts } from '../adapters/session/live/provided-reply-drafts.ts';
 import { FileTranscriptChanges } from '../adapters/session/live/file-transcript-changes.ts';
 import type { HarnessTranscript } from '../adapters/session/live/harness-transcript.ts';
 import { PolledTranscriptEvents } from '../adapters/session/live/polled-transcript-events.ts';
@@ -51,6 +64,13 @@ export interface LiveEventsDeps {
    * needed (never at build: Usage may be built after Ferrets). `undefined`: no provider, and live frames work without it.
    */
   readonly history: () => CompactionHistorySource | undefined;
+  /**
+   * The harness a ferret runs (`Harnesses` hook by the registry's key), for the `?draft=1` reply draft; `undefined`: none known.
+   * One without `replyDraft` cannot stream, and its replies appear when the transcript has them, as before.
+   */
+  readonly harness: (ferret: FerretId) => Pick<Harness, 'replyDraft'> | undefined;
+  /** The Live replies plugin's source while that plugin is on (`ferrets.reply-drafts`), asked each time; `undefined`: off, so no drafts. */
+  readonly drafts: () => ReplyDraftSource | undefined;
 }
 
 /** The longest verb a frame carries (the schema's own bound). */
@@ -146,10 +166,14 @@ const paneOf = async (deps: LiveEventsDeps, id: SessionId): Promise<PaneState | 
   return { dead: false, alive: true, promptReady: look.atPrompt === true, history: '', visible: look.status };
 };
 
-/** The `?live=1` source and the `?transcript=1` source, both over the harness's transcript and the runner's look. */
+/**
+ * The `?live=1` source, the `?transcript=1` source (both over the harness's transcript and the runner's look) and the
+ * `?draft=1` source (the Live replies plugin's policy over the harness's own `replyDraft`, asked only while a turn works).
+ */
 export function buildLiveEvents(deps: LiveEventsDeps): {
   readonly live: LiveActivitySource;
   readonly transcript: TranscriptChangeSource;
+  readonly draft: DraftSource;
 } {
   const live = new StorageLiveActivitySource(
     {
@@ -170,5 +194,9 @@ export function buildLiveEvents(deps: LiveEventsDeps): {
       files: new PolledTranscriptEvents(deps.every),
       clock: deps.clock,
     }),
+    draft: new ProvidedReplyDrafts(
+      { readState: deps.readState, harness: deps.harness, provider: deps.drafts },
+      deps.clock,
+    ),
   };
 }

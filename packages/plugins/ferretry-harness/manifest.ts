@@ -33,6 +33,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['harness'],
   uses: { logins: LoginsPort, acp: AcpPort, ferrets: FerretsPort },
   data: { config: [FERRETRY_HARNESS_CONFIG as ConfigDef], state: [FERRETRY_HARNESS_HOMES] },

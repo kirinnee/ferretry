@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@ferretry/kernel/manifest": ["../../packages/core/kernel/manifest/index.ts"],
+      "@ferretry/core-gate/contract": ["../../packages/core/gate/contract/index.ts"]
+    }
+  },
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules"]
+}

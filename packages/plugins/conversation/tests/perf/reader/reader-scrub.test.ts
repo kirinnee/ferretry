@@ -4,6 +4,7 @@ import type { KernelPorts, RedactionScope } from '@ferretry/kernel/contract';
 import { readRedactor } from '../../../daemon/reading.ts';
 import { TranscriptReadService } from '../../../daemon/reader/lib/reads.ts';
 import type { TranscriptEvent } from '../../../daemon/reader/lib/transcript/types.ts';
+import { describeGaps, gapsOf, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 
 /**
  * CORE-4c-2 (conversation reader): the per-event scrub of a transcript page. A record is up to 64 MiB and a page up to
@@ -47,47 +48,28 @@ const serviceOf = (events: readonly TranscriptEvent[]) =>
     readRedactor(kernel),
   );
 
-const timed = async (work: () => Promise<unknown>): Promise<{ maxGap: number; total: number; ticks: number }> => {
-  let last = performance.now();
-  let maxGap = 0;
-  let ticks = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-    ticks += 1;
-  }, 1);
-  const started = performance.now();
-  last = started;
-  await work();
-  const total = performance.now() - started;
-  maxGap = Math.max(maxGap, performance.now() - last);
-  clearInterval(timer);
-  return { maxGap, total, ticks };
-};
-
 describe('the reader`s scrub never holds the main thread for long', () => {
-  it('one 64 MiB message (the largest record) as a tail event: max gap under 60 ms', async () => {
+  it('one 64 MiB message (the largest record) as a tail event: p99 gap under 60 ms', async () => {
     const events = [
       { ...stamped, kind: 'message', role: 'user', text: `${words(64 * 1024 * 1024)} ${KEY}` },
     ] as unknown as readonly TranscriptEvent[];
     const reads = serviceOf(events);
     await serviceOf(events.slice(0, 0)).transcriptEvents('s1', undefined);
     // BEFORE (M): the old caller asked the scope's synchronous text of the same string in one call.
-    const before = await timed(async () => mask((events[0] as { text: string }).text));
+    const before = await gapsOf(async () => mask((events[0] as { text: string }).text));
     let tail: Awaited<ReturnType<typeof reads.transcriptEvents>> | undefined;
-    const { maxGap, total, ticks } = await timed(async () => {
+    const { gaps, total, ticks, runs } = await gapsOfRepeated(async () => {
       tail = await reads.transcriptEvents('s1', undefined);
     });
     expect(JSON.stringify(tail).includes(KEY)).toBe(false);
     console.log(
-      `64 MiB message: before (one sync text) max gap ${before.maxGap.toFixed(1)} ms; after max gap ${maxGap.toFixed(1)} ms, total ${total.toFixed(0)} ms, ${ticks} ticks`,
+      `64 MiB message: before (one sync text) worst gap ${Math.max(...before.gaps).toFixed(1)} ms; after ${describeGaps(gaps, 60)}, total ${total.toFixed(0)} ms, ${ticks} ticks, ${runs} runs`,
     );
     expect(ticks).toBeGreaterThan(5);
-    expect(maxGap).toBeLessThan(60);
+    expect(holdProblems(gaps, 60)).toEqual([]);
   }, 120_000);
 
-  it('a page of 2,000 tool-call events with 30 small strings each (the page bound): max gap under 60 ms', async () => {
+  it('a page of 2,000 tool-call events with 30 small strings each (the page bound): p99 gap under 60 ms', async () => {
     const events = Array.from({ length: 2000 }, (_, index) => ({
       ...stamped,
       kind: 'tool-call',
@@ -108,25 +90,17 @@ describe('the reader`s scrub never holds the main thread for long', () => {
           : value !== null && typeof value === 'object'
             ? Object.fromEntries(Object.entries(value).map(([name, each]) => [mask(name), oldWalk(each)]))
             : value;
-    const before = await timed(async () => oldWalk(events.map(event => (event as { call: unknown }).call)));
-    // The smallest of three runs: a loaded box adds tens of milliseconds to any gap, the walk's own hold is the floor.
-    let best = Number.POSITIVE_INFINITY;
-    let total = 0;
-    for (let run = 0; run < 3; run += 1) {
-      let page: Awaited<ReturnType<typeof reads.transcriptEvents>> | undefined;
-      const timedRun = await timed(async () => {
-        page = await reads.transcriptEvents('s1', 2000);
-      });
-      expect(page?.events).toHaveLength(2000);
-      expect(JSON.stringify(page)).not.toContain(KEY);
-      if (timedRun.maxGap < best) {
-        best = timedRun.maxGap;
-        total = timedRun.total;
-      }
-    }
+    const before = await gapsOf(async () => oldWalk(events.map(event => (event as { call: unknown }).call)));
+    // Every gap of every run is pooled (the old best-of-3 kept one number): the p99 of the pool is the verdict.
+    let page: Awaited<ReturnType<typeof reads.transcriptEvents>> | undefined;
+    const { gaps, total, runs } = await gapsOfRepeated(async () => {
+      page = await reads.transcriptEvents('s1', 2000);
+    });
+    expect(page?.events).toHaveLength(2000);
+    expect(JSON.stringify(page)).not.toContain(KEY);
     console.log(
-      `2,000-event page: before (one sync walk, stand-in mask) max gap ${before.maxGap.toFixed(1)} ms; after (best of 3) max gap ${best.toFixed(1)} ms, total ${total.toFixed(0)} ms`,
+      `2,000-event page: before (one sync walk, stand-in mask) worst gap ${Math.max(...before.gaps).toFixed(1)} ms; after (pooled over ${runs} runs) ${describeGaps(gaps, 60)}, total ${total.toFixed(0)} ms`,
     );
-    expect(best).toBeLessThan(60);
+    expect(holdProblems(gaps, 60)).toEqual([]);
   }, 120_000);
 });

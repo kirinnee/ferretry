@@ -1,6 +1,7 @@
 import { defineConfig } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { MAX_REPO_ORDER, RepoAddressSchema } from './repos.ts';
 
 /**
  * A project's own settings (B5-19 S5): `config/projects/<project-id>.yaml`, one human-editable file per project, owned by
@@ -36,6 +37,11 @@ export const ProjectSettingsSchema = z.strictObject({
   setup: z.strictObject({ completedAt: InstantSchema.optional() }).optional(),
   /** What ferrets may do on their own in this project. */
   consent: z.strictObject({ merge: MergeConsentSettingSchema.optional() }).optional(),
+  /**
+   * The order a card's pull requests merge in, across the project's repositories: `owner/name` addresses, first merges
+   * first. Absent reads as the order the repositories were found in. It narrows what may merge now, so it never waits for the owner.
+   */
+  repos: z.strictObject({ order: z.array(RepoAddressSchema).max(MAX_REPO_ORDER).optional() }).optional(),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 

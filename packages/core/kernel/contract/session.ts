@@ -159,7 +159,7 @@ export interface SignedTunnelSignature {
 
 /** A shared-catalog document to sign (docs/catalogs.md): its kind and its canonical (RFC 8785) JSON bytes. */
 export interface CatalogSignRequest {
-  readonly kind: 'manifest' | 'versions' | 'link';
+  readonly kind: 'manifest' | 'versions' | 'link' | 'plugin-list';
   readonly canonical: Uint8Array;
 }
 

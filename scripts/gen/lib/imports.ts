@@ -150,6 +150,21 @@ function externalName(specifier: string): string {
   return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] as string);
 }
 
+/**
+ * The area an IMPORT of `file` lands in. It is `areaOf` except for the types a plugin's contract keeps in its own
+ * generated folder (`contract/<folder>/generated/<version>/…`, never `contract/testing/`, written by a script from a pinned release, e.g. the Codex
+ * app-server wire): importing those is importing the contract. The files themselves stay generated output for every
+ * other check (`areaOf` still says `generated`), so nothing judges the generator's bytes.
+ */
+function importedAreaOf(pkg: WorkspacePackage, file: string): Area {
+  const area = areaOf(pkg, file);
+  return area === 'generated' &&
+    pkg.id !== 'kernel' &&
+    /^contract\/(?!testing\/)[^/]+\/generated\//.test(posix(relative(pkg.dir, file)))
+    ? 'contract'
+    : area;
+}
+
 /** Resolves one specifier as seen from `from`. */
 export function resolveSpecifier(
   ws: Workspace,
@@ -159,7 +174,7 @@ export function resolveSpecifier(
   if (specifier.startsWith('.') || specifier.startsWith('/')) {
     const target = resolve(dirname(from), specifier);
     const toPkg = ws.ownerOf(target);
-    return toPkg === undefined ? {} : { toPkg, toArea: areaOf(toPkg, target) };
+    return toPkg === undefined ? {} : { toPkg, toArea: importedAreaOf(toPkg, target) };
   }
   const byName = [...ws.packages]
     .sort((a, b) => b.name.length - a.name.length)

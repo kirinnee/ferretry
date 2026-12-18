@@ -41,6 +41,12 @@ import { cosine, median, normalised, weightedMean } from './vectors.ts';
  * loudness rule (a window counts unless it matches a thrown print). Every other window is `other` and its words are dropped. (The
  * first learning, at Talk, takes whatever is spoken.)
  *
+ * THE REPLY'S ECHO. A window heard over or near the reply (decided PER WINDOW from when it was captured: inside a run of the reply's
+ * sound or its echo tail) is labelled but not learned from: while learning it is not enrolled (the machine's voice must never become
+ * the print) and once locked it is not remembered, nor adapted from, toward the question below. A turn that BEGAN over or near the reply
+ * is not counted as dropped either, but its windows clear of the reply and its tail count like any other. Declared GAP: a TV that
+ * talks only while the reply plays never opens that question.
+ *
  * ASKING. Turns dropped as `other`, and the seconds of `other` windows, are remembered for `askWindowMs`; enough of either opens
  * ONE question (ids count up from 0) unless the person already said ignore. While it is open the other voice stays dropped (the
  * person's own turns are still matched as usual) and no second question opens. After any answer none opens for `askCooldownMs`.
@@ -53,6 +59,12 @@ export interface WindowObservation {
   readonly atMs: number;
   /** The window's audio level (dB RMS), when known: re-learning is loudness-gated. */
   readonly levelDb?: number;
+  /**
+   * This window was heard over or near the reply (inside a run of its sound or its echo tail, by the window's own capture time): the
+   * machine's own voice coming back through the microphone (or a TV heard under it) is labelled like any window, but never ENROLLED
+   * while learning and never REMEMBERED toward a question. A window clear of the reply counts, whenever its turn began.
+   */
+  readonly overReply?: boolean;
 }
 
 /** A window's level and when it was heard (stream clock). */
@@ -241,8 +253,9 @@ export class SpeakerLock {
     // A window turned away only for being quiet is no evidence of it (it may be the person at a low level): counting it would
     // make the loudness bar renew itself.
     const wrong = relearning ? seen.label === 'other' && !quiet : seen.label === 'me';
-    if (wrong && level !== undefined)
+    if (wrong && level !== undefined && window.overReply !== true)
       this.referenceLevels = [...this.levelsSince(level.atMs), level].slice(-LEVELS_KEPT);
+    if (window.overReply === true) return this.overTheReply(seen);
     if (this.state === 'learning') {
       if (seen.label === 'me') {
         this.enrol(unit, window.seconds);
@@ -265,6 +278,30 @@ export class SpeakerLock {
         { embedding: unit, seconds: window.seconds, atMs: window.atMs },
       ].slice(-REJECTED_KEPT);
     return seen;
+  }
+
+  /** A window heard over or near the reply: its label stands, but it teaches the lock nothing and is remembered for nothing. */
+  private overTheReply(seen: ObservedWindow): ObservedWindow {
+    if (seen.label !== 'me') this.mixedTurn = true;
+    return seen;
+  }
+
+  /**
+   * "That was me": the person says a turn this lock dropped was theirs, so its windows (all of them, whatever they scored) are
+   * a clean sample of their voice. They adapt the enrolled voiceprint like a clear turn of theirs would, under the same cap (the
+   * enrolment stays at least `enrolShareMin` of the print). Nothing else changes: no re-learning, no question, no state. While no
+   * print is held (learning, or learning again) there is nothing to adapt and this does nothing; it returns whether it adapted.
+   */
+  adaptFrom(windows: readonly { readonly embedding: Float32Array; readonly seconds: number }[]): boolean {
+    const into = this.voiceprints[0];
+    if (this.state !== 'locked' || into === undefined) return false;
+    for (const each of windows) this.adapt(into, normalised(each.embedding), each.seconds);
+    return windows.length > 0;
+  }
+
+  /** Whether this voice is one the person said was not them (a print thrown away): the thrown voice's own windows, while learning again. */
+  matchesThrown(embedding: Float32Array): boolean {
+    return this.thrownScore(normalised(embedding)) >= this.t.thrownScore;
   }
 
   /** A turn is opening (or was given up): nothing of the turn before is carried into it, whatever became of that one. */
@@ -297,18 +334,25 @@ export class SpeakerLock {
     } else if (short) {
       // Too short to judge: let through just after the caller, or as a stop word said over the reply; never a reason to ask.
       // (A short turn that scores as another voice is not let through by the clock: the end of a cut-off TV is a short turn too.)
+      // Just after the caller's turn the bar is `otherScore`, EXCEPT over or near the reply: there another voice's short phrase must
+      // score `bareStopScore` too (a TV or a second person talking over the reply right after the caller is the usual case).
+      // Outside the reply a short phrase of another voice scoring >= `otherScore` within `shortGraceMs` is still sent: a declared GAP.
       const justAfter =
         this.lastAcceptedEnd !== undefined &&
         turn.atMs - this.lastAcceptedEnd <= t.shortGraceMs &&
-        turn.best >= t.otherScore;
-      // A stop word is the owner's cut: never dropped while the reply plays, or just after its sound (it may be paused or hushed).
+        turn.best >= (turn.overReply || turn.nearReply === true ? t.bareStopScore : t.otherScore);
+      // A stop word is the owner's cut while the reply plays, or just after its sound (it may be paused or hushed): but only in a voice
+      // that scores as the caller's (`bareStopScore`); another voice's short phrase over the reply is never sent as the owner's turn
+      // (the page still cuts the reply's AUDIO on its own words).
       accepted =
         justAfter ||
-        (turn.overReply && stopsSpeech(turn.words)) ||
-        (turn.nearReply === true && hasStopWord(turn.words));
+        (turn.best >= t.bareStopScore &&
+          ((turn.overReply && stopsSpeech(turn.words)) || (turn.nearReply === true && hasStopWord(turn.words))));
       return accepted ? { verdict: 'me' } : { verdict: 'unsure', code: SPEAKER_DROP_CODES.unsure };
     }
-    const asked = this.asking(turn.atMs, !accepted && turn.continues !== true);
+    // A turn dropped over or near the reply is not counted either (its windows were not remembered): the reply's echo is no second person.
+    const echoed = turn.overReply || turn.nearReply === true;
+    const asked = this.asking(turn.atMs, !accepted && turn.continues !== true && !echoed);
     return {
       verdict: accepted ? 'me' : 'other',
       ...(stage?.score === undefined ? {} : { stage: stage.score }),

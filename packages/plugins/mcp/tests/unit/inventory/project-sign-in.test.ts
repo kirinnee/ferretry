@@ -27,12 +27,19 @@ describe('ProjectMcpOAuthServers', () => {
 
     // Assert
     should(listed).deepEqual([
-      { component: mcpProjectSubject('docs', PROJECT_KEY), url: DOCS_URL, auth: 'oauth', optional: true },
+      {
+        component: mcpProjectSubject('docs', PROJECT_KEY),
+        url: DOCS_URL,
+        auth: 'oauth',
+        optional: true,
+        origin: { kind: 'repo', name: 'app' },
+      },
       {
         component: mcpProjectSubject('linear', PROJECT_KEY),
         url: 'https://mcp.linear.app/mcp',
         auth: 'oauth',
         optional: true,
+        origin: { kind: 'repo', name: 'app' },
       },
     ]);
   });

@@ -45,6 +45,7 @@ class FakeRegistry implements ProjectGateway {
 
   register(request: RegisterProjectRequest): Promise<ProjectInfo> {
     this.registered.push(request);
+    if (this.refuse !== undefined && request.restore === undefined) return Promise.reject(this.refuse);
     const existing = this.list.find(project => project.path === request.path);
     if (existing !== undefined) return Promise.resolve(existing);
     const created = { ...DOTFILES, path: request.path, name: request.name ?? 'dotfiles' };
@@ -59,6 +60,28 @@ class FakeRegistry implements ProjectGateway {
     const moved = { ...found, path: request.folder };
     this.list = this.list.map(project => (project.id === id ? moved : project));
     return Promise.resolve(moved);
+  }
+
+  readonly archived: string[] = [];
+  /** A refusal `register` answers with, once, as the daemon's would arrive (its `code` and `body`). */
+  refuse: unknown;
+
+  archive(id: string): Promise<ProjectInfo> {
+    return this.stamp(id, true);
+  }
+
+  unarchive(id: string): Promise<ProjectInfo> {
+    return this.stamp(id, false);
+  }
+
+  private stamp(id: string, archive: boolean): Promise<ProjectInfo> {
+    this.archived.push(`${archive ? 'archive' : 'unarchive'} ${id}`);
+    const found = this.list.find(project => project.id === id);
+    if (found === undefined) return Promise.reject(new Error('not found'));
+    const { archivedAt: _before, ...rest } = found;
+    const next = archive ? { ...rest, archivedAt: '2026-11-07T09:00:00.000Z' as ProjectInfo['createdAt'] } : rest;
+    this.list = this.list.map(project => (project.id === id ? next : project));
+    return Promise.resolve(next);
   }
 
   removalPreview(id: string): Promise<ProjectRemovalPreview> {
@@ -357,5 +380,82 @@ describe('fy project remove with worktrees', () => {
     const { controller, lines } = withWorktrees(WORKTREE('/w/one'));
     await controller.remove('ferretry', { removeWorktrees: true, json: true });
     should(JSON.parse(lines.at(-1) ?? '')).eql({ project: FERRETRY, removed: ['/w/one'], left: [] });
+  });
+});
+
+const DELETED = {
+  id: '7d7d7d7d-7d7d-47d7-87d7-7d7d7d7d7d7d',
+  name: 'old-board',
+  deletedAt: '2026-10-01T10:00:00.000Z',
+};
+const matchRefusal = () =>
+  Object.assign(new Error('This is where old-board was.'), { code: 'tombstone_match', body: { tombstone: DELETED } });
+
+describe('fy project add over a deleted project', () => {
+  it('should say how to bring the board back or start fresh, and add nothing', async () => {
+    const { controller, gateway } = harness();
+    gateway.refuse = matchRefusal();
+    await should(controller.add('/work/dotfiles', {})).be.rejectedWith(
+      /old-board was before it was deleted.*project add \/work\/dotfiles --bring-back.*--fresh/su,
+    );
+    should(gateway.registered).have.length(1);
+  });
+
+  it('should bring the board back under the old id with --bring-back', async () => {
+    const { controller, gateway, lines } = harness();
+    gateway.refuse = matchRefusal();
+    await controller.add('/work/dotfiles', { bringBack: true });
+    should(gateway.registered.map(request => request.restore)).eql([undefined, DELETED.id]);
+    should(lines[0]).startWith('registered: ');
+  });
+
+  it('should start a new project with --fresh, without asking first', async () => {
+    const { controller, gateway } = harness();
+    gateway.refuse = matchRefusal();
+    await controller.add('/work/dotfiles', { fresh: true });
+    should(gateway.registered.map(request => request.restore)).eql(['fresh']);
+  });
+
+  it('should refuse both flags together, and pass any other failure on as it is', async () => {
+    const { controller, gateway } = harness();
+    await should(controller.add('/work/dotfiles', { bringBack: true, fresh: true })).be.rejectedWith(/choose one/u);
+    gateway.refuse = new Error('disk');
+    await should(controller.add('/work/dotfiles', {})).be.rejectedWith('disk');
+    gateway.refuse = 'text';
+    await should(controller.add('/work/dotfiles', {})).be.rejected();
+    gateway.refuse = Object.assign(new Error('x'), { code: 'tombstone_match', body: { tombstone: { nope: 1 } } });
+    await should(controller.add('/work/dotfiles', {})).be.rejectedWith('x');
+    gateway.refuse = Object.assign(new Error('y'), { code: 'tombstone_match' });
+    await should(controller.add('/work/dotfiles', {})).be.rejectedWith('y');
+  });
+});
+
+describe('fy project archive and unarchive', () => {
+  it('should archive by name, say so, and say so again when it already was', async () => {
+    const { controller, gateway, lines } = harness([FERRETRY]);
+    await controller.archive('ferretry', true, {});
+    should(lines[0]).equal(`archived: ferretry  ${FERRETRY.id}  /work/ferretry`);
+    await controller.archive('ferretry', true, {});
+    should(lines[1]).startWith('already archived: ');
+    should(gateway.archived).eql([`archive ${FERRETRY.id}`, `archive ${FERRETRY.id}`]);
+  });
+
+  it('should unarchive, say when it was not archived, and mark archived projects in the list', async () => {
+    const { controller, lines } = harness([FERRETRY]);
+    await controller.archive('ferretry', false, {});
+    should(lines[0]).startWith('not archived: ');
+    await controller.archive('ferretry', true, {});
+    await controller.list({});
+    should(lines.at(-1)).endWith('(archived)');
+    await controller.archive('ferretry', false, {});
+    should(lines.at(-1)).startWith('unarchived: ');
+  });
+
+  it('should print JSON on request, and refuse a blank or unknown project', async () => {
+    const { controller, lines } = harness([FERRETRY]);
+    await controller.archive('ferretry', true, { json: true });
+    should(JSON.parse(lines[0] ?? '').archivedAt).be.a.String();
+    await should(controller.archive(' ', true, {})).be.rejectedWith(/say which project: fy project archive/u);
+    await should(controller.archive('ghost', false, {})).be.rejectedWith(/no project "ghost"/u);
   });
 });

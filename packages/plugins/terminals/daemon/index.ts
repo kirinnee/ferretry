@@ -82,6 +82,8 @@ import {
 } from './adapters/terminal/index.ts';
 import { ControlModeTmuxProcess, type ControlChild } from './adapters/tmux/control-tmux-process.ts';
 import { KernelTmuxProcess, TMUX_PROGRAM } from './adapters/tmux/kernel-tmux-process.ts';
+import { ServerScopedTmuxProcess } from './adapters/tmux/server-scoped-tmux-process.ts';
+import { TmuxServerScopeSlot } from './lib/cgroups/tmux-server.ts';
 import { TmuxRunner, ferretTmuxSession } from './adapters/tmux/tmux-runner.ts';
 import { TypingHold } from './lib/session/console/index.ts';
 import { paneProcessHost } from './adapters/tmux/pane-process-host.ts';
@@ -347,10 +349,14 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
 
   // ─── the tmux server ────────────────────────────────────────────────────────────────────────────────────────────
   const socketPath = overrides.socketPath ?? stateSocketPath(kernel);
+  // The server's own scope: every command that can start the server asks this slot first (`ServerScopedTmuxProcess`), and
+  // the process side binds the guard into it once the host's facts are measured.
+  const serverScope = new TmuxServerScopeSlot();
+  const plainTmux = overrides.tmux ?? new KernelTmuxProcess(kernel.spawn, socketPath);
   const tmux: TmuxCommandPort =
-    overrides.tmux ??
+    (overrides.tmux === undefined ? undefined : new ServerScopedTmuxProcess(overrides.tmux, serverScope)) ??
     (() => {
-      const spawned = new KernelTmuxProcess(kernel.spawn, socketPath);
+      const spawned = new ServerScopedTmuxProcess(plainTmux, serverScope);
       const control = new ControlModeTmuxProcess(TMUX_PROGRAM, socketPath, spawned, {
         nowMs,
         after: (ms, fn) => kernel.clock.after(milliseconds(ms), fn),
@@ -376,6 +382,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const processes = buildProcesses({
     kernel,
     tmux,
+    plainTmux,
+    serverScope,
     socketPath,
     typing,
     ferrets,
@@ -977,6 +985,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       // Required, as today: no tmux, no sessions. Resolved by the name every launch uses; nothing is run to find out.
       tmux: tmuxAvailabilityDoctor(async name => await kernel.paths.which(name)),
       'tmux-release': tmuxReleaseDoctor(async () => await reader.read()),
+      // A server that could not be moved out of the daemon's unit means a daemon stop would stop every pane.
+      'tmux-scope': async () => await processes.scopeDoctor(),
     },
     hooks: {
       'input.targets:terminal': inputTarget,

@@ -294,6 +294,7 @@ const wardenConfig = {
   maxAssignedWardens: 1,
   assignedCooldownMinutes: 30,
   blessMinutes: 15,
+  staleAfterMs: 30_000,
 };
 const wardenConfigView = {
   config: wardenConfig,

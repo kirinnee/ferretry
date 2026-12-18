@@ -80,6 +80,10 @@ const client = scripted({
     return held;
   },
   'POST /v1/projects/:id/repos/scan': () => scanJob('scanning'),
+  // The merge order: the daemon answers the order it now keeps.
+  'PUT /v1/projects/:id/repo-order': (call: { body?: unknown }) => ({
+    order: (call.body as { order: string[] }).order,
+  }),
   'GET /v1/projects/jobs/:id': () => {
     if (unscanned === 'scanning') return scanJob('scanning');
     held = ProjectInfoSchema.parse({ ...held, repos: repoRecords });

@@ -1,4 +1,4 @@
 kind	path	limit	expires	reason
 oversize	contract/index.ts	40	2026-12-30	hot (6 of the last 80 merges); 26 lines, kept under its limit; every feature adds one export line (P16 adds the webhook's); split by feature after E7
-oversize	daemon/routes.ts	80	2026-12-16	hot (6 of the last 80 merges); 44 lines, kept under its limit; renewed by CORE-6b, split by feature after E7
+oversize	daemon/routes.ts	80	2026-12-30	hot (6 of the last 80 merges); 58 lines, kept under its limit; one registration line per feature (P4 adds the releases route); renewed by P4, split by feature after E7
 oversize	manifest.ts	240	2026-12-30	one route declaration per read (P13 adds the Markdown content read); 234 lines, was already over its old 200 limit; split by feature after E7

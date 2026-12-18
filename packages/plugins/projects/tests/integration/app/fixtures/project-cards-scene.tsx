@@ -3,11 +3,14 @@
  * `?projects=<n>` projects (the first has a repository, the second an active ferret) and two discoveries. No network.
  *
  *   ?projects=<n>   how many projects are registered (default 2)      ?discoveries=<n>   default 2
+ *   ?machines=1     the same projects on other machines too: project-1 is on this machine and "box", and on "tablet", which is away;
+ *                   a third project only "box" holds (owner Q3: one row, a chip per machine)
  *   ?theme=<family>-<mode>
  */
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { createRoot } from 'react-dom/client';
 import { ProjectInfoSchema } from '../../../../contract/index.ts';
+import { groupProjects, type MachineProjects } from '../../../../app/lib/machine-groups.ts';
 import { suggestedRows } from '../../../../app/lib/suggestions-model.ts';
 import type { FerretRow } from '../../../../app/lib/ferrets.ts';
 import type { ProjectsSlice } from '../../../../app/lib/projects-store.ts';
@@ -34,7 +37,7 @@ const projects = Array.from({ length: count }, (_, index) =>
       : {}),
   }),
 );
-const slice: ProjectsSlice = { projects, status: 'ready', error: null };
+const slice: ProjectsSlice = { projects, status: 'ready', error: null, readAt: null };
 const ferrets: FerretRow[] = [
   {
     id: 'f1',
@@ -65,6 +68,38 @@ const discoveries = Array.from({ length: found }, (_, index) => ({
   lastActivity: '2026-08-06T10:00:00.000Z' as never,
 }));
 
+// Other machines' copies of the same projects, by shared repo address. Fake names and data only.
+const elsewhere = (index: number, name: string, remote: string) =>
+  ProjectInfoSchema.parse({
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    name,
+    path: `/fake/${name}`,
+    source: 'existing-folder',
+    createdAt: '2026-08-01T10:00:00.000Z',
+    repos: [{ path: '.', remote, provider: 'github' }],
+  });
+const machines: readonly MachineProjects[] = [
+  { daemon: 'fake', machine: 'laptop', reachable: true, readAt: Date.parse('2026-08-06T12:00:00.000Z'), projects },
+  {
+    daemon: 'box',
+    machine: 'box',
+    reachable: true,
+    readAt: Date.parse('2026-08-06T12:00:00.000Z'),
+    projects: [
+      elsewhere(101, 'project-1', 'https://github.com/Fake-Org/site.git'),
+      elsewhere(102, 'box-only', 'https://github.com/fake-org/box-only'),
+    ],
+  },
+  {
+    daemon: 'tablet',
+    machine: 'tablet',
+    reachable: false,
+    readAt: Date.parse('2026-08-06T09:00:00.000Z'),
+    projects: [elsewhere(201, 'project-1', 'https://github.com/fake-org/site')],
+  },
+];
+const groups = params.get('machines') === '1' ? groupProjects(machines, 'fake') : undefined;
+
 (window as unknown as { __navigated: string[] }).__navigated = [];
 const root = document.getElementById('root');
 if (root !== null)
@@ -77,6 +112,7 @@ if (root !== null)
           suggestionsError={null}
           ferrets={ferrets}
           daemon="fake"
+          {...(groups === undefined ? {} : { groups })}
           status={null}
           onRegister={async () => true}
           onDismiss={() => undefined}

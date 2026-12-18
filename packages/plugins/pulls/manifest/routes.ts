@@ -9,6 +9,7 @@ import {
   PULLS_GUARD,
   PULLS_GUARD_MERGE,
   PULLS_GUARD_POST,
+  PULLS_GUARD_RERUN,
   WEBHOOK_AUDIT,
   WEBHOOK_GUARD,
   WEBHOOK_READ_OPTIONS,
@@ -99,6 +100,17 @@ export const PULLS_ROUTES = [
       none: 'PR numbers, states, times, a head commit id and a CI word for named branches; no title, no text, no token',
     },
   }),
+  // P4: the latest release of each repository of a project, and what waits on the default branch since.
+  route('GET /v1/pulls/:project/releases', {
+    minimum: 'operator',
+    caller: 'any',
+    capability: PULLS_CAPS.read,
+    noStore: true,
+    audit: PULLS_AUDIT_SKIP.read,
+    guard: {
+      none: 'a release tag, name, time and address, and merged PR numbers and titles of repositories the project holds; no token',
+    },
+  }),
   // E6 · review threads of one PR (GraphQL; read when a PR page opens). Private code and strangers' text: not stored.
   route('GET /v1/pulls/:project/:repo/:number/threads', {
     minimum: 'operator',
@@ -149,6 +161,13 @@ export const PULLS_ROUTES = [
     ...POST_ROUTE,
     capability: PULLS_CAPS.merge,
     guard: PULLS_GUARD_MERGE,
+  }),
+  // The person re-runs the failed jobs of one Actions run. Person only (a ferret re-runs through its fenced `gh`), once per
+  // request id, recorded before it is sent. A re-run starts CI work as the person's account, so it is a post-strength act.
+  route('POST /v1/pulls/:project/:repo/runs/:runId/rerun', {
+    ...POST_ROUTE,
+    guard: PULLS_GUARD_RERUN,
+    idempotent: { via: 'kernel', reconcile: 'GET /v1/pulls/:project/:repo/runs/:runId' },
   }),
   route('GET /v1/pulls/:project/:repo/:number/poster', {
     minimum: 'operator',

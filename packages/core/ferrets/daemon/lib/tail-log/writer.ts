@@ -1,0 +1,240 @@
+/**
+ * The Tail log's writer (FT-6). Records are collected and written in ONE transaction: at 64 records, 1 MiB or 100 ms,
+ * whichever comes first (S4, M: off, the same load costs 63x the transactions, 5x the disk writes and 2x the CPU). A
+ * transaction holds the records, the new head of each ferret in it and the batch's receipt (the store's own `requests`
+ * row), so a kill leaves the whole batch or none of it, and a head never names a record that is not there.
+ *
+ * The SQLite work runs on the database's own worker thread (`openWorkerDb`): this module only builds the statements and
+ * posts them, so a flush that takes 25 ms p99 / 110 ms at worst (S4, M) never stalls the main loop. There is NO per-ferret
+ * state here: the next version of a ferret is read inside the transaction from its head row, so nothing is loaded at open
+ * and a host that restarts rebuilds nothing before it can write (S4: the lazy hot window is what makes 300 tails restart
+ * in 0.10 s instead of 2.6 s; the window itself, if one is kept, belongs to the reader of FT-7b).
+ */
+import type { Clock } from '@ferretry/kernel/contract';
+import {
+  type DbFailure,
+  type DbResult,
+  type Mutation,
+  type MutationAnswer,
+  type Statement,
+  type WorkerDb,
+  SELF_CALLER,
+  requestDigest,
+} from '@ferretry/kernel/worker-db';
+import { err, milliseconds, ok } from '@ferretry/std';
+import type { FerretId, TailRecordKind, TailVersion } from '../../../contract/index.ts';
+import { MAX_BODY_BYTES } from './schema.ts';
+
+/** When a batch is written: the first of these reached. */
+export interface BatchLimits {
+  readonly events: number;
+  readonly bytes: number;
+  readonly delayMs: number;
+}
+export const BATCH_LIMITS: BatchLimits = { events: 64, bytes: 1024 * 1024, delayMs: 100 };
+
+/**
+ * Tries a write that timed out or found the worker busy gets again, with the SAME request id (the receipt makes a repeat
+ * safe). A `conflict` (the same records, by id, sent again with another offset or size) is NOT retried: the same mutation
+ * can never succeed, so every entry of that batch is answered the failure and nothing is written. The caller re-reads from
+ * `resume()` and cuts a new batch; its record ids that are already stored are then answered `duplicate`.
+ */
+const RETRIES = 2;
+const RETRY_WAIT_MS = 50;
+
+/** One record to log. */
+export interface TailEntry {
+  readonly ferret: FerretId;
+  /** Stable per record; a second entry with the same id for a ferret is stored once. */
+  readonly recordId: string;
+  readonly kind: TailRecordKind;
+  /** The record as UTF-8 JSON text, at most `MAX_BODY_BYTES`. */
+  readonly body: string;
+  readonly atMs: number;
+  /** Where in the source this record ENDS: a restarted reader resumes from the newest row's (see `resume` in reader.ts). */
+  readonly sourceOffset: number;
+  /** This record starts a new epoch (the tail was rebuilt): its version is `{ epoch + 1, 1 }`. */
+  readonly newEpoch?: true;
+  /** The ferret's registers and the translator's cursors as JSON text, saved with this batch; the newest given in a batch wins. */
+  readonly view?: { readonly registers?: string; readonly cursors?: string };
+}
+
+/** What a written entry became. `head` is the ferret's newest version after its batch. `replayed`: the batch had already been written, nothing more is known. */
+export type TailAppended =
+  | { readonly outcome: 'appended' | 'duplicate'; readonly head: TailVersion }
+  | { readonly outcome: 'replayed' };
+
+export interface TailLogWriter {
+  /** Queues one entry; answers when its batch is committed (or failed: the whole batch fails together). */
+  append(entry: TailEntry): Promise<DbResult<TailAppended>>;
+  /** Writes what is queued now and answers when it is done. */
+  flush(): Promise<void>;
+  /** Flushes, then refuses every later `append`. */
+  stop(): Promise<void>;
+}
+
+export interface TailLogWriterDeps {
+  readonly db: Pick<WorkerDb, 'mutate'>;
+  readonly clock: Pick<Clock, 'after' | 'sleep'>;
+  readonly limits?: BatchLimits;
+}
+
+interface Pending {
+  readonly entry: TailEntry;
+  readonly settle: (result: DbResult<TailAppended>) => void;
+}
+
+const failed = (message: string): DbFailure => ({ kind: 'failed', message });
+
+const sizeOf = (text: string): number => Buffer.byteLength(text, 'utf8');
+
+/** A new head row for a ferret seen for the first time; the epoch counts from 1 and the first record is version 1. */
+const OPEN_VIEW =
+  "INSERT OR IGNORE INTO tail_view (ferret, epoch, v, registers, cursors, bytes) VALUES (?, 1, 0, '{}', '{}', 0)";
+// Only for a record that is NEW: a duplicate (same record id) must not open a spurious epoch.
+const NEW_EPOCH = `UPDATE tail_view SET epoch = epoch + 1, v = 0 WHERE ferret = ?
+  AND NOT EXISTS (SELECT 1 FROM tail_log WHERE ferret = ? AND record_id = ?)`;
+// The version is chosen HERE, from the head, so a duplicate (ignored by the unique `record_id`) never leaves a hole.
+const INSERT_RECORD = `INSERT INTO tail_log (ferret, epoch, v, record_id, kind, body, size, at, src_offset)
+  SELECT ferret, epoch, v + 1, ?, ?, ?, ?, ?, ? FROM tail_view WHERE ferret = ?
+  ON CONFLICT (ferret, record_id) DO NOTHING`;
+// The head moves only when the row above went in: its next version is there.
+const ADVANCE = `UPDATE tail_view SET v = v + 1, bytes = bytes + ? WHERE ferret = ?
+  AND EXISTS (SELECT 1 FROM tail_log WHERE ferret = ? AND epoch = tail_view.epoch AND v = tail_view.v + 1)`;
+const SAVE_VIEW = `UPDATE tail_view SET registers = coalesce(?, registers), cursors = coalesce(?, cursors)
+  WHERE ferret = ? RETURNING epoch, v`;
+
+/** A batch as one mutation, and where in its answer each entry's insert and each ferret's head are. */
+export function batchOf(entries: readonly TailEntry[]): {
+  readonly mutation: Mutation;
+  readonly inserts: readonly number[];
+  readonly heads: ReadonlyMap<string, number>;
+} {
+  const statements: Statement[] = [];
+  const inserts: number[] = [];
+  const view = new Map<string, { registers?: string; cursors?: string }>();
+  for (const { ferret } of entries)
+    if (!view.has(ferret)) {
+      view.set(ferret, {});
+      statements.push({ sql: OPEN_VIEW, params: [ferret] });
+    }
+  for (const entry of entries) {
+    const { ferret } = entry;
+    if (entry.newEpoch === true) statements.push({ sql: NEW_EPOCH, params: [ferret, ferret, entry.recordId] });
+    const size = sizeOf(entry.body);
+    inserts.push(statements.length);
+    statements.push({
+      sql: INSERT_RECORD,
+      params: [
+        entry.recordId,
+        entry.kind,
+        new TextEncoder().encode(entry.body),
+        size,
+        entry.atMs,
+        entry.sourceOffset,
+        ferret,
+      ],
+    });
+    statements.push({ sql: ADVANCE, params: [size, ferret, ferret] });
+    view.set(ferret, { ...view.get(ferret), ...entry.view });
+  }
+  const heads = new Map<string, number>();
+  for (const [ferret, saved] of view) {
+    heads.set(ferret, statements.length);
+    statements.push({
+      sql: SAVE_VIEW,
+      params: [saved.registers ?? null, saved.cursors ?? null, ferret],
+      returning: true,
+    });
+  }
+  // The id names WHICH records, so the same batch sent again (its first answer was lost) is the same request and is
+  // answered, not written twice; a batch cut differently after a restart is another request and its repeats are ignored.
+  const ids = entries.map(entry => [entry.ferret, entry.recordId]);
+  const mutation: Mutation = {
+    request: {
+      caller: SELF_CALLER,
+      requestId: `tail-${requestDigest(ids).slice(0, 32)}`,
+      digest: requestDigest(
+        entries.map(entry => [entry.ferret, entry.recordId, entry.sourceOffset, sizeOf(entry.body)]),
+      ),
+      result: JSON.stringify({ records: entries.length }),
+    },
+    statements,
+  };
+  return { mutation, inserts, heads };
+}
+
+const headOf = (answer: MutationAnswer, at: number | undefined): TailVersion | undefined => {
+  const row =
+    at === undefined ? undefined : (answer.statements[at]?.rows?.[0] as { epoch: number; v: number } | undefined);
+  return row === undefined ? undefined : { epoch: row.epoch, seq: row.v };
+};
+
+export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
+  const limits = deps.limits ?? BATCH_LIMITS;
+  let queue: Pending[] = [];
+  let queued = 0;
+  let timer: (() => void) | undefined;
+  let stopped = false;
+  // One batch in flight at a time: the worker answers in order anyway, and a later batch never overtakes an earlier one.
+  let writing: Promise<void> = Promise.resolve();
+
+  const mutate = async (mutation: Mutation): Promise<DbResult<MutationAnswer>> => {
+    let result = await deps.db.mutate(mutation);
+    for (
+      let tried = 0;
+      tried < RETRIES && !result.ok && (result.error.kind === 'timeout' || result.error.kind === 'busy');
+      tried += 1
+    ) {
+      await deps.clock.sleep(milliseconds(RETRY_WAIT_MS * (tried + 1)));
+      result = await deps.db.mutate(mutation);
+    }
+    return result;
+  };
+
+  const commit = async (batch: readonly Pending[]): Promise<void> => {
+    const { mutation, inserts, heads } = batchOf(batch.map(pending => pending.entry));
+    const result = await mutate(mutation);
+    if (!result.ok) {
+      for (const pending of batch) pending.settle(err(result.error));
+      return;
+    }
+    const answer = result.value;
+    batch.forEach((pending, index) => {
+      const head = headOf(answer, heads.get(pending.entry.ferret));
+      const inserted = answer.statements[inserts[index] ?? -1]?.changes;
+      if (answer.replayed || head === undefined || inserted === undefined) pending.settle(ok({ outcome: 'replayed' }));
+      else pending.settle(ok({ outcome: inserted === 1 ? 'appended' : 'duplicate', head }));
+    });
+  };
+
+  const flushNow = (): Promise<void> => {
+    timer?.();
+    timer = undefined;
+    const batch = queue;
+    queue = [];
+    queued = 0;
+    if (batch.length === 0) return writing;
+    writing = writing.then(() => commit(batch));
+    return writing;
+  };
+
+  return {
+    append: entry => {
+      if (stopped) return Promise.resolve(err(failed('the tail log is stopped')));
+      const size = sizeOf(entry.body);
+      if (size > MAX_BODY_BYTES) return Promise.resolve(err({ kind: 'too-large', bytes: size, cap: MAX_BODY_BYTES }));
+      return new Promise(settle => {
+        queue.push({ entry, settle });
+        queued += size;
+        if (queue.length >= limits.events || queued >= limits.bytes) void flushNow();
+        else timer ??= deps.clock.after(milliseconds(limits.delayMs), () => void flushNow());
+      });
+    },
+    flush: flushNow,
+    stop: async () => {
+      stopped = true;
+      await flushNow();
+    },
+  };
+}

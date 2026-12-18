@@ -156,6 +156,18 @@ export function mcpRowStatus(
       attention: false,
     };
 
+  // A wrapper that kept stopping is not restarted: the server cannot be reached until somebody signs in again.
+  if (server.connection?.wrapper?.state === 'parked')
+    return {
+      label: 'Wrapper stopped',
+      tone: 'err',
+      detail:
+        server.connection.wrapper.reason ?? 'This server’s wrapper kept stopping, so Ferretry stopped restarting it.',
+      canCheck: true,
+      ...offer(true),
+      attention: true,
+    };
+
   if (check !== undefined) {
     const message = check.message === undefined ? {} : { detail: check.message };
     switch (check.outcome) {
