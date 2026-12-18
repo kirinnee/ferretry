@@ -391,7 +391,12 @@ export const placeLedgerRows = (
         !isSettledUndelivered(record) && (keepsItsRow(record, nowMs) || stillLanding(record, entries, worn, nowMs)),
     )
     .reverse();
-  const trailing = travelling.filter(record => !isSpokenSend(record));
+  // A spoken turn the ferret is taking up now is placed where it was said; one the harness HOLDS, and any send queued
+  // behind an earlier typed one, trails like a typed send (it keeps its order and never jumps when it lands).
+  const firstTrailing = travelling.findIndex(record => !isSpokenInPlace(record));
+  const inPlace = firstTrailing === -1 ? travelling : travelling.slice(0, firstTrailing);
+  const placedNow = new Set(inPlace.map(record => record.sendId));
+  const trailing = travelling.filter(record => !placedNow.has(record.sendId));
   const conversation = entries.map((entry, index) => {
     const send = worn.get(index);
     return send === undefined ? entry : { ...entry, id: sendRowId(send.sendId), send };
@@ -401,7 +406,7 @@ export const placeLedgerRows = (
     conversation,
   );
   return markReplies([
-    ...travelling.filter(isSpokenSend).reduce(withSpokenTurn, timeline),
+    ...inPlace.reduce(withSpokenTurn, timeline),
     ...trailing.map(
       (record): TranscriptEntry => ({
         id: sendRowId(record.sendId),
@@ -414,15 +419,36 @@ export const placeLedgerRows = (
   ]);
 };
 
+/** The paths on which the harness HOLDS a send behind what the ferret is doing (or until it is revived), not yet reading it. */
+const HELD_PATHS: ReadonlySet<string> = new Set(['native-inline', 'native-file', 'revive', 'revive-queue']);
+
+/** Is this send held (in the harness's queue behind the ferret's work, or in Ferretry's queue with a reason), so it has not been taken up yet? */
+const isHeldByHarness = (record: LedgerSendRecord): boolean =>
+  record.fate === 'queued' ||
+  (record.fate !== 'delivered' &&
+    // Held in Ferretry's own queue for a reason (busy, a draft, a dialog…): nothing has typed it yet.
+    ((record.queue?.state === 'queued' && record.queue.waitReason !== undefined) ||
+      (record.path !== undefined && HELD_PATHS.has(record.path))));
+
+/** A spoken turn the ferret is taking up now (not held): the one kind drawn where it was said, before the reply it gets. */
+export const isSpokenInPlace = (record: LedgerSendRecord): boolean => isSpokenSend(record) && !isHeldByHarness(record);
+
+/** The moment the ferret took the send up: the daemon's delivery time for a delivered one, else when it was accepted. */
+const takenUpAt = (record: LedgerSendRecord): number | undefined =>
+  record.fate === 'delivered'
+    ? (instant(record.fateAt) ?? instant(record.evidence?.observedAt) ?? instant(record.acceptedAt))
+    : instant(record.acceptedAt);
+
 /**
- * Puts a SPOKEN turn that is still travelling into the timeline at the moment it was SAID: before the first row written
- * after it was accepted, so the reply the ferret gives it (or the tool calls it runs for it) is always below it, however
- * the browser learns of the send, the reply and the transcript row, and the same again after a reload. Every other
- * travelling send stays under the conversation (it is queued behind what the agent is doing). Spoken turns arrive oldest
- * first, so two keep the order they were said in; rows with no time stay where they are.
+ * Puts a SPOKEN turn the ferret is taking up into the timeline at the moment it was SAID: before the first row written
+ * after it was taken up (accepted when it went straight in, delivered when the harness drained it), so the reply the
+ * ferret gives it (or the tool calls it runs for it) is always below it, however the browser learns of the send, the
+ * reply and the transcript row, and the same again after a reload. A turn the harness HOLDS stays under the conversation
+ * like a typed send: anchoring it on when it was said made it jump above the older task's rows when it landed. Spoken
+ * turns arrive oldest first, so two keep the order they were said in; rows with no time stay where they are.
  */
 const withSpokenTurn = (rows: readonly TranscriptEntry[], record: LedgerSendRecord): TranscriptEntry[] => {
-  const sentAt = instant(record.acceptedAt);
+  const sentAt = takenUpAt(record);
   const after = sentAt === undefined ? -1 : rows.findIndex(row => row.at !== undefined && row.at > sentAt);
   const index = after === -1 ? rows.length : after;
   const turn: TranscriptEntry = {
@@ -475,7 +501,7 @@ export const isOwnSend = (record: LedgerSendRecord): boolean =>
   peerFrom(record.message).from === null;
 
 /** Is this the reader's own SPOKEN turn (voice mode sent it: `(voice) words`, with or without a cut note or the ON marker)? */
-export const isSpokenSend = (record: LedgerSendRecord): boolean =>
+const isSpokenSend = (record: LedgerSendRecord): boolean =>
   readVoiceMessage(record.message) !== null && isOwnSend(record);
 
 /** Ferretry's own notice, never the reader's words: a daemon sender, or text that reads as a notice. */

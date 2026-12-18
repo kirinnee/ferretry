@@ -14,7 +14,7 @@
  * render the real message appears: no duplicate, no flicker, no gap.
  */
 import { applyDraftPiece, type SessionReplyDraft } from '@ferretry/core-ferrets/contract';
-import { isSpokenSend } from './ledger-placement.ts';
+import { isSpokenInPlace } from './ledger-placement.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
 
 /** What the chat holds of one draft. */
@@ -129,13 +129,20 @@ export interface DrawnRows {
 }
 
 /**
- * The index to put the draft at: after the last row that is not an undelivered send's ledger row — except a SPOKEN turn's
- * (`isSpokenSend`), which is part of the conversation: the reply to it is always below it, a draft included.
+ * The index to put the draft at: after the last row that is not an undelivered send's ledger row — and after the SPOKEN
+ * turns the ferret is taking up (`isSpokenInPlace`) that follow it, which are part of the conversation: the reply to
+ * one is always below it, a draft included. A spoken turn the harness HOLDS is a trailing send like a typed one, and the
+ * walk stops at the first trailing send, so no turn sent after an earlier typed one is drawn above it.
  */
-const draftSlot = (entries: readonly TranscriptEntry[]): number =>
-  entries.findLastIndex(
-    entry => entry.kind !== 'ledger' || (entry.ledger !== undefined && isSpokenSend(entry.ledger)),
-  ) + 1;
+const draftSlot = (entries: readonly TranscriptEntry[]): number => {
+  let slot = entries.findLastIndex(entry => entry.kind !== 'ledger') + 1;
+  while (slot < entries.length) {
+    const { ledger } = entries[slot] ?? {};
+    if (ledger === undefined || !isSpokenInPlace(ledger)) break;
+    slot += 1;
+  }
+  return slot;
+};
 
 /**
  * The rows to draw. `entries` are the transcript's (with the send ledger placed in them); `draft` is what the chat holds;
