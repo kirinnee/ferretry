@@ -18,6 +18,7 @@
   "dependencies": {
     "@ferretry/kernel": "workspace:*",
     "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/plugin-mcp": "workspace:*",
     "@ferretry/plugin-acp": "workspace:*",
     "@ferretry/plugin-logins": "workspace:*",
     "@ferretry/plugin-runtimes": "workspace:*",

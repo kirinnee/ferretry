@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import type { KnownHarnessKey, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile, type McpItem } from '../../contract/index.ts';
-import { McpCatalog, type McpCatalogSubject } from '../../daemon/lib/catalog/service.ts';
+import type { McpCatalogSubject } from '../../daemon/lib/catalog/service.ts';
+import { RepoApprovingCatalog, trustDeps } from '../support/trust.ts';
 import { KnownAndFerretFolders } from '../../daemon/lib/inventory/folders.ts';
 import { McpDocumentUnreadable, type McpHarnessDocuments } from '../../daemon/lib/inventory/service.ts';
 import { configDocument } from '../../../codex/daemon/harness/parts/home.ts';
@@ -129,7 +130,8 @@ async function launch(scene: Scene): Promise<{
   let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
   const items = scene.items ?? new Map<string, McpItem>();
   const subject: McpCatalogSubject = { id: 'f1', harness: 'codex', folder: cwd, runtime: 'rt' };
-  const catalog = new McpCatalog({
+  const catalog = new RepoApprovingCatalog({
+    ...trustDeps(),
     folders: new KnownAndFerretFolders(
       async () => [{ root: top, project: top, name: 'repo' }],
       async () => [],
@@ -344,14 +346,14 @@ describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog wr
 
   test('an approved Codex server of the repository itself still runs, exactly as approved', async () => {
     const { listed, ok } = await launch({
-      files: { '.codex/config.toml': `[mcp_servers.lint]\ncommand = "lint-mcp"\n` },
+      files: { '.codex/config.toml': `[mcp_servers.lint]\ncommand = "/usr/bin/lint-mcp"\n` },
       cwd: '',
       approve: ['lint'],
     });
 
     expect(ok).toBe(true);
     expect(listed.map(server => [server.name, server.enabled, server.transport.command])).toEqual([
-      ['lint', true, 'lint-mcp'],
+      ['lint', true, '/usr/bin/lint-mcp'],
     ]);
   });
 });

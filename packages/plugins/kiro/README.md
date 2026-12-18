@@ -24,7 +24,7 @@ _documented_ = vendor docs; _unproven_ = waits for a signed-in run.
 
 ## Running over ACP (the runtime's channel)
 
-A runtime whose `channel` resolves to `protocol` (`config/runtimes/<name>.yaml`; `default` does while Live replies is on, because Kiro declares
+A runtime whose `channel` resolves to `protocol` and either explicitly asks for `protocol` or has `trustWorkspace: true` (`config/runtimes/<name>.yaml`; `default` does while Live replies is on, because Kiro declares
 `HarnessFacts.protocol` as streaming: _measured_ on kiro-cli 3.11.1, 9 chunks about 0.25 s apart) creates its NEW ferrets on the ACP route.
 `Harness.runnerFor(runtime)` asks Runtimes' published list for the runtime's resolved channel and answers `acp` or nothing (a pane); the
 answer is stamped on the ferret's record once, at creation, and every later launch follows the record, never the runtime. There is no
@@ -35,7 +35,7 @@ chat shows a real transcript and the reply can stream (`docs/reply-streaming.md`
 
 - **Streaming was measured live** (one prompt, the host's login, 3.11.1); the rest of the ACP path is tested against fixtures.
 - **The folder is trusted.** The runner accepts only `<kiro-cli> acp` (no flags), so `--workspace-trust=untrusted` (3.9.0) cannot be
-  passed, and Kiro's documented ACP default trusts the folder; its own hooks and MCP servers run unasked. `trustWorkspace` has no effect here.
+  passed, and Kiro's documented ACP default trusts the folder; Ferretry therefore keeps a `default` runtime on the pane while `trustWorkspace: false`. An explicit `channel: protocol` selects ACP; before either route starts, the repository files gate requires approval for its MCP servers, hooks, agent execution settings and language servers ([repository trust](../../../docs/repo-trust.md)). The existing MCP panel or agenda approval starts the refused ferret again.
 - **The engine comes from a setting.** The docs' `--agent-engine=v3` is replaced by `acp.agentEngine: v3` in the ferret's
   `settings/cli.json`; both are documented, neither was run against the pinned 3.8.1.
 - Permissions are ACP requests: `skip` takes the one-time allow, `auto` holds each one for a person. `--trust-all-tools` is not used (V3 refuses it on `acp`).

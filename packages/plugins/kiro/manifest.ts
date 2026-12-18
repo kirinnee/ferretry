@@ -1,6 +1,7 @@
 import { definePlugin } from '@ferretry/kernel/manifest';
 import type { ConfigDef } from '@ferretry/kernel/contract';
 import { Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
+import { McpPort } from '@ferretry/plugin-mcp/contract';
 import { AcpPort } from '@ferretry/plugin-acp/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
@@ -15,7 +16,7 @@ export default definePlugin({
   chatSet: true,
   kinds: ['harness'],
   /** The ACP runner (optional): used only for a ferret whose runtime's channel resolved to the protocol. Runtimes says which that is. */
-  uses: { logins: LoginsPort, acp: AcpPort, runtimes: RuntimesPort },
+  uses: { mcp: McpPort, logins: LoginsPort, acp: AcpPort, runtimes: RuntimesPort },
   data: { config: [KIRO_CONFIG as ConfigDef], state: [KIRO_HOMES] },
   hooks: { takes: [{ hook: Harnesses, key: KIRO }, { hook: StartDecide }] },
   // `downloads` holds the one pinned release this plugin installs; `tar` unpacks the verified bytes (size and SHA-256 matched) from stdin.

@@ -22,9 +22,12 @@ import {
 
 export * from './catalog-state.ts';
 export * from './oauth-state.ts';
+export * from './repo-files.ts';
 export * from './rules.ts';
 export * from './slots.ts';
 export * from './token.ts';
+export * from './trust.ts';
+export * from './trust-wire.ts';
 export * from './wire.ts';
 export * from './wrapper.ts';
 
@@ -137,6 +140,10 @@ export const MCP_AUDIT = {
   addLogin: 'fleet.configured:mcp-add-login',
   /** One repository server approved (its definition's digest kept in `state/mcp/catalog.json`): the server's name and the repository, never its command. */
   approveProject: 'fleet.configured:mcp-approve-project',
+  /** A repository's harness files approved (hooks, env, status line, helpers, rules): the repository and the digest, never a command. */
+  approveRepoFiles: 'fleet.configured:mcp-approve-repo-files',
+  /** An approval narrowed to a smaller scope, or taken back: the approval's id and scope, never a command. */
+  trustChange: 'fleet.configured:mcp-trust-change',
   /** `scope: 'machine'`: an item on for every ferret. The server's NAME only. */
   addMachine: 'fleet.configured:mcp-add-machine',
   /** A repository server's on/off switch for one ferret or one project: the row's name and which switch, never its command. */

@@ -62,12 +62,16 @@ export function refuseCloud(args: readonly string[]): readonly string[] {
   return args;
 }
 
+export const KIRO_NEEDS_REPO_GATE =
+  'Kiro needs repository-files approval; leave Simple mode, enable the MCP plugin, and try again.';
+
 export function kiroHarness(
   kernel: KernelPorts,
   config: () => HarnessConfig,
   acp: () => AcpApi | undefined,
   runtimes: () => RuntimesApi | undefined,
   install: typeof installRelease = installRelease,
+  repoFilesAvailable: () => boolean = () => false,
 ): Harness {
   const homes = kiroHomes(kernel);
   const readers = acpHarnessReaders(kernel, acp);
@@ -152,6 +156,7 @@ export function kiroHarness(
    * conversation on a relaunch (README: Known gaps). A resume of an id somebody did record is `--resume-id <id>`.
    */
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
+    if (!repoFilesAvailable()) throw new LaunchRefusal(KIRO_NEEDS_REPO_GATE);
     if (spec.harness !== 'kiro') throw new LaunchRefusal('This launch is not for Kiro');
     const settings = config();
     if (runner.key === 'acp') return await launchAcp(spec, runner, env, resume);
@@ -187,6 +192,8 @@ export function kiroHarness(
       // Runtimes' own answer (`resolveChannel` over the runtime's `channel`, this harness's `facts.protocol` and the Live replies
       // switch), never a second copy of that table here. A runtime the list does not name has no answer, so it is a pane.
       const view = (await runtimes()?.catalog())?.find(candidate => candidate.name === runtime);
+      // ACP cannot express an untrusted workspace. Only an explicit protocol request may override the pane default.
+      if (config().trustWorkspace !== true && view?.channel?.asked !== 'protocol') return undefined;
       return view?.channel?.resolved === 'protocol' ? 'acp' : undefined;
     },
     screenReader: kiroScreen,
