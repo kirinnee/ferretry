@@ -295,6 +295,51 @@ describe('round 5: an absolute path is the checkout under another name unless it
   });
 });
 
+describe('round 6: a dash-led piece of a command or environment value can still carry the checkout', () => {
+  test.each<[string, McpDeclaration]>([
+    ['PERL5OPT -I<checkout>/lib -MEvil', stdio('perl', [], { PERL5OPT: '-I/ws/repo/lib -MEvil' })],
+    ['RUBYOPT -r<checkout>/x', stdio('ruby', [], { RUBYOPT: '-r/ws/repo/x' })],
+    ['-I through /dev/fd/.. into the root', stdio('perl', [], { PERL5OPT: '-I/dev/fd/../root/ws/repo/lib' })],
+    ['-I with a doubled leading slash', stdio('perl', [], { PERL5OPT: '-I//ws/repo/lib' })],
+    ['--opt=<checkout>/x', stdio('my-mcp', [], { OPTS: '--opt=/ws/repo/x' })],
+    ['a worktree place after an attached flag', stdio('perl', [], { PERL5OPT: '-I/ws/repo/.worktrees/a/lib' })],
+    ['an attached flag in the command itself', stdio('/usr/bin/perl-I/ws/repo/lib')],
+    ['a place with a space in it, after a flag', stdio('perl', [], { PERL5OPT: '-I/ws/my repo/lib' })],
+  ])('%s is place-only', (_label, declaration) => {
+    const places = _label.includes('space') ? ['/ws/my repo'] : PLACES;
+    expect(isPlaceOnly(declaration, places)).toBe(true);
+  });
+
+  test.each<[string, McpDeclaration]>([
+    ['an attached flag with a plain path elsewhere', stdio('perl', [], { PERL5OPT: '-I/opt/perl/lib -MStrict' })],
+    ['a flag with no path', stdio('my-mcp', [], { OPTS: '-Xmx512m --quiet' })],
+  ])('%s rides', (_label, declaration) => {
+    expect(isPlaceOnly(declaration, PLACES)).toBe(false);
+  });
+});
+
+describe('round 6: case is folded when a place is compared (a case-insensitive disk spells one place many ways)', () => {
+  test.each<[string, McpDeclaration]>([
+    ['the program in another case', stdio('/WS/Repo/server.sh')],
+    ['an environment path in another case', stdio('my-mcp', [], { SRC: '/Ws/REPO/x.so' })],
+    [
+      'the checkout in another case inside a longer path',
+      stdio('my-mcp', [], { SRC: '/System/Volumes/Data/WS/repo/x' }),
+    ],
+    ['/PROC in another case', stdio('my-mcp', [], { SRC: '/PROC/self/cwd/x' })],
+    ['/Dev in another case', stdio('my-mcp', [], { SRC: '/Dev/fd/3' })],
+    ['a worktree place in another case', stdio('perl', [], { PERL5OPT: '-I/WS/Repo/.Worktrees/A/lib' })],
+  ])('%s is place-only', (_label, declaration) => {
+    expect(isPlaceOnly(declaration, PLACES)).toBe(true);
+  });
+
+  test('inPlaces folds case on both sides', () => {
+    expect(inPlaces('/WS/Repo/x', ['/ws/repo'])).toBe(true);
+    expect(inPlaces('/ws/repo/x', ['/WS/Repo'])).toBe(true);
+    expect(inPlaces('/ws/repository/x', ['/WS/Repo'])).toBe(false);
+  });
+});
+
 describe('an address server', () => {
   test.each<[string, McpDeclaration, boolean]>([
     ['an http server rides', remote(), false],

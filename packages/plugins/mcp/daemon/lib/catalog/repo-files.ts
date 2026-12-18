@@ -52,13 +52,13 @@ const LOCAL_SOURCE = /(?<![A-Za-z0-9+.-])(?:[A-Za-z][A-Za-z0-9.-]*\+)*(?:file|li
 const FILE_SCHEME = /^(?:[A-Za-z][A-Za-z0-9.-]*\+)*file:(?:\/\/)?/iu;
 
 /** A path that is never a server's own: `/proc` reaches the checkout through the process's own root and working folder. */
-const PROCESS_PATH = /^\/proc(?:\/|$)/u;
+const PROCESS_PATH = /^\/proc(?:\/|$)/iu;
 
 /**
  * A path that is another name for the process's own files, whatever follows: `/proc` (its root and working folder) and every
  * name under `/dev` (`/dev/fd` and `/dev/std*` are links into `/proc/self`, so `/dev/fd/../root<checkout>` IS the checkout).
  */
-const ALIAS_PATH = /^\/(?:proc|dev)(?:\/|$)/u;
+const ALIAS_PATH = /^\/(?:proc|dev)(?:\/|$)/iu;
 
 /** What may follow the host in a remote address: URL characters only. Any other character is a separator some program splits on. */
 const ADDRESS_REST = /^[A-Za-z0-9._~!&()*+=@%/?#-]*$/u;
@@ -82,10 +82,16 @@ export function repoPlaces(
   ];
 }
 
-/** Whether an absolute path is in one of the places. `..` and `//` are resolved first. */
+/**
+ * Whether an absolute path is in one of the places. `..` and `//` are resolved first, and case is folded on both sides: on a
+ * case-insensitive disk (macOS's default) `/WS/Repo` IS `/ws/repo`, and over-approximating is safe (the server is only place-only).
+ */
 export const inPlaces = (path: string, places: readonly string[]): boolean => {
-  const target = posix.normalize(path);
-  return places.some(place => target === place || target.startsWith(`${place}/`));
+  const target = posix.normalize(path).toLowerCase();
+  return places.some(place => {
+    const folded = place.toLowerCase();
+    return target === folded || target.startsWith(`${folded}/`);
+  });
 };
 
 /**
@@ -171,10 +177,19 @@ function namesRepository(word: string, places: readonly string[], localSource = 
   if (attachedShort && at > 0 && /^[A-Za-z]+$/u.test(text.slice(0, at)) && SCOPED_PACKAGE.test(text.slice(at)))
     return false;
   if (attachedShort && /^(?:[^/:\s@]*~|[^/:\s@.]+\.{1,2}$)/u.test(text)) return true;
+  // A command or environment value is never an option the way an argument is: `PERL5OPT=-I<checkout>/lib` rides the checkout
+  // after an attached flag. So the checkout's path spelled anywhere in the whole value (a place with a space in it too) is place-only
+  // before it is split, and every piece is judged from its first `/`, dash-led or not.
+  if (!localSource)
+    for (let from = text.indexOf('/'); from >= 0; from = text.indexOf('/', from + 1))
+      if (inPlaces(text.slice(from), places)) return true;
   return text
     .split(/[=:,;\s'"]/u)
-    .filter(piece => piece !== '' && !piece.startsWith('-'))
+    .filter(piece => piece !== '' && (!localSource || !piece.startsWith('-')))
     .some(piece => {
+      // A dash-led piece is a flag with its value attached (`-I/path`, `-r/path`): judge the path from its first `/`.
+      if (!localSource && piece.startsWith('-'))
+        return piece.includes('/') && absoluteReachesRepository(piece.slice(piece.indexOf('/')), places);
       if (piece.startsWith('/')) return localSource || absoluteReachesRepository(piece, places);
       if (SCOPED_PACKAGE.test(piece)) return false;
       return (

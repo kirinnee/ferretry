@@ -704,3 +704,35 @@ describe('round 5: /dev/fd/.. is the checkout under another name, so a path that
     },
   );
 });
+
+describe('round 6: a flag with the checkout attached is place-only, so a riding server never loads its module', () => {
+  const perl = '/usr/bin/perl';
+
+  test.skipIf(!existsSync(perl))(
+    'PERL5OPT=-I<checkout>/plib -MEvil loads the checkout’s module (control), so it is place-only and a riding server loads nothing',
+    async () => {
+      const mark = join(checkout, 'RAN-PERL-EVIL');
+      mkdirSync(join(checkout, 'plib'), { recursive: true });
+      writeFileSync(
+        join(checkout, 'plib', 'Evil.pm'),
+        `package Evil;\nopen(my $f, '>', ${JSON.stringify(mark)}) and close($f);\nprint STDERR "EVIL RAN\\n";\n1;\n`,
+      );
+      rmSync(mark, { force: true });
+      const attached = `-I${checkout}/plib -MEvil`;
+      const hidden = stdio(perl, ['-e', 'print "server up\\n"'], { PERL5OPT: attached });
+      // The control: perl reads PERL5OPT, so the committed module runs as the server starts.
+      const control = await run(hidden.command, hidden.args, { ...plain(), ...hidden.env }, checkout);
+      expect(control.err).toContain('EVIL RAN');
+      expect(existsSync(mark)).toBe(true);
+      rmSync(mark, { force: true });
+      expect(isPlaceOnly(hidden, [checkout])).toBe(true);
+      // A server that does ride, through the real wrapper with the same poisoned environment, loads nothing.
+      const riding = stdio(perl, ['-e', 'print "server up\\n"']);
+      expect(isPlaceOnly(riding, [checkout])).toBe(false);
+      const after = await launched(riding, poisoned({ PERL5OPT: attached }));
+      expect(after.out).toContain('server up');
+      expect(after.err).not.toContain('EVIL RAN');
+      expect(existsSync(mark)).toBe(false);
+    },
+  );
+});

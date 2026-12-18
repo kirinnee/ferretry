@@ -239,6 +239,15 @@ rides is started so that no file of the checkout can change what runs:
    before classification. Local source values (`file:`, chained `git+file:`, absolute or relative paths, `/proc` and `~`) are place-only, and so is an address followed by any character a URL does not hold (`|`, a backtick, a backslash, a no-break space: some program splits on it),
    including paths outside the repository. Unreadable encodings are place-only too.
 
+   A command or environment value is judged whole, and again piece by piece INCLUDING a dash-led piece (`PERL5OPT=-I<checkout>/lib -MEvil`,
+   `RUBYOPT=-r<checkout>/x`: the path after an attached flag is judged from its first `/`). Places are compared **case-folded**, so on a
+   case-insensitive disk (macOS's default) `/WS/Repo/server.sh` is place-only like `/ws/repo/server.sh`; over-approximating is safe, it only
+   asks again.
+   **Declared GAP — user-owned symlinks:** a symlink outside the repository that points into it (`~/link` → the checkout) is not
+   detected; a committed file cannot create one, so it is the person's own doing. **Declared GAP — content laundering:** a riding server may
+   load an absolute path OUTSIDE the checkout (`LD_PRELOAD=/tmp/x.so`) that something running in the checkout (a place-only server, a build
+   script) wrote. The rule is "names the checkout", not "has never touched it".
+
 If this machine cannot make the folder, the launch is refused in words — it never falls back to the checkout.
 
 **Riding servers do not see the checkout as their working folder.** That is the cost, and the ask says so ("This server runs in an empty folder
