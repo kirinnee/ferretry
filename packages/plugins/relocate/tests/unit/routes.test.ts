@@ -20,7 +20,7 @@ describe('the four routes', () => {
     const { host, target } = await started();
     const response = await host.request('POST', `/v1/relocate/${FERRET}/preflight`, {
       as: owner(),
-      body: { to: target.daemonId },
+      body: { offer: (await openOffer(target, { expiresAtMs: host.clock.nowMs() + 120_000 })).offer },
     });
     expect(response.status).toBe(200);
     const view = PreflightResponseSchema.parse(response.json());
@@ -33,7 +33,7 @@ describe('the four routes', () => {
     const { host, ferrets, target } = await started();
     const refused = await host.request('POST', `/v1/relocate/${FERRET}/preflight`, {
       as: ferret('f1'),
-      body: { to: target.daemonId },
+      body: { offer: (await openOffer(target, { expiresAtMs: host.clock.nowMs() + 120_000 })).offer },
     });
     expect(refused.status).toBe(403);
     expect(ferrets.calls).toEqual([]);
@@ -45,10 +45,22 @@ describe('the four routes', () => {
     expect(
       (await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { as: owner(), body: { to: 'x' } })).status,
     ).toBe(400);
+    // an offer that was not signed by the machine it names is refused before anything is previewed
+    const forged = {
+      ...(await openOffer(target, { expiresAtMs: host.clock.nowMs() + 120_000 })).offer,
+      signature: 'AAAA',
+    };
+    expect(
+      (await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { as: owner(), body: { offer: forged } })).status,
+    ).toBe(400);
     expect((await host.request('POST', `/v1/relocate/${FERRET}/export`, { as: owner(), body: {} })).status).toBe(400);
     expect(
-      (await host.request('POST', '/v1/relocate/nobody/preflight', { as: owner(), body: { to: target.daemonId } }))
-        .status,
+      (
+        await host.request('POST', '/v1/relocate/nobody/preflight', {
+          as: owner(),
+          body: { offer: (await openOffer(target, { expiresAtMs: host.clock.nowMs() + 120_000 })).offer },
+        })
+      ).status,
     ).toBe(404);
     await host.stop();
   });
@@ -95,7 +107,7 @@ describe('the four routes', () => {
     // the record is durable (state/relocate/moved.json): a second move of the same ferret is refused
     const again = await host.request('POST', `/v1/relocate/${FERRET}/preflight`, {
       as: owner(),
-      body: { to: target.daemonId },
+      body: { offer: (await openOffer(target, { expiresAtMs: host.clock.nowMs() + 120_000 })).offer },
     });
     expect(again.status).toBe(409);
     expect(again.json()).toMatchObject({ code: 'already_moved' });
@@ -209,10 +221,11 @@ describe('a governed device is asked its passkey on this machine before a move o
       ),
     });
     const target = await newIdentity();
+    const offerOf = async () => (await openOffer(target, { expiresAtMs: host.clock.nowMs() + 120_000 })).offer;
     try {
       const refusals = [
         await host.request('POST', '/v1/relocate/offers'),
-        await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { to: target.daemonId } }),
+        await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { offer: await offerOf() } }),
       ];
       for (const refused of refusals) {
         expect(refused.status).toBe(403);
@@ -226,7 +239,7 @@ describe('a governed device is asked its passkey on this machine before a move o
       standing = governed(() => true);
       expect((await host.request('POST', '/v1/relocate/offers')).status).toBe(200);
       expect(
-        (await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { to: target.daemonId } })).status,
+        (await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { offer: await offerOf() } })).status,
       ).toBe(200);
     } finally {
       await host.stop();
@@ -246,38 +259,47 @@ describe('a governed device is asked its passkey on this machine before a move o
       ),
     });
     const target = await newIdentity();
-    const exportTo = async (offerTarget: Awaited<ReturnType<typeof newIdentity>>) =>
-      await host.request('POST', `/v1/relocate/${FERRET}/export`, {
-        body: { offer: (await openOffer(offerTarget, { expiresAtMs: host.clock.nowMs() + 120_000 })).offer },
-      });
+    const offerOf = async (who: Awaited<ReturnType<typeof newIdentity>>) =>
+      (await openOffer(who, { expiresAtMs: host.clock.nowMs() + 120_000 })).offer;
+    const exportOf = async (offer: Awaited<ReturnType<typeof offerOf>>) =>
+      await host.request('POST', `/v1/relocate/${FERRET}/export`, { body: { offer } });
+    const preview = async (offer: Awaited<ReturnType<typeof offerOf>>) => {
+      proved = true;
+      const answer = await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { offer } });
+      proved = false;
+      return answer;
+    };
     try {
+      const first = await offerOf(target);
       // a valid offer, the grants, and no preview: the export asks for the passkey itself and stops nothing
-      const direct = await exportTo(target);
+      const direct = await exportOf(first);
       expect(direct.status).toBe(403);
       expect(direct.json()).toMatchObject({
         code: 'grant_step_up_required',
         demand: { capability: 'fleet', axis: 'configure', act: 'relocate-ferret' },
       });
       expect(ferrets.calls).toEqual([]);
-      // a preview for ANOTHER machine does not authorize this one
-      proved = true;
-      const other = await newIdentity();
-      expect(
-        (await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { to: other.daemonId } })).status,
-      ).toBe(200);
-      proved = false;
-      expect((await exportTo(target)).status).toBe(403);
+      // a preview for ANOTHER machine's offer does not authorize this one
+      expect((await preview(await offerOf(await newIdentity()))).status).toBe(200);
+      expect((await exportOf(first)).status).toBe(403);
       expect(ferrets.calls).toEqual([]);
-      // the preview for this machine does, once
-      proved = true;
-      expect(
-        (await host.request('POST', `/v1/relocate/${FERRET}/preflight`, { body: { to: target.daemonId } })).status,
-      ).toBe(200);
-      proved = false;
-      expect((await exportTo(target)).status).toBe(200);
+      // a forged offer is refused at the preview, before any authorization is minted
+      expect((await preview({ ...first, signature: 'AAAA' })).status).toBe(400);
+      expect((await exportOf(first)).status).toBe(403);
+      // the preview of ONE offer does not authorize a SECOND offer from the same machine: the export is refused and the
+      // ferret keeps running (nothing is stopped)
+      expect((await preview(first)).status).toBe(200);
+      const second = await offerOf(target);
+      const swapped = await exportOf(second);
+      expect(swapped.status).toBe(403);
+      expect(swapped.json()).toMatchObject({ code: 'grant_step_up_required' });
+      expect(ferrets.calls).toEqual([]);
+      // and the swap spent nothing it did not own: the previewed offer still goes, once
+      expect((await preview(first)).status).toBe(200);
+      expect((await exportOf(first)).status).toBe(200);
       expect(ferrets.calls).toEqual(['stop:polite']);
       // the authorization was spent by that export: asking again, with no new preview or passkey, is refused
-      expect((await exportTo(target)).status).toBe(403);
+      expect((await exportOf(first)).status).toBe(403);
       expect(ferrets.calls).toEqual(['stop:polite']);
     } finally {
       await host.stop();

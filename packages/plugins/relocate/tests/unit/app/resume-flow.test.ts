@@ -73,7 +73,7 @@ async function rig(
     a.sourceIdentity.daemonId,
     'A',
     async (route, { params, body, holder: who }) => {
-      if (route.endsWith('/preflight')) return await a.relocation.preflight(FERRET, body.to);
+      if (route.endsWith('/preflight')) return await a.relocation.preflight(FERRET, body.offer);
       if (route.endsWith('/export')) return await a.relocation.export(FERRET, body.offer, who);
       if (route.includes('/chunks/')) return a.relocation.chunk(params.exportId, Number(params.index), who);
       if (route.endsWith('/complete')) return await a.relocation.complete(params.exportId, body, who);

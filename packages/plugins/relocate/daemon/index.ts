@@ -217,11 +217,13 @@ export default implementDaemon(manifest, {
         const asked = askPasskey(call);
         if (asked !== undefined) return asked;
         const body = PreflightRequestSchema.safeParse(await readJson(call));
-        if (!body.success) throw new ApiError(400, 'preflight takes the daemon id of the other machine', 'bad_request');
-        // The proof just claimed stands for the export that follows: it is carried, once, to that device's export.
+        if (!body.success) throw new ApiError(400, 'preflight takes the other machine’s signed offer', 'bad_request');
+        const preview = await relocation.preflight(param(call, 'ferretId'), body.data.offer).catch(refused);
+        // The proof just claimed stands for the export that follows with THIS offer: it is carried, once, to that
+        // device's export. A refused preview (bad offer, no such ferret) leaves nothing behind.
         if (call.governance?.governed === true)
-          authorizations.grant(holderOf(call), param(call, 'ferretId'), body.data.to);
-        return jsonResponse(await relocation.preflight(param(call, 'ferretId'), body.data.to).catch(refused));
+          authorizations.grant(holderOf(call), param(call, 'ferretId'), body.data.offer);
+        return jsonResponse(preview);
       },
       'POST /v1/relocate/:ferretId/export': async (call: CallContext) => {
         mayReadTree(call);
@@ -231,7 +233,7 @@ export default implementDaemon(manifest, {
         // spends the authorization its own preview minted for this ferret and this machine, or proves a fresh passkey.
         if (
           call.governance?.governed === true &&
-          !authorizations.spend(holderOf(call), param(call, 'ferretId'), body.data.offer.daemonId) &&
+          !authorizations.spend(holderOf(call), param(call, 'ferretId'), body.data.offer) &&
           call.claimFreshStepUp?.(STEP_UP_ACTS.relocateFerret) !== true
         )
           return passkeyDemanded();
