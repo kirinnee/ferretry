@@ -214,6 +214,7 @@ function recordDocument(summary: FerretSummary): Uint8Array {
     effort: summary.effort,
     fast: summary.fast,
     title: summary.title,
+    secureBrowser: summary.secureBrowser,
   };
   return new TextEncoder().encode(JSON.stringify(kept));
 }

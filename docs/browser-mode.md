@@ -70,7 +70,7 @@ way to give a ferret none of that.** Start it with `fy start --secure-browser` (
 - **Helpers inherit it, for every way a ferret starts.** A ferret's helper starts secure whatever its start asks: the daemon
   reads the parent's own record (the start's parent, or the agent that made the call), never the request. It is decided in
   `FerretService.start`, the one admission every start passes, so a loop's rounds, a board Start, the Warden, the lessons
-  miner, a pack build and a relocate import get it with no code of their own, and a fork of a secure ferret is secure. A secure
+  miner, a pack build and a relocate import get it with no code of their own, and a fork of a secure ferret is secure. A move keeps it: the export record names `secureBrowser` and the import asks for it, so a secure ferret never lands on the target's signed-in profile. A secure
   ferret cannot hand browsing to a helper on the shared profile and read the result back.
 - **A project can make it the default.** `browser: { secure: true }` in `config/projects/<project-id>.yaml` starts every
   ferret in that project's folders (any spelling, symlinks resolved) secure, whoever starts it (the app, the board's Start, the

@@ -37,6 +37,7 @@ export async function world(
     readonly crypto?: typeof crypto;
     readonly knownSecrets?: ReadonlyMap<string, string>;
     readonly profileSecrets?: readonly string[];
+    readonly secureBrowser?: boolean;
     readonly runtime?: string;
     readonly redaction?: Redaction;
     readonly recordFails?: boolean;
@@ -46,6 +47,7 @@ export async function world(
   const source = fakeSource(options);
   const ferrets = fakeFerrets({
     runtime: options.runtime,
+    ...(options.secureBrowser === true ? { secureBrowser: true } : {}),
     state: options.state ?? 'idle',
     source,
     ...(options.noTree === true ? {} : { folder: fixture.folder }),
