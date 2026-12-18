@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { percentileOf } from '@ferretry/std/testing/gaps';
 
 /**
  * What the index stall bench measures about one stretch of time, on this process: how busy the MAIN thread was, how late the event loop
@@ -26,15 +27,24 @@ function mainThreadCpuMs(): number | undefined {
 interface Percentiles {
   readonly count: number;
   readonly p50: number;
+  /** The statistic a gate blocks on (`@ferretry/std/testing/gaps`); the p99 is only reported. */
+  readonly p90: number;
   readonly p99: number;
   readonly max: number;
+  /** Every sample, for the shared verdict (`holdProblems` / `callProblems`). */
+  readonly samples: readonly number[];
 }
 
 function percentiles(samples: readonly number[]): Percentiles {
-  if (samples.length === 0) return { count: 0, p50: 0, p99: 0, max: 0 };
-  const sorted = [...samples].sort((a, b) => a - b);
-  const at = (fraction: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * fraction))] as number;
-  return { count: sorted.length, p50: at(0.5), p99: at(0.99), max: sorted[sorted.length - 1] as number };
+  if (samples.length === 0) return { count: 0, p50: 0, p90: 0, p99: 0, max: 0, samples };
+  return {
+    count: samples.length,
+    p50: percentileOf(samples, 0.5),
+    p90: percentileOf(samples, 0.9),
+    p99: percentileOf(samples, 0.99),
+    max: Math.max(...samples),
+    samples,
+  };
 }
 
 /** Counts every call made on an object's methods, by name (a file layer is wrapped in one of these to count its calls). */
