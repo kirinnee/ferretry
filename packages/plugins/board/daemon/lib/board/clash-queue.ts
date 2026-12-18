@@ -180,6 +180,7 @@ export const planClashes = (
   claimed: readonly string[],
   board: BoardIndex,
   laneSets: LaneSets,
+  // A test seam, not a production switch: the one caller passes nothing, a test passes a view that counts its own reads.
   cycleOf: (index: BoardIndex) => CycleCheck = cycleCheck,
 ): ClashPlan => {
   if (claimed.length === 0) return { waits: [], unqueued: [] };

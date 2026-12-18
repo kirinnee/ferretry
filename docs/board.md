@@ -1603,13 +1603,16 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   no lane, while two stages share a lane. Both set the task's landing fact like any move.
 - **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
   (`daemon/lib/work/github-moves.ts`) when the spec is PLAIN and two readers agree on its `Built check` (the rule is `asksMergedGreen` in `github-moves.ts`; the
-  automatic move is a convenience, the safe default is a human move). Plain: no line, after at most three spaces, opens a fence
-  (``` or ~~~), an HTML block or comment (`<`), a blockquote (`>`), or is a setext underline or `---`line. Exactly one line in the
-whole spec names a Built check (ATX at any level, or a setext title) and it is`## Built check`at column 0; the lines under it up to the
-next heading hold **exactly one** non-blank line, "merged green" at column 0 (any case, an optional final full stop). And the shared
-reader`specSection(markdown, 'Built check')`finds that same line. Indented examples and continuations all count; another non-blank line leaves the move to a person. Line endings are read as LF (CRLF and a lone CR are normalised first), and the section ends only at
-a CommonMark heading boundary:`#`to`######`followed by a space, a tab or the end of the line (never a non-breaking space or a vertical tab). And every pull request the task still has (one closed without merging is let go) is
-merged with its checks passing **on the head** (the checks rollup is of the PR's head commit, carried as`checksRevision`; a rollup of
+  automatic move is a convenience, the safe default is a human move). Lines that are exactly one complete single-line comment at
+  column 0 (the hints `specTemplate` leaves in a section) are dropped first; any other `<` is not plain. Plain: no line, after at most three spaces, opens a fence
+  (``` or ~~~), an HTML block or comment (`<`), a blockquote (`>`), or is a setext underline or `---` line, and no HTML entity (`&amp;`, `&#32;`)
+appears anywhere. The check counts WORDS, not spellings: every line is folded (NFKC, lowercase, letters a-z only) and exactly one line
+in the whole spec may fold to something containing `builtcheck`, and it is `## Built check`at column 0 (a heading in a list item, emphasis,
+extra spaces or a sentence that says "built check" all leave the move to a person). The lines under it up to the next heading hold **exactly one** non-blank
+line, "merged green" at column 0 (any case, an optional final full stop). And the shared reader`specSection(markdown, 'Built check')`finds that same line. Indented examples and continuations all count; another non-blank line leaves the move to a person. Line endings are read as LF
+(CRLF and a lone CR are normalised first), and the section ends only at a CommonMark heading boundary:`#`to`######`followed by a space,
+a tab or the end of the line (never a non-breaking space or a vertical tab). And every pull request the task still has (one closed without merging
+is let go) is merged with its checks passing **on the head** (the checks rollup is of the PR's head commit, carried as`checksRevision`; a rollup of
 another commit, or none, is not green), and the task waits on nothing (the shared dependency rule). Any other words, a second check or
 a negation leave the move to a person. The watcher judges a Work task at `work`on a stable cache too, and keeps polling a
 merged pull request of a make task until it leaves`work`. A repository with more pull requests than one query holds is

@@ -1,6 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type PrLink, type Task, type TaskId, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
+import {
+  type PrLink,
+  specTemplate,
+  type Task,
+  type TaskId,
+  type WorkBlock,
+  workSpecOf,
+} from '../../../contract/index.ts';
 import type { Waiting } from '../../../daemon/lib/work/dependencies.ts';
 import { asksMergedGreen, githubMoved, mayBeBuiltByMerge } from '../../../daemon/lib/work/github-moves.ts';
 import { NOW } from '../../support/board.ts';
@@ -79,8 +86,10 @@ describe('asksMergedGreen', () => {
     ['round 6 indented continuation', 'merged green\n    and the staging smoke test passes.', false],
     ['fenced example beside the phrase', 'merged green\n```sh\nbun test\n```', false],
     ['empty fence beside the phrase', 'merged green\n```\n```', false],
-    ['comment beside the phrase', 'merged green\n<!-- more -->', false],
-    ['comment before the phrase', '<!-- more -->\nmerged green', false],
+    ['hint comment beside the phrase (a template hint is dropped)', 'merged green\n<!-- more -->', true],
+    ['multi-line comment beside the phrase', 'merged green\n<!-- more\nlines -->', false],
+    ['inline comment beside the phrase', 'merged green <!-- more -->', false],
+    ['hint comment before the phrase (a template hint is dropped)', '<!-- more -->\nmerged green', true],
   ])('requires exactly one non-blank source line: %s', (_name, words, expected) => {
     should(asksMergedGreen(section(words))).equal(expected);
   });
@@ -156,7 +165,7 @@ describe('githubMoved', () => {
     ['second heading', '## Built check\nmerged green\n## Built check\nmerged green'],
     ['second heading in a fence', '## Built check\nmerged green\n## Rollback\n```\n## Built check\n```'],
     ['second indented heading', '## Built check\nmerged green\n## Rollback\n  ## Built check'],
-    ['comment elsewhere', '<!-- draft -->\n## Built check\nmerged green'],
+    ['multi-line comment elsewhere', '<!-- draft\nnote -->\n## Built check\nmerged green'],
     ['noncanonical heading', '### Built check\nmerged green'],
     ['noncanonical capitalization', '## BUILT CHECK\nmerged green'],
     ['heading suffix', '## Built check later\nmerged green'],
@@ -186,10 +195,43 @@ describe('githubMoved', () => {
       '## Built check\nmerged green\n###### Rollback\nRevert.',
     ],
     ['round 9 merged green indented', '## Built check\n merged green'],
+    ...[
+      ['list-item second Built check', '- ## Built check\n  Run the staging smoke test.'],
+      ['ordered-list second Built check', '1. ## Built check\n   Run the staging smoke test.'],
+      ['setext second Built check inside a list item', '1.  Built check\n    ----\n    Run the staging smoke test.'],
+      ['entity second Built check', '## Built&#32;check\nRun the staging smoke test.'],
+      ['emphasis second Built check', '## **Built check**\nRun the staging smoke test.'],
+      ['double-space second Built check', '## Built  check\nRun the staging smoke test.'],
+      ['entity spelling of a letter', '## B&#117;ilt check\nRun the staging smoke test.'],
+      ['entity anywhere, even in prose', 'Fish &amp; chips.\n\n## Built check\nmerged green'],
+      [
+        'prose that mentions the built check elsewhere',
+        'Do not skip the built check before shipping.\n\n## Built check\nmerged green',
+      ],
+      ['full-width look-alike spelling', '## Ｂuilt check\nmerged green'],
+      [
+        'a second Built check with a suffix',
+        '## Built check\nmerged green\n\n## Built checks\nRun the staging smoke test.',
+      ],
+    ].map(([name, tail]) => [
+      `round 10 ${name}`,
+      `## Goal\nShip it.\n## Risk\nLow.\n## Built check\nmerged green\n\n## Notes\n${tail}`,
+    ]),
   ])('should leave the automatic build to a human: %s', async (_name, spec) => {
     const task = makeTask({}, [pr()], spec);
     should((await moved(task)).task).equal(null);
     should(task.work?.stage).equal('work');
+  });
+
+  it('should build the spec template with only the Built check filled in (its hints are not content)', async () => {
+    const spec = specTemplate('make', 'standard').replace(/(## Built check\n\n)<!--.*-->/, '$1merged green');
+    should(spec).containEql('<!--');
+    should(asksMergedGreen(spec)).equal(true);
+    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
+    should(asksMergedGreen(spec.replace('merged green', '<!-- a note\nover two lines -->'))).equal(false);
+    should(asksMergedGreen(spec.replace('merged green', 'merged green\n\n<!-- a note\nover two lines -->'))).equal(
+      false,
+    );
   });
 
   it('should still build a plain spec, with a title, a list and a Rollback (round 9)', async () => {

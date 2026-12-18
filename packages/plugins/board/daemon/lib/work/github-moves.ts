@@ -20,36 +20,48 @@ const MERGED_GREEN = /^merged green\.?[ \t]*$/i;
 /** A line that starts a fence, an HTML block or comment, a blockquote, or a setext underline (at most three spaces in): markup the raw-line reader cannot follow. */
 const MARKUP = /^ {0,3}(?:```|~~~|<|>|(?:=+|-+)[ \t]*$)/;
 
-/** The text a line names as a heading, whichever way Markdown could read it (ATX at any level, or a setext title): no leading spaces or `#`, no trailing `#` or spaces. */
-const titleOf = (line: string): string =>
+/** One complete single-line HTML comment at column 0 (a template hint): CommonMark ends that block on the same line, so it cannot hide another line. */
+const HINT = /^<!--.*-->[ \t]*$/;
+
+/** An HTML entity (named, decimal or hex): the rendered text can differ from the raw text, so a spec that uses one is left to a person. */
+const ENTITY = /&#?[a-z0-9]+;/i;
+
+/** What a line reads as once spelling is folded away: NFKC, lowercase, letters a-z only (so emphasis, extra spaces and markers all fold to the same word). */
+const folded = (line: string): string =>
   line
-    .replace(/^[ \t#]+/, '')
-    .replace(/[ \t#]+$/, '')
-    .toLowerCase();
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
 
 /**
  * The automatic move is a convenience; the safe default is a human move. So it asks for a PLAIN spec that TWO readers agree on:
  *
- * 1. no line anywhere opens a fence, an HTML block or comment, a blockquote, or is a setext underline or thematic line: the raw-line
- *    reader below does not parse Markdown, so a spec that uses any of it is left to a person;
- * 2. exactly one line in the whole spec names a `Built check` (ATX at any level, or a setext title), and it is `## Built check` at column 0;
+ * 0. lines that are exactly one complete single-line comment at column 0 (the `specTemplate` hints) are dropped before judging; any
+ *    other `<` (a multi-line comment, an inline tag) refuses;
+ * 1. no line anywhere opens a fence, an HTML block or comment, a blockquote, or is a setext underline or thematic line, and no HTML
+ *    entity appears: the raw-line reader below does not parse Markdown, so a spec that uses any of it is left to a person;
+ * 2. heading SPELLINGS are not matched, WORDS are counted: fold every line (NFKC, lowercase, a-z only); exactly ONE line in the whole
+ *    spec may fold to something containing `builtcheck`, and it is `## Built check` at column 0. A heading in a list item, emphasis,
+ *    or a second mention in prose all send the move to a person;
  * 3. the lines up to the next CommonMark heading boundary at column 0 hold exactly one non-blank line, and it is "merged green" at column 0;
  * 4. the shared spec reader (`specSection`, what the spec contract and the page read) finds the same one line.
  */
 export const asksMergedGreen = (markdown: string | undefined): boolean => {
-  if (markdown === undefined || markdown.includes('<!--')) return false;
-  const text = markdown.replace(/\r\n?/g, '\n');
-  const lines = text.split('\n');
-  if (lines.some(line => MARKUP.test(line))) return false;
-  const headings = lines.flatMap((line, index) => (titleOf(line) === 'built check' ? [index] : []));
-  if (headings.length !== 1) return false;
-  const start = headings[0]!;
+  if (markdown === undefined) return false;
+  const lines = markdown
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .filter(line => !HINT.test(line));
+  if (lines.some(line => line.includes('<!--') || MARKUP.test(line) || ENTITY.test(line))) return false;
+  const named = lines.flatMap((line, index) => (folded(line).includes('builtcheck') ? [index] : []));
+  if (named.length !== 1) return false;
+  const start = named[0]!;
   if (!/^## Built check *$/.test(lines[start]!)) return false;
   const after = lines.slice(start + 1);
   const boundary = after.findIndex(line => /^#{1,6}([ \t]|$)/.test(line));
   const content = (boundary === -1 ? after : after.slice(0, boundary)).filter(line => line.trim() !== '');
   if (content.length !== 1 || !MERGED_GREEN.test(content[0]!)) return false;
-  return MERGED_GREEN.test(specSection(text, 'Built check')?.trim() ?? '');
+  return MERGED_GREEN.test(specSection(lines.join('\n'), 'Built check')?.trim() ?? '');
 };
 
 /**
