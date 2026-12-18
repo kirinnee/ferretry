@@ -109,6 +109,8 @@ export interface RuntimesApi extends RuntimeHomesApi, RuntimeLayersApi {
   /** Every runtime on this machine, in name order. */
   list(): Promise<readonly RuntimeSummary[]>;
   get(id: RuntimeId): Promise<RuntimeSummary | undefined>;
+  /** Only this runtime file’s channel from the already-loaded configuration; never probes tools or reads login material. */
+  channel(id: RuntimeId): Promise<RuntimeSummary['channel']>;
   /** The machine's default runtime, resolved: the setting, else `claude-default` when it is an agent runtime here. */
   default(): Promise<RuntimeId | undefined>;
   /** What a start on this runtime (or the default, when `id` is omitted) would use, or why it cannot start. */
@@ -143,8 +145,8 @@ export interface MachineBrowserPorts {
   readonly browserPorts: z.infer<typeof BrowserPortsSettingSchema>;
   readonly browserFirewallFailure: z.infer<typeof BrowserFirewallFailureSchema>;
 }
-/** The members of {@link RuntimesApi} that read the published catalogue rather than the configuration files. */
-export type RuntimeFactsApi = Pick<RuntimesApi, 'catalog' | 'tools' | 'machineBrowserPorts' | 'autoResume'>;
+/** The runtime facts served by the daemon: published catalogue facts and already-loaded machine settings. */
+export type RuntimeFactsApi = Pick<RuntimesApi, 'catalog' | 'tools' | 'machineBrowserPorts' | 'autoResume' | 'channel'>;
 export const RuntimesPort = definePort<RuntimesApi>('runtimes');
 export { FerretsPort };
 
@@ -152,6 +154,7 @@ export { FerretsPort };
 export const RUNTIMES_READ_MODELS = [
   'list',
   'get',
+  'channel',
   'default',
   'resolve',
   'catalog',

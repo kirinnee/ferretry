@@ -12,7 +12,7 @@ ferret's private home — all below.
 **Two routes, chosen once per ferret, from its runtime.** A ferret runs agy in a tmux pane (everything in the table below), or as
 `agy acp` on the ACP runner — see "The ACP route". Which one a NEW ferret gets is its runtime's `channel` (`default`, `typed`,
 `protocol`; Runtimes' `config/runtimes/<name>.yaml`), resolved by the one resolver (`resolveChannel`) inside the harness's `runnerFor`
-(`daemon/lib/channel.ts`; pure, no I/O, and bounded to 1.5 s because Ferrets holds the folder's launch lock while it asks). The answer is written into the
+(`daemon/lib/channel.ts`; pure, no I/O). Runtimes answers from its already-loaded configuration, without discovery or a login read; a rejected read or the defensive 1.5 s deadline throws so core records its explained pane fallback. The answer is written into the
 ferret's record when it is created (its `runner`), and every launch, resume, message, draft and transcript read follows that record,
 never the runtime's setting: a ferret created on ACP keeps it after the runtime says `typed`. The old `acp:` key of
 `harness-antigravity.yaml` is dropped when the file is read, with no conversion.
@@ -103,7 +103,7 @@ was answered; the pane TUI reached its idle prompt). What the link needs, and wh
 
 1. **The token file.** On a host with no keyring (`org.freedesktop.secrets was not provided by any .service files`), 1.5.32 keeps the login in
    `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (about 600 bytes, mode 0600). `ANTIGRAVITY_TOKEN_FILE` was 1.5.24's
-   `…-oauth-token`, so `hasToken` was always false on 1.5.32; it now names the `-unified` file only (the pin is 1.5.32).
+   `…-oauth-token`, so `hasToken` was always false on 1.5.32; the constant now names the `-unified` file, and `hasToken` accepts either filename so configured 1.5.24 copies still resume.
 2. **The marker.** agy reads the `-unified` file only while an EMPTY file `~/.gemini/antigravity-unified-session` exists (mode 0600, beside
    `.gemini`, not inside `antigravity-cli`). Without it agy looks for 1.5.24's `antigravity-oauth-token` and answers `Authentication
 required` (`You are not logged into Antigravity`), even with the token linked. The marker holds no secret: a ferret's home may simply
@@ -182,7 +182,7 @@ claims ready. The token file's name and whether a refresh rewrites it in place a
    signs in. If it fails the fix is to stop moving HOME and keep one shared agy state for the machine.
    **Messages and Stop, per route.** A message to a ferret is sent by Ferrets the way it always was for a pane ferret, and by the ACP runner's own `session/prompt` for an ACP ferret: this harness offers no `inject`, because Ferrets chooses how a message goes by whether the harness has one, and one would change every send to a default pane ferret (answered busy and queued, a Retry at an idle pane refused). **Stop is named for every ferret, not per route**: Ferrets reads `turnStop` as a property with no ferret to ask, so it cannot follow the ferret's own runner. An ACP ferret keeps Stop (`session/cancel`) whatever its runtime says; a **default pane ferret now also gets Stop** (Escape, pressed only while its pane shows work, never at an idle prompt), where on base Stop was refused. A per-ferret `turnStop` needs a Ferrets contract change and is not made here.
 
-**The ACP route refuses a keyring sign-in.** `hasToken` (`lib/home.ts`) sees only the token FILE in the private home (1.5.32's `-unified` name), so a host whose agy sign-in lives in the OS keyring (macOS) is refused on the ACP route too, even when agy would run. The refusal is fail-closed, and the pane route is untouched.
+**The ACP route refuses a keyring sign-in.** `hasToken` (`lib/home.ts`) sees only a token FILE in the private home (the legacy or 1.5.32 `-unified` name), so a host whose agy sign-in lives in the OS keyring (macOS) is refused on the ACP route too, even when agy would run. The ACP refusal is fail-closed; a pane showing the sign-in screen reports the same remedy through `startFailure`.
 
 2. **Conversations do not continue across a pane relaunch** (the ACP route records the session id and resumes it, inside one ferret's
    private HOME; `hasConversation` is not answered: agy's on-disk layout is unread, so a lost session is met by a fresh start). agy cannot be told a conversation id and a TUI pane documents no way to

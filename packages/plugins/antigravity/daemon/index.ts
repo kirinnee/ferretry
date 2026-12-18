@@ -11,10 +11,14 @@ import { antigravitySignInRoutes } from './lib/sign-in-routes.ts';
 export default implementDaemon(manifest, {
   build(ctx) {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(ANTIGRAVITY_CONFIG) ?? {});
-    // How a NEW ferret's route is chosen: its runtime's `channel` (Runtimes' summary), resolved by `resolveChannel` in `runnerFor`.
+    // How a NEW ferret's route is chosen: its runtime's `channel` (Runtimes' cached configuration), resolved by `resolveChannel` in `runnerFor`.
     // GAP: Live replies has no hook to read yet, so it reads as on, as Runtimes' own Replies control does (replies-catalog source).
     const channel: AntigravityChannelSource = {
-      asked: async runtime => (await ctx.uses.runtimes.current()?.get(RuntimeIdSchema.parse(runtime)))?.channel,
+      asked: async runtime => {
+        const runtimes = ctx.uses.runtimes.current();
+        if (runtimes === undefined) throw new Error('The runtime channel is not available');
+        return await runtimes.channel(RuntimeIdSchema.parse(runtime));
+      },
       liveOn: () => true,
     };
     const harness = antigravityHarness(ctx.kernel, config, () => ctx.uses.acp.current(), undefined, channel);
