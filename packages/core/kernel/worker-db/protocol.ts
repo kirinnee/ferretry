@@ -44,6 +44,8 @@ export const DB_LIMITS = {
   restartQuickDeaths: 5,
   /** A restart is told to the log at most this often (the stop is always told). */
   restartLogEveryMs: 60_000,
+  /** A store that is `down` tries to open again this often (one attempt a tick), so it never stays down until the daemon restarts. */
+  downRetryMs: 300_000,
   /** Calls posted and not yet answered, per database; the next one answers `busy` at once. */
   queueMax: 64,
   /** Rows one sweep transaction removes. */

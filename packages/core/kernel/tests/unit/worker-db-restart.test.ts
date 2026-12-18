@@ -141,20 +141,20 @@ describe('a worker that opens and then dies', () => {
     await db.close();
   });
 
-  test('after the cap the store is down with a plain sentence, and nothing starts again', async () => {
+  test('after the cap the store is down with a plain sentence, and nothing starts again until the retry tick', async () => {
     const { db, clock, worker } = await open();
-    for (let step = 0; step < 12; step++) {
+    for (let step = 0; step < 12 && db.health().state !== 'down'; step++) {
       await flush();
-      clock.advance(DB_LIMITS.restartBackoffMaxMs);
+      if (db.health().state !== 'down') clock.advance(DB_LIMITS.restartBackoffMaxMs);
     }
     await flush();
     const health: WorkerHealth = db.health();
     expect(health.state).toBe('down');
-    expect(health.lastError).toBe(
-      `the database worker keeps dying: it ended ${DB_LIMITS.restartQuickDeaths} times in a row within ${DB_LIMITS.restartStableMs / 1000} s of opening; the last time: the database worker ended (code 1)`,
+    expect(health.lastError).toStartWith(
+      `the database worker keeps dying: it ended ${DB_LIMITS.restartQuickDeaths} times in a row within ${DB_LIMITS.restartStableMs / 1000} s of opening; the last time: the database worker ended (code 1); retrying every 5 min`,
     );
     const started = worker.state.starts;
-    clock.advance(10 * DB_LIMITS.restartBackoffMaxMs);
+    clock.advance(DB_LIMITS.downRetryMs - 1);
     await flush();
     expect(worker.state.starts).toBe(started);
     const answered = await db.read('select 1');
@@ -321,5 +321,251 @@ describe('the store reports itself through the port', () => {
     expect(warns.at(-1)).toContain('keeps dying');
     await db.close();
     expect(stopped).toBe(1);
+  });
+});
+
+/** A worker whose behaviour each start can be told: `plan` names what the next start does. */
+function scriptedWorkers(plan: Array<'open' | 'fail' | 'die' | 'hang'>) {
+  const state = { starts: 0, live: 0, afterReady: undefined as (() => void) | undefined };
+  const ends: Array<() => void> = [];
+  const workers: WorkersPort = {
+    start: () => {
+      const what = plan[state.starts] ?? plan.at(-1) ?? 'open';
+      state.starts += 1;
+      state.live += 1;
+      const messages = new Set<(message: unknown) => void>();
+      const exits = new Set<(exit: WorkerExit) => void>();
+      let exited = false;
+      const end = (): void => {
+        if (exited) return;
+        exited = true;
+        state.live -= 1;
+        for (const listener of [...exits]) listener({ code: 1 });
+      };
+      ends.push(end);
+      const handle: WorkerHandle = {
+        post: message => {
+          if ((message as { op?: unknown }).op === 'close')
+            for (const listener of [...messages]) listener({ kind: 'closed' });
+        },
+        onMessage: listener => {
+          messages.add(listener);
+          return () => void messages.delete(listener);
+        },
+        onExit: listener => {
+          exits.add(listener);
+          return () => void exits.delete(listener);
+        },
+        terminate: async () => {
+          queueMicrotask(end);
+        },
+      };
+      if (what === 'hang') return handle;
+      queueMicrotask(() => {
+        for (const listener of [...messages])
+          listener(
+            what === 'fail'
+              ? { kind: 'ready', failure: { kind: 'failed', message: 'no such file' } }
+              : { kind: 'ready' },
+          );
+        state.afterReady?.();
+      });
+      if (what === 'die') setImmediate(end);
+      return handle;
+    },
+  };
+  return { workers, state, die: () => ends.at(-1)?.() };
+}
+
+/** Five quick deaths (it opens each time), then whatever `after` says for each start that follows. */
+async function downThen(after: Array<'open' | 'fail' | 'die' | 'hang'>, warns: string[] = []) {
+  const clock = manualClock();
+  const worker = scriptedWorkers(['die', 'die', 'die', 'die', 'die', ...after]);
+  const workers: WorkersPort = {
+    start: (url, options) => worker.workers.start(url, options),
+    warn: (_store, sentence) => void warns.push(sentence),
+  };
+  const db = await openWorkerDb({
+    workers,
+    url: new URL('file:///fake.worker.ts'),
+    def: Store,
+    clock,
+    deadlineMs: 2_000,
+  });
+  for (let step = 0; step < 12 && db.health().state !== 'down'; step++) {
+    await flush();
+    if (db.health().state !== 'down') clock.advance(DB_LIMITS.restartBackoffMaxMs);
+  }
+  await flush();
+  expect(db.health().state).toBe('down');
+  return { db, clock, worker, warns };
+}
+
+describe('a store that is down tries again every five minutes', () => {
+  test('the retry interval is five minutes', () => {
+    expect(DB_LIMITS.downRetryMs).toBe(300_000);
+  });
+
+  test('the doctor sentence names the retry and counts down', async () => {
+    const { db, clock } = await downThen(['open']);
+    expect(db.health().lastError).toContain('keeps dying');
+    expect(db.health().lastError).toContain('retrying every 5 min; next try in 5 min');
+    clock.advance(DB_LIMITS.downRetryMs - 60_000 - 1);
+    expect(db.health().lastError).toContain('next try in 2 min');
+    clock.advance(1);
+    expect(db.health().lastError).toContain('next try in 1 min');
+    const answered = await db.read('select 1');
+    expect(answered.ok).toBe(false);
+    if (!answered.ok && answered.error.kind === 'failed') expect(answered.error.message).toContain('next try in');
+    await db.close();
+  });
+
+  test('five minutes later the store reopens, is up again and its deaths start fresh', async () => {
+    const warns: string[] = [];
+    const { db, clock, worker } = await downThen(['open'], warns);
+    const started = worker.state.starts;
+    clock.advance(DB_LIMITS.downRetryMs - 1);
+    await flush();
+    expect(worker.state.starts).toBe(started); // not before the time
+    expect(db.health().state).toBe('down');
+    clock.advance(1);
+    await flush();
+    expect(worker.state.starts).toBe(started + 1);
+    expect(db.health().state).toBe('up');
+    expect(db.health().lastError).toBeUndefined();
+    expect(warns.at(-1)).toContain('recovered');
+    // Fresh: a long life then four quick deaths in a row is not yet a cap.
+    clock.advance(DB_LIMITS.restartStableMs);
+    worker.die();
+    await flush();
+    expect(db.health().state).toBe('up');
+    await db.close();
+  });
+
+  test('a retry that cannot open goes straight back to down: one launch per five minutes', async () => {
+    const warns: string[] = [];
+    const { db, clock, worker } = await downThen(['fail'], warns);
+    const started = worker.state.starts;
+    for (let tick = 1; tick <= 3; tick++) {
+      clock.advance(DB_LIMITS.downRetryMs);
+      await flush();
+      expect(worker.state.starts).toBe(started + tick);
+      expect(db.health().state).toBe('down');
+      expect(db.health().lastError).toContain('no such file');
+      expect(db.health().lastError).toContain('next try in 5 min');
+      clock.advance(DB_LIMITS.downRetryMs - 1);
+      await flush();
+      expect(worker.state.starts).toBe(started + tick); // nothing between ticks
+    }
+    expect(warns.filter(sentence => sentence.includes('no such file')).length).toBeGreaterThanOrEqual(2);
+    await db.close();
+  });
+
+  test('a retry that opens and then dies quickly is down again, not five fast restarts', async () => {
+    const { db, clock, worker } = await downThen(['die']);
+    const started = worker.state.starts;
+    clock.advance(DB_LIMITS.downRetryMs);
+    await flush(40);
+    expect(worker.state.starts).toBe(started + 1);
+    expect(db.health().state).toBe('down');
+    expect(db.health().lastError).toContain('next try in 5 min');
+    clock.advance(DB_LIMITS.restartBackoffMaxMs);
+    await flush();
+    expect(worker.state.starts).toBe(started + 1); // no fast restart in between
+    clock.advance(DB_LIMITS.downRetryMs);
+    await flush(40);
+    expect(worker.state.starts).toBe(started + 2); // the next tick
+    await db.close();
+  });
+
+  test('a recovered store that lived long is restarted normally again', async () => {
+    const { db, clock, worker } = await downThen(['open']);
+    clock.advance(DB_LIMITS.downRetryMs);
+    await flush();
+    expect(db.health().state).toBe('up');
+    clock.advance(DB_LIMITS.restartStableMs);
+    worker.die();
+    await flush();
+    expect(db.health().state).toBe('up');
+    worker.die(); // a quick death after a long life: the first of a new series, not a return to down
+    await flush();
+    expect(db.health().state).toBe('restarting');
+    await db.close();
+  });
+
+  test('close() while waiting cancels the timer and leaves no worker', async () => {
+    const { db, clock, worker } = await downThen(['open']);
+    expect(clock.pending()).toBe(1);
+    await db.close();
+    expect(clock.pending()).toBe(0);
+    expect(worker.state.live).toBe(0);
+    clock.advance(10 * DB_LIMITS.downRetryMs);
+    await flush();
+    expect(worker.state.live).toBe(0);
+    expect(worker.state.starts).toBe(5);
+  });
+
+  test('close() in the middle of a retry tears the launching worker down', async () => {
+    const { db, clock, worker } = await downThen(['hang']);
+    clock.advance(DB_LIMITS.downRetryMs);
+    await flush();
+    expect(worker.state.live).toBe(1); // launched, not yet open
+    expect(db.health().state).toBe('down');
+    await db.close();
+    await flush();
+    expect(worker.state.live).toBe(0);
+    expect(clock.pending()).toBe(0);
+    expect(db.health().state).toBe('closed');
+  });
+
+  test('a close that lands the moment a retry opens leaves no worker and no timer', async () => {
+    const { db, clock, worker } = await downThen(['open']);
+    let closing: Promise<void> | undefined;
+    worker.state.afterReady = () => {
+      closing = db.close();
+    };
+    clock.advance(DB_LIMITS.downRetryMs);
+    await flush();
+    await closing;
+    expect(db.health().state).toBe('closed');
+    expect(worker.state.live).toBe(0);
+    expect(clock.pending()).toBe(0);
+  });
+
+  test('a damaged file is retried too, and says so', async () => {
+    const clock = manualClock();
+    const worker = scriptedWorkers(['open', 'open']);
+    const damaged: WorkersPort = {
+      start: (url, options) => {
+        const handle = worker.workers.start(url, options);
+        if (worker.state.starts !== 2) return handle;
+        return {
+          ...handle,
+          onMessage: listener =>
+            handle.onMessage(message =>
+              (message as { kind?: string }).kind === 'ready'
+                ? listener({
+                    kind: 'ready',
+                    failure: { kind: 'damaged', damage: { sentence: 'the file is damaged' } },
+                  })
+                : listener(message),
+            ),
+        };
+      },
+    };
+    const db = await openWorkerDb({
+      workers: damaged,
+      url: new URL('file:///fake.worker.ts'),
+      def: Store,
+      clock,
+    });
+    worker.die();
+    await flush();
+    expect(db.health().state).toBe('down');
+    expect(db.health().lastError).toContain('next try in 5 min');
+    clock.advance(DB_LIMITS.downRetryMs);
+    await flush();
+    expect(db.health().state).toBe('up');
+    await db.close();
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { StoreHealth, WorkerHandle, WorkersPort } from '../../contract/index.ts';
 import { StoreWatch } from '../../host/doctor-report.ts';
+import { DB_LIMITS } from '../../worker-db/index.ts';
 
 const base = (): { port: WorkersPort; starts: string[] } => {
   const starts: string[] = [];
@@ -37,6 +38,15 @@ describe('StoreWatch', () => {
     expect(rest).toEqual([]);
     expect(line).toMatchObject({ plugin: 'board', state: 'fail', name: 'board: tasks store' });
     expect(line?.detail).toBe('tasks: the database worker keeps dying: x');
+  });
+
+  test('a down store says it retries by itself and that a restart only tries now', () => {
+    const watch = new StoreWatch(() => undefined);
+    watch.portFor('board', base().port).track?.('tasks', () => ({ state: 'down', restarts: 0 }));
+    const fix = watch.lines()[0]?.fix;
+    expect(fix).toContain(`retries by itself every ${DB_LIMITS.downRetryMs / 60_000} minutes`);
+    expect(fix).toContain('Restarting the daemon only tries now');
+    expect(fix).not.toContain('restart the daemon to try again');
   });
 
   test('a down store with no sentence still says so', () => {
