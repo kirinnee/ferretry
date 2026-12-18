@@ -133,7 +133,7 @@ import { type LogSink, scopedLog } from './log.ts';
 import { nameUnnamedMachine } from './machine-name.ts';
 import { noWebSockets } from './adapters/process.ts';
 import { outboundSecretTransport } from './adapters/outbound-secret.ts';
-import { exactNetworkHosts, ownSecretsPort } from './secrets.ts';
+import { declaredSecrets, exactNetworkHosts, ownSecretsPort } from './secrets.ts';
 import { NO_HOST_FACTS } from './no-host-facts.ts';
 import { undeclaredHostFacts } from './adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from './adapters/self-counters.ts';
@@ -1147,7 +1147,7 @@ async function bootLocked(
       },
       // `send` goes through this plugin's OWN guarded fetch, to the exact hosts its manifest names (`./secrets.ts`).
       secrets: ownSecretsPort(
-        manifest.permissions?.secrets ?? [],
+        declaredSecrets(manifest.permissions),
         () => config.secretReferences?.(manifest.id) ?? new Set<string>(),
         () => bound.secretResolver,
         {
