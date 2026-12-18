@@ -66,7 +66,7 @@ import { settleBoard } from './clash-settler.ts';
 import { queueMoved } from './queue-view.ts';
 import { relocationTarget } from './relocation-target.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
-import { mergeGateOf } from './merge-gate.ts';
+import { mergeGateOf, repoOrdersOf } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
 import { gateEntry, nothingToTryReason, stageGateLanes, tryItVerdict } from './gate-policy.ts';
 import { BoardIndex, blockedBy, taskCategory, type LaneSets, stillBuilding } from './graph.ts';
@@ -549,13 +549,7 @@ export class BoardService {
     const laneSets = await this.laneSetsOf(snapshot.cards.map(task => task.projectId));
     const index = new BoardIndex(snapshot.cards, this.requireMachine());
     const unreadable = snapshot.quarantined.map(task => task.id);
-    const repoOrders = new Map(
-      await Promise.all(
-        [...new Set(snapshot.cards.filter(task => task.links.prs.length > 1).map(task => task.projectId))].map(
-          async project => [project, await this.ports.lanes.repoOrder(project)] as const,
-        ),
-      ),
-    );
+    const repoOrders = await repoOrdersOf(snapshot.cards, async project => await this.ports.lanes.repoOrder(project));
     const answer = mergeGateOf(pr, { index, laneSets, unreadable, repoOrders });
     if (answer === null) throw new BoardError('invalid', `not a GitHub pull request URL: ${pr}`);
     return answer;

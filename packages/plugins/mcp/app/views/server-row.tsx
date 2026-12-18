@@ -399,6 +399,15 @@ export function McpServerRow({
   const refusal = actions.refusals.get(server.id);
   const checking = state?.kind === 'checking';
   const approving = actions.approvals.get(server.id);
+  const [switching, setSwitching] = useState<'ferret' | 'project' | null>(null);
+  const switchScope = async (scope: 'ferret' | 'project', on: boolean): Promise<void> => {
+    setSwitching(scope);
+    try {
+      await actions.switchRow(server, scope, on);
+    } finally {
+      setSwitching(null);
+    }
+  };
   return (
     <div
       className={cn('flex min-w-0 flex-col gap-1 py-xs', server.shadowedBy !== undefined && 'opacity-70')}
@@ -481,8 +490,10 @@ export function McpServerRow({
                   type="button"
                   size="sm"
                   aria-pressed={on}
-                  disabled={!online}
-                  onClick={() => void actions.switchRow(server, scope, !on)}
+                  disabled={!online || switching !== null}
+                  onClick={() => void switchScope(scope, !on)}
+                  busy={switching === scope}
+                  busyLabel="Switching…"
                   data-mcp-switch={scope}
                 >
                   {`${scope === 'ferret' ? 'This ferret' : 'Project'}: ${on ? 'on' : 'off'}`}

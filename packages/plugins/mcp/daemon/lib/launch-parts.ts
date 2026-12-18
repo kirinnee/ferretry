@@ -309,7 +309,8 @@ export class McpLaunchParts implements LaunchPartSource {
         // for the wrapper adds the token and nothing the repository declared crosses to the server.
         const address = renew
           ? await this.deps.wrappers?.endpoint({
-              server: entry.name,
+              // Its lane is filed under the sign-in component (the subject), as every refresh and sign-in change names it.
+              server: entry.subject ?? entry.name,
               url: server.url,
               access: server.names.access,
               ferret: spec.ferret,

@@ -240,7 +240,7 @@ describe('a repository server the person signed in to goes through its wrapper t
     const { launch, asked } = repoRig();
     const parts = await launch.parts(specFor('claude-code'));
     expect(configOf(parts, 'grafana')).toEqual({ type: 'http', url: WRAPPER });
-    expect(asked[0]).toEqual({ server: 'grafana', url: REPO_URL, access: REPO_NAMES.access, ferret: 'f1' });
+    expect(asked[0]).toEqual({ server: SUBJECT, url: REPO_URL, access: REPO_NAMES.access, ferret: 'f1' });
     const written = JSON.stringify(parts);
     expect(written).not.toContain(REPO_NAMES.variable);
     expect(written).not.toContain('TEAM_TOKEN');
@@ -264,7 +264,7 @@ describe('a repository server the person signed in to goes through its wrapper t
       type: 'sse',
       headers: { Authorization: `Bearer \${${REPO_SSE_NAMES.variable}}` },
     });
-    expect(sse.asked.map(ask => ask.server)).toEqual(['grafana']);
+    expect(sse.asked.map(ask => ask.server)).toEqual([SUBJECT]);
   });
 
   test('the token route’s read starts no wrapper for it', async () => {

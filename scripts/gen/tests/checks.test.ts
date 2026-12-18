@@ -385,7 +385,8 @@ describe('chat-set-closed', () => {
       expect(takers(name, key).some(kept)).toBe(true);
     expect((graph.providers.get('placement') ?? []).some(kept)).toBe(true);
     expect(messages(await run(chatSetClosed, { root } as Fixture))).toBe('');
-  });
+    // It reads every manifest of the real workspace: well past the 5 s default on a loaded CI runner.
+  }, 60_000);
 });
 
 // ─── import checks ────────────────────────────────────────────────────────────────────────────────────────────────
