@@ -597,3 +597,244 @@ describe('the node-datachannel engine’s lifetime', () => {
     );
   });
 });
+
+/**
+ * Two peers wired the way the native library behaves: its callbacks arrive from its own threads, a
+ * candidate can land before the other peer has its remote description, and a peer that was closed
+ * throws from `addRemoteCandidate` — a throw that, out of a native callback, aborts the process.
+ */
+function racingModule(
+  options: {
+    readonly candidateEarly?: boolean;
+    readonly addAlwaysThrows?: boolean;
+    readonly remoteDescriptionThrows?: boolean;
+    readonly incomingChannelThrows?: boolean;
+  } = {},
+) {
+  const closed: string[] = [];
+  const peers: RacingPeer[] = [];
+  class RacingPeer implements EnginePeerConnection {
+    descriptionListener: ((sdp: string, type: string) => void) | undefined;
+    candidateListener: ((candidate: string, mid: string) => void) | undefined;
+    dataChannelListener: ((channel: EngineDataChannel) => void) | undefined;
+    remoteSet = false;
+    shut = false;
+    readonly channel = new FakeChannel();
+    constructor(readonly name: string) {
+      peers.push(this);
+    }
+    onLocalDescription(callback: (sdp: string, type: string) => void): void {
+      this.descriptionListener = callback;
+    }
+    onLocalCandidate(callback: (candidate: string, mid: string) => void): void {
+      this.candidateListener = callback;
+    }
+    onGatheringStateChange(): void {}
+    onStateChange(): void {}
+    onDataChannel(callback: (channel: EngineDataChannel) => void): void {
+      this.dataChannelListener = callback;
+    }
+    localDescription(): null {
+      return null;
+    }
+    setRemoteDescription(): void {
+      if (options.remoteDescriptionThrows === true) throw new Error('bad description');
+      if (this.shut) throw new Error('peer is closed');
+      this.remoteSet = true;
+      if (this.name === 'fy-self-test-answer') {
+        if (options.incomingChannelThrows === true) {
+          const incoming = new FakeChannel();
+          incoming.onMessage = () => {
+            throw new Error('channel is closed');
+          };
+          this.dataChannelListener?.(incoming);
+        }
+        if (options.candidateEarly !== false) this.candidateListener?.('candidate:answer', '0');
+        this.descriptionListener?.('answer', 'answer');
+        if (options.candidateEarly === false) this.candidateListener?.('candidate:answer', '0');
+        return;
+      }
+      queueMicrotask(() => this.channel.opened?.());
+    }
+    addRemoteCandidate(): void {
+      if (options.addAlwaysThrows === true) throw new Error('Got a remote candidate without ICE transport');
+      if (!this.remoteSet || this.shut) {
+        throw new Error('Got a remote candidate without ICE transport');
+      }
+    }
+    createDataChannel(): EngineDataChannel {
+      queueMicrotask(() => {
+        if (options.candidateEarly !== false) this.candidateListener?.('candidate:offer', '0');
+        this.descriptionListener?.('offer', 'offer');
+        if (options.candidateEarly === false) this.candidateListener?.('candidate:offer', '0');
+      });
+      const channel = this.channel;
+      channel.onOpen = callback => {
+        channel.opened = callback;
+      };
+      channel.sendMessage = message => {
+        channel.received?.(message);
+        return true;
+      };
+      return channel;
+    }
+    close(): void {
+      this.shut = true;
+      closed.push(this.name);
+    }
+  }
+  const module: NodeDataChannelModule = {
+    PeerConnection: RacingPeer,
+    getLibraryVersion: () => '9.9.9',
+    cleanup: () => undefined,
+  };
+  return { module, peers, closed };
+}
+
+describe('the self-test against a native library that throws from its own callbacks', () => {
+  it('should hold a candidate that arrives before its peer has a remote description, and never throw', async () => {
+    // Arrange
+    const { module, closed } = racingModule();
+    const subject = new NodeDataChannelEngine({ clock, load: async () => module, timeoutMs: 1000 });
+
+    // Act
+    const actual = await subject.selfTest();
+
+    // Assert
+    should(actual).deepEqual({
+      kind: 'ready',
+      library: 'libdatachannel 9.9.9',
+      selfTestMs: actual.kind === 'ready' ? actual.selfTestMs : -1,
+    });
+    should(closed).deepEqual(['fy-self-test-offer', 'fy-self-test-answer']);
+  });
+
+  it('should ignore a candidate that arrives after the verdict closed the peers', async () => {
+    // Arrange
+    const { module, peers } = racingModule();
+    const subject = new NodeDataChannelEngine({ clock, load: async () => module, timeoutMs: 1000 });
+    await subject.selfTest();
+
+    // Act
+    const late = (): void => {
+      for (const peer of peers) peer.candidateListener?.('candidate:late', '0');
+    };
+
+    // Assert
+    should(late).not.throw();
+  });
+
+  it('should settle with a stated failure, not abort, when adding a candidate throws', async () => {
+    // Arrange
+    const { module, closed } = racingModule({ addAlwaysThrows: true });
+    const subject = new NodeDataChannelEngine({ clock, load: async () => module, timeoutMs: 1000 });
+
+    // Act
+    const actual = await subject.selfTest();
+
+    // Assert
+    should(actual).deepEqual({
+      kind: 'unavailable',
+      reason:
+        'the WebRTC engine could not exchange candidates between two local peers (Got a remote candidate without ICE transport)',
+    });
+    should(closed).deepEqual(['fy-self-test-offer', 'fy-self-test-answer']);
+  });
+
+  it('should settle with a stated failure when a peer refuses the other one’s description', async () => {
+    // Arrange
+    const { module } = racingModule({ remoteDescriptionThrows: true });
+    const subject = new NodeDataChannelEngine({ clock, load: async () => module, timeoutMs: 1000 });
+
+    // Act
+    const actual = await subject.selfTest();
+
+    // Assert
+    should(actual).deepEqual({
+      kind: 'unavailable',
+      reason: 'the WebRTC engine could not exchange descriptions between two local peers (bad description)',
+    });
+  });
+
+  it('should still reach the echo when no candidate arrives early', async () => {
+    // Arrange
+    const { module } = racingModule({ candidateEarly: false });
+    const subject = new NodeDataChannelEngine({ clock, load: async () => module, timeoutMs: 1000 });
+
+    // Act
+    const actual = await subject.selfTest();
+
+    // Assert
+    should(actual.kind).equal('ready');
+  });
+});
+
+describe('the self-test when a channel throws from its own callbacks', () => {
+  it('should settle with a stated failure when sending on the offering peer throws', async () => {
+    // Arrange
+    const { module } = racingModule();
+    class Throwing extends module.PeerConnection {
+      override createDataChannel(): EngineDataChannel {
+        const channel = super.createDataChannel(WEBRTC_SELF_TEST_CHANNEL);
+        channel.sendMessage = () => {
+          throw new Error('channel is closed');
+        };
+        return channel;
+      }
+    }
+    const subject = new NodeDataChannelEngine({
+      clock,
+      load: async () => ({ ...module, PeerConnection: Throwing }),
+      timeoutMs: 1000,
+    });
+
+    // Act
+    const actual = await subject.selfTest();
+
+    // Assert
+    should(actual).deepEqual({
+      kind: 'unavailable',
+      reason: 'the WebRTC engine could not send on the offering peer (channel is closed)',
+    });
+  });
+});
+
+describe('the self-test when the answering peer’s channel arrives', () => {
+  it('should settle with a stated failure, not abort, when registering on the incoming channel throws', async () => {
+    // Arrange
+    const { module, closed } = racingModule({ incomingChannelThrows: true });
+    const subject = new NodeDataChannelEngine({ clock, load: async () => module, timeoutMs: 1000 });
+
+    // Act
+    const actual = await subject.selfTest();
+
+    // Assert
+    should(actual).deepEqual({
+      kind: 'unavailable',
+      reason: 'the WebRTC engine could not receive the channel on the answering peer (channel is closed)',
+    });
+    should(closed).deepEqual(['fy-self-test-offer', 'fy-self-test-answer']);
+  });
+
+  it('should skip registering on a channel announced after the verdict closed the peers', async () => {
+    // Arrange
+    const { module, peers } = racingModule();
+    const subject = new NodeDataChannelEngine({ clock, load: async () => module, timeoutMs: 1000 });
+    await subject.selfTest();
+    let registered = 0;
+    const late = new FakeChannel();
+    late.onMessage = () => {
+      registered += 1;
+      throw new Error('channel is closed');
+    };
+
+    // Act
+    const announce = (): void => {
+      for (const peer of peers) peer.dataChannelListener?.(late);
+    };
+
+    // Assert
+    should(announce).not.throw();
+    should(registered).equal(0);
+  });
+});
