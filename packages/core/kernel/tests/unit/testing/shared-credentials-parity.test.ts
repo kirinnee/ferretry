@@ -21,6 +21,9 @@ import type { Manifest } from '../../../manifest/types.ts';
 import { testHost } from '../../../testing/index.ts';
 
 const CREDENTIALS = defineState({ name: 'credentials', path: 'credentials/*', store: 'opaque', format: 1 });
+const AGY_FILE = 'antigravity-oauth-token-unified';
+const AGY_PLACE = `home/.gemini/antigravity-cli/${AGY_FILE}`;
+const AGY_SOURCE = { host: 'antigravity', file: AGY_FILE, receiver: 'antigravity' } as const;
 
 const loginsManifest = definePlugin({
   id: 'logins',
@@ -29,7 +32,7 @@ const loginsManifest = definePlugin({
   api: 5,
   core: false,
   kinds: [],
-  permissions: { roots: ['credentials'], shareCredentials: ['auth.json'] },
+  permissions: { roots: ['credentials'], shareCredentials: ['auth.json', AGY_FILE] },
   privacy: { private: ['credentials'] },
   data: { state: [CREDENTIALS] },
 });
@@ -51,11 +54,21 @@ const skillsManifest = definePlugin({
   kinds: [],
   permissions: { roots: ['agent-homes'] },
 });
+const antigravityManifest = definePlugin({
+  id: 'antigravity',
+  title: 'Antigravity',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: [],
+  permissions: { roots: ['agent-homes'] },
+});
 
 interface Side {
   readonly logins: KernelPorts['roots'];
   readonly codex: KernelPorts['roots'];
   readonly skills: KernelPorts['roots'];
+  readonly antigravity: KernelPorts['roots'];
   /** A plugin that is not Logins but declares everything Logins does. */
   readonly impostor: KernelPorts['roots'];
   stop(): Promise<void> | void;
@@ -95,6 +108,9 @@ async function real(options: { readonly hostless?: boolean } = {}): Promise<Side
   const hostFile = `${hostHome}/auth.json`;
   await mkdir(hostHome, { recursive: true, mode: 0o700 });
   if (options.hostless !== true) await writeFile(hostFile, '{"fake":"host"}\n', { mode: 0o600 });
+  const hostAntigravityHome = `${parent}/host/.gemini/antigravity-cli`;
+  await mkdir(hostAntigravityHome, { recursive: true, mode: 0o700 });
+  if (options.hostless !== true) await writeFile(`${hostAntigravityHome}/${AGY_FILE}`, 'fake agy', { mode: 0o600 });
   let hostRead = false;
   const base = nodeFs(() => crypto.randomUUID());
   const fs: typeof base = {
@@ -124,7 +140,7 @@ async function real(options: { readonly hostless?: boolean } = {}): Promise<Side
     },
   };
   await ensureInternalRootBases(fs, { home, plugin: 'logins' }, ['credentials']);
-  for (const plugin of ['codex', 'skills', 'impostor'])
+  for (const plugin of ['codex', 'skills', 'impostor', 'antigravity'])
     await ensureInternalRootBases(fs, { home, plugin }, ['agent-homes']);
   const workFolders: WorkFolders = { folderOf: () => undefined, check: () => err('outside') };
   const stops: (() => void)[] = [];
@@ -141,6 +157,7 @@ async function real(options: { readonly hostless?: boolean } = {}): Promise<Side
         stateFiles: manifest.data?.state ?? [],
         privateFiles: ['state/logins/credentials'],
         hostCodexHome: () => hostHome,
+        hostAntigravityHome: () => hostAntigravityHome,
         onStop: fn => stops.push(fn),
       },
     );
@@ -163,6 +180,7 @@ async function real(options: { readonly hostless?: boolean } = {}): Promise<Side
     logins: port(loginsManifest),
     codex: port(codexManifest),
     skills: port(skillsManifest),
+    antigravity: port(antigravityManifest),
     impostor: port(impostorManifest),
     stop: () => {
       for (const fn of stops.splice(0)) fn();
@@ -180,11 +198,19 @@ async function testing(options: { readonly hostless?: boolean } = {}): Promise<S
       },
     });
   const host = await testHost({
-    plugins: [half(loginsManifest), half(codexManifest), half(skillsManifest), half(impostorManifest)],
+    plugins: [
+      half(loginsManifest),
+      half(codexManifest),
+      half(skillsManifest),
+      half(impostorManifest),
+      half(antigravityManifest),
+    ],
     hostCodexHome: '/harness-home',
+    hostAntigravityHome: '/harness-home/agy',
   });
   host.putRoot('credentials', 'work/auth.json', '{}\n');
   if (options.hostless !== true) host.putRoot('harness-home', 'auth.json', '{"fake":"host"}\n');
+  if (options.hostless !== true) host.putRoot('harness-home', `agy/${AGY_FILE}`, 'fake agy');
   const get = (id: string): KernelPorts['roots'] => {
     const found = ports.get(id);
     if (found === undefined) throw new Error(`${id} was not built`);
@@ -208,6 +234,7 @@ async function testing(options: { readonly hostless?: boolean } = {}): Promise<S
     logins: get('logins'),
     codex: get('codex'),
     skills: get('skills'),
+    antigravity: get('antigravity'),
     impostor: get('impostor'),
     stop: () => host.stop(),
   };
@@ -239,6 +266,70 @@ const mintHost = async (side: Side, over: { file?: string; receiver?: string } =
   await side.logins.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex', ...over });
 const homeOf = (roots: KernelPorts['roots'], ferret = 'f1'): RootHandle =>
   roots.root('agent-homes', { subfolder: ferret });
+
+for (const [name, create] of [
+  ['real', real],
+  ['testing', testing],
+] as const) {
+  test(`Antigravity ${name}: nested link, fresh mint revive, bounded receiver and placement`, async () => {
+    const side = await create();
+    const home = homeOf(side.antigravity);
+    const place = resolved(home, AGY_PLACE);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    const credential = await side.logins.shareCredential(AGY_SOURCE);
+    expect(
+      await outcome(async () => {
+        await home.linkCredential(credential, place);
+        return home;
+      }, AGY_PLACE),
+    ).toEqual({ made: 'symlink' });
+    expect(
+      await outcome(async () => {
+        await home.linkCredential(await side.logins.shareCredential(AGY_SOURCE), place);
+        return home;
+      }, AGY_PLACE),
+    ).toEqual({ made: 'symlink' });
+    expect(
+      await outcome(async () => {
+        await home.linkCredential(credential, place);
+        return home;
+      }, AGY_PLACE),
+    ).toEqual({ refused: 'not_shared' });
+    expect(
+      await outcome(async () => {
+        await home.linkCredential(await side.logins.shareCredential(AGY_SOURCE), resolved(home, AGY_FILE));
+        return home;
+      }),
+    ).toEqual({ refused: 'root:outside' });
+    expect(
+      await outcome(async () => {
+        await home.linkCredential(await side.logins.shareCredential({ ...AGY_SOURCE, receiver: 'codex' }), place);
+        return home;
+      }),
+    ).toEqual({ refused: 'not_own' });
+    const wrong = homeOf(side.codex);
+    expect(
+      await outcome(async () => {
+        await wrong.linkCredential(await side.logins.shareCredential(AGY_SOURCE), resolved(wrong, AGY_PLACE));
+        return wrong;
+      }),
+    ).toEqual({ refused: 'not_receiver' });
+    expect(side.hostFileRead()).toBe(false);
+    await side.stop();
+  });
+
+  test(`Antigravity ${name}: absent host file is absent`, async () => {
+    const side = await create({ hostless: true });
+    expect(
+      await outcome(async () => {
+        await side.logins.shareCredential(AGY_SOURCE);
+        return undefined;
+      }),
+    ).toEqual({ refused: 'absent' });
+    expect(side.hostFileRead()).toBe(false);
+    await side.stop();
+  });
+}
 const placing =
   (side: Side, credential: () => Promise<SharedCredential>, to = 'auth.json', roots?: KernelPorts['roots']) =>
   async (): Promise<RootHandle> => {

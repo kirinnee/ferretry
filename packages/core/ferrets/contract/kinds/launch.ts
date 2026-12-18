@@ -47,13 +47,15 @@ export interface LaunchSpec {
   /** What `launch.parts` takers added for this ferret. */
   readonly parts: readonly LaunchPart[];
   /**
-   * The login's sign-in FILE, shared with this harness (`LoginKind.credential`): Codex's `auth.json`, which the harness
-   * asks the kernel to link into its own home (`RootHandle.linkCredential`). Set by Ferrets from the login only, never by
+   * The login's or machine's sign-in FILE, shared with this harness (`LoginKind.credential`, `MachineCredentials`), which
+   * the harness asks the kernel to link into its own home (`RootHandle.linkCredential`). Set by Ferrets from Logins only, never by
    * a `launch.parts` taker, so no plugin can put a credential into another's launch; and a taker is never handed it
    * (`LaunchPartSource.parts` takes the spec without it). It is single-use in the kernel: the one link the harness makes
    * spends it, and each launch mints its own. Absent: nothing to link.
    */
   readonly credential?: SharedCredential;
+  /** Optional companion sign-in files from Logins, named by the source. Only the kernel decides each link's destination. Never handed to launch.parts. */
+  readonly credentialFiles?: Readonly<Record<string, SharedCredential>>;
   /** The first message, when the owner gave one. */
   readonly prompt?: string;
   readonly harnessConversation?: string;
@@ -138,7 +140,7 @@ export interface LaunchPartSource {
    * addition (lessons, a skill) leaves this off and is skipped when it fails.
    */
   readonly required?: boolean;
-  parts(spec: Omit<LaunchSpec, 'parts' | 'credential'>): Promise<readonly LaunchPart[]>;
+  parts(spec: Omit<LaunchSpec, 'parts' | 'credential' | 'credentialFiles'>): Promise<readonly LaunchPart[]>;
 }
 
 /**

@@ -31,8 +31,8 @@ describe('the protocol fact: what was measured, and when it is offered', () => {
     expect(held.evidence).toContain('host login');
   });
 
-  test('the shipped switch is off: the in-place link is not built yet, so the default stays typed', () => {
-    expect(HOST_LOGIN_LINKED).toBe(false);
+  test('the shipped switch follows the live signed-in ACP proof through the host link', () => {
+    expect(HOST_LOGIN_LINKED).toBe(true);
   });
 });
 
@@ -102,7 +102,7 @@ describe("the harness: runnerFor is bounded, and its answer is the record's runn
     expect(harness.runner).toBeUndefined();
   });
 
-  test('the shipped harness holds the protocol back (HOST_LOGIN_LINKED is false): every runtime gets a pane', async () => {
+  test('the shipped harness offers the proven protocol route', async () => {
     const fake = fakeClock();
     const kernel = { clock: fake.clock, roots: {} } as unknown as KernelPorts;
     const shipped = antigravityHarness(
@@ -112,7 +112,7 @@ describe("the harness: runnerFor is bounded, and its answer is the record's runn
       undefined,
       source('protocol'),
     );
-    expect(await shipped.runnerFor?.('agy')).toBeUndefined();
+    expect(await shipped.runnerFor?.('agy')).toBe('acp');
   });
 
   test("once the protocol is offered, runnerFor is resolveChannel over the runtime's channel", async () => {

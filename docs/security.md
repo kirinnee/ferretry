@@ -217,6 +217,20 @@ any unlocked machine.
 Nothing to rotate: the relay never holds a key or code. Use the **direct** carrier if you can reach
 the machine, or [run your own relay](cloudflare-relay-self-hosting.md).
 
+## Host Antigravity sign-in
+
+Antigravity ferrets share the owner's terminal sign-in in place (`store: host`). Logins asks the kernel to link exactly
+one host token and, when present, agy's existing onboarding record into each Antigravity ferret's private HOME.
+It never invents or changes the owner's data-use consent: absent onboarding leaves agy's own consent screen intact.
+The daemon never reads or copies either file's contents, and
+plugins cannot read through that link or use the capability for another receiver or destination. Other state stays in
+the ferret's private HOME. The source must be a regular file with one name; a missing host file means not signed in.
+
+The agy child and its shell tools run as the owner. They can read or rewrite that shared token, and a sign-out or account
+change affects the owner's terminal and every ferret sharing it. The link grants access to one file, not a copy of the
+host `.gemini` directory; no other host `.gemini` file is reachable through this capability. It adds no OS isolation:
+see [the credential-link threat model](secrets.md#a-harness-sign-in-file-in-a-ferrets-home).
+
 ## What this does not protect
 
 Said plainly, because "zero trust" sounds like more than it is:

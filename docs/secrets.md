@@ -1929,6 +1929,33 @@ signs out signs the terminal out too. A missing, linked, second-named or unnamed
 with "needs sign-in: run `codex login` in your terminal", and the displayed status stays "Uses your terminal sign-in"
 (it is not looked at). A host on keyring storage has no file to link and reads as signed out the same way.
 
+**A host Antigravity sign-in is also shared in place (`store: host`).** Logins alone can mint
+`shareCredential({ host: 'antigravity', file: 'antigravity-oauth-token-unified', receiver: 'antigravity' })`.
+The kernel names `<owner home>/.gemini/antigravity-cli` itself and makes a symlink only at
+`<Antigravity ferret home>/home/.gemini/antigravity-cli/antigravity-oauth-token-unified`. The only other allowed host file is
+`cache/onboarding.json`, minted separately as `file: 'onboarding.json'` and linked at the matching private HOME path only
+when the host has it. Ferretry never generates its consent booleans: absent onboarding leaves agy's own pane consent
+screen intact, and ACP needs no onboarding record. Ferretry writes only the empty `.gemini/antigravity-unified-session`
+marker needed to select agy's unified token. It judges each source by descriptor
+without reading its contents; no token is copied, logged, returned, or written to Logins' state. A missing host file
+refuses launch as not signed in. Each launch mints a fresh capability; revive may retain an existing link only when it
+names this exact host file. Other receivers, destinations and existing files are refused. The symlink follows a host
+token replaced by rename, so every ferret keeps reaching the one host sign-in. Source swaps during placement still fail
+the before/after inode proofs. The generic credential-home link fence and plugin read fence remain in force.
+
+No other host `.gemini` file is reachable through this capability. This is **not a sandbox around agy or its shell tools**: the child runs as the owner and can read or rewrite the shared
+host token, changing the account or sign-in for every Antigravity ferret and the owner's terminal. Revoking an opaque
+capability prevents future placement; it does not revoke a link already placed or a token the child already obtained.
+The same write-through access applies to the linked onboarding record: agy or a same-user shell can change the owner's
+data-use choices. If a future agy refresh instead renames a new token onto the link in the private HOME, that replaces the
+link with a private regular file. Ferretry refuses that existing file on the next launch; it never copies it back or
+deletes it automatically. The owner must remove that private file before the kernel can share the host sign-in again.
+
+The app's agy sign-in also runs in the owner's real HOME, so it updates the same terminal sign-in. A remote device with
+`fleet.configure` and the required passkey step-up can therefore substitute the owner's terminal Antigravity account,
+as with the other harness sign-in flows. It receives no token from Ferretry; this is account substitution, not a token
+read API.
+
 Every ferret on a login shares that ONE `auth.json`, and each runs as the same user, so **any ferret on a login can
 rewrite the shared file** and so change the account for every other ferret on it (or hard-link it, which makes the next
 start on that login refuse until the extra link is removed or the login is signed out and in again). This is the same-user

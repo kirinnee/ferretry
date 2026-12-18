@@ -41,6 +41,7 @@ import {
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
   Logins,
+  MachineCredentials,
   type LoginKind,
   LaunchParts,
   OPENING_ATTACHMENTS_KEY,
@@ -749,6 +750,19 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           kind: 'unavailable',
           sentence: `the login ${login} could not be checked, so the ferret was not started`,
         };
+      }
+    },
+    machineCredential: async harness => {
+      const unavailable = {
+        kind: 'unavailable' as const,
+        sentence: `the machine sign-in for ${harness} could not be checked, so the ferret was not started`,
+      };
+      const source = hooks.provider(MachineCredentials, harness);
+      if (source === 'unavailable') return unavailable;
+      try {
+        return await source.credential();
+      } catch {
+        return unavailable;
       }
     },
     openingAttachments: () => {

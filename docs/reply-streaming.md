@@ -7,13 +7,13 @@ Owner order, 2026-12-17: "those that can stream, should stream".
 
 ## Where the words come from
 
-| Harness                     | Source                                                                                                                                               | Why                                                                                                                                                         |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends                                                                                | native, every chunk                                                                                                                                         |
-| Antigravity                 | the ACP chunks of `agy acp`, **once an ACP ferret can sign in** (the host login linked in place, not built yet); **a pane with no draft until then** | agy streams over ACP (agy 1.5.32: 10 chunks about 0.12 s apart on a 15-line reply), but a pane's conversation cannot be read, so a pane has nothing to grow |
-| Kiro                        | **opt-in:** ACP chunks when the ferret was created with `acp: true` (`harness-kiro.yaml`); **none by default**                                       | the default run is a pane whose conversation Ferretry cannot read. The ACP route streams (kiro-cli 3.11.1: 9 chunks about 0.25 s apart on a 15-line reply)  |
-| Copilot                     | the `assistant.message_delta` pieces in its `events.jsonl`                                                                                           | native, in the file it already writes                                                                                                                       |
-| Claude Code, Codex          | the harness's own reply as its TUI paints it in the pane (a **pane draft**)                                                                          | their transcript files get a message only when it is finished                                                                                               |
+| Harness                     | Source                                                                                                           | Why                                                                                                                                                        |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends                                            | native, every chunk                                                                                                                                        |
+| Antigravity                 | the ACP chunks of `agy acp`, using the host login linked in place; `channel: typed` keeps the pane with no draft | agy streams over ACP (agy 1.5.32: 10 chunks about 0.12 s apart on a 15-line reply); the private-HOME host-link path completed a live authenticated turn    |
+| Kiro                        | **opt-in:** ACP chunks when the ferret was created with `acp: true` (`harness-kiro.yaml`); **none by default**   | the default run is a pane whose conversation Ferretry cannot read. The ACP route streams (kiro-cli 3.11.1: 9 chunks about 0.25 s apart on a 15-line reply) |
+| Copilot                     | the `assistant.message_delta` pieces in its `events.jsonl`                                                       | native, in the file it already writes                                                                                                                      |
+| Claude Code, Codex          | the harness's own reply as its TUI paints it in the pane (a **pane draft**)                                      | their transcript files get a message only when it is finished                                                                                              |
 
 Measured 2026-12-17 with a fake model streaming ~3.7k characters over ~15 s: the Claude Code TUI painted text 0.42 s after
 Enter and repainted about every 0.55 s; Codex painted at 0.32 s and repainted about every 0.1 s; both transcript files got
@@ -53,11 +53,12 @@ reply came as 1 chunk (first text 2.4 s after `session/prompt`), a 12-line count
 **10 chunks about 0.12 s apart**, mid-sentence, after 5.4 s of thinking (answered at 7.6 s). So **agy streams over ACP**, which is the
 fact the harness declares (`HarnessFacts.protocol`: `acp`, streams, a pane to fall back to).
 
-**It is declared as NOT offered until an ACP ferret can sign in.** An ACP ferret has no terminal to sign in from, and agy keeps its
-login in the host's own home, not in a ferret's private one. The fix is to link the host's agy token into each ferret's private home
-IN PLACE, never copied (the spec, measured, is in the Antigravity README); the kernel can only share a host login for Codex today, so
-that link is a separate change. Until it lands the fact reads `streams: false` with that reason, every Antigravity runtime runs in a
-pane (the default stays typed), and an ACP start in a home with no agy sign-in is refused in one plain sentence that names the remedy.
+**ACP is now offered by default.** The real kernel credential path was proved in a private HOME: the token linked to the host,
+an empty unified-session marker, ACP initialization, a new session and one authenticated `OK` turn; the token stayed a symlink.
+Logins mints fresh opaque capabilities for each creation and revive. The kernel links the host token and, when present,
+the owner's existing onboarding record in place, never copying either or generating consent. A missing host token refuses
+launch with one sign-in sentence; unshareable files fail closed. `channel: typed` keeps the normal pane route.
+The current daemon wiring assumes Live replies is on because it has no switch-read hook yet; explicit `typed` remains effective.
 
 **Kiro** has an ACP mode (`kiro-cli acp`, documented at kiro.dev/docs/cli/acp, streaming `agent_message_chunk`, `session/load`,
 `session/set_config_option` for `model` and `effortLevel`). It is **untested live**: only run against fixtures (no Kiro is installed
@@ -81,14 +82,14 @@ Only a protocol that was **measured to stream** is ever offered. A harness decla
 | any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked |
 | any        | the protocol is its **only** route | any          | protocol, never typed                               |
 
-| Harness                 | Protocol            | Streams (measured 2026-12-17)                                                                                                           | Control shown                                                    |
-| ----------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Codex                   | app-server          | yes: 628 deltas over 16.6 s, first at 126 ms                                                                                            | Live (default) / Normal                                          |
-| Claude Code             | none                | n/a                                                                                                                                     | one line: shows live text from its screen, nothing to switch     |
-| Ferretry harness        | ACP, the only route | yes: 139 chunks over 14.7 s                                                                                                             | one line: replies always stream live                             |
-| dsh                     | ACP, the only route | **no**: one chunk, the whole reply at the end                                                                                           | one line: sends its reply when it is finished                    |
-| Antigravity             | ACP (`agy acp`)     | yes (agy 1.5.32): 10 chunks about 0.12 s apart on a 15-line reply, **held back** until a ferret can sign in through the host login link | one line: has no live route in Ferretry yet, so it runs normally |
-| Kiro, OpenCode, Copilot | none declared yet   | not declared                                                                                                                            | one line: has no live route in Ferretry yet, so it runs normally |
+| Harness                 | Protocol            | Streams (measured 2026-12-17)                                                                                       | Control shown                                                    |
+| ----------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Codex                   | app-server          | yes: 628 deltas over 16.6 s, first at 126 ms                                                                        | Live (default) / Normal                                          |
+| Claude Code             | none                | n/a                                                                                                                 | one line: shows live text from its screen, nothing to switch     |
+| Ferretry harness        | ACP, the only route | yes: 139 chunks over 14.7 s                                                                                         | one line: replies always stream live                             |
+| dsh                     | ACP, the only route | **no**: one chunk, the whole reply at the end                                                                       | one line: sends its reply when it is finished                    |
+| Antigravity             | ACP (`agy acp`)     | yes (agy 1.5.32): 10 chunks about 0.12 s apart on a 15-line reply; authenticated private-HOME host-link path proved | Live (default) / Normal                                          |
+| Kiro, OpenCode, Copilot | none declared yet   | not declared                                                                                                        | one line: has no live route in Ferretry yet, so it runs normally |
 
 A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. With the machine's Live replies switch off, Live is held on a Codex runtime that follows the default (and says why); an explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
 

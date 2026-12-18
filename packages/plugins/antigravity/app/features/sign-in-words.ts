@@ -1,11 +1,10 @@
 import type { AntigravitySignIn } from '../../contract/index.ts';
 
 /**
- * What the sign-in says, in one place. `signed-in` is honest about ferrets: agy keeps its sign-in where it runs, and a
- * ferret's agy runs in its own private home, so a sign-in made here is not yet one a ferret can use (Known gaps in the
- * README). It never says "Ready".
+ * What the sign-in says, in one place. The app signs in to the host store; a ferret's launch checks and shares that
+ * sign-in through the kernel. The launch remains the check that a usable sign-in file exists.
  */
-export const SIGNED_IN_WORDS = 'Signed in on this machine. Ferrets can’t use it yet (next update).';
+export const SIGNED_IN_WORDS = 'Signed in on this machine. Start an Antigravity ferret to use it.';
 
 export function wordsOf(state: AntigravitySignIn): string {
   switch (state.state) {

@@ -44,14 +44,20 @@ const PRIVATE = ['state/logins/credentials'];
 const parents: string[] = [];
 afterEach(async () => {
   beforeSymlink = undefined;
+  beforeReadlink = undefined;
   for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
 });
 
 const baseFs = nodeFs(() => crypto.randomUUID());
 /** A hook run just before the kernel makes a symlink: where a test swaps the source after the kernel judged it. */
 let beforeSymlink: undefined | (() => Promise<void>);
+let beforeReadlink: undefined | (() => Promise<void>);
 const fs: HostFs = {
   ...baseFs,
+  readlink: async path => {
+    await beforeReadlink?.();
+    return await baseFs.readlink(path);
+  },
   symlink: async (target, path) => {
     await beforeSymlink?.();
     await baseFs.symlink(target, path);
@@ -62,6 +68,7 @@ interface PortOptions {
   readonly shareCredentials?: readonly string[];
   /** The Codex home the kernel names for a host sign-in; `null` names none. Default: the world's fake one. */
   readonly hostCodexHome?: string | null;
+  readonly hostAntigravityHome?: string | null;
 }
 
 /** A home with login `work`'s fake `auth.json`, pinned the way Logins' manifest pins it. */
@@ -72,18 +79,24 @@ async function world() {
   await mkdir(`${home}/state/logins/credentials/work`, { recursive: true, mode: 0o700 });
   await writeFile(`${home}/state/logins/credentials/work/auth.json`, '{"fake":"tokens"}\n', { mode: 0o600 });
   await ensureInternalRootBases(fs, { home, plugin: 'logins' }, ['credentials', 'agent-homes']);
-  for (const plugin of ['codex', 'skills', 'claude-code'])
+  for (const plugin of ['codex', 'skills', 'claude-code', 'antigravity'])
     await ensureInternalRootBases(fs, { home, plugin }, ['agent-homes']);
   // The person's own Codex home: a fixture OUTSIDE the state home, never the real one.
   const hostHome = `${parent}/host/.codex`;
   await mkdir(hostHome, { recursive: true, mode: 0o700 });
   await writeFile(`${hostHome}/auth.json`, '{"fake":"host"}\n', { mode: 0o600 });
+  const hostAntigravityHome = `${parent}/host/.gemini/antigravity-cli`;
+  await mkdir(hostAntigravityHome, { recursive: true, mode: 0o700 });
+  const hostAntigravityFile = `${hostAntigravityHome}/antigravity-oauth-token-unified`;
+  await writeFile(hostAntigravityFile, 'fake agy credential', { mode: 0o600 });
   const workFolders: WorkFolders = { folderOf: () => undefined, check: () => err('outside') };
   const stops: (() => void)[] = [];
   const port = (plugin: string, declared: readonly RootName[], options: PortOptions = {}): RootsPort =>
     rootsPortFor(fs, { home, plugin, worktrees: `${home}-worktrees` }, declared, () => workFolders, {
       ...(options.shareCredentials === undefined ? {} : { shareCredentials: options.shareCredentials }),
       hostCodexHome: () => (options.hostCodexHome === null ? undefined : (options.hostCodexHome ?? hostHome)),
+      hostAntigravityHome: () =>
+        options.hostAntigravityHome === null ? undefined : (options.hostAntigravityHome ?? hostAntigravityHome),
       stateFiles: [CREDENTIALS],
       privateFiles: PRIVATE,
       onStop: fn => stops.push(fn),
@@ -105,6 +118,7 @@ async function world() {
     canonical,
     hostHome,
     hostFile: `${hostHome}/auth.json`,
+    hostAntigravityFile,
     stopLogins: () => {
       for (const fn of stops.splice(0)) fn();
     },
@@ -114,6 +128,107 @@ async function world() {
   };
 }
 type World = Awaited<ReturnType<typeof world>>;
+
+const AGY_FILE = 'antigravity-oauth-token-unified';
+const AGY_PLACE = `home/.gemini/antigravity-cli/${AGY_FILE}`;
+const agySource = { host: 'antigravity', file: AGY_FILE, receiver: 'antigravity' } as const;
+
+describe('host Antigravity sign-in shared in place', () => {
+  const agy = (w: World) => ({
+    logins: w.port('logins', ['credentials'], { shareCredentials: [AGY_FILE] }),
+    home: w.homeOf(w.port('antigravity', ['agent-homes'])),
+  });
+
+  test('links exactly the private HOME token, preserves rename refresh, and revives idempotently', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    const place = resolved(home, AGY_PLACE);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    await home.linkCredential(await logins.shareCredential(agySource), place);
+    const at = `${w.homePath('antigravity')}/${AGY_PLACE}`;
+    expect(await readlink(at)).toBe(w.hostAntigravityFile);
+    expect((await lstat(at)).isSymbolicLink()).toBe(true);
+    await writeFile(`${w.hostAntigravityFile}.new`, 'fake refreshed credential');
+    await rename(`${w.hostAntigravityFile}.new`, w.hostAntigravityFile);
+    expect(await realpath(at)).toBe(w.hostAntigravityFile);
+    expect((await stat(at)).ino).toBe((await stat(w.hostAntigravityFile)).ino);
+    await home.linkCredential(await logins.shareCredential(agySource), place);
+    expect(await readlink(at)).toBe(w.hostAntigravityFile);
+    expect(await refusalOf(home.readText(place))).toBe('root:link_escape');
+    expect(await refusalOf(home.readBytes(place))).toBe('root:link_escape');
+  });
+
+  test('refuses another receiver, filename, destination, and an absent host sign-in', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    expect(await refusalOf(logins.shareCredential({ ...agySource, receiver: 'codex' }))).toBe('not_own');
+    expect(await refusalOf(logins.shareCredential({ ...agySource, file: 'auth.json' }))).toBe('not_permitted');
+    const credential = await logins.shareCredential(agySource);
+    expect(await refusalOf(w.homeOf(w.codex).linkCredential(credential, resolved(w.homeOf(w.codex), AGY_PLACE)))).toBe(
+      'not_receiver',
+    );
+    for (const wrong of [AGY_FILE, `home/${AGY_FILE}`, `other/${AGY_PLACE}`])
+      expect(await refusalOf(home.linkCredential(credential, resolved(home, wrong)))).toBe('root:outside');
+    await rm(w.hostAntigravityFile);
+    expect(await refusalOf(logins.shareCredential(agySource))).toBe('absent');
+  });
+
+  test('does not overwrite an existing token or follow a linked parent', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    const folder = `${w.homePath('antigravity')}/home/.gemini/antigravity-cli`;
+    await mkdir(folder, { recursive: true });
+    await writeFile(`${folder}/${AGY_FILE}`, 'unrelated');
+    expect(
+      await refusalOf(home.linkCredential(await logins.shareCredential(agySource), resolved(home, AGY_PLACE))),
+    ).toBe('root:outside');
+    await rm(folder, { recursive: true });
+    await mkdir(`${w.parent}/outside`);
+    await symlink(`${w.parent}/outside`, folder);
+    expect(
+      await refusalOf(home.linkCredential(await logins.shareCredential(agySource), resolved(home, AGY_PLACE))),
+    ).toStartWith('root:');
+    await expect(lstat(`${w.parent}/outside/${AGY_FILE}`)).rejects.toThrow();
+  });
+
+  test('only the existing host onboarding record is linked, with no generated consent', async () => {
+    const w = await world();
+    const logins = w.port('logins', ['credentials'], { shareCredentials: [AGY_FILE, 'onboarding.json'] });
+    const home = w.homeOf(w.port('antigravity', ['agent-homes']));
+    const source = { ...agySource, file: 'onboarding.json' };
+    expect(await refusalOf(logins.shareCredential(source))).toBe('absent');
+    const parent = w.hostAntigravityFile.slice(0, w.hostAntigravityFile.lastIndexOf('/'));
+    await mkdir(`${parent}/cache`, { mode: 0o700 });
+    expect(await refusalOf(logins.shareCredential(source))).toBe('absent');
+    await writeFile(`${parent}/cache/onboarding.json`, '{"onboardingComplete":false}');
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli/cache'), { mode: 0o700 });
+    const placement = 'home/.gemini/antigravity-cli/cache/onboarding.json';
+    await home.linkCredential(await logins.shareCredential(source), resolved(home, placement));
+    expect(await readlink(`${w.homePath('antigravity')}/${placement}`)).toBe(`${parent}/cache/onboarding.json`);
+    await home.linkCredential(await logins.shareCredential(source), resolved(home, placement));
+    expect(await refusalOf(home.readText(resolved(home, placement)))).toBe('root:link_escape');
+    expect(await refusalOf(logins.shareCredential({ ...source, file: 'settings.json' }))).toBe('not_permitted');
+  });
+
+  test('a source swapped during reuse fails its proof and takes back only the matching link', async () => {
+    const w = await world();
+    const { logins, home } = agy(w);
+    await home.makeDirectory(resolved(home, 'home/.gemini/antigravity-cli'), { mode: 0o700 });
+    const place = resolved(home, AGY_PLACE);
+    await home.linkCredential(await logins.shareCredential(agySource), place);
+    const credential = await logins.shareCredential(agySource);
+    beforeReadlink = async () => {
+      beforeReadlink = undefined;
+      await writeFile(`${w.hostAntigravityFile}.new`, 'fake new identity');
+      await rename(`${w.hostAntigravityFile}.new`, w.hostAntigravityFile);
+    };
+    expect(await refusalOf(home.linkCredential(credential, place))).toBe('root:changed');
+    await expect(lstat(`${w.homePath('antigravity')}/${AGY_PLACE}`)).rejects.toThrow();
+    expect((await stat(w.hostAntigravityFile)).isFile()).toBe(true);
+    await home.linkCredential(await logins.shareCredential(agySource), place);
+    expect(await readlink(`${w.homePath('antigravity')}/${AGY_PLACE}`)).toBe(w.hostAntigravityFile);
+  });
+});
 
 const resolved = (root: RootHandle, path: string): FencedPath => {
   const answer = root.resolve(path);

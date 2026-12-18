@@ -1,7 +1,7 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
-import { ANTIGRAVITY_TOKEN_FILE } from '../../contract/index.ts';
+import { ANTIGRAVITY_TOKEN_FILE, ANTIGRAVITY_UNIFIED_MARKER } from '../../contract/index.ts';
 import { isolatedEnvironment } from './environment.ts';
 
 /** Where agy reads each thing, below the ferret's private HOME (`<home>/home`): its documented global paths. */
@@ -59,12 +59,13 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
      */
     async hasToken(ferret: FerretId): Promise<boolean> {
       const home = root(ferret);
-      return (await home.fileIdentity(resolve(home, `home/${ANTIGRAVITY_TOKEN_FILE}`))) !== undefined;
+      const found = await home.lstat(resolve(home, `home/${ANTIGRAVITY_TOKEN_FILE}`));
+      return found?.kind === 'file' || found?.kind === 'symlink';
     },
     async prepareHome(spec: LaunchSpec) {
       if (spec.home !== (await homeFor(spec.ferret)))
         throw new LaunchRefusal('The launch home is not this ferret’s Antigravity home');
-      if (spec.credential !== undefined || spec.login !== undefined)
+      if (spec.login !== undefined)
         throw new LaunchRefusal(
           'Antigravity signs in once on this machine through agy; no Ferretry login or sign-in file is used',
         );
@@ -75,6 +76,22 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
         await home.makeDirectory(resolve(home, directory.slice(spec.home.length + 1)), { mode: 0o700 });
       for (const folder of ['.gemini', '.gemini/config', '.gemini/antigravity-cli'])
         await home.makeDirectory(resolve(home, `home/${folder}`), { mode: 0o700 });
+      const signInFiles: FencedPath[] = [];
+      if (spec.credential !== undefined) {
+        const token = resolve(home, `home/${ANTIGRAVITY_TOKEN_FILE}`);
+        await home.linkCredential(spec.credential, token);
+        const marker = resolve(home, `home/${ANTIGRAVITY_UNIFIED_MARKER}`);
+        await home.writeText(marker, '');
+        signInFiles.push(token, marker);
+        // These booleans record the owner's consent. Only their existing host file is shared; none are invented here.
+        const onboarding = spec.credentialFiles?.['onboarding.json'];
+        if (onboarding !== undefined) {
+          await home.makeDirectory(resolve(home, 'home/.gemini/antigravity-cli/cache'), { mode: 0o700 });
+          const at = resolve(home, 'home/.gemini/antigravity-cli/cache/onboarding.json');
+          await home.linkCredential(onboarding, at);
+          signInFiles.push(at);
+        }
+      }
       const instruction = resolve(home, `home/${INSTRUCTIONS}`);
       const text = [
         ...spec.instructions.map(item => item.text),
@@ -92,7 +109,7 @@ export function antigravityHomes(kernel: Pick<KernelPorts, 'roots'>) {
         settings,
         `${JSON.stringify({ showTips: false, showFeedbackSurvey: false, notifications: false, trustedWorkspaces: [spec.folder] }, null, 2)}\n`,
       );
-      return { files: [instruction, mcp, settings], args: [] };
+      return { files: [instruction, mcp, settings, ...signInFiles], args: [] };
     },
   };
 }

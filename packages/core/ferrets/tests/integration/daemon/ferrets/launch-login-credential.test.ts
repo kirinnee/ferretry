@@ -6,7 +6,15 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { SharedCredential } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
-import { Harnesses, Logins, type LoginCredentialAnswer, type LoginKind, Runners } from '../../../../contract/index.ts';
+import {
+  Harnesses,
+  Logins,
+  type LoginCredentialAnswer,
+  type LoginKind,
+  MachineCredentials,
+  type MachineCredentialSource,
+  Runners,
+} from '../../../../contract/index.ts';
 import { FakeHarness, FakeLoginKind, FakeRunner } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
 import { runtimesPlugin } from './runtimes-plugin.ts';
@@ -96,8 +104,23 @@ const loginsPlugin = (openai: LoginKind, endpoint: LoginKind) =>
     { build: () => ({ hooks: { 'logins:openai': openai, 'logins:endpoint': endpoint } }) },
   );
 
-async function boot() {
+const machinePlugin = (source: MachineCredentialSource) =>
+  implementDaemon(
+    definePlugin({
+      id: 'logins',
+      title: 'Logins (fake machine)',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: MachineCredentials, key: 'codex' }] },
+    }),
+    { build: () => ({ hooks: { 'machine.credentials:codex': source } }) },
+  );
+
+async function boot(machine?: { readonly source?: MachineCredentialSource }) {
   const harness = new FakeHarness('codex');
+  if (machine !== undefined) Object.assign(harness, { accepts: [], runtime: { signIn: 'machine' } });
   const openai = new FileKind('openai', {
     team: { kind: 'file', credential: CREDENTIAL },
     lapsed: { kind: 'unavailable', sentence: SENTENCE },
@@ -109,7 +132,11 @@ async function boot() {
       ferrets,
       harnessPlugin(harness),
       runnerPlugin(new FakeRunner()),
-      loginsPlugin(openai, endpoint),
+      ...(machine === undefined
+        ? [loginsPlugin(openai, endpoint)]
+        : machine.source === undefined
+          ? []
+          : [machinePlugin(machine.source)]),
       runtimesPlugin(),
     ],
     gate: new StandInAdmission(() => ownerStanding()),
@@ -171,5 +198,55 @@ describe('a Codex ferret on a login with a sign-in file', () => {
 
     expect(openai.asked).toEqual([]);
     for (const spec of harness.launched) expect('credential' in spec).toBe(false);
+  });
+});
+
+describe('the machine credential hook bound by Ferrets', () => {
+  test('a machine-sign-in harness receives the opaque credential without a login record', async () => {
+    let asks = 0;
+    const { host, harness } = await boot({
+      source: {
+        credential: async () => {
+          asks += 1;
+          return { kind: 'file', credential: CREDENTIAL };
+        },
+      },
+    });
+    expect((await start(host)).status).toBeLessThan(300);
+    await host.settle();
+    expect(asks).toBe(1);
+    expect(harness.prepared[0]?.credential).toBe(CREDENTIAL);
+    expect(harness.launched[0]?.credential).toBe(CREDENTIAL);
+  });
+
+  test('an unavailable machine sign-in preserves the source’s sentence', async () => {
+    const { host, harness } = await boot({
+      source: { credential: async () => ({ kind: 'unavailable', sentence: SENTENCE }) },
+    });
+    const started = await start(host);
+    expect(started.status).toBeGreaterThanOrEqual(400);
+    expect(started.body).toContain(SENTENCE);
+    expect(harness.launched).toHaveLength(0);
+  });
+
+  test('a missing machine provider or a throwing provider refuses without quoting errors', async () => {
+    for (const source of [
+      undefined,
+      {
+        credential: async (): Promise<LoginCredentialAnswer> => {
+          throw new Error('/private/token fixture-secret');
+        },
+      },
+    ]) {
+      const { host, harness } = await boot({ source });
+      const started = await start(host);
+      expect(started.status).toBeGreaterThanOrEqual(400);
+      expect(started.body).toContain(
+        'the machine sign-in for codex could not be checked, so the ferret was not started',
+      );
+      expect(started.body).not.toContain('/private/token');
+      expect(started.body).not.toContain('fixture-secret');
+      expect(harness.launched).toHaveLength(0);
+    }
   });
 });

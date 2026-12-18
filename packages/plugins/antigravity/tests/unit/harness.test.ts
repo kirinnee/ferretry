@@ -3,7 +3,7 @@ import { antigravitySignInRoutes } from '../../daemon/lib/sign-in-routes.ts';
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
-import { definePort, type KernelPorts } from '@ferretry/kernel/contract';
+import { definePort, type KernelPorts, type SpawnOptions } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
 import {
@@ -114,10 +114,12 @@ async function fixture(
     route?: 'acp' | 'tmux';
     /** An ACP ferret whose private home holds no agy token. */
     signedOut?: boolean;
+    signInVersion?: boolean;
   } = {},
 ) {
   const acp = fakeAcp(options.acp);
   const calls: { program: string; args: readonly string[]; env: unknown }[] = [];
+  const starts: { program: string; options: SpawnOptions | undefined }[] = [];
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-11-28T08:00:00Z'),
@@ -131,11 +133,26 @@ async function fixture(
         ...(options.binary === null ? {} : { binary: options.binary ?? FAKE_AGY }),
       },
     },
+    start(program, _args, spawnOptions) {
+      starts.push({ program, options: spawnOptions });
+      return {
+        pid: 12345,
+        stdout: new ReadableStream({ start: controller => controller.close() }),
+        stderr: new ReadableStream({ start: controller => controller.close() }),
+        write: () => undefined,
+        kill: () => undefined,
+        exited: new Promise(() => undefined),
+        pipes: [],
+        closePipes: () => undefined,
+      };
+    },
     spawn(program, args, spawnOptions) {
       calls.push({ program, args, env: spawnOptions?.env });
       // The machine facts the install-folder search reads, fixed so the test does not depend on this machine.
       if (program === 'uname') return { exitCode: 0, signal: null, stdout: 'Linux\n', stderr: '' };
       if (program === 'printenv') return { exitCode: 1, signal: null, stdout: '', stderr: '' };
+      if (options.signInVersion === true && program === FAKE_AGY && args[0] === '--version')
+        return { exitCode: 0, signal: null, stdout: 'agy 1.5.32\n', stderr: '' };
       if (program === LOCAL_AGY) return { exitCode: 0, signal: null, stdout: 'agy 1.5.7\n', stderr: '' };
       const ran = spawnSync(program, [...args], { encoding: 'utf8' });
       // The real spawn port throws when the program does not exist; so does this stand-in.
@@ -153,8 +170,22 @@ async function fixture(
     Object.defineProperty(runner, 'key', { value: 'acp' });
     if (options.signedOut !== true) signIn(host, spec.ferret);
   }
-  return { host, probe, harness, spec, calls, acp, runner };
+  return { host, probe, harness, spec, calls, acp, runner, starts };
 }
+
+test('the app signs in to the owner HOME that the kernel shares, with a sealed environment', async () => {
+  const f = await fixture({ signInVersion: true });
+  try {
+    const answer = await f.host.request('POST', '/v1/antigravity/sign-in');
+    expect(answer.status).toBe(200);
+    expect(f.starts).toHaveLength(1);
+    expect(f.starts[0]?.program).toBe('script');
+    expect(f.starts[0]?.options).toMatchObject({ sealed: true, env: { HOME: '/home/owner' } });
+    expect(f.host.rootText('agent-homes', 'antigravity-sign-in')).toBeUndefined();
+  } finally {
+    await f.host.stop();
+  }
+});
 
 /** What a sign-in leaves in a private home: agy's token file. Its contents are never read, so a stub stands in. */
 const signIn = (host: { putRoot(name: 'agent-homes', relative: string, text: string): void }, ferret: string) =>
@@ -166,6 +197,7 @@ harnessConformance('registered Antigravity', async () => {
 });
 
 async function launched(f: Awaited<ReturnType<typeof fixture>>, how: 'start' | 'resume', conversation = 'c-1') {
+  await f.harness.prepareHome(f.spec);
   let run: RunSpec | undefined;
   const wrap = (method: 'start' | 'resume') => {
     const original = f.runner[method].bind(f.runner) as (spec: RunSpec, ...rest: string[]) => Promise<never>;
@@ -422,10 +454,10 @@ describe('Antigravity on one machine sign-in', () => {
     ).rejects.toThrow('unsupported MCP command');
     await f.host.stop();
   });
-  test('a Ferretry login or a sign-in file is refused: the sign-in is the machine’s own', async () => {
+  test('a Ferretry login or a forged capability is refused: the sign-in is the machine’s own', async () => {
     const f = await fixture();
     await expect(f.harness.prepareHome({ ...f.spec, login: 'work' })).rejects.toThrow('signs in once on this machine');
-    await expect(f.harness.prepareHome({ ...f.spec, credential: {} as never })).rejects.toThrow('no Ferretry login');
+    await expect(f.harness.prepareHome({ ...f.spec, credential: {} as never })).rejects.toThrow('not_shared');
     expect(f.runner.starts).toBe(0);
     await f.host.stop();
   });
@@ -586,7 +618,7 @@ describe('Antigravity on one machine sign-in', () => {
     expect(f.runner.starts).toBe(0);
     expect(f.acp.trusted).toEqual([]);
     // ONE sentence, and it names the remedy: sign in to agy once on this machine.
-    expect(ANTIGRAVITY_NOT_SIGNED_IN).toContain('Sign in to agy once on this machine');
+    expect(ANTIGRAVITY_NOT_SIGNED_IN).toContain('run agy in your terminal to sign in');
     expect(ANTIGRAVITY_NOT_SIGNED_IN).not.toContain('acp');
     await f.host.stop();
   });
@@ -674,7 +706,7 @@ describe('Antigravity on one machine sign-in', () => {
     }
     for (const f of [off, on, kept]) await f.host.stop();
   });
-  test("runnerFor reads the runtime's channel from Runtimes' summary (and a missing Runtimes is a pane)", async () => {
+  test("runnerFor reads the runtime's channel from Runtimes' summary and defaults to ACP", async () => {
     const asked: string[] = [];
     const f = await fixture({
       runtimes: {
@@ -684,12 +716,11 @@ describe('Antigravity on one machine sign-in', () => {
         },
       },
     });
-    // The protocol is held back until the host login link exists, so the answer is a pane; the point here is what was asked.
-    expect(await f.harness.runnerFor?.('agy-main')).toBeUndefined();
+    expect(await f.harness.runnerFor?.('agy-main')).toBe('acp');
     expect(asked).toEqual(['agy-main']);
     await f.host.stop();
     const none = await fixture();
-    expect(await none.harness.runnerFor?.('agy-main')).toBeUndefined();
+    expect(await none.harness.runnerFor?.('agy-main')).toBe('acp');
     await none.host.stop();
   });
   test('without the ACP runner a ferret has no transcript and no draft', async () => {

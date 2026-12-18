@@ -80,6 +80,8 @@ import {
   credentialFileListed,
   credentialFileRefusal,
   credentialPlacement,
+  credentialDestination,
+  credentialSourcePath,
   credentialSourceRefusal,
   isMintedInode,
   placedLinkHolds,
@@ -1308,6 +1310,8 @@ interface ReachedCredential {
 /** One minted shared credential: how to reach its file again (the minter's own checks), and the name it keeps. */
 interface CredentialEntry {
   readonly file: string;
+  readonly destination: string;
+  readonly idempotent: boolean;
   /** The real path the file had when minted: the link's text, and what a later look must still find. */
   readonly real: string;
   readonly identity: FileIdentity;
@@ -2576,7 +2580,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
         if (scopedParent === undefined || root === undefined) return refuse('outside');
         const lexical = lexicalInRoot(home, root, ownerRoot, to);
         if (!lexical.ok) return refuse(lexical.error);
-        if (!credentialPlacement(absolute(root, 'a root'), minted.file, lexical.value)) return refuse('outside');
+        if (!credentialPlacement(absolute(root, 'a root'), minted.destination, lexical.value)) return refuse('outside');
         // The file is judged again NOW, by the minter's own checks: it must be the very one minted (a rename-over, a
         // re-sign-in or a swapped folder is `changed`, and the next launch mints afresh).
         const lookAgain = async (): Promise<ReachedCredential> => {
@@ -2602,8 +2606,13 @@ function rootHandle(setup: HandleSetup): RootHandle {
           // THE exemption: the TARGET (a pinned sign-in file) is not asked of the private-place fence — only the identity
           // the mint table holds is linked. The link's PLACE is fenced as for every link.
           await refuseHeldName(placed.scope, join(made.real, basename(placed.full)));
-          if ((await fs.identity(leafAt)) !== undefined) refuse('outside');
-          await fs.symlink(reached.real, leafAt).catch(() => refuse('changed'));
+          const existing = await fs.identity(leafAt);
+          const reusing = existing !== undefined;
+          if (reusing) {
+            // Revive may retain this exact host link. It never replaces a file, a directory, or a different link.
+            if (!minted.idempotent || existing.kind !== 'link' || (await fs.readlink(leafAt)) !== reached.real)
+              refuse('outside');
+          } else await fs.symlink(reached.real, leafAt).catch(() => refuse('changed'));
           // PROVED before it stays: the source is judged again by descriptor (no link on the way, the minted inode) and the
           // link, followed, must land on that same real path. Anything else — a swap between the first look and the
           // `symlink` call — takes the link back and refuses; no link that reaches an unminted file is ever left.
@@ -2628,7 +2637,10 @@ function rootHandle(setup: HandleSetup): RootHandle {
             }
           })();
           if (held === undefined) {
-            await fs.unlink(leafAt).catch(() => undefined);
+            // A failed reuse proof also removes the still-matching link. A swapped-in regular file or unrelated link
+            // belongs to its writer and is left alone; no failed proof leaves our credential link reaching an unproved file.
+            if (!reusing || (await fs.readlink(leafAt).catch(() => undefined)) === minted.real)
+              await fs.unlink(leafAt).catch(() => undefined);
             refuse('changed');
           } else PLACED_LINKS.place(placed.full, linkMark(held));
         } finally {
@@ -3214,6 +3226,8 @@ export interface RootsOptions {
   readonly shareCredentials?: readonly string[];
   /** The person's own Codex home as the kernel names it (`hostCodexHomeOf`), for a host sign-in; none named: `absent`. */
   readonly hostCodexHome?: () => string | undefined;
+  /** The owner's `.gemini/antigravity-cli`, named only by kernel composition, never by a plugin. */
+  readonly hostAntigravityHome?: () => string | undefined;
   /** The manifest's `permissions.projectFiles`, for the `project-files` root; absent, every name of it is refused. */
   readonly projectFiles?: readonly string[];
   /** The manifest's `permissions.historyPool` (`RootHandle.linkHistory`); absent, every history link is refused. */
@@ -3431,23 +3445,36 @@ export function rootsPortFor(
       if (!credentialFileListed(options.shareCredentials, source?.file)) return refuseShared('not_permitted');
       if (!mayHoldRoot(layout.plugin, 'credentials') || !allowed.has('credentials'))
         return refuseShared('not_permitted');
-      // A HOST sign-in: the kernel names the Codex home and judges the file on a read-only handle, never reading it.
-      // A HOST sign-in: the kernel names the Codex home and judges the file on a read-only handle, never reading it.
+      // The kernel names host sign-in folders and judges their files by descriptor, never reading their contents.
       const host = 'host' in source;
       if (credentialSourceRefusal(source) !== undefined) return refuseShared('not_own');
-      const hostHome = host ? (options.hostCodexHome?.() ?? refuseShared('absent')) : undefined;
+      const hostHome = host
+        ? ((source.host === 'antigravity' ? options.hostAntigravityHome?.() : options.hostCodexHome?.()) ??
+          refuseShared('absent'))
+        : undefined;
       const handle =
         hostHome === undefined
           ? rootOf('credentials', undefined, false)
           : rootOf('harness-home', { subfolder: hostHome }, true);
       const known = HANDLES.get(handle) as SourceAccess;
       const rootBase = hostHome ?? (internalRootBase(home, layout.plugin, 'credentials') as string);
-      const path = handle.resolve(host ? source.file : `${source.folder}/${source.file}`);
+      const path = handle.resolve(host ? credentialSourcePath(source) : `${source.folder}/${source.file}`);
       if (!path.ok) return refuseShared('not_own');
       const from = path.value;
       /** The file as the minter's own handle reaches it: no link on the way, a regular file with one name. */
       const reach = async (): Promise<ReachedCredential> => {
-        const checked = await known.realParent(from);
+        const checked = await known.realParent(from).catch(async (error: unknown) => {
+          // An optional host file may have no parent yet (agy has never completed onboarding). An absent name is not a
+          // sign-in, but an existing name behind a refused parent must keep that refusal. This probes identity only.
+          if (
+            host &&
+            error instanceof RootError &&
+            error.refusal === 'outside' &&
+            (await fs.identity(from)) === undefined
+          )
+            return refuseShared('absent');
+          throw error;
+        });
         const lexical = lexicalInRoot(home, rootBase, host, from);
         if (!lexical.ok) return refuseShared('not_own');
         if (relative(checked.scope.base.real, checked.full) !== relative(absolute(rootBase, 'a root'), lexical.value))
@@ -3465,7 +3492,14 @@ export function rootsPortFor(
       return CREDENTIALS.mint(
         source.file,
         source.receiver,
-        { file: source.file, real: reached.real, identity: reached.identity, reach },
+        {
+          file: source.file,
+          destination: credentialDestination(source),
+          idempotent: host && source.host === 'antigravity',
+          real: reached.real,
+          identity: reached.identity,
+          reach,
+        },
         life,
       );
     },

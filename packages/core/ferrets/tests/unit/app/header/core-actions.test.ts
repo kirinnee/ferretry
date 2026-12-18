@@ -269,7 +269,7 @@ test('the moved stub offers no rename, resume, pin or runtime move even when the
     );
     for (let tick = 0; tick < 8; tick++) await new Promise(resolve => setTimeout(resolve, 0));
   });
-  const text = document.body.textContent ?? '';
+  const text = mounted?.container.textContent ?? '';
   for (const action of ['Rename', 'Resume', 'Pin to top', 'Move to another login', 'Restart', 'Stop ferret'])
     expect(text).not.toContain(action);
   expect(text).toContain('Copy ferret id');
