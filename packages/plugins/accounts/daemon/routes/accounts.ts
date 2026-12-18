@@ -34,6 +34,7 @@ import {
   type IdentityAnswer,
   type IdentityLink,
   type IdentityLinksView,
+  type SignInTreesView,
   IdentityKeySchema,
   LinkAgainRequestSchema,
   type AccountId,
@@ -73,7 +74,7 @@ import { AccountDefaultsNotWritten } from '../adapters/kernel-defaults-writer.ts
 import { AccountDefaultNotUsable, type AccountDefaults, AccountDefaultsFileBroken } from '../lib/account-defaults.ts';
 import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
-import { resolveIdentity } from '../lib/identity-graph.ts';
+import { resolveIdentity, signInTrees } from '../lib/identity-graph.ts';
 import { IdentityLinkError, identityLinkRows } from '../lib/identity-links.ts';
 import { SecretStoreError } from '../lib/seal.ts';
 import type { SignInChoicePort } from '../lib/sign-in-context.ts';
@@ -450,6 +451,14 @@ export function accountRoutes(deps: AccountRoutesDeps) {
         links: identityLinkRows(await links.links(), list),
         forgotten: (await links.forgotten?.()) ?? [],
       } satisfies IdentityLinksView;
+    }),
+    // THE SIGN-IN TREE OF EACH PROFILE (W1-7): the same edges, read as Google → GitHub → another site, one tree per
+    // browser profile. The owner's view, read-only. Ids, names, places and times: no value.
+    'GET /v1/accounts/sign-in-trees': owned('see the sign-in trees', async () => {
+      const links = deps.links;
+      if (links === undefined) throw new ApiError(503, 'this daemon does not keep the identity graph', 'unavailable');
+      const list = await servedAccounts(accounts, deps.recipes);
+      return { v: 1, trees: signInTrees(await links.links(), list) } satisfies SignInTreesView;
     }),
     // "FORGET THIS LINK": takes the edge and ONLY the edge. The account, its sign-in and the login inside the browser
     // identity stay. A later sign-in there asks; only Link again below can restore this edge.

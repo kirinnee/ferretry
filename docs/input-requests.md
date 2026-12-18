@@ -1660,8 +1660,9 @@ saw. An **edge** is one record: sign-in S is live in identity I, seen at T, and 
 saved fill that worked, `provider-round-trip` after signing in through a provider, or `owner`). It is kept in
 `state/accounts/identity-links.json` (mode `0600`). It holds keys, ids and times, never a value, a cookie or a page's text.
 
-**The owner reads it** on the account's page ("Lives in: `work` (via Google alice), seen 2h ago") and under each identity in
-Settings › Browser › Identities ("Signed-in accounts"). Both read one route:
+**The owner reads it** on the account's page ("Lives in: `work` (via Google alice), seen 2h ago") from the first route below. Under each
+identity in Settings › Browser › Identities ("Signed-in accounts") the same edges are drawn as a tree, from
+`GET /v1/accounts/sign-in-trees` ([below](#the-sign-in-tree-of-a-profile-and-one-approval-per-chain)). The routes:
 
 | Route                                                                    | Who                                                    | What it answers                                                                                                                       |
 | ------------------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1706,7 +1707,14 @@ Design: [Signing in](https://ferretry-secrets.pages.dev/sign-in/#tree). Today's 
 tagged with its account and the profile, with its parent (the provider sign-in) and whether it is **signed in** now: an edge
 above is live in the profile and no page has shown it signed out since. The tree is built from the links Accounts already holds
 and nothing else (`signInTree`, `contract/routes/sign-in-tree.ts`); a provider the profile has not signed in yet still shows, as
-a node that needs it. It holds names, ids, places and times only. (The tree **view** is a later piece; this is the daemon half.)
+a node that needs it. It holds names, ids, places and times only.
+
+**The owner reads it** (W1-7) under each profile in Settings › Browser › Identities, in the "Signed-in accounts" list that used to be
+flat: `GET /v1/accounts/sign-in-trees` answers `{ v: 1, trees }`, one tree per profile that holds a sign-in, in profile key order
+(a person with `secrets` **use**; a ferret is refused; `503 unavailable` on a daemon that keeps no graph). The view is **read-only**:
+an indented tree, root first, each line `site · account · profile`, with where it stands: **Signed in**, **Needs sign-in** (this profile
+has never seen it) or **Expired** (it was live here and a page has shown it signed out since). A sign-in the profile does not hold but
+another does carries an **elsewhere** tag, as information only. An unreadable route draws nothing, never "none noticed".
 
 **The chain.** `signInChain(profile, host)` answers the ordered chain one login runs: the provider sign-ins root first, the site's
 own sign-in last, and `needs`, what must still run. A node already signed in is skipped, and so is everything above it: Vercel
