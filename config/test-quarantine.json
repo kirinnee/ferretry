@@ -1,4 +1,110 @@
 {
   "schemaVersion": 1,
-  "tests": []
+  "tests": [
+    {
+      "tier": "int",
+      "file": "packages/app/tests/integration/layout-shift.visual.test.ts",
+      "test": "a route draws and settles without moving anything that was already on screen > projects at 1440, light",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3610",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/app/tests/integration/layout-shift.visual.test.ts",
+      "test": "a route draws and settles without moving anything that was already on screen > projects at 1440, dark",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3610",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/app/tests/integration/layout-shift.visual.test.ts",
+      "test": "a route draws and settles without moving anything that was already on screen > projects at 390, light",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3610",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/app/tests/integration/layout-shift.visual.test.ts",
+      "test": "a route draws and settles without moving anything that was already on screen > projects at 390, dark",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3610",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/core/kernel/tests/integration/host/relaunch-origin-real-disk.test.ts",
+      "test": "boot: a ferret a person first started, owed recovery, is relaunched",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3611",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/core/kernel/tests/integration/host/relaunch-origin-real-disk.test.ts",
+      "test": "boot: a helper an agent first started, owed recovery, stays fenced after the host reboots",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3611",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/core/kernel/tests/integration/host/receipts-caps.test.ts",
+      "test": "per-caller caps on a real worker thread > 10,000 callers hold one id each; one caller hammered to its cap is 429 alone, the 10,001st caller is unaffected, the main thread never waits",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3612",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/app/tests/integration/loading-threshold.visual.test.ts",
+      "test": "a wait that outlasts 300 ms shows from about 300 ms > sheet: a 600 ms read → visible from ~300 ms, gone when the read answers, no copy left behind",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3613",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/app/tests/integration/loading-threshold.visual.test.ts",
+      "test": "a wait that outlasts 300 ms shows from about 300 ms > bar (reduced motion): 350 ms read → visible from ~300 ms, held ≥ 300 ms",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3613",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/app/tests/integration/loading-threshold.visual.test.ts",
+      "test": "a wait that outlasts 300 ms shows from about 300 ms > bar (reduced motion): 600 ms read → visible from ~300 ms, held ≥ 300 ms",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3613",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/core/kernel/tests/integration/host/imports-descriptor-errno.test.ts",
+      "test": "R-0198 every descriptor the held read opened is closed, on every path > R-0198 after a read whose holder throws while the file is open",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3614",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/core/kernel/tests/integration/host/worker-db.test.ts",
+      "test": "worker-db on a real worker thread: never blocks the main thread > a 10k-write burst keeps every main-thread slice ≤ 1 ms and event-loop lag p99 ≤ 20 ms",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3615",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/cli/tests/integration/daemon/process-adapters.test.ts",
+      "test": "signalling and probing a process > should see a process that has exited but is not yet reaped as not alive",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3616",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/plugins/runtimes/tests/integration/daemon/starter-pins-disk.test.ts",
+      "test": "the model pins on a real disk > a read that starts after the file was replaced > should still share one read between reads that overlap on the same file",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3617",
+      "added": "2026-12-18"
+    },
+    {
+      "tier": "int",
+      "file": "packages/app/tests/integration/real-registry/paired-device-opens.test.ts",
+      "test": "narrowing still narrows > a full device sees every package; a limited one loses what its grants do not reach, never a core piece",
+      "issue": "https://github.com/kirinnee/ferretry/issues/3618",
+      "added": "2026-12-18"
+    }
+  ]
 }
