@@ -310,15 +310,20 @@ export class SpeakerLock {
     } else if (short) {
       // Too short to judge: let through just after the caller, or as a stop word said over the reply; never a reason to ask.
       // (A short turn that scores as another voice is not let through by the clock: the end of a cut-off TV is a short turn too.)
+      // Just after the caller's turn the bar is `otherScore`, EXCEPT over or near the reply: there another voice's short phrase must
+      // score `bareStopScore` too (a TV or a second person talking over the reply right after the caller is the usual case).
+      // Outside the reply a short phrase of another voice scoring >= `otherScore` within `shortGraceMs` is still sent: a declared GAP.
       const justAfter =
         this.lastAcceptedEnd !== undefined &&
         turn.atMs - this.lastAcceptedEnd <= t.shortGraceMs &&
-        turn.best >= t.otherScore;
-      // A stop word is the owner's cut: never dropped while the reply plays, or just after its sound (it may be paused or hushed).
+        turn.best >= (turn.overReply || turn.nearReply === true ? t.bareStopScore : t.otherScore);
+      // A stop word is the owner's cut while the reply plays, or just after its sound (it may be paused or hushed): but only in a voice
+      // that scores as the caller's (`bareStopScore`); another voice's short phrase over the reply is never sent as the owner's turn
+      // (the page still cuts the reply's AUDIO on its own words).
       accepted =
         justAfter ||
-        (turn.overReply && stopsSpeech(turn.words)) ||
-        (turn.nearReply === true && hasStopWord(turn.words));
+        (turn.best >= t.bareStopScore &&
+          ((turn.overReply && stopsSpeech(turn.words)) || (turn.nearReply === true && hasStopWord(turn.words))));
       return accepted ? { verdict: 'me' } : { verdict: 'unsure', code: SPEAKER_DROP_CODES.unsure };
     }
     const asked = this.asking(turn.atMs, !accepted && turn.continues !== true);
