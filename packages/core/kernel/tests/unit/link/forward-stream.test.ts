@@ -8,12 +8,14 @@ import type {
   StreamVersion,
 } from '../../../contract/bus/index.ts';
 import { BusEngine, type SizedTransport, type StreamSource } from '../../../bus/index.ts';
-import { Forwarder } from '../../../host/link/lib/forward.ts';
+import { FORWARD_HELD_FRAMES, Forwarder } from '../../../host/link/lib/forward.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { HELLO, MemoryTransport, OWNER, PRINCIPAL, settle, welcome } from '../bus/rig.ts';
 
 class Source implements StreamSource {
   stopped = 0;
+  /** Watchers the source still holds: a stream the engine never settled keeps one. */
+  watching = 0;
   start(_from: StreamFrom) {
     return { kind: 'reset' as const, version: { epoch: 1, seq: 0 }, page: 'initial', more: false };
   }
@@ -25,8 +27,10 @@ class Source implements StreamSource {
     }));
   }
   watch(_wake: () => void) {
+    this.watching += 1;
     return () => {
       this.stopped += 1;
+      this.watching -= 1;
     };
   }
 }
@@ -44,7 +48,7 @@ describe('daemon streams through trusted link namespaces', () => {
       const inner = new MemoryTransport<unknown>();
       inner.peer = peers[i]!;
       peers[i]!.peer = inner;
-      new Forwarder('h' + (i + 1), inner, outer);
+      new Forwarder(`h${i + 1}`, inner, outer);
     }
     const subject = new BusEngine({
       side: 'host',
@@ -226,6 +230,105 @@ describe('daemon streams through trusted link namespaces', () => {
       port.close();
     });
     await settle();
+  });
+
+  /** A real host engine behind one forwarded link whose far end is a hand-driven peer, over the async memory transport. */
+  async function oneLink(): Promise<{
+    hostPort: MemoryTransport<BusFrame>;
+    outer: MemoryTransport<BusFrame>;
+    peer: MemoryTransport<unknown>;
+    source: Source;
+    finish: () => Promise<void>;
+  }> {
+    const hostPort = new MemoryTransport<BusFrame>();
+    const outer = new MemoryTransport<BusFrame>();
+    hostPort.peer = outer as MemoryTransport<unknown>;
+    outer.peer = hostPort as MemoryTransport<unknown>;
+    const source = new Source();
+    const subject = new BusEngine({
+      side: 'host',
+      clock: fixedClock(),
+      transport: hostPort as SizedTransport<never>,
+      admit: () => ({ ok: true, welcome: welcome({ maxStreamWindow: 4 }) }),
+      methods: {},
+      handlers: {},
+      sources: { tail: source },
+    });
+    subject.start();
+    hostPort.receive(HELLO);
+    const inner = new MemoryTransport<unknown>();
+    const peer = new MemoryTransport<unknown>();
+    inner.peer = peer;
+    peer.peer = inner;
+    new Forwarder('h1', inner, outer);
+    await settle();
+    return {
+      hostPort,
+      outer,
+      peer,
+      source,
+      finish: async () => {
+        hostPort.close();
+        peer.close();
+        await settle();
+      },
+    };
+  }
+  const openFrame = (stream: string, topic: string): unknown => ({
+    t: 'stream-open',
+    stream,
+    caller: OWNER,
+    topic,
+    from: 'none',
+    window: 4,
+  });
+
+  test('a peer that opens, closes and reopens one id cannot leave the second use behind in the shared engine', async () => {
+    // Arrange
+    const link = await oneLink();
+    try {
+      // Act: one batch. The engine answers the unknown topic with a stream-end that arrives after the reopen.
+      link.peer.send(openFrame('x', 'nothing'));
+      link.peer.send({ t: 'stream-close', stream: 'x' });
+      link.peer.send(openFrame('x', 'tail'));
+      await settle();
+      const live = link.source.watching;
+      link.peer.close();
+      await settle();
+      // Assert
+      expect(live).toBe(1);
+      expect(link.source.watching).toBe(0);
+      expect(link.hostPort.closedWith).toBeUndefined();
+    } finally {
+      await link.finish();
+    }
+  });
+
+  test('a link that ends while the shared transport is full still stops its streams once it drains', async () => {
+    // Arrange
+    const link = await oneLink();
+    try {
+      link.peer.send(openFrame('x', 'tail'));
+      await settle();
+      const live = link.source.watching;
+      link.outer.setFull(true);
+      // Act: the close is held, then the held frames overflow and end the link while the transport is still full.
+      link.peer.send({ t: 'stream-close', stream: 'x' });
+      for (let i = 0; i <= FORWARD_HELD_FRAMES; i += 1) {
+        link.peer.send({ t: 'req', id: `r${i}`, caller: OWNER, method: 'state.read', body: null, deadlineMs: 1000 });
+      }
+      await settle();
+      const whileFull = link.source.watching;
+      link.outer.setFull(false);
+      await settle();
+      // Assert
+      expect(live).toBe(1);
+      expect(whileFull).toBe(1);
+      expect(link.source.watching).toBe(0);
+      expect(link.hostPort.closedWith).toBeUndefined();
+    } finally {
+      await link.finish();
+    }
   });
 
   test.each(['bad/name', '', 'bad name', 'n'.repeat(65)])(

@@ -300,10 +300,14 @@ describe('shared forwarding regressions', () => {
     two.hear(req('same'));
     one.hear(stream('same'));
     two.hear(stream('same'));
+    // The engine knows each stream by the id its link minted, so the two callers' identical ids stay apart.
+    const [engineOne, engineTwo] = outer.sent
+      .filter(frame => (frame as { t: string }).t === 'stream-open')
+      .map(frame => (frame as { stream: string }).stream) as [string, string];
     outer.hear(answer('h1/same', 'one answer'));
-    outer.hear(item('h2/same', 'two'));
+    outer.hear(item(engineTwo, 'two'));
     outer.hear(answer('h2/same', 'two answer'));
-    outer.hear(item('h1/same', 'one'));
+    outer.hear(item(engineOne, 'one'));
     // Concurrent requests and streams in the other direction are explicitly addressed to their link.
     const requestOne = { ...(req('h1/server') as object), body: 'one request', principal: { kind: 'owner' } };
     const requestTwo = { ...(req('h2/server') as object), body: 'two request', principal: { kind: 'owner' } };
@@ -311,6 +315,7 @@ describe('shared forwarding regressions', () => {
     outer.hear(requestTwo);
     outer.hear(stream('h1/server-tail'));
     outer.hear(stream('h2/server-tail'));
+    expect([engineOne, engineTwo]).toEqual([expect.stringMatching(/^h1\//u), expect.stringMatching(/^h2\//u)]);
     one.hear(answer('server', 'one response'));
     two.hear(answer('server', 'two response'));
     two.hear(item('server-tail', 'two reply'));
@@ -328,7 +333,7 @@ describe('shared forwarding regressions', () => {
       { ...requestTwo, id: 'server' },
       stream('server-tail'),
     ]);
-    expect(outer.sent.slice(0, 4)).toEqual([req('h1/same'), req('h2/same'), stream('h1/same'), stream('h2/same')]);
+    expect(outer.sent.slice(0, 4)).toEqual([req('h1/same'), req('h2/same'), stream(engineOne), stream(engineTwo)]);
     expect(outer.sent.slice(-4)).toEqual([
       answer('h1/server', 'one response'),
       answer('h2/server', 'two response'),
@@ -441,6 +446,13 @@ describe('streams a link leaves open in the shared engine', () => {
     new Forwarder('h1', inner, outer);
     return { inner, outer };
   };
+  /** The engine-side ids of every stream-open the shared engine has received, in order. */
+  const engineIds = (outer: Port): string[] =>
+    outer.sent.flatMap(frame => {
+      const f = frame as { t: string; stream: string };
+      return f.t === 'stream-open' ? [f.stream] : [];
+    });
+  const item = (stream: string): unknown => ({ t: 'stream-item', stream, version: { epoch: 1, seq: 1 }, body: 1 });
 
   test('ending the link closes each stream the engine serves for it and ends each one the engine follows through it', () => {
     // Arrange
@@ -449,29 +461,68 @@ describe('streams a link leaves open in the shared engine', () => {
     inner.hear(open('s2'));
     outer.hear(open('h1/e1'));
     outer.hear(open('h1/e2'));
+    const [first, second] = engineIds(outer) as [string, string];
     outer.sent.length = 0;
     // Act
     inner.close();
     // Assert
     expect(outer.sent).toEqual([
-      { t: 'stream-close', stream: 'h1/s1' },
-      { t: 'stream-close', stream: 'h1/s2' },
+      { t: 'stream-close', stream: first },
+      { t: 'stream-close', stream: second },
       closedEnd('h1/e1'),
       closedEnd('h1/e2'),
     ]);
     expect(outer.closedWith).toBeUndefined();
   });
 
+  test('the engine knows a stream by an id the forwarder minted, not by the id the peer chose', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    // Act
+    inner.hear(open('s1'));
+    // Assert
+    const [engineId] = engineIds(outer) as [string];
+    expect(engineId).toMatch(/^h1\/\d+\.1$/u);
+    expect(engineId).not.toBe('h1/s1');
+  });
+
+  test('credit, close, items and the end of a stream follow its own ids in both directions', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    inner.hear(open('s1'));
+    const [engineId] = engineIds(outer) as [string];
+    outer.sent.length = 0;
+    // Act
+    inner.hear({ t: 'stream-credit', stream: 's1', n: 2 });
+    outer.hear(item(engineId));
+    outer.hear(closedEnd(engineId));
+    // Assert
+    expect(outer.sent).toEqual([{ t: 'stream-credit', stream: engineId, n: 2 }]);
+    expect(inner.sent).toEqual([item('s1'), closedEnd('s1')]);
+  });
+
+  test('a close or credit for a stream the link does not hold is a stale frame, dropped without harm', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    // Act
+    inner.hear({ t: 'stream-close', stream: 's9' });
+    inner.hear({ t: 'stream-credit', stream: 's9', n: 1 });
+    // Assert
+    expect(outer.sent).toEqual([]);
+    expect(inner.closedWith).toBeUndefined();
+  });
+
   test('the same settling happens when the shared transport is what closed, and only once', () => {
     // Arrange
     const { inner, outer } = streams();
     inner.hear(open('s1'));
+    const [engineId] = engineIds(outer) as [string];
     outer.sent.length = 0;
     // Act
     outer.close();
     inner.close();
     // Assert
-    expect(outer.sent).toEqual([{ t: 'stream-close', stream: 'h1/s1' }]);
+    expect(outer.sent).toEqual([{ t: 'stream-close', stream: engineId }]);
   });
 
   test('a stream either side already finished is not settled again', () => {
@@ -480,7 +531,8 @@ describe('streams a link leaves open in the shared engine', () => {
     inner.hear(open('s1')); // the follower closes it
     inner.hear({ t: 'stream-close', stream: 's1' });
     inner.hear(open('s2')); // the engine ends it
-    outer.hear({ t: 'stream-end', stream: 'h1/s2' });
+    const second = engineIds(outer)[1] as string;
+    outer.hear({ t: 'stream-end', stream: second });
     outer.hear(open('h1/e1')); // the engine closes its follow
     outer.hear({ t: 'stream-close', stream: 'h1/e1' });
     outer.hear(open('h1/e2')); // the inner server ends it
@@ -490,6 +542,20 @@ describe('streams a link leaves open in the shared engine', () => {
     inner.close();
     // Assert
     expect(outer.sent).toEqual([]);
+  });
+
+  test('a stream the inner server sends on after either side ended it is dropped', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    outer.hear(open('h1/e1'));
+    outer.hear({ t: 'stream-close', stream: 'h1/e1' });
+    outer.sent.length = 0;
+    // Act
+    inner.hear(item('e1'));
+    inner.hear(item('never-opened'));
+    // Assert
+    expect(outer.sent).toEqual([]);
+    expect(inner.closedWith).toBeUndefined();
   });
 
   test('a link never settles a stream that belongs to another link', () => {
@@ -509,24 +575,115 @@ describe('streams a link leaves open in the shared engine', () => {
     expect(two.closedWith).toBeUndefined();
   });
 
-  test('a peer that opens a stream id the engine still holds open closes its link malformed', () => {
+  test('a peer that opens a stream id it still holds open closes its link malformed', () => {
     // Arrange
     const { inner, outer } = streams();
     inner.hear(open('s1'));
+    const [engineId] = engineIds(outer) as [string];
     // Act
     inner.hear(open('s1'));
     // Assert
     expect(inner.closedWith?.code).toBe('malformed');
-    expect(outer.sent.at(-1)).toEqual({ t: 'stream-close', stream: 'h1/s1' });
+    expect(outer.sent.at(-1)).toEqual({ t: 'stream-close', stream: engineId });
   });
 
-  test('a full shared transport drops the settling frames without throwing', () => {
+  test('close then reopen: a late end of the first use never reaches or untracks the second', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    inner.hear(open('x'));
+    inner.hear({ t: 'stream-close', stream: 'x' });
+    inner.hear(open('x'));
+    const [stale, live] = engineIds(outer) as [string, string];
+    outer.sent.length = 0;
+    // Act: the engine's answer to the first use arrives after the second began.
+    outer.hear(closedEnd(stale));
+    outer.hear(item(stale));
+    inner.close();
+    // Assert
+    expect(stale).not.toBe(live);
+    expect(inner.sent).toEqual([]);
+    expect(outer.sent).toEqual([{ t: 'stream-close', stream: live }]);
+  });
+
+  test('two links that share a forwarding name never share an engine-side id, so frames of the old link are stale', () => {
+    // Arrange
+    const outer = new Port();
+    const before = new Port();
+    const after = new Port();
+    new Forwarder('h1', before, outer);
+    before.hear(open('s1'));
+    const old = engineIds(outer)[0] as string;
+    before.close();
+    new Forwarder('h1', after, outer);
+    after.hear(open('s1'));
+    const fresh = engineIds(outer)[1] as string;
+    // Act: a frame still in flight from the old link's stream
+    outer.hear(item(old));
+    // Assert
+    expect(fresh).not.toBe(old);
+    expect(after.sent).toEqual([]);
+    expect(after.closedWith).toBeUndefined();
+  });
+
+  test('a stream the engine has not received is not settled', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    outer.answer = 'closed';
+    inner.hear(open('s1'));
+    outer.answer = 'sent';
+    outer.sent.length = 0;
+    // Act
+    inner.close();
+    // Assert
+    expect(outer.sent).toEqual([]);
+  });
+
+  test('a close held while the shared transport is full is still delivered, once, when the link ends and it drains', () => {
     // Arrange
     const { inner, outer } = streams();
     inner.hear(open('s1'));
+    const [engineId] = engineIds(outer) as [string];
+    outer.sent.length = 0;
     outer.answer = 'full';
-    // Act + Assert
-    expect(() => inner.close()).not.toThrow();
-    expect(inner.closedWith).toBeDefined();
+    inner.hear({ t: 'stream-close', stream: 's1' });
+    // Act
+    inner.close();
+    outer.answer = 'sent';
+    outer.drain();
+    outer.drain();
+    // Assert
+    expect(outer.sent).toEqual([{ t: 'stream-close', stream: engineId }]);
+    expect(outer.closedWith).toBeUndefined();
+  });
+
+  test('settling frames wait for the shared transport and keep their order across several drains', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    inner.hear(open('s1'));
+    outer.hear(open('h1/e1'));
+    const [engineId] = engineIds(outer) as [string];
+    outer.sent.length = 0;
+    outer.answer = 'full';
+    // Act
+    inner.close();
+    outer.answer = 'sent';
+    outer.drain();
+    // Assert
+    expect(outer.sent).toEqual([{ t: 'stream-close', stream: engineId }, closedEnd('h1/e1')]);
+  });
+
+  test('settling frames that were waiting are dropped when the shared transport closes', () => {
+    // Arrange
+    const { inner, outer } = streams();
+    inner.hear(open('s1'));
+    outer.sent.length = 0;
+    outer.answer = 'full';
+    inner.close();
+    // Act
+    outer.close();
+    outer.answer = 'sent';
+    outer.drain();
+    // Assert
+    expect(outer.sent).toEqual([]);
   });
 });

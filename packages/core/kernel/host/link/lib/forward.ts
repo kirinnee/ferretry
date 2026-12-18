@@ -68,23 +68,42 @@ const malformed: BusClosed = {
   sentence: 'The other side sent a message the bus could not read.',
 };
 
+/** One more per Forwarder, so two links that share a forwarding name never mint the same engine-side stream id. */
+let incarnations = 0;
+
+/** What crossing one frame came to: it goes on (possibly under a different id), it is dropped as stale, or the link is broken. */
+type Crossing = { readonly frame: unknown } | 'stale' | 'malformed';
+
 /**
  * Bridge two live buses, rewriting ids at the crossing. `inner` is the side whose ids need a namespace; `outer` is the shared
  * engine's. It carries only EXCHANGE frames (requests, answers, cancels, events, streams): a hello, a beat or a drain belongs to
  * ONE bus and never crosses. An outward frame that cannot be rewritten (a frame with no id) closes
  * the link `malformed`; a destination that stays full past {@link FORWARD_HELD_FRAMES} frames closes the link `overflow`. The shared engine stays up.
  *
+ * A stream the inner side opens is known to the engine under an id THIS forwarder mints (`<name>/<incarnation>.<n>`), never under
+ * the inner id. The peer picks inner ids and may reuse one after closing it, and the engine answers asynchronously, so a late
+ * frame for the first use would otherwise land on the second. With a minted id, a frame for an id this link no longer maps is stale
+ * and dropped, and the incarnation keeps a reconnect that reuses the forwarding name from meeting frames still in flight from the
+ * old link.
+ *
  * The shared engine outlives this link, so a stream this link opened there must not outlive it. The forwarder therefore keeps
  * the engine-side ids of the streams crossing it, per direction, and when the link ends it settles each one: a stream the
  * engine SERVES for the link (the inner side follows it) is closed, and a stream the engine FOLLOWS through the link (the
- * inner side serves it) is ended `closed`, so no source watcher, caps slot or waiting consumer stays behind.
+ * inner side serves it) is ended `closed`, so no source watcher, caps slot or waiting consumer stays behind. What the engine holds
+ * changes when the engine receives a frame, so an outward frame is booked when it is DELIVERED, not when it is queued, and the
+ * settling frames wait for the shared transport to drain rather than being dropped when it is full.
  */
 export class Forwarder {
   private readonly held: { inward: unknown[]; outward: unknown[] } = { inward: [], outward: [] };
-  /** Engine-side ids of streams the engine serves for this link (the inner side follows them). */
+  /** Engine-side ids of streams the engine serves for this link (the inner side follows them), once the engine holds them. */
   private readonly served = new Set<string>();
   /** Engine-side ids of streams the engine follows through this link (the inner side serves them). */
   private readonly followed = new Set<string>();
+  /** The live follows of the inner side: its own id to the engine-side id this forwarder minted, and back. */
+  private readonly engineIdOf = new Map<string, string>();
+  private readonly innerIdOf = new Map<string, string>();
+  private readonly incarnation = ++incarnations;
+  private minted = 0;
   private stops: Cancel[] = [];
   private done = false;
 
@@ -119,28 +138,66 @@ export class Forwarder {
       this.end(malformed);
       return;
     }
-    if (!this.track(direction, direction === 'outward' ? rewritten.frame : frame)) {
+    const crossing =
+      direction === 'outward' ? this.outward(frame, rewritten.frame) : this.inward(frame, rewritten.frame);
+    if (crossing === 'stale') return;
+    if (crossing === 'malformed') {
       this.end(malformed);
       return;
     }
     const queue = this.held[direction];
-    queue.push(rewritten.frame);
+    queue.push(crossing.frame);
     this.flush(direction);
     if (queue.length > FORWARD_HELD_FRAMES) this.end(overflow);
   }
 
-  /** Note the stream lifecycle on the engine's ids. False: the peer reused a stream id the engine still holds open. */
-  private track(direction: 'outward' | 'inward', frame: unknown): boolean {
-    const { t, stream } = frame as { readonly t: string; readonly stream?: string };
-    if (stream === undefined) return true;
-    // Outward, the inner side is the follower of `served` streams and the server of `followed` ones; inward is the mirror.
-    const [mine, theirs] = direction === 'outward' ? [this.served, this.followed] : [this.followed, this.served];
+  /** `raw` is the inner side's frame, `named` the same frame under this crossing's name. */
+  private outward(raw: unknown, named: unknown): Crossing {
+    const { t, stream } = named as { readonly t: string; readonly stream?: string };
+    if (stream === undefined) return { frame: named };
+    const own = (raw as { readonly stream: string }).stream;
     if (t === 'stream-open') {
-      if (mine.has(stream)) return false;
-      mine.add(stream);
-    } else if (t === 'stream-close') mine.delete(stream);
-    else if (t === 'stream-end') theirs.delete(stream);
-    return true;
+      if (this.engineIdOf.has(own)) return 'malformed';
+      const engineId = prefixed(this.name, `${this.incarnation}.${++this.minted}`);
+      this.engineIdOf.set(own, engineId);
+      this.innerIdOf.set(engineId, own);
+      return { frame: { ...(named as object), stream: engineId } };
+    }
+    if (!ORIGINATOR_FRAMES.has(t)) return this.followed.has(stream) ? { frame: named } : 'stale';
+    const engineId = this.engineIdOf.get(own);
+    if (engineId === undefined) return 'stale';
+    if (t === 'stream-close') this.forget(own, engineId);
+    return { frame: { ...(named as object), stream: engineId } };
+  }
+
+  /** `raw` is the engine's frame, `stripped` the same frame with the crossing's name taken off. */
+  private inward(raw: unknown, stripped: unknown): Crossing {
+    const { t, stream } = raw as { readonly t: string; readonly stream?: string };
+    if (stream === undefined) return { frame: stripped };
+    if (t === 'stream-open') this.followed.add(stream);
+    else if (t === 'stream-close') this.followed.delete(stream);
+    if (ORIGINATOR_FRAMES.has(t)) return { frame: stripped };
+    const own = this.innerIdOf.get(stream);
+    if (own === undefined) return 'stale';
+    if (t === 'stream-end') {
+      this.served.delete(stream);
+      this.forget(own, stream);
+    }
+    return { frame: { ...(raw as object), stream: own } };
+  }
+
+  private forget(own: string, engineId: string): void {
+    this.engineIdOf.delete(own);
+    this.innerIdOf.delete(engineId);
+  }
+
+  /** The engine now holds, or no longer holds, what an outward frame did to it. */
+  private delivered(frame: unknown): void {
+    const { t, stream } = frame as { readonly t: string; readonly stream?: string };
+    if (stream === undefined) return;
+    if (t === 'stream-open') this.served.add(stream);
+    else if (t === 'stream-close') this.served.delete(stream);
+    else if (t === 'stream-end') this.followed.delete(stream);
   }
 
   private flush(direction: 'outward' | 'inward'): void {
@@ -149,6 +206,7 @@ export class Forwarder {
     while (!this.done && queue.length > 0) {
       const result = to.send(queue[0]);
       if (result === 'full') return;
+      if (result === 'sent' && direction === 'outward') this.delivered(queue[0]);
       queue.shift();
     }
   }
@@ -159,10 +217,36 @@ export class Forwarder {
     for (const stop of this.stops) stop();
     this.held.inward.length = 0;
     this.held.outward.length = 0;
-    for (const stream of this.served) this.outer.send({ t: 'stream-close', stream });
-    for (const stream of this.followed) this.outer.send({ t: 'stream-end', stream, error: fail('closed').error });
+    const settling: unknown[] = [
+      ...[...this.served].map(stream => ({ t: 'stream-close', stream })),
+      ...[...this.followed].map(stream => ({ t: 'stream-end', stream, error: fail('closed').error })),
+    ];
     this.served.clear();
     this.followed.clear();
+    this.engineIdOf.clear();
+    this.innerIdOf.clear();
+    this.settle(settling);
     this.inner.close(closed);
+  }
+
+  /** Get the settling frames to the shared engine: a full transport is waited on, never skipped. */
+  private settle(frames: unknown[]): void {
+    const stops: Cancel[] = [];
+    const release = (): void => {
+      for (const stop of stops) stop();
+    };
+    const drain = (): void => {
+      while (frames.length > 0 && this.outer.send(frames[0]) !== 'full') frames.shift();
+      if (frames.length === 0) release();
+    };
+    drain();
+    if (frames.length === 0) return;
+    stops.push(
+      this.outer.onDrain(drain),
+      this.outer.onClosed(() => {
+        frames.length = 0;
+        release();
+      }),
+    );
   }
 }
