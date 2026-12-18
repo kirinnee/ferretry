@@ -3,34 +3,6 @@
   "tests": [
     {
       "tier": "int",
-      "file": "packages/app/tests/integration/layout-shift.visual.test.ts",
-      "test": "a route draws and settles without moving anything that was already on screen > projects at 1440, light",
-      "issue": "https://github.com/kirinnee/ferretry/issues/3610",
-      "added": "2026-12-18"
-    },
-    {
-      "tier": "int",
-      "file": "packages/app/tests/integration/layout-shift.visual.test.ts",
-      "test": "a route draws and settles without moving anything that was already on screen > projects at 1440, dark",
-      "issue": "https://github.com/kirinnee/ferretry/issues/3610",
-      "added": "2026-12-18"
-    },
-    {
-      "tier": "int",
-      "file": "packages/app/tests/integration/layout-shift.visual.test.ts",
-      "test": "a route draws and settles without moving anything that was already on screen > projects at 390, light",
-      "issue": "https://github.com/kirinnee/ferretry/issues/3610",
-      "added": "2026-12-18"
-    },
-    {
-      "tier": "int",
-      "file": "packages/app/tests/integration/layout-shift.visual.test.ts",
-      "test": "a route draws and settles without moving anything that was already on screen > projects at 390, dark",
-      "issue": "https://github.com/kirinnee/ferretry/issues/3610",
-      "added": "2026-12-18"
-    },
-    {
-      "tier": "int",
       "file": "packages/core/kernel/tests/integration/host/relaunch-origin-real-disk.test.ts",
       "test": "boot: a ferret a person first started, owed recovery, is relaunched",
       "issue": "https://github.com/kirinnee/ferretry/issues/3611",
@@ -54,13 +26,6 @@
       "tier": "int",
       "file": "packages/app/tests/integration/loading-threshold.visual.test.ts",
       "test": "a wait that outlasts 300 ms shows from about 300 ms > sheet: a 600 ms read → visible from ~300 ms, gone when the read answers, no copy left behind",
-      "issue": "https://github.com/kirinnee/ferretry/issues/3613",
-      "added": "2026-12-18"
-    },
-    {
-      "tier": "int",
-      "file": "packages/app/tests/integration/loading-threshold.visual.test.ts",
-      "test": "a wait that outlasts 300 ms shows from about 300 ms > bar (reduced motion): 350 ms read → visible from ~300 ms, held ≥ 300 ms",
       "issue": "https://github.com/kirinnee/ferretry/issues/3613",
       "added": "2026-12-18"
     },
