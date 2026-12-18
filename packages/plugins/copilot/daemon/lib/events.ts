@@ -96,25 +96,83 @@ export function eventEntries(events: readonly EventLine[]): readonly TranscriptE
   });
 }
 
-/** One turn per `assistant.usage` event: the tokens the model reported for that call. */
+/** The record of a `session.usage_record` event (the pinned 1.0.121), or `undefined` when it carries none. */
+const usageRecord = (event: EventLine): Record<string, unknown> | undefined => {
+  const usage = event.data.usage;
+  return typeof usage === 'object' && usage !== null && !Array.isArray(usage)
+    ? (usage as Record<string, unknown>)
+    : undefined;
+};
+
+/** One model call's figures as Copilot reported them: `inputTokens` still INCLUDES the cache counts. */
+interface Reported {
+  readonly older: boolean;
+  readonly at: TurnUsage['at'];
+  readonly model: string | undefined;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number | undefined;
+  readonly cacheWrite: number | undefined;
+}
+
+/** One event as a model call, or `undefined` when it is not a usage event or its figures are not well-formed. */
+const reported = (event: EventLine): Reported | undefined => {
+  const older = event.type === 'assistant.usage';
+  const data = older ? event.data : event.type === 'session.usage_record' ? usageRecord(event) : undefined;
+  if (data === undefined) return undefined;
+  const input = count.safeParse(data.inputTokens);
+  const output = count.safeParse(data.outputTokens);
+  if (!input.success || !output.success) return undefined;
+  const cacheRead = count.safeParse(data.cacheReadTokens);
+  const cacheWrite = count.safeParse(data.cacheWriteTokens);
+  return {
+    older,
+    at: at(event),
+    model: text(data.model),
+    input: input.data,
+    output: output.data,
+    cacheRead: cacheRead.success ? cacheRead.data : undefined,
+    cacheWrite: cacheWrite.success ? cacheWrite.data : undefined,
+  };
+};
+
+const fingerprint = (call: Reported) =>
+  JSON.stringify([call.model, call.input, call.output, call.cacheRead, call.cacheWrite]);
+
+/**
+ * One turn per model call: the tokens the model reported for it. The pinned 1.0.121 writes each call as a
+ * `session.usage_record` event with the figures under `data.usage` (measured: `tests/fixtures/events-1.0.121-usage.jsonl`,
+ * and no `assistant.usage` event at all); an `assistant.usage` event carries them in `data` itself, and a session resumed
+ * across a CLI upgrade holds both. Every record is validated on its own, so a malformed one is skipped without hiding the
+ * others, and an older event matching a new record of the same model and figures is that same call, counted once.
+ *
+ * Copilot's `inputTokens` INCLUDES the cache counts (vendor doc: copilot-sdk `docs/features/usage-and-billing.md`, "Per-call
+ * token counts"), while Ferretry's `inputTokens` is the UNCACHED input only (cache read and write are separate counts), so
+ * the cached tokens are subtracted here, never below zero.
+ */
 export function eventUsage(events: readonly EventLine[]): readonly TurnUsage[] {
+  const calls = events.flatMap(event => reported(event) ?? []);
+  const unmatched = new Map<string, number>();
+  for (const call of calls)
+    if (!call.older) unmatched.set(fingerprint(call), (unmatched.get(fingerprint(call)) ?? 0) + 1);
   const turns: TurnUsage[] = [];
-  for (const event of events) {
-    if (event.type !== 'assistant.usage') continue;
-    const input = count.safeParse(event.data.inputTokens);
-    const output = count.safeParse(event.data.outputTokens);
-    if (!input.success || !output.success) continue;
-    const cacheRead = count.safeParse(event.data.cacheReadTokens);
-    const cacheWrite = count.safeParse(event.data.cacheWriteTokens);
-    const model = text(event.data.model);
+  for (const call of calls) {
+    if (call.older) {
+      const key = fingerprint(call);
+      const remaining = unmatched.get(key) ?? 0;
+      if (remaining > 0) {
+        unmatched.set(key, remaining - 1);
+        continue;
+      }
+    }
     turns.push({
       turn: turns.length + 1,
-      at: at(event),
-      ...(model === undefined ? {} : { model }),
-      inputTokens: input.data,
-      outputTokens: output.data,
-      ...(cacheRead.success ? { cacheReadTokens: cacheRead.data } : {}),
-      ...(cacheWrite.success ? { cacheWriteTokens: cacheWrite.data } : {}),
+      at: call.at,
+      ...(call.model === undefined ? {} : { model: call.model }),
+      inputTokens: Math.max(0, call.input - (call.cacheRead ?? 0) - (call.cacheWrite ?? 0)),
+      outputTokens: call.output,
+      ...(call.cacheRead === undefined ? {} : { cacheReadTokens: call.cacheRead }),
+      ...(call.cacheWrite === undefined ? {} : { cacheWriteTokens: call.cacheWrite }),
     });
   }
   return turns;

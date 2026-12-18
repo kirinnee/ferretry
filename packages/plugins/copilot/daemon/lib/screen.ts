@@ -12,10 +12,49 @@ const UNKNOWN: HarnessScreenReading = { working: true, atPrompt: false, composer
  * remains an owner-sign-in validation gap.
  */
 const TRUST = /confirm folder trust|do you trust the files in this folder/iu;
+/** One border row of a framed block: a full-width rule, or a box's top or bottom edge. */
+const BORDER = /^[╭╰┌└]?─{8,}[╮╯┐┘]?$/u;
 const DIALOG = /choose|select|confirm|allow|permission|sign in|log in/iu;
 const PROMPT = /^[>❯](?: (.*))?$/u;
 const INPUT_COLUMN = 2;
 const ASCII = /^[\x20-\x7e]*$/u;
+/** The pre-1.0 banner, or the 1.0 one (`Copilot v1.0.121 uses AI.`); the banner scrolls away after the first turn. */
+const BANNER = /GitHub Copilot|Copilot v\d+\.\d+\.\d+/u;
+/** A full-width rule: 1.0 draws one above and one below the composer. */
+const RULE = /^─{8,}$/u;
+/** 1.0's footer while a turn runs (measured, 1.0.121: `● Working · 154 B ctrl+c interrupt`). */
+const WORKING = /\bWorking\b.*ctrl\+c interrupt/u;
+
+/**
+ * Measured, 1.0.121 (`tests/fixtures/tui-1.0.121-*.txt`): the composer sits between two rules, with the footer below the
+ * second. The frame is the proof that the composer is live, so it is read even after the banner has scrolled away.
+ * `undefined` when the screen is not that frame around the composer.
+ */
+function framed(lines: readonly string[], first: number, cursorY: number): 'working' | 'ready' | undefined {
+  if (!RULE.test(lines[first - 1] ?? '') || !RULE.test(lines[cursorY + 1] ?? '')) return undefined;
+  const footer = lines.slice(cursorY + 2).filter(line => line.trim() !== '');
+  if (footer.length !== 1) return undefined;
+  return WORKING.test(footer[0] ?? '') ? 'working' : 'ready';
+}
+
+/**
+ * The live folder-trust dialog is identified by its LAYOUT: a framed block (two border rows) at the very bottom of the
+ * screen, with at most one footer hint row under it, whose frame holds the trust wording and is not a composer (its first
+ * row is not a prompt row). The same words in the agent's reply, in a closed dialog with output below it, or typed into the
+ * composer are text, never the dialog — a whole-screen word scan hid the live composer and stalled queued input.
+ */
+function trustDialogAtBottom(lines: readonly string[]): boolean {
+  const drawn = lines.map(line => line.trimEnd());
+  while (drawn.length > 0 && drawn.at(-1) === '') drawn.pop();
+  let bottom = drawn.length - 1;
+  if (bottom >= 0 && !BORDER.test(drawn[bottom] ?? '')) bottom--; // the one footer hint row
+  if (bottom < 0 || !BORDER.test(drawn[bottom] ?? '')) return false;
+  let top = bottom - 1;
+  while (top >= 0 && !BORDER.test(drawn[top] ?? '')) top--;
+  if (top < 0) return false;
+  const inside = drawn.slice(top + 1, bottom).filter(line => line.trim() !== '');
+  return !PROMPT.test(inside[0] ?? '') && TRUST.test(inside.join('\n'));
+}
 
 /** The composer ending on the cursor's row: a prompt row, then rows indented under it. `undefined` if none. */
 function composerAt(
@@ -45,14 +84,21 @@ function composerAt(
 export const copilotScreen: HarnessScreenReader = {
   key: 'copilot',
   read({ visible, attributed, cursorX, cursorY }) {
-    if (TRUST.test(visible)) return { working: false, atPrompt: false, composer: null };
+    if (trustDialogAtBottom(visible.replaceAll('\r\n', '\n').split('\n')))
+      return { working: false, atPrompt: false, composer: null };
     if (attributed !== undefined && stripVTControlCharacters(attributed) !== visible) return UNKNOWN;
-    if (!/GitHub Copilot/u.test(visible)) return UNKNOWN;
     if (cursorY === undefined || cursorX === undefined || cursorX < INPUT_COLUMN) return UNKNOWN;
     const lines = visible.replaceAll('\r\n', '\n').split('\n');
-    if (lines.slice(cursorY + 1).some(line => line.trim() !== '')) return UNKNOWN;
     const composer = composerAt(lines, cursorY, cursorX);
     if (composer === undefined) return UNKNOWN;
+    // 1.0's framed composer: the footer says whether a turn runs. Nothing above the frame is a dialog of its own (a dialog
+    // replaces the composer), and the transcript above it is the agent's words, which may say "select" or "allow".
+    const frame = framed(lines, composer.first, cursorY);
+    if (frame === 'working') return { working: true, atPrompt: false, composer: null };
+    if (frame === 'ready')
+      return { working: false, atPrompt: true, composer: { text: composer.text, placeholder: false, pasted: false } };
+    if (!BANNER.test(visible)) return UNKNOWN;
+    if (lines.slice(cursorY + 1).some(line => line.trim() !== '')) return UNKNOWN;
     // A dialog is judged on the screen around the composer, never on the words of the task typed into it.
     if (DIALOG.test(lines.slice(0, composer.first).join('\n'))) return UNKNOWN;
     return { working: false, atPrompt: true, composer: { text: composer.text, placeholder: false, pasted: false } };
