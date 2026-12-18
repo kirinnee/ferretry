@@ -45,6 +45,10 @@ sections below still describe the 4.x pipeline in places; on the 5.0 tree the di
   session journey.
 - Gates that still name a not-yet-ported Worker or app file report it as **PENDING** by name
   (`relay-config.sh`, `pages-config.sh`, `build-checks.sh`) rather than passing it silently.
+- **Landing is moving to the merge train** (owner decision 2026-12-18): no CI while a PR is in progress, one cheap
+  `Ready CI` run once it is reviewed, and the full set on a `train/<n>` PR (a manual `full-ci` override stays), cut by a timer
+  on the owner's machine. The rules, the cutter's `config/train.yaml`, what is built so far and the runbook are
+  [Merge Train](./merge-train.md); until its status table says a part is built, this page describes what runs.
 
 ## Runners
 
@@ -833,6 +837,45 @@ fires on CI `completed` + `success`, which a reused proof produces.
 **Known cost.** A reused push does not run `quick`, the job that refreshes the Namespace Nix/tsc cache from
 `main`. Those caches change only when inputs do (`flake.lock`, dependencies), and the next push whose tree
 was not proved by a PR (a conflict-resolved merge, a direct commit, the darwin switch off) refreshes them.
+
+## Local proof
+
+**`task ci:prove` proves the head commit on the author's machine and records it as a trailer.** It is the first half of
+the merge train's "no CI while in progress" rule ([Merge Train](./merge-train.md), which owns why); this section owns
+what is built. **Built, not wired:** nothing in `ci.yaml` reads the trailer yet (a later change adds the `local-proof` job
+to Ready CI), so a pull request today is gated exactly as before.
+
+| Piece                                                | What it does                                                                                                                                   |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task ci:prove` (`scripts/ci/local-proof.sh`)        | Refuses a dirty tree. Runs every hook on the files changed since `origin/rebuild/5.0-after`, then the scoped unit set. Then adds the trailer.  |
+| `scripts/ci/scope.ts --list`                         | The unit test files CI would run for this base and head, sorted, one per line (FULL lists every unit file). Same allowlist; any doubt is FULL. |
+| `scripts/ci/local-proof-check.ts`                    | Pure parse and compare (zod) of the trailer, then the git reads. `check`, `trailer` (builds the value) and `digest` are its commands.          |
+| `task pr:ready -- <n>` (`scripts/local/pr-label.sh`) | Checks the head carries a proof of its own tree (printing the fix if not), removes `reviewing`, adds `ready`.                                  |
+| `task pr:reviewing -- <n>`                           | Adds `reviewing` and removes `ready`: a PR in a review round is not eligible for a train.                                                      |
+
+The trailer is one line on the head commit:
+
+```text
+Local-Proof: v1 tree=<tree> base=<merge-base sha> scope=<sha256 of the selected list> hooks=pass unit=pass:<files>/<tests> by=<session> at=<UTC time>
+```
+
+**Two forms, so history is never rewritten.** An unpushed head is amended (`git commit --amend --no-edit --trailer …`, the
+tree stays). A head already on the remote branch gets an empty `chore(proof): local proof` commit that carries the trailer.
+
+**The check** reads the trailer from the head, or from the newest commit in `base..head` whose tree equals the head's, and
+requires: `tree` equals the head's tree; `base` is an ancestor of the current base; `scope` equals the sha256 of
+`scope.ts --list` for this head (an error or a mismatch fails). Every failure prints the same sentence, with the reason on
+the next line:
+
+```text
+no local proof for tree <T>: run task ci:prove and push
+```
+
+`task pr:ready` runs the same check with the scope digest left uncompared (it has no checkout of the head to list in); Ready
+CI compares it.
+
+**Accountability and a cost guard, not a security boundary.** An agent can type a trailer by hand. What a false proof hides is
+caught by the Ready run (unit, lint, typecheck) or by the train.
 
 ## Release gating
 
