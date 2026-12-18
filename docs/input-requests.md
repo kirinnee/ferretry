@@ -1623,6 +1623,34 @@ identity is not listed until a ferret uses that sign-in there. A provider's choo
 link on a machine whose owner never sees the ask (it simply stays forgotten). The Browsers list shows what Accounts says and works nothing out
 itself: on a machine without Accounts, or for a device that may not read it, the list is simply absent.
 
+### The sign-in tree of a profile, and one approval per chain
+
+Design: [Signing in](https://ferretry-secrets.pages.dev/sign-in/#tree). Today's "signs in with" link (`method.via`) is read as a
+**tree per browser profile**: Google is the root, GitHub hangs off it, another site hangs off GitHub. A node is one sign-in,
+tagged with its account and the profile, with its parent (the provider sign-in) and whether it is **signed in** now: an edge
+above is live in the profile and no page has shown it signed out since. The tree is built from the links Accounts already holds
+and nothing else (`signInTree`, `contract/routes/sign-in-tree.ts`); a provider the profile has not signed in yet still shows, as
+a node that needs it. It holds names, ids, places and times only. (The tree **view** is a later piece; this is the daemon half.)
+
+**The chain.** `signInChain(profile, host)` answers the ordered chain one login runs: the provider sign-ins root first, the site's
+own sign-in last, and `needs`, what must still run. A node already signed in is skipped, and so is everything above it: Vercel
+via GitHub via Google asks nothing about Google while GitHub is live.
+
+**One approval, keyed by the root.** `chainAsk` keys the ask `accounts.sign-in-chain:<profile>:<root sign-in>` (ref
+`sign-in-chain`), never by a child. Every site on the same tree in the same profile is the **same ask**, and the ask covers
+every node that must run, root first. A root that expired is therefore one ask at the root, however many sites hang off it, and a
+site that is already signed in asks nothing. The key names ids only, never an account or a value, and only the daemon raises it.
+
+**Refused in words, never guessed.** No chain is drawn when: nobody signs in at the host (`unknown-site`); two accounts hold it and
+none is signed in under the profile (`ambiguous-account`: a second account at a site needs its own profile); the `via` links go
+round in a circle (`cycle`; saving such a link is already refused, and the walk ends anyway); a provider has no sign-in of its own
+on a site (`no-provider`); or a node is signed in under this profile through a provider that is held **only in another profile**
+(`other-profile`: one account per site per profile, so sign the provider in here or use the other profile).
+
+**Honest limits.** "Signed in" is what Accounts last saw, not a live check of the browser, so a session that ended unseen shows as
+signed in until a page says otherwise. Nothing raises this ask yet: the just-in-time grant (W1-8) is what calls `chainAsk` and
+answers it.
+
 ## Who reads the terminal
 
 A secret input's green flag, the code exception, a secure-copy rule's destination and a saved login's

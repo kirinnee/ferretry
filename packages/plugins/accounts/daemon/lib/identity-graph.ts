@@ -5,9 +5,15 @@ import {
   type IdentityLink,
   placeHosts,
   type PlaceKey,
+  type SignInChain,
+  type SignInChainRefusal,
+  type SignInChainResult,
   type SignInId,
   type SignInSummary,
+  type SignInTree,
+  type SignInTreeNode,
 } from '../../contract/routes/index.ts';
+import { signInApprovalKey } from '../../contract/sign-in-approval-keys.ts';
 
 /**
  * THE ACCOUNT → BROWSER-IDENTITY GRAPH, as pure functions (W-124 U5). Nothing here reads a store, a clock or a page:
@@ -17,6 +23,9 @@ import {
  *   account that is actually live in one. Two identities never become a silent pick: that is `ambiguous`.
  * - {@link recoveryPlan}: the steps that sign a site back in after a page showed its login. Steps NAME sign-ins and
  *   accounts, never a value; the caller runs each by the existing paths (click, choose, a standing rule, or an owner card).
+ *
+ * - {@link signInTree} and {@link signInChain} (W1-6): the per-profile tree the owner reads, and the ordered chain (root
+ *   first) one login runs, with the nodes that still need a sign-in. {@link chainAsk} keys the ONE approval by the chain's root.
  *
  * A circle in the `via` edges is refused when the sign-in is saved (`accountIndexProblems`); the walk below also keeps
  * the accounts it has passed, so a circle that somehow existed ends the walk instead of the daemon.
@@ -141,4 +150,168 @@ export function recoveryPlan(
     { do: 'click-provider', provider: provider.account },
     facts.providerSignedIn ? { do: 'choose-account', account: provider.account } : fillOrAsk(provider.id, facts),
   ];
+}
+
+// ── The sign-in tree of one profile (W1-6) ───────────────────────────────────────────────────────────────────────
+
+/** The profile's edge for a sign-in, if it has one. A sign-in is live in a profile once, never twice (`withEdges`). */
+const edgeIn = (links: readonly IdentityLink[], signIn: SignInId, profile: string): IdentityLink | undefined =>
+  links.find(link => link.signIn === signIn && link.identity === profile);
+
+/** Live: seen in the profile, and not seen signed out since (a later sighting clears the sign-out). */
+const isLive = (edge: IdentityLink | undefined): boolean =>
+  edge !== undefined && (edge.lastSeenSignedOut === undefined || edge.lastSeenSignedOut < edge.seenAt);
+
+const labelOf = (list: Listing, account: AccountId): string =>
+  list.accounts.find(each => each.id === account)?.label ?? account;
+
+/** One node, tagged with its account and (through the tree) its profile. */
+function nodeOf(
+  signIn: SignInSummary,
+  parent: SignInSummary | undefined,
+  links: readonly IdentityLink[],
+  list: Listing,
+  profile: string,
+): SignInTreeNode {
+  const here = edgeIn(links, signIn.id, profile);
+  const elsewhere = [
+    ...new Set(links.filter(link => link.signIn === signIn.id && link.identity !== profile).map(l => l.identity)),
+  ].sort();
+  return {
+    signIn: signIn.id,
+    account: { id: signIn.account, label: labelOf(list, signIn.account) },
+    place: signIn.place,
+    ...(parent === undefined ? {} : { parent: parent.id }),
+    signedIn: isLive(here),
+    ...(here === undefined ? {} : { seenAt: here.seenAt }),
+    ...(here === undefined && elsewhere.length > 0 ? { elsewhere } : {}),
+  };
+}
+
+/** The providers above `signIn`, nearest first, ending at the root. Stops at a circle or a provider the listing lacks. */
+function ancestorsOf(signIn: SignInSummary, list: Listing): SignInSummary[] {
+  const found: SignInSummary[] = [];
+  const seen = new Set<AccountId>([signIn.account]);
+  for (let at = signIn; at.method.via !== undefined && !seen.has(at.method.via); ) {
+    const provider = providerOf(at, list);
+    if (provider === undefined) break;
+    found.push(provider);
+    seen.add(at.method.via);
+    at = provider;
+  }
+  return found;
+}
+
+/**
+ * The sign-in tree of `profile`: every sign-in the profile holds (an edge), joined by the providers they go through, so
+ * a provider the profile has not signed in yet still shows as a node that needs it. Built from the existing links only.
+ * A node appears once, in sign-in id order; a root has no parent.
+ */
+export function signInTree(links: readonly IdentityLink[], list: Listing, profile: string): SignInTree {
+  const nodes = new Map<SignInId, SignInTreeNode>();
+  for (const held of list.signIns.filter(each => edgeIn(links, each.id, profile) !== undefined)) {
+    const chain = [held, ...ancestorsOf(held, list)];
+    chain.forEach((signIn, index) => {
+      if (!nodes.has(signIn.id)) nodes.set(signIn.id, nodeOf(signIn, chain[index + 1], links, list, profile));
+    });
+  }
+  return {
+    profile,
+    nodes: [...nodes.values()].sort((a, b) => (a.signIn < b.signIn ? -1 : a.signIn > b.signIn ? 1 : 0)),
+  };
+}
+
+const refuse = (code: SignInChainRefusal['code'], message: string): SignInChainResult => ({
+  ok: false,
+  refusal: { code, message },
+});
+
+/**
+ * The chain a login for `host` runs in `profile`: the site's own sign-in last, each provider it goes through before it,
+ * the root first. `needs` lists, root first, what must still run: from the site upward until the first node that is
+ * already signed in (it, and everything above it, is skipped). Refused WITH WORDS, never guessed:
+ * - no sign-in at the host, or several accounts hold it and none is the one live in the profile;
+ * - the `via` links go round in a circle, or a provider has no sign-in of its own on a site;
+ * - a node is signed in here through a provider that is held only in ANOTHER profile (one account per site per profile).
+ */
+export function signInChain(
+  links: readonly IdentityLink[],
+  list: Listing,
+  profile: string,
+  host: PlaceKey,
+): SignInChainResult {
+  const atHost = list.signIns.filter(each => placeHosts(each.place).includes(host)).sort(byId);
+  if (atHost.length === 0) return refuse('unknown-site', `No account signs in at ${host}. Add one in Accounts first.`);
+  const live = atHost.filter(each => isLive(edgeIn(links, each.id, profile)));
+  const pool = live.length > 0 ? live : atHost;
+  const accounts = [...new Set(pool.map(each => each.account))].sort();
+  if (accounts.length > 1)
+    return refuse(
+      'ambiguous-account',
+      `More than one account signs in at ${host} (${accounts.map(each => labelOf(list, each)).join(', ')}) and none is signed in under ${profile}. Pick one; a second account at a site needs its own profile.`,
+    );
+  const target = pool[0] as SignInSummary;
+  const seen = new Set<AccountId>([target.account]);
+  const upward: SignInSummary[] = [target];
+  for (let at = target; at.method.via !== undefined; ) {
+    const via = at.method.via;
+    if (seen.has(via))
+      return refuse(
+        'cycle',
+        `${labelOf(list, via)} signs in through ${labelOf(list, at.account)}, which signs in through it. A sign-in tree cannot go round in a circle: change one of the "signs in with" links.`,
+      );
+    const provider = providerOf(at, list);
+    if (provider === undefined)
+      return refuse(
+        'no-provider',
+        `${labelOf(list, at.account)} signs in with ${labelOf(list, via)}, but ${labelOf(list, via)} has no sign-in of its own on a site. Add its own sign-in page in Accounts.`,
+      );
+    seen.add(via);
+    upward.push(provider);
+    at = provider;
+  }
+  const nodes = upward.map((signIn, index) => nodeOf(signIn, upward[index + 1], links, list, profile));
+  for (const [index, node] of nodes.entries()) {
+    const parent = nodes[index + 1];
+    if (parent !== undefined && node.signedIn && parent.elsewhere !== undefined)
+      return refuse(
+        'other-profile',
+        `${node.account.label} is signed in under ${profile} through ${parent.account.label}, but ${parent.account.label} is held only under ${parent.elsewhere.join(', ')}. One account per site per profile: sign ${parent.account.label} in under ${profile}, or use ${parent.elsewhere[0] ?? profile} for this site.`,
+      );
+  }
+  const needing: SignInId[] = [];
+  for (const node of nodes) {
+    if (node.signedIn) break;
+    needing.push(node.signIn);
+  }
+  const ordered = [...nodes].reverse();
+  const chain: SignInChain = {
+    profile,
+    root: (ordered[0] as SignInTreeNode).signIn,
+    target: target.id,
+    nodes: ordered,
+    needs: needing.reverse(),
+  };
+  return { ok: true, chain };
+}
+
+/** The ONE approval a chain asks: keyed by its ROOT, covering every node that must run. */
+export interface ChainAsk {
+  readonly key: string;
+  readonly root: SignInId;
+  /** What one yes covers, root first. */
+  readonly covers: readonly SignInId[];
+}
+
+/**
+ * The approval for `chain`, or `undefined` when nothing needs a sign-in. The key is the root's, never a child's, so a
+ * child on the same tree is the same ask, and a root that expired is one ask however many sites hang off it.
+ */
+export function chainAsk(chain: SignInChain): ChainAsk | undefined {
+  if (chain.needs.length === 0) return undefined;
+  return {
+    key: signInApprovalKey({ kind: 'sign-in-chain', profile: chain.profile, root: chain.root }),
+    root: chain.root,
+    covers: chain.needs,
+  };
 }
