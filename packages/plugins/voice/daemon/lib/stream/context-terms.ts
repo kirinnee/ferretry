@@ -11,6 +11,8 @@
  *
  * THE RULE (the glossary's, kept): a wrong rewrite of correct everyday speech is worse than a mishearing left alone. So:
  *  - a heard everyday word on its own is NEVER rewritten, whatever it is near ("machine" stays next to "Machina");
+ *  - a run of several words is one stretch of speech on ONE line: spaces or tabs between all its words, never a newline or a
+ *    sentence mark (a repair never swallows the next sentence's first word);
  *  - a near miss is a few letters of SOUND ("cocoro" and "kokoro" sound alike), at most a quarter of the word, and a run of
  *    several words must also have the same consonants ("cocoa row" has Kokoro's k-k-r; "coke of" does not);
  *  - a compound identifier heard as several words needs a code cue ("class", a spoken mark or code punctuation);
@@ -48,6 +50,11 @@ const LENGTH_SLACK = 3;
 /** Work a whole turn may spend (a unit is one distance cell, one term looked at, or ten for sounding out one run). */
 const WORK_BUDGET = 20_000;
 const SOUND_COST = 10;
+
+/** What is left of a turn's work budget. */
+interface Work {
+  left: number;
+}
 
 /** One rare term of the conversation, with what the matching needs ready. */
 interface Term {
@@ -140,6 +147,9 @@ const ENDINGS = new Set([
   ...['en', 'n', 'ten', 'est', 'ist', 'ists', 'ism', 'ic', 'ical', 'ify', 'ee', 'eer', 'age', 'ages', 'ship', 'hood'],
 ]);
 
+/** The longest tail that can be an ending: the longest ending plus one doubled letter. */
+const MAX_TAIL = Math.max(...[...ENDINGS].map(ending => ending.length)) + 1;
+
 /** A tail is an ending, or an ending with the stem's last letter doubled in front of it ("plan" / "planned"). */
 const isEnding = (tail: string, last: string): boolean =>
   ENDINGS.has(tail) || (tail.length > 1 && tail.startsWith(last) && ENDINGS.has(tail.slice(1)));
@@ -149,23 +159,22 @@ const isEnding = (tail: string, last: string): boolean =>
  * of the term: "generate" next to `Generator`, "written" next to `Writer`, "the reviews" next to `Review`. A slip INSIDE
  * the word ("snapshat", "kokono") leaves a tail that is no ending, and is still put right.
  */
-const inflected = (heard: string, term: string): boolean => {
+const inflected = (heard: string, term: string, work: Work): boolean => {
   // The same letters is not an ending: a name heard in the wrong case is still put right.
   if (heard === term) return false;
+  // The stem search is bounded by the longest ending (and one doubled letter): a tail longer than that is no ending.
+  const lowest = Math.max(3, Math.max(heard.length, term.length) - MAX_TAIL);
   let shared = 0;
   while (shared < heard.length && shared < term.length && heard[shared] === term[shared]) shared += 1;
-  // Try every stem down to three letters: "consistent" / "Consistency" share "consisten" but split cleanly at "consist".
-  for (let stem = shared; stem >= 3; stem -= 1) {
+  // Try every stem down to the bound: "consistent" / "Consistency" share "consisten" but split cleanly at "consist".
+  // Every letter compared is charged to the turn's work budget.
+  work.left -= shared + Math.max(0, shared - lowest + 1);
+  for (let stem = shared; stem >= lowest; stem -= 1) {
     const last = heard[stem - 1] ?? '';
     if (isEnding(heard.slice(stem), last) && isEnding(term.slice(stem), last)) return true;
   }
   return false;
 };
-
-/** What is left of a turn's work budget. */
-interface Work {
-  left: number;
-}
 
 /** Levenshtein inside the allowed-edit band. The caller already rejects lengths outside it; at most seven cells per row. */
 const distance = (a: string, b: string, limit: number, work: Work): number => {
@@ -342,6 +351,8 @@ interface Heard {
   readonly trail: string;
   readonly norm: string;
   readonly mark: boolean;
+  /** Only spaces or tabs between this word and the one before it: the same line. */
+  readonly joined: boolean;
   readonly codeCue: boolean;
   /** A stop word, or a word of a stop phrase: never rewritten, never inside a run. */
   readonly stop: boolean;
@@ -374,6 +385,7 @@ const heardWords = (text: string): readonly Heard[] => {
     const core = rest.slice(0, rest.length - trail.length);
     const start = match.index ?? 0;
     const previous = words.at(-1);
+    const joined = previous !== undefined && /^[ \t]+$/u.test(text.slice(previous.end, start));
     words.push({
       start,
       end: start + raw.length,
@@ -383,11 +395,8 @@ const heardWords = (text: string): readonly Heard[] => {
       norm: core.length > MAX_CANDIDATE_CHARS ? '' : letters(core),
       stop: stops[at] === true,
       mark: SPOKEN_MARKS.has(core.toLowerCase()),
-      codeCue:
-        previous !== undefined &&
-        previous.trail === '' &&
-        CODE_CUES.has(previous.norm) &&
-        /^[ \t]+$/u.test(text.slice(previous.end, start)),
+      joined,
+      codeCue: previous !== undefined && previous.trail === '' && CODE_CUES.has(previous.norm) && joined,
     });
   }
   return words;
@@ -413,8 +422,9 @@ const matchAt = (words: readonly Heard[], from: number, context: ContextTerms, w
     const word = words[from + size - 1];
     // A stop never joins a run: the cut must reach the ferret as it was said.
     if (word === undefined || word.norm === '' || word.stop) break;
-    // A run is one stretch of speech: no punctuation between its words.
-    if (size > 1 && (words[from + size - 2]?.trail !== '' || word.lead !== '' || word.core === '')) break;
+    // A run is one stretch of speech on one line: spaces or tabs alone between ALL its words, and no punctuation.
+    if (size > 1 && (!word.joined || words[from + size - 2]?.trail !== '' || word.lead !== '' || word.core === ''))
+      break;
     if (!word.mark) {
       spoken += 1;
       norm += word.norm;
@@ -451,13 +461,13 @@ const nearest = (
   for (const term of bucket) {
     work.left -= 1;
     if (term.digits && !counted) continue;
-    // "boards", "renders", "reviewing": the term with an ending is everyday speech, whatever the edit limit says.
-    if (spoken === 1 && inflected(norm, term.norm)) continue;
-    // "the worker is slow" next to Workers: the first word is already the term inflected, the rest is speech.
-    if (spoken > 1 && inflected(run[0]?.norm ?? '', term.norm)) continue;
-    // One heard word is judged by its own length; several words by the longer side.
+    // One heard word is judged by its own length; several words by the longer side. The cheap length reject comes first.
     const limit = allowedEdits(spoken === 1 ? sound.length : Math.max(term.sound.length, sound.length));
     if (Math.abs(term.sound.length - sound.length) > limit) continue;
+    // "boards", "renders", "reviewing": the term with an ending is everyday speech, whatever the edit limit says.
+    if (spoken === 1 && inflected(norm, term.norm, work)) continue;
+    // "the worker is slow" next to Workers: the first word is already the term inflected, the rest is speech.
+    if (spoken > 1 && inflected(run[0]?.norm ?? '', term.norm, work)) continue;
     const edits = distance(sound, term.sound, limit, work);
     if (edits > limit) continue;
     // Several words must keep the term's consonants: "cocoa row" is Kokoro's k-k-r, "coke of" is not.

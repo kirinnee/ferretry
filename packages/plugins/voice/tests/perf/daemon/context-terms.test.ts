@@ -117,3 +117,31 @@ test('past its work budget a repair copies the rest of the turn unchanged', () =
   // The same near miss at the head of a short turn IS repaired: the budget, not the shape, stopped the long one.
   expect(repairWithTerms('please open kakabd now', terms).text).toBe('please open Kakabd now');
 });
+
+/**
+ * Round-6 review of PR 3627 (B2): 42 long look-alike terms and a 420-word turn of near matches of their shared stem. Each
+ * candidate used to try every stem of `inflected` before the cheap length reject, uncharged: 48 ms for a budget of 5.
+ */
+const prefix = 'laturme'.repeat(5);
+const lookAlikes = Array.from(
+  { length: 42 },
+  (_, at) => `L${prefix.slice(1)}mouivbjx${'abcdefgh'.charAt(at % 8)}${'hijklmno'.charAt(at >> 3)}`,
+);
+
+test('42 long look-alike terms and 420 repeated near matches repair in under 5 ms (median and p95 of warmed runs)', () => {
+  const terms = extractTerms([`We use ${lookAlikes.join(' ')} here.`]);
+  expect(terms.terms.length).toBe(42);
+  const heard = Array.from({ length: 420 }, () => `${prefix}fgz`).join(' ');
+  expect(heard.length).toBe(16_379);
+  const { median, max } = samples(() => repairWithTerms(heard, terms), 60);
+  console.info(`context-terms long look-alikes: median ${median.toFixed(3)} ms, max ${max.toFixed(3)} ms`);
+  expect(median).toBeLessThan(5);
+  const times: number[] = [];
+  for (let at = 0; at < 100; at += 1) {
+    const start = performance.now();
+    repairWithTerms(heard, terms);
+    times.push(performance.now() - start);
+  }
+  times.sort((a, b) => a - b);
+  expect(times[94] ?? Number.POSITIVE_INFINITY).toBeLessThan(5);
+});
