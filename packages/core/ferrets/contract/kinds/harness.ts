@@ -240,6 +240,8 @@ export interface HarnessTranscriptStamp {
  */
 export interface HarnessReplyDraft {
   readonly id: string;
+  /** The turn this block belongs to (same for every block of one turn); absent when the harness cannot tell. */
+  readonly turn?: string;
   readonly text: string;
 }
 

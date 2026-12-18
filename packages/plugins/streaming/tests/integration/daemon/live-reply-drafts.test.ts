@@ -13,7 +13,7 @@ const open = () => new AbortController().signal;
 interface Scene {
   nowMs: number;
   reads: number;
-  reply: { id: string; text: string } | undefined | Error;
+  reply: { id: string; turn?: string; text: string } | undefined | Error;
 }
 
 const subject = (
@@ -41,6 +41,24 @@ describe('LiveReplyDrafts', () => {
   it('should answer what the harness read, under its id', async () => {
     const { ask } = subject();
     expect(await ask()).toEqual({ id: 'reply-1', text: 'Hello secret' });
+  });
+
+  it('should carry the harness’s turn through, and only when it named one', async () => {
+    const { scene, ask } = subject();
+    scene.reply = { id: 't:0', turn: 't', text: 'Hello' };
+    expect(await ask()).toEqual({ id: 't:0', turn: 't', text: 'Hello' });
+  });
+
+  it('should drop a turn the schema cannot carry (empty or over 200 characters) and keep the draft', async () => {
+    const { scene, ask } = subject();
+    scene.reply = { id: 't:0', turn: '', text: 'Hello' };
+    expect(await ask()).toEqual({ id: 't:0', text: 'Hello' });
+    scene.nowMs += DRAFT_SHARE_MS + 1;
+    scene.reply = { id: 't:0', turn: 'x'.repeat(201), text: 'Hello' };
+    expect(await ask()).toEqual({ id: 't:0', text: 'Hello' });
+    scene.nowMs += DRAFT_SHARE_MS + 1;
+    scene.reply = { id: 't:0', turn: 'x'.repeat(200), text: 'Hello' };
+    expect((await ask())?.turn).toHaveLength(200);
   });
 
   it('should mask the text with the daemon’s redaction', async () => {
