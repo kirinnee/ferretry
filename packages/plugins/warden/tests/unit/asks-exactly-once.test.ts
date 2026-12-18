@@ -271,4 +271,26 @@ describe('what Asks holds of the move approvals on a ferret', () => {
         .catch((error: Error) => error);
       should(result).be.instanceOf(Error);
     });
+  it('should return the latest owner No even when the older card was answered last', async () => {
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('first'), words);
+    const [first] = await everyAsk(w.asks);
+    await agenda.proposeMove(proposal('second'), words);
+    const second = (await everyAsk(w.asks)).find(row => row.id !== first!.id)!;
+    await w.store.view('asks').answer(second.id, { effect: 'reject' }, { requestId: 'second-no', by: 'host' });
+    await w.store.view('asks').answer(first!.id, { effect: 'reject' }, { requestId: 'first-no-later', by: 'host' });
+    should((await agenda.moveApprovals('f1', 'claude-a-wrapper')).approval?.askId).equal(first!.id);
+  });
+
+  it('should refuse a stored owner rejection whose answer time is unreadable', async () => {
+    const w = wardenAsks();
+    const agenda = new AsksWardenAgenda(w.asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('h1'), words);
+    await answer(w, agenda, 'reject');
+    w.store.answers.length = 0;
+    const [row] = [...w.store.asks.values()];
+    w.store.asks.set(row!.full.id, { ...row!, full: { ...row!.full, closedAt: undefined } });
+    should(await agenda.moveApprovals('f1', 'claude-a-wrapper').catch(error => error)).be.instanceOf(Error);
+  });
 });

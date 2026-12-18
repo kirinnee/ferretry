@@ -449,7 +449,7 @@ export interface AutoMoveSessionMemory {
     readonly trigger: WardenAutoMoveTrigger;
     readonly from: string;
   };
-  /** The current observed stay: old approvals are never recovered onto a later stay on the same login. */
+  /** The current live-confirmed stay; an approval must belong to it before it can authorize a move. */
   readonly stay?: { readonly from: string; readonly since: string };
   /** The limit episode whose permanent No was last explained in Activity. */
   readonly vetoTold?: string;
@@ -457,12 +457,16 @@ export interface AutoMoveSessionMemory {
   readonly held?: string;
   /**
    * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
-   * because `held` is overwritten by later holds. It stands until the ferret leaves that login; time never clears it.
+   * because `held` is overwritten by later holds. This cache follows the live source; Asks remains authoritative across stays and never expires a No.
    */
   readonly proposed?: {
     readonly at: string;
     /** The exact durable Asks row, and its original raise time (at), recovered after a lost ledger write. */
     readonly askId?: string;
+    /** The exact idempotent raise, persisted before Asks is called. */
+    readonly raiseKey?: string;
+    readonly because?: string;
+    readonly reading?: string;
     readonly rejectedAt?: string;
     /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
     readonly trigger: WardenAutoMoveTrigger | 'verdict';
@@ -610,6 +614,9 @@ const AutoMoveMemorySchema = z.object({
           from: z.string().min(1),
           rejected: z.literal(true).optional(),
           askId: z.string().min(1).optional(),
+          raiseKey: z.string().min(1).optional(),
+          because: z.string().min(1).optional(),
+          reading: z.string().min(1).optional(),
           rejectedAt: Instant.optional(),
         })
         .optional(),

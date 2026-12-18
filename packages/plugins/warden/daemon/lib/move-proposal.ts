@@ -26,7 +26,7 @@ export interface MoveProposal {
   readonly trigger: ProposalTrigger;
   /**
    * What tells this episode from a later one with the same ferret and logins: the sign-in counter of an ended login, the
-   * reset instant of a limit, or the hour of a budget stop. A rejected proposal is not asked again within its episode.
+   * reset instant of a limit, or the hour of a budget stop. Open approvals and owner rejections never lapse.
    */
   readonly episode: string;
 }

@@ -104,6 +104,7 @@ function subject(
 ) {
   let agentReads = 0;
   const { approvals } = options;
+  const raised: NonNullable<AutoMoveSessionMemory['proposed']>[] = [];
   const recorded: Recorded = {
     moves: [],
     proposed: [],
@@ -126,12 +127,23 @@ function subject(
     },
     move: async (sessionId, request) => {
       await options.move?.();
-      recorded.moves.push({ sessionId, ...request });
+      const { from: _from, ...moved } = request;
+      recorded.moves.push({ sessionId, ...moved });
       recorded.agents.set(sessionId, request.agent);
     },
     propose: async (proposal, because, reading) => {
       recorded.proposed.push({ ...proposal, because, ...(reading === undefined ? {} : { reading }) });
-      return options.propose?.() ?? 'raised';
+      const outcome = options.propose?.() ?? 'raised';
+      if (outcome === 'raised' && !raised.some(row => row.from === proposal.from && row.trigger === proposal.trigger))
+        raised.push({
+          askId: 'A' + (raised.length + 1),
+          at:
+            (recorded.ledger as AutoMoveMemory | undefined)?.sessions[proposal.sessionId]?.proposed?.at ??
+            new Date(NOW).toISOString(),
+          from: proposal.from,
+          trigger: proposal.trigger,
+        });
+      return outcome;
     },
     resume: async (sessionId, message) => {
       await options.resume?.();
@@ -159,7 +171,12 @@ function subject(
     },
     journal: { record: type => void recorded.journal.push(type) },
     failed: async (sessionId, detail) => void options.failed?.(sessionId, detail),
-    approvals: async (...args) => (approvals === undefined ? { open: 0, rejected: false } : await approvals(...args)),
+    approvals: async (...args) => {
+      if (approvals !== undefined) return await approvals(...args);
+      const [, from, , askId] = args;
+      const rows = raised.filter(row => row.from === from && (askId === undefined || row.askId === askId));
+      return { open: rows.length, rejected: false, ...(rows[0] === undefined ? {} : { approval: rows[0] }) };
+    },
   });
   const ledger = (): AutoMoveMemory => (recorded.ledger ?? EMPTY_AUTO_MOVE_MEMORY) as AutoMoveMemory;
   const sweep = async (
@@ -175,7 +192,10 @@ function subject(
     const proposal = recorded.proposed.at(-1);
     if (proposal === undefined) throw new Error('nothing was proposed');
     const { because: _because, reading: _reading, ...asked } = proposal;
-    return await service.approve(asked, settings, nowMs);
+    const row = raised.find(entry => entry.from === asked.from);
+    const result = await service.approve(asked, settings, nowMs, row?.askId ?? 'A1');
+    if (result === 'moved' && row !== undefined) raised.splice(raised.indexOf(row), 1);
+    return result;
   };
   return { service, recorded, ledger, sweep, sweepAt, approve };
 }
@@ -976,6 +996,7 @@ describe('WardenAutoMoveService.failover', () => {
       ['verdict', 'claude-a-wrapper', 'claude-b-wrapper'],
     ]);
     should((recorded.ledger as AutoMoveMemory).sessions.s1?.proposed).deepEqual({
+      askId: 'A1',
       at: new Date(NOW).toISOString(),
       trigger: 'verdict',
       from: 'claude-a-wrapper',
@@ -1753,6 +1774,7 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
 
     // Assert
     should(proposedOf(ledger())).deepEqual({
+      askId: 'A1',
       at: new Date(NOW).toISOString(),
       trigger: 'rate_limited',
       from: 'claude-a-wrapper',
@@ -1898,6 +1920,7 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
       // Act
       await it_.sweep(NOW + MINUTE, config(), [running('claude-a-wrapper')]);
       const kept = it_.ledger().sessions.s1?.proposed?.trigger;
+      it_.recorded.agents.set('s1', 'claude-c-wrapper');
       await it_.sweep(NOW + 2 * MINUTE, config(), [running('claude-c-wrapper')]);
 
       // Assert
@@ -1995,38 +2018,44 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
       should(it_.recorded.proposed).deepEqual([]);
     });
 
-    it('should record the No quietly once per limit episode, across restarts and resets', async () => {
-      const old = { at: new Date(NOW - DAY).toISOString(), from: 'claude-a-wrapper', trigger: 'verdict' as const };
-      const it_ = asked({ ledger: { sessions: { s1: { moves: [], proposed: old } } } });
+    it('should record a durable owner No once per reset, across flaps and restarts', async () => {
+      const old = {
+        askId: 'A17',
+        at: new Date(NOW - DAY).toISOString(),
+        rejectedAt: new Date(NOW - DAY).toISOString(),
+        from: 'claude-a-wrapper',
+        trigger: 'verdict' as const,
+        rejected: true as const,
+      };
+      const approvals = () => ({ open: 0, rejected: true, approval: old });
+      const it_ = asked({ approvals, ledger: { sessions: { s1: { moves: [], proposed: old } } } });
       it_.world.marked = [...both];
-      const first = await it_.sweep();
-      const again = await it_.sweep(NOW + MINUTE);
+      const first = await it_.sweepAt(NOW + HOUR);
+      const again = await it_.sweepAt(NOW + HOUR, NOW + MINUTE);
       await it_.sweep(NOW + 2 * MINUTE, config(), [running('claude-a-wrapper')]);
-      const reset = await it_.sweep(NOW + 3 * MINUTE);
+      const flap = await it_.sweepAt(NOW + HOUR, NOW + 3 * MINUTE);
+      const reset = await it_.sweepAt(NOW + 2 * HOUR, NOW + 4 * MINUTE);
       should(first.actions).have.length(1);
       should(first.actions[0]?.detail).match(/automatic moves.*off.*No/i);
-      should(first.actions[0]?.detail).match(/approval/i);
       should(again.actions).deepEqual([]);
+      should(flap.actions).deepEqual([]);
       should(reset.actions).have.length(1);
       should(it_.recorded.notices).deepEqual([]);
-      const restarted = asked({ ledger: it_.ledger() });
-      should((await restarted.sweep(NOW + 4 * MINUTE)).actions).deepEqual([]);
+      const restarted = asked({ ledger: it_.ledger(), approvals });
+      should((await restarted.sweepAt(NOW + 2 * HOUR, NOW + 5 * MINUTE)).actions).deepEqual([]);
     });
 
-    it('should not carry the verdict’s No over to a later stay on the same login (away and back, seen by a sweep)', async () => {
-      // Arrange: asked on a; a person moves the ferret to c, and a sweep sees it there; then it is back on a.
+    it('should preserve a verdict approval across an observed away-and-back stay', async () => {
       const it_ = asked();
       await verdict(it_);
+      it_.recorded.agents.set('s1', 'claude-c-wrapper');
       await it_.sweep(NOW + MINUTE, config(), [running('claude-c-wrapper')]);
+      it_.recorded.agents.set('s1', 'claude-a-wrapper');
       it_.world.marked = [...both];
-
-      // Act: back on a, and limited.
-      const later = await it_.sweep(NOW + 2 * MINUTE, config(), [limited('s1', 'rate_limited', 'claude-a-wrapper')]);
-
-      // Assert: a new stay on a, so the marks decide: moved by itself, no second question.
-      should(it_.recorded.moves).have.length(1);
+      const later = await it_.sweep(NOW + 2 * MINUTE);
+      should(it_.recorded.moves).deepEqual([]);
       should(it_.recorded.proposed).have.length(1);
-      should(later.actions[0]?.detail).match(/^Moved it from claude-a-wrapper to claude-b-wrapper/);
+      should(later.actions[0]?.detail).match(/unanswered/);
     });
 
     it('should not carry the verdict’s No over a move the Warden made itself, once the ferret is back on that login', async () => {

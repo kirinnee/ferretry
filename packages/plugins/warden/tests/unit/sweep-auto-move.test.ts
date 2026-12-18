@@ -1,3 +1,5 @@
+import { recordWardenAction } from '../../daemon/lib/record-action.ts';
+import type { AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
 import { describe, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
@@ -38,8 +40,18 @@ function mover(
   } = {},
 ) {
   const stored = guard.ledger ?? { value: undefined };
+  const approvals: MoveProposal[] = [];
   return new WardenAutoMoveService({
-    approvals: async () => ({ open: 0, rejected: false }),
+    approvals: async (id, from) => {
+      const proposal = approvals.find(proposal => proposal.sessionId === id && proposal.from === from);
+      return {
+        open: proposal === undefined ? 0 : 1,
+        rejected: false,
+        ...(proposal === undefined
+          ? {}
+          : { approval: { askId: 'A1', at: new Date(NOW).toISOString(), from, trigger: proposal.trigger } }),
+      };
+    },
     facts: async () => {
       guard.facts?.();
       return facts(fleet);
@@ -51,6 +63,7 @@ function mover(
       moved.push({ sessionId, agent: request.agent });
     },
     propose: async proposal => {
+      approvals.push(proposal);
       guard.proposed?.push(proposal);
       return 'raised';
     },
@@ -97,6 +110,54 @@ describe('moving a ferret that hit a limit, in the sweep', () => {
       fromAgent: 'claude-a-wrapper',
     });
     should(status.actionTotals?.find(entry => entry.action === 'failover' && entry.outcome === 'done')).be.undefined();
+  });
+
+  it('should preserve a committed explanation when a later ferret fails its ledger write', async () => {
+    let memory: AutoMoveMemory = { sessions: {} };
+    let subject: ReturnType<typeof harness>;
+    const autoMove = new WardenAutoMoveService({
+      approvals: async (id, from) => ({
+        open: 0,
+        rejected: true,
+        approval: { askId: 'A-' + id, from, trigger: 'verdict', at: at(-60), rejectedAt: at(-60), rejected: true },
+      }),
+      facts: async () => facts(),
+      agentOf: async () => 'claude-a-wrapper',
+      ownerHold: async () => undefined,
+      blockingJobs: async () => [],
+      stopJobs: async () => ({ stopped: [], survivors: [] }),
+      move: async () => {
+        throw new Error('a veto must never move');
+      },
+      resume: async () => {},
+      propose: async () => {
+        throw new Error('a veto must never re-ask');
+      },
+      notifyOwner: async () => {},
+      emit: async () => {},
+      journal: { record: () => {} },
+      ledger: {
+        read: async () => memory,
+        write: async (next, actions = []) => {
+          if (actions.some(action => action.sessionId === 's2')) throw new Error('later ledger write failed');
+          memory = next;
+          let stored = subject.state();
+          for (const action of actions) stored = recordWardenAction(stored, action);
+          subject.setState(stored);
+        },
+      },
+    });
+    subject = harness({
+      config: { ...moving(), layers: { jev: false, llm: false } },
+      fleet: [limited('s1'), limited('s2')],
+      unobservedAutoMove: autoMove,
+    });
+    await subject.service.run({ force: false });
+    const explanations = subject.state().actions?.filter(action => action.detail.includes('your No'));
+    should(explanations).have.length(1);
+    should(explanations?.[0]?.sessionId).equal('s1');
+    should(memory.sessions.s1?.vetoTold).be.a.String();
+    should(memory.sessions.s2?.vetoTold).be.undefined();
   });
 
   it('should move nothing while the setting is off', async () => {

@@ -249,7 +249,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
-   * Resolve exact approvals, including archived answers, for this stay on a login. Never close an approval here.
+   * Resolve exact approvals, including archived answers, for a ferret and source login. Never close an approval here.
    * Missing rows, missing answer actors and unread pages are unknown: callers must hold, never move or re-ask.
    */
   async moveApprovals(
@@ -280,6 +280,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       if (!Number.isFinite(raised)) throw new Error('the move approval has no readable raise time');
       if (raised < sinceMs) continue;
       let rejected = false;
+      let rejectedAt: string | undefined;
       if (full.state !== 'open') {
         // Clear has a distinct act in Asks, including its actual actor; closeReason alone cannot distinguish a lead.
         const answers = await this.asks.answers({ ask: row.id });
@@ -287,11 +288,13 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         const answer = answers.rows[0];
         if (answer !== undefined) {
           rejected = isOwner(answer.by) && (answer.answer.effect === 'reject' || answer.answer.effect === 'dismiss');
+          if (rejected) rejectedAt = answer.at;
         } else if (full.answeredBy !== undefined && full.answer !== undefined) {
           const effect = (full.answer as { readonly effect?: unknown }).effect;
           if (effect !== 'approve' && effect !== 'reject' && effect !== 'dismiss')
             throw new Error('the stored move approval answer is ambiguous');
           rejected = isOwner(full.answeredBy) && (effect === 'reject' || effect === 'dismiss');
+          if (rejected) rejectedAt = full.closedAt;
         } else if (
           full.closeReason !== 'source-gone' &&
           full.closeReason !== 'withdrawn' &&
@@ -301,16 +304,21 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           throw new Error('the move approval answer actor could not be read');
         }
       }
+      if (rejected && (rejectedAt === undefined || !Number.isFinite(Date.parse(rejectedAt))))
+        throw new Error('the owner rejection time could not be read');
       if (full.state === 'open') open += 1;
-      if ((full.state === 'open' || rejected) && (approval === undefined || rejected))
+      if (
+        (full.state === 'open' || rejected) &&
+        (approval === undefined ||
+          (rejected &&
+            (!approval.rejected || Date.parse(rejectedAt ?? '') >= Date.parse(approval.rejectedAt ?? approval.at))))
+      )
         approval = {
           askId: full.id,
           at: full.at,
           from,
           trigger: proposal.trigger,
-          ...(rejected
-            ? { rejected: true, ...(full.closedAt === undefined ? {} : { rejectedAt: full.closedAt }) }
-            : {}),
+          ...(rejected ? { rejected: true, rejectedAt } : {}),
         };
     }
     return { open, rejected: approval?.rejected === true, ...(approval === undefined ? {} : { approval }) };

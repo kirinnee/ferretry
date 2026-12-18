@@ -419,6 +419,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         actor: 'warden',
         movedBy: 'warden',
         note: request.note,
+        expectedAgent: request.from,
       });
       if (!moved.ok) throw new Error(moved.error.reason);
     },
@@ -468,7 +469,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       if (!isOwner(answer.by)) return { refused: 'Only you can approve moving a ferret to another login.' };
       if (answer.answer.effect !== 'approve') return 'applied';
       const config = parseStoredWardenConfig(await configStore.read()).config;
-      const moved = await autoMove.approve(proposal, config, nowMs());
+      const moved = await autoMove.approve(proposal, config, nowMs(), answer.ask);
       return moved === 'moved' ? 'applied' : moved;
     },
   });

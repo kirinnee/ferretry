@@ -46,7 +46,16 @@ function wired(options: { moveFails: boolean }) {
   );
   const stored = { value: undefined as unknown };
   const service = new WardenAutoMoveService({
-    approvals: async () => ({ open: 0, rejected: false }),
+    approvals: async (_id, from) => {
+      const proposal = asked.find(proposal => proposal.from === from);
+      return {
+        open: proposal === undefined ? 0 : 1,
+        rejected: false,
+        ...(proposal === undefined
+          ? {}
+          : { approval: { askId: 'A1', at: new Date(NOW).toISOString(), from, trigger: proposal.trigger } }),
+      };
+    },
     facts: async () =>
       facts({
         runtimes: [runtime('claude-a'), runtime('claude-b')],
@@ -82,7 +91,7 @@ function wired(options: { moveFails: boolean }) {
   const approve = async (mover: WardenAutoMoveService = service) => {
     const proposal = asked.at(-1);
     if (proposal === undefined) throw new Error('nothing was proposed');
-    return await mover.approve(proposal, config, NOW);
+    return await mover.approve(proposal, config, NOW, 'A1');
   };
   return { service, where, raised, resolved, approve };
 }
