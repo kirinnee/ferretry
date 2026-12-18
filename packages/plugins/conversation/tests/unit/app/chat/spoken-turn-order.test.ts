@@ -621,3 +621,32 @@ describe('a held spoken send after a direct send not yet echoed (P6)', () => {
         expect(subject.memory().anchors.has('stream-1:3')).toBe(false);
       });
 });
+
+describe('a held spoken send after a delivered own send whose echo is drawn as a send row (P7)', () => {
+  const queue = { state: 'queued', stateAt: iso(0), revision: 1, waitReason: 'busy' } as const;
+  const routes = [
+    ['native-inline', spoken({ fate: 'queued', path: 'native-inline' })],
+    ['durable queue', spoken({ queue })],
+  ] as const;
+  for (const [routeName, send] of routes)
+    test(`C is typed, delivered and drafting, then a ${routeName} send B: the NEXT turn's draft takes B up, B above it`, () => {
+      const subject = scenario();
+      const c = spoken({
+        sendId: 'C',
+        message: 'do task C',
+        acceptedAt: iso(-500),
+        fate: 'delivered',
+        evidence: { key: 'userC', observedAt: iso(-400) },
+      });
+      const userC = row('userC', 'user', 'do task C', T0 - 400);
+      subject.draw([old], [c]);
+      subject.draw([old, userC], [c]);
+      const dc: HeldDraft = { id: 'C:0', turn: 'C', text: 'Working on C.' };
+      subject.draw([old, userC], [c], dc);
+      subject.draw([old, userC], [c, send], dc);
+      const replyC = row('replyC', 'assistant', dc.text);
+      subject.draw([old, userC, replyC], [c, send], { ...dc, ended: true, endedAt: T0 + 2_000 });
+      const got = ids(subject.draw([old, userC, replyC], [c, send], { id: 'D:0', turn: 'D', text: 'Working on B.' }));
+      expect(got.indexOf(ledgerId)).toBeLessThan(got.indexOf('draft:D:0'));
+    });
+});

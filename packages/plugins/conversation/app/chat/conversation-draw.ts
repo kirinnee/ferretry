@@ -43,6 +43,9 @@ export const drawConversation = (
 ): { readonly entries: readonly TranscriptEntry[]; readonly memory: ConversationDrawMemory } => {
   const sends = new Map(memory.sends);
   const ordered = [...foldLedgerSendRecords(records)].reverse();
+  // The draft memory holds DRAWN ids (a delivered own send wears its echo as `send:<id>`), so the turn a held send
+  // was held in is judged against the drawn rows, never the raw transcript.
+  const shown = placeLedgerRows(entries, records, now, view, memory.anchors);
   let pendingBefore = false;
   // A direct send of the person's own (not held, not spoken in place) opens a turn that may not be echoed yet.
   let openerBefore = false;
@@ -66,7 +69,7 @@ export const drawConversation = (
         : pending
           ? openerBefore
             ? null
-            : (currentDraftTurn(entries, memory.drafts) ?? null)
+            : (currentDraftTurn(shown, memory.drafts) ?? null)
           : undefined;
     sends.set(record.sendId, {
       ...(before === undefined ? {} : { before }),
