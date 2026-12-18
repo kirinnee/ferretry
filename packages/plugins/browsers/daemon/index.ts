@@ -3,12 +3,14 @@ import { milliseconds } from '@ferretry/std';
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import {
   type BrowserIdentityGuide,
+  type BrowserProxySetting,
   type BrowsersApi,
   type BrowsersConfig,
   type BrowserStreamHello,
   CAPTCHA_SECRET_NAME,
   DEFAULT_MAX_RUNNING_IDENTITIES,
   PageChanged,
+  PROXY_SECRET_NAMES,
   stealthOn,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
@@ -19,7 +21,7 @@ import { type BrowserSessionLauncher, BrowserSessionService } from './pages/serv
 import { IdentityBrowsers } from './pages/identities.ts';
 import { type BrowserStreamOpener, type FerretBrowserGuard, pageRoutes, streamSocket } from './pages/routes.ts';
 import { BrowsersReferenceMenu } from './pages/reference-menu.ts';
-import { BrowserProxyTester, proxyEndpoint, resolveBrowserProxy } from './proxy/index.ts';
+import { BrowserProxyTester, proxyEndpoint, readProxySecrets, resolveBrowserProxy } from './proxy/index.ts';
 import { TunnelProxyProbe } from './proxy/adapters/probe.ts';
 import { proxyRoutes } from './proxy/routes.ts';
 import { identityRoutes } from './pages/identity-routes.ts';
@@ -155,6 +157,15 @@ export function buildBrowsers(
   });
   // One probe for the proxy test and for the exit a stealth identity's zone and language are read from.
   const proxyProbe = new TunnelProxyProbe({ clock: kernel.clock });
+  const proxySecrets = async (setting: BrowserProxySetting): Promise<ReadonlyMap<string, string>> =>
+    await readProxySecrets(
+      setting,
+      async name => {
+        const found = await kernel.secrets.resolve(name);
+        return 'refused' in found ? found : { reveal: () => found.reveal() };
+      },
+      PROXY_SECRET_NAMES,
+    );
   const launcher =
     seams.launcher ??
     new NodeSessionBrowserLauncher(
@@ -166,13 +177,12 @@ export function buildBrowsers(
       {
         workerRefusal: () => ('refused' in command ? command.refused : undefined),
         mode: async () => config()?.mode ?? 'headless',
-        // GAP: the Vault has no port that hands Browsers a proxy credential (use, never read), so a proxy that
-        // names `${secret:…}` credentials refuses the launch rather than going around the proxy.
-        // An identity's own proxy first, the machine's otherwise.
+        // An identity's own proxy first, the machine's otherwise. Its `${secret:…}` sign-in is read here, at the moment of the
+        // launch, to answer the proxy's challenge; a secret it may not read, or that is not held, refuses the launch.
         proxy: async identity => {
           const current = config();
           const setting = current?.identities?.[identity]?.proxy ?? current?.proxy;
-          return setting === undefined ? undefined : resolveBrowserProxy(setting, new Map());
+          return setting === undefined ? undefined : resolveBrowserProxy(setting, await proxySecrets(setting));
         },
         engine: identity => engineFor(config()?.identities?.[identity]?.engine ?? config()?.engine),
         // Stealth (docs/browser-mode.md): the machine switch in EFFECT (a held `on` is not read) is on, and this identity has not
@@ -336,8 +346,7 @@ export function buildBrowsers(
   // ── the proxy test and state ─────────────────────────────────────────────────────────────────────────────────
   const tester = new BrowserProxyTester({
     saved: async () => config()?.proxy,
-    // GAP: as above, no Vault port reads a proxy credential for Browsers; a proxy with credentials tests as `secret`.
-    secrets: async () => new Map(),
+    secrets: async setting => await proxySecrets(setting),
     probe: proxyProbe,
     now: () => kernel.clock.nowMs(),
   });
