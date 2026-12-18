@@ -30,6 +30,8 @@ export const SETTINGS_FILE_NOT_UNDERSTOOD =
 /** A section's `key: value` lines, two spaces in. Anything else under a section is not understood. */
 const NESTED = /^( {2,}|\t)([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/u;
 const TOP = /^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/u;
+/** One item of a list under a key (`    - owner/name`); only the repository order has one. */
+const LIST_ITEM = /^( {2,}|\t)-[ \t]+(.*)$/u;
 
 /** The text of one scalar: a double-quoted JSON-style string, a single-quoted one, or a bare word. `undefined` for none. */
 const scalar = (raw: string): string | undefined => {
@@ -56,8 +58,9 @@ const scalar = (raw: string): string | undefined => {
  * schema refuses), so the caller never rewrites a file it could not read whole.
  */
 export function parseSettingsText(text: string): { settings: ProjectSettings } {
-  const sections: Record<string, Record<string, string | undefined>> = {};
-  let current: Record<string, string | undefined> | undefined;
+  const sections: Record<string, Record<string, string | string[] | undefined>> = {};
+  let current: Record<string, string | string[] | undefined> | undefined;
+  let lastKey: string | undefined;
   try {
     for (const line of text.split(/\r?\n/u)) {
       if (line.trim() === '') continue;
@@ -67,12 +70,23 @@ export function parseSettingsText(text: string): { settings: ProjectSettings } {
       if (top?.[1] !== undefined) {
         if ((top[2] ?? '').trim() !== '' && !(top[2] ?? '').trim().startsWith('#')) throw new Error('inline');
         current = {};
+        lastKey = undefined;
         sections[top[1]] = current;
+        continue;
+      }
+      const item = LIST_ITEM.exec(line);
+      if (item?.[2] !== undefined) {
+        const held = lastKey === undefined ? undefined : current?.[lastKey];
+        const value = scalar(item[2]);
+        if (current === undefined || lastKey === undefined || value === undefined || typeof held === 'string')
+          throw new Error('shape');
+        current[lastKey] = [...(held ?? []), value];
         continue;
       }
       const nested = NESTED.exec(line);
       if (nested?.[2] === undefined || current === undefined) throw new Error('shape');
       current[nested[2]] = scalar(nested[3] ?? '');
+      lastKey = nested[2];
     }
     const clean = Object.fromEntries(
       Object.entries(sections).map(([name, values]) => [

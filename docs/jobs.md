@@ -2,8 +2,8 @@
 
 A **job** is a non-interactive command that Ferretry keeps for a ferret, so a long watcher or build survives the agent being moved,
 restarted or killed. It has three parts: the keeper and the `fy job` verbs, how moves and restarts treat jobs ([below](#moves-and-restarts)),
-and how agents are told to use it ([below](#how-agents-are-told)). **There are no hooks of any kind**: agents are taught to use `fy job run`
-by instruction alone.
+and how agents are told to use it ([below](#how-agents-are-told)). **No hook starts or routes a job**: agents are taught to use `fy job run`
+by instruction alone. (A harness's own hooks do exist, as state signals only: they tell the Warden a turn ended or a prompt is waiting, and never run or route a job. [Claude's report hooks](./launch-settings.md#a-claude-ferrets-own-hooks-report-its-state) are the first; job routing through a hook is not built.)
 
 ## Who owns what
 

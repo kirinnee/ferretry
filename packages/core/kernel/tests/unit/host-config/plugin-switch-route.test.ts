@@ -18,6 +18,7 @@ const port = (name: string) => ({ [name]: { name } });
 /** `streaming` needs nothing; `voice` needs `speech` (provided by `speaker`); `board` and `agenda` are the work pair; `gate` is core. */
 const MANIFESTS: readonly SwitchableManifest[] = [
   { id: 'gate', title: 'Gate', core: true },
+  { id: 'chat', title: 'Chat', core: false, chatSet: true },
   { id: 'streaming', title: 'Live replies', core: false },
   { id: 'speaker', title: 'Speaker', core: false, provides: port('speech') },
   { id: 'voice', title: 'Voice', core: false, needs: port('speech') },
@@ -55,14 +56,15 @@ function world(
     },
   } as unknown as Admission;
   const running = options.running ?? { streaming: true, speaker: true, voice: true, board: false, agenda: false };
-  const handler = pluginSwitchRoute({
+  const routes = pluginSwitchRoute({
     writer: () => (options.writer === undefined ? files.writer() : options.writer(files.writer())),
     admission: () => gate,
     home: HOME,
     binary: 'fy',
     manifests: () => MANIFESTS,
     running: id => running[id],
-  })['POST /v1/plugins/switch'];
+  });
+  const handler = routes['POST /v1/plugins/switch'];
   const call = (body: unknown) =>
     ({
       request: {
@@ -75,7 +77,13 @@ function world(
       } satisfies ApiRequest,
       params: new Map<string, string>(),
     }) as never;
-  return { asked, files, fs, post: (body: unknown) => handler(call(body)) };
+  return {
+    asked,
+    files,
+    fs,
+    post: (body: unknown) => handler(call(body)),
+    plan: () => routes['GET /v1/plugins/simple'](call(undefined)),
+  };
 }
 
 const json = (response: { body: string }) => JSON.parse(response.body) as Record<string, unknown>;
@@ -164,6 +172,30 @@ describe('what a switch is refused for, before anything is read or written', () 
     expect(json(await plural.post({ id: 'voice', to: 'on', withNeeds: true }))).toMatchObject({
       ids: ['voice', 'speaker'],
     });
+  });
+});
+
+describe('while simple mode is on', () => {
+  test('a switch is written but says it changes nothing: simpleMode is on the answer and no restart is asked', async () => {
+    const w = world();
+    await w.files.reload();
+    await w.files.write('kernel', PluginsConfig, undefined, 'simple: on\n');
+    const done = json(await w.post({ id: 'streaming', to: 'off' }));
+    expect(done).toMatchObject({ outcome: 'applied', simpleMode: true, restartNeeded: false });
+    const again = json(await w.post({ id: 'streaming', to: 'off' }));
+    expect(again).toMatchObject({ outcome: 'unchanged', simpleMode: true, restartNeeded: false });
+    const normal = world();
+    await normal.files.reload();
+    expect(json(await normal.post({ id: 'streaming', to: 'off' }))).not.toHaveProperty('simpleMode');
+  });
+
+  test('GET /v1/plugins/simple lists the running plugins that go off and everything that stays', async () => {
+    const w = world();
+    const answer = json(await w.plan()) as { goesOff: { id: string }[]; stays: { id: string }[] };
+    expect(answer.goesOff.map(plugin => plugin.id)).toEqual(['streaming', 'speaker', 'voice']);
+    expect(answer.stays.map(plugin => plugin.id)).toEqual(['gate', 'chat']);
+    const declared = kernelManifest.actions?.routes.find(route => route.key === 'GET /v1/plugins/simple');
+    expect(declared?.minimum).toBe('operator');
   });
 });
 

@@ -204,6 +204,8 @@ export interface StuckInputTold {
   readonly press?: StuckInputPress;
   /** When the ferret was marked stalled and named on the machine notice. */
   readonly noticedAt?: string;
+  /** The lead that was told instead of the owner's list; absent when the owner's list holds it. */
+  readonly lead?: string;
 }
 
 /** Keyed by session id, kept while the ferret is flagged. */
@@ -222,12 +224,14 @@ export type StuckInputStep =
 /**
  * What to do this sweep: press once for a new episode; name a ferret on the notice once its press did not
  * submit the text (or the flag outlived a press that said it did); and take off the notice every ferret no
- * longer flagged. Nothing is pressed or noticed while the Warden is off; recoveries are cleared either way.
+ * longer flagged. Nothing is pressed or noticed while the Warden is off; recoveries are cleared either way. A notice
+ * told to a lead that is gone since (`leadGone`) is made again, so a still-stuck ferret never reaches nobody.
  */
 export function planStuckInput(input: {
   readonly stuck: readonly { readonly sessionId: string; readonly sendId: string }[];
   readonly memory: StuckInputMemory;
   readonly enabled: boolean;
+  readonly leadGone?: (lead: string) => boolean;
 }): { readonly steps: readonly StuckInputStep[]; readonly recovered: readonly string[] } {
   const flagged = new Set(input.stuck.map(each => each.sessionId));
   const recovered = Object.keys(input.memory).filter(sessionId => !flagged.has(sessionId));
@@ -240,7 +244,8 @@ export function planStuckInput(input: {
       continue;
     }
     // An empty box at the press proved nothing is held now: never noticed on that.
-    if (told.noticedAt === undefined && told.press !== 'absent')
+    const orphaned = told.noticedAt !== undefined && told.lead !== undefined && input.leadGone?.(told.lead) === true;
+    if ((told.noticedAt === undefined || orphaned) && told.press !== 'absent')
       steps.push({ kind: 'notice', sessionId, sendId, ...(told.press === undefined ? {} : { press: told.press }) });
   }
   return { steps, recovered };

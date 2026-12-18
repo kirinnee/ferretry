@@ -635,3 +635,27 @@ describe('the liveness reflex', () => {
     should(subject.spawns[0]?.prompt).containEql('recommend RESTART');
   });
 });
+
+describe('an act the sweep did not make', () => {
+  it('should list a command prompt Warden answered under Recent actions and count it as cleared', async () => {
+    // Arrange
+    const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })] });
+
+    // Act
+    await subject.service.noteAct({
+      at: '2026-12-17T10:00:00.000Z',
+      sessionId: 's1',
+      action: 'approve_command',
+      outcome: 'done',
+      by: 'warden',
+      actor: 'auto',
+      detail: 'Pressed Yes on a command prompt: a plain read-only command.',
+    });
+
+    // Assert
+    should(subject.state().actions?.[0]).match({ action: 'approve_command', outcome: 'done', by: 'warden' });
+    const day = subject.state().daily?.find(entry => entry.day === '2026-12-17');
+    should(day?.cleared).match({ auto: 1 });
+    should(day?.acts).match([{ action: 'approve_command', outcome: 'done', auto: 1 }]);
+  });
+});

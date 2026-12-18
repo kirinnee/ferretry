@@ -540,6 +540,15 @@ function applyAccountChange(
       }
       return `Enable runtime ${change.name}`;
     }
+    case 'runtime.channel': {
+      if (model.runtimes[change.name] === undefined) return refuse(`no runtime ${change.name} exists on this machine`);
+      const target = draft.runtimes[change.name] as Record<string, unknown>;
+      // `default` is the key left out, so a later change of what `default` means still reaches this runtime.
+      if (change.channel === 'default') delete target.channel;
+      else target.channel = change.channel;
+      consequences.push('Ferrets already running keep their way of talking until they restart; new ones follow this.');
+      return `Set how runtime ${change.name} replies`;
+    }
     case 'credential.remove':
       return removeCredential(model, draft, change, facts, consequences);
     default:
@@ -837,6 +846,7 @@ function putRuntime(
     ...(model.runtimes[change.name]?.compactAt === undefined
       ? {}
       : { compactAt: model.runtimes[change.name]?.compactAt }),
+    ...(model.runtimes[change.name]?.channel === undefined ? {} : { channel: model.runtimes[change.name]?.channel }),
     ...((exists ? model.runtimes[change.name]?.namedByOwner : change.namedByOwner) === undefined
       ? {}
       : { namedByOwner: true }),

@@ -338,6 +338,30 @@ describe('Copilot private launches', () => {
     expect(f.calls.filter(call => !call.args.includes('--version'))).toEqual([]);
   });
 
+  test('replyDraft is offered, reads the deltas after the last block end from the proved events file, and ends with the final message', async () => {
+    const f = await fixture({ redaction: standIn({ big: 0, sliced: 0 }, true) });
+    const signal = new AbortController().signal;
+    expect(f.harness.replyDraft).toBeDefined();
+    // Nothing proved yet: a refusal the daemon reads as "no draft".
+    await expect(f.harness.replyDraft?.(f.spec.ferret, signal)).rejects.toThrow('no proved session');
+    f.seed();
+    // The fixture's only delta is followed by its final message: nothing is in flight.
+    expect(await f.harness.replyDraft?.(f.spec.ferret, signal)).toBeUndefined();
+    const line = (id: string, type: string, data: unknown) =>
+      JSON.stringify({ id, type, timestamp: '2026-11-28T08:00:07.000Z', data });
+    f.seed(
+      SESSION,
+      [
+        line('u', 'user.message', { content: 'go' }),
+        line('d1', 'assistant.message_delta', { deltaContent: 'Two ' }),
+        line('d2', 'assistant.message_delta', { deltaContent: `files ${SECRET}` }),
+      ].join('\n'),
+    );
+    expect(await f.harness.replyDraft?.(f.spec.ferret, signal)).toEqual({ id: 'd1', text: `Two files ${MASKED}` });
+    expect(f.calls.filter(call => !call.args.includes('--version'))).toEqual([]);
+    await f.host.stop();
+  });
+
   test("a ferret with no proved session reads nothing and another ferret's session is never reached", async () => {
     const f = await fixture();
     f.seed();

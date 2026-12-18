@@ -34,6 +34,8 @@ import {
   type McpOAuthCompletion,
   McpOAuthCompleteRequestSchema,
   McpOAuthCompletionSchema,
+  McpOAuthRefreshedSchema,
+  type McpOAuthRefreshed,
   type McpOAuthConnectionList,
   McpOAuthConnectionListSchema,
   type McpOAuthFlow,
@@ -44,6 +46,9 @@ import {
   McpOAuthSignedOutSchema,
   type McpOAuthStartRequest,
   McpOAuthStartRequestSchema,
+  McpSwitchRequestSchema,
+  type McpSwitched,
+  McpSwitchedSchema,
   type SessionMcpAdded,
   SessionMcpAddedSchema,
   type SessionMcpMachineAdded,
@@ -70,6 +75,7 @@ const CHECK_ROUTE = 'POST /v1/mcp/check' as const;
 const SIGN_INS_ROUTE = 'GET /v1/mcp/auth' as const;
 const START_ROUTE = 'POST /v1/mcp/auth/:component' as const;
 const SIGN_OUT_ROUTE = 'DELETE /v1/mcp/auth/:component' as const;
+const REFRESH_ROUTE = 'POST /v1/mcp/auth/:component/refresh' as const;
 const FINISH_ROUTE = 'POST /v1/mcp/auth/flows/:flowId' as const;
 const CANCEL_ROUTE = 'DELETE /v1/mcp/auth/flows/:flowId' as const;
 
@@ -120,6 +126,21 @@ export const approveMcpServer = async (
     }),
   );
 
+/** Switches one catalog row on or off for one ferret or its whole project (`null` clears the switch). */
+export const switchMcpServer = async (
+  client: McpClient,
+  ferretId: string,
+  id: string,
+  scope: 'ferret' | 'project',
+  on: boolean | null,
+): Promise<McpSwitched> =>
+  McpSwitchedSchema.parse(
+    await client.call('POST /v1/ferrets/:ferretId/mcp/servers/switch', {
+      params: { ferretId },
+      body: McpSwitchRequestSchema.parse({ id, scope, on }),
+    }),
+  );
+
 /** Where every `auth: oauth` server on this machine stands. */
 export const readMcpSignIns = async (client: McpClient, press: ReadPress = {}): Promise<McpOAuthConnectionList> =>
   McpOAuthConnectionListSchema.parse(await client.call(SIGN_INS_ROUTE, press));
@@ -153,6 +174,10 @@ export const finishMcpSignIn = async (
 /** Ends one sign-in that has not finished. `cancelled: false` means there was nothing left to end. */
 export const cancelMcpSignIn = async (client: McpClient, flowId: string): Promise<McpOAuthFlowCancelled> =>
   McpOAuthFlowCancelledSchema.parse(await client.call(CANCEL_ROUTE, { params: { flowId } }));
+
+/** Renews one sign-in now, with no browser; `outcome` says what happened, and a failed renewal comes back as the connection saying why. */
+export const refreshMcpSignIn = async (client: McpClient, component: string): Promise<McpOAuthRefreshed> =>
+  McpOAuthRefreshedSchema.parse(await client.call(REFRESH_ROUTE, { params: { component } }));
 
 /** Deletes one server's stored tokens, asking the provider to revoke them when it can. */
 export const signOutMcp = async (client: McpClient, component: string): Promise<McpOAuthSignedOut> =>

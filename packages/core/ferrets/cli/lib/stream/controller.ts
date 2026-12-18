@@ -6,6 +6,7 @@ import {
   renderFleetStreamIdle,
   renderStreamCaughtUp,
   renderStreamIdle,
+  renderStreamReset,
 } from './render.ts';
 
 /** Flags accepted by `fy stream`. */
@@ -67,6 +68,19 @@ export class StreamController {
             );
           positions.set(event.sessionId, event.sequence);
           this.out.success(options.json === true ? JSON.stringify(event) : renderEvent(event));
+          return;
+        }
+        if (frame.kind === 'reset') {
+          // Too far behind to be replayed: the daemon skipped the gap. Say so, move the cursor, and read nothing again.
+          const position = positions.get(frame.reset.sessionId);
+          if (ferretId === undefined || frame.reset.sessionId !== ferretId || position === undefined)
+            throw new Error('the daemon returned a reset for a ferret this stream does not follow');
+          if (frame.reset.after <= position)
+            throw new Error(
+              `the daemon returned a reset to #${frame.reset.after} for ${ferretId} that does not pass #${position}`,
+            );
+          positions.set(ferretId, frame.reset.after);
+          note(renderStreamReset(ferretId, frame.reset.after));
           return;
         }
         // A live readout or a transcript note is only sent to a stream that asked for one; this one never does.

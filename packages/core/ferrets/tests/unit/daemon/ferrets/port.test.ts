@@ -82,7 +82,10 @@ test('M3 through the port, the callbacks a resume may carry reach the service, a
   });
   await port.resume('f1' as never, 'hi', { origin: PERSON_ORIGIN });
 
-  expect(seen).toEqual([{ origin: PERSON_ORIGIN, decided, onCarried }, { origin: PERSON_ORIGIN }]);
+  expect(seen).toEqual([
+    { origin: PERSON_ORIGIN, causeActor: { kind: 'plugin', id: 'board' }, decided, onCarried },
+    { origin: PERSON_ORIGIN, causeActor: { kind: 'plugin', id: 'board' } },
+  ]);
 });
 
 test('through the port, stop’s 4th cause argument is ignored: a plugin cannot stamp an end cause', async () => {

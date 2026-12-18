@@ -197,6 +197,7 @@ export {
   type AppHookProvider,
   type AppHookProviders,
   useAppHook,
+  useCompiledPlugins,
   usePluginOffered,
 } from './shell/app-hooks.ts';
 /** @public This device's theme, read on any screen, daemon-less ones included (§5.2: a device setting; shell contract S9). */
@@ -360,7 +361,17 @@ export {
   TableViewPreferenceStore,
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
-export { type ProseProps, ProseView } from './prose/prose-view.tsx';
+export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
+export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
+export {
+  browserHeightStorage,
+  deviceHeights,
+  type HeightStorage,
+  heightKey,
+  RENDERED_HEIGHT_KEY,
+  RenderedHeights,
+} from './prose/rendered-height.ts';
 export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
 export {
   escapeHtml,

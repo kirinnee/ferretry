@@ -16,6 +16,7 @@ export {
 export * from './app-hooks.ts';
 export * from './callsign.ts';
 export * from './compaction-text.ts';
+export * from './context-window.ts';
 export * from './agent-address.ts';
 export * from './file-reference.ts';
 export * from './instructions-report.ts';

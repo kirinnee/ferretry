@@ -51,3 +51,44 @@ describe('fy project move (the CLI gateway)', () => {
     await expect(gateway.move(RECORD.id, { folder: 'moved' })).rejects.toThrow();
   });
 });
+
+describe('the other project routes (the CLI gateway)', () => {
+  const recording = (answer: unknown) => {
+    const calls: { route: string; init?: unknown }[] = [];
+    const gateway = new ClientProjectGateway({
+      call: (route: string, init?: unknown) => {
+        calls.push({ route, init });
+        return Promise.resolve(answer);
+      },
+    } as unknown as PluginClient);
+    return { calls, gateway };
+  };
+  const ARCHIVED = { ...RECORD, archivedAt: '2026-12-17T10:00:00.000Z' };
+
+  it('lists the projects', async () => {
+    const { calls, gateway } = recording([RECORD]);
+    const answer = await gateway.projects();
+    expect(answer.map(project => project.name)).toEqual(['nitroso']);
+    expect(calls).toEqual([{ route: 'GET /v1/projects', init: undefined }]);
+  });
+
+  it('archives a project and answers the record', async () => {
+    const { calls, gateway } = recording(ARCHIVED);
+    const answer = await gateway.archive(RECORD.id);
+    expect(String(answer.archivedAt)).toBe(ARCHIVED.archivedAt);
+    expect(calls).toEqual([{ route: 'POST /v1/projects/:id/archive', init: { params: { id: RECORD.id } } }]);
+  });
+
+  it('brings an archived project back', async () => {
+    const { calls, gateway } = recording(RECORD);
+    const answer = await gateway.unarchive(RECORD.id);
+    expect(answer.archivedAt).toBeUndefined();
+    expect(calls).toEqual([{ route: 'POST /v1/projects/:id/unarchive', init: { params: { id: RECORD.id } } }]);
+  });
+
+  it('refuses an archive answer that is not a project record', async () => {
+    const { gateway } = recording({ nope: true });
+    await expect(gateway.archive(RECORD.id)).rejects.toThrow();
+    await expect(gateway.unarchive(RECORD.id)).rejects.toThrow();
+  });
+});

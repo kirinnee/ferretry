@@ -5,14 +5,9 @@
  * under its own folder's key (`phoebe..048c658abfb9`) while the sign-in knew only registered folders.
  */
 import { describe, it } from 'bun:test';
-import type { SecretName } from '@ferretry/core-vault/contract';
-import { mcpOAuthSecretNames, mcpProjectSubject } from '../../../contract/index.ts';
+import { mcpProjectSubject } from '../../../contract/index.ts';
 import should from 'should';
-import {
-  combinedMcpOAuthServers,
-  ProjectMcpLaunch,
-  ProjectMcpOAuthServers,
-} from '../../../daemon/lib/inventory/project-sign-in.ts';
+import { combinedMcpOAuthServers, ProjectMcpOAuthServers } from '../../../daemon/lib/inventory/project-sign-in.ts';
 import {
   type McpInventoryFolder,
   managedWorktreeRows,
@@ -24,16 +19,7 @@ import {
 import { McpInventoryService } from '../../../daemon/lib/inventory/service.ts';
 import { McpOAuthRefusal, McpOAuthService } from '../../../daemon/lib/oauth/service.ts';
 import { PWA_REDIRECT, testCrypto, world } from '../oauth/support.ts';
-import {
-  ACCOUNTS,
-  documentApprovals,
-  FOLDERS,
-  knownFolders,
-  MemoryDocuments,
-  PROJECT,
-  session,
-  WORKTREE,
-} from './support.ts';
+import { ACCOUNTS, FOLDERS, knownFolders, MemoryDocuments, PROJECT, session, WORKTREE } from './support.ts';
 
 const LONE = '/Users/someone/Workspace/work/PE';
 const NESTED = `${LONE}/tools/inner`;
@@ -135,7 +121,7 @@ describe('one derivation of a project server’s subject', () => {
   const ferrets = [LONE, NESTED, `${PROJECT}/src`, `${WORKTREE}/lib`, `${OTHER}/`];
 
   for (const cwd of ferrets)
-    it(`should offer, list and deliver one subject for a ferret in ${cwd}`, async () => {
+    it(`should offer and list one subject for a ferret in ${cwd}`, async () => {
       // Arrange
       const documents = new MemoryDocuments(machineFiles());
       const folders = knownFolders(FOLDERS, ferrets);
@@ -147,15 +133,6 @@ describe('one derivation of a project server’s subject', () => {
         documents,
         ferrets: { get: async () => session(cwd) },
       });
-      const renewed: SecretName[] = [];
-      const launch = new ProjectMcpLaunch({
-        accounts: async () => ACCOUNTS,
-        folders,
-        documents,
-        secrets: { held: async () => new Set() },
-        renewal: { refreshForLaunch: async names => void renewed.push(...names) },
-        approvals: documentApprovals(machineFiles()),
-      });
 
       // Act
       const offered = (await inventory.ferret('s1')).servers.flatMap(server =>
@@ -165,7 +142,6 @@ describe('one derivation of a project server’s subject', () => {
         server.signIn === undefined ? [] : [server.signIn.subject],
       );
       const listed = (await new ProjectMcpOAuthServers(folders, documents).list()).map(server => server.component);
-      await launch.forLaunch('/fy/fleet/bin/claude-work', cwd);
 
       // Assert
       should(offered).have.length(1);
@@ -173,7 +149,6 @@ describe('one derivation of a project server’s subject', () => {
       should(subject).equal(mcpFolderSubject(await folders.forCwd(cwd), 'phoebe'));
       should(listed).containEql(subject);
       should(machine).containEql(subject);
-      should(renewed).deepEqual([mcpOAuthSecretNames(subject, 'https://phoebe.example.com/mcp').access]);
     });
 
   it('should share one subject across a project and its worktree, and none with a lone folder', async () => {

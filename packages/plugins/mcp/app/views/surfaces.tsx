@@ -12,6 +12,7 @@ import { createAddMcpRowPanel } from './add-mcp-row.tsx';
 import { createComponentStatusPanel } from './component-status.tsx';
 import { McpServersPanel } from './servers-panel.tsx';
 import { McpSettings } from './servers-settings.tsx';
+import { McpSignInsSettings } from './sign-ins-settings.tsx';
 
 /**
  * Whether "Add…" is offered: the view's place (shell contract S1) says what this device may do with the two routes
@@ -40,13 +41,21 @@ const mcpSettings = (client: PluginClient): AppComponent<SettingsProps> =>
     return <McpSettings client={client} />;
   };
 
+const mcpSignInsSettings = (client: PluginClient): AppComponent<SettingsProps> =>
+  function McpSignIns(): ReactNode {
+    return <McpSignInsSettings client={client} />;
+  };
+
 export interface McpSurfaces {
   readonly panels: {
     readonly 'mcp-servers': AppComponent<PanelProps>;
     readonly 'add-mcp-row': AppComponent<PanelProps>;
     readonly 'component-status': AppComponent<PanelProps>;
   };
-  readonly settings: { readonly mcp: AppComponent<SettingsProps> };
+  readonly settings: {
+    readonly mcp: AppComponent<SettingsProps>;
+    readonly 'sign-ins': AppComponent<SettingsProps>;
+  };
 }
 
 export const createSurfaces = (client: PluginClient): McpSurfaces => ({
@@ -55,5 +64,5 @@ export const createSurfaces = (client: PluginClient): McpSurfaces => ({
     'add-mcp-row': createAddMcpRowPanel(client),
     'component-status': createComponentStatusPanel(client),
   },
-  settings: { mcp: mcpSettings(client) },
+  settings: { mcp: mcpSettings(client), 'sign-ins': mcpSignInsSettings(client) },
 });

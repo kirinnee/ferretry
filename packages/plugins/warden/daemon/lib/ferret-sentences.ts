@@ -58,6 +58,8 @@ const ACTION_DID: Readonly<Record<ActionKind, string>> = {
   stop: 'stopped this ferret',
   failover: 'moved this ferret to another login',
   close_leftover: 'closed what this ferret left running',
+  approve_command: 'pressed Yes on a command prompt it judged safe',
+  refuse_command: 'declined a command prompt it did not judge safe',
   revive: 'started this ferret again',
 };
 
@@ -69,6 +71,8 @@ const ACTION_ASKS: Readonly<Record<ActionKind, string>> = {
   stop: 'stop this ferret',
   failover: 'move this ferret to another login',
   close_leftover: 'close what this ferret left running',
+  approve_command: 'press Yes on a command prompt',
+  refuse_command: 'decline a command prompt',
   revive: 'start this ferret again',
 };
 

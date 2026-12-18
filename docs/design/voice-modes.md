@@ -627,6 +627,10 @@ need</say>`. No code, paths, lists or IDs inside `<say>`. Write everything else 
 
 ### 5.3 What voice chat reads, and the fallback
 
+A reply that is still being written reaches the chat as a draft row, and the message that replaces it carries the draft's `speechId`; the
+reader follows a row by `speechId ?? id`, so lines a draft already spoke are never spoken again ([Reply streaming](../reply-streaming.md),
+[Reply voice](../voice/reply-voice.md)).
+
 | What arrives                                     | What is read                                                                                                                       |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
 | a `<say>` in the turn's **first** assistant text | read **at once**, while the ferret works (mic stays closed; the panel shows "Working")                                             |

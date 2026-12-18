@@ -23,7 +23,7 @@ class Sessions implements FerretProjectFactSource {
   }
 }
 
-const registry: ProjectRegistry = { projects: async () => PROJECTS };
+const registry: ProjectRegistry = { projects: async () => PROJECTS, repoOrder: async () => [] };
 const repositories: RepositoryProbe = {
   commonDirectory: async folder => (folder.startsWith('/worktrees/ferretry') ? '/work/ferretry/.git' : null),
 };

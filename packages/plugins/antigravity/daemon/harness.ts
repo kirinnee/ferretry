@@ -7,16 +7,22 @@ import {
   type Harness,
   type HarnessInstallSource,
   type LaunchSpec,
+  type AcpLaunch,
   type Runner,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
+import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { ANTIGRAVITY_RELEASE_HOST, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
-import { ANTIGRAVITY_HOME_ENV, isolatedCommand } from './lib/environment.ts';
+import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_SETTABLE_NAMES, isolatedCommand } from './lib/environment.ts';
 import { ANTIGRAVITY_FACTS, antigravityHomes } from './lib/home.ts';
-import { antigravityModels, modelSlug } from './lib/models.ts';
+import { antigravityModels, modelChoice, modelSlug } from './lib/models.ts';
 import { ANTIGRAVITY_PROGRAM, ANTIGRAVITY_VERSION } from './lib/release.ts';
 import { antigravityScreen } from './lib/screen.ts';
+
+/** The sentence an ACP start gives when the ferret's private home holds no agy sign-in: it never hangs waiting for one. */
+export const ANTIGRAVITY_ACP_SIGNED_OUT =
+  'This Antigravity ferret runs over ACP, which has no terminal to sign in from, and its private home holds no agy sign-in (a sign-in made from the app is not shared with ferrets yet). Turn off "acp" in harness-antigravity.yaml and start a new ferret to sign in from its terminal.';
 
 /** What agy answers to `--version` that this plugin can name: the first dotted number. */
 const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;
@@ -24,6 +30,7 @@ const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;
 export function antigravityHarness(
   kernel: KernelPorts,
   config: () => HarnessConfig,
+  acp: () => AcpApi | undefined,
   install: typeof installPinnedProgram = installPinnedProgram,
 ): Harness {
   const homes = antigravityHomes(kernel);
@@ -77,11 +84,64 @@ export function antigravityHarness(
       : { found: true as const, ...discovered };
   };
   /**
-   * agy cannot be told a conversation id and its pane never reports one, so a start records none; Ferrets then starts a NEW
-   * conversation on every relaunch (README: Known gaps). A resume of an id somebody did record is `--conversation <id>`.
+   * `acp: true`, a ferret created on the ACP runner: agy runs as an ACP agent (`agy acp`, stdio) with no pane, a real transcript, and a
+   * session id the runner records, so a relaunch RESUMES the conversation (`session/resume`, which agy offers and which replays
+   * nothing). Its permission prompts arrive as ACP requests: `skip` lets the runner take the one-time allow, `auto` holds them for a
+   * person. The model and its effort are agy's own `model` and `thought_level` options, set once the session exists. There is no pane
+   * to sign in from, so a home with no agy token is refused in one sentence, before anything starts.
    */
-  const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
-    if (spec.harness !== 'antigravity') throw new LaunchRefusal('This launch is not for Antigravity');
+  const launchAcp = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
+    const port = acp();
+    if (port === undefined) throw new LaunchRefusal('The ACP runner is not available for Antigravity');
+    const installed = await probe();
+    if (installed === undefined) return err('unavailable' as const);
+    discovered = installed;
+    await homes.prepareHome(spec);
+    if (!(await homes.hasToken(spec.ferret))) throw new LaunchRefusal(ANTIGRAVITY_ACP_SIGNED_OUT);
+    // The runner starts only programs and variables a harness named: these, exactly.
+    port.trust([installed.binary]);
+    port.trustEnvironment(ANTIGRAVITY_SETTABLE_NAMES);
+    const choice = spec.model === undefined ? undefined : modelChoice(spec.model, spec.effort);
+    const acpLaunch: AcpLaunch = {
+      // agy reads its MCP servers from the profile prepareHome writes (its ACP server declares no MCP transport of its own).
+      mcpServers: [],
+      resume: 'session/resume',
+      permissions: config().permissionMode === 'skip' ? 'allow-once' : 'ask',
+      ...(choice === undefined ? {} : { config: choice }),
+    };
+    const run: RunSpec = {
+      ferret: spec.ferret,
+      command: isolatedCommand(spec.home, installed.binary, ['acp']),
+      cwd: spec.folder,
+      env,
+      harness: 'antigravity',
+      acp: acpLaunch,
+    };
+    // A relaunch asks for `session/resume` first (agy offers it and it replays nothing), then `session/load` (which replays; the runner
+    // drops the replay). agy answers both with an error for a session it no longer has (README: Known gaps): the relaunch then
+    // starts a NEW conversation, as the pane route always did, and its new session id is the one recorded.
+    const reopen = async (how: AcpLaunch['resume']) =>
+      resume === undefined ? undefined : await runner.resume({ ...run, acp: { ...acpLaunch, resume: how } }, resume);
+    const resumed = await reopen('session/resume');
+    const loaded = resumed?.ok === false ? await reopen('session/load') : resumed;
+    const reopened = loaded?.ok === true ? loaded : undefined;
+    // agy may carry on a turn that was cut off by itself once the session is attached: cancel it (through the runner's own
+    // stop, asked even when the agent looks idle, since the resumed turn may not have spoken yet), so the ferret starts idle.
+    if (reopened !== undefined)
+      await runner
+        .stopTurn?.(reopened.value.handle, { key: 'Escape', whenIdle: true }, spec.ferret)
+        .catch(() => undefined);
+    const running = reopened ?? (await runner.start(run));
+    if (!running.ok) return running;
+    const harnessConversation = reopened === undefined ? await port.session(spec.ferret) : resume;
+    return ok({ running: running.value, ...(harnessConversation === undefined ? {} : { harnessConversation }) });
+  };
+  /**
+   * The default: agy runs in a tmux pane. It cannot be told a conversation id and its pane never reports one, so a start records
+   * none; Ferrets then starts a NEW conversation on every relaunch (README: Known gaps). A resume of an id somebody did record is
+   * `--conversation <id>`.
+   */
+  const launchPane = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
     const installed = await probe();
     if (installed === undefined) return err('unavailable' as const);
     discovered = installed;
@@ -104,8 +164,20 @@ export function antigravityHarness(
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
     return running.ok ? ok({ running: running.value }) : running;
   };
+  /** Which route a launch takes is the ferret's own, never the live setting: the runner its record names (chosen once, at creation). */
+  const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
+    if (spec.harness !== 'antigravity') throw new LaunchRefusal('This launch is not for Antigravity');
+    return runner.key === 'acp'
+      ? await launchAcp(spec, runner, env, resume)
+      : await launchPane(spec, runner, env, resume);
+  };
   return {
     key: 'antigravity',
+    // A pane, unless the owner chose the ACP route (`acp: true`): then a NEW ferret's record names the ACP runner. Existing ferrets keep
+    // the runner their record names, and every member below follows that, not this setting.
+    get runner() {
+      return (config().acp ? 'acp' : undefined) as 'acp';
+    },
     screenReader: antigravityScreen,
     facts: ANTIGRAVITY_FACTS,
     stagesRelaunch: true,
@@ -149,14 +221,23 @@ export function antigravityHarness(
         reason: 'Antigravity messages are typed into its pane by Ferrets; it has no documented send path of its own',
       };
     },
-    // agy documents no conversation file on disk, so there is nothing to read; the CLI's own --output-format json is
-    // for `-p` runs, which a ferret's pane is not. Empty answers, not guesses.
-    transcript: {
-      read: async () => [],
-      follow: async function* () {},
-      find: async () => undefined,
+    // Named for EVERY ferret, never from the live setting: Ferrets reads it as a property, with no ferret to ask, so a setting-shaped
+    // answer would give an ACP ferret no Stop once the setting is turned off. For an ACP ferret the runner turns the stop into
+    // `session/cancel` (never a key); for a pane ferret it is Escape, pressed only while the pane shows work (`safeWhenIdle: false`),
+    // where a pane agy had no Stop before (README: Known gaps).
+    turnStop: { key: 'Escape', safeWhenIdle: false },
+    // NO `inject`: Ferrets decides how a message is sent by whether the harness HAS one, so any `inject` would change every send to
+    // a default pane ferret (it would be answered busy and queued, and a Retry at an idle pane refused). An ACP ferret needs none:
+    // the ACP runner's own `deliver` and `queue` are `session/prompt`, held in its own queue while a turn runs.
+    // The members below ask the ACP runner about THIS ferret: it answers only for a ferret it runs, so a pane ferret gets nothing
+    // from them whatever the setting says (there is no draft and no transcript).
+    // The reply agy is writing now, straight from the ACP runner's memory (reply streaming).
+    async replyDraft(ferret) {
+      return acp()?.draft(ferret);
     },
-    usage: { turns: async () => [] },
+    // Over ACP the transcript is Ferretry's own `acp-v1` record of the session; a pane's conversation is not readable (empty answers, not guesses).
+    ...acpHarnessReaders(kernel, acp),
+    // agy's own conversations live in each ferret's private home; none is the owner's own history to import.
     conversations: { list: async () => [] },
   };
 }

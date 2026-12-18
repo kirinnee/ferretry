@@ -329,6 +329,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         'reads (never closes: the child handle owns it) the raw descriptor the spawn port hands over as the frame pipe of a speech host (extraPipes): no kernel port reads a descriptor, and the frames must not share stdout with the output of a native library',
     },
     {
+      pkg: 'mcp',
+      folder: 'daemon/worker/mcp-wrapper.ts',
+      reason:
+        "the MCP wrapper is its own child process, outside the daemon's loop: it serves one signed-in server's address, calls that server (fetch) and reads the process's own clock and timers; it takes everything (the server, where to listen, the token) from its stdin and writes its two events to stdout, and the kernel's ports are the daemon's, not a child's",
+    },
+    {
       pkg: 'voice',
       folder: 'daemon/worker/voice-host.ts',
       reason:

@@ -541,7 +541,7 @@ describe('a runtime wrapper, run', () => {
     should(result.harness).match(/^HOME=.*\/person\n/);
   });
 
-  it('should trust the physical launch folder with exactly the measured Codex override, quotes and backslashes included', async () => {
+  it('should trust the physical launch folder and mark every folder above it untrusted, with exactly the measured Codex override, quotes and backslashes included', async () => {
     // Arrange
     const { run, cwd } = await withWrapper(
       {
@@ -559,12 +559,15 @@ describe('a runtime wrapper, run', () => {
     should(result.status).equal(0);
     // `cwd` is already physical: its parent came from realpath (which Bun mis-resolves for a name holding a backslash).
     const args = (result.harness as string).split('\n').slice(1, -1);
+    // The folder, then each folder above it (not `/`).
+    const folders: string[] = [];
+    for (let at = cwd; at !== '/' && at !== ''; at = at.slice(0, Math.max(at.lastIndexOf('/'), 0))) folders.push(at);
     should(args).eql([
       '--no-alt-screen',
       '-c',
       CODEX_QUESTIONS_OFF_OVERRIDE,
       '-c',
-      `projects={${tomlString(cwd)}={trust_level="trusted"}}`,
+      `projects={${folders.map((folder, at) => `${tomlString(folder)}={trust_level="${at === 0 ? 'trusted' : 'untrusted'}"}`).join(',')}}`,
       'resume',
       '--last',
     ]);

@@ -120,6 +120,7 @@ import {
   kernelTools,
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
+import { claimedSegmentsOf } from './router.ts';
 import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
@@ -356,6 +357,8 @@ export interface HostOptions {
   readonly enabled?: (id: string) => boolean;
   /** The generated contract hash per package (§9.6): the effective hash, or with `'member'` the member-surface hash. */
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
+  /** The hash of a plugin's client half as this release compiled it (the generated registry), for the plugins port. */
+  readonly clientHash?: (id: string) => string | undefined;
   readonly instructionText?: (plugin: string, path: string) => string | undefined;
   /** The local listener (Unix socket + loopback port); started at step 7. */
   readonly listen?: (host: RunningHost) => Promise<Listening>;
@@ -673,8 +676,10 @@ async function bootLocked(
 
   // 1. Check the enabled graph.
   phases.mark('check');
+  const chatSet = new Set(manifests.filter(manifest => manifest.chatSet === true).map(manifest => manifest.id));
+  const simpleKeeps = (id: string): boolean => pluginsYaml?.simple !== 'on' || chatSet.has(id);
   const yamlEnabled = (id: string): boolean =>
-    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id));
+    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id, chatSet.has(id)));
   const planWith = (on: (id: string) => boolean) => {
     const planned = HookEngine.plan(
       manifests.filter(manifest => on(manifest.id)),
@@ -755,7 +760,7 @@ async function bootLocked(
       // `work` not on, Board and Agenda stay off here too. A work plugin's OWN `off` line is recovered like any other.
       const workOn = pluginsYaml?.work === 'on';
       const fallback = (id: string): boolean =>
-        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)));
+        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)) && simpleKeeps(id));
       const kept = planWith(fallback);
       if (kept.stranded.length === 0) {
         const turnedOff = manifests.filter(
@@ -1165,6 +1170,24 @@ async function bootLocked(
           if (frozen === undefined) throw new TypeError('the post-build snapshot is read after build, not during it');
           return frozen;
         },
+      },
+      plugins: {
+        // The live table AND every route any compiled-in plugin declares, switched off or not: an added plugin must not take
+        // the first segment a built-in plugin owns, because turning that plugin on later would put two owners on one name.
+        claimedSegments: () =>
+          claimedSegmentsOf([...routes, ...manifests.flatMap(entry => entry.actions?.routes ?? [])]),
+        inventory: () =>
+          manifests.map(entry => {
+            const status = records.get(entry.id)?.status;
+            const clientHash = options.clientHash?.(entry.id);
+            return {
+              id: entry.id,
+              version: entry.version,
+              core: entry.core,
+              on: status === 'serving' || status === 'skeleton' || status === 'damaged',
+              ...(clientHash === undefined ? {} : { clientHash }),
+            };
+          }),
       },
       lifecycle,
       contract: {

@@ -1,5 +1,5 @@
 import type { Instant } from '@ferretry/std';
-import type { ProjectInfo, ProjectsFile } from '../../contract/index.ts';
+import type { ProjectInfo, ProjectsFile, ProjectTombstone } from '../../contract/index.ts';
 import type { ReportProgress } from '../features/jobs/index.ts';
 
 /**
@@ -54,6 +54,8 @@ export interface ProjectFolders {
 export interface RegistryStore {
   /** Throws when the file is damaged: "missing" is the empty registry, "damaged" is evidence we cannot read. */
   read(): Promise<readonly ProjectInfo[]>;
+  /** The deleted projects the registry remembers, newest last. Throws when the file is damaged, like `read`. */
+  tombstones(): Promise<readonly ProjectTombstone[]>;
   update(change: (current: ProjectsFile) => ProjectsFile): Promise<void>;
 }
 

@@ -51,7 +51,6 @@ const composer = (acp: boolean) =>
     mcpFormat: () => 'json',
     mcpAcp: () => acp,
     layered: async () => new Set(ITEMS.keys()),
-    project: async () => ({ root: '', servers: {}, env: {} }),
   });
 const configs = (parts: readonly LaunchPart[]) =>
   Object.fromEntries(parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, part.config]] : [])));
@@ -105,6 +104,8 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },
         clock: { nowMs: () => 0 },
+        lifecycle: { onStop: () => undefined },
+        state: { read: async () => ({ ok: true, value: undefined }), write: async () => undefined },
         roots: { root: () => ({ resolve: () => ({ ok: false }) }) },
       } as unknown as DaemonContext<typeof manifest>['kernel'],
     } as DaemonContext<typeof manifest>);

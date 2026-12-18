@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
+import { windowOf } from '@ferretry/core-ferrets/contract';
 import { checkedBuiltInModelCatalogs, checkedBuiltInPresets } from '../../../daemon/lib/built-ins.ts';
 import { PRESET_ENV_NAMES } from '../../../contract/preset-env-names.ts';
 import manifest from '../../../manifest.ts';
@@ -91,6 +92,19 @@ describe('the newest models this machine can use', () => {
       'claude-haiku-5-5',
     ]);
     should(ids('openai', 'codex')).containDeep(['gpt-6.2-sol', 'gpt-6.1-sol']);
+  });
+
+  it('should not list a Codex model above the window Codex reports: gpt-6.x-sol is 500,000, 475,000 usable', () => {
+    const sols = (catalogs.openai?.codex?.models ?? []).filter(model => /^gpt-6\.[12]-sol$/u.test(model.id));
+    should(sols.map(model => model.id).sort()).eql(['gpt-6.1-sol', 'gpt-6.2-sol']);
+    for (const model of sols) {
+      should(model.context).equal(500_000);
+      should(windowOf({ harness: 'codex', ...(model.context === undefined ? {} : { listed: model.context }) })).eql({
+        full: 500_000,
+        usable: 475_000,
+        source: 'list',
+      });
+    }
   });
 
   it('should default to the newest stable model, and every default and tier slot names a model in its own list', () => {

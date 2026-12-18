@@ -12,7 +12,12 @@
 import { RouteLink } from '@ferretry/app/ui';
 import { Folder, GitBranch } from 'lucide-react';
 import type { ProjectInfo } from '../../contract/index.ts';
+import { relativeTime } from '../lib/folders.ts';
+import type { MachineChip, ProjectGroup } from '../lib/machine-groups.ts';
+import { showsChips } from '../lib/machine-groups.ts';
+import { projectPath } from '../lib/paths.ts';
 import { startFerretHref } from '../lib/start-href.ts';
+import { isArchived } from '../features/archive/archive-model.ts';
 
 /** `/a/b/` -> `b`; the last folder name of a path, or the path when it has none. */
 const lastSegment = (path: string): string => path.replace(/\/+$/u, '').split('/').at(-1) || path;
@@ -40,12 +45,58 @@ export const projectCardMeta = (project: ProjectInfo, activeFerrets: number): st
   return activeFerrets > 0 ? `${where} · ${activeFerrets} ${activeFerrets === 1 ? 'ferret' : 'ferrets'}` : where;
 };
 
+/** What a chip says: the machine, and for one that does not answer, when it was last heard from. */
+export const chipLabel = (chip: MachineChip, now: number): string => {
+  const base = chip.reachable
+    ? chip.machine
+    : `${chip.machine} · ${chip.lastSeenAt === null ? 'offline' : `seen ${relativeTime(chip.lastSeenAt, now)}`}`;
+  return isArchived(chip.project) ? `${base} · archived` : base;
+};
+
+/**
+ * THE MACHINES THAT HOLD THIS PROJECT: one chip each, this machine's first. A chip opens that machine's own project (its
+ * board stays there). One that does not answer is greyed and still opens: its page says the machine is away.
+ */
+function MachineChips({
+  group,
+  now,
+  onNavigate,
+}: {
+  readonly group: ProjectGroup;
+  readonly now: number;
+  readonly onNavigate?: ((to: string) => void) | undefined;
+}) {
+  const navigate = onNavigate === undefined ? {} : { onNavigate };
+  return (
+    <ul className="fy-pc__machines" aria-label="Machines with this project" data-project-machines="">
+      {group.chips.map(chip => (
+        <li key={chip.daemon}>
+          <RouteLink
+            to={projectPath(chip.daemon, chip.project.id)}
+            {...navigate}
+            className="kt-badge fy-pc__chip"
+            data-tone={chip.here ? 'accent' : undefined}
+            data-machine-chip={chip.machine}
+            data-reachable={chip.reachable ? 'true' : 'false'}
+            data-archived={isArchived(chip.project) ? 'true' : undefined}
+            title={chip.here ? `This machine (${chip.machine})` : `Open on ${chip.machine}`}
+          >
+            <span className="kt-badge__text">{chipLabel(chip, now)}</span>
+          </RouteLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function ProjectCard({
   project,
   activeFerrets,
   daemon,
   href,
   onNavigate,
+  group,
+  now = 0,
 }: {
   readonly project: ProjectInfo;
   /** Ferrets working in this project that are not stopped. */
@@ -54,11 +105,22 @@ export function ProjectCard({
   /** The project page's route, when it can be built. */
   readonly href?: string | undefined;
   readonly onNavigate?: ((to: string) => void) | undefined;
+  /** The same project on every machine that holds it; its chips are drawn when it is on more than this machine. */
+  readonly group?: ProjectGroup | undefined;
+  /** The clock a greyed chip's age is read against. */
+  readonly now?: number;
 }) {
+  const archived = isArchived(project);
   const Icon = project.git === undefined && (project.repos ?? []).length === 0 ? Folder : GitBranch;
   const navigate = onNavigate === undefined ? {} : { onNavigate };
   return (
-    <li className="fy-pc" data-project-card={project.name} data-registered-project={project.path} title={project.path}>
+    <li
+      className={archived ? 'fy-pc fy-pc--archived' : 'fy-pc'}
+      data-project-archived={archived ? '' : undefined}
+      data-project-card={project.name}
+      data-registered-project={project.path}
+      title={project.path}
+    >
       <span className="fy-pc__icon" aria-hidden="true">
         <Icon size={20} />
       </span>
@@ -71,8 +133,16 @@ export function ProjectCard({
               {project.name}
             </RouteLink>
           )}
+          {archived && (
+            <span className="kt-badge ml-xs align-middle" data-project-archived-chip="">
+              Archived
+            </span>
+          )}
         </h3>
         <p className="fy-pc__meta">{projectCardMeta(project, activeFerrets)}</p>
+        {group !== undefined && showsChips(group) ? (
+          <MachineChips group={group} now={now} onNavigate={onNavigate} />
+        ) : null}
       </div>
       {href === undefined && (daemon === undefined || onNavigate === undefined) ? null : (
         <div className="fy-pc__actions">
@@ -81,7 +151,7 @@ export function ProjectCard({
               Open
             </RouteLink>
           )}
-          {daemon === undefined || onNavigate === undefined ? null : (
+          {archived || daemon === undefined || onNavigate === undefined ? null : (
             <button
               className="kt-btn"
               data-variant="primary"

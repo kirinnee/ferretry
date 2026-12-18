@@ -128,7 +128,7 @@ class FakeGateway implements BoardGateway {
   }
 
   mergeGate() {
-    return Promise.resolve({ pr: PR_ONE, unit: [], waits: [], unreadable: [] });
+    return Promise.resolve({ pr: PR_ONE, unit: [], waits: [], repoWaits: [], unreadable: [] });
   }
 
   related() {

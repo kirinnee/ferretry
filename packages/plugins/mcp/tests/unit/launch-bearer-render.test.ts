@@ -46,7 +46,6 @@ async function partsFor(harness: KnownHarnessKey, held: readonly SecretName[]): 
     renewal: { refreshForLaunch: async () => {} },
     mcpFormat: harness => (harness === 'codex' ? 'toml' : harness === 'claude-code' ? 'json' : undefined),
     layered: async () => new Set(ITEMS.keys()),
-    project: async () => ({ root: '', servers: {}, env: {} }),
   });
   return await launch.parts(specFor(harness));
 }
@@ -118,7 +117,6 @@ describe('a signed-in machine MCP server, rendered for the harness that reads it
       renewal: { refreshForLaunch: async () => {} },
       mcpFormat: () => undefined,
       layered: async () => new Set(ITEMS.keys()),
-      project: async () => ({ root: '', servers: {}, env: {} }),
     });
 
     const parts = await launch.parts(specFor('claude-code'));
@@ -153,7 +151,6 @@ describe('a server reached at a url that nobody signed in to', () => {
       renewal: { refreshForLaunch: async () => {} },
       mcpFormat: harness => (harness === 'codex' ? 'toml' : harness === 'claude-code' ? 'json' : undefined),
       layered: async () => new Set(items.keys()),
-      project: async () => ({ root: '', servers: {}, env: {} }),
     }).parts(specFor(harness));
 
   test('Claude reads a typed entry for a plain url item; an unsigned oauth one is not written at all', async () => {
@@ -172,37 +169,6 @@ describe('a server reached at a url that nobody signed in to', () => {
   });
 });
 
-describe('a project server entry and the headersHelper', () => {
-  const share = (authorization: string) => ({
-    root: '/work/app',
-    servers: {
-      docs: { type: 'http' as const, url: 'https://docs.example.test/mcp', headers: { Authorization: authorization } },
-    },
-    env: {},
-  });
-  const partsOf = async (format: 'json' | 'toml', authorization: string) =>
-    await new McpLaunchParts({
-      client: 'fy',
-      items: () => new Map(),
-      held: async () => new Set<SecretName>(),
-      renewal: { refreshForLaunch: async () => {} },
-      mcpFormat: () => format,
-      layered: async () => new Set(),
-      project: async () => share(authorization),
-    }).parts(specFor('claude-code'));
-
-  test('is written only when Claude reads it and the header names a sign-in variable', async () => {
-    const named = `Bearer \${${NAMES.variable}}`;
-
-    expect(configOf(await partsOf('json', named), 'docs')).toMatchObject({
-      headersHelper: `fy mcp token ${NAMES.variable}`,
-    });
-    expect(configOf(await partsOf('toml', named), 'docs')).not.toHaveProperty('headersHelper');
-    expect(configOf(await partsOf('json', 'Bearer \${HOME}'), 'docs')).not.toHaveProperty('headersHelper');
-    expect(configOf(await partsOf('json', 'Bearer a-literal'), 'docs')).not.toHaveProperty('headersHelper');
-  });
-});
-
 describe('bindings: the sign-in variables one ferret’s launch holds, by reference', () => {
   const launch = (held: readonly SecretName[], mcpFormat: 'json' | 'toml' | undefined = 'json') =>
     new McpLaunchParts({
@@ -212,7 +178,6 @@ describe('bindings: the sign-in variables one ferret’s launch holds, by refere
       renewal: { refreshForLaunch: async () => {} },
       mcpFormat: () => mcpFormat,
       layered: async () => new Set(ITEMS.keys()),
-      project: async () => ({ root: '', servers: {}, env: {} }),
     });
   const subject = {
     ferret: ferretId('f1'),

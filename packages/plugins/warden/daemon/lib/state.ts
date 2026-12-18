@@ -530,6 +530,7 @@ const RuntimeStateSchema = z.object({
         pressedAt: Instant.optional(),
         press: z.enum(['submitted', 'holding', 'absent', 'refused']).optional(),
         noticedAt: Instant.optional(),
+        lead: z.string().min(1).optional(),
       }),
     )
     .optional(),
@@ -551,6 +552,7 @@ const RuntimeStateSchema = z.object({
         ]),
         unstuckAt: Instant.optional(),
         noticedAt: Instant.optional(),
+        lead: z.string().min(1).optional(),
         investigatedAt: Instant.optional(),
       }),
     )

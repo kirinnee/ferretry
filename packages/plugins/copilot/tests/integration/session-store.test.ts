@@ -4,7 +4,7 @@
  * every refusal (no binding, bad id, unplaceable path, unreadable file) is a plain sentence, never a guess.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
@@ -12,7 +12,7 @@ import { nodeFs, rootsPortFor, state } from '@ferretry/kernel/host';
 import { instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { ensureInternalRootBases } from '../../../../core/kernel/host/roots.ts';
 import { COPILOT_SESSIONS } from '../../contract/index.ts';
-import { scrub, sessionStore } from '../../daemon/adapters/session-store.ts';
+import { DRAFT_TAIL_BYTES, scrub, sessionStore } from '../../daemon/adapters/session-store.ts';
 
 const SESSION = '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b';
 const OTHER = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
@@ -386,3 +386,82 @@ describe('usage and conversations', () => {
 });
 
 void milliseconds;
+
+describe('reply draft', () => {
+  const at = '2026-11-28T08:00:07.000Z';
+  const delta = (id: string, piece: string) =>
+    line({ id, type: 'assistant.message_delta', timestamp: at, data: { deltaContent: piece } });
+  const filler = (count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      line({ id: `t${index}`, type: 'session.title_changed', timestamp: at, data: { title: 'x'.repeat(900) } }),
+    );
+  const draftWorld = async (body: string) => {
+    const w = await world();
+    await w.plant('f1', SESSION, body);
+    await w.store.bind(f1, SESSION);
+    return w;
+  };
+
+  test('the deltas after the last block end are the draft, masked like a transcript entry', async () => {
+    const w = await draftWorld(
+      events(SESSION, '/work/p', [delta('d1', `key ${SECRET.slice(0, 8)}`), delta('d2', `${SECRET.slice(8)} done`)]),
+    );
+    expect(await w.store.draft(f1)).toEqual({ id: 'd1', text: 'key [masked] done' });
+  });
+
+  test('no draft: no deltas, a final message after them, no events file yet, or a folder where the file belongs', async () => {
+    expect(await (await draftWorld(events(SESSION, '/work/p'))).store.draft(f1)).toBeUndefined();
+    const done = await draftWorld(
+      events(SESSION, '/work/p', [
+        delta('d1', 'Do'),
+        line({ id: 'm', type: 'assistant.message', timestamp: at, data: { content: 'Done.' } }),
+      ]),
+    );
+    expect(await done.store.draft(f1)).toBeUndefined();
+    const w = await world();
+    await w.store.bind(f1, SESSION);
+    await mkdir(join(w.home, 'state/copilot/agent-homes/f1'), { recursive: true });
+    expect(await w.store.draft(f1)).toBeUndefined();
+    const file = w.eventsFile('f1', SESSION);
+    await mkdir(file, { recursive: true });
+    expect(await w.store.draft(f1)).toBeUndefined();
+  });
+
+  test('a ferret with no proved session is a refusal (read as no draft by the caller)', async () => {
+    await expect((await world()).store.draft(f1)).rejects.toThrow('no proved session');
+  });
+
+  test('a file that has not moved is not read again, and one that grew gives the longer draft', async () => {
+    const w = await draftWorld(events(SESSION, '/work/p', [delta('d1', 'aa')]));
+    const file = w.eventsFile('f1', SESSION);
+    const first = await w.store.draft(f1);
+    expect(first).toEqual({ id: 'd1', text: 'aa' });
+    // Same size and mtime, different bytes: only a cache could answer the old text.
+    const before = await stat(file);
+    await writeFile(file, (await readFile(file, 'utf8')).replace('"aa"', '"bb"'));
+    await utimes(file, before.atime, before.mtime);
+    expect(await w.store.draft(f1)).toBe(first);
+    await writeFile(file, `${await readFile(file, 'utf8')}\n${delta('d2', 'cc')}`);
+    expect(await w.store.draft(f1)).toEqual({ id: 'd1', text: 'bbcc' });
+  });
+
+  test('only the last window of a big file is read: a block that ended inside it gives a draft, one that began before it gives none', async () => {
+    const big = Math.ceil((DRAFT_TAIL_BYTES * 2) / 1000);
+    const proved = await draftWorld(
+      [
+        ...filler(big),
+        line({ id: 'm', type: 'assistant.message', timestamp: at, data: { content: 'x' } }),
+        delta('d1', 'ab'),
+        delta('d2', 'cd'),
+      ].join('\n'),
+    );
+    expect(await proved.store.draft(f1)).toEqual({ id: 'd1', text: 'abcd' });
+    const longRun = await draftWorld(
+      [
+        line({ id: 'm', type: 'assistant.message', timestamp: at, data: { content: 'x' } }),
+        ...Array.from({ length: big }, (_, index) => delta(`g${index}`, 'y'.repeat(900))),
+      ].join('\n'),
+    );
+    expect(await longRun.store.draft(f1)).toBeUndefined();
+  });
+});

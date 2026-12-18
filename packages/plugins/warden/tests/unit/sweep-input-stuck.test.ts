@@ -296,3 +296,151 @@ describe('&B153: a delivered pointer the harness took back into the box', () => 
     should(quiet.pressed).be.empty();
   });
 });
+
+/** The same ferret under a lead: `parent` on its configuration. */
+const underLead = (parent: string): WardenFleetSession => {
+  const base = idle();
+  return { ...base, config: { ...base.config, parent } };
+};
+
+const lead = (
+  id: string,
+  over: { readonly parent?: string; readonly status?: 'running' | 'stopped' } = {},
+): WardenFleetSession => {
+  const base = session({
+    id,
+    status: over.status ?? 'running',
+    state: { turnState: 'working', turnStateAt: iso(NOW - MINUTE) },
+  });
+  return { ...base, config: { ...base.config, ...(over.parent === undefined ? {} : { parent: over.parent }) } };
+};
+
+describe('typed text not sent never reaches the owner (design: Case 6)', () => {
+  it('should tell the lead once, list nothing for the owner, and leave one Activity entry', async () => {
+    let now = NOW;
+    const stuckInput = new FakeStuckInput();
+    const subject = harness({
+      config: enabled(),
+      fleet: [underLead('boss'), lead('boss')],
+      stuckInput,
+      now: () => now,
+    });
+
+    await subject.service.run({ force: false });
+    now = NOW + 5 * MINUTE;
+    await subject.service.run({ force: false });
+    now = NOW + 10 * MINUTE;
+    await subject.service.run({ force: false });
+
+    should(stuckInput.notices.size).equal(0);
+    const told = subject.remedies.filter(remedy => remedy.action === 'nudge');
+    should(told.map(remedy => remedy.sessionId)).eql(['boss']);
+    should(told[0]?.detail).containEql('annabeth');
+    should(told[0]?.detail).containEql('did not raise this with the owner');
+    const entries = (subject.state().actions ?? []).filter(action => action.anomalyKind === 'input_stuck');
+    should(entries).have.length(1);
+    should(entries[0]).containDeep({ sessionId: 'annabeth', action: 'nudge', outcome: 'done', by: 'warden' });
+    should(entries[0]?.detail).containEql('Told its lead boss, not the owner');
+    should(journalTypes(subject).filter(type => type === 'fleet.warden_lead_told')).have.length(1);
+    should(subject.state().stuckInput?.annabeth?.noticedAt).be.a.String();
+  });
+
+  it('should go to the lead’s own lead when the lead has finished', async () => {
+    const stuckInput = new FakeStuckInput();
+    const subject = harness({
+      config: enabled(),
+      fleet: [underLead('boss'), lead('boss', { parent: 'top', status: 'stopped' }), lead('top')],
+      stuckInput,
+    });
+
+    await subject.service.run({ force: false });
+
+    should(subject.remedies.filter(remedy => remedy.action === 'nudge').map(remedy => remedy.sessionId)).eql(['top']);
+    should(stuckInput.notices.size).equal(0);
+  });
+
+  it('should reach a top-level ferret’s owner silently: listed on the quiet notice, no lead told, no Activity entry', async () => {
+    const stuckInput = new FakeStuckInput();
+    const subject = harness({ config: enabled(), fleet: [idle()], stuckInput });
+
+    await subject.service.run({ force: false });
+
+    should(stuckInput.notices.has('annabeth')).be.true();
+    should(subject.remedies).be.empty();
+    should((subject.state().actions ?? []).filter(action => action.anomalyKind === 'input_stuck')).be.empty();
+  });
+
+  it('should fall back to the quiet owner list, saying so, when the lead cannot be typed to', async () => {
+    const stuckInput = new FakeStuckInput();
+    const subject = harness({
+      config: enabled(),
+      fleet: [underLead('boss'), lead('boss')],
+      stuckInput,
+      remedyFails: 'nudge',
+    });
+
+    await subject.service.run({ force: false });
+
+    should(stuckInput.notices.has('annabeth')).be.true();
+    should(journalTypes(subject)).containEql('fleet.warden_lead_unreached');
+    should((subject.state().actions ?? []).filter(action => action.anomalyKind === 'input_stuck')).be.empty();
+  });
+
+  it('should tell the next lead, or the quiet owner list, when the lead it told has finished and the ferret is still stuck', async () => {
+    let now = NOW;
+    const stuck = new FakeStuckInput();
+    const subject = harness({
+      config: enabled(),
+      fleet: [underLead('boss'), lead('boss', { parent: 'top' }), lead('top')],
+      stuckInput: stuck,
+      now: () => now,
+    });
+    await subject.service.run({ force: false });
+    now = NOW + 5 * MINUTE;
+    await subject.service.run({ force: false });
+    should(subject.state().stuckInput?.annabeth?.lead).equal('boss');
+
+    // The lead finishes while the ferret is still stuck: its own lead hears next.
+    subject.setFleet([underLead('boss'), lead('boss', { parent: 'top', status: 'stopped' }), lead('top')]);
+    now = NOW + 10 * MINUTE;
+    await subject.service.run({ force: false });
+    should(subject.remedies.filter(remedy => remedy.action === 'nudge').map(remedy => remedy.sessionId)).eql([
+      'boss',
+      'top',
+    ]);
+    should(stuck.notices.size).equal(0);
+    should(subject.state().stuckInput?.annabeth?.lead).equal('top');
+
+    // That one finishes too, and nobody is left: the quiet owner list holds it, with no lead recorded.
+    subject.setFleet([
+      underLead('boss'),
+      lead('boss', { parent: 'top', status: 'stopped' }),
+      lead('top', { status: 'stopped' }),
+    ]);
+    now = NOW + 15 * MINUTE;
+    await subject.service.run({ force: false });
+    should(stuck.notices.has('annabeth')).be.true();
+    should(subject.state().stuckInput?.annabeth?.lead).be.undefined();
+    should(subject.state().stuckInput?.annabeth?.noticedAt).be.a.String();
+
+    // And once on the owner list it is not told again.
+    now = NOW + 20 * MINUTE;
+    const before = subject.remedies.length;
+    await subject.service.run({ force: false });
+    should(subject.remedies.length).equal(before);
+  });
+
+  it('should tell the lead nothing while the Warden is off', async () => {
+    const stuckInput = new FakeStuckInput();
+    const subject = harness({
+      config: enabled({ enabled: false }),
+      fleet: [underLead('boss'), lead('boss')],
+      stuckInput,
+    });
+
+    await subject.service.run({ force: false });
+
+    should(subject.remedies).be.empty();
+    should(stuckInput.notices.size).equal(0);
+  });
+});

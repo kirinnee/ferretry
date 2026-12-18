@@ -15,7 +15,13 @@
  * A turn that has ended never comes back from a late snapshot or revision, with one exception: a SENT turn still takes its final
  * words, because the `sent` ack can share a frame with the last final fragment and the final text must win over the interim one.
  */
-import { SPEAKER_DROP_CODES, type SpeakerDropCode, type StreamSnapshot } from '../../../contract/index.ts';
+import {
+  type ClaimOutcome,
+  SPEAKER_CLAIM_CODES,
+  SPEAKER_DROP_CODES,
+  type SpeakerDropCode,
+  type StreamSnapshot,
+} from '../../../contract/index.ts';
 
 /** One turn's draft. */
 export interface LiveDraft {
@@ -28,6 +34,8 @@ export interface LiveDraft {
   readonly sendId?: string;
   /** Only a turn the speaker lock did not send: why. Its words are shown greyed and are never a message. */
   readonly notSent?: SpeakerDropCode;
+  /** Only a not-sent turn whose "That was me" came to nothing: `expired` (the machine no longer holds it) or `failed` (the send did not go). */
+  readonly unclaimed?: 'expired' | 'failed';
 }
 
 export interface DraftState {
@@ -52,6 +60,12 @@ const capNotSent = (drafts: readonly LiveDraft[]): readonly LiveDraft[] => {
   const extra = drafts.filter(draft => draft.notSent !== undefined).slice(0, -MAX_NOT_SENT);
   return extra.length === 0 ? drafts : drafts.filter(draft => !extra.includes(draft));
 };
+
+/** A draft the person claimed and the machine sent is a message now, not a "not sent" turn. */
+const asSent = ({ notSent: _notSent, unclaimed: _unclaimed, ...rest }: LiveDraft, sendId: string): LiveDraft => ({
+  ...rest,
+  sendId,
+});
 
 const withDraft = (drafts: readonly LiveDraft[], next: LiveDraft): readonly LiveDraft[] => {
   const rest = drafts.filter(draft => draft.turn !== next.turn);
@@ -90,6 +104,7 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
     }
     ended = Math.max(ended, last.turn);
   }
+  for (const claim of snapshot.speaker?.claims ?? []) drafts = draftOnClaim(drafts, claim);
   if (snapshot.state === 'hearing' && snapshot.turn > ended && !drafts.some(draft => draft.turn === snapshot.turn))
     drafts = withDraft(drafts, { turn: snapshot.turn, text: '', final: false });
   return drafts === state.drafts && ended === state.ended ? state : { drafts, ended };
@@ -117,4 +132,23 @@ export function draftOnWords(
   }
   if (words.turn <= state.ended) return state;
   return { ...state, drafts: withDraft(state.drafts, { turn: words.turn, text: words.text, final: words.final }) };
+}
+
+/**
+ * How a "That was me" ended (the snapshot repeats it, so each call is idempotent): `sent` pins the greyed draft to its send id like
+ * any sent turn, so the chat row replaces it; anything else keeps the greyed words and says why nothing went. A turn with no
+ * draft here (it left the screen) changes nothing.
+ */
+function draftOnClaim(drafts: readonly LiveDraft[], claim: ClaimOutcome): readonly LiveDraft[] {
+  const mine = drafts.find(draft => draft.turn === claim.turn);
+  if (mine === undefined) return drafts;
+  if (claim.outcome === 'sent') {
+    return claim.sendId === undefined || mine.sendId === claim.sendId
+      ? drafts
+      : withDraft(drafts, asSent(mine, claim.sendId));
+  }
+  const unclaimed = claim.code === SPEAKER_CLAIM_CODES.expired ? 'expired' : 'failed';
+  return mine.notSent === undefined || mine.unclaimed === unclaimed
+    ? drafts
+    : withDraft(drafts, { ...mine, unclaimed });
 }

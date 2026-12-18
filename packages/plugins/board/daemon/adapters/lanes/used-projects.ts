@@ -1,4 +1,10 @@
-import type { ProjectInfo, ProjectsApi, RegisterProjectRequest } from '@ferretry/plugin-projects/contract';
+import {
+  type ProjectId,
+  type ProjectInfo,
+  type ProjectsApi,
+  type RegisterProjectRequest,
+  repoMergeOrder,
+} from '@ferretry/plugin-projects/contract';
 import type { ProjectRegistrar, ProjectRegistry } from '../../lib/lanes/ports.ts';
 
 /**
@@ -10,6 +16,13 @@ export class UsedProjects implements ProjectRegistry, ProjectRegistrar {
 
   async projects(): Promise<readonly ProjectInfo[]> {
     return (await this.used()?.list()) ?? [];
+  }
+
+  async repoOrder(projectId: string): Promise<readonly string[]> {
+    const projects = this.used();
+    const project = await projects?.find(projectId as ProjectId);
+    if (projects === undefined || project === undefined) return [];
+    return repoMergeOrder(project.repos, (await projects.settings(project.id))?.repos?.order);
   }
 
   async register(request: RegisterProjectRequest): Promise<ProjectInfo> {

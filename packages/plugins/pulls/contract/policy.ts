@@ -24,6 +24,9 @@ export const PULLS_AUDIT = {
   /** Written BEFORE a merge is sent (ids only), then again with the outcome. */
   mergeIntent: 'pulls.merge.intent',
   merged: 'pulls.merge.merged',
+  /** Written BEFORE a re-run is sent (ids only), then again with the outcome. */
+  rerunIntent: 'pulls.rerun.intent',
+  rerun: 'pulls.rerun.sent',
 } as const;
 
 /** Why a read did not answer. A closed list; none carries GitHub's text. */
@@ -57,4 +60,9 @@ export const PULLS_GUARD_POST = {
 /** What the merge route's output holds: whether GitHub merged it, and the merge commit's id. */
 export const PULLS_GUARD_MERGE = {
   none: 'whether GitHub merged the pull request and the merge commit id; never a token',
+} as const satisfies GuardDeclaration;
+
+/** What the re-run route's output holds: whether GitHub took the re-run. Nothing else. */
+export const PULLS_GUARD_RERUN = {
+  none: 'whether GitHub started the re-run of a run’s failed jobs; never a token',
 } as const satisfies GuardDeclaration;

@@ -119,6 +119,12 @@ export function isStopWordOnly(text: string): boolean {
   return stopped;
 }
 
+/**
+ * True when the words are a bare stop whose stop word is "stop" itself (`Stop.`, `Stop!`, `Okay, stop`, `Stop, er.`). Said with nothing
+ * playing it is still the person stopping the ferret (its timers and watchers), where `Cancel.` or `Wait.` may answer a question.
+ */
+export const isStopOnly = (text: string): boolean => isStopWordOnly(text) && wordsOf(text).includes('stop');
+
 /** Real words that stop the SPOKEN reply. */
 export const STOP_SPEECH_WORDS = 2;
 /** Real words that interrupt the ferret's WORK: the stricter bar, because the ferret redoes what it was stopped in. */

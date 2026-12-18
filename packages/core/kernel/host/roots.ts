@@ -143,6 +143,7 @@ const ROOT_OWNERS: Partial<Record<RootName, string>> = {
   sessions: 'ferrets',
   fleet: 'runtimes',
   'harness-home': 'runtimes',
+  'plugin-sources': 'plugin-host',
 };
 
 /**
@@ -202,7 +203,7 @@ const nestedSessionScope = (subfolder: string): string | undefined =>
  */
 export function scopedSubfolder(name: RootName, subfolder: string | undefined): string | undefined {
   if (name === 'sessions') return sessionFolder(subfolder);
-  if (name !== 'agent-homes' && name !== 'fleet') return '';
+  if (name !== 'agent-homes' && name !== 'fleet' && name !== 'plugin-sources') return '';
   if (subfolder === undefined || subfolder === '') return '';
   if (subfolder.startsWith('/') || subfolder.includes('\0') || subfolder.split('/').includes('..')) return undefined;
   return subfolder;
@@ -3293,6 +3294,7 @@ export function rootsPortFor(
     const unanchoredBase = (): string | undefined => {
       switch (name) {
         case 'agent-homes':
+        case 'plugin-sources':
         case 'fleet': {
           const below = scopedSubfolder(name, subfolder);
           return below === undefined || internal === undefined ? undefined : absolute(join(internal, below), 'a root');
@@ -3333,7 +3335,9 @@ export function rootsPortFor(
       return workFolders()?.check(scope.ferret, path) ?? err('unknown_ferret');
     };
     const scopedParent =
-      (name === 'agent-homes' || name === 'fleet' || name === 'sessions') && subfolder !== undefined && subfolder !== ''
+      (name === 'agent-homes' || name === 'fleet' || name === 'plugin-sources' || name === 'sessions') &&
+      subfolder !== undefined &&
+      subfolder !== ''
         ? internal
         : undefined;
     return rootHandle({
