@@ -1,0 +1,126 @@
+import { describe, expect, test } from 'bun:test';
+import { instantFromEpochMs } from '@ferretry/std';
+import type { RegisterOp, UnifiedRecord } from '../../../../contract/index.ts';
+import {
+  createConversation,
+  gapRecord,
+  holdBack,
+  maskOps,
+  maskRecord,
+  type Masker,
+} from '../../../../daemon/lib/tail/conversation.ts';
+
+/** Hides the word `sk-secret` and knows that the longest secret it can hide is 9 characters. */
+const masker: Masker = { longest: 9, mask: text => text.replaceAll('sk-secret', '***') };
+
+const record = (recordId: string, over: Partial<UnifiedRecord> = {}): UnifiedRecord => ({
+  recordId,
+  kind: 'assistant-text',
+  text: recordId,
+  ...over,
+});
+
+describe('masking', () => {
+  test('a record text is masked and nothing else about it changes', () => {
+    const tool = { name: 'bash', id: 't1' };
+    const masked = maskRecord(masker, record('r', { text: 'key sk-secret ok', tool, kind: 'tool-result' }));
+    expect(masked).toEqual({ recordId: 'r', kind: 'tool-result', text: 'key *** ok', tool });
+    expect(maskRecord(masker, record('r', { text: undefined }))).toEqual({
+      recordId: 'r',
+      kind: 'assistant-text',
+      text: undefined,
+    });
+  });
+
+  test('a partial holds back the last L − 1 characters, so no prefix of a secret leaves', () => {
+    // 'sk-secre' is 8 characters = L − 1: the longest prefix of the secret that has not yet become a whole secret.
+    expect(holdBack(masker, 'hello sk-secre')).toBe('hello ');
+    // Once whole, it is masked and only the tail of the MASKED text is held.
+    expect(holdBack(masker, 'hello sk-secret and more words')).toBe('hello *** and mo');
+    // Shorter than the hold-back: nothing leaves yet.
+    expect(holdBack(masker, 'sk-')).toBe('');
+  });
+
+  test('register ops: an approval summary is masked and a partial is masked and held back; other ops pass through', () => {
+    const ops: RegisterOp[] = [
+      { register: 'approvals', upsert: { id: 'a', kind: 'command', summary: 'curl sk-secret', options: ['accept'] } },
+      { register: 'approvals', remove: 'b' },
+      { register: 'partial', value: { recordId: 'r', text: 'say sk-secret now ok' } },
+      { register: 'partial', value: null },
+      { register: 'usage', value: { at: instantFromEpochMs(1) } },
+    ];
+    const masked = maskOps(masker, ops);
+    expect(masked[0]).toEqual({
+      register: 'approvals',
+      upsert: { id: 'a', kind: 'command', summary: 'curl ***', options: ['accept'] },
+    });
+    expect(masked[1]).toEqual(ops[1]!);
+    expect(masked[2]).toEqual({ register: 'partial', value: { recordId: 'r', text: 'say **' } });
+    expect(masked.slice(3)).toEqual(ops.slice(3));
+  });
+});
+
+describe('gap markers', () => {
+  test('a gap is a visible record, never a silent hole, and its id is stable for the same cursor', () => {
+    const first = gapRecord({ reason: 'reconnect' }, 'c1');
+    expect(first).toEqual({ recordId: 'gap:reconnect:c1', kind: 'turn', text: 'gap:reconnect' });
+    expect(gapRecord({ reason: 'reconnect' }, 'c1').recordId).toBe(first.recordId);
+    expect(gapRecord({ reason: 'too-large', filledBy: 'item-9' }, 'c2')).toEqual({
+      recordId: 'gap:too-large:c2',
+      kind: 'turn',
+      text: 'gap:too-large:item-9',
+    });
+  });
+});
+
+describe('the unified conversation keeps one row per record id (T2)', () => {
+  test('a record seen for the first time is fresh and carries where it was seen', () => {
+    const conversation = createConversation();
+    expect(conversation.classify([record('a')], 'transcript')).toEqual({
+      fresh: [{ ...record('a'), seenVia: ['transcript'] }],
+      merged: [],
+    });
+  });
+
+  test('the same id twice in one batch is one record that remembers both sightings', () => {
+    const conversation = createConversation();
+    const { fresh } = conversation.classify(
+      [record('a', { seenVia: ['pane'] }), record('a', { text: 'later' })],
+      'protocol',
+    );
+    expect(fresh).toEqual([{ ...record('a'), seenVia: ['pane', 'protocol'] }]);
+  });
+
+  test('the same thing seen later by another source adds provenance and adds no row', () => {
+    const conversation = createConversation();
+    conversation.commit(conversation.classify([record('a')], 'protocol').fresh, 'protocol');
+
+    const seen = conversation.classify([record('a'), record('b')], 'transcript');
+    expect(seen.fresh.map(r => r.recordId)).toEqual(['b']);
+    expect(seen.merged).toEqual(['a']);
+
+    conversation.commit([record('a'), ...seen.fresh], 'transcript');
+    // Seen by the same source again: nothing new at all.
+    expect(conversation.classify([record('a')], 'protocol')).toEqual({ fresh: [], merged: [] });
+    expect(conversation.sightings('a')).toEqual(['protocol', 'transcript']);
+  });
+
+  test('classifying alone remembers nothing: a record whose write failed is fresh when it comes again', () => {
+    const conversation = createConversation();
+    conversation.classify([record('a')], 'transcript');
+    expect(conversation.classify([record('a')], 'transcript').fresh).toHaveLength(1);
+    expect(conversation.sightings('a')).toBeUndefined();
+  });
+
+  test('the memory is bounded: the oldest ids are forgotten first (the log refuses a repeat anyway)', () => {
+    const conversation = createConversation(2);
+    for (const id of ['a', 'b', 'c']) conversation.commit([record(id)], 'transcript');
+    expect(conversation.sightings('a')).toBeUndefined();
+    expect(conversation.sightings('b')).toEqual(['transcript']);
+    // A record sighted again moves to the newest end.
+    conversation.commit([record('b')], 'protocol');
+    conversation.commit([record('d')], 'transcript');
+    expect(conversation.sightings('c')).toBeUndefined();
+    expect(conversation.sightings('b')).toEqual(['transcript', 'protocol']);
+  });
+});
