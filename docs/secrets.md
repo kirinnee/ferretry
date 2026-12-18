@@ -359,6 +359,41 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
 Say the narrow version wherever this is described. Someone who believes the wide one will hand an
 untrusted agent a production credential.
 
+### The daemon never writes a core dump
+
+What the daemon holds in memory — proxy credentials, the CapSolver key, every `${secret:NAME}` it resolves for a child —
+would be copied into a core file if the process crashed on a host with core dumps enabled, and a core file is an ordinary
+file that a backup, a bug report or another account on a shared machine can carry away. So the daemon closes core dumps
+itself, first thing at every start (`closeCoreDumpsAtStart`, `packages/core/kernel/host/adapters/core-dumps.ts`, the second
+statement of `main()` in `fyd`), on every launch path: the systemd user unit, the launchd job and a foreground `fyd`.
+
+| What                                            | Daemon | Plugin child | Where                                                   |
+| ----------------------------------------------- | ------ | ------------ | ------------------------------------------------------- |
+| `RLIMIT_CORE` soft and hard set to 0            | yes    | yes          | Linux and macOS, `setrlimit`, before any secret is read |
+| `prctl(PR_SET_DUMPABLE, 0)`                     | yes    | no           | Linux only                                              |
+| `LimitCORE=0` in the generated unit             | yes    | inherited    | `packages/cli/src/lib/daemon/unit-file.ts`              |
+| `Soft/HardResourceLimits` `Core` 0 in the plist | yes    | inherited    | the same file                                           |
+
+The hard limit goes to 0 too, so nothing the daemon starts can raise it again, and every child inherits it. The dumpable flag
+is the daemon's alone: the kernel resets it on `exec`, so a ferret or a plugin child is dumpable again, and the daemon reads
+its children in `/proc` (a non-dumpable process hides its `exe`, `cwd` and `fd` from other processes of the same user).
+Where the flag is off, the kernel also refuses a same-user `ptrace` and `/proc/<pid>/mem` read of the daemon.
+
+The state is **read back from the kernel**, never remembered. `fyd --check` prints a `core dumps` line (a `!` failure, exit 1,
+if it is not closed) and the doctor has a `core dumps` row (`ok`, or a warning that says a crash could write the secrets to a
+core file). A host where it cannot be closed still starts the daemon and says so on stderr: a refused boot would leave nobody
+with a daemon at all.
+
+**What this does not protect against:**
+
+- **A ferret's own process.** A ferret is a child with limit 0 (so it writes no core file) but is dumpable, and the secret a
+  `use` puts in its environment is readable by the same user through `/proc/<pid>/environ` and `ptrace` as it is today.
+- **A plugin child on Linux.** It has limit 0 and no flag. Whether a core dump to a pipe handler (`core_pattern` starting
+  with `|`) honours a limit of 0 depends on the kernel: that is declared here, not measured by a test.
+- **Anyone who can read the daemon's memory without a crash** — `root`, or a same-user process on a host where `ptrace` is
+  allowed and the flag cannot hold (a debugger started before the daemon, `CAP_SYS_PTRACE`).
+- **Swap, hibernation images and memory snapshots of a virtual machine.** Those are the host's, not the process's.
+
 ### What the state-home fence refuses
 
 On the 5.0 rebuild, the kernel checks the whole state home on every open, with explicit scoped openings and no
