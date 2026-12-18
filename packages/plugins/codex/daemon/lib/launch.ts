@@ -11,7 +11,7 @@
 import { launchFlagsKept } from '../../contract/index.ts';
 import { CODEX_COMPACT_PROMPT_KEY } from './compact-prompt.ts';
 import { startupModelArguments } from './startup.ts';
-import { tomlString } from './toml.ts';
+import { tomlInline, tomlString } from './toml.ts';
 
 /** A TOML basic string, for a value a Codex `-c` override carries. */
 const tomlBasicString = (value: string): string => `"${value.replace(/[\\"]/gu, character => `\\${character}`)}"`;
@@ -56,6 +56,13 @@ export interface CodexLaunchParts {
    * every argument the launch sets, so the model, effort, tier, trigger and fixed layer all win over them.
    */
   readonly settingsFlags?: readonly string[];
+  /**
+   * MCP servers passed as a top-layer override, by name (`-c mcp_servers={…}`). Codex reads a project's own
+   * `.codex/config.toml` over the home's, key by key, so a server the launch must decide completely (one it turned off, one the
+   * person approved) is also given here: only the command line outranks that file. The whole table is one override because
+   * a `-c` key path cannot carry a name with a dot in it.
+   */
+  readonly mcpServers?: Readonly<Record<string, unknown>>;
   readonly harnessFlags?: readonly string[];
 }
 
@@ -89,6 +96,9 @@ export function buildCodexLaunchArgv(parts: CodexLaunchParts): readonly string[]
     ...(parts.compactPrompt === undefined
       ? []
       : ['-c', `${CODEX_COMPACT_PROMPT_KEY}=${tomlString(parts.compactPrompt)}`]),
+    ...(parts.mcpServers === undefined || Object.keys(parts.mcpServers).length === 0
+      ? []
+      : ['-c', `mcp_servers=${tomlInline(parts.mcpServers)}`]),
     ...(parts.harnessFlags ?? []),
   ];
 }

@@ -1,16 +1,16 @@
-import type { ProseProps } from '@ferretry/app';
+import type { ProseProps, ProseTerm } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
-import { memo, useId, useMemo, useSyncExternalStore } from 'react';
+import { memo, useId, useSyncExternalStore } from 'react';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
+import { useGlossaryDocument } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
 import { PENDING_READING_ATTRIBUTE, PlainFallback } from './plain-fallback.tsx';
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
 import { ReferenceChip } from './reference-chip.tsx';
 import { ReferenceProofProvider } from './reference-proof.tsx';
-import { useDurianReading } from './use-durian-reading.ts';
+import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
 import { hypermediaUrlPolicy } from './url-policy.ts';
-import { withIdPrefix } from './with-id-prefix.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
 
@@ -31,7 +31,7 @@ import { VoicePieces } from './voice-pieces.tsx';
  *    belongs to, and a `:::human` segment draws its body even with `llm=none` (`llm-text.tsx`, decision C7).
  *  - LINKS go through our URL policy (never an image, an app route or a reference envelope) and open through the
  *    shell's one outside link; code carries our colours and references (`slots.tsx`).
- *  - THE PARSE IS NOT ON THIS THREAD (r12 H11). Durian reads the message in a worker (`durian-reader.ts`, `durian-worker.ts`);
+ *  - THE PARSE IS NOT ON THIS THREAD (r12 H11), for a Work text as for the chat: no text is read on the page. Durian reads the message in a worker (`durian-reader.ts`, `durian-worker.ts`);
  *    a parse that takes longer than its budget is ended and the message is shown as the plain text it is, with a note.
  *    Until the document arrives the plain text is drawn, so a message is readable at once. Over the author's cap a message
  *    is also plain text, never Durian's "too big" error.
@@ -59,8 +59,16 @@ const INLINES: readonly InlineDef[] = [
  * function, because the shell calls it as a view; `copyable` and `demoteHeadings` are Markdown's and a part has its own
  * copy, so they are not read. Headings are the surface's to restyle (`.dh-doc h1…h6`), as the agenda card does.
  */
-export function ProvidedProse({ text, className }: ProseProps) {
-  return <HypermediaProse text={text} {...(className === undefined ? {} : { className })} />;
+export function ProvidedProse({ text, className, terms }: ProseProps) {
+  // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
+  useWarmedDurianReader();
+  return (
+    <HypermediaProse
+      text={text}
+      {...(className === undefined ? {} : { className })}
+      {...(terms === undefined ? {} : { terms })}
+    />
+  );
 }
 
 export interface HypermediaProseProps {
@@ -71,12 +79,18 @@ export interface HypermediaProseProps {
    * text's last line is then still open, so a partial body never draws (`settleFences`). Absent or false: a final message.
    */
   readonly arriving?: boolean;
+  /**
+   * The glossary of the task this text belongs to: each use of a term in its prose is drawn as a term the reader can ask about
+   * (`glossary-term.tsx`). Absent: none. Equal terms are the same glossary, so a task refresh never redraws them.
+   */
+  readonly terms?: readonly ProseTerm[];
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
   text,
   className,
   arriving = false,
+  terms,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
@@ -85,13 +99,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
   // ONE ID PER MESSAGE: the document is kept by text, so its ids carry a prefix made of the text; each message on screen puts its
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
-  const rich = useMemo(
-    () =>
-      reading.kind === 'rich'
-        ? { drawable: reading.read.drawable, doc: withIdPrefix(reading.read.doc, reading.prefix, idPrefix) }
-        : null,
-    [reading, idPrefix],
-  );
+  const { inlines, rich } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
   return (
     <ReferenceProofProvider text={text}>
       <div
@@ -106,7 +114,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
               blocks={HYPERMEDIA_COMPONENT_BLOCKS}
               components={HYPERMEDIA_PARTS}
               doc={rich.doc}
-              inlines={INLINES}
+              inlines={inlines}
               slots={HYPERMEDIA_PART_SLOTS}
               theme={mode}
               urlPolicy={hypermediaUrlPolicy}

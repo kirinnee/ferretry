@@ -584,10 +584,16 @@ export class FakeLanes implements LaneSetSource {
       [OTHER_PROJECT, lanes(OTHER_PROJECT, 'pr')],
     ]),
     private readonly projects: ReadonlyMap<string, BoardProjectId> = new Map(),
+    /** Each project's repo order (`owner/name`, first merges first). */
+    private readonly orders: ReadonlyMap<string, readonly string[]> = new Map(),
   ) {}
 
   async projectOf(ferret: string): Promise<BoardProjectId> {
     return this.projects.get(ferret) ?? PROJECT;
+  }
+
+  async repoOrder(projectId: BoardProjectId): Promise<readonly string[]> {
+    return this.orders.get(projectId) ?? [];
   }
 
   async laneSet(projectId: BoardProjectId): Promise<LaneSet | null> {

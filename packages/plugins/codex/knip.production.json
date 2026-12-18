@@ -1,7 +1,8 @@
 {
-  "entry": ["contract/app-server/generated/*/index.ts"],
+  "entry": ["contract/app-server/generated/*/index.ts", "daemon/lib/app-server/*.ts"],
   "project": ["**/*.{ts,tsx}", "!tests/**"],
   "allowed": {
-    "entry:contract/app-server/generated/*/index.ts": "the generated Codex app-server wire types (scripts/local/codex-wire.ts) are the one flat index.ts of the pinned version and the files it re-exports; the client that imports it lands in the next pull requests of the protocol route, so no production entry reaches them yet. Not a pending-port gap."
+    "entry:contract/app-server/generated/*/index.ts": "the generated Codex app-server wire types (scripts/local/codex-wire.ts) are the one flat index.ts of the pinned version and the files it re-exports; the client that imports it lands in the next pull requests of the protocol route, so no production entry reaches them yet. Not a pending-port gap.",
+    "entry:daemon/lib/app-server/*.ts": "the pure half of the Codex app-server client (events, view, rpc, ws-frame): the link adapter that imports it (and the Ferret-tail's Translator, which takes `CodexEvent` as its `E`) lands in the next pull requests of the protocol route, so no production entry reaches these files yet. Not a pending-port gap."
   }
 }

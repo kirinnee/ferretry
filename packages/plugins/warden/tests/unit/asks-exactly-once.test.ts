@@ -121,3 +121,34 @@ describe('a Warden notice is raised exactly once (Asks v2)', () => {
     should(rows.find(row => row.state === 'open')?.title).equal('a,b stuck');
   });
 });
+
+describe('a move approval is withdrawn once the ferret moved by itself', () => {
+  const proposal = (sessionId: string) =>
+    ({
+      sessionId,
+      from: 'claude-a-wrapper',
+      to: 'claude-b-wrapper',
+      trigger: 'rate_limited',
+      episode: 'h1',
+    }) as const;
+  const words = { title: 'Move it?', why: 'w', recommendation: 'r', howToResolve: 'h' };
+
+  it('should close that ferret’s open approval and leave other asks and other ferrets alone', async () => {
+    // Arrange
+    const { asks } = wardenAsks();
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    await agenda.proposeMove(proposal('f1'), words);
+    await agenda.proposeMove(proposal('f2'), words);
+    await agenda.raise('f1', raiseOf('f1'));
+
+    // Act
+    await agenda.withdrawMoveProposals('f1');
+
+    // Assert: f1's approval is closed, f2's and f1's flag stand.
+    const open = await findAll(asks, { in: 'machine', state: ['open'] });
+    const keys = await Promise.all(open.map(async row => (await asks.show(row.id))?.raiseKey ?? ''));
+    should(keys.filter(key => key.startsWith('warden-move.f1.'))).deepEqual([]);
+    should(keys.filter(key => key.startsWith('warden-move.f2.'))).have.length(1);
+    should(keys).have.length(2);
+  });
+});

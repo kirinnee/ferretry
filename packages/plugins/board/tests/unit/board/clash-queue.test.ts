@@ -12,6 +12,7 @@ import {
   PrLinkSchema,
 } from '../../../contract/index.ts';
 import should from 'should';
+import { FakeLanes } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import {
   type BoardCaller,
@@ -595,6 +596,39 @@ describe('the board service queues clashing claims', () => {
 
     // Assert
     should(answer.unreadable).eql(['F9']);
+  });
+
+  it('should read the project repo order for a card across repos, and make the later repo PR wait', async () => {
+    // Arrange — one card, PRs in two repos; the project merges zinc before argon.
+    const link = (repo: string, number: number): PrLink =>
+      PrLinkSchema.parse({
+        url: `https://github.com/${repo}/pull/${String(number)}`,
+        number,
+        repo,
+        state: 'open',
+        draft: false,
+        checks: 'passing',
+        mergedAt: null,
+        mergeSha: null,
+        releasedIn: null,
+        polledAt: NOW,
+      });
+    const card = boardTask({
+      id: 'F20',
+      links: { prs: [link('o/argon', 7), link('o/zinc', 42)], branch: null, commits: [], docs: [] },
+    });
+    const ports = world({
+      store: new MemoryBoardStore([card, boardTask({ id: 'F21', laneId: 'todo' })]),
+      lanes: new FakeLanes(undefined, undefined, new Map([[PROJECT, ['o/zinc', 'o/argon']]])),
+    });
+
+    // Act
+    const answer = await new BoardService(ports).mergeGate('https://github.com/o/argon/pull/7');
+
+    // Assert
+    should(answer.repoWaits).eql([
+      { card: { id: 'F20' }, pr: 'https://github.com/o/argon/pull/7', first: 'https://github.com/o/zinc/pull/42' },
+    ]);
   });
 
   it('should refuse a merge gate for something that is not a PR URL', async () => {

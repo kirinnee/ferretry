@@ -421,15 +421,23 @@
               fi
             fi
 
-            # Trust the launch folder (the measured -c projects={"<folder>"={trust_level="trusted"}} form).
+            # Trust the launch folder and mark every folder above it untrusted (the measured -c projects={"<folder>"={trust_level="trusted"},"<parent>"={trust_level="untrusted"},…} form).
             _fy_cwd="$(pwd -P 2>/dev/null)" || _fy_cwd="$PWD"
             case "$_fy_cwd" in
               *[[:cntrl:]]*)
                 echo "ferretry: this folder's name holds a control character, so Codex may ask whether to trust it" >&2
                 ;;
               *)
-                _fy_cwd="$(printf '%s' "$_fy_cwd" | sed 's/[\\"]/\\&/g')"
-                set -- -c "projects={\"$_fy_cwd\"={trust_level=\"trusted\"}}" "$@"
+                _fy_projects=""
+                _fy_level="trusted"
+                _fy_at="$_fy_cwd"
+                while [ -n "$_fy_at" ] && [ "$_fy_at" != "/" ]; do
+                  _fy_key="$(printf '%s' "$_fy_at" | sed 's/[\\"]/\\&/g')"
+                  _fy_projects="${_fy_projects:+$_fy_projects,}\"$_fy_key\"={trust_level=\"$_fy_level\"}"
+                  _fy_level="untrusted"
+                  _fy_at="${_fy_at%/*}"
+                done
+                set -- -c "projects={$_fy_projects}" "$@"
                 ;;
             esac
             set -- -c features.default_mode_request_user_input=false "$@"

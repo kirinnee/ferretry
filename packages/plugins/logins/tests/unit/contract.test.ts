@@ -89,4 +89,22 @@ describe('logins contract', () => {
     expect(loginLoosening('a', {}, budget(5))).toEqual([]);
     expect(loginLoosening('a', undefined, budget(5))).toEqual([]);
   });
+
+  test('the mark "allowed for automatic moves" loosens when turned on — a new file included — and never when turned off', () => {
+    const on = { allowAutoMove: true };
+    const off = { allowAutoMove: false };
+    expect(loginLoosening('a', {}, on)).toHaveLength(1);
+    expect(loginLoosening('a', off, on)).toHaveLength(1);
+    expect(loginLoosening('a', undefined, on)).toHaveLength(1);
+    expect(loginLoosening('a', {}, on)[0]).toContain('login "a" is allowed for automatic moves');
+    expect(loginLoosening('a', on, on)).toEqual([]);
+    expect(loginLoosening('a', on, off)).toEqual([]);
+    expect(loginLoosening('a', on, {})).toEqual([]);
+    expect(loginLoosening('a', on, undefined)).toEqual([]);
+    expect(loginLoosening('a', undefined, off)).toEqual([]);
+    // a mark and a raised budget are two sentences
+    expect(
+      loginLoosening('a', { budget: { daily: { hard: 5 } } }, { ...on, budget: { daily: { hard: 9 } } }),
+    ).toHaveLength(2);
+  });
 });

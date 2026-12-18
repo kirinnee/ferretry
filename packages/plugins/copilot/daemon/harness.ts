@@ -176,6 +176,7 @@ export function copilotHarness(
         reason: 'GitHub Copilot messages are sent through Conversation, which owns the send path',
       };
     },
+    replyDraft: async ferret => sessions.draft(ferret),
     transcript: sessions.transcript,
     usage: sessions.usage,
     conversations: sessions.conversations,

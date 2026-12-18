@@ -69,7 +69,7 @@ import { settleBoard } from './clash-settler.ts';
 import { queueMoved } from './queue-view.ts';
 import { relocationTarget } from './relocation-target.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
-import { mergeGateOf } from './merge-gate.ts';
+import { mergeGateOf, repoOrdersOf } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
 import { gateEntry, nothingToTryReason, stageGateLanes, tryItVerdict } from './gate-policy.ts';
 import { BoardIndex, blockedBy, taskCategory, type LaneSets, stillBuilding } from './graph.ts';
@@ -119,6 +119,7 @@ import {
   workingIndex,
   writeStamp,
 } from './working-index.ts';
+import { type ArchivedBoards, refuseArchived } from './archived.ts';
 import { BoardOutbox } from './board-outbox.ts';
 import { BoardReads, type Snapshot } from './board-reads.ts';
 import { holderOnly, subFerretDoing, subFerretMay } from './sub-ferret-rules.ts';
@@ -186,6 +187,8 @@ export interface BoardServiceDependencies {
   ) => Promise<{ readonly allow: true } | { readonly allow: false; readonly reason: string }>;
   /** Told once a lane change landed (`board.card-moved`). Total in spirit: never fails the write. */
   readonly moved?: (input: Omit<TaskMoveInput, 'by'>) => void;
+  /** Which boards are archived, so read-only (`archived.ts`). */
+  readonly archived?: ArchivedBoards;
 }
 
 /** One lane change, as `card.moving` is asked about it: the task, the lanes and who moves it. */
@@ -548,7 +551,8 @@ export class BoardService {
     const laneSets = await this.laneSetsOf(snapshot.cards.map(task => task.projectId));
     const index = new BoardIndex(snapshot.cards, this.requireMachine());
     const unreadable = snapshot.quarantined.map(task => task.id);
-    const answer = mergeGateOf(pr, { index, laneSets, unreadable });
+    const repoOrders = await repoOrdersOf(snapshot.cards, async project => await this.ports.lanes.repoOrder(project));
+    const answer = mergeGateOf(pr, { index, laneSets, unreadable, repoOrders });
     if (answer === null) throw new BoardError('invalid', `not a GitHub pull request URL: ${pr}`);
     return answer;
   }
@@ -591,6 +595,7 @@ export class BoardService {
       throw new BoardError('invalid', 'a task needs a ferret to own it: name its assignee, who owns it too');
     }
     const projectId = request.projectId ?? (await this.projectOf(caller));
+    await refuseArchived(this.ports.archived, projectId);
     const laneSet = await this.requireLaneSet(projectId);
     const index = await workingIndex(this.ports.store, this.requireMachine(), undefined, namedByCreate(request));
     const parent = request.parent === null ? undefined : requireLocalTask(index, request.parent, 'parent');
@@ -842,6 +847,7 @@ export class BoardService {
         id,
         async current => {
           const task = this.requireCard(current, id);
+          await refuseArchived(this.ports.archived, task.projectId);
           if (expect !== undefined && (task.laneId !== expect.laneId || gateEntry(task) !== expect.entry)) {
             throw new BoardError('invalid', `${formatTaskRef(task)} has moved on from the gate the answer was about`);
           }

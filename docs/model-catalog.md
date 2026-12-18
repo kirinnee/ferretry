@@ -50,6 +50,14 @@ codex: # what Codex is given, the same shape without tiers
   `mistral` (`opencode:`).
 - Every id in a catalog was read on the provider's own documentation or on models.dev **the day `verified:`
   says**; an id nobody could confirm is left out, never guessed. Each catalog's `docs:` is its source.
+- **Context windows.** `context:` is the model's FULL window in tokens and the one place a listed number is written. Every
+  reader (the launch's compact-at check, a move's downgrade check, the move screen) asks the ONE function `windowOf`
+  (`packages/core/ferrets/contract/context-window.ts`), which answers in this order: (1) the OWNER's own number, set as
+  `ownContext:` on the model in a machine's `config/models/<id>.yaml`; (2) the number the harness reports each turn;
+  (3) `context:` here, or a `[1m]` selector's million; (4) otherwise the window is **unknown** — there is no default, and
+  a model that states none is never read against a guessed 200,000. Readers use the USABLE part: the whole window, except
+  on Codex, which lets a conversation use 95 % (`gpt-6.1-sol` and `gpt-6.2-sol` are listed at 500,000 and report
+  475,000). A list must never claim more than the harness gives. An `ownContext` above the list's usable window is a loosening: written by anyone but the owner it is held for the owner's confirmation ([config-files.md](config-files.md)); lowering it applies at once.
 - `suffix: "[1m]"` on a Claude Code model is the context suffix the provider tells Claude Code to use;
   it is part of the value the picker sends and the wrapper passes (`--model deepseek-flash[1m]`).
 - A tier slot holds a model id, optionally with a context suffix, and must name one of the half's models.

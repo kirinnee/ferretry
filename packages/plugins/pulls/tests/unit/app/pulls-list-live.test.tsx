@@ -58,12 +58,14 @@ const slow = (projects: unknown = [{ id: PROJECT, name: 'Demo project' }]) => {
       if (route === 'GET /v1/projects') return projects;
       // P16: the webhook switches read their own route; this daemon has none, so they draw nothing.
       if (route === 'GET /v1/pulls/webhook') throw new Error('no webhooks here');
+      // P4: the releases section reads its own route; this daemon has none, so it draws a quiet line.
+      if (route === 'GET /v1/pulls/:project/releases') throw new Error('no releases here');
       const answer = deferred<WatchOverview>();
       reads.push({ answer, signal: init?.signal });
       return await answer.promise;
     }) as ListClient['call'],
-    subscribe: ((_event: unknown, listener: () => void) => {
-      wake.push(listener);
+    subscribe: ((_event: unknown, listener: (change: { project: string }) => void) => {
+      wake.push(() => listener({ project: PROJECT }));
       return () => undefined;
     }) as NonNullable<ListClient['subscribe']>,
   };
@@ -135,8 +137,8 @@ describe('the PRs screen reads', () => {
       await interact(() => reads[2]?.answer.reject(new Error('late failure')));
       expect(mounted.container.textContent).not.toContain('late failure');
       expect(rows(mounted)).toEqual(['1']);
-      // One timer waits for the next minute, not one per read.
-      expect(timers.pending()).toBe(1);
+      // One timer waits for the next minute, not one per read: the overview's, and the Releases section's own (P4).
+      expect(timers.pending()).toBe(2);
       await mounted.unmount();
       expect(timers.pending()).toBe(0);
     } finally {

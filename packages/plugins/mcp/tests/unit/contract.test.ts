@@ -17,8 +17,8 @@ describe('mcp contract', () => {
     expect((await mcpConformance(fakeMcp)).ok).toBe(true);
   });
 
-  test('the manifest declares 18 routes, 8 verbs and takes launch.parts and catalog.items for the mcp kind', () => {
-    expect(manifest.actions.routes.length).toBe(18);
+  test('the manifest declares 20 routes, 8 verbs and takes launch.parts and catalog.items for the mcp kind', () => {
+    expect(manifest.actions.routes.length).toBe(20);
     expect(manifest.actions.cli.length).toBe(8);
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'launch.parts',
@@ -62,6 +62,7 @@ describe('mcp contract', () => {
     for (const key of [
       'POST /v1/mcp/auth/:component',
       'DELETE /v1/mcp/auth/:component',
+      'POST /v1/mcp/auth/:component/refresh',
       'POST /v1/mcp/auth/flows/:flowId',
       'DELETE /v1/mcp/auth/flows/:flowId',
     ]) {

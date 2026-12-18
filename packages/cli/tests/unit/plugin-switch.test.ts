@@ -423,6 +423,41 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     should(restarts).deepEqual([]);
   });
 
+  it('while simple mode is on, says "no effect until you turn it off" and never restarts or claims success', async () => {
+    const note = 'simple mode is on — this has no effect until you turn it off';
+    const written = world(
+      { 'GET /v1/config/file': [FILE('simple: on\nplugins:\n  voice: off\n')], 'PUT /v1/config/file': [APPLIED] },
+      ['voice'],
+    );
+    should(await runFy(['plugin', 'on', 'voice'], written.world)).equal(0);
+    should(written.io.stdout()).equal(`Turned Voice on in config/plugins.yaml, but ${note}.\n`);
+    should(written.restarts).deepEqual([]);
+    const already = world({ 'GET /v1/config/file': [FILE('simple: on\nplugins:\n  voice: off\n')] }, []);
+    should(await runFy(['plugin', 'off', 'voice'], already.world)).equal(0);
+    should(already.io.stdout()).equal(`Voice is already off in config/plugins.yaml, but ${note}.\n`);
+    should(puts(already.transport)).deepEqual([]);
+    const held = world(
+      {
+        'GET /v1/config/file': [FILE('simple: on\nplugins:\n  voice: off\n')],
+        'PUT /v1/config/file': [
+          {
+            status: 200,
+            body: {
+              path: 'plugins.yaml',
+              etag: 'e2',
+              outcome: 'pending',
+              pending: { path: 'plugins.yaml', etag: 'e2', changes: ['turns voice on'] },
+            },
+          },
+        ],
+      },
+      ['voice'],
+    );
+    should(await runFy(['plugin', 'on', 'voice'], held.world)).equal(0);
+    should(held.io.stdout()).containEql(`it is written, but ${note}.`).and.not.containEql('daemon restart');
+    should(held.restarts).deepEqual([]);
+  });
+
   it('passes the kernel’s refusal through as it said it (an agent is refused), and prints no success', async () => {
     const {
       world: w,

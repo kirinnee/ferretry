@@ -24,6 +24,9 @@ export interface RoundsServiceDeps {
   readonly authority: RoundAuthority;
 }
 
+/** Finding ids in number order (fnd-9 before fnd-10). */
+const byNumber = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
+
 const forbidden = (reason: string): ApiError => new ApiError(403, reason, 'forbidden');
 const conflict = (reason: string): ApiError => new ApiError(409, reason, 'conflict');
 
@@ -105,7 +108,7 @@ export class RoundsService {
       const reviewer = callerKey(caller);
       // A request this caller already made answers where it FIRST landed, whatever the round has done since; the same id with
       // anything else (another task, another operation, another word) is a conflict. Both are settled before the round is looked at.
-      const payload = findingsPayload(task, request.findings);
+      const payload = findingsPayload(task, request.sha, request.findings);
       const landed = await store.replayOf(reviewer, requestId, payload);
       if (landed !== undefined) return await this.receipt(landed);
       return await orLanded(
@@ -114,6 +117,11 @@ export class RoundsService {
         async () => {
           const round = await this.roundOf(caller, task);
           this.underReview(task, round);
+          // A finding is about a commit: the one the reviewer read must still be the head (the store checks it again in its transaction).
+          if (round.headSha !== request.sha)
+            throw conflict(
+              `the head of ${task} is ${round.headSha ?? 'not set yet'}, not ${request.sha}: review the head and send your findings on it`,
+            );
           for (const finding of request.findings) {
             if (finding.issue !== undefined && !(await store.hasIssue(task, finding.issue)))
               throw new ApiError(
@@ -124,7 +132,7 @@ export class RoundsService {
           }
           const written = await store.submitFindings(
             { caller: reviewer, requestId },
-            { task, round: round.n, findings: request.findings },
+            { task, round: round.n, sha: request.sha, findings: request.findings },
           );
           if (!written.ok)
             throw conflict(
@@ -149,7 +157,8 @@ export class RoundsService {
       const reviewer = callerKey(caller);
       const verdict = { reviewer, sha: request.sha, verdict: request.verdict };
       const answer = (landed: Landed): VerdictAnswer => ({ task: landed.task, round: landed.round, verdict });
-      const payload = verdictPayload(task, verdict);
+      const addresses = request.addresses ?? [];
+      const payload = verdictPayload(task, verdict, addresses);
       const landed = await store.replayOf(reviewer, requestId, payload);
       if (landed !== undefined) return answer(landed);
       return await orLanded(
@@ -162,9 +171,45 @@ export class RoundsService {
             throw conflict(
               `the head of ${task} is ${round.headSha ?? 'not set yet'}, not ${request.sha}: review the head and send that`,
             );
+          // A need is addressed on a LATER visit than the one that recorded it, and only a need of this task: a finding raised on
+          // this very visit is the reviewer's own raise, not something to close.
+          const view = await store.needView(task);
+          const closed = await store.closedNeeds(task);
+          // A need another seat closed on THIS visit was listed open to every seat of the visit: addressing it again is a success
+          // that writes nothing more (the closure row is the first seat's). One closed on an EARLIER visit is still refused below.
+          const closedNow = await store.closedNeeds(task, { round: round.n, visit: round.visit });
+          for (const address of addresses) {
+            const place = await store.findingPlace(task, address.finding);
+            if (place === undefined)
+              throw new ApiError(422, `${address.finding} is not a finding of ${task}`, 'invalid');
+            if (place.round === round.n && place.visit >= round.visit)
+              throw new ApiError(
+                422,
+                `${address.finding} was raised on this visit of round ${String(round.n)}: a need is addressed on a later visit`,
+                'invalid',
+              );
+            // ...and only a need that is OPEN in the ledger now: not one already closed, not a note, not a duplicate (its need is the one
+            // to address). Closing follows the links the dampener stored; it never guesses a sibling from the finding's key.
+            if (closedNow.has(address.finding)) continue;
+            const into = view.mergedInto.get(address.finding);
+            const why = closed.has(address.finding)
+              ? `${address.finding} is already closed`
+              : into !== undefined
+                ? `${address.finding} was merged into ${into}: address ${into}`
+                : view.open.has(address.finding)
+                  ? undefined
+                  : `${address.finding} is not an open need of ${task} (it is a note, a ruled need or not yet read)`;
+            if (why !== undefined) {
+              const open = [...view.open].filter(id => !closed.has(id)).sort(byNumber);
+              throw new ApiError(422, `${why}; open needs: ${open.length === 0 ? 'none' : open.join(', ')}`, 'invalid');
+            }
+          }
           // One guarded write. The same word again is a success that stamps THIS request (so its retry answers it); another word on
           // the commit, or a round that moved on, is refused whole.
-          const written = await store.recordVerdict({ caller: reviewer, requestId }, { task, round: round.n, verdict });
+          const written = await store.recordVerdict(
+            { caller: reviewer, requestId },
+            { task, round: round.n, verdict, addresses },
+          );
           if (written.ok) return answer(written.value);
           const given = await store.verdictOf(task, round.n, reviewer, request.sha);
           if (given !== undefined && given.verdict !== request.verdict)

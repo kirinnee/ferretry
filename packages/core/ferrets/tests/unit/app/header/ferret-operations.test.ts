@@ -275,7 +275,7 @@ describe('restartWithResume — a refusal because the window would shrink', () =
     )) as RestartDowngradeRefused;
     expect(without.downgrade).toBeNull();
     expect(without.message).toBe(
-      'Restart paused — Restarting would give this conversation a smaller window, so part of it would be cut off. Nothing was restarted.',
+      "Restart paused — The new model's window can't be read, so it might be smaller; part of this conversation could be cut off. Nothing was restarted.",
     );
   });
 });

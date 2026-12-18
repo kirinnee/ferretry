@@ -16,12 +16,16 @@
  *   whose shipping task has shipped or was dropped holds nothing, nor does an umbrella lead's own unit while one of
  *   its child units can still hold (it never ships by itself; its claims count through that unit). A lead waives one wait with
  *   `fy task undepend`.
+ * - **The project's repo order**, for a card that ships PRs in several repos: a PR of a later repo waits while an EARLIER
+ *   repo's PR of the same card is still open, and the answer names that PR. A merged or closed one holds nothing.
  * - **The dependencies a person added** (not the daemon's own claim-time ones), on a task outside the unit that is not
  *   done. A task inside the unit, or one linking the same PR, ships in the same merge and never holds it.
  */
+import { compareRepos } from '@ferretry/plugin-projects/contract';
 import {
   factsOf,
   type BoardMergeGateResponse,
+  type BoardRepoWait,
   type BoardMergeWait,
   type Task,
   type PrLink,
@@ -35,6 +39,19 @@ import { claimsClash } from './clash-queue.ts';
 import { type BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
 import { queueBoard } from './queue-view.ts';
 import { ShippingUnits } from './shipping-unit.ts';
+
+/** Each project's repo order (`mergeGateOf`'s `repoOrders`), read only for the projects with a card that links more than one PR. */
+export const repoOrdersOf = async (
+  cards: readonly Task[],
+  repoOrder: (project: Task['projectId']) => Promise<readonly string[]>,
+): Promise<ReadonlyMap<string, readonly string[]>> =>
+  new Map(
+    await Promise.all(
+      [...new Set(cards.filter(task => task.links.prs.length > 1).map(task => task.projectId))].map(
+        async project => [project, await repoOrder(project)] as const,
+      ),
+    ),
+  );
 
 /** Whether a PR link names this PR: the same repository (any case) and number. */
 const samePr =
@@ -122,12 +139,41 @@ const clashWaits = (
 };
 
 /**
+ * The repo-order waits of the cards that link this PR: for each of their other PRs in an EARLIER repo (under the card's
+ * project's order) that is still OPEN, the PR waits on it. A PR of the same repo, a merged one and a closed one hold
+ * nothing, and neither does an `unknown` one: GitHub may never answer for it (a mistyped link, a repo the watcher
+ * cannot see), and nothing could let go of such a wait.
+ */
+const repoWaitsOf = (
+  url: string,
+  pr: { readonly repo: string; readonly number: number },
+  linking: readonly Task[],
+  orders: ReadonlyMap<string, readonly string[]>,
+): readonly BoardRepoWait[] =>
+  linking.flatMap(card =>
+    card.links.prs
+      .filter(
+        other =>
+          other.state === 'open' &&
+          other.repo.toLowerCase() !== pr.repo.toLowerCase() &&
+          compareRepos(orders.get(card.projectId) ?? [], other.repo, pr.repo) < 0,
+      )
+      .map(other => ({ card: { id: card.id }, pr: url, first: other.url })),
+  );
+
+/**
  * The gate's answer for a PR URL, from one board read: its merge unit, what the unit waits on (see the module doc), and
  * the tasks that could not be read (any of them might link the PR). `null` when the URL is not a GitHub PR.
  */
 export const mergeGateOf = (
   url: string,
-  read: { readonly index: BoardIndex; readonly laneSets: LaneSets; readonly unreadable: readonly string[] },
+  read: {
+    readonly index: BoardIndex;
+    readonly laneSets: LaneSets;
+    readonly unreadable: readonly string[];
+    /** Each project's repo order (`owner/name`, first merges first); a project missing here has none, so its repos are told apart by name. */
+    readonly repoOrders?: ReadonlyMap<string, readonly string[]>;
+  },
 ): BoardMergeGateResponse | null => {
   const pr = prUrlParts(url);
   if (pr === null) return null;
@@ -160,6 +206,7 @@ export const mergeGateOf = (
     pr: url,
     unit: unit.map(task => ({ id: task.id })),
     waits: [...added, ...clashes],
+    repoWaits: [...repoWaitsOf(url, pr, linking, board.repoOrders ?? new Map())],
     unreadable: [...board.unreadable] as BoardMergeGateResponse['unreadable'],
   };
 };

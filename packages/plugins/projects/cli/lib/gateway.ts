@@ -40,6 +40,18 @@ export class ClientProjectGateway implements ProjectGateway {
     );
   }
 
+  async archive(id: string) {
+    return ProjectInfoSchema.parse(
+      await this.client.call<unknown>('POST /v1/projects/:id/archive', { params: { id } }),
+    );
+  }
+
+  async unarchive(id: string) {
+    return ProjectInfoSchema.parse(
+      await this.client.call<unknown>('POST /v1/projects/:id/unarchive', { params: { id } }),
+    );
+  }
+
   async removalPreview(id: string) {
     return ProjectRemovalPreviewSchema.parse(
       await this.client.call<unknown>('GET /v1/projects/:id/removal', { params: { id } }),

@@ -1,0 +1,2 @@
+kind	path	limit	expires	reason
+composition	daemon/index.ts	-	-	the daemon assembles the folders, the approved copies, the supervisor and the routes

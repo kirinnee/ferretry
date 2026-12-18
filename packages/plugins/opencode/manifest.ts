@@ -16,6 +16,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['harness'],
   uses: { logins: LoginsPort },
   data: { config: [OPENCODE_CONFIG as ConfigDef], state: [OPENCODE_HOMES, OPENCODE_SESSIONS] },
