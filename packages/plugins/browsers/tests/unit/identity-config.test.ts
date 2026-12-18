@@ -47,3 +47,35 @@ describe('the engine seam', () => {
     should(engineFor('chromium').id).equal('chromium');
   });
 });
+
+describe('the proxy pool in browsers.yaml', () => {
+  const parse = (identities: Record<string, unknown>) => BrowsersConfigSchema.safeParse({ identities });
+
+  it('should accept sticky and rotate, and refuse the combinations that mean nothing', () => {
+    should(parse({ work: { proxyMode: 'sticky', pool: 'us1' } }).success).be.true();
+    should(parse({ work: { proxyMode: 'rotate' } }).success).be.true();
+    should(parse({ work: { proxyMode: 'rotate', pool: 'us1' } }).success).be.false();
+    should(parse({ work: { proxyMode: 'sometimes' } }).success).be.false();
+    should(parse({ work: { pool: 'Not A Name' } }).success).be.false();
+    should(parse({ work: { pool: 'us1', proxy: proxy('http://a.example:1') } }).success).be.false();
+  });
+
+  it('should hold rotating and re-aiming for the owner, and nothing that narrows', () => {
+    const at = (identity: Record<string, unknown> | undefined) =>
+      BrowsersConfigSchema.parse({ identities: { work: identity ?? {} } });
+    const none = at(undefined);
+    const rotate = at({ proxyMode: 'rotate' });
+    const stickyUs1 = at({ proxyMode: 'sticky', pool: 'us1' });
+    const stickyUs2 = at({ proxyMode: 'sticky', pool: 'us2' });
+
+    should(browsersLoosens(none, rotate)).have.length(1);
+    should(browsersLoosens(none, rotate)[0]).match(/work browser identity now rotates through the proxy pool/u);
+    should(browsersLoosens(rotate, rotate)).deepEqual([]);
+    should(browsersLoosens(none, stickyUs1)[0]).match(/keeps to the proxy "us1"/u);
+    should(browsersLoosens(stickyUs1, stickyUs2)).have.length(1);
+    should(browsersLoosens(stickyUs1, stickyUs1)).deepEqual([]);
+    should(browsersLoosens(rotate, stickyUs1)).have.length(1); // newly named entry is still a re-aim
+    should(browsersLoosens(stickyUs1, none)).deepEqual([]);
+    should(browsersLoosens(stickyUs1, at({ proxyMode: 'sticky' }))).deepEqual([]);
+  });
+});

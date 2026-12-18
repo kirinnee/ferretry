@@ -245,16 +245,46 @@ export const DEFAULT_BROWSER_ENGINE: BrowserEngine = 'chromium';
 export const DEFAULT_MAX_RUNNING_IDENTITIES = 4;
 export const MAX_RUNNING_IDENTITIES_CEILING = 16;
 
+export const BROWSER_PROXY_MODES = ['sticky', 'rotate'] as const;
+export const BrowserProxyModeSchema = z.enum(BROWSER_PROXY_MODES);
+export type BrowserProxyMode = z.infer<typeof BrowserProxyModeSchema>;
+/** A name in Proxies' pool (the `PROXY_NAME` rule of `@ferretry/plugin-proxies`, spelled here so this contract half imports no other plugin). */
+export const BrowserPoolNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/u);
+
 /**
  * An identity's own entry. `stealth: false` is the opt-out: turning stealth ON is the one machine-wide switch, so no
  * identity can opt itself in on its own. `proxy` is the identity's own egress (the machine's proxy when absent), and
  * `engine` its browser.
  */
-export const BrowserIdentitySettingSchema = z.strictObject({
-  stealth: z.literal(false).optional(),
-  engine: BrowserEngineSchema.optional(),
-  proxy: BrowserProxySettingSchema.optional(),
-});
+export const BrowserIdentitySettingSchema = z
+  .strictObject({
+    stealth: z.literal(false).optional(),
+    engine: BrowserEngineSchema.optional(),
+    proxy: BrowserProxySettingSchema.optional(),
+    /**
+     * How this identity uses the proxy pool (docs/proxies.md): `sticky` keeps one proxy, `rotate` takes the next one
+     * each session. Absent: sticky for an identity that has been opened before (it may hold logins), rotate for a fresh one.
+     */
+    proxyMode: BrowserProxyModeSchema.optional(),
+    /** The pool entry a sticky identity keeps. Absent: the one it used last, so a default never moves an identity. */
+    pool: BrowserPoolNameSchema.optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.proxy !== undefined && (value.proxyMode !== undefined || value.pool !== undefined))
+      context.addIssue({
+        code: 'custom',
+        message: 'an identity names its own proxy, or uses the pool, not both',
+        path: [value.proxyMode === undefined ? 'pool' : 'proxyMode'],
+      });
+    if (value.pool !== undefined && value.proxyMode === 'rotate')
+      context.addIssue({
+        code: 'custom',
+        message: 'a rotating identity takes the whole pool in turn: name a pool entry only for sticky',
+        path: ['pool'],
+      });
+  });
+
+export type BrowserIdentitySetting = z.infer<typeof BrowserIdentitySettingSchema>;
 
 /** Whether stealth is in effect for one identity (`undefined`: the machine-wide answer, with no identity named). */
 export function stealthOn(config: Pick<BrowsersConfig, 'stealth' | 'identities'>, identity?: string): boolean {
@@ -288,6 +318,16 @@ export const CAPTCHA_SPEND_FILE = defineState({
   store: 'json',
   format: 1,
   schema: CaptchaSpendSchema,
+});
+
+/** The pool entry each identity's last launch used (`proxy-last.json`): what a sticky identity with no named entry keeps to. */
+export const PROXY_LAST_FILE = defineState({
+  name: 'proxy-last',
+  path: 'proxy-last.json',
+  maxBytes: 64 * 1024,
+  store: 'json',
+  format: 1,
+  schema: z.record(BrowserIdentityKeySchema, BrowserPoolNameSchema),
 });
 
 /** How the agent browser runs and where it egresses. Credentials only as `${secret:NAME}`; no edit widens authority. */

@@ -19,6 +19,7 @@ import { type BrowserSessionLauncher, BrowserSessionService } from './pages/serv
 import { IdentityBrowsers } from './pages/identities.ts';
 import { type BrowserStreamOpener, type FerretBrowserGuard, pageRoutes, streamSocket } from './pages/routes.ts';
 import { BrowsersReferenceMenu } from './pages/reference-menu.ts';
+import { PoolRouting } from './proxy/pool.ts';
 import { BrowserProxyTester, proxyEndpoint, resolveBrowserProxy } from './proxy/index.ts';
 import { TunnelProxyProbe } from './proxy/adapters/probe.ts';
 import { proxyRoutes } from './proxy/routes.ts';
@@ -155,6 +156,13 @@ export function buildBrowsers(
   });
   // One probe for the proxy test and for the exit a stealth identity's zone and language are read from.
   const proxyProbe = new TunnelProxyProbe({ clock: kernel.clock });
+  const poolRouting = new PoolRouting({
+    config,
+    proxies: () => ctx.uses.proxies.current(),
+    state: kernel.state,
+    probe: proxyProbe,
+    opened: async identity => (await profile.lastUsedAt(identity)) !== undefined,
+  });
   const launcher =
     seams.launcher ??
     new NodeSessionBrowserLauncher(
@@ -168,8 +176,10 @@ export function buildBrowsers(
         mode: async () => config()?.mode ?? 'headless',
         // GAP: the Vault has no port that hands Browsers a proxy credential (use, never read), so a proxy that
         // names `${secret:…}` credentials refuses the launch rather than going around the proxy.
-        // An identity's own proxy first, the machine's otherwise.
+        // An identity's own proxy first, then the pool (its secrets come from Proxies' port), the machine's otherwise.
         proxy: async identity => {
+          const pooled = await poolRouting.route(identity);
+          if (pooled !== undefined) return pooled;
           const current = config();
           const setting = current?.identities?.[identity]?.proxy ?? current?.proxy;
           return setting === undefined ? undefined : resolveBrowserProxy(setting, new Map());

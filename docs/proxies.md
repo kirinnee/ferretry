@@ -2,8 +2,8 @@
 
 `proxies.yaml` holds **a pool of proxies** and **one switch for the machine**. The plugin (`packages/plugins/proxies`)
 owns the file and resolves it; other plugins read the pool through its port. Design:
-<https://ferretry-surfaces.pages.dev/proxies/>. Browser profiles that pick from the pool (X3) and the machine
-forwarder (X4) are built on this and are not part of it.
+<https://ferretry-surfaces.pages.dev/proxies/>. Browser identities that pick from the pool are
+[below](#browser-identities); the machine forwarder (X4) is built on this and is not part of it.
 
 ```yaml
 pool:
@@ -46,6 +46,37 @@ An edit applies at once when it only tightens. These wait for the owner ([config
 
 Removing a proxy, `via: off`, `onDown: stop` and a narrower scope apply at once. An agent cannot write `proxies.yaml`:
 it is not in the files an agent may name (`host/config/agent-reach.ts`).
+
+## Browser identities
+
+`browsers.yaml` lets each identity use the pool (the owner's 17 Dec ruling: rotate or sticky, per profile):
+
+```yaml
+identities:
+  work:
+    proxyMode: sticky # keep one proxy
+    pool: us1 # which one; absent: the one it used last
+  scratch:
+    proxyMode: rotate # the next proxy each session
+```
+
+| Identity                        | Default                                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------------------------- |
+| opened before (may hold logins) | **sticky**, on the proxy its last launch used (`proxy-last.json`): a default never moves it |
+| never opened                    | **rotate**: a different proxy from the last, round the pool in name order                   |
+| `proxyMode` or `pool` written   | what is written                                                                             |
+
+- **A dead sticky proxy waits and tells.** If it is gone from the pool, missing a secret or not answering, the launch is
+  refused with a sentence naming it. It never takes another address: a logged-in account seen from a new place can be flagged.
+- **Rotate** skips an entry that is down, reuses the last only when nothing else works, and waits (never goes direct) when none does.
+- **Which wins:** the identity's own `proxy:`, then the pool for an identity that wrote `proxyMode` or `pool`, then the
+  machine-wide `proxy:` of `browsers.yaml`, then the pool as the default for every identity once it holds a proxy. With
+  Proxies off the pool is not used (an identity that asked for it refuses).
+- **Held for the owner:** an identity newly set to `rotate`, or newly aimed at a pool entry (`pool:` set or changed).
+  Rotate to sticky, and naming nothing, apply at once. Secrets come only through Proxies' port (`ProxiesApi.pool()`),
+  revealed inside the daemon.
+- `proxyMode` or `pool` together with `proxy:` on one identity is refused; so is `pool` with `rotate`.
+- Liveness is one probe through the proxy (`TunnelProxyProbe`), made only for the entry about to be used.
 
 ## The port
 

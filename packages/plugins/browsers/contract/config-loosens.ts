@@ -1,5 +1,5 @@
 import type { Loosens } from '@ferretry/kernel/contract';
-import { type BrowserProxySetting, type BrowsersConfig, stealthOn } from './wire.ts';
+import { type BrowserIdentitySetting, type BrowserProxySetting, type BrowsersConfig, stealthOn } from './wire.ts';
 
 const PROXY_SENTENCE = (url: string): string => `the agent browser now sends its traffic through the proxy at ${url}`;
 /** What a held machine-wide `off` → `on` says; the Browser tab reads it from the kernel's pending list to know the switch is NOT in effect. */
@@ -25,6 +25,17 @@ const proxyMoved = (was: BrowserProxySetting | undefined, proxy: BrowserProxySet
   proxy !== undefined &&
   !(was !== undefined && was.url === proxy.url && was.username === proxy.username && was.password === proxy.password);
 
+/**
+ * The pool is the same act as a proxy of its own: the proxy sees every host the identity visits. Making an identity
+ * rotate (a new address each session) or aiming it at another pool entry is held for the owner; a sticky identity that
+ * stays where it was, or moving from rotate to sticky, hands an agent nothing.
+ */
+const poolMoved = (was: BrowserIdentitySetting | undefined, now: BrowserIdentitySetting): string | undefined => {
+  if (now.proxyMode === 'rotate' && was?.proxyMode !== 'rotate') return 'rotates through the proxy pool';
+  if (now.pool !== undefined && now.pool !== was?.pool) return `keeps to the proxy "${now.pool}" of the pool`;
+  return undefined;
+};
+
 export const browsersLoosens: Loosens<BrowsersConfig> = (before, after) => {
   const sentences: string[] = [];
   if (proxyMoved(before?.proxy, after.proxy) && after.proxy !== undefined)
@@ -35,6 +46,10 @@ export const browsersLoosens: Loosens<BrowsersConfig> = (before, after) => {
       sentences.push(
         `the ${identity} browser identity now sends its traffic through the proxy at ${setting.proxy.url}`,
       );
+  for (const [identity, setting] of Object.entries(after.identities ?? {})) {
+    const moved = poolMoved(before?.identities?.[identity], setting);
+    if (moved !== undefined) sentences.push(`the ${identity} browser identity now ${moved}`);
+  }
   if (after.captcha !== undefined && before?.captcha === undefined) sentences.push(CAPTCHA_SENTENCE);
   const machineNewlyOn = stealthOn(after) && (before === undefined || !stealthOn(before));
   if (machineNewlyOn) sentences.push(STEALTH_LOOSENING);
