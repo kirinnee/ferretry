@@ -80,6 +80,7 @@ import type {
 } from '../manifest/implement.ts';
 import type { Manifest, Needer, ToolDecl } from '../manifest/types.ts';
 import { RetentionConfigFile } from '../contract/retention-config.ts';
+import { savedView } from './saved-view.ts';
 import kernelManifest, {
   HostConfigFile,
   PluginsConfig,
@@ -893,20 +894,7 @@ async function bootLocked(
         throw new ApiError(503, 'Masking is unavailable, so nothing is shown.', 'redaction_unavailable');
       return await bound.redaction.read(fn);
     },
-    // Always offered, because a plugin builds before the vault is bound: it asks the bound redaction when it is used. A redaction that has no
-    // saved-secrets view answers with its own masks and no version (an index made under it is then built once).
-    saved: {
-      read: async fn => {
-        if (bound.redaction === undefined)
-          throw new ApiError(503, 'Masking is unavailable, so nothing is shown.', 'redaction_unavailable');
-        return await (bound.redaction.saved ?? bound.redaction).read(fn);
-      },
-      version: async () => {
-        if (bound.redaction === undefined)
-          throw new ApiError(503, 'Masking is unavailable, so nothing is shown.', 'redaction_unavailable');
-        return (await bound.redaction.saved?.version()) ?? 'unversioned';
-      },
-    },
+    saved: savedView(() => bound.redaction),
   };
   let frozen: PostBuildSnapshot | undefined;
   let phase: 'building' | 'bound' | 'started' = 'building';
