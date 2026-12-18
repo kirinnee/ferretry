@@ -29,6 +29,8 @@ export interface ProposalCardProps {
 interface Waiting {
   readonly proposal: SettingsProposal;
   readonly diffs: Readonly<Record<string, readonly DiffLine[]>>;
+  /** The files as they were when the diff was drawn: Apply writes against these, never against a fresher read. */
+  readonly current: Awaited<ReturnType<typeof readCurrent>>;
 }
 
 type Act =
@@ -59,8 +61,9 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
     const current = await readCurrent(client, projectId, proposal);
     setWaiting({
       proposal,
+      current,
       diffs: Object.fromEntries(
-        proposal.files.map(file => [file.collection, lineDiff(current[file.collection], file.text)]),
+        proposal.files.map(file => [file.collection, lineDiff(current[file.collection].text, file.text)]),
       ),
     });
   }, [client, projectId]);
@@ -80,7 +83,7 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
     if (waiting === null) return;
     setAct({ phase: 'working' });
     try {
-      const results = await applyProposal(client, projectId, waiting.proposal);
+      const results = await applyProposal(client, projectId, waiting.proposal, waiting.current);
       if (results.every(result => result.outcome !== 'refused')) await clearProposal(client, projectId);
       setAct({ phase: 'done', results });
       onApplied?.();

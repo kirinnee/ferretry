@@ -54,7 +54,10 @@ export const proposalPutRoute =
   (registry: ProjectRegistry, proposals: SettingsProposals, deps: SettingsCopyDeps): RouteHandler =>
   async call => {
     const id = idOf(call.params.get('id'));
-    if ((await registry.find(id)) === undefined) throw new ApiError(404, `no project ${id}`, 'not-found');
+    const found = await registry.find(id);
+    if (found === undefined) throw new ApiError(404, `no project ${id}`, 'not-found');
+    if (found.archivedAt !== undefined)
+      throw new ApiError(422, 'this project is archived here; unarchive it to receive settings', 'project_archived');
     const request = await parseBody(call.request, SettingsCopyRequestSchema);
     const held = await proposals.hold(id, request);
     if (!held.ok) throw new ApiError(held.error.status, held.error.message, held.error.code);

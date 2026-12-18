@@ -1,7 +1,7 @@
 import { defineState, policyRef } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { rawTextMayHold, valueMayHoldCredential } from '@ferretry/std/credential-words';
-import { readConfigText } from '@ferretry/std/yaml';
+import { readConfigText, setConfigKey } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import { ProjectIdSchema } from './wire.ts';
 
@@ -106,4 +106,24 @@ export const copyRefusal = (text: string): string | undefined => {
   if (!read.ok) return COPY_REFUSED_UNREADABLE;
   const mayHold = valueMayHoldCredential(read.read.value) || rawTextMayHold(text);
   return mayHold ? COPY_REFUSED_CREDENTIAL : undefined;
+};
+
+/**
+ * A file as a copy carries it. The project's `setup` (when its setup was finished) stays on the machine that finished it:
+ * the other machine still has to pick its own GitHub account, so it must keep asking. Every other key, and every comment, is
+ * as it was. A text that is not a mapping, or has no `setup`, is returned unchanged.
+ */
+export const carriedText = (text: string): string => {
+  const read = readConfigText(text);
+  if (!read.ok) return text;
+  const value = read.read.value;
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || !('setup' in value)) return text;
+  return setConfigKey(text, 'setup', undefined);
+};
+
+/** Whether a carried text says nothing at all (a file that held only `setup`): there is nothing to send. */
+export const carriesNothing = (text: string): boolean => {
+  const read = readConfigText(text);
+  const value = read.ok ? read.read.value : undefined;
+  return value === null || value === undefined || (typeof value === 'object' && Object.keys(value).length === 0);
 };

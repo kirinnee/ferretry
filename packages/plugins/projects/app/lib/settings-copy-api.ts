@@ -66,18 +66,31 @@ export const clearProposal = async (client: ProjectsClient, projectId: string): 
   await client.call('DELETE /v1/projects/:id/settings-proposal', { params: { id: projectId } });
 };
 
-/** This machine's own current text of each file the proposal names, for the diff. An absent file reads as no text. */
+/** This machine's own file as it was read: its text (none when absent) and the etag a write against it must carry. */
+export interface CurrentFile {
+  readonly text: string;
+  readonly etag: string;
+}
+
+/**
+ * This machine's own current text of each file the proposal names, for the diff, with the etag it was read at. An absent
+ * file reads as no text. The apply writes against these etags: it is the very text the owner looked at that is replaced.
+ */
 export const readCurrent = async (
   client: ProjectsClient,
   projectId: string,
   proposal: SettingsProposal,
-): Promise<Readonly<Record<CopyableSetting, string>>> => {
-  const held: Record<CopyableSetting, string> = { projects: '', 'loop-projects': '' };
+): Promise<Readonly<Record<CopyableSetting, CurrentFile>>> => {
+  // A file the proposal does not name is not read and never written: its entry is empty and nothing looks at it.
+  const held: Record<CopyableSetting, CurrentFile> = {
+    projects: { text: '', etag: '' },
+    'loop-projects': { text: '', etag: '' },
+  };
   for (const file of proposal.files) {
     const view = FileViewSchema.parse(
       await client.call('GET /v1/config/file', { query: { path: copyableSettingPath(file.collection, projectId) } }),
     );
-    held[file.collection] = view.exists ? view.text : '';
+    held[file.collection] = { text: view.exists ? view.text : '', etag: view.etag };
   }
   return held;
 };
@@ -89,21 +102,24 @@ export type AppliedFile =
   | { readonly collection: CopyableSetting; readonly outcome: 'refused'; readonly message: string };
 
 /**
- * Writes each file through `PUT /v1/config/file`, against the etag it was read at, so a file that moved meanwhile is
- * refused rather than overwritten, and a loosening is held as it always is. Never throws: each file answers for itself.
+ * Writes each file through `PUT /v1/config/file`, against the etag it was read at when the diff was shown (`current`), so a
+ * file that moved since the owner looked is refused rather than overwritten, and a loosening is held as it always is.
+ * Never throws: each file answers for itself.
  */
 export const applyProposal = async (
   client: ProjectsClient,
   projectId: string,
   proposal: SettingsProposal,
+  current: Readonly<Record<CopyableSetting, CurrentFile>>,
 ): Promise<readonly AppliedFile[]> => {
   const done: AppliedFile[] = [];
   for (const file of proposal.files) {
     const path = copyableSettingPath(file.collection, projectId);
     try {
-      const view = FileViewSchema.parse(await client.call('GET /v1/config/file', { query: { path } }));
       const put = PutResultSchema.parse(
-        await client.call('PUT /v1/config/file', { body: { path, text: file.text, etag: view.etag } }),
+        await client.call('PUT /v1/config/file', {
+          body: { path, text: file.text, etag: current[file.collection].etag },
+        }),
       );
       done.push({ collection: file.collection, outcome: put.outcome === 'pending' ? 'held' : 'applied' });
     } catch (cause) {

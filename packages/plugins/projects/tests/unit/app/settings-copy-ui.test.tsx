@@ -246,6 +246,32 @@ describe('ProposalCard', () => {
     await mounted.unmount();
   });
 
+  test('Apply writes against the etag read when the diff was shown, so a change made after viewing is refused', async () => {
+    const calls: Call[] = [];
+    let reads = 0;
+    const client = held(calls, {
+      [READ]: () => {
+        reads += 1;
+        return { exists: true, text: 'consent:\n  merge: ask\n', etag: `etag-${String(reads)}` };
+      },
+      [WRITE]: (call: Call) =>
+        (call.body as { etag: string }).etag === 'etag-1'
+          ? refusal(409, 'the file changed since it was read')
+          : { outcome: 'applied' },
+    });
+    const mounted = await mount(<ProposalCard client={client} projectId={MINE} />);
+    await settleUntil(() => has('[data-settings-proposal-apply]'), 'apply', interact);
+    await press('[data-settings-proposal-apply]');
+    await settleUntil(() => text('[data-settings-proposal]').includes('not applied'), 'the refusal', interact);
+    expect(calls.filter(call => call.route === WRITE).map(call => (call.body as { etag: string }).etag)).toEqual([
+      'etag-1',
+    ]);
+    expect(calls.filter(call => call.route === READ)).toHaveLength(1);
+    expect(text('[data-settings-proposal]')).toContain('the file changed since it was read');
+    expect(calls.some(call => call.route === CLEAR)).toBe(false);
+    await mounted.unmount();
+  });
+
   test('says a widening rule was held for the owner, and keeps the proposal when a file was refused', async () => {
     const heldFirst = await mount(
       <ProposalCard client={held([], { [WRITE]: { outcome: 'pending' } })} projectId={MINE} />,

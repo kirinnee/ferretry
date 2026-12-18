@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import type { MachineChip, ProjectGroup } from '../../../app/lib/machine-groups.ts';
+import { carriedText, carriesNothing } from '../../../contract/index.ts';
 import {
   canReceive,
   cannotReceiveWhy,
@@ -62,6 +63,39 @@ describe('planCopy', () => {
       file({ collection: 'loop-projects', text: 'review:\n  token: ${secret:REVIEW_TOKEN}\n' }),
     ]);
     expect(pointer.send).toHaveLength(1);
+  });
+});
+
+describe('planCopy and the setup', () => {
+  it('does not carry when the setup was finished: the other machine still asks for its own account, and the rest stays', () => {
+    const text =
+      '# keep me\ndefaults:\n  runtime: main\nsetup:\n  completedAt: 2026-12-01T10:00:00.000Z\nconsent:\n  merge: ask\n';
+    const sent = planCopy([file({ collection: 'projects', text })]).send[0]?.text ?? '';
+    expect(sent).not.toContain('setup');
+    expect(sent).not.toContain('completedAt');
+    expect(sent).toContain('runtime: main');
+    expect(sent).toContain('merge: ask');
+    expect(sent).toContain('# keep me');
+  });
+
+  it('sends nothing for a file that held only the setup', () => {
+    const text = 'setup:\n  completedAt: 2026-12-01T10:00:00.000Z\n';
+    expect(planCopy([file({ collection: 'projects', text })])).toEqual({ send: [], leftOut: [] });
+  });
+});
+
+describe('carriedText', () => {
+  it('leaves a text without a setup, or that is not a mapping, exactly as it was', () => {
+    expect(carriedText('consent:\n  merge: ask\n')).toBe('consent:\n  merge: ask\n');
+    expect(carriedText('- a\n- b\n')).toBe('- a\n- b\n');
+    expect(carriedText('a: [unclosed\n')).toBe('a: [unclosed\n');
+  });
+
+  it('knows an empty text says nothing', () => {
+    expect(carriesNothing('{}\n')).toBe(true);
+    expect(carriesNothing('# only a comment\n')).toBe(true);
+    expect(carriesNothing('a: [unclosed\n')).toBe(true);
+    expect(carriesNothing('consent:\n  merge: ask\n')).toBe(false);
   });
 });
 

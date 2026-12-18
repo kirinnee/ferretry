@@ -4,7 +4,14 @@
  * What a copy would carry, what it leaves out and why, the diff a machine's owner reads before applying, and which
  * machines a copy may go to. Nothing here reads or writes anything: the files come in as values, the plan goes out as one.
  */
-import { COPYABLE_SETTINGS, type CopyableSetting, copyRefusal, type SettingsCopyFile } from '../../contract/index.ts';
+import {
+  carriedText,
+  carriesNothing,
+  COPYABLE_SETTINGS,
+  type CopyableSetting,
+  copyRefusal,
+  type SettingsCopyFile,
+} from '../../contract/index.ts';
 import type { MachineChip, ProjectGroup } from './machine-groups.ts';
 
 /** One of a project's settings files as the config route answered it. */
@@ -56,8 +63,9 @@ export const planCopy = (files: readonly ReadCopyFile[]): CopyPlan => {
     else if (file.issues > 0) leftOut.push({ collection, reason: LEFT_OUT_NOT_WHOLE });
     else {
       const refusal = copyRefusal(file.text);
-      if (refusal === undefined) send.push({ collection, text: file.text });
-      else leftOut.push({ collection, reason: refusal });
+      const text = carriedText(file.text);
+      if (refusal !== undefined) leftOut.push({ collection, reason: refusal });
+      else if (!carriesNothing(text)) send.push({ collection, text });
     }
   }
   return { send, leftOut };

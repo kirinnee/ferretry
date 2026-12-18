@@ -13,6 +13,7 @@ import {
   proposalPutRoute,
   proposalReadRoute,
 } from '../../../daemon/features/settings-copy/routes.ts';
+import { settingsCopyFeature } from '../../../daemon/features/settings-copy/index.ts';
 import { SettingsProposals } from '../../../daemon/features/settings-copy/service.ts';
 import { fakeMachine, registryOver } from './support.ts';
 
@@ -116,6 +117,17 @@ describe('SettingsProposals', () => {
     expect(memory.file()).toBeUndefined();
   });
 
+  test('keeps the setup out of what it holds, whatever the sender sent: the target still asks for its account', async () => {
+    const { proposals, id } = await setup();
+    const text = 'consent:\n  merge: ask\nsetup:\n  completedAt: 2026-12-01T10:00:00.000Z\n';
+    const held = await proposals.hold(id, request({ files: [{ collection: 'projects', text }] }) as never);
+    expect(held.ok).toBe(true);
+    const kept = (await proposals.get(id))?.files[0]?.text ?? '';
+    expect(kept).toContain('merge: ask');
+    expect(kept).not.toContain('setup');
+    expect(kept).not.toContain('completedAt');
+  });
+
   test('a ${secret:NAME} pointer travels as the pointer it is', async () => {
     const { proposals, id } = await setup();
     const held = await proposals.hold(
@@ -163,6 +175,29 @@ describe('SettingsProposals', () => {
     await expect(proposals.get(id)).rejects.toThrow('damaged');
     await expect(proposals.hold(id, request() as never)).rejects.toThrow('damaged');
     await expect(proposals.clear(id)).rejects.toThrow('damaged');
+  });
+});
+
+describe('settingsCopyFeature', () => {
+  test('answers the three routes, and takes what was held for a removed project with it (never failing the removal)', async () => {
+    const { registry, id, memory, deps } = await setup();
+    const feature = settingsCopyFeature({ state: memory.state, clock: { now: () => NOW } } as never, registry, deps);
+    expect(Object.keys(feature.routes).sort()).toEqual([
+      'DELETE /v1/projects/:id/settings-proposal',
+      'GET /v1/projects/:id/settings-proposal',
+      'PUT /v1/projects/:id/settings-proposal',
+    ]);
+    await feature.routes['PUT /v1/projects/:id/settings-proposal']?.(callWith(request(), { id }));
+    expect(memory.file()?.proposals).toHaveLength(1);
+    await feature.onRemoved(id);
+    expect(memory.file()?.proposals).toEqual([]);
+    const damaged = await setup(true);
+    const broken = settingsCopyFeature(
+      { state: damaged.memory.state, clock: { now: () => NOW } } as never,
+      damaged.registry,
+      damaged.deps,
+    );
+    await broken.onRemoved(damaged.id);
   });
 });
 
@@ -225,6 +260,17 @@ describe('the settings-proposal routes', () => {
         )
       ).status,
     ).toBe(400);
+    expect(lines).toEqual([]);
+  });
+
+  test('refuses a proposal for an archived project with a plain sentence, and holds nothing', async () => {
+    const { registry, proposals, deps, lines, id, memory } = await setup();
+    await registry.archive(id);
+    const put = proposalPutRoute(registry, proposals, deps);
+    const refused = await failure(() => put(callWith(request(), { id })));
+    expect([refused.status, refused.code]).toEqual([422, 'project_archived']);
+    expect(refused.message).toContain('archived');
+    expect(memory.file()).toBeUndefined();
     expect(lines).toEqual([]);
   });
 

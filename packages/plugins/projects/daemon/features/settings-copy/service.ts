@@ -1,5 +1,6 @@
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
+  carriedText,
   copyRefusal,
   MAX_PENDING_COPIES,
   type ProjectId,
@@ -53,7 +54,11 @@ export class SettingsProposals {
           error: { status: 422, code: 'settings_copy_refused', message: `${file.collection}: ${why}` },
         };
     }
-    const proposal: SettingsProposal = { from: request.from, receivedAt: this.deps.now(), files: request.files };
+    const proposal: SettingsProposal = {
+      from: request.from,
+      receivedAt: this.deps.now(),
+      files: request.files.map(file => ({ ...file, text: carriedText(file.text) })),
+    };
     let full = false;
     const done = await this.deps.state.update(SETTINGS_PROPOSALS_STATE, current => {
       const held = current ?? EMPTY;

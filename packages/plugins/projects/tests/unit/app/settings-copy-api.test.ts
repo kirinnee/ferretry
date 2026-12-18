@@ -92,32 +92,41 @@ describe('the held proposal', () => {
           : { exists: false, text: 'ignored', etag: 'absent' },
     });
     expect(await readCurrent(client, ID, PROPOSAL)).toEqual({
-      projects: 'consent:\n  merge: ask\n',
-      'loop-projects': '',
+      projects: { text: 'consent:\n  merge: ask\n', etag: 'e1' },
+      'loop-projects': { text: '', etag: 'absent' },
     });
-    expect(await readCurrent(client, ID, { ...PROPOSAL, files: [] })).toEqual({ projects: '', 'loop-projects': '' });
+    expect(await readCurrent(client, ID, { ...PROPOSAL, files: [] })).toEqual({
+      projects: { text: '', etag: '' },
+      'loop-projects': { text: '', etag: '' },
+    });
   });
 });
 
+const SEEN = {
+  projects: { text: '', etag: `seen-projects/${ID}.yaml` },
+  'loop-projects': { text: '', etag: `seen-loop-projects/${ID}.yaml` },
+};
+
 describe('applyProposal', () => {
-  it('writes each file against the etag it read, and says which were applied and which held for the owner', async () => {
+  it('writes each file against the etag read when the diff was shown, and reads nothing again, and says which were applied and which held for the owner', async () => {
     const calls: Call[] = [];
     const client = scripted(
       {
-        [READ]: (call: Call) => ({ exists: true, text: '', etag: `etag-of-${call.query?.path}` }),
+        [READ]: () => ({ exists: true, text: 'changed since', etag: 'a-fresher-etag' }),
         [WRITE]: (call: Call) => ({
           outcome: (call.body as { path: string }).path.startsWith('projects/') ? 'pending' : 'applied',
         }),
       },
       calls,
     );
-    expect(await applyProposal(client, ID, PROPOSAL)).toEqual([
+    expect(await applyProposal(client, ID, PROPOSAL, SEEN)).toEqual([
       { collection: 'projects', outcome: 'held' },
       { collection: 'loop-projects', outcome: 'applied' },
     ]);
+    expect(calls.filter(call => call.route === READ)).toEqual([]);
     expect(calls.filter(call => call.route === WRITE).map(call => call.body)).toEqual([
-      { path: `projects/${ID}.yaml`, text: PROPOSAL.files[0]?.text, etag: `etag-of-projects/${ID}.yaml` },
-      { path: `loop-projects/${ID}.yaml`, text: PROPOSAL.files[1]?.text, etag: `etag-of-loop-projects/${ID}.yaml` },
+      { path: `projects/${ID}.yaml`, text: PROPOSAL.files[0]?.text, etag: SEEN.projects.etag },
+      { path: `loop-projects/${ID}.yaml`, text: PROPOSAL.files[1]?.text, etag: SEEN['loop-projects'].etag },
     ]);
   });
 
@@ -130,7 +139,7 @@ describe('applyProposal', () => {
         return { outcome: 'applied' };
       },
     });
-    expect(await applyProposal(client, ID, PROPOSAL)).toEqual([
+    expect(await applyProposal(client, ID, PROPOSAL, SEEN)).toEqual([
       { collection: 'projects', outcome: 'refused', message: 'the file changed since it was read' },
       { collection: 'loop-projects', outcome: 'applied' },
     ]);
