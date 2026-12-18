@@ -173,3 +173,85 @@ export const describeGaps = (gaps: readonly number[], budgetMs: number): string 
   for (const gap of gaps) tally.add(gap);
   return tally.describe(budgetMs);
 };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// ONE-SAMPLE TESTS. A perf test that times one call against a budget is a max of one sample. The same rule applies:
+// time the call many times and judge the distribution. 101 calls make a real p99 (the repo's percentile is the max at
+// n <= 100); where one call is slow, 11 calls make a p90 (`sorted[floor(11 * 0.9)]` drops the worst one). The verdict is
+// the gap verdict's: percentile under the budget, at most 2 calls over it, none over 10x it. Budgets are the tests' own.
+
+/** The calls that make a p99. */
+export const P99_CALLS = 101;
+/** The calls that make a p90, for a call too slow to run 101 times. */
+export const P90_CALLS = 11;
+
+/** What a series of timed calls saw, and the last answer, so the test can still check the answer. */
+export interface TimedCalls<T> {
+  /** The wall time of every call, in milliseconds, in order. */
+  readonly durations: readonly number[];
+  /** What the last call returned. */
+  readonly last: T;
+}
+
+/** Runs `call` `calls` times (an async call is awaited) and times each one. `call` gets its index. */
+export const timeCalls = async <T>(
+  call: (index: number) => T | Promise<T>,
+  calls: number = P99_CALLS,
+): Promise<TimedCalls<T>> => {
+  const durations: number[] = [];
+  let last: T | undefined;
+  for (let index = 0; index < calls; index += 1) {
+    const started = performance.now();
+    last = await call(index);
+    durations.push(performance.now() - started);
+  }
+  return { durations, last: last as T };
+};
+
+/** `timeCalls` for a synchronous call: nothing between the clock reads but the call. */
+export const timeCallsSync = <T>(call: (index: number) => T, calls: number = P99_CALLS): TimedCalls<T> => {
+  const durations: number[] = [];
+  let last: T | undefined;
+  for (let index = 0; index < calls; index += 1) {
+    const started = performance.now();
+    last = call(index);
+    durations.push(performance.now() - started);
+  }
+  return { durations, last: last as T };
+};
+
+/** The statistic a series of this many calls earns: a p99 from 101, a p90 from 11, none below. */
+export const quantileForCalls = (calls: number): number | undefined =>
+  calls >= P99_CALLS ? 0.99 : calls >= P90_CALLS ? 0.9 : undefined;
+
+/** What is wrong with timed calls against a budget: an empty list means it holds. Each problem is a sentence. */
+export const callProblems = (durations: readonly number[], budgetMs: number): string[] => {
+  const quantile = quantileForCalls(durations.length);
+  if (quantile === undefined) {
+    return [`only ${durations.length} calls, a p90 needs ${P90_CALLS} and a p99 needs ${P99_CALLS}`];
+  }
+  const label = quantile === 0.99 ? 'p99' : 'p90';
+  const problems: string[] = [];
+  const at = percentileOf(durations, quantile);
+  if (!(at < budgetMs)) problems.push(`${label} call ${at.toFixed(1)} ms is not under ${budgetMs} ms`);
+  const over = durations.filter(ms => ms >= budgetMs).length;
+  if (over > GAPS_OVER_BUDGET_ALLOWED) {
+    problems.push(`${over} calls are over ${budgetMs} ms, at most ${GAPS_OVER_BUDGET_ALLOWED} may be`);
+  }
+  const ceiling = budgetMs * CEILING_TIMES_BUDGET;
+  const worst = Math.max(...durations);
+  if (worst >= ceiling) {
+    problems.push(
+      `the slowest call ${worst.toFixed(1)} ms reaches ${ceiling} ms (${CEILING_TIMES_BUDGET}x the budget)`,
+    );
+  }
+  return problems;
+};
+
+/** A readable summary of timed calls for the test's log line. */
+export const describeCalls = (durations: readonly number[], budgetMs: number): string => {
+  const quantile = quantileForCalls(durations.length) ?? 0.99;
+  const label = quantile === 0.99 ? 'p99' : 'p90';
+  const over = durations.filter(ms => ms >= budgetMs).length;
+  return `${durations.length} calls, ${label} ${percentileOf(durations, quantile).toFixed(1)} ms, ${over} over ${budgetMs} ms, slowest ${Math.max(...durations).toFixed(1)} ms`;
+};
