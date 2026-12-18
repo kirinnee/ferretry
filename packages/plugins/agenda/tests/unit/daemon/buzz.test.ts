@@ -174,6 +174,13 @@ describe('buzz policy', () => {
     expect(stopBuzzWords('f1', 'build-bot', [request], '1').url).toBe('/?ask=A4');
   });
 
+  test('W0-5 a stop whose first ask is a Request never puts the ferret’s own words on the lock screen', () => {
+    const request = row('A4', { title: 'Code for ClickUp (a@gmail.com)', type: 'input' });
+    const { body } = stopBuzzWords('f1', 'build-bot', [request], '1');
+    expect(body).toBe('Tap to open it in Ferretry.');
+    expect(body).not.toContain('ClickUp');
+  });
+
   test('words a stop with the count in the title and opens the first ask', () => {
     const first = row('A1', { title: 'Approve the plan' });
     const second = row('A2', { title: 'Pick a colour' });

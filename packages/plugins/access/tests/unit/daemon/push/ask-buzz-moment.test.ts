@@ -56,6 +56,25 @@ describe('what the buzz says and where a tap opens', () => {
     expect(askBuzzWords(ask({ type: 'input', about: { kind: 'ferret', ref: 'f1' } })).url).toBe('/?ask=A7');
   });
 
+  test('W0-5 a Request says only "A ferret needs your approval": nothing of its title, a request kind, a tap to the modal', () => {
+    const words = {
+      tag: 'agenda-f1:A7',
+      title: 'A ferret needs your approval',
+      body: 'Tap to open it in Ferretry.',
+      kind: 'request' as const,
+      url: '/?ask=A7',
+    };
+    const about = { kind: 'ferret', ref: 'f1' } as const;
+    // an input card, an Accounts approval card (a notice under `accounts.`) and a Vault one by key alone
+    expect(askBuzzWords(ask({ type: 'input', about, title: 'Code for ClickUp (a@gmail.com): 123456' }))).toEqual(words);
+    expect(
+      askBuzzWords(ask({ type: 'notice', about, raiseKey: 'accounts.phone-approval:pa_0123456789abcdef01234567' })),
+    ).toEqual(words);
+    expect(askBuzzWords(ask({ type: 'task', about, raiseKey: 'vault.input:0123' }))).toEqual(words);
+    // any other key keeps its own words
+    expect(askBuzzWords(ask({ about, raiseKey: 'warden.nudge:1' })).title).toBe('Pick a colour');
+  });
+
   test("an ask raised by a ferret about something else still opens that ferret's chat", () => {
     expect(askBuzzWords(ask({ raisedBy: 'agent', from: 'f2' })).url).toBe('/ferrets/f2/chat?ask=A7');
   });

@@ -28,9 +28,11 @@ describe('buzzTitle', () => {
     expect(buzzTitle('new device!')).toMatch(/^Ferret “/u);
   });
 
-  test('labels a title that reads as the approve-on-phone push', () => {
-    expect(buzzTitle('Approve on your phone')).toMatch(/^Ferret “/u);
-    expect(buzzTitle('aррrove on your phone')).toMatch(/^Ferret “/u);
+  test('labels a title that reads as the Request push', () => {
+    expect(buzzTitle('A ferret needs your approval')).toMatch(/^Ferret “/u);
+    expect(buzzTitle('a fеrret needs your аpproval!')).toMatch(/^Ferret “/u);
+    // the old approve-on-phone heading is a card heading now, not a push a ferret could be mistaken for
+    expect(buzzTitle('Approve on your phone')).toBe('Approve on your phone');
   });
 
   test('keeps a labelled title inside the title limit', () => {

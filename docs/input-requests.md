@@ -1270,9 +1270,10 @@ the agenda subject and the push from the approval's own fields, and from nothing
 
 - **Input:** "Approve on your phone" · "ClickUp · a@gmail.com" · "ClickUp via Okta on company.okta.com" · "Tap 42
   on your phone" (Duo: "Enter 123456 in Duo Mobile").
-- **Push** (owner decision !A171): the daemon-read number comes first, as in "Tap 42 on your phone: your account on
-  company.okta.com". It names the place, never the account: a push reaches every subscribed device, one without
-  `secrets.use` included (secrev-1329a L7). With no number, it ends "— open for the number".
+- **Push** (owner ruling 17 Dec 2026, which reverses !A171): one plain line, "A ferret needs your approval", the same
+  for every Request. No ferret, account, site or number is on the lock screen, and there are no action buttons: a push
+  reaches every subscribed device, one without `secrets.use` included (secrev-1329a L7), and the owner can only tap it.
+  The number, the place and the account are on the page the tap opens ([notifications](notifications.md#what-a-push-says)).
 - **Agenda subject and why:** never the number, and never the account's label, its provider or the username: the
   place alone ("Approve on your phone: your account on company.okta.com"), because agenda text is every ferret's to
   read. The input names the account from the approval, read on a person's route. It is a plain `info` item with a
@@ -1374,8 +1375,9 @@ and ferret are the daemon's facts. With no number (`numberMissing`) it says so, 
 and a terminal each have their own state, and "Not me — stop" calls the refuse route. A settled approval says how it
 ended (moved on, timed out, refused, gone) and stops asking.
 
-**The push** is high priority inside the code inputs' caps. It is held no longer than the input has left, under the
-tag `pa-<id>` ([notifications](notifications.md#high-priority)).
+**The push** is high priority inside the code inputs' caps. It goes out once, at the raise (a new number sends no
+second one), is held no longer than the input has left, and is of kind `request`, under the tag `pa-<id>`
+([notifications](notifications.md#high-priority)).
 
 **Declared GAPs.**
 

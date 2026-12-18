@@ -107,8 +107,8 @@ the next idle period is a new stop.
 
 **Duplicate suppression is durable.** Each push is recorded in the notification ledger before it is
 sent, under a key naming its reason — `attention:<session>:stopped:<stoppedAt>`,
-`attention:<session>:<id>:deadline`, `attention:<session>:<id>:ping`, `agenda:<session>:<id>:phone-approval:<n>`
-(`n` is 0 at the raise, then one per new number) — so a repeat of the same stop,
+`attention:<session>:<id>:deadline`, `attention:<session>:<id>:ping`, `agenda:<session>:<id>:phone-approval:0`
+(one per approval, at the raise) — so a repeat of the same stop,
 item or notice is no second push. Keys of the retired pushes (`:info-N`, `:surfaced`) still read, so an
 old ledger loads.
 
@@ -131,16 +131,17 @@ Read at start; a change needs a restart.
   ask (`agendaTitle`). The body is at most 120 characters, trimmed with `…` (an ask is meant to be about 80, so it fits whole). A push never carries the
   context, the options or the recommendation.
 
-- **An approve-on-phone input:** the daemon's own title, "Approve on your phone", and a body built by
-  `phoneApprovalWords` from what the daemon observed. By owner decision !A171 the body leads with the number
-  the daemon read off the page: "Tap 42 on your phone: your account on company.okta.com", or "Enter 123 in Duo Mobile:
-  …". It names the place, never the account, because every subscribed device shows it.
-  With no number it ends "— open for the number" ("— check the terminal" for a terminal). The number only ever comes
-  from the provider's own challenge view, never from an element a ferret points at. A sign-in
-  Ferretry doesn't know is never named by its host here: the ferret chose that host by navigating.
+- **A Request** (an approve-on-phone input, a code or secret input, an Accounts approval): ONE plain line,
+  the same for every Request: the title "A ferret needs your approval" and a fixed body, "Tap to open it in
+  Ferretry." (`REQUEST_PUSH_TITLE`, `REQUEST_PUSH_BODY`). **No ferret, account, site or number reaches a lock
+  screen**, and there are no action buttons: the owner's only acts there are tap and swipe away. The detail is in
+  the Requests modal a tap opens. This is the owner's ruling of 17 Dec 2026; it **reverses !A171**, which put the
+  number first on the lock screen. A Request is told apart by what raised it: an `input` ask, or one raised under
+  the Vault's `vault.input:` or Accounts' `accounts.` key (`isRequestAsk`). A stop that waits on a Request shows
+  the same fixed body, never the Request's own words. The push carries `kind: "request"`.
 
-A title is an agent's own words, so it must never read as one of the daemon's own: the new-device alert or the
-approve-on-phone push. Only a name that reads as one of those is labelled, as `Ferret “…”`: any spelling, case or
+A title is an agent's own words, so it must never read as one of the daemon's own: the new-device alert or a
+Request push ("A ferret needs your approval"). Only a name that reads as one of those is labelled, as `Ferret “…”`: any spelling, case or
 punctuation, and Cyrillic, Greek and accented look-alikes (`agendaNotificationTitle`). Every other title is as
 written.
 
@@ -151,14 +152,16 @@ The owner asked for it: a push about a **one-time code** waiting on an input (se
 push at raise or a stop whose shown item is the input (a code input waiting behind another item does not make that item loud). One rule decides it, `pushUrgencyFor` (`packages/protocol/src/lib/push.ts`):
 `one-time-code` and `approve-on-phone` are high, everything else normal.
 
-An **approve-on-phone push** differs from a code input's in three ways: its tag is the approval's own (`pa-<id>`) at
-every priority, so a new number replaces the last one on the lock screen; its TTL is the seconds the input has left,
-never more than 600; and it pushes once per new number, not once per input. It spends the same per-ferret and
-daemon-wide high slots as a code input.
+An **approve-on-phone push** differs from a code input's in two ways: its tag is the approval's own (`pa-<id>`), so
+its clear takes down exactly that line; and its TTL is the seconds the input has left, never more than 600. It pushes
+**once, at the raise**: a new number the page shows later sends nothing, because the lock screen has nothing new to say
+(it used to push again for each number, up to four times). It spends the same per-ferret and daemon-wide high slots as
+a code input.
 
-The app's service worker reads the `pa-` tag (`fy-push:<daemonId>:pa-pa_…`): it shows the push on its own, never
-grouped into the ferret's summary, with `renotify` and `requireInteraction` so a new number sounds again and stays on
-a desktop screen. The daemon sends no `urgency` for it; the app decides from the tag alone.
+The app's service worker reads the push's **kind**, not its tag: a push of kind `request` is shown on its own, never
+grouped into the ferret's summary and never under "+N more", with `requireInteraction` so it stays on a desktop
+screen until the owner acts on it, and **no `renotify`**, so a second push under the line already showing is skipped
+rather than sounded again. Whether it is loud on a phone (`urgency: "high"`) is the daemon's, as for any push.
 
 What a high push does, and who honours it:
 
@@ -195,7 +198,7 @@ shows two lines**, not one line with "+1 more". A stop's push keeps the ferret's
 (`agendaSessionPushTag`), even when it goes out loud for a code input, because it is about the ferret and everything
 waiting then: clearing that one input never takes the stop's line down. The own tag is what lets a handled item's line
 come down on its own (below). A push recorded before tags were went out under the ferret's tag, the item's (a high
-push), its approval's (`pa-<id>`) or — a high stop — a code input's: a clear names each one it may have used, every
+push), its approval's (`pa-<id>`, a Request) or — a high stop — a code input's: a clear names each one it may have used, every
 code input that no longer waits included, since the ledger never said which input a high stop showed.
 
 ## When an alert is cleared
@@ -564,7 +567,7 @@ recorded push errored or reached no device, plus a `notification log` note for s
 | A ferret stops on the owner                          | daemon `AgendaBuzz` → `NotificationService` | **The** push. One per stop, grouped. See above.                                                                               |
 | An item's `neededBy` comes near                      | daemon `AgendaBuzz`                         | **One push** per item. Never for a quiet input (filled under a paste rule, a task plan line or a standing rule at its raise). |
 | A notice with `--ping`                               | `fy notify --ping`                          | **One push** per notice.                                                                                                      |
-| A sign-in to approve on the phone                    | daemon `PhoneApprovalService`               | **One push** at the raise and one per new number read (at most four), high inside the caps.                                   |
+| A sign-in to approve on the phone                    | daemon `PhoneApprovalService`               | **One push** at the raise, plain words (a Request), high inside the caps.                                                     |
 | An item is created, edited, surfaced or answered     | daemon                                      | **Never pushed.** Inbox badge only. (The per-turn grouped push, the surfaced push and the more-info push are retired.)        |
 | A pushed item is handled, rests, sleeps or is opened | daemon `AgendaAlertClearer`                 | **One clear** per push: its line comes down on every device, content-free (see When an alert is cleared).                     |
 | A notice without `--ping`                            | `fy notify`                                 | **Never pushed.** Inbox badge only.                                                                                           |
