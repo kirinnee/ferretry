@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { callProblems, describeCalls, timeCallsSync } from '@ferretry/std/testing/gaps';
 import { hasTokenShape, plainPaste, storedEnvironmentIssue, urlCarries } from '../../../contract/secret-shape.ts';
 
 // R6: the stored rule is linear. What it finds is tests/unit/contract/secret-shape.test.ts; this file holds only the
@@ -83,8 +84,10 @@ describe('R6: the stored rule is linear', () => {
   });
 
   it('should judge repeated JWT openings in linear time', () => {
-    const started = performance.now();
-    expect(hasTokenShape(`x ${'eyJ'.repeat(90_000)}`)).toBe(false);
-    expect(performance.now() - started).toBeLessThan(100);
+    const text = `x ${'eyJ'.repeat(90_000)}`;
+    const { durations, last } = timeCallsSync(() => hasTokenShape(text));
+    expect(last).toBe(false);
+    console.info(describeCalls(durations, 100));
+    expect(callProblems(durations, 100)).toEqual([]);
   });
 });

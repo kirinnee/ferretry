@@ -4,6 +4,7 @@ import {
   type LaunchPart,
   type LaunchPartSource,
   type LaunchSpec,
+  LaunchPartsRefusal,
 } from '@ferretry/core-ferrets/contract';
 import {
   optionalSecretReference,
@@ -53,7 +54,7 @@ export function mcpParts(
     // of the same name beside it (a machine item called `ferretry` would replace it).
     if (name === FERRETRY_TOOLS_SERVER) continue;
     if (item.env !== undefined && !McpEnvSchema.safeParse(item.env).success)
-      throw new Error(
+      throw new LaunchPartsRefusal(
         `The MCP server environment is invalid. Store credentials with fy secret set NAME and use \${secret:NAME}.`,
       );
     parts.push({ kind: 'mcp', name, config: plainConfig(item, format) });
@@ -184,6 +185,13 @@ export type McpLaunchSubject = Pick<LaunchSpec, 'ferret' | 'harness' | 'runtime'
  * out in between is not held then, and the Vault leaves its variable unset — the server then reads as not signed in.
  */
 export class McpLaunchParts implements LaunchPartSource {
+  /**
+   * REQUIRED: a launch is refused, with nothing started, when this source cannot answer, never started without its servers.
+   * A catalog refusal (an unreadable or other-key `.codex/config.toml`, a linked folder, a repository server named `ferretry`)
+   * is what stops a Codex launch: Codex would otherwise load the repository's own file by itself.
+   */
+  readonly required = true;
+
   constructor(private readonly deps: McpLaunchPartsDeps) {}
 
   async parts(spec: Omit<LaunchSpec, 'parts'>): Promise<readonly LaunchPart[]> {
