@@ -111,12 +111,46 @@ describe('groupProjects', () => {
     expect(showsChips(rows[0] as never)).toBe(false);
   });
 
-  it('joins on any one shared address, and a repo with no address never joins', () => {
+  it('joins when one address set is inside the other, and a repo with no address never joins', () => {
     const a = project('a', ['https://github.com/o/one', 'https://github.com/o/two']);
     const b = project('b', ['https://github.com/o/two', undefined]);
     const c = project('c', [undefined]);
     const rows = groupProjects([machine('x', [a, c]), machine('y', [b])], 'x');
     expect(rows.map(row => row.chips.map(chip => chip.project.name))).toEqual([['a', 'b'], ['c']]);
+  });
+
+  it('does not bridge: a superset joins the row of its first member only, and a project sharing nothing with that member stays out', () => {
+    const x = 'https://github.com/o/x';
+    const y = 'https://github.com/o/y';
+    // Machine a is read first: P1 {x} opens the row; P2 {x,y} contains it and joins; P3 {y} shares nothing with {x}.
+    const p1 = project('p1', [x]);
+    const p2 = project('p2', [x, y]);
+    const p3 = project('p3', [y]);
+    const rows = groupProjects([machine('a', [p1]), machine('b', [p2]), machine('c', [p3])], 'a');
+    expect(rows.map(row => row.chips.map(chip => chip.project.name))).toEqual([['p1', 'p2'], ['p3']]);
+  });
+
+  it('keeps two different projects apart when a folder of many repos holds both', () => {
+    const x = 'https://github.com/o/x';
+    const y = 'https://github.com/o/y';
+    const z = 'https://github.com/o/z';
+    // Two partly overlapping sets are neither equal nor nested, so they never join, whichever machine is read first.
+    const left = project('left', [x, y]);
+    const right = project('right', [y, z]);
+    const rows = groupProjects([machine('a', [left]), machine('b', [right])], 'a');
+    expect(rows.map(row => row.chips.map(chip => chip.project.name))).toEqual([['left'], ['right']]);
+  });
+
+  it('joins a project whose set equals the first member’s, and a folder of many repos with the single repo inside it', () => {
+    const x = 'https://github.com/o/x';
+    const y = 'https://github.com/o/y';
+    const folder = project('workspace', [x, y]);
+    const single = project('x-only', [x]);
+    const same = project('workspace-too', [y, x]);
+    const rows = groupProjects([machine('a', [folder]), machine('b', [single]), machine('c', [same])], 'a');
+    expect(rows.map(row => row.chips.map(chip => chip.project.name))).toEqual([
+      ['workspace', 'x-only', 'workspace-too'],
+    ]);
   });
 
   it('holds at most one project per machine in a row: a second one on a machine stays its own row', () => {

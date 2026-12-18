@@ -225,3 +225,126 @@ describe('the batch statements', () => {
     expect(a.requestId).not.toBe(c.requestId);
   });
 });
+
+describe('contiguous source checkpoints and durable provenance', () => {
+  test('checkpoint advances the resume offset and merges provenance without adding a row', async () => {
+    // Arrange
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    await writer.append(entry({ body: JSON.stringify({ recordId: 'r1', text: 'hello', seenVia: ['protocol'] }) }));
+    // Act
+    const actual = await writer.checkpoint({
+      ferret: ferret('oak'),
+      sourceOffset: 900,
+      registers: '{}',
+      cursors: '{"transcript":{"offset":900}}',
+      records: [{ recordId: 'r1', seenVia: ['transcript', 'protocol'] }],
+    });
+    // Assert
+    expect(actual.ok).toBe(true);
+    const rows = db.raw.query('SELECT CAST(body AS TEXT) AS body, size, src_offset FROM tail_log').all() as {
+      body: string;
+      size: number;
+      src_offset: number;
+    }[];
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0]!.body)).toEqual({ recordId: 'r1', text: 'hello', seenVia: ['protocol', 'transcript'] });
+    expect(rows[0]!.size).toBe(Buffer.byteLength(rows[0]!.body));
+    expect(rows[0]!.src_offset).toBe(900);
+    expect(db.raw.query('SELECT bytes, cursors FROM tail_view').get()).toEqual({
+      bytes: rows[0]!.size,
+      cursors: '{"transcript":{"offset":900}}',
+    });
+  });
+
+  test('a checkpoint with no records still saves a register-only or duplicate-only input', async () => {
+    // Arrange
+    const { db, writer } = rig();
+    // Act
+    const actual = await writer.checkpoint({
+      ferret: ferret('oak'),
+      sourceOffset: 0,
+      registers: '{"new":true}',
+      cursors: '{}',
+      records: [],
+    });
+    // Assert
+    expect(actual.ok).toBe(true);
+    expect(logRows(db)).toEqual([]);
+    expect(db.raw.query('SELECT registers FROM tail_view').get()).toEqual({ registers: '{"new":true}' });
+  });
+
+  test('a failed checkpoint changes neither provenance, source offset nor cursor and can be retried', async () => {
+    // Arrange
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    await writer.append(entry({ body: '{"text":"😀"}' }));
+    const input = {
+      ferret: ferret('oak'),
+      sourceOffset: 999,
+      registers: '{}',
+      cursors: '{"new":true}',
+      records: [{ recordId: 'r1', seenVia: ['pane' as const] }],
+    };
+    db.fail.push({ kind: 'failed', message: 'disk' });
+    // Act
+    const actual = await writer.checkpoint(input);
+    // Assert
+    expect(actual.ok).toBe(false);
+    expect(db.raw.query('SELECT src_offset FROM tail_log').get()).toEqual({ src_offset: 100 });
+    expect(db.raw.query('SELECT cursors FROM tail_view').get()).toEqual({ cursors: '{}' });
+    expect((await writer.checkpoint(input)).ok).toBe(true);
+    const row = db.raw.query('SELECT CAST(body AS TEXT) AS body, size FROM tail_log').get() as {
+      body: string;
+      size: number;
+    };
+    expect(row.size).toBe(Buffer.byteLength(row.body));
+    expect(JSON.parse(row.body).seenVia).toEqual(['pane']);
+  });
+
+  test('checkpoint waits for earlier queued writes and is refused after stop', async () => {
+    // Arrange
+    const { db, writer } = rig();
+    const pending = writer.append(entry());
+    const input = {
+      ferret: ferret('oak'),
+      sourceOffset: 200,
+      registers: '{}',
+      cursors: '{}',
+      records: [{ recordId: 'absent' }],
+    };
+    // Act
+    const actual = await writer.checkpoint(input);
+    await writer.stop();
+    // Assert
+    expect(actual.ok).toBe(true);
+    expect((await pending).ok).toBe(true);
+    expect(db.raw.query('SELECT src_offset FROM tail_log').get()).toEqual({ src_offset: 200 });
+    expect((await writer.checkpoint(input)).ok).toBe(false);
+  });
+});
+
+test('a checkpoint interrupted after provenance writes rolls back the entire transaction before its retry', async () => {
+  // Arrange
+  const { db, time, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+  await writer.append(entry({ body: '{"seenVia":["protocol"]}' }));
+  db.killAfter = 3;
+  const pending = writer.checkpoint({
+    ferret: ferret('oak'),
+    sourceOffset: 900,
+    registers: '{"new":true}',
+    cursors: '{"next":1}',
+    records: [{ recordId: 'r1', seenVia: ['transcript'] }],
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  // Assert: the interrupted transaction exposed none of its changes.
+  expect(db.raw.query('SELECT CAST(body AS TEXT) AS body, src_offset FROM tail_log').get()).toEqual({
+    body: '{"seenVia":["protocol"]}',
+    src_offset: 100,
+  });
+  expect(db.raw.query('SELECT registers, cursors FROM tail_view').get()).toEqual({ registers: '{}', cursors: '{}' });
+  // Act
+  const actual = await until(time, pending);
+  // Assert
+  expect(actual.ok).toBe(true);
+  expect(db.raw.query('SELECT src_offset FROM tail_log').get()).toEqual({ src_offset: 900 });
+});

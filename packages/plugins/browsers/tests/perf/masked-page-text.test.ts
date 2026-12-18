@@ -18,7 +18,7 @@ const pageOf = (size: number): string =>
 const calls = (): SlicedCalls => ({ sync: [], sliced: [] });
 
 describe('a page read never holds the main thread for long', () => {
-  it('the whole-page gate (2,800,002 characters): p99 gap under 60 ms, where the synchronous door held it far longer', async () => {
+  it('the whole-page gate (2,800,002 characters): p90 gap under 60 ms, where the synchronous door held it far longer', async () => {
     const text = pageOf(2_800_002);
     const before = await gapsOf(async () => {
       await slicedRedaction(SECRET, calls(), COST_MS_PER_1000_CHARS).read(scope => scope.text(text));
@@ -35,7 +35,7 @@ describe('a page read never holds the main thread for long', () => {
     expect(holdProblems(after.gaps, 60)).toEqual([]);
   }, 60_000);
 
-  it('a read (200,000 characters): p99 gap under 60 ms and the timer keeps ticking', async () => {
+  it('a read (200,000 characters): p90 gap under 60 ms and the timer keeps ticking', async () => {
     const text = pageOf(200_000);
     const before = await gapsOf(async () => {
       await slicedRedaction(SECRET, calls(), COST_MS_PER_1000_CHARS).read(scope => scope.text(text));
