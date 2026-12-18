@@ -210,8 +210,14 @@ describe('the ferret list', () => {
     const measured = bytesOf(answer.body);
 
     // Assert — the entry is honest: the answer really is over the budget, and has not grown past what was recorded.
-    expect(measured).toBeGreaterThan(ANSWER_BUDGET_BYTES);
-    expect(measured).toBeLessThanOrEqual(entry.ceiling);
+    expect(
+      measured,
+      `${entry.answer} is no longer over the ${String(ANSWER_BUDGET_BYTES)} byte budget on ${entry.fixture} (${String(measured)} bytes): if a byte bound landed, delete its KNOWN_UNBOUNDED entry in packages/core/ferrets/tests/unit/daemon/wire-budget.test.ts and assert the budget instead`,
+    ).toBeGreaterThan(ANSWER_BUDGET_BYTES);
+    expect(
+      measured,
+      `${entry.answer} grew to ${String(measured)} bytes (ceiling ${String(entry.ceiling)}): if intended, re-measure and update the ceiling in packages/core/ferrets/tests/unit/daemon/wire-budget.test.ts; better, bound the answer`,
+    ).toBeLessThanOrEqual(entry.ceiling);
   });
 
   test('a fleet that fits the budget is answered within it', () => {

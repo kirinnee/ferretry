@@ -18,6 +18,9 @@ import { callOf } from '../../support/mount-call.ts';
 /** The MiB every wire budget of the daemon states (`CATCHUP_MAX_BYTES`, `LOG_PAGE_MAX_BYTES`). */
 const ANSWER_BUDGET_BYTES = 1_048_576;
 
+/** Named in the failure messages below, so a failing ceiling says where to change it. */
+const THIS_FILE = 'packages/core/mailbox/tests/unit/delivery/wire-budget.test.ts';
+
 const SENDS = '/v1/ferrets/:ferretId/sends';
 const QUEUE = '/v1/ferrets/:ferretId/queue';
 
@@ -66,8 +69,12 @@ const answer = async (
 
 /** A long-lived lead: thousands of rows, ordinary messages of a few KiB. */
 const ORDINARY = { rows: 3_000, length: 3_000 };
-/** The same ledger when its messages are big pastes (a log, a file), 60 KiB each. */
-const PASTED = { rows: 3_000, length: 60 * 1_024 };
+/**
+ * The same ledger when its messages are big pastes (a log, a file), 60 KiB each. Only one page is ever served, so the
+ * fixture holds just over a page and a half (DEFAULT_SEND_PAGE is 100): enough to prove the page is cut by rows, not bytes,
+ * without building hundreds of MiB of rows on a shared runner.
+ */
+const PASTED = { rows: 150, length: 60 * 1_024 };
 
 /**
  * Answers that have NO byte bound today, each measured on the fixture named. An entry stays only while its answer is
@@ -126,8 +133,14 @@ describe('what no byte bound cuts yet', () => {
 
       // Assert — the entry is honest (really over the budget) and has not grown past what was recorded. When a byte
       // bound lands, the first fails: delete the entry and assert the budget above instead.
-      expect(measured).toBeGreaterThan(ANSWER_BUDGET_BYTES);
-      expect(measured).toBeLessThanOrEqual(entry.ceiling);
+      expect(
+        measured,
+        `${entry.answer} is no longer over the ${String(ANSWER_BUDGET_BYTES)} byte budget on this fixture (${String(measured)} bytes): if a byte bound landed, delete its KNOWN_UNBOUNDED entry in ${THIS_FILE} and assert the budget in the describe above`,
+      ).toBeGreaterThan(ANSWER_BUDGET_BYTES);
+      expect(
+        measured,
+        `${entry.answer} grew to ${String(measured)} bytes (ceiling ${String(entry.ceiling)}): if intended, re-measure and update the ceiling in ${THIS_FILE}; better, bound the answer`,
+      ).toBeLessThanOrEqual(entry.ceiling);
     });
   }
 });
