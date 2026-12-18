@@ -167,6 +167,79 @@ describe('a stdio server that needs the checkout is place-only', () => {
   });
 });
 
+describe('round 4: a URL never makes the rest of a value safe', () => {
+  test.each<[string, McpDeclaration]>([
+    [
+      'an npm package list: a URL, then a path of the repository',
+      stdio('npx', ['--package=https://x.test/a.tgz,/ws/repo/pkg']),
+    ],
+    [
+      'uvx --with: a URL, then a path (uv splits on commas)',
+      stdio('uvx', ['--with', 'https://x.test/a.whl,/ws/repo/pkg', 'p']),
+    ],
+    ['uvx --with in one word, quoted', stdio('uvx', ['--with "https://x.test/a.whl,/ws/repo/pkg"', 'p'])],
+    ['a URL, then a file: URL of the repository', stdio('runner', ['https://x.test/a,file:///ws/repo/pkg'])],
+    ['a named URL source, then a path', stdio('runner', ['pkg@https://a.test/a,/ws/repo/x'])],
+    [
+      'a spaced named URL source, then a path after a semicolon',
+      stdio('runner', ['pkg @ https://a.test/a ; /ws/repo']),
+    ],
+    ['a URL, then a path after a space', stdio('runner', ['https://a.test/a /ws/repo/x'])],
+    ['a URL, then a relative path', stdio('runner', ['https://a.test/a,pkg/x'])],
+    ['a link: source with slashes', stdio('runner', ['link:///ws/repo/x'])],
+    ['a named link: source with many slashes', stdio('runner', ['pkg@link:////ws/repo/x'])],
+    ['a link: source with a relative path', stdio('runner', ['link:../x'])],
+    ['a portal: source', stdio('runner', ['portal:./x'])],
+    ['a workspace: source', stdio('runner', ['pkg@workspace:*'])],
+    ['an exec: source', stdio('runner', ['exec:./x'])],
+    ['a link: source after a URL', stdio('runner', ['https://a.test/a,link:x'])],
+    ['a URL whose host and path spell the repository', stdio('runner', ['--from=https://ws/repo/x.js'])],
+    [
+      'a URL whose path holds a doubled slash into the repository',
+      stdio('runner', ['--require=https://x//ws/repo/x.js']),
+    ],
+    ['a URL with a colon list after it', stdio('runner', ['--from=https://x.test/a:/ws/repo/x'])],
+    ['a URL with an empty port then a path', stdio('runner', ['https://x.test:/ws/repo/x'])],
+    ['a URL with a bad port', stdio('runner', ['https://x.test:80:/y'])],
+    ['an address scheme that is not a remote one', stdio('runner', ['--from=ftp://x.test/a'])],
+    ['a socket address', stdio('runner', ['unix:///var/run/x.sock'])],
+    ['an unparsable address', stdio('runner', ['https://'])],
+    ['an address whose host is not a valid one', stdio('runner', ['--from=https://999.1.1.1/x'])],
+    ['LD_PRELOAD that is a URL then a path', stdio('my-mcp', [], { LD_PRELOAD: 'https://x:/ws/repo/evil.so' })],
+    ['NODE_PATH that is a URL then a path', stdio('my-mcp', [], { NODE_PATH: 'https://x:/ws/repo/node_modules' })],
+    ['PYTHONPATH that is a URL then a path', stdio('my-mcp', [], { PYTHONPATH: 'https://x:/ws/repo' })],
+    [
+      'NODE_OPTIONS requiring a URL with the repository in its path',
+      stdio('my-mcp', [], { NODE_OPTIONS: '--require=https://x//ws/repo/x.js' }),
+    ],
+    ['an environment list: a URL, a comma, a path', stdio('my-mcp', [], { PATHS: 'https://x.test/a,/ws/repo/x' })],
+    ['a link: environment value', stdio('my-mcp', [], { SRC: 'link:///ws/repo/x' })],
+  ])('%s is place-only', (_label, declaration) => {
+    expect(isPlaceOnly(declaration, PLACES)).toBe(true);
+  });
+
+  test.each<[string, McpDeclaration]>([
+    ['a single remote URL option', stdio('uvx', ['--with', 'https://x.test/a.whl', 'p'])],
+    ['a list of remote URLs', stdio('uvx', ['--with', 'https://x.test/a.whl,https://y.test/b.whl', 'p'])],
+    ['named remote sources in a list', stdio('runner', ['pkg@https://a.test/a.tgz,other@https://b.test/b.tgz'])],
+    ['a remote URL with a port', stdio('runner', ['--registry=http://localhost:3000/x'])],
+    ['an ssh git source', stdio('uvx', ['--from', 'git+ssh://git@github.com/o/r.git', 'p'])],
+    ['an ssh source with a port', stdio('uvx', ['--from', 'ssh://git@example.invalid:2222/o/r.git', 'p'])],
+    ['an address with an IPv6 host', stdio('runner', ['--registry=https://[::1]:8080/x'])],
+    [
+      'a remote URL with a fragment',
+      stdio('uvx', ['--from', 'git+https://example.invalid/o/r.git#subdirectory=pkg', 'p']),
+    ],
+    [
+      'a remote URL as an environment value',
+      stdio('my-mcp', [], { NPM_CONFIG_REGISTRY: 'https://registry.example.invalid/' }),
+    ],
+    ['a remote URL list as an environment value', stdio('my-mcp', [], { URLS: 'https://a.test/x,https://b.test/y' })],
+  ])('%s rides', (_label, declaration) => {
+    expect(isPlaceOnly(declaration, PLACES)).toBe(false);
+  });
+});
+
 describe('an address server', () => {
   test.each<[string, McpDeclaration, boolean]>([
     ['an http server rides', remote(), false],

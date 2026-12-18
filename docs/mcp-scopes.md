@@ -127,7 +127,7 @@ repository's `.claude/settings.json` `enabledPlugins` (installed, disabled in th
 **What a place-only approved repository program is given.** (Riding programs use the neutral launch below.) Claude hands a stdio server the ferret's WHOLE environment, `FY_MCP_*` sign-in
 tokens included (measured: a program started by `claude -p --strict-mcp-config` saw `FY_MCP_*`, `FY_MCPENV_*` and the ferret's
 other variables). So an approved repository program is written for Claude as `sh -c '…' sh <its env as NAME=value> <command> <args>`,
-which starts it with `env -i` and only the ordinary variables (`PATH`, `HOME`, `USER`, locale, proxy and certificate settings, `XDG_*`;
+which starts it with `env -i` and only the ordinary variables (`PATH`, `HOME`, `USER`, locale, certificate settings, `XDG_*`; **no proxy variable**, see the declared GAP below;
 `REPO_PROGRAM_ENVIRONMENT`) plus the entry's own `env`. Codex hands a program ten ordinary variables only (measured the same way: none of
 `FY_MCP_*` or the ferret's other variables), so its entry is not wrapped.
 
@@ -212,7 +212,7 @@ rides is started so that no file of the checkout can change what runs:
    made again empty (what a server left in it is removed) and narrowed to `0500` before each launch, so the program cannot add a file to
    the folder it starts in. Never the checkout, never the ferret's folder. The harness starts the server **there**: Claude (`--mcp-config`)
    and Codex (`config.toml`) are both written as the **absolute** `env` the daemon found when it started (`/usr/bin/env`, else `/bin/env`; never
-   looked up on a PATH) running `env -i <variables> /bin/sh -c 'cd "$1" || exit 1; shift; exec "$@"' sh <folder> <command> <args>` (the shell
+   looked up on a PATH) running `env -i <variables> /bin/sh -c 'cd "$1" || exit 1; unset OLDPWD; shift; exec "$@"' sh <folder> <command> <args>` (the shell
    changes into the folder and fails closed if it is gone), and Codex also gets the folder as the entry's `cwd`. **The wrapper starts
    nothing by name and asks nothing of the harness**: a repository's `.claude/settings.json` `env` reaches the harness, so a `PATH` with the
    repository's own `sh`, `printenv` or `env`, a `BASH_FUNC_cd%%` function and an `LD_PRELOAD` are all in the environment the entry is
@@ -230,7 +230,9 @@ rides is started so that no file of the checkout can change what runs:
    **Declared GAP — ambient proxies:** a stdio server started from the neutral folder gets no proxy settings; a server behind a
    proxy needs its own config or an address (http) server. Proxy URLs can contain credentials, so the host fact never reads them
    and the launch never writes them into a harness config or argv. The reviewed `env -i` wrapper also removes proxy variables
-   inherited by name from either harness, so forwarding through Codex `env_vars` or Claude `env` is unsupported for this launch.
+   inherited by name from either harness, so forwarding through Codex `env_vars` or Claude `env` is unsupported for this launch. The same holds
+   for the **place-only** wrapper (`REPO_PROGRAM_ENVIRONMENT`): it forwards no proxy variable either, because its `env -i` argv is readable
+   in `/proc/<pid>/cmdline` until the program starts.
 3. **No argument names a path of the repository** (the table above); the only way into the repository would be an absolute path, which
    is refused.
    Full runner option values are extracted first (short/long, equals/space and attached or combined short options), then percent-decoded
@@ -262,7 +264,12 @@ it is not a checkout file (but a program can still read any file the person can)
 the digest names the command, not the file: a later commit on that branch that edits a file it reads keeps the approval (the owner approved
 this checkout of this branch). (5) The empty folder is `0700`-owned by the person, so a program running as them can change its mode; the
 `0500` stops accidents and the ordinary program, not a hostile one. (6) The folder is under the state home's `downloads` root, not a
-folder of its own at `$FY_HOME`: the kernel gives a plugin no other persistent folder.
+folder of its own at `$FY_HOME`: the kernel gives a plugin no other persistent folder. (7) **Inline code rides**: an argument with no path in it (`node -e '…'`, `sh -c '…'`) names nothing of the repository, so the
+server rides; its code is shown in full at the approval, but it can still find the checkout through `/proc/<ppid>/cwd`. (8) **An address
+makes nothing around it safe**: a value is judged piece by piece (split on `,`, `;`, whitespace and, for a path list, `:`), and only a piece
+that is one well-formed `http`, `https`, `git+https`, `ssh` or `git+ssh` address with a plain host and no `:` after it (nor a `/` suffix that is a
+path of the repository) is set aside; any other address, and any `link:`, `portal:`, `workspace:`, `exec:` or `file:` source, makes the
+whole value place-only (round 4: `LD_PRELOAD=https://x:<checkout>/evil.so` loaded the checkout's library before).
 
 **Why there is no finer rule** (measured, and why the syntax arms race ended). A rule that lets some stdio servers ride in the checkout must
 prove, from the argument and environment text alone, that the program reads nothing from the folder it starts in. It cannot be proved:

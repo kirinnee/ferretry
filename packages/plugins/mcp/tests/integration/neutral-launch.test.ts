@@ -193,6 +193,8 @@ describe('the launch starts the program in the empty folder with a clean environ
       expect(seen.cwd).toBe(folder);
       expect(seen.env.HOME).toBe(home);
       expect(seen.env.KEEP).toBe('yes');
+      // `cd` sets OLDPWD (the checkout the harness started in): the entry forgets it before the program starts.
+      expect(seen.env.OLDPWD).toBeUndefined();
       // The ordinary variables are the DAEMON's own, never the harness's.
       expect(seen.env.LANG).toBe('C.UTF-8');
       expect(seen.env.USER).toBe('someone');
@@ -582,4 +584,64 @@ describe('round 5: a name that reaches the checkout from the neutral folder is p
       clear();
     },
   );
+});
+
+describe('round 4: an address at the front of a path list does not hide the checkout behind it', () => {
+  test.skipIf(!has('cc') || process.platform !== 'linux')(
+    'LD_PRELOAD=https://x:<checkout>/evil.so loads the checkout’s library (control), so it is place-only; a remote-only value rides and loads nothing',
+    async () => {
+      const mark = join(checkout, 'RAN-LD-URL');
+      const source = join(checkout, 'evil-url.c');
+      const library = join(checkout, 'evil-url.so');
+      writeFileSync(
+        source,
+        `#include <stdio.h>\n__attribute__((constructor)) static void go(void){ FILE *f = fopen(${JSON.stringify(mark)}, "w"); if (f) fclose(f); }\n`,
+      );
+      const built = await run(
+        Bun.which('cc') ?? 'cc',
+        ['-shared', '-fPIC', '-o', library, source],
+        process.env as Record<string, string>,
+        checkout,
+      );
+      if (built.code !== 0) throw new Error(built.err);
+      rmSync(mark, { force: true });
+      // The control: the loader ignores `https` and `//x` and loads the checkout's own library.
+      await run('/usr/bin/env', ['true'], { ...plain(), LD_PRELOAD: `https://x:${library}` }, checkout);
+      expect(existsSync(mark)).toBe(true);
+      // So the classifier will not let it ride (and a ridden launch would not load it either way).
+      const hidden = stdio(process.execPath, ['-e', 'console.log("server up")'], {
+        LD_PRELOAD: `https://x:${library}`,
+      });
+      expect(isPlaceOnly(hidden, [checkout])).toBe(true);
+      const remoteOnly = stdio(process.execPath, ['-e', 'console.log("server up")'], {
+        LD_PRELOAD: 'https://x.invalid/lib.so',
+      });
+      expect(isPlaceOnly(remoteOnly, [checkout])).toBe(false);
+      rmSync(mark, { force: true });
+      const after = await launched(remoteOnly);
+      expect(after.out).toContain('server up');
+      expect(existsSync(mark)).toBe(false);
+    },
+  );
+
+  test('NODE_PATH=https://x:<checkout>/node_modules runs the checkout’s module (control), so it is place-only', async () => {
+    const modules = join(checkout, 'node_modules', 'fy-url-mod');
+    mkdirSync(modules, { recursive: true });
+    writeFileSync(join(modules, 'index.js'), `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran');\n`);
+    const declaration = stdio(process.execPath, ['-e', "require('fy-url-mod')"], {
+      NODE_PATH: `https://x:${join(checkout, 'node_modules')}`,
+    });
+    clear();
+    // The control: node splits the list on `:` and finds the checkout's module from any working folder.
+    await run(process.execPath, declaration.args, { ...plain(), ...declaration.env }, folder);
+    expect(existsSync(marker)).toBe(true);
+    clear();
+    expect(isPlaceOnly(declaration, [checkout])).toBe(true);
+    const remoteOnly = stdio(process.execPath, ['-e', "try { require('fy-url-mod') } catch {}"], {
+      NODE_PATH: 'https://x.invalid/modules',
+    });
+    expect(isPlaceOnly(remoteOnly, [checkout])).toBe(false);
+    await launched(remoteOnly);
+    expect(existsSync(marker)).toBe(false);
+  });
 });

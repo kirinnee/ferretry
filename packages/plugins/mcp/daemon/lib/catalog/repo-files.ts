@@ -18,6 +18,8 @@
  *
  * A word that is not a path (`server`, `run`, `app:main`) rides: in the empty folder it names nothing, so it cannot run a
  * file of the checkout (it may fail, which is the server needing the checkout — said at the approval).
+ * An address makes nothing around it safe: each address in a value must be one well-formed remote address (and is then set aside),
+ * or the whole value is place-only; `link:`, `portal:`, `workspace:` and `exec:` sources are local like `file:`.
  * Runner option values are extracted whole and percent-decoded first. Any local source argument, even an external file URL
  * or path, is place-only; unknown encodings are refused rather than guessed.
  */
@@ -34,8 +36,17 @@ const FILE_LIKE =
 /** `@scope/name`, with an optional version: a registry package, not a path. */
 const SCOPED_PACKAGE = /^@[A-Za-z0-9][A-Za-z0-9._~-]*\/[A-Za-z0-9][A-Za-z0-9._~-]*(?:@[^/]*)?$/u;
 
-/** Where a URL starts: its scheme. */
-const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u;
+/** Every address in a value: a scheme, `://`, and what follows up to a list separator that is not `:` (`:` is a separator in a path list, so it stays in). */
+const URL_TOKEN = /(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s,;'"]*/gu;
+
+/** The schemes whose address is a host on the network and no folder. Anything else is judged as a path. */
+const REMOTE_SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:', 'git+https:', 'ssh:', 'git+ssh:']);
+
+/** The host part of a well-formed address: optional user, a host or bracketed IPv6, an optional numeric port — never an empty port. */
+const REMOTE_AUTHORITY = /^(?:[^@/\s]*@)?(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?$/u;
+
+/** A source that is a place on this machine, however it is chained or spelled: `file:`, and the package managers' `link:`, `portal:`, `workspace:` and `exec:`. */
+const LOCAL_SOURCE = /(?<![A-Za-z0-9+.-])(?:[A-Za-z][A-Za-z0-9.-]*\+)*(?:file|link|portal|workspace|exec):/iu;
 
 /** A `file:` scheme, bare or the last part of a chain (`git+file:`, `pip+file:`): a path on this machine, read as one below. */
 const FILE_SCHEME = /^(?:[A-Za-z][A-Za-z0-9.-]*\+)*file:(?:\/\/)?/iu;
@@ -68,6 +79,27 @@ export const inPlaces = (path: string, places: readonly string[]): boolean => {
   return places.some(place => target === place || target.startsWith(`${place}/`));
 };
 
+/**
+ * Whether one address in a value is a single well-formed remote one that cannot name a folder. It must parse, use an allowed
+ * scheme, have a plain host (and a numeric port, never an empty one), hold no `:` after the host (a path list reads `:` as a
+ * separator), and no `/`-led suffix of it may be a path of the repository or `/proc` (`https://ws/repo/x` is `//ws/repo/x`).
+ * Anything else is judged as not safe: the whole value is place-only.
+ */
+function isRemoteAddress(address: string, places: readonly string[]): boolean {
+  const parts = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)([\s\S]*)$/u.exec(address);
+  if (parts === null || !REMOTE_AUTHORITY.test(parts[1] ?? '') || (parts[2] ?? '').includes(':')) return false;
+  try {
+    if (!REMOTE_SCHEMES.has(new URL(address).protocol.toLowerCase())) return false;
+  } catch {
+    return false;
+  }
+  for (let at = address.indexOf('/'); at >= 0; at = address.indexOf('/', at + 1)) {
+    const path = posix.normalize(address.slice(at));
+    if (PROCESS_PATH.test(path) || inPlaces(path, places)) return false;
+  }
+  return true;
+}
+
 /** Extract one full option value before decoding: remaining combined short flags are judged with it, never as suffixes. */
 function optionValue(word: string): { readonly value: string; readonly attachedShort: boolean } {
   if (!word.startsWith('-')) return { value: word, attachedShort: false };
@@ -86,11 +118,20 @@ function namesRepository(word: string, places: readonly string[], localSource = 
   }
   if (word.includes('$')) return true;
   // A `file:` URL, however it is chained (`git+file:`), is a path; any other URL names a host and no folder.
-  const text = word.replace(/^[\s'"]+|[\s'"]+$/gu, '');
-  if (FILE_SCHEME.test(text)) return true;
-  // In an attached value the leading letters may be other combined flags (`-ypfile:x`).
+  let text = word.replace(/^[\s'"]+|[\s'"]+$/gu, '');
+  if (FILE_SCHEME.test(text) || LOCAL_SOURCE.test(text)) return true;
+  // In an attached value the leading letters may be other combined flags (`-ypfile:x`, `-yphttps://…`).
   if (attachedShort && /^[^/:\s]*file:/iu.test(text)) return true;
-  if (URL_SCHEME.test(text)) return false;
+  if (attachedShort) text = text.replace(/^[A-Za-z]*?(?=(?:git\+)?(?:https?|ssh):\/\/)/u, '');
+  // An address makes nothing around it safe: each one in the value must be a single well-formed remote one (and is then set
+  // aside); any other address, or one that could hide a path, makes the whole value place-only. What is left is judged piece by piece.
+  let unsafe = false;
+  text = text.replace(URL_TOKEN, address => {
+    if (isRemoteAddress(address, places)) return 'URL';
+    unsafe = true;
+    return address;
+  });
+  if (unsafe) return true;
   // npm and Python name their sources after @. Keep remote sources and scoped packages, refuse local sources.
   const named =
     /^(?:[A-Za-z]*@[A-Za-z0-9][A-Za-z0-9._~-]*\/[A-Za-z0-9][A-Za-z0-9._~-]*|[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9_,.-]+\])?)\s*@\s*(.*)$/u.exec(
@@ -99,7 +140,6 @@ function namesRepository(word: string, places: readonly string[], localSource = 
   if (named !== null) {
     const source = named[1] ?? '';
     if (FILE_SCHEME.test(source) || FILE_LIKE.test(source)) return true;
-    if (URL_SCHEME.test(source)) return false;
   }
   const sourceAt = text.lastIndexOf('@');
   const source = text.slice(sourceAt + 1).trimStart();
@@ -109,7 +149,6 @@ function namesRepository(word: string, places: readonly string[], localSource = 
   if (attachedShort && at > 0 && /^[A-Za-z]+$/u.test(text.slice(0, at)) && SCOPED_PACKAGE.test(text.slice(at)))
     return false;
   if (attachedShort && /^(?:[^/:\s@]*~|[^/:\s@.]+\.{1,2}$)/u.test(text)) return true;
-  if (text.split(/[=,;\s'"]/u).some(value => FILE_SCHEME.test(value))) return true;
   return text
     .split(/[=:,;\s'"]/u)
     .filter(piece => piece !== '' && !piece.startsWith('-'))

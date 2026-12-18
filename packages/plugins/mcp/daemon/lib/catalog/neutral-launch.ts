@@ -13,7 +13,7 @@
  *   (locale and certificate settings). Ambient proxies are omitted: their values may contain credentials. Every other variable the harness holds — a code-path or
  *   config key a repository's `.claude/settings.json` could have set among them — is gone;
  * - the entry is the same for Claude (`--mcp-config`) and Codex (`config.toml`): the ABSOLUTE `env` the daemon found when it
- *   started runs `env -i <variables> /bin/sh -c 'cd "$1" || exit 1; shift; exec "$@"'`. Nothing in it is looked up on a PATH or
+ *   started runs `env -i <variables> /bin/sh -c 'cd "$1" || exit 1; unset OLDPWD; shift; exec "$@"'`. Nothing in it is looked up on a PATH or
  *   asked of the harness's environment: a repository's `.claude/settings.json` `env` (a PATH with its own `sh`, a
  *   `BASH_FUNC_cd%%`, an `LD_PRELOAD`) reaches the harness, so the entry starts no program by name, computes no value at run
  *   time, and sets the loader variables empty for `env` itself. Both harnesses start the server there, not in the ferret's folder.
@@ -28,9 +28,10 @@ export const NEUTRAL_SHELL = '/bin/sh';
 
 /**
  * `sh -c` script, arguments after `sh`: the neutral folder, then the program and its arguments. It changes into the folder
- * (failing closed when it is gone) and replaces itself with the program. Every variable is already decided: `env -i` set them.
+ * (failing closed when it is gone), forgets `OLDPWD` (the shell sets it on `cd`, and it would tell the server the checkout's path),
+ * and replaces itself with the program. Every variable is already decided: `env -i` set them.
  */
-export const NEUTRAL_SCRIPT = 'cd "$1" || exit 1; shift; exec "$@"';
+export const NEUTRAL_SCRIPT = 'cd "$1" || exit 1; unset OLDPWD; shift; exec "$@"';
 
 /**
  * The variables a harness could hold that make a program load code BEFORE any of the launch's own work (the dynamic loader's

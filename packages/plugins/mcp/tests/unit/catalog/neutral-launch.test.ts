@@ -111,7 +111,7 @@ describe('the entry both harnesses are given', () => {
     expect(entry.command.startsWith('/')).toBe(true);
     expect(entry.args[entry.args.indexOf('-c') - 1]).toBe(NEUTRAL_SHELL);
     expect(NEUTRAL_SHELL).toBe('/bin/sh');
-    expect(NEUTRAL_SCRIPT).toBe('cd "$1" || exit 1; shift; exec "$@"');
+    expect(NEUTRAL_SCRIPT).toBe('cd "$1" || exit 1; unset OLDPWD; shift; exec "$@"');
     for (const word of ['printenv', 'env ', '$(', '`']) expect(NEUTRAL_SCRIPT).not.toContain(word);
   });
 });
