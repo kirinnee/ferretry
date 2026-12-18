@@ -334,6 +334,29 @@ describe('PF-overlay the pinned door judges every folder of a walk too', () => {
 });
 
 describe('PF-overlay no false positive', () => {
+  test('PF-overlay folders ABOVE the base on the overlay device (a container whose / is the overlay) do not close a root on another disk', async () => {
+    const l = await layout();
+    const disk = recyclingOverlayDisk(REAL, l.home);
+    // Every ancestor of the work folder, up to /, answers the overlay folder device: only folders at or below a root's
+    // base are judged, or every root in such a container would be refused.
+    const fs: HostFs = {
+      ...disk.fs,
+      identity: async path => {
+        const found = await disk.fs.identity(path);
+        if (found?.kind === 'directory' && (l.work.startsWith(`${path}/`) || path === '/'))
+          return { ...found, device: OVL };
+        return found;
+      },
+    };
+    const root = ownerRoot(l, fs);
+    expect(await readOf(root, 'own.txt')).toBe('served:mine');
+    await mkdir(`${l.work}/sub`, { recursive: true });
+    await writeFile(`${l.work}/sub/x.txt`, 'mine2');
+    expect(await readOf(root, 'sub/x.txt')).toBe('served:mine2');
+    const sub = root.resolve('sub');
+    expect(sub.ok && (await root.list(sub.value))).toEqual(['x.txt']);
+  });
+
   test('PF-overlay an overlay whose folders and files share a device (xino=on, one filesystem) is not closed', async () => {
     const l = await layout();
     const disk = recyclingOverlayDisk(REAL, l.home, { uniform: true });

@@ -106,8 +106,8 @@ overlay filesystem whose layers are on different filesystems with `xino` off giv
 an inode number the kernel makes up, and gives the folder a new number when it drops and reloads it, so a pin can stop
 naming the folder and a bind mount of it is served. At boot the daemon checks the folders it pins (the home, its `state`
 and `config`, and every `-before-` folder): when one is on an overlay (`statfs`) and answers a different device from a
-regular file inside it, or the check cannot prove otherwise, the fence closes that disk the way it closes a place past
-its budget. Every folder grant and file read **outside the home** that walks through a folder of that overlay (judged at every folder at or below the root's base) is refused as fenced; a workspace on another disk, including the disk under the overlay's upper layer, keeps working; the daemon's own
+regular file inside it, or the check cannot prove otherwise, the fence refuses any walk through a folder of that
+overlay. Every folder grant and file read **outside the home** that walks through a folder of that overlay (judged at every folder at or below the root's base) is refused as fenced; a workspace on another disk, including the disk under the overlay's upper layer, keeps working; the daemon's own
 internal roots inside the home keep working; a disk with persistent inode numbers (`xino=on`, one filesystem, any other
 filesystem) is never closed. The daemon starts, `fyd --check` prints a `fence` line starting with `!` and exits 1, and
 Settings › doctor shows one `kernel` fail line. The fix is to mount the overlay with `xino=on` or to set `FY_HOME` to a

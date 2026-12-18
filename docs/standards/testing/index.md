@@ -683,7 +683,7 @@ passes a source file only when ONE run covers it to 100%: a split by test direct
 that. `scripts/validate/test-tiers.sh` holds the bounds.
 
 **Where the homes live.** `swept.sh` makes its run root under `/tmp`; `FY_TEST_TMP_BASE` moves it. On a host whose `/tmp` is
-an overlay with split devices and `xino` off (a container, some CI runners) the private-files fence closes that disk
+an overlay with split devices and `xino` off (a container, some CI runners) the private-files fence refuses any walk through a folder of that overlay
 (`docs/design/kernel-fence.md`), so set `FY_TEST_TMP_BASE` to a folder on a tmpfs or the host disk, as
 `scripts/ci/test-tmp-base.sh` does on CI (it prints the facts it decided on and mounts `/fyt` only when needed).
 
