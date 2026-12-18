@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { readConfigText } from '@ferretry/std/yaml';
 import type { SettingsProposal } from '../../../contract/index.ts';
+import { proposedText } from '../../../app/lib/settings-copy.ts';
 import {
   applyProposal,
   clearProposal,
@@ -31,13 +32,13 @@ describe('readCopyFiles', () => {
       {
         [READ]: (call: Call) =>
           call.query?.path === `projects/${ID}.yaml`
-            ? { exists: true, text: 'a: 1\n', etag: 'e1', issues: [{}, {}] }
+            ? { exists: true, text: 'consent: {merge: ask}\n', etag: 'e1', issues: [{}, {}] }
             : { exists: false, text: '', etag: 'absent' },
       },
       calls,
     );
     expect(await readCopyFiles(client, ID)).toEqual([
-      { collection: 'projects', exists: true, text: 'a: 1\n', issues: 2 },
+      { collection: 'projects', exists: true, text: 'consent: {merge: ask}\n', issues: 2 },
       { collection: 'loop-projects', exists: false, text: '', issues: 0 },
     ]);
     expect(calls.map(call => call.query?.path)).toEqual([`projects/${ID}.yaml`, `loop-projects/${ID}.yaml`]);
@@ -93,38 +94,82 @@ describe('the held proposal', () => {
           : { exists: false, text: 'ignored', etag: 'absent' },
     });
     expect(await readCurrent(client, ID, PROPOSAL)).toEqual({
-      projects: { text: 'consent:\n  merge: ask\n', etag: 'e1' },
-      'loop-projects': { text: '', etag: 'absent' },
+      projects: { text: 'consent:\n  merge: ask\n', etag: 'e1', replacement: PROPOSAL.files[0]?.text },
+      'loop-projects': { text: '', etag: 'absent', replacement: PROPOSAL.files[1]?.text },
     });
     expect(await readCurrent(client, ID, { ...PROPOSAL, files: [] })).toEqual({
       projects: { text: '', etag: '' },
       'loop-projects': { text: '', etag: '' },
     });
   });
+
+  it('keeps a malformed target file separate while the other file has a checked replacement and etag', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [READ]: (call: Call) => ({
+          exists: true,
+          text: call.query?.path?.startsWith('projects/') ? 'setup: [unclosed' : 'review: {}\n',
+          etag: 'reviewed',
+        }),
+        [WRITE]: { outcome: 'applied' },
+      },
+      calls,
+    );
+    const current = await readCurrent(client, ID, PROPOSAL);
+    expect(current.projects.error).toContain('Read again');
+    expect(current.projects.replacement).toBeUndefined();
+    expect(current['loop-projects'].replacement).toBe(PROPOSAL.files[1]?.text);
+    const results = await applyProposal(client, ID, PROPOSAL, current);
+    expect(results.map(result => result.outcome)).toEqual(['refused', 'applied']);
+    expect(calls.filter(call => call.route === WRITE).map(call => call.body)).toEqual([
+      { path: `loop-projects/${ID}.yaml`, text: PROPOSAL.files[1]?.text, etag: 'reviewed' },
+    ]);
+  });
+
+  it('marks refused reads, invalid responses and target issues per file without throwing away the proposal', async () => {
+    for (const answer of [
+      refusal(403, 'cannot read'),
+      { nonsense: true },
+      { exists: true, text: '{}\n', etag: 'e', issues: [{}] },
+    ]) {
+      const current = await readCurrent(scripted({ [READ]: answer }), ID, PROPOSAL);
+      expect(current.projects.error).toContain('Read again');
+      expect(current['loop-projects'].error).toContain('Read again');
+    }
+  });
 });
 
 const SEEN = {
-  projects: { text: '', etag: `seen-projects/${ID}.yaml` },
-  'loop-projects': { text: '', etag: `seen-loop-projects/${ID}.yaml` },
+  projects: { text: '', etag: `seen-projects/${ID}.yaml`, replacement: PROPOSAL.files[0]?.text },
+  'loop-projects': { text: '', etag: `seen-loop-projects/${ID}.yaml`, replacement: PROPOSAL.files[1]?.text },
 };
 
 describe('applyProposal', () => {
   it('writes the copied runtime with the target’s own setup, and keeps an absent setup absent', async () => {
     const proposal: SettingsProposal = {
       ...PROPOSAL,
-      files: [{ collection: 'projects', text: 'defaults:\n  runtime: new\nsetup:\n  completedAt: sender\n' }],
+      files: [
+        {
+          collection: 'projects',
+          text: 'defaults:\n  runtime: new\nsetup:\n  completedAt: 2026-12-01T10:00:00.000Z\n',
+        },
+      ],
     };
-    for (const setup of ['setup:\n  completedAt: target\n', '']) {
+    for (const setup of ['setup:\n  completedAt: 2026-12-02T10:00:00.000Z\n', '']) {
       const calls: Call[] = [];
       const client = scripted({ [WRITE]: { outcome: 'applied' } }, calls);
-      expect(await applyProposal(client, ID, proposal, { ...SEEN, projects: { text: setup, etag: 'seen' } })).toEqual([
-        { collection: 'projects', outcome: 'applied' },
-      ]);
+      expect(
+        await applyProposal(client, ID, proposal, {
+          ...SEEN,
+          projects: { text: setup, etag: 'seen', replacement: proposedText(proposal.files[0]!, setup) },
+        }),
+      ).toEqual([{ collection: 'projects', outcome: 'applied' }]);
       const body = calls[0]?.body as { text: string; etag: string };
       const read = readConfigText(body.text);
       expect(read.ok && read.read.value).toEqual({
         defaults: { runtime: 'new' },
-        ...(setup === '' ? {} : { setup: { completedAt: 'target' } }),
+        ...(setup === '' ? {} : { setup: { completedAt: '2026-12-02T10:00:00.000Z' } }),
       });
       expect(body.etag).toBe('seen');
     }

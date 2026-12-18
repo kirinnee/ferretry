@@ -55,12 +55,10 @@ const source: CopyEnd = {
   chip: chip('laptop', 1),
   press: async act => await act(),
   client: client((_route, query) => {
-    if (view === 'alias')
+    if (view === 'invalid')
       return {
         exists: true,
-        text: query?.path?.startsWith('projects/')
-          ? 'setup: &empty {}\nrepos: *empty\ndefaults:\n  runtime: fake-runtime\n'
-          : 'review:\n  rounds: 2\n',
+        text: query?.path?.startsWith('projects/') ? 'defaults: {runtime: 2}\n' : 'review:\n  rounds: 2\n',
         etag: 'e',
       };
     const text = FILES[query?.path ?? ''];
@@ -92,6 +90,8 @@ const waitingClient = client((route, query) => {
   if (route === 'GET /v1/projects/:id/settings-proposal') return { proposal };
   if (route === 'PUT /v1/config/file')
     throw Object.assign(new Error('The file changed since it was read.'), { status: 409 });
+  if (view === 'malformed' && query?.path?.startsWith('projects/'))
+    return { exists: true, text: 'setup: [unclosed', etag: 'malformed-etag' };
   const text = FILES[query?.path ?? ''];
   return text === undefined || text === ''
     ? { exists: false, text: '', etag: 'absent' }
@@ -105,7 +105,7 @@ const group: ProjectGroup = {
 };
 
 const App = () => {
-  if (view === 'waiting' || view === 'refused')
+  if (view === 'waiting' || view === 'refused' || view === 'malformed')
     return (
       <main className="grid gap-panel p-panel" data-scene-main="">
         <ProposalCard client={waitingClient} projectId={id(2)} />

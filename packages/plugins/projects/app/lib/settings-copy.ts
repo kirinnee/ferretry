@@ -4,7 +4,6 @@
  * What a copy would carry, what it leaves out and why, the diff a machine's owner reads before applying, and which
  * machines a copy may go to. Nothing here reads or writes anything: the files come in as values, the plan goes out as one.
  */
-import { readConfigText, setConfigKey } from '@ferretry/std/yaml';
 import {
   carriedText,
   carriesNothing,
@@ -63,10 +62,10 @@ export const planCopy = (files: readonly ReadCopyFile[]): CopyPlan => {
     else if (!file.exists || file.text.trim() === '') continue;
     else if (file.issues > 0) leftOut.push({ collection, reason: LEFT_OUT_NOT_WHOLE });
     else {
-      const refusal = copyRefusal(file.text);
+      const refusal = copyRefusal(file);
       if (refusal !== undefined) leftOut.push({ collection, reason: refusal });
       else {
-        const text = carriedText(file.text);
+        const text = carriedText(file);
         if (!carriesNothing(text)) send.push({ collection, text });
       }
     }
@@ -75,15 +74,7 @@ export const planCopy = (files: readonly ReadCopyFile[]): CopyPlan => {
 };
 
 /** The exact text shown and applied: project setup belongs to the receiving machine, including when it is absent. */
-export const proposedText = (file: SettingsCopyFile, current: string): string => {
-  if (file.collection !== 'projects') return file.text;
-  const text = carriedText(file.text);
-  const read = readConfigText(current);
-  if (!read.ok) throw new Error('This machine’s project settings could not be read. Read again before applying.');
-  const value = read.read.value;
-  if (typeof value !== 'object' || value === null || Array.isArray(value) || !('setup' in value)) return text;
-  return setConfigKey(text, 'setup', value.setup);
-};
+export const proposedText = (file: SettingsCopyFile, current: string): string => carriedText(file, current);
 
 export interface DiffLine {
   readonly kind: 'same' | 'add' | 'del';

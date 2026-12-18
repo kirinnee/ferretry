@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import type { MachineChip, ProjectGroup } from '../../../app/lib/machine-groups.ts';
-import { carriedText, carriesNothing, COPY_REFUSED_SETUP } from '../../../contract/index.ts';
+import {
+  carriedText,
+  carriesNothing,
+  COPY_REFUSED_SETTINGS,
+  copyRefusal,
+  ProjectSettingsSchema,
+} from '../../../contract/index.ts';
 import { readConfigText } from '@ferretry/std/yaml';
 import {
   canReceive,
@@ -69,13 +75,15 @@ describe('planCopy', () => {
 });
 
 describe('planCopy and the setup', () => {
-  it('leaves out a setup anchor used elsewhere and still sends the other file', () => {
+  it('resolves setup anchors before removing setup, preserving every other value', () => {
     const plan = planCopy([
       file({ collection: 'projects', text: 'setup: &empty {}\nrepos: *empty\ndefaults:\n  runtime: main\n' }),
       file({ collection: 'loop-projects', text: 'review:\n  rounds: 2\n' }),
     ]);
-    expect(plan.leftOut).toEqual([{ collection: 'projects', reason: COPY_REFUSED_SETUP }]);
-    expect(plan.send).toEqual([{ collection: 'loop-projects', text: 'review:\n  rounds: 2\n' }]);
+    expect(plan.leftOut).toEqual([]);
+    const read = readConfigText(plan.send[0]?.text ?? '');
+    expect(read.ok && read.read.value).toEqual({ repos: {}, defaults: { runtime: 'main' } });
+    expect(plan.send[1]).toEqual({ collection: 'loop-projects', text: 'review:\n  rounds: 2\n' });
   });
   it('does not carry when the setup was finished: the other machine still asks for its own account, and the rest stays', () => {
     const text =
@@ -85,7 +93,7 @@ describe('planCopy and the setup', () => {
     expect(sent).not.toContain('completedAt');
     expect(sent).toContain('runtime: main');
     expect(sent).toContain('merge: ask');
-    expect(sent).toContain('# keep me');
+    expect(sent).not.toContain('# keep me');
   });
 
   it('sends nothing for a file that held only the setup', () => {
@@ -97,18 +105,26 @@ describe('planCopy and the setup', () => {
 describe('proposedText', () => {
   const proposed = {
     collection: 'projects' as const,
-    text: 'defaults:\n  runtime: new\nsetup:\n  completedAt: sender\n',
+    text: 'defaults:\n  runtime: new\nsetup:\n  completedAt: 2026-12-01T10:00:00.000Z\n',
   };
 
   it('keeps the receiving machine’s completed setup and takes the sender’s runtime', () => {
-    const result = proposedText(proposed, 'setup:\n  completedAt: target\ndefaults:\n  runtime: old\n');
+    const result = proposedText(
+      proposed,
+      'setup:\n  completedAt: 2026-12-02T10:00:00.000Z\ndefaults:\n  runtime: old\n',
+    );
     const read = readConfigText(result);
-    expect(read.ok && read.read.value).toEqual({ defaults: { runtime: 'new' }, setup: { completedAt: 'target' } });
+    expect(read.ok && read.read.value).toEqual({
+      defaults: { runtime: 'new' },
+      setup: { completedAt: '2026-12-02T10:00:00.000Z' },
+    });
   });
 
-  it('keeps missing setup missing for an absent file and non-mapping current values', () => {
-    for (const current of ['', '{}\n', 'null\n', '- a\n', 'hello\n'])
+  it('keeps missing setup missing for an absent or empty file and refuses non-settings targets', () => {
+    for (const current of ['', '{}\n', 'null\n'])
       expect(proposedText(proposed, current)).toBe('defaults:\n  runtime: new\n');
+    for (const current of ['- a\n', 'hello\n', 'setup: {completedAt: invalid}\n'])
+      expect(() => proposedText(proposed, current)).toThrow('Read again');
     expect(proposedText({ collection: 'loop-projects', text: 'review: {}\n' }, '')).toBe('review: {}\n');
   });
 
@@ -124,10 +140,45 @@ describe('proposedText', () => {
 });
 
 describe('carriedText', () => {
-  it('leaves a text without a setup, or that is not a mapping, exactly as it was', () => {
-    expect(carriedText('consent:\n  merge: ask\n')).toBe('consent:\n  merge: ask\n');
-    expect(carriedText('- a\n- b\n')).toBe('- a\n- b\n');
-    expect(carriedText('a: [unclosed\n')).toBe('a: [unclosed\n');
+  it('serializes ordinary settings afresh, without comments', () => {
+    expect(carriedText({ collection: 'projects', text: '# comment\nconsent: {merge: ask}\n' })).toBe(
+      'consent:\n  merge: ask\n',
+    );
+  });
+
+  it('refuses YAML errors and data that fails the Projects schema per file', () => {
+    for (const text of ['- a\n- b\n', 'defaults: {runtime: 2}\n', 'unknown: true\n']) {
+      expect(copyRefusal({ collection: 'projects', text })).toBe(COPY_REFUSED_SETTINGS);
+      const plan = planCopy([
+        file({ collection: 'projects', text }),
+        file({ collection: 'loop-projects', text: 'review: {}\n' }),
+      ]);
+      expect(plan.leftOut).toEqual([{ collection: 'projects', reason: COPY_REFUSED_SETTINGS }]);
+      expect(plan.send).toHaveLength(1);
+    }
+    expect(() => carriedText({ collection: 'projects', text: 'a: [unclosed\n' })).toThrow('not a settings file');
+  });
+
+  it('resolves scalar setup keys and reused anchor names before transforming plain data', () => {
+    const sources = [
+      'defaults:\n  runtime: &key setup\n*key :\n  completedAt: 2026-12-01T10:00:00.000Z\n',
+      'defaults: &same {runtime: main}\nsetup: &same {}\nrepos: *same\n',
+    ];
+    const expected = [{ defaults: { runtime: 'setup' } }, { defaults: { runtime: 'main' }, repos: {} }];
+    for (const [index, text] of sources.entries()) {
+      const source = { collection: 'projects' as const, text };
+      expect(copyRefusal(source)).toBeUndefined();
+      for (const current of ['', 'setup: {completedAt: 2026-12-02T10:00:00.000Z}\n']) {
+        const output = carriedText(source, current);
+        const read = readConfigText(output);
+        const value = read.ok && read.read.value;
+        expect(value).toEqual({
+          ...expected[index],
+          ...(current === '' ? {} : { setup: { completedAt: '2026-12-02T10:00:00.000Z' } }),
+        });
+        expect(ProjectSettingsSchema.safeParse(value).success).toBe(true);
+      }
+    }
   });
 
   it('knows an empty text says nothing', () => {

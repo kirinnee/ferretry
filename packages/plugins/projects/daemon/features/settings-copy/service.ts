@@ -47,7 +47,7 @@ export class SettingsProposals {
    */
   async hold(project: ProjectId, request: SettingsCopyRequest): Promise<Held> {
     for (const file of request.files) {
-      const why = copyRefusal(file.text);
+      const why = copyRefusal(file);
       if (why !== undefined)
         return {
           ok: false,
@@ -57,7 +57,7 @@ export class SettingsProposals {
     const proposal: SettingsProposal = {
       from: request.from,
       receivedAt: this.deps.now(),
-      files: request.files.map(file => ({ ...file, text: carriedText(file.text) })),
+      files: request.files.map(file => ({ ...file, text: carriedText(file) })),
     };
     let full = false;
     const done = await this.deps.state.update(SETTINGS_PROPOSALS_STATE, current => {

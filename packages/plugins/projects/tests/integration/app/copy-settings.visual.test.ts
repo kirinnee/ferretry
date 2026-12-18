@@ -78,18 +78,31 @@ const STATES: readonly {
   check: (page: Page) => Promise<void>;
 }[] = [
   {
-    name: 'alias',
-    query: 'view=alias',
+    name: 'invalid',
+    query: 'view=invalid',
     act: async page => {
       await page.waitForSelector('[data-copy-settings-left-out]');
       await page.click('[data-copy-settings-target="box"] input');
     },
     waitFor: '[data-copy-settings-left-out]',
     check: async page => {
-      expect(await page.locator('[data-copy-settings-left-out]').innerText()).toContain('YAML anchors');
+      expect(await page.locator('[data-copy-settings-left-out]').innerText()).toContain('project settings schema');
       expect(await page.locator('[data-copy-settings-file]').innerText()).toBe('Loop and review rules');
       expect(await page.locator('[data-copy-settings-send]').isDisabled()).toBe(false);
       expect(await page.locator('[data-copy-settings-sheet]').innerText()).not.toContain('Reading');
+    },
+  },
+  {
+    name: 'malformed',
+    query: 'view=malformed',
+    waitFor: '[data-settings-proposal-file-error]',
+    check: async page => {
+      expect(await page.locator('[data-settings-proposal] h2').innerText()).toContain('waiting for you');
+      expect(await page.locator('[data-settings-proposal-file="projects"]').innerText()).toContain('Cannot apply');
+      expect(await page.locator('[data-settings-proposal-file="loop-projects"]').innerText()).toContain('rounds: 2');
+      expect(await page.locator('[data-settings-proposal-read-again]').isEnabled()).toBe(true);
+      expect(await page.locator('[data-settings-proposal-discard]').isEnabled()).toBe(true);
+      expect(await page.locator('[data-settings-proposal-apply]').innerText()).toBe('Apply available files');
     },
   },
   {
@@ -99,7 +112,7 @@ const STATES: readonly {
       await page.waitForSelector('[data-settings-proposal-apply]');
       await page.click('[data-settings-proposal-apply]');
     },
-    waitFor: '[data-settings-proposal-read-again]',
+    waitFor: '[data-settings-proposal] [role="status"]',
     check: async page => {
       expect(await page.locator('[data-settings-proposal]').innerText()).toContain(
         'The file changed since it was read.',

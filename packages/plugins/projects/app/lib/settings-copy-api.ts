@@ -70,6 +70,10 @@ export const clearProposal = async (client: ProjectsClient, projectId: string): 
 export interface CurrentFile {
   readonly text: string;
   readonly etag: string;
+  /** The checked replacement shown in the diff. Apply sends these exact bytes. */
+  readonly replacement?: string;
+  /** This file cannot be applied; the other files remain reviewable. */
+  readonly error?: string;
 }
 
 /**
@@ -87,10 +91,21 @@ export const readCurrent = async (
     'loop-projects': { text: '', etag: '' },
   };
   for (const file of proposal.files) {
-    const view = FileViewSchema.parse(
-      await client.call('GET /v1/config/file', { query: { path: copyableSettingPath(file.collection, projectId) } }),
-    );
-    held[file.collection] = { text: view.exists ? view.text : '', etag: view.etag };
+    try {
+      const view = FileViewSchema.parse(
+        await client.call('GET /v1/config/file', { query: { path: copyableSettingPath(file.collection, projectId) } }),
+      );
+      const text = view.exists ? view.text : '';
+      held[file.collection] = { text, etag: view.etag };
+      if ((view.issues?.length ?? 0) > 0)
+        throw new Error('This machine’s settings have a problem. Read again before applying.');
+      held[file.collection] = { text, etag: view.etag, replacement: proposedText(file, text) };
+    } catch {
+      held[file.collection] = {
+        ...held[file.collection],
+        error: 'This machine’s settings could not be read safely. Read again before applying.',
+      };
+    }
   }
   return held;
 };
@@ -116,9 +131,12 @@ export const applyProposal = async (
   for (const file of proposal.files) {
     const path = copyableSettingPath(file.collection, projectId);
     try {
+      const seen = current[file.collection];
+      if (seen.error !== undefined || seen.replacement === undefined || seen.etag === '')
+        throw new Error(seen.error ?? 'Read this file again before applying.');
       const put = PutResultSchema.parse(
         await client.call('PUT /v1/config/file', {
-          body: { path, text: proposedText(file, current[file.collection].text), etag: current[file.collection].etag },
+          body: { path, text: seen.replacement, etag: seen.etag },
         }),
       );
       done.push({ collection: file.collection, outcome: put.outcome === 'pending' ? 'held' : 'applied' });

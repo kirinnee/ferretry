@@ -1,8 +1,9 @@
 import { defineState, policyRef } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { rawTextMayHold, valueMayHoldCredential } from '@ferretry/std/credential-words';
-import { readConfigText, setConfigKey } from '@ferretry/std/yaml';
+import { documentYaml, readConfigText, sameConfigValue } from '@ferretry/std/yaml';
 import { z } from 'zod';
+import { ProjectSettingsSchema } from './settings.ts';
 import { ProjectIdSchema } from './wire.ts';
 
 /**
@@ -94,7 +95,9 @@ export const PROJECT_SETTINGS_PROPOSAL_CLEARED_AUDIT = policyRef('audit', 'proje
 export const COPY_REFUSED_UNREADABLE = 'it is not a settings file this machine can read, so it is not sent';
 export const COPY_REFUSED_CREDENTIAL =
   'it may hold a credential (a key or token), so it is not sent. Use a ${secret:NAME} pointer instead';
-export const COPY_REFUSED_SETUP = 'its YAML anchors prevent keeping setup on its own machine, so it is not sent';
+export const COPY_REFUSED_SETTINGS = 'it does not match the project settings schema, so it is not sent';
+export const COPY_REFUSED_BUILD = 'its settings could not be safely written as YAML, so it is not sent';
+export const COPY_TARGET_UNREADABLE = 'This machine’s settings could not be read. Read again before applying.';
 
 /**
  * Whether a settings text is one a copy may carry: `undefined` when it is, else the sentence saying why not. A text that
@@ -102,30 +105,60 @@ export const COPY_REFUSED_SETUP = 'its YAML anchors prevent keeping setup on its
  * both ends ask this one question, so a file the sender kept is never one the receiver would have refused, and a sender
  * that skipped the question is still refused where it lands.
  */
-export const copyRefusal = (text: string): string | undefined => {
+export const copyRefusal = (file: SettingsCopyFile): string | undefined => {
+  const { text } = file;
   const read = readConfigText(text);
   if (!read.ok) return COPY_REFUSED_UNREADABLE;
   const mayHold = valueMayHoldCredential(read.read.value) || rawTextMayHold(text);
   if (mayHold) return COPY_REFUSED_CREDENTIAL;
   try {
-    carriedText(text);
+    carriedText(file);
     return undefined;
-  } catch {
-    return COPY_REFUSED_SETUP;
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : COPY_REFUSED_BUILD;
   }
 };
 
 /**
  * A file as a copy carries it. The project's `setup` (when its setup was finished) stays on the machine that finished it:
- * the receiving machine keeps its own setup. Every other key, and every comment, is as it was. A text that is not a mapping,
- * or has no `setup`, is returned unchanged. Call `copyRefusal` first: removing a referenced anchor is refused there.
+ * the receiving machine keeps its own setup. Aliases are resolved before removing setup. The new file is serialized from
+ * plain data, without comments, then checked against that data and the Projects schema. Both ends use this builder.
  */
-export const carriedText = (text: string): string => {
-  const read = readConfigText(text);
-  if (!read.ok) return text;
-  const value = read.read.value;
-  if (typeof value !== 'object' || value === null || Array.isArray(value) || !('setup' in value)) return text;
-  return setConfigKey(text, 'setup', undefined);
+export const carriedText = (file: SettingsCopyFile, current?: string): string => {
+  const read = readConfigText(file.text);
+  if (!read.ok) throw new Error(COPY_REFUSED_UNREADABLE);
+  const source = read.read.value;
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) throw new Error(COPY_REFUSED_SETTINGS);
+  if (file.collection === 'projects' && !ProjectSettingsSchema.safeParse(source).success)
+    throw new Error(COPY_REFUSED_SETTINGS);
+
+  const value: Record<string, unknown> = { ...source };
+  if (file.collection === 'projects') delete value.setup;
+  if (current !== undefined) {
+    const target = readConfigText(current);
+    if (!target.ok) throw new Error(COPY_TARGET_UNREADABLE);
+    if (file.collection === 'projects') {
+      const parsed = ProjectSettingsSchema.safeParse(target.read.value ?? {});
+      if (!parsed.success) throw new Error(COPY_TARGET_UNREADABLE);
+      if (parsed.data.setup !== undefined) value.setup = parsed.data.setup;
+    }
+  }
+
+  try {
+    // An empty header contributes one leading newline; copied files have no header or comments.
+    const text = `${documentYaml(value, []).slice(1)}\n`;
+    const checked = readConfigText(text);
+    if (
+      text.length > MAX_COPY_FILE_CHARS ||
+      !checked.ok ||
+      !sameConfigValue(checked.read.value, value) ||
+      (file.collection === 'projects' && !ProjectSettingsSchema.safeParse(checked.read.value).success)
+    )
+      throw new Error(COPY_REFUSED_BUILD);
+    return text;
+  } catch {
+    throw new Error(COPY_REFUSED_BUILD);
+  }
 };
 
 /** Whether a carried text says nothing at all (a file that held only `setup`): there is nothing to send. */

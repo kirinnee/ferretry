@@ -10,14 +10,7 @@ import { Check, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { SettingsProposal } from '../../../contract/index.ts';
 import { reasonOf, type ProjectsClient } from '../../lib/client.ts';
-import {
-  changes,
-  COLLECTION_LABELS,
-  type DiffLine,
-  diffSummary,
-  lineDiff,
-  proposedText,
-} from '../../lib/settings-copy.ts';
+import { changes, COLLECTION_LABELS, type DiffLine, diffSummary, lineDiff } from '../../lib/settings-copy.ts';
 import {
   type AppliedFile,
   applyProposal,
@@ -70,10 +63,10 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
       proposal,
       current,
       diffs: Object.fromEntries(
-        proposal.files.map(file => [
-          file.collection,
-          lineDiff(current[file.collection].text, proposedText(file, current[file.collection].text)),
-        ]),
+        proposal.files.map(file => {
+          const target = current[file.collection];
+          return [file.collection, target.replacement === undefined ? [] : lineDiff(target.text, target.replacement)];
+        }),
       ),
     });
   }, [client, projectId]);
@@ -147,13 +140,23 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
       <p className="m-0 text-meta leading-base text-muted">
         Nothing has changed here. Read the changes, then apply or discard. The GitHub account is not part of it.
       </p>
+      <p className="m-0 text-meta text-muted">Comments in copied files are not kept.</p>
       {waiting.proposal.files.map(file => {
         const diff = waiting.diffs[file.collection] ?? [];
+        const error = waiting.current[file.collection].error;
         return (
           <details key={file.collection} className="min-w-0" open data-settings-proposal-file={file.collection}>
             <summary className="cursor-pointer text-ui font-semibold">
-              {COLLECTION_LABELS[file.collection]} <span className="font-normal text-muted">· {diffSummary(diff)}</span>
+              {COLLECTION_LABELS[file.collection]}{' '}
+              <span className="font-normal text-muted">
+                · {error === undefined ? diffSummary(diff) : 'Cannot apply'}
+              </span>
             </summary>
+            {error !== undefined ? (
+              <p className="m-0 mt-xs text-meta text-err" role="alert" data-settings-proposal-file-error="">
+                {error}
+              </p>
+            ) : null}
             {changes(diff) ? (
               <pre className="mono m-0 mt-xs max-h-72 overflow-auto rounded-control border border-border p-sm text-meta">
                 {diff.map((line, index) => (
@@ -197,25 +200,26 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
         </p>
       ) : null}
       <div className="flex flex-wrap gap-sm">
-        {(act.phase === 'done' && act.results.some(result => result.outcome === 'refused')) ||
-        act.phase === 'failed' ? (
-          <Button
-            variant="outline"
-            className="min-h-control"
-            onClick={() => void readAgain()}
-            data-settings-proposal-read-again=""
-          >
-            Read again
-          </Button>
-        ) : null}
+        <Button
+          variant="outline"
+          className="min-h-control"
+          disabled={working}
+          onClick={() => void readAgain()}
+          data-settings-proposal-read-again=""
+        >
+          Read again
+        </Button>
         <Button
           variant="primary"
           className="min-h-control"
           busy={working}
+          disabled={!waiting.proposal.files.some(file => waiting.current[file.collection].replacement !== undefined)}
           onClick={() => void apply()}
           data-settings-proposal-apply=""
         >
-          Apply
+          {waiting.proposal.files.some(file => waiting.current[file.collection].error !== undefined)
+            ? 'Apply available files'
+            : 'Apply'}
         </Button>
         <Button
           variant="outline"

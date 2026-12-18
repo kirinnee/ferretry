@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { DaemonReach } from '@ferretry/app';
 import {
-  COPY_REFUSED_SETUP,
+  COPY_REFUSED_SETTINGS,
   type ProjectInfo,
   ProjectInfoSchema,
   type SettingsProposal,
@@ -71,14 +71,14 @@ const end = (c: MachineChip, client = scripted({}), press: CopyEnd['press'] = as
 });
 
 describe('CopySettingsDialog', () => {
-  test('shows a plain alias-file refusal, finishes reading, and still sends the other file', async () => {
+  test('shows a plain schema refusal, finishes reading, and still sends the other file', async () => {
     const calls: Call[] = [];
     const source = end(
       chip('laptop', MINE),
       sourceClient({
         [`projects/${MINE}.yaml`]: {
           exists: true,
-          text: 'setup: &empty {}\nrepos: *empty\ndefaults:\n  runtime: main\n',
+          text: 'defaults: {runtime: 2}\n',
           etag: 'e',
         },
         [`loop-projects/${MINE}.yaml`]: { exists: true, text: 'review:\n  rounds: 2\n', etag: 'e' },
@@ -89,7 +89,7 @@ describe('CopySettingsDialog', () => {
       <CopySettingsDialog open onClose={() => undefined} source={source} targets={[target]} />,
     );
     await settleUntil(() => has('[data-copy-settings-left-out]'), 'the file refusal', interact);
-    expect(text('[data-copy-settings-left-out]')).toContain(COPY_REFUSED_SETUP);
+    expect(text('[data-copy-settings-left-out]')).toContain(COPY_REFUSED_SETTINGS);
     expect(text('[data-copy-settings-sheet]')).not.toContain('Reading');
     expect((must(document.querySelector('[data-copy-settings-send]'), 'send') as HTMLButtonElement).disabled).toBe(
       false,
@@ -133,7 +133,7 @@ describe('CopySettingsDialog', () => {
     const desk = end(chip('desk', THEIRS), scripted({ [SEND]: { proposal: PROPOSAL } }));
     const source = end(
       chip('laptop', MINE),
-      sourceClient({ [`projects/${MINE}.yaml`]: { exists: true, text: 'a: 1\n', etag: 'e' } }),
+      sourceClient({ [`projects/${MINE}.yaml`]: { exists: true, text: 'consent: {merge: ask}\n', etag: 'e' } }),
     );
     const mounted = await mount(
       <CopySettingsDialog open onClose={() => undefined} source={source} targets={[box, away, desk]} />,
@@ -183,7 +183,7 @@ describe('CopySettingsDialog', () => {
   });
 
   test('quotes a refusal, and says when the unlock was dismissed', async () => {
-    const files = { [`projects/${MINE}.yaml`]: { exists: true, text: 'a: 1\n', etag: 'e' } };
+    const files = { [`projects/${MINE}.yaml`]: { exists: true, text: 'consent: {merge: ask}\n', etag: 'e' } };
     const refused = end(chip('box', THEIRS), scripted({ [SEND]: refusal(403, 'unlock the machine first') }));
     const first = await mount(
       <CopySettingsDialog
@@ -267,11 +267,78 @@ describe('ProposalCard', () => {
     await mounted.unmount();
   });
 
+  test('keeps a two-file proposal visible with a malformed target, applies only the readable file and reads again to recover', async () => {
+    const calls: Call[] = [];
+    let broken = true;
+    const client = held(calls, {
+      [HELD]: {
+        proposal: {
+          ...PROPOSAL,
+          files: [...PROPOSAL.files, { collection: 'loop-projects', text: 'review:\n  rounds: 2\n' }],
+        },
+      },
+      [READ]: (call: Call) => ({
+        exists: true,
+        text: call.query?.path?.startsWith('projects/')
+          ? broken
+            ? 'setup: [unclosed'
+            : 'consent:\n  merge: ask\n'
+          : 'review:\n  rounds: 1\n',
+        etag: broken ? 'broken-etag' : 'fresh-etag',
+      }),
+    });
+    const mounted = await mount(<ProposalCard client={client} projectId={MINE} />);
+    await settleUntil(() => has('[data-settings-proposal-file-error]'), 'per-file error', interact);
+    expect(text('[data-settings-proposal] h2')).toContain('waiting for you');
+    expect(text('[data-settings-proposal-file="projects"]')).toContain('Cannot apply');
+    expect(text('[data-settings-proposal-file="loop-projects"]')).toContain('rounds: 2');
+    expect(text('[data-settings-proposal]')).toContain('Comments in copied files are not kept.');
+    expect(has('[data-settings-proposal-discard]')).toBe(true);
+    expect(has('[data-settings-proposal-read-again]')).toBe(true);
+    await press('[data-settings-proposal-apply]');
+    await settleUntil(() => text('[data-settings-proposal]').includes('not applied'), 'partial result', interact);
+    expect(calls.filter(call => call.route === WRITE).map(call => (call.body as { path: string }).path)).toEqual([
+      `loop-projects/${MINE}.yaml`,
+    ]);
+    expect(calls.some(call => call.route === CLEAR)).toBe(false);
+    broken = false;
+    await press('[data-settings-proposal-read-again]');
+    await settleUntil(() => !has('[data-settings-proposal-file-error]'), 'repaired target', interact);
+    await press('[data-settings-proposal-apply]');
+    await settleUntil(() => has('[data-settings-proposal="finished"]'), 'fully applied', interact);
+    expect(
+      calls
+        .filter(call => call.route === WRITE)
+        .slice(1)
+        .every(call => (call.body as { etag: string }).etag === 'fresh-etag'),
+    ).toBe(true);
+    await mounted.unmount();
+  });
+
+  test('keeps Discard and Read again when no target file can be read and disables Apply', async () => {
+    const mounted = await mount(
+      <ProposalCard client={held([], { [READ]: refusal(403, 'cannot read') })} projectId={MINE} />,
+    );
+    await settleUntil(() => has('[data-settings-proposal-file-error]'), 'read error', interact);
+    expect(
+      (must(document.querySelector('[data-settings-proposal-apply]'), 'apply') as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(has('[data-settings-proposal-read-again]')).toBe(true);
+    await press('[data-settings-proposal-discard]');
+    await settleUntil(() => has('[data-settings-proposal="finished"]'), 'discarded', interact);
+    expect(text('[data-settings-proposal="finished"]')).toContain('Discarded');
+    await mounted.unmount();
+  });
+
   test('shows and writes the same text with the target’s completed setup kept', async () => {
     const calls: Call[] = [];
     const client = held(calls, {
       [HELD]: { proposal: { ...PROPOSAL, files: [{ collection: 'projects', text: 'defaults:\n  runtime: new\n' }] } },
-      [READ]: { exists: true, text: 'defaults:\n  runtime: old\nsetup:\n  completedAt: target\n', etag: 'target-etag' },
+      [READ]: {
+        exists: true,
+        text: 'defaults:\n  runtime: old\nsetup:\n  completedAt: 2026-12-02T10:00:00.000Z\n',
+        etag: 'target-etag',
+      },
     });
     const mounted = await mount(<ProposalCard client={client} projectId={MINE} />);
     await settleUntil(() => has('[data-settings-proposal-apply]'), 'apply', interact);
@@ -279,13 +346,16 @@ describe('ProposalCard', () => {
       .filter(line => line.getAttribute('data-diff') !== 'del')
       .map(line => line.textContent?.slice(2))
       .join('\n');
-    expect(shown).toContain('completedAt: target');
+    expect(shown).toContain('completedAt: 2026-12-02T10:00:00.000Z');
     expect(document.querySelector('[data-diff="del"]')?.textContent).not.toContain('setup');
     await press('[data-settings-proposal-apply]');
     await settleUntil(() => has('[data-settings-proposal="finished"]'), 'applied', interact);
     const body = calls.find(call => call.route === WRITE)?.body as { text: string; etag: string };
     const read = readConfigText(body.text);
-    expect(read.ok && read.read.value).toEqual({ defaults: { runtime: 'new' }, setup: { completedAt: 'target' } });
+    expect(read.ok && read.read.value).toEqual({
+      defaults: { runtime: 'new' },
+      setup: { completedAt: '2026-12-02T10:00:00.000Z' },
+    });
     expect(body.text.trim()).toBe(shown);
     expect(body.etag).toBe('target-etag');
     await mounted.unmount();

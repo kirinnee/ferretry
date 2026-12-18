@@ -4,7 +4,7 @@ import type { CallContext, StatePort } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import {
   MAX_PENDING_COPIES,
-  COPY_REFUSED_SETUP,
+  COPY_REFUSED_SETTINGS,
   type ProjectId,
   type SettingsProposalsFile,
   ProjectIdSchema,
@@ -74,21 +74,37 @@ const setup = async (damaged = false) => {
 };
 
 describe('SettingsProposals', () => {
-  test('refuses a setup anchor used elsewhere with a plain 422 and keeps no proposal', async () => {
+  test('refuses a file that fails the Projects schema with a plain 422 and keeps no proposal', async () => {
     const { proposals, id, memory, registry, deps } = await setup();
     const body = request({
-      files: [{ collection: 'projects', text: 'setup: &empty {}\nrepos: *empty\ndefaults:\n  runtime: main\n' }],
+      files: [{ collection: 'projects', text: 'defaults: {runtime: 2}\n' }],
     });
     const result = await proposals.hold(id, body as never);
     expect(result).toEqual({
       ok: false,
-      error: { status: 422, code: 'settings_copy_refused', message: `projects: ${COPY_REFUSED_SETUP}` },
+      error: { status: 422, code: 'settings_copy_refused', message: `projects: ${COPY_REFUSED_SETTINGS}` },
     });
     const route = proposalPutRoute(registry, proposals, deps);
     const error = await failure(() => route(callWith(body, { id })));
     expect(error.status).toBe(422);
-    expect(error.message).toBe(`projects: ${COPY_REFUSED_SETUP}`);
+    expect(error.message).toBe(`projects: ${COPY_REFUSED_SETTINGS}`);
     expect(memory.file()).toBeUndefined();
+  });
+  test('resolves a scalar setup key and a reused anchor name before holding the same checked data', async () => {
+    const { proposals, id } = await setup();
+    for (const text of [
+      'defaults:\n  runtime: &key setup\n*key :\n  completedAt: 2026-12-01T10:00:00.000Z\n',
+      'defaults: &same {runtime: main}\nsetup: &same {}\nrepos: *same\n',
+      'setup: &empty {}\nrepos: *empty\ndefaults:\n  runtime: main\n',
+    ]) {
+      const held = await proposals.hold(id, request({ files: [{ collection: 'projects', text }] }) as never);
+      expect(held.ok).toBe(true);
+      const kept = (await proposals.get(id))?.files[0]?.text ?? '';
+      expect(kept).not.toContain('completedAt');
+      expect(kept).not.toContain('&');
+      expect(kept).not.toContain('*');
+      expect(kept).toContain('runtime:');
+    }
   });
   test('holds a proposal, stamps when it arrived, and gives it back', async () => {
     const { proposals, id } = await setup();
