@@ -123,7 +123,9 @@ takes `{ "form": "phone" | "laptop" }`, and a mint that says nothing is a `lapto
 what a redeeming device says about itself is untrusted, so the choice is the minter's, held with the code (the QR and the
 link carry nothing extra). A **phone** starts with the machine unlock OFF (its own screen lock is the check); a **laptop**
 with it ON. The mint answers `form`, so the host's screen says which it drew. Turning the unlock off later is a loosening
-that needs a passkey ([grants](grants.md#the-unlock-is-per-device)). The screens and `fy pair`'s flag come with W0-11.
+that needs a passkey ([grants](grants.md#the-unlock-is-per-device)). Add a device asks "Phone or laptop?" (prefilled from the minting browser, one sentence each) and `fy pair --phone|--laptop`
+says it at a terminal (default `--laptop`); each paired device's row in Settings › Devices holds its own unlock switch, and
+turning it off asks for the passkey.
 
 **`fy pair --limited`** mints a code whose redemption gives the device `fleet.use` only: it can read the
 fleet and work with sessions (send, stop, resume, rename, signal, pin), and terminals, files, the browser, secrets,
