@@ -94,6 +94,11 @@ export interface ClaudeCodeApi {
    */
   approvedProjectServers?(query: ProjectServerQuery): Promise<ProjectServerApprovals>;
   /**
+   * ADDITIVE. Whether this ferret's launch loaded Ferretry's own tools server (its message channel is on), read from the
+   * ferret's OWN `--mcp-config` file by this plugin. `false` for anything it cannot read. MCP shows its "ferretry" row only where this is true.
+   */
+  toolsServerLoaded?(ferret: FerretId): Promise<boolean>;
+  /**
    * ADDITIVE. Approve ONE `.mcp.json` server for a project: adds its name to `enabledMcpjsonServers` in the project's own
    * `.claude/settings.local.json` (made when missing; every other key kept) and touches nothing else, never a home's
    * `.claude.json`. A link at any level of the path, a document that is not a JSON object, or a server the project

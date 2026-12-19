@@ -11,6 +11,7 @@ import type {
 import type { LoginId } from './ids.ts';
 import type { LoginPause } from './pause.ts';
 import type { UsageFeedView } from './feed.ts';
+import type { SpentToday, SpentTodayRequest } from './spend.ts';
 import type { PerformanceProfileView } from './performance.ts';
 import type { BudgetsView } from './wire.ts';
 
@@ -68,6 +69,11 @@ export interface UsageApi {
     readonly session?: string;
     readonly timeZone?: string;
   }): Promise<AnalyticsResponse>;
+  /**
+   * What was spent today in these folders (or on the whole machine): whole micros, or `unknown` and why, never a guessed
+   * zero. Folders match by whole path segments inside Usage; a caller never writes a query. See `contract/spend.ts`.
+   */
+  spentToday(request: SpentTodayRequest): Promise<SpentToday>;
   pricing(): Promise<AnalyticsPricingView>;
   patchPricing(patch: AnalyticsPricingPatch): Promise<AnalyticsPricingView>;
   previewPricing(request: AnalyticsPricingSyncPreviewRequest): Promise<AnalyticsPricingSyncPreview>;
@@ -86,5 +92,6 @@ export const USAGE_READ_MODELS = [
   'budgets',
   'quota',
   'insights',
+  'spentToday',
   'pricing',
 ] as const;

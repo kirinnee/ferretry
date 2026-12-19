@@ -132,7 +132,8 @@ export default implementDaemon(manifest, {
           ...checksPort({ github, projects: needs.projects }),
           poke: async request => await watch.service.poke(request),
           // The project's repo order: a ferret's `gh pr merge` asks it before any merge goes out (rejects when Board cannot be read).
-          mergeOrder: async (repo, number) => (await readMergeOrder(uses.board.current(), repo, number))?.words,
+          mergeOrder: async (repo, number) =>
+            (await readMergeOrder(uses.board.current(), repo, number, { refuseUnreadable: true }))?.words,
         },
       },
       routes: {
